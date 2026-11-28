@@ -18,6 +18,7 @@ from launcher_fakes import (
 from settings_fakes import save_settings
 
 from legion.core import _stop_event
+from legion.core._lease_record import lease_path
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts._launch import account_command, run_account
 from legion.services.foundry._az import AzAccessToken
@@ -189,6 +190,53 @@ def python_account(home: Path) -> None:
 def start_wrapper(home: Path, code: str) -> subprocess.Popen[str]:
     arguments = [sys.executable, "-c", RUNNER, "--home", str(home), "run", "--account", "codex-a", "--", "-c", code]
     return subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+@pytest.mark.parametrize(
+    ("options", "tool", "account"),
+    [
+        ([], "claude", "codex-a"),
+        (["--tool", "codex"], "codex", "codex-a"),
+        (["--account", "other-a"], "claude", "other-a"),
+        (["--tool", "codex", "--account", "other-a"], "codex", "other-a"),
+    ],
+)
+def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, options: list[str], tool: str, account: str) -> None:
+    save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
+    # The fake can give itself an agent process name on Linux. Elsewhere, pass its PID explicitly.
+    code = f"""
+import os, subprocess, sys
+from pathlib import Path
+if sys.platform == 'linux':
+    Path('/proc/self/comm').write_text('fake-agent')
+    owner = []
+else:
+    owner = ['--process-id', str(os.getpid())]
+raise SystemExit(subprocess.call([
+    {sys.executable!r}, '-c', {RUNNER!r}, 'lease', 'take', *owner, *{options!r},
+], cwd={str(tmp_path)!r}, timeout=20))
+"""
+    with start_wrapper(tmp_path, code) as wrapper:
+        output, errors = wrapper.communicate(timeout=30)
+    assert wrapper.returncode == 0, errors
+    assert output == "lease taken\n"
+    lease = json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))
+    assert (lease["tool"], lease["account"]) == (tool, account)
+
+
+@pytest.mark.parametrize("options", [[], ["--tool", "codex"], ["--account", "codex-a"]])
+def test_lease_take_without_launcher_requires_both_options(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str]) -> None:
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path))
+    result = subprocess.run(
+        [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "lease", "take", *options],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (1, "", "Pass --tool and --account, or start the session with the Legion launcher.\n")
+    assert not lease_path(tmp_path).exists()
 
 
 SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"

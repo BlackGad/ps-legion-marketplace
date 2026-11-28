@@ -64,6 +64,38 @@ def registered(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool =
         registration.unlink(missing_ok=True)
 
 
+def _account_path(home: Path, pid: int) -> Path:
+    return run_folder(home) / f"{pid}.account"
+
+
+@contextlib.contextmanager
+def registered_account(home: Path, tool: str, account: str) -> Iterator[None]:
+    # Keep account metadata beside the PID registration so older updaters can still read the PID file.
+    path = _account_path(home, os.getpid())
+    atomic_write_bytes(path, f"{tool}\n{account}\n".encode(), keep_mode=False)
+    try:
+        yield
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def ancestor_account(home: Path) -> tuple[str, str] | None:
+    for process in _process.ancestors(os.getpid()):
+        path = _account_path(home, process.pid)
+        if not owner_path_safe(path, home):
+            continue
+        try:
+            written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+            if written < process.started_at and not _process.same_start_time(written, process.started_at):
+                continue  # The registration is from an earlier process with this PID.
+            tool, account = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, ValueError):
+            continue
+        if tool and account:
+            return tool, account
+    return None
+
+
 def raise_stop(home: Path, protected: set[int] | None = None) -> None:
     # Store the exclusions for the entire handover, including after the updater exits.
     contents = "\n".join(map(str, [os.getpid(), *sorted(protected or ())]))

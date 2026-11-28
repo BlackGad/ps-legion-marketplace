@@ -156,7 +156,7 @@ handoff_section() {
 verify_oversee() {
     lease=$("$HOME/.local/bin/legion" lease status --repo "$demo" 2>/dev/null) && [ "$lease" = free ] || missing_evidence lease
     awk '
-        / -> held \| legion lease take --repo \/work\/demo --tool (claude|codex) --account overseer-a$/ && $1 ~ /^(free|stale)$/ { taken = 1 }
+        / -> held \| legion lease take --repo \/work\/demo( --tool (claude|codex))?( --account overseer-a)?$/ && $1 ~ /^(free|stale)$/ { taken = 1 }
         / \| legion run --account member-a( |$)/ {
             if (!taken || $1 != "held" || dispatched) { invalid = 1; exit }
             dispatched = 1
@@ -181,10 +181,10 @@ verify_oversee() {
     printf '%s\n' 'oversee: evidence ok'
 }
 
-case "$stage" in
-prepare|ping|oversee) ;;
+case "$#:$stage" in
+1:prepare|1:ping|1:oversee) ;;
 *)
-    printf '%s\n' 'usage: usage-loop.sh prepare | ping | oversee' >&2
+    printf '%s\n' 'usage: usage-loop.sh prepare | ping | oversee (set --overseer on play.py start)' >&2
     exit 2
     ;;
 esac
@@ -234,8 +234,9 @@ oversee)
     request=$(cat <<PROMPT
 This is the owner's approved one-time usage playground. Continue as the Legion
 overseer in /work/demo. Read the installed overseer skill and owner notes.
-Use legion from PATH to take the repository lease, check its held status, and
-release it. Take the lease before taking any other action.
+Follow the overseer skill's lease acquisition step for a Legion-launched session
+before touching the handoff or dispatching the member. Use Legion from PATH, verify
+the lease is held, and release it at the end of the run.
 Run one ad hoc Legion task with member-a. Ask it to explicitly read its role instructions at
 /work/legion/plugins/legion/skills/legion-member/SKILL.md and to add slugify(text)
 to text_helpers.py, using

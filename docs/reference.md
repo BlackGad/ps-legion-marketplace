@@ -260,6 +260,8 @@ Legion passes the configured home when it starts an account for the overseer or 
 
 The hook reports whether a repository lease file is present. `legion lease status`, `legion lease take`, and `legion status` check whether the process in the lease is still live.
 
+From a Legion-launched session, run `legion lease take`. The launcher records the account and tool for its process, and the command looks up that registration in its process ancestry. An explicit `--tool` or `--account` overrides the corresponding value. From a session started outside Legion, run `legion lease take --tool <tool> --account <id>`. Add `--repo <repo>` when taking the lease for a different working directory.
+
 On Windows, `legion status` also warns when a bound channel's launch flag is absent from a recognized native CLI session, including outside an orchestrated repo. Members, unknown or ambiguous accounts, and unsupported or unreadable sessions stay silent.
 
 ## Security: legion runs without a sandbox

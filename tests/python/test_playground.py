@@ -229,7 +229,7 @@ def test_docker_commands_never_set_environment() -> None:
 
 
 @pytest.fixture
-def usage_stage(tmp_path: Path) -> Callable[[str], subprocess.CompletedProcess[str]]:
+def usage_stage(tmp_path: Path) -> Callable[..., subprocess.CompletedProcess[str]]:
     local_bin = tmp_path / ".local" / "bin"
     local_bin.mkdir(parents=True)
     (tmp_path / "demo").mkdir()
@@ -247,8 +247,10 @@ def usage_stage(tmp_path: Path) -> Callable[[str], subprocess.CompletedProcess[s
         """#!/bin/sh
 set -eu
 missing=$(cat "$HOME/missing-evidence" 2>/dev/null || :)
-if [ "$missing" != take ]; then
+if [ "$missing" = full ]; then
     legion lease take --repo "$PWD" --tool codex --account overseer-a
+elif [ "$missing" != take ]; then
+    legion lease take
 fi
 if [ "$missing" != dispatch ]; then
     legion --home "$HOME" run --account=member-a -- exec -C "$PWD" -o .legion/temp/task-slugify.report.md.last.md --json --api-key FAKE_PRIVATE
@@ -323,7 +325,7 @@ printf '%s\\n' USAGE_OK
     git = shutil.which("git", path=env["PATH"])
     assert git is not None
 
-    def run(stage: str) -> subprocess.CompletedProcess[str]:
+    def run(stage: str, *options: str) -> subprocess.CompletedProcess[str]:
         if stage == "oversee":
             demo = tmp_path / "demo"
             for command in (
@@ -333,7 +335,7 @@ printf '%s\\n' USAGE_OK
                 ("commit", "-qm", "Seed", "--allow-empty"),
             ):
                 subprocess.run([git, *command], cwd=demo, env=env, check=True)
-        return subprocess.run(["/bin/sh", str(tmp_path / "usage-loop.sh"), stage], env=env, capture_output=True, text=True, check=False)
+        return subprocess.run(["/bin/sh", str(tmp_path / "usage-loop.sh"), stage, *options], env=env, capture_output=True, text=True, check=False)
 
     return run
 
@@ -363,12 +365,24 @@ def test_usage_codex_accounts_use_cli_defaults(tmp_path: Path, usage_stage: Call
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
-def test_usage_oversee_logs_lease_transitions_and_dispatch(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]]) -> None:
+def test_usage_rejects_stage_overseer_flag(tmp_path: Path, usage_stage: Callable[..., subprocess.CompletedProcess[str]]) -> None:
+    result = usage_stage("ping", "--overseer", "codex")
+    assert result.returncode == 2
+    assert "--overseer" in result.stderr
+    assert "play.py start" in result.stderr
+    assert not (tmp_path / "calls").exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
+@pytest.mark.parametrize("options", ["", " --tool codex --account overseer-a"])
+def test_usage_oversee_logs_lease_transitions_and_dispatch(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]], options: str) -> None:
+    if options:
+        write(tmp_path, "missing-evidence", "full")
     result = usage_stage("oversee")
     assert result.returncode == 0, result.stderr
     evidence = (tmp_path / "usage-evidence" / "oversee-lease.log").read_text(encoding="utf-8")
     assert evidence.splitlines() == [
-        "free -> held | legion lease take --repo /work/demo --tool codex --account overseer-a",
+        f"free -> held | legion lease take --repo /work/demo{options}",
         "held -> - | legion run --account member-a -- exec -C /work/demo -o .legion/temp/task-slugify.report.md.last.md --json [redacted]",
         "held -> free | legion lease release --repo /work/demo",
     ]

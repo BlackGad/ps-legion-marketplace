@@ -389,11 +389,11 @@ def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
 
 @lease.command("take", help="Take the lease for this session; a stale lease is replaced")
 @_repo_option
-@click.option("--tool", required=True)
-@click.option("--account", required=True)
+@click.option("--tool", help="the owner tool (defaults to the launched session's tool)")
+@click.option("--account", help="the owner account (defaults to the launched session's account)")
 @_process_option
 @click.pass_context
-def lease_take(context: click.Context, repo: Optional[Path], tool: str, account: str, process_id: Optional[int]) -> None:
+def lease_take(context: click.Context, repo: Optional[Path], tool: Optional[str], account: Optional[str], process_id: Optional[int]) -> None:
     from legion.services.repository import _lease_take
 
     _report_lease(context, lambda: _lease_take.take_for_session(repo or Path.cwd(), tool, account, process_id))

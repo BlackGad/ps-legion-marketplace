@@ -14,7 +14,7 @@ exec commands can resolve `legion`.
 Keep the report on the host and use the supplied template.
 
 The demo repo is `/work/demo`. Claude Sonnet runs as `overseer-a` by default.
-With `--overseer codex`, Codex runs as `overseer-a` via
+With `--overseer codex` on `play.py start`, Codex runs as `overseer-a` via
 `legion run --account overseer-a -- exec`. Both modes use `legion run` to
 dispatch Codex as `member-a`. Each Codex account uses its CLI default model.
 The Codex-only mode mounts only the

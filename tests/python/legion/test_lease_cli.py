@@ -66,9 +66,6 @@ def test_release_without_a_lock_skips_even_without_an_owner(tmp_path: Path, monk
     [
         ["lease"],
         ["lease", "borrow"],
-        ["lease", "take"],
-        ["lease", "take", "--tool", "codex"],
-        ["lease", "take", "--account", "codex-a"],
         ["lease", "take", "--tool", "codex", "--account", "codex-a", "--process-id", "abc"],
         ["lease", "status", "--tool", "codex"],
         ["lease", "status", "--process-id", "1"],

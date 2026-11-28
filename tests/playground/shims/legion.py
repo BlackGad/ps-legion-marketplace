@@ -66,9 +66,10 @@ def main(args: list[str]) -> None:
         if Path(flags.get("--repo", ".")).resolve() == demo:
             command = ["legion", "lease", verb, "--repo", "/work/demo"]
             if verb == "take":
-                tool = flags.get("--tool", "")
-                account = flags.get("--account")
-                command += ["--tool", tool if tool in {"claude", "codex"} else "[redacted]", "--account", "overseer-a" if account == "overseer-a" else "[redacted]"]
+                if (tool := flags.get("--tool")) is not None:
+                    command += ["--tool", tool if tool in {"claude", "codex"} else "[redacted]"]
+                if (account := flags.get("--account")) is not None:
+                    command += ["--account", account if account == "overseer-a" else "[redacted]"]
             before = state(demo)
             result = subprocess.run([LEGION, *args], check=False)  # noqa: S603
             after = state(demo)

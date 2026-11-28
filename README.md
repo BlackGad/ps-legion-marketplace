@@ -52,6 +52,8 @@ For an alternate user folder, see [what to pass to `legion --home`](plugins/legi
 
 Repository setup offers [Private (default) or Shared](plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage for notes and history. Setup seeds new handoffs with LF line endings. A clean overseer lease release also cleans up its temporary takeover guard.
 
+In a Legion-launched session, `legion lease take` uses the session's account and tool. In a session you started yourself, use `legion lease take --tool <tool> --account <id>`.
+
 ## What you can do
 
 Open your AI tool and say:
