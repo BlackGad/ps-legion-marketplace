@@ -721,7 +721,7 @@ def test_purge_asks_about_the_hub_separately(lifecycle: Lifecycle, answer: str) 
         lifecycle.await_removal(legion)
         assert not pointer.exists()
     else:
-        lifecycle.await_removal(*other_children)
+        lifecycle.await_removal(legion / "temp", *other_children)
         assert list(legion.iterdir()) == [hub]
         assert (hub / "keep.md").read_text(encoding="utf-8") == "hub fixture"
         assert read_json(pointer) == {"hub_path": "~/.legion/knowledge"}
