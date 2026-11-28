@@ -1,6 +1,7 @@
 # Releasing a repository: remove what repository setup added outside .legion/, then .legion/ itself.
 
 import os
+import re
 import shutil
 import stat
 from functools import partial
@@ -15,9 +16,15 @@ from legion.core._apply import (
     Step,
     apply,
 )
+from legion.core._atomic_write import atomic_write_bytes
 from legion.core._run import run_command
+from legion.core._text import decode_text, encode_text
 from legion.services.repository._lease import other_holder
 from legion.services.repository._repository import (
+    DEFAULT_RULES_FILES,
+    EXCLUDE_LINE,
+    RULES_FILE_CHOICE,
+    SHARED_IGNORE_LINES,
     ExternalEdit,
     RepositoryError,
     _no_links,
@@ -26,6 +33,7 @@ from legion.services.repository._repository import (
     exclude_path,
     git,
     read_optional,
+    reference,
     repository_edits,
     write_text,
 )
@@ -48,6 +56,47 @@ def _undo_edits(path: Path, edits: list[ExternalEdit]) -> None:
             path.unlink()
         else:
             write_text(path, text)
+
+
+def _rules_files(repo: Path) -> set[Path]:
+    workflow = repo / ".legion/configuration/workflow.md"
+    _no_links(repo, workflow)
+    paths = {repo / name for name in DEFAULT_RULES_FILES}
+    for line in read_optional(workflow).splitlines():
+        choice = line.removeprefix(RULES_FILE_CHOICE)
+        if choice != line and choice.startswith("`") and choice.endswith("`"):
+            paths.add(contained_file(repo, choice[1:-1]))
+    return paths
+
+
+def _remove_rules(path: Path, section: re.Pattern[str], history: list[ExternalEdit]) -> None:
+    if history:
+        _undo_edits(path, history)
+    if not path.is_file():
+        return
+    original, format = decode_text(path.read_bytes())
+    text = section.sub("", original)
+    if text != original:
+        atomic_write_bytes(path, encode_text(text, format))
+
+
+def _ignore_step(path: Path, target: str, edits: list[ExternalEdit], lines: tuple[str, ...]) -> Step | None:
+    def present() -> list[str]:
+        existing = read_optional(path).splitlines()
+        return [line for line in lines if line in existing]
+
+    kept = present()
+    if not edits and not kept:
+        return None
+
+    def run(_say: Say) -> str:
+        if edits:
+            _undo_edits(path, edits)
+        remaining = present()
+        return f"left in place: {', '.join(remaining)}" if remaining else "removed"
+
+    action = f"Remove recorded setup edits from {target}" if edits else f"Keep {', '.join(kept)} in {target}"
+    return Step(action, target, path, run, stop_on_failure=True)
 
 
 def _lane_worktrees(repo: Path) -> list[Path]:
@@ -88,13 +137,26 @@ def _step(line: str, target: str, path: Path, change: Callable[[], None], *, res
 def _steps(repo: Path) -> list[Step]:
     steps: list[Step] = []
     edits = repository_edits(repo)
-    if edits.exclude:
-        exclude = exclude_path(repo)
-        steps.append(_step("Remove recorded setup edits from the Git exclude file", "exclude", exclude, partial(_undo_edits, exclude, edits.exclude)))
-    for name, history in edits.files.items():
-        path = contained_file(repo, name)
+    ignore = repo / ".gitignore"
+    _no_links(repo, ignore)
+    histories = {contained_file(repo, name): history for name, history in edits.files.items()}
+    if step := _ignore_step(exclude_path(repo), "Git exclude file", edits.exclude, (EXCLUDE_LINE,)):
+        steps.append(step)
+    if step := _ignore_step(ignore, ".gitignore", histories.pop(ignore, []), SHARED_IGNORE_LINES):
+        steps.append(step)
+
+    rules_files = _rules_files(repo)
+    # Setup appends the template as complete lines, preceded by a blank separator when the file has content.
+    template = r"\r?\n".join(re.escape(line) for line in reference("rules-file-lines.md").rstrip().splitlines())
+    section = re.compile(r"^(?:\r?\n)?" + template + r"(?:\r?\n|\Z)", re.MULTILINE)
+    for path in sorted(rules_files | histories.keys()):
         _no_links(repo, path)
-        steps.append(_step(f"Remove recorded setup edits from {name}", name, path, partial(_undo_edits, path, history)))
+        name = path.relative_to(repo).as_posix()
+        history = histories.get(path, [])
+        if path.is_file() and section.search(read_optional(path)):
+            steps.append(_step(f"Remove the legion orchestration section from {name}", name, path, partial(_remove_rules, path, section, history)))
+        elif history:
+            steps.append(_step(f"Remove recorded setup edits from {name}", name, path, partial(_undo_edits, path, history)))
     for lane in _lane_worktrees(repo):
         steps.append(_step(f"Remove the lane worktree {lane}", "lane", lane, partial(_remove_worktree, repo, lane)))
     steps.append(_step("Run git worktree prune", "worktrees", repo, partial(_prune, repo), result="pruned"))

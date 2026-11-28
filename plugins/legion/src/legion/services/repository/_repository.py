@@ -19,7 +19,9 @@ GENERATED_FILES = (
     "state/history/.gitkeep",
 )
 SCAFFOLD_FOLDERS = ("docs/specs", "docs/plans", "temp")
+DEFAULT_RULES_FILES = ("AGENTS.md", "CLAUDE.md")
 RULES_HEADING = "## legion orchestration"
+RULES_FILE_CHOICE = "- Rules file: "
 SHARED_IGNORE_LINES = (".legion/temp/", ".legion/docs/")
 EXCLUDE_LINE = ".legion/"
 EDITS_FILE = ".legion/configuration/repository-edits.json"
@@ -114,7 +116,7 @@ def _check_links(repo: Path, destinations: list[Path], exclude: Optional[Path]) 
 def _rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:
     if requested:
         return contained_file(repo, requested).relative_to(repo).as_posix()
-    present = [name for name in ("AGENTS.md", "CLAUDE.md") if (repo / name).exists()]
+    present = [name for name in DEFAULT_RULES_FILES if (repo / name).exists()]
     if len(present) < 2:
         return present[0] if present else None
     if "@AGENTS.md" in read_optional(repo / "CLAUDE.md"):
@@ -184,7 +186,7 @@ def _gate_text(command: str) -> str:
 
 def _workflow(rules: Optional[str], has_gate: bool, private: bool) -> str:
     choices = [
-        f"- Rules file: `{rules}`" if rules else "- Rules file: none",
+        RULES_FILE_CHOICE + (f"`{rules}`" if rules else "none"),
         "- Specs: `.legion/docs/specs`; plans: `.legion/docs/plans`",
         "- Delivery: `merge-request`",
     ]

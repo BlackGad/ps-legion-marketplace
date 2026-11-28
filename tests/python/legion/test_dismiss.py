@@ -79,7 +79,7 @@ def test_question_and_closed_input(repo: Path, answer: str, removed: bool) -> No
     set_up("private")
     result = legion("dismiss", text=answer)
     assert result.exit_code == 0
-    assert "Apply? [y/N]" in result.output
+    assert result.output.count("Apply? [y/N]") == 1
     assert (not (repo / ".legion").exists()) == removed
     assert (DONE in result.output) == removed
 
@@ -120,9 +120,61 @@ def test_dismiss_keeps_existing_ignore_line_and_cleans_the_selected_rules(repo: 
     assert legion("repository", "setup", "--mode", "shared", "--rules-file", custom.name).exit_code == 0
     assert "legion orchestration" in custom.read_text(encoding="utf-8")
     assert legion("repository", "setup", "--mode", "shared", "--rules-file", custom.name).exit_code == 0
-    assert legion("dismiss", "--yes").exit_code == 0
+    result = legion("dismiss", "--yes")
+    assert result.exit_code == 0
     assert ignore.read_text(encoding="utf-8") == "existing/\n.legion/temp/\n"
+    assert "left in place: .legion/temp/" in result.output.split("Results:")[1]
     assert custom.read_text(encoding="utf-8") == "team rules\n"
+
+
+@pytest.mark.parametrize("name", ["AGENTS.md", "CLAUDE.md", "TEAM.md"])
+def test_dismiss_shared_setup_without_edits_record(repo: Path, name: str) -> None:
+    configuration = repo / ".legion/configuration"
+    configuration.mkdir(parents=True)
+    if name == "TEAM.md":
+        (configuration / "workflow.md").write_text(f"## Repository choices\n\n- Rules file: `{name}`\n", encoding="utf-8")
+    rules = repo / name
+    rules.write_bytes(
+        b"owner rules\r\n\r\n"
+        b"## legion orchestration\r\n\r\n"
+        b"- This repo uses the legion plugin. Modes: a session is a legion member only when `LEGION_ROLE=member` is set; "
+        b"it acts as the overseer only when the owner asks to continue; otherwise it works ad hoc.\r\n"
+        b"- Tasks go to the legion accounts named in the owner's legion personalisation, not to same-tool subagents.\r\n"
+        b"- Plans and specs go to the paths recorded in `.legion/configuration/workflow.md`.\r\n"
+        b"- Fixed repo steps are scripts in `.legion/scripts/`, listed in `.legion/scripts/index.md`; use them instead of composing commands.\r\n"
+        b"\n## Owner section\n\nowner tail\n"
+    )
+    ignore = repo / ".gitignore"
+    ignore.write_text("existing/\n.legion/temp/\n.legion/docs/\n", encoding="utf-8")
+
+    result = legion("dismiss", "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert not (repo / ".legion").exists()
+    assert rules.read_bytes() == b"owner rules\r\n\n## Owner section\n\nowner tail\n"
+    assert ignore.read_text(encoding="utf-8") == "existing/\n.legion/temp/\n.legion/docs/\n"
+    results = result.output.split("Results:")[1]
+    assert ".gitignore" in results
+    assert "left in place: .legion/temp/, .legion/docs/" in results
+    assert legion("dismiss", "--yes").output == SKIP
+
+
+def test_dismiss_private_setup_without_edits_record(repo: Path) -> None:
+    inner = repo / ".legion"
+    inner.mkdir()
+    git(inner, "init", "--quiet")
+    exclude = repo / ".git/info/exclude"
+    original = exclude.read_bytes() + b".legion/\n"
+    exclude.write_bytes(original)
+
+    result = legion("dismiss", "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert not inner.exists()
+    assert exclude.read_bytes() == original
+    results = result.output.split("Results:")[1]
+    assert "Git exclude file" in results
+    assert "left in place: .legion/" in results
 
 
 def test_member_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
