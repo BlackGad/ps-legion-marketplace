@@ -222,7 +222,7 @@ def test_usage_stop_scans_stopped_container_and_retains_leaks(tmp_path: Path, mo
 @pytest.mark.skipif(sys.platform == "win32", reason="the usage shims run on Linux")
 @pytest.mark.parametrize(("shim", "command"), [("claude-token", "claude"), ("codex-auth", "codex")])
 def test_usage_shim_sanitizes_child_environment(tmp_path: Path, shim: str, command: str) -> None:
-    token = tmp_path / "claude-token"
+    token = tmp_path / "mounted-claude-token"
     write(tmp_path, token.name, "fake-claude-oauth\r\n")
     write(tmp_path, "auth.json", "{}")
     script = (PLAY.parent / "shims" / shim).read_text(encoding="utf-8").replace("/run/secrets/claude-token", str(token))
