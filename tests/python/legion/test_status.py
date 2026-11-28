@@ -94,7 +94,7 @@ def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkey
     home = tmp_path / "home"
     assert run(["--home", str(home), "status"]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        f'no legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.',
+        f'No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.',
         "knowledge: off (not asked)",
         "repo none",
     ]

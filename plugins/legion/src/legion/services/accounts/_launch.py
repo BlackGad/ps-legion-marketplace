@@ -150,7 +150,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
         _end_child(identity)
 
     try:
-        with _stop_event.registered_account(home, agent.tool, agent.id), _stop_event.registered(home, stop, wait_for_stop=True):
+        with _stop_event.registered(home, stop, wait_for_stop=True, account=(agent.tool, agent.id)):
             try:
                 if command.provider_file:
                     write_provider(*command.provider_file)

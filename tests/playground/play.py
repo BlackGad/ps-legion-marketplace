@@ -18,7 +18,7 @@ from typing import IO
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "plugins" / "legion" / "src"))
-from legion.core._home import is_under, owner_path_safe, resolve_directory, same_path  # noqa: E402
+from legion.core._home import owner_path_safe, resolve_directory  # noqa: E402
 
 OS_NAMES = ("linux", "windows")
 IMAGES = {name: f"legion-playground:{name}" for name in OS_NAMES}
@@ -29,7 +29,6 @@ CONTAINER_LIMIT = {"linux": 3, "windows": 1}
 CODEX_LOGIN = "codex-auth"
 SECRET_FILES = {"claude-token": "claude-token", CODEX_LOGIN: "codex/auth.json"}
 USAGE_LABEL = "legion.playground.usage"
-SOURCE_LABEL = "legion.playground.secrets"
 OVERSEER_LABEL = "legion.playground.overseer"
 OVERSEERS = ("claude", "codex")
 AGENTS = "/home/owner/.legion/agents"
@@ -166,12 +165,11 @@ def usage_secret_names(overseer: str) -> tuple[str, ...]:
     return (CODEX_LOGIN,) if overseer == "codex" else tuple(SECRET_FILES)
 
 
-def usage_sources(folder: Path, overseer: str = "claude") -> dict[str, Path]:
-    resolved = resolve_directory(folder)
-    if any(is_under(resolved, resolve_directory(repo), allow_equal=True) for repo in (project_root(), ROOT)) and not same_path(resolved, resolve_directory(secrets_folder())):
-        raise SystemExit("Use the dedicated usage-secrets folder or a secrets folder outside the repository.")
+def usage_sources(overseer: str) -> dict[str, Path]:
+    folder = secrets_folder()
     if not owner_path_safe(folder, Path(folder.absolute().anchor)):
         raise SystemExit("The secrets folder must use a path without links.")
+    resolved = resolve_directory(folder)
     sources = {secret: resolved / SECRET_FILES[secret] for secret in usage_secret_names(overseer)}
     for path in sources.values():
         if not owner_path_safe(path, resolved):
@@ -184,7 +182,7 @@ def usage_sources(folder: Path, overseer: str = "claude") -> dict[str, Path]:
 
 
 def usage_create_args(sources: dict[str, Path], budget: int, overseer: str = "claude") -> list[str]:
-    args = [*RESOURCES, "--label", f"{USAGE_LABEL}=1", "--label", f"{SOURCE_LABEL}={sources[CODEX_LOGIN].parents[1]}", "--label", f"{OVERSEER_LABEL}={overseer}"]
+    args = [*RESOURCES, "--label", f"{USAGE_LABEL}=1", "--label", f"{OVERSEER_LABEL}={overseer}"]
     for secret, path in sources.items():
         args.extend(("--mount", bind(path, f"/run/secrets/{secret}", readonly=True)))
     return [*args, IMAGES["linux"], "sleep", str(budget * 60 + 120)]
@@ -199,15 +197,23 @@ def check_mounts(info: dict, overseer: str) -> None:
         raise SystemExit("safety: failed (secret mounts must be read-only binds)")
 
 
-def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: Path | None = None, overseer: str | None = None) -> None:
+def prepare_usage(name: str, overseer: str) -> None:
+    names = usage_secret_names(overseer)
+    shims = " ".join(f"/work/legion/tests/playground/shims/{secret}" for secret in names)
+    write_checks = " && ".join(f"! touch -c /run/secrets/{secret} 2>/dev/null" for secret in names)
+    read_checks = " && ".join(f"test -r /run/secrets/{secret}" for secret in names)
+    docker("exec", "--user", "root", name, "sh", "-c", f"install -d -m 755 /opt/usage && install -m 755 {shims} /opt/usage && {write_checks}")
+    docker("exec", name, "sh", "-c", f"{read_checks} && mkdir -p {AGENTS}")
+    print("safety: read-only mounts verified")
+
+
+def start(os_name: str, switch: bool, intent_name: str | None = None, overseer: str | None = None) -> None:
     intent = next((item for item in load_intents(HERE / "intents") if item.name == intent_name), None) if intent_name else None
     if intent_name and not intent:
         raise SystemExit("Unknown playground intent.")
     if intent and intent.os not in (os_name, "both"):
         raise SystemExit("This intent does not support the requested container OS.")
     usage = bool(intent and intent.secrets)
-    if secrets and not usage:
-        raise SystemExit("--secrets requires an explicit usage intent.")
     if overseer and not usage:
         raise SystemExit("--overseer requires an explicit usage intent.")
     overseer = overseer or "claude"
@@ -215,7 +221,7 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: P
     if intent and usage:
         if os_name != "linux" or set(intent.secrets) != SECRET_FILES.keys():
             raise SystemExit("The usage intent must declare Linux and the supported usage credentials.")
-        args = usage_create_args(usage_sources(secrets or secrets_folder(), overseer), intent.budget, overseer)
+        args = usage_create_args(usage_sources(overseer), intent.budget, overseer)
     ensure_mode(os_name, switch)
     name = free_slot(os_name)
     build_image(os_name)
@@ -226,31 +232,8 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: P
         if usage:
             check_mounts(inspect_container(name), overseer)
         docker("start", name)
-        if intent and usage:
-            names = usage_secret_names(overseer)
-            shims = " ".join(f"/work/legion/tests/playground/shims/{secret}" for secret in names)
-            write_checks = " && ".join(f"! touch -c /run/secrets/{secret} 2>/dev/null" for secret in names)
-            read_checks = " && ".join(f"test -r /run/secrets/{secret}" for secret in names)
-            deadline = f'printf "%s\\n" "$(( $(date +%s) + {intent.budget * 60} ))" >/opt/usage/deadline'
-            docker(
-                "exec",
-                "--user",
-                "root",
-                name,
-                "sh",
-                "-c",
-                f"install -d -m 755 /opt/usage && install -m 755 {shims} /opt/usage"
-                " && install -m 755 /work/legion/tests/playground/shims/legion.py /opt/usage/legion-recorder"
-                f" && {write_checks} && {deadline} && ln -s /home/owner/.local/bin/legion /usr/local/bin/legion",
-            )
-            docker(
-                "exec",
-                name,
-                "sh",
-                "-c",
-                f"{read_checks} && mkdir -p {AGENTS}",
-            )
-            print("safety: read-only mounts verified")
+        if usage:
+            prepare_usage(name, overseer)
     except BaseException:
         docker("rm", "-f", name, check=False)
         raise
@@ -338,7 +321,7 @@ def scan_usage(name: str, info: dict, report: Path) -> bool:
         labels = info["Config"]["Labels"]
         overseer = labels.get(OVERSEER_LABEL, "claude")
         check_mounts(info, overseer)
-        sources = usage_sources(Path(labels[SOURCE_LABEL]), overseer)
+        sources = usage_sources(overseer)
         codex = set(codex_tokens(sources[CODEX_LOGIN].read_bytes()))
         auth_snapshots = {path.removeprefix(AGENTS.rsplit("/", 1)[0] + "/") for path in codex_auth_copies(overseer)}
         with docker_output("cp", f"{name}:{AGENTS}", "-") as output, tarfile.open(fileobj=output, mode="r|*") as archive:
@@ -394,10 +377,8 @@ def stop(name: str, switch: bool, *, report: Path | None = None, force: bool = F
             info = inspect_container(name)
         if not scan_usage(name, info, report):
             raise SystemExit("Usage container kept stopped. Use stop --force to delete it after inspection.")
-        if not was_running and info["State"]["ExitCode"] == 137:
-            raise SystemExit("Usage container had already stopped. Use stop --force to delete it after inspection.")
         docker("rm", name)
-        if info["State"]["ExitCode"] != 137 or info["State"].get("OOMKilled"):
+        if not was_running or info["State"].get("OOMKilled"):
             raise SystemExit(f"Usage failed: container exited before stop (watchdog or runtime failure). Deleted: {name}")
     else:
         docker("rm", "-f", name)
@@ -460,7 +441,6 @@ def main() -> None:
     start_parser = commands.add_parser("start")
     start_parser.add_argument("os", choices=OS_NAMES)
     start_parser.add_argument("--intent")
-    start_parser.add_argument("--secrets", type=Path)
     start_parser.add_argument("--overseer", choices=OVERSEERS, help="usage-loop overseer (default: claude)")
     stop_parser = commands.add_parser("stop")
     stop_parser.add_argument("name")
@@ -472,7 +452,7 @@ def main() -> None:
     commands.add_parser("select").add_argument("--base", required=True)
     args = parser.parse_args()
     if args.command == "start":
-        start(args.os, args.switch, args.intent, args.secrets, args.overseer)
+        start(args.os, args.switch, args.intent, args.overseer)
     elif args.command == "stop":
         stop(args.name, args.switch, report=args.report, force=args.force)
     elif args.command == "codex-login":

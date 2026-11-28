@@ -95,7 +95,7 @@ def test_cli_reports_the_home_when_run_settings_are_missing(tmp_path: Path) -> N
 
     assert result.returncode == 1
     assert result.stdout == ""
-    assert result.stderr == f'No legion settings yet in "{home}". Add an agent first.\n'
+    assert result.stderr == f'No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.\n'
 
 
 def test_help_does_not_import_command_modules() -> None:

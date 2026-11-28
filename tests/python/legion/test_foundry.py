@@ -286,7 +286,7 @@ def test_run_missing_settings_is_one_line(tmp_path: Path, capsys: pytest.Capture
     assert run(["--home", str(tmp_path), "run", "--account", "missing", "--"]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f'No legion settings yet in "{tmp_path}". Add an agent first.\n'
+    assert captured.err == f'No legion settings yet at "{tmp_path / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.\n'
 
 
 def test_discovery_walks_default_then_subscription_and_filters_literal_prefix(monkeypatch: pytest.MonkeyPatch) -> None:

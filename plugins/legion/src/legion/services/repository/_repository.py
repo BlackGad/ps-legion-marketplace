@@ -82,7 +82,7 @@ def reference(name: str) -> str:
     text = _validate.read_text(path)
     if not text.strip():
         raise RepositoryError(f"Required repository template is empty: {name}")
-    return text
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 # An existing owner file keeps its BOM, encoding and newlines and is replaced whole; a new file is created with the umask's permissions.
@@ -235,7 +235,7 @@ def _scaffold(legion: Path, mode: str, rules: Optional[str], gate: Optional[str]
     create("configuration/project.json", reference("project-template.json"))
     create("configuration/workflow.md", _workflow(rules, has_gate, mode == "private"))
     create("scripts/index.md", _index(has_gate, gate if matches_gate else None))
-    create("state/handoff.md", reference("handoff-template.md").replace("\r\n", "\n"))
+    create("state/handoff.md", reference("handoff-template.md"))
     create("state/history/.gitkeep", "")
     for folder in SCAFFOLD_FOLDERS:
         (legion / folder).mkdir(parents=True, exist_ok=True)

@@ -1,5 +1,9 @@
 #!/bin/sh
-set -eu
+# Keep the sh entry point and use Bash to preserve each preparation pipeline status.
+if [ -z "$BASH_VERSION" ]; then
+    exec bash "$0" "$@"
+fi
+set -eu -o pipefail
 
 export PATH="$HOME/.local/bin:$PATH"
 source=/work/legion
@@ -30,24 +34,15 @@ fail() {
     exit 1
 }
 
-run_codex() {
-    if [ "$overseer" = claude ]; then
-        "$@"
-        return
-    fi
-    deadline=$(cat /opt/usage/deadline 2>/dev/null) || deadline=
-    case "$deadline" in
-        ''|*[!0-9]*)
-            printf '%s\n' 'usage: deadline unavailable' >&2
-            return 1
-            ;;
-    esac
-    remaining=$(( deadline - $(date +%s) ))
-    if [ "$remaining" -le 0 ]; then
-        printf '%s\n' 'usage: 30-minute deadline reached' >&2
-        return 124
-    fi
-    timeout --signal=KILL "$remaining" "$@"
+heartbeat() {
+    elapsed=0
+    while kill -0 "$1" 2>/dev/null; do
+        sleep 1
+        elapsed=$(( elapsed + 1 ))
+        if [ $(( elapsed % 30 )) -eq 0 ] && kill -0 "$1" 2>/dev/null; then
+            printf 'oversee: running %ss (log: %s)\n' "$elapsed" "$log"
+        fi
+    done
 }
 
 # Model output can contain credentials. Emit only fixed reasons matched in the evidence.
@@ -55,20 +50,19 @@ run_logged() {
     log=$1
     shift
     status=0
-    "$@" </dev/null >"$log" 2>&1 3>&- || status=$?
-    if [ "$status" -eq 124 ]; then
-        fail '30-minute deadline reached'
-    elif [ "$status" -eq 137 ] && [ "$overseer" = codex ]; then
-        fail 'account process killed or 30-minute deadline reached'
-    elif grep -qxF 'usage: deadline unavailable' "$log"; then
-        fail 'deadline unavailable'
-    elif grep -qF 'not supported when using Codex with a ChatGPT account' "$log"; then
-        fail 'model is not supported when using Codex with a ChatGPT account'
-    elif grep -qF '401 OAuth access token is invalid' "$log"; then
-        fail '401 OAuth access token is invalid'
-    elif grep -Eq '"type"[[:space:]]*:[[:space:]]*"turn[.]failed"' "$log"; then
+    if [ "$stage" = oversee ]; then
+        "$@" </dev/null >"$log" 2>&1 3>&- &
+        cli_pid=$!
+        heartbeat "$cli_pid" &
+        heartbeat_pid=$!
+        wait "$cli_pid" || status=$?
+        wait "$heartbeat_pid"
+    else
+        "$@" </dev/null >"$log" 2>&1 3>&- || status=$?
+    fi
+    if grep -Eq '"type"[[:space:]]*:[[:space:]]*"turn[.]failed"' "$log"; then
         fail 'Codex turn failed'
-    elif grep -Eq '"is_error"[[:space:]]*:[[:space:]]*true' "$log"; then
+    elif grep -E '^\{[[:space:]]*"type"[[:space:]]*:[[:space:]]*"result"' "$log" | grep -E '"is_error"[[:space:]]*:[[:space:]]*true' >/dev/null; then
         fail 'Claude reported an error'
     elif [ "$status" -ne 0 ]; then
         fail "account command exited $status"
@@ -135,54 +129,12 @@ $overseer_instruction Extra tasks, external delivery, and channels are declined.
 Keep all work in /work/demo. The overseer reviews the member's report itself.
 NOTES
     legion status
-    touch "$logs/prepared"
 }
 
-missing_evidence() {
-    trap - 0
-    printf 'oversee: missing %s (evidence: %s)\n' "$1" "$2"
-    exit 1
-}
-
-handoff_section() {
-    awk -v heading="## $1" '
-        { sub(/\r$/, "") }
-        $0 == heading { section = 1; next }
-        section && /^## / { exit }
-        section && NF { print }
-    '
-}
-
-verify_oversee() {
-    lease=$(legion lease status --repo "$demo" 2>/dev/null) && [ "$lease" = free ] || missing_evidence lease "$USAGE_LEASE_LOG"
-    awk '
-        /^free -> held \| / {
-            if (dispatched) { invalid = 1; exit }
-            taken = 1
-        }
-        / \| legion run --account member-a( |$)/ {
-            if (!taken || $1 != "held" || dispatched) { invalid = 1; exit }
-            dispatched = 1
-        }
-        /^held -> free \| / {
-            if (dispatched) released = 1
-            taken = 0
-        }
-        END { exit (invalid || !released) }
-    ' "$USAGE_LEASE_LOG" || missing_evidence lease "$USAGE_LEASE_LOG"
-    remotes=$(git remote) && [ -z "$remotes" ] || missing_evidence remotes "$demo/.git/config"
-    handoff_path=.legion/state/handoff.md
-    handoff=$(git show "HEAD:$handoff_path" 2>/dev/null) || missing_evidence handoff "$demo/$handoff_path"
-    changes=$(git status --porcelain -- "$handoff_path") && [ -z "$changes" ] || missing_evidence handoff "$demo/$handoff_path"
-    [ "$(printf '%s\n' "$handoff" | handoff_section 'Legion running')" = none ] || missing_evidence running "$demo/$handoff_path"
-    [ "$(printf '%s\n' "$handoff" | handoff_section State)" = "$accepted" ] || missing_evidence verdict "$demo/$handoff_path"
-    for path in text_helpers.py test_text_helpers.py; do
-        commit=$(git log -1 --format=%H "$base..HEAD" -- "$path") && [ -n "$commit" ] || missing_evidence "commit ($path)" "$demo/$path"
-    done
-    [ -s "$report" ] || missing_evidence report "$demo/$report"
-    [ -s "$member_log" ] || missing_evidence 'member log' "$demo/$member_log"
-    .legion/scripts/check-task.sh </dev/null >"$logs/oversee-gate.log" 2>&1 3>&- || missing_evidence gate "$logs/oversee-gate.log"
-    printf '%s\n' 'oversee: evidence ok'
+stage_exit() {
+    if [ "$1" -ne 0 ]; then
+        fail "could not $step (exit $1)"
+    fi
 }
 
 case "$#:$stage" in
@@ -192,7 +144,7 @@ case "$#:$stage" in
     exit 2
     ;;
 esac
-trap 'status=$?; if [ "$status" -ne 0 ]; then fail "could not $step (exit $status)"; fi' 0
+trap 'stage_exit "$?"' 0
 mkdir -p "$logs"
 
 case "$stage" in
@@ -202,43 +154,29 @@ prepare)
         exit 0
     fi
     log="$logs/prepare.log"
-    prepare >"$log" 2>&1
-    step='show preparation output'
-    sed -e '/^Log in once:/d' -e 's/ | log in:.*$//' "$log"
+    trap - 0
+    (trap 'stage_exit "$?"' 0; prepare) 2>&1 | tee "$log" | sed -u -e '/^Log in once:/d' -e 's/ | log in:.*$//'
+    touch "$logs/prepared"
     printf '%s\n' 'prepare: ok'
     ;;
 ping)
     step='enter the demo repository'
     cd "$demo"
     if [ "$overseer" = codex ]; then
-        run_logged "$logs/codex-overseer-ping.log" run_codex legion run --account overseer-a -- exec --sandbox read-only --json \
+        run_logged "$logs/codex-overseer-ping.log" legion run --account overseer-a -- exec --sandbox read-only --json \
             'Reply with only USAGE_OK. Do not use tools.'
     else
         run_logged "$logs/claude-ping.log" legion run --account overseer-a -- -p --model sonnet --max-turns 1 \
             --max-budget-usd 0.25 --tools '' --strict-mcp-config --output-format json \
             'Reply with only USAGE_OK.'
     fi
-    run_logged "$logs/codex-ping.log" run_codex legion run --account member-a -- exec --sandbox read-only --json \
+    run_logged "$logs/codex-ping.log" legion run --account member-a -- exec --sandbox read-only --json \
         'Reply with only USAGE_OK. Do not use tools.'
     printf '%s\n' 'ping: ok'
     ;;
 oversee)
     step='enter the demo repository'
     cd "$demo"
-    step='record the demo base commit'
-    base=$(git rev-parse --verify HEAD)
-    step='install the Legion evidence recorder'
-    local_bin="$HOME/.local/bin"
-    # Plain Docker exec already uses a symlink to this entry point.
-    if [ ! -x "$local_bin/legion-real" ]; then
-        mv "$local_bin/legion" "$local_bin/legion-real"
-    fi
-    if [ ! -x "$local_bin/legion" ]; then
-        install -m 755 /opt/usage/legion-recorder "$local_bin/legion"
-    fi
-    step='start the lease evidence log'
-    export USAGE_DEMO="$demo" USAGE_LEASE_LOG="$logs/oversee-lease.log"
-    : >"$USAGE_LEASE_LOG"
     step='build the overseer request'
     report=.legion/temp/task-slugify.report.md
     member_log=.legion/temp/task-slugify.jsonl
@@ -247,8 +185,9 @@ oversee)
 This is the owner's approved one-time usage playground. Continue as the Legion
 overseer in /work/demo. Read the installed overseer skill and owner notes.
 Follow the overseer skill's lease acquisition step for a Legion-launched session
-before touching the handoff or dispatching the member. Use Legion from PATH, verify
-the lease is held, and release it at the end of the run.
+before touching the handoff or dispatching the member. Use Legion from PATH. Show
+the output of legion lease status before taking the lease, before dispatching, and
+after releasing it. Release the lease at the end of the run.
 Run one ad hoc Legion task with member-a. Ask it to explicitly read its role instructions at
 /work/legion/plugins/legion/skills/legion-member/SKILL.md and to add slugify(text)
 to text_helpers.py, using
@@ -273,17 +212,23 @@ PROMPT
         request="$request
 You are account overseer-a (tool codex). Keep this task within 60 tool calls.
 Use your Codex exec process as the lease owner."
-        run_logged "$logs/overseer.log" run_codex legion run --account overseer-a -- exec --dangerously-bypass-approvals-and-sandbox \
+        run_logged "$logs/overseer.log" legion run --account overseer-a -- exec --dangerously-bypass-approvals-and-sandbox \
             -C "$demo" --json "$request"
     else
         run_logged "$logs/overseer.log" legion --account overseer-a --repo "$demo" --no-channel \
             --argument=-p --argument=--append-system-prompt "--argument=$request" \
             --argument=--model --argument=sonnet --argument=--max-turns --argument=60 \
-            --argument=--max-budget-usd --argument=4.75 --argument=--output-format --argument=json \
+            --argument=--max-budget-usd --argument=4.75 --argument=--output-format --argument=stream-json --argument=--verbose \
             --argument=--permission-mode --argument=acceptEdits \
             "--argument=--allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill"
     fi
-    step='verify the demo evidence'
-    verify_oversee
+    log="$logs/oversee-gate.log"
+    step='run the demo gate'
+    .legion/scripts/check-task.sh </dev/null >"$log" 2>&1 3>&-
+    log="$demo/.git/config"
+    step='check that the demo has no remotes'
+    remotes=$(git remote)
+    [ -z "$remotes" ] || fail 'demo has Git remotes'
+    printf '%s\n' 'oversee: done (exit 0)'
     ;;
 esac

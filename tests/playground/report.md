@@ -28,7 +28,7 @@ and expected line or exit code. Lifecycle tests go in
 `tests/python/legion/test_lifecycle.py` and playground tests in
 `tests/python/test_playground.py`.
 
-## Usage loop
+## Usage loop (usage runs only)
 
 | Stage | Result | Evidence |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ and expected line or exit code. Lifecycle tests go in
 | Review verdict and running row cleared | | |
 | Lease released | | |
 
-## Cost and safety
+## Cost and safety (usage runs only)
 
 For the usage loop, record the token and cost fields printed by each CLI.
 The judge records the exact container name and gives the host overseer the

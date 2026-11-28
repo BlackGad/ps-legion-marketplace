@@ -951,7 +951,7 @@ def test_add_declines_without_editing(lifecycle: Lifecycle, answer: str) -> None
 
 def test_status_after_install_names_add(lifecycle: Lifecycle) -> None:
     lifecycle.install()
-    ordered(lifecycle.invoke("status").output, "no legion settings yet", "legion add <tool>")
+    ordered(lifecycle.invoke("status").output, "No legion settings yet", "legion add <tool>")
 
 
 def test_catalog_accepts_legacy_installer(lifecycle: Lifecycle) -> None:

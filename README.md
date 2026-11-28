@@ -50,9 +50,9 @@ For an alternate user folder, see [what to pass to `legion --home`](plugins/legi
 
 `legion status` lists outlanders separately from accounts. An outlander is the owner's default `~/.claude`, `~/.codex`, or `~/.copilot` folder when that tool's stock command is on PATH. Install puts Legion there for first setup and the owner's own work. The optional llm-wiki plugin goes into Legion accounts only. When setup can reuse the knowledge hub or an account's pinned wiki plugin, its results show `already done` for that target.
 
-Repository setup offers [Private (default) or Shared](plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage for notes and history. Setup seeds new handoffs with LF line endings. A clean overseer lease release also cleans up its temporary takeover guard.
+Repository setup offers [Private (default) or Shared](plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage for notes and history.
 
-In a Legion-launched session, `legion lease take` uses the session's account and tool. In a session you started yourself, use `legion lease take --tool <tool> --account <id>`.
+In a Legion-launched session, `legion lease take` uses the session's account and tool. For an explicit home override, run `legion --home <home> lease take`. In a session you started yourself, use `legion lease take --tool <tool> --account <id>`.
 
 ## What you can do
 
@@ -98,6 +98,6 @@ Legion members have your full user rights. They are instructed to stay in their 
 
 [Details for maintainers and power users](docs/reference.md).
 
-The Linux usage playground exercises a Claude or Codex overseer and a Codex member in Docker with dedicated logins. Codex uses the account's CLI default model. The playground records lease transitions through the installed Legion launcher and verifies that the lease was held for member dispatch and released before exit. The host overseer runs the cleanup and safety scan after the judge reports. See the [Linux usage playground](tests/playground/README.md#usage-run-with-real-accounts).
+[Linux usage playground](tests/playground/README.md#usage-run-with-real-accounts).
 
 License: [MIT](LICENSE).

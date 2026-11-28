@@ -127,7 +127,7 @@ def test_ids_and_kinds_are_named_options(home: Path, words: list[str]) -> None:
 @pytest.mark.parametrize("words", [add_words(), ["remove", "--id", "my-telegram"], ["check", "--kind", "telegram", "--account", "claude1"]], ids=["add", "remove", "check"])
 def test_verbs_without_settings_refuse(tmp_path: Path, capsys: pytest.CaptureFixture[str], words: list[str]) -> None:
     assert legion(tmp_path, *words) == 1
-    assert capsys.readouterr().err == f'No legion settings yet in "{tmp_path}". Add an agent first.\n'
+    assert capsys.readouterr().err == f'No legion settings yet at "{tmp_path / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.\n'
     assert not settings_path(tmp_path).exists()
 
 

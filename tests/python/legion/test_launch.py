@@ -193,27 +193,31 @@ def start_wrapper(home: Path, code: str) -> subprocess.Popen[str]:
 
 
 @pytest.mark.parametrize(
-    ("options", "tool", "account"),
+    ("options", "tool", "account", "explicit_home"),
     [
-        ([], "claude", "codex-a"),
-        (["--tool", "codex"], "codex", "codex-a"),
-        (["--account", "other-a"], "claude", "other-a"),
-        (["--tool", "codex", "--account", "other-a"], "codex", "other-a"),
+        ([], "claude", "codex-a", False),
+        ([], "claude", "codex-a", True),
+        (["--tool", "codex"], "codex", "codex-a", False),
+        (["--account", "other-a"], "claude", "other-a", False),
+        (["--tool", "codex", "--account", "other-a"], "codex", "other-a", False),
     ],
 )
-def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, options: list[str], tool: str, account: str) -> None:
+def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, options: list[str], tool: str, account: str, explicit_home: bool) -> None:
     save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     # The fake can give itself an agent process name on Linux. Elsewhere, pass its PID explicitly.
+    home_option = ["--home", str(tmp_path)] if explicit_home else []
     code = f"""
 import os, subprocess, sys
 from pathlib import Path
+if {explicit_home!r}:
+    os.environ['LEGION_HOME'] = {str(tmp_path / "other-home")!r}
 if sys.platform == 'linux':
     Path('/proc/self/comm').write_text('fake-agent')
     owner = []
 else:
     owner = ['--process-id', str(os.getpid())]
 raise SystemExit(subprocess.call([
-    {sys.executable!r}, '-c', {RUNNER!r}, 'lease', 'take', *owner, *{options!r},
+    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'lease', 'take', *owner, *{options!r},
 ], cwd={str(tmp_path)!r}, timeout=20))
 """
     with start_wrapper(tmp_path, code) as wrapper:
