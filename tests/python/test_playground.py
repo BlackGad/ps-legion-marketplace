@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import tarfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -217,11 +218,13 @@ def test_codex_usage_stages_call_the_fake_accounts(tmp_path: Path) -> None:
     local_bin.mkdir(parents=True)
     (tmp_path / "demo").mkdir()
     (tmp_path / "tools").mkdir()
-    write(tmp_path / "tools", "deadline", str(2**31 - 1))
+    write(tmp_path / "tools", "deadline", str(int(time.time()) + 1800))
     script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8").replace("/work/", f"{tmp_path}/").replace("/opt/usage/", f"{tmp_path}/tools/")
     write(tmp_path, "usage-loop.sh", script)
     write(local_bin, "legion", '#!/bin/sh\nprintf "%s\\n" "$@" >>"$HOME/calls"\nprintf "%s\\n" USAGE_OK\n')
-    (local_bin / "legion").chmod(0o700)
+    write(local_bin, "timeout", '#!/bin/sh\nset -eu\ntest "$1" = --signal=KILL\ntest "$2" -gt 0 && test "$2" -le 1800\nshift 2\nexec "$@"\n')
+    for command in ("legion", "timeout"):
+        (local_bin / command).chmod(0o700)
     env = {"PATH": "/usr/bin", "HOME": str(tmp_path)}
     for stage in ("ping", "oversee"):
         result = subprocess.run(["/bin/sh", str(tmp_path / "usage-loop.sh"), stage], env=env, capture_output=True, text=True, check=True)
