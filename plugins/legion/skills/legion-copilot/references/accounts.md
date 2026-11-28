@@ -1,15 +1,15 @@
 # Copilot CLI accounts
 
-Add and adopt through `legion add`, as [create.md](../../legion-personalisation/references/create.md) describes, and follow the [shared account rules](../../legion-personalisation/references/fields.md#account-setup). For a new folder the owner logs in once by starting `copilot` with `COPILOT_HOME` set to the account's folder; setup's `log in:` column shows the command. Never handle tokens or credential files.
+Create an account with `legion add`, as [create.md](../../legion-personalisation/references/create.md) describes, and follow the [shared account rules](../../legion-personalisation/references/fields.md#account-setup). The owner logs in once by starting `copilot` with `COPILOT_HOME` set to the account's folder; setup's `log in:` column shows the command. Never handle tokens or credential files.
 
 ## Foundry agent
 
 Use this flow instead of the subscription login flow above. One agent uses one endpoint. Copilot Foundry agents support **Claude deployments only**. GPT deployments are out of scope. Use `legion --home <home>` for an alternate home.
 
-Use these commands for a Foundry provider configuration request; ordinary setup can adopt an existing folder and keep its provider settings. Ask the model question and discover deployments as [Foundry model mapping](../../legion-personalisation/references/foundry-models.md) says. These examples show explicit choices:
+Use these commands for a Foundry provider configuration request. Ask the model question and discover deployments as [Foundry model mapping](../../legion-personalisation/references/foundry-models.md) says. These examples show explicit choices:
 
 ```powershell
-legion account add --id <id> --tool copilot --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment claude-opus-x --deployment claude-sonnet-x --default claude-opus-x
+legion add copilot --id <id> --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment claude-opus-x --deployment claude-sonnet-x --default claude-opus-x
 ```
 
 Add writes the provider entry. It writes no persistent Copilot provider config. The provider default must name a configured deployment. The runner leaves run-time model selection to the account's CLI default unless owner notes name a model or allow a tier; follow [Foundry routing](../../legion-overseer/references/task-loop.md#foundry-runs). Repeating the same id, tool, provider, and endpoint prints `skip: account <id> (already done)`.

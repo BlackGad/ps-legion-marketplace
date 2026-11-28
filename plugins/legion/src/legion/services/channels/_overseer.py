@@ -4,32 +4,45 @@
 import base64
 import fnmatch
 import os
+import re
 import shutil
 import subprocess
 import sys
 import uuid
+from collections.abc import Callable
+from contextlib import redirect_stderr, suppress
 from pathlib import Path
 from typing import Optional
 
 import click
+import psutil
 from pydantic import BaseModel, Field, TypeAdapter
 
 from legion.services.channels import _bridge, _channel
 from legion.services.repository import _lease, _repository
 from legion.core import (
     _home,
+    _process,
     _run,
     _settings_io,
+    _stop_event,
     _validate,
 )
 from legion.core._atomic_write import atomic_write_bytes
+from legion.services.accounts import _launchers
+from legion.services.accounts._launchers import LauncherError
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launch import run_account
 from legion.core._settings_models import Agent, PersonalisationSettings
 
+if sys.platform != "win32":
+    import pty
+    import select
+
 WINDOWS = sys.platform == "win32"
 SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
-PARENT_VARIABLES = ("NO_COLOR", "TERM", "CLAUDECODE", "CLAUDE_CODE_*", "LEGION_ROLE", "LEGION_TASK")
+PARENT_VARIABLES = ("NO_COLOR", "TERM", "CLAUDECODE", "CLAUDE_CODE_*", "LEGION_ROLE", "LEGION_TASK", "TELEGRAM_STATE_DIR", "TELEGRAM_BOT_TOKEN")
+CONVERSATION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
 
 class OverseerError(Exception):
@@ -87,7 +100,7 @@ def save_last(repo: Path, home: Path, last: LastLaunch) -> None:
 
 def _select(settings: PersonalisationSettings, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], last: Optional[str]) -> Agent:
     if account:
-        selected = _channel._agent(settings, account)
+        selected = _channel.require_agent(settings, account)
         if tool and selected.tool != tool:
             raise OverseerError(f"account '{account}' is a {selected.tool} account, not {tool}")
         return selected
@@ -123,6 +136,8 @@ def _default_channel(settings: PersonalisationSettings, agent: Agent) -> tuple[s
 
 
 def _session(saved_session: str, agent: Agent, home: Path) -> tuple[str, bool]:
+    if agent.tool in ("codex", "copilot") and CONVERSATION_ID.fullmatch(saved_session):
+        return saved_session, True
     if agent.tool == "codex":
         return "last", bool(saved_session)
     if agent.tool != "claude":
@@ -132,6 +147,14 @@ def _session(saved_session: str, agent: Agent, home: Path) -> tuple[str, bool]:
     if saved_session and projects.is_dir() and any((folder / f"{saved_session}.jsonl").is_file() for folder in projects.iterdir()):
         return saved_session, True
     return str(uuid.uuid4()), False
+
+
+def _resume_arguments(tool: str, session: str) -> list[str]:
+    if tool == "claude":
+        return ["--resume", session]
+    if tool == "copilot":
+        return [f"--resume={session}"]
+    return ["resume", "--last" if session == "last" else session]
 
 
 def _launch(settings: PersonalisationSettings, agent: Agent, channels: tuple[str, ...], arguments: tuple[str, ...], session: str, resume: bool, repo: Path, home: Path) -> Launch:
@@ -170,7 +193,7 @@ def _launch(settings: PersonalisationSettings, agent: Agent, channels: tuple[str
             launch.bot_folder = str(folder)
             launch.bridge = [sys.executable, "-m", "legion.cli", "--home", str(home), "telegram", "bridge", "--channel", binding.id, "--repo", str(repo)]
     if resume:
-        launch.arguments.extend(["--resume", session] if agent.tool == "claude" else ["resume", "--last"])
+        launch.arguments.extend(_resume_arguments(agent.tool, session))
     elif agent.tool == "claude" and session:
         launch.arguments.extend(["--session-id", session])
     launch.arguments.extend([*arguments, *channel_args, *tool.overseer_args])
@@ -228,7 +251,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
 
 def _prepare_repository(repo: Path, home: Path) -> Optional[Path]:
     try:
-        repo = _repository._code_root(repo)
+        repo = _repository.code_root(repo)
     except _repository.RepositoryError:
         raise OverseerError("not a git repository; run legion inside one") from None
     if not _home.settings_path(home).is_file():
@@ -295,12 +318,135 @@ def run(
     save_last(repo, home, saved)
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {selected.id}, channel {', '.join(channels) or 'none'}")
     code = start_launch(repo, launch, in_place=owner_launch)
+    if _stop_event.stop_raised(home):
+        return code
     if code:
         save_last(repo, home, saved.model_copy(update={"session": ""}))
         click.echo(f"the launch failed with exit code {code}", err=True)
     else:
         click.echo(f"launched {selected.id} ({selected.tool}) in {repo}" + "".join(f" channel {channel}" for channel in channels))
     return code
+
+
+def _check_live_launch(pid: int, repo: Path, launch: Launch, tool: str, session: str, config: tuple[str, Path]) -> None:
+    # The legacy launcher keeps one history entry per repository. Verify that entry against the lease owner.
+    try:
+        process = psutil.Process(pid)
+        actual = process.cmdline()[:-1]  # the startup prompt
+        environment = process.environ()
+        cwd = _home.resolve_directory(Path(process.cwd()))
+    except (psutil.Error, NotImplementedError) as error:
+        raise ValueError("Could not verify the live overseer launch") from error
+    prefix = _resume_arguments(tool, session)
+    arguments = launch.arguments[len(prefix) : -1]
+    if tool == "claude":
+        # The active conversation started either with --session-id or --resume.
+        arguments = [session, *arguments]
+        if len(actual) <= len(arguments) or actual[-len(arguments) - 1] not in ("--session-id", "--resume"):
+            raise ValueError("The live Claude conversation does not match the saved launch")
+    if not _home.same_path(cwd, repo) or (arguments and actual[-len(arguments) :] != arguments):
+        raise ValueError("The live overseer repository or arguments do not match the saved launch")
+    variable, folder = config
+    expected = launch.environment | {variable: str(folder)}
+    for name, value in expected.items():
+        actual_path = environment.get(name)
+        if not actual_path or not _home.same_path(_home.resolve_directory(Path(actual_path)), _home.resolve_directory(Path(value))):
+            raise ValueError("The live overseer account or channel folder does not match the saved launch")
+    if "TELEGRAM_STATE_DIR" not in expected and environment.get("TELEGRAM_STATE_DIR"):
+        raise ValueError("The live Telegram channel does not match the saved launch")
+
+
+def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> tuple[LastLaunch, Launch]:
+    current = _lease.state(repo)
+    lease = current.lease
+    if current.state != "held" or lease is None or lease.pid != pid or not _stop_event.has_registered_ancestor(home, pid=pid):
+        raise ValueError("Self-update requires the live overseer lease under its Legion launcher")
+    saved = load_last(repo, home)
+    if saved is None or saved.account != lease.account:
+        raise ValueError("The saved launch does not match this overseer lease")
+    settings = _settings_io.load(home)
+    agent = _channel.require_agent(settings, saved.account)
+    if agent.tool != lease.tool:
+        raise ValueError("The saved account tool does not match this overseer lease")
+    if session_id is not None and agent.tool != "copilot":
+        raise ValueError("--session-id is only used for Copilot self-update")
+    tool = get_tool(agent.tool)
+    _launchers.target(agent, tool, home)
+    if agent.tool == "claude":
+        session, resume = _session(saved.session, agent, home)
+        if not resume:
+            raise ValueError("The current Claude conversation has not been saved yet")
+    else:
+        session = (lease.session or "") if agent.tool == "codex" else (session_id or "")
+    if not CONVERSATION_ID.fullmatch(session):
+        raise ValueError("Need the current conversation ID (use /session id and --session-id for Copilot)")
+    resume_flags = {"--resume", "--continue", "--session-id"}
+    resume_flags.update(("-r", "-c") if agent.tool == "claude" else ("resume",) if agent.tool == "codex" else ())
+    if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
+        raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
+    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home)
+    _check_live_launch(pid, repo, launch, agent.tool, session, (tool.config_env, _home.home_path(agent.config_dir, home)))
+    return saved.model_copy(update={"session": session}), launch
+
+
+def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callable[[int, Callable[[], int | None]], None]) -> None:
+    launch.arguments[-1] = prompt
+    if sys.platform == "win32":
+        print(line, flush=True)
+        payload = base64.urlsafe_b64encode(launch.model_dump_json().encode("utf-8")).decode("ascii")
+        child = subprocess.Popen([sys.executable, "-m", __name__, str(repo), payload], cwd=repo)
+        try:
+            _observe_start(child.pid, child.poll, observe)
+        except BaseException:
+            with suppress(subprocess.TimeoutExpired):
+                child.wait(timeout=1)
+            raise
+        child.wait()
+        return
+
+    # An interactive CLI needs a controlling terminal even when the requesting command was piped.
+    pid, terminal = pty.fork()
+    if not pid:
+        try:
+            with redirect_stderr(sys.__stderr__):
+                code = start_launch(repo, launch, in_place=True)
+        except (LauncherError, _settings_io.SettingsError, OverseerError, OSError, ValueError):
+            code = 1
+        os._exit(code)
+    code = None
+
+    def poll() -> int | None:
+        nonlocal code
+        with suppress(OSError):
+            if select.select([terminal], [], [], 0)[0]:
+                os.read(terminal, 4096)
+        if code is None:
+            waited, status = os.waitpid(pid, os.WNOHANG)
+            if waited:
+                code = os.waitstatus_to_exitcode(status)
+        return code
+
+    try:
+        _observe_start(pid, poll, observe)
+        # Drain the terminal without recording conversation output or credentials.
+        with suppress(OSError):
+            while os.read(terminal, 4096):
+                pass
+        if code is None:
+            os.waitpid(pid, 0)
+    finally:
+        os.close(terminal)
+        with suppress(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+
+
+def _observe_start(pid: int, poll: Callable[[], int | None], observe: Callable[[int, Callable[[], int | None]], None]) -> None:
+    try:
+        observe(pid, poll)
+    except BaseException:
+        with suppress(psutil.Error, OSError):
+            _process.end_tree(psutil.Process(pid))
+        raise
 
 
 # The new terminal runs this already prepared launch; selection and saving happen only in its parent.

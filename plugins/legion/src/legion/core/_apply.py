@@ -1,0 +1,105 @@
+# Apply an approved plan and report each step's result.
+
+import os
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import click
+
+Say = Callable[[str], None]
+
+
+@dataclass
+class StepResult:
+    result: str
+    summary: str
+
+
+@dataclass
+class Step:
+    line: str
+    target: str
+    folder: Path
+    run: Callable[[Say], str | StepResult]
+    needs_yes: bool = True
+    stop_on_failure: bool = False
+
+
+@dataclass
+class Plan:
+    name: str
+    steps: list[Step] = field(default_factory=list)
+    notices: list[str] = field(default_factory=list)
+    dry_run: bool = False
+    summary: str | None = None
+    source_label: str | None = None
+
+
+@dataclass
+class Results:
+    failures: list[tuple[str, str]]
+
+    @property
+    def exit_code(self) -> int:
+        return int(bool(self.failures))
+
+
+def _approved() -> bool:
+    click.echo("Apply? [y/N]")
+    try:
+        answer = sys.stdin.readline() if sys.stdin is not None else ""
+    except (EOFError, OSError, ValueError):
+        answer = ""
+    return answer.strip().lower() in ("y", "yes")
+
+
+def apply(changes: Plan, *, yes: bool = False, say: Say = click.echo, errors: tuple[type[Exception], ...] = (OSError,), on_step: Callable[[Step], None] | None = None) -> Results:
+    results = Results([])
+    for notice in changes.notices:
+        say(notice)
+    if not changes.steps:
+        say("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.")
+        return results
+    say(f"{changes.name.capitalize()} plan:")
+    if changes.source_label:
+        say(f"  Source: {changes.source_label}")
+    for step in changes.steps:
+        say(f"  {step.line}")
+    if not (yes or changes.dry_run) and any(step.needs_yes for step in changes.steps) and not _approved():
+        flag = "-Yes" if os.environ.get("LEGION_BOOTSTRAP_POWERSHELL") == "1" else "--yes"
+        say(f"Nothing changed. Run again with {flag} to apply.")
+        return results
+
+    rows = [("Target", "Folder", "Result")]
+    summary = changes.summary
+    for step in changes.steps:
+        if on_step is not None:
+            on_step(step)
+        say(step.line)
+        try:
+            outcome = step.run(say)
+        except errors as error:
+            result = f"failed: {' '.join(str(error).split())}"
+            results.failures.append((step.target, result))
+            if step.stop_on_failure:
+                rows.append((step.target, str(step.folder), result))
+                break
+        else:
+            if isinstance(outcome, StepResult):
+                result, summary = outcome.result, outcome.summary
+            else:
+                result = outcome
+        rows.append((step.target, str(step.folder), result))
+    if not changes.dry_run or results.failures:
+        say("Results:")
+        target_width = max(len(row[0]) for row in rows)
+        folder_width = max(len(row[1]) for row in rows)
+        for target, folder, result in rows:
+            say(f"{target.ljust(target_width)}  {folder.ljust(folder_width)}  {result}")
+        outcome = f"{changes.name.capitalize()} {'failed' if results.failures else 'completed'}."
+        say(summary if summary and not results.failures else outcome)
+    else:
+        say("Nothing changed (dry run).")
+    return results

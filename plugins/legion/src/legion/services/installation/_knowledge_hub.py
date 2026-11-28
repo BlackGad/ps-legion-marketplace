@@ -1,6 +1,5 @@
 import json
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Literal
 
@@ -12,6 +11,7 @@ from legion.core._home import (
     resolve_directory,
     same_path,
 )
+from legion.core._run import RunResult, run_command
 from legion.core._validate import read_text
 
 HUB_PATH = "~/.legion/knowledge"
@@ -20,6 +20,10 @@ HUB_FILES = {
     "_index.md": "# Knowledge hub\n\n| Wiki | Description |\n| --- | --- |\n",
     "log.md": "# Knowledge hub log\n",
 }
+
+
+class KnowledgeError(ValueError):
+    pass
 
 
 def is_repository(home: Path) -> bool:
@@ -44,8 +48,10 @@ def _pointer(path: Path) -> dict[str, object]:
         data = json.loads(read_text(path))
     except FileNotFoundError:
         return {}
+    except ValueError as error:
+        raise KnowledgeError(str(error)) from error
     if not isinstance(data, dict):
-        raise TypeError("llm-wiki config must be a JSON object")
+        raise KnowledgeError("llm-wiki config must be a JSON object")
     return data
 
 
@@ -62,33 +68,33 @@ def _write_pointer(path: Path, data: dict[str, object], previous: dict[str, obje
     atomic_write_bytes(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), verify=lambda: _pointer(path) == previous)
 
 
-def _git(hub: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([shutil.which("git") or "git", *args], cwd=hub, capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False)
+def _git(hub: Path, *args: str) -> RunResult:
+    return run_command(shutil.which("git") or "git", args, cwd=hub)
 
 
 def _has_identity(hub: Path) -> bool:
-    return all(_git(hub, "config", key).stdout.strip() for key in ("user.name", "user.email"))
+    return all(_git(hub, "config", key).output.strip() for key in ("user.name", "user.email"))
 
 
 def _run(hub: Path, *args: str) -> None:
     result = _git(hub, *args)
-    if result.returncode != 0:
-        raise RuntimeError(f"git failed: {result.stderr.strip()}")
+    if result.exit_code != 0:
+        raise KnowledgeError(f"git failed: {result.error.strip()}")
 
 
 def _is_own_repository(hub: Path) -> bool:
     result = _git(hub, "rev-parse", "--show-toplevel")
-    return result.returncode == 0 and same_path(resolve_directory(Path(result.stdout.strip())), resolve_directory(hub))
+    return result.exit_code == 0 and same_path(resolve_directory(Path(result.output.strip())), resolve_directory(hub))
 
 
-def _track(hub: Path, lines: list[str]) -> None:
+def _track(hub: Path, lines: list[str]) -> bool:
     if shutil.which("git") is None:
         lines.append("knowledge: git is not installed, so the hub has no history yet (knowledge still works)")
-        return
+        return False
     own = _is_own_repository(hub)
-    if own and _git(hub, "rev-parse", "--verify", "HEAD").returncode == 0:
+    if own and _git(hub, "rev-parse", "--verify", "HEAD").exit_code == 0:
         lines.append("skip: knowledge hub git repository (already done)")
-        return
+        return False
     if not own:
         _run(hub, "init")
     ignore = hub / ".gitignore"
@@ -102,9 +108,10 @@ def _track(hub: Path, lines: list[str]) -> None:
     _run(hub, "add", "-A")
     _run(hub, "commit", "-m", "chore: start the knowledge hub history")
     lines.append("done: knowledge hub git repository")
+    return True
 
 
-def initialize(home: Path, lines: list[str]) -> None:
+def initialize(home: Path, lines: list[str]) -> bool:
     hub = home_path(HUB_PATH, home)
     changed = not (hub / "topics").is_dir()
     (hub / "topics").mkdir(parents=True, exist_ok=True)
@@ -117,7 +124,7 @@ def initialize(home: Path, lines: list[str]) -> None:
             pass
     lines.append("done: knowledge hub" if changed else "skip: knowledge hub (already done)")
 
-    _track(hub, lines)
+    tracked = _track(hub, lines)
 
     path = home / ".config/llm-wiki/config.json"
     data = _pointer(path)
@@ -125,10 +132,12 @@ def initialize(home: Path, lines: list[str]) -> None:
     if not value:
         _write_pointer(path, {**data, "hub_path": HUB_PATH}, data)
         lines.append("done: llm-wiki hub pointer")
+        changed = True
     elif _matches(value, home):
         lines.append("skip: llm-wiki hub pointer (already done)")
     else:
         lines.append(f"knowledge: keeping the existing llm-wiki hub pointer to {value}")
+    return changed or tracked
 
 
 def purge(home: Path, lines: list[str]) -> None:
@@ -145,5 +154,5 @@ def purge(home: Path, lines: list[str]) -> None:
                 _write_pointer(path, remaining, data)
             elif _pointer(path) == data:
                 path.unlink(missing_ok=True)
-    except (OSError, ValueError, TypeError, RuntimeError) as error:
+    except (OSError, KnowledgeError) as error:
         lines.append(f"knowledge: could not clean up the llm-wiki pointer: {error}")

@@ -48,10 +48,12 @@ def home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def repo(tmp_path: Path) -> Path:
     repo = tmp_path / "my project"
     repo.mkdir()
-    monkeypatch.setattr(_repository, "_code_root", lambda _path: repo.resolve())
+    git = shutil.which("git")
+    assert git
+    subprocess.run([git, "-C", str(repo), "init", "--quiet"], check=True)
     project = repo / ".legion/configuration/project.json"
     project.parent.mkdir(parents=True)
     project.write_text('{"schemaVersion":1}', encoding="utf-8")
@@ -134,10 +136,7 @@ def test_fresh_home_stops_before_setup(repo: Path, tmp_path: Path, launched: lis
 
 
 def test_not_git_writes_nothing(home: Path, tmp_path: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
-    def no_root(_path: Path) -> Path:
-        raise _repository.RepositoryError("fixture has no repository")
-
-    monkeypatch.setattr(_repository, "_code_root", no_root)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     with pytest.raises(_overseer.OverseerError, match="not a git repository"):
         _overseer.run(tmp_path, home)
     assert not history(home).exists()

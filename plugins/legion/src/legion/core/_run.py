@@ -8,9 +8,11 @@ import signal
 import subprocess
 import sys
 import sysconfig
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from pydantic import BaseModel, ConfigDict
 
@@ -18,6 +20,21 @@ from legion.core._home import resolve_directory, same_path
 
 # After a timeout kill, how long to wait for the pipes to close; a process that left the tree can hold them.
 DRAIN_SECONDS = 5
+_command_limit: ContextVar[float | None] = ContextVar("command_limit", default=None)
+
+
+class CommandTimeoutError(Exception):
+    pass
+
+
+# Bound each child command and keep its raw output away from progress callbacks.
+@contextmanager
+def bound_commands(seconds: float) -> Iterator[None]:
+    token = _command_limit.set(seconds)
+    try:
+        yield
+    finally:
+        _command_limit.reset(token)
 
 
 def display_command(words: Sequence[str]) -> str:
@@ -57,13 +74,27 @@ def run_foreground(command: str, arguments: Sequence[str]) -> int:
 
 # Return exit code -1 and timed_out when the timeout kills the process tree.
 # A .cmd or .bat runs through cmd.exe with every character kept literal; a line break cannot pass and raises ValueError.
-def run_command(command: str, arguments: Sequence[str], timeout: Optional[float] = None, env: Optional[Mapping[str, str]] = None, cwd: Optional[Path] = None) -> RunResult:
+def run_command(
+    command: str,
+    arguments: Sequence[str],
+    timeout: Optional[float] = None,
+    env: Optional[Mapping[str, str]] = None,
+    cwd: Optional[Path] = None,
+    *,
+    progress: Callable[[str], None] | None = None,
+) -> RunResult:
+    limit = _command_limit.get()
+    if limit is not None:
+        timeout = limit if timeout is None else min(timeout, limit)
+        progress = None
+    if progress is not None and timeout is not None:
+        raise ValueError("Live output requires a command without a timeout")
     on_windows = sys.platform == "win32"
     process = subprocess.Popen(
         _native_command(command, arguments),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=subprocess.STDOUT if progress is not None else subprocess.PIPE,
         env=env,
         cwd=cwd,
         start_new_session=not on_windows,
@@ -79,6 +110,17 @@ def run_command(command: str, arguments: Sequence[str], timeout: Optional[float]
             process.communicate()
             raise
     try:
+        if progress is not None:
+            assert process.stdout is not None
+            try:
+                with process.stdout:
+                    for line in process.stdout:
+                        progress(_text(line).rstrip("\r\n"))
+                return RunResult(exit_code=process.wait(), output="", error="", timed_out=False)
+            except BaseException:
+                _kill_tree(process, job)
+                process.wait()
+                raise
         try:
             output, error = process.communicate(timeout=timeout)
             timed_out = False
@@ -99,6 +141,8 @@ def run_command(command: str, arguments: Sequence[str], timeout: Optional[float]
     finally:
         if job:
             _close_job(job)
+    if timed_out and limit is not None:
+        raise CommandTimeoutError("Child command timed out")
     return RunResult(exit_code=-1 if timed_out else process.returncode, output=_text(output), error=_text(error), timed_out=timed_out)
 
 

@@ -84,7 +84,7 @@ def _registered_processes(home: Path, *, discard_stale: bool = True) -> list[psu
             if pid > 0:
                 process = psutil.Process(pid)
                 started = datetime.fromtimestamp(process.create_time(), UTC)
-                if (started <= written or _process.same_start_time(started, written)) and _still_running(process):
+                if (started <= written or _process.same_start_time(started, written)) and still_running(process):
                     alive.append(process)
                     continue
         except (OSError, ValueError, OverflowError, psutil.Error):
@@ -100,14 +100,14 @@ def running(home: Path) -> list[int]:
     return [process.pid for process in _registered_processes(home)]
 
 
-def has_registered_ancestor(home: Path) -> bool:
+def has_registered_ancestor(home: Path, *, pid: int | None = None) -> bool:
     if not owner_path_safe(run_folder(home), home):
         return False
-    ancestors = {process.pid for process in _process.ancestors(os.getpid())}
+    ancestors = {process.pid for process in _process.ancestors(os.getpid() if pid is None else pid)}
     return any(process.pid in ancestors for process in _registered_processes(home, discard_stale=False))
 
 
-def _still_running(process: psutil.Process) -> bool:
+def still_running(process: psutil.Process) -> bool:
     try:
         return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
@@ -152,7 +152,7 @@ def stop_all(home: Path, timeout: float = WAIT_SECONDS, poll: float = 0.2, *, up
         if not alive:
             return []
         while alive:
-            alive = {process for process in alive if _still_running(process)}
+            alive = {process for process in alive if still_running(process)}
             remaining = deadline - time.monotonic()
             if remaining <= 0 and alive:
                 return sorted(process.pid for process in alive)

@@ -4,14 +4,19 @@ import os
 import re
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
-from legion.services.repository import _footprints
 from legion.core import _settings_io
 from legion.services.accounts import _launchers
 from legion.core._generated import shell_literal
-from legion.core._home import full_path, home_path, same_path
+from legion.core._home import (
+    full_path,
+    home_path,
+    owner_path_safe,
+    settings_path,
+)
 from legion.core._run import display_command
 from legion.core._settings_models import (
     NAME_PATTERN,
@@ -71,12 +76,20 @@ def _resolve_command(text: str, account: str, home: Path) -> Path:
     return command
 
 
-def _config_folder(account: str, config_dir: Optional[str], home: Path) -> Path:
-    if config_dir is None:
-        return full_path(home / ".legion" / "agents" / account)
-    folder = full_path(home_path(config_dir, home))
-    if not folder.is_dir():
-        raise AccountError("Existing account config folder does not exist.")
+def next_id(home: Path, settings: PersonalisationSettings, tool: str) -> str:
+    number = 1
+    while True:
+        account = f"{tool}{number}"
+        folder = home / ".legion" / "agents" / account
+        if _find(settings, account) is None and _launchers.find_command(account) is None and not os.path.lexists(folder):
+            return account
+        number += 1
+
+
+def new_folder(home: Path, account: str) -> Path:
+    folder = full_path(home / ".legion" / "agents" / account)
+    if not owner_path_safe(folder, home) or (folder.exists() and (not folder.is_dir() or any(folder.iterdir()))):
+        raise AccountError(f"Account folder {folder} already has data; choose a different account id.")
     return folder
 
 
@@ -120,28 +133,47 @@ def _repair(settings: PersonalisationSettings, existing: Agent, tool: ToolDescri
     return lines or [f"skip: account {existing.id} (already done)"]
 
 
-def add_subscription(home: Path, account: str, tool_id: str, command: Optional[str], config_dir: Optional[str]) -> list[str]:
+def add_subscription(home: Path, account: str, tool_id: str) -> list[str]:
     _check_id(account)
     tool = get_tool(tool_id)
-    real = _resolve_command(command, account, home) if command is not None else None
-    folder = _config_folder(account, config_dir, home)
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
         existing = _find(settings, account)
-        if existing is not None and existing.provider is None and existing.tool == tool_id and same_path(full_path(home_path(existing.config_dir, home)), folder):
-            return _repair(settings, existing, tool, real, folder, home)
+        if existing is not None and existing.provider is None and existing.tool == tool_id:
+            return _repair(settings, existing, tool, None, full_path(home_path(existing.config_dir, home)), home)
         check_new_id(settings, account)
-        agent = Agent.model_construct(id=account, tool=tool_id, config_dir=str(folder), command=_stored_command(real, tool))
+        folder = new_folder(home, account)
+        agent = Agent.model_construct(id=account, tool=tool_id, config_dir=str(folder))
         _launchers.target(agent, tool, home)
+        folder.mkdir(parents=True, exist_ok=True)
         settings.agents.append(agent)
         _settings_io.save_locked(home, settings)
-        folder.mkdir(parents=True, exist_ok=True)
-    if config_dir is not None:
-        return [f"Existing account folder kept at {config_dir}; open it with 'legion --account {account}'."]
-    return [f"Log in once: {login_command(tool, folder, _stored_command(real, tool), home)}"]
+    return [f"Log in once: {login_command(tool, folder, None, home)}"]
+
+
+def configure_subscription(home: Path, account: str, tool_id: str, command: str | None) -> list[str]:
+    tool = get_tool(tool_id)
+    if not settings_path(home).is_file():
+        raise AccountError(f"Unknown account '{account}'. Create it with legion add {tool_id}.")
+    with _settings_io.writer(home):
+        settings = _settings_io.load(home)
+        existing = _find(settings, account)
+        if existing is None:
+            raise AccountError(f"Unknown account '{account}'. Create it with legion add {tool_id}.")
+        if existing.tool != tool_id or existing.provider is not None:
+            raise AccountError(f"account '{account}' already exists with other values")
+        real = _resolve_command(command, account, home) if command is not None else None
+        return _repair(settings, existing, tool, real, full_path(home_path(existing.config_dir, home)), home)
 
 
 def add_foundry(home: Path, account: str, tool_id: str, endpoint: str, names: list[str], default: Optional[str], aliases: Optional[list[str]], use_standard: bool, list_only: bool) -> list[str]:
+    change = prepare_foundry(home, account, tool_id, endpoint, names, default, aliases, use_standard, list_only)
+    return change if isinstance(change, list) else change()
+
+
+def prepare_foundry(
+    home: Path, account: str, tool_id: str, endpoint: str, names: list[str], default: Optional[str], aliases: Optional[list[str]], use_standard: bool, list_only: bool
+) -> list[str] | Callable[[], list[str]]:
     _check_id(account)
     tool = get_tool(tool_id)
     if tool.foundry is None or tool_id not in RECIPES:
@@ -153,17 +185,24 @@ def add_foundry(home: Path, account: str, tool_id: str, endpoint: str, names: li
         return [f"skip: account {account} (already done)"]
     if not list_only:
         check_new_id(before, account)
+        new_folder(home, account)
     discovery = _discovery.discover(endpoint, tool)
     if list_only:
         return [_discovery.listing(discovery, []).model_dump_json(indent=2)]
     provider = _discovery.provider_block(endpoint, tool, names, default, aliases, discovery, use_standard=use_standard)
-    with _settings_io.writer(home, require_existing=False):
-        settings = _settings_io.load_or_empty(home)
-        check_new_id(settings, account)
-        agent = Agent.model_validate({"id": account, "tool": tool_id, "configDir": str(home / ".legion" / "agents" / account), "provider": provider.model_dump(by_alias=True, exclude_none=True)})
-        settings.agents.append(agent)
-        _save_foundry_locked(home, settings, agent)
-    return [f"Start it with 'legion --account {account}'; it signs in to Azure through az when needed."]
+
+    def save() -> list[str]:
+        with _settings_io.writer(home, require_existing=False):
+            settings = _settings_io.load_or_empty(home)
+            check_new_id(settings, account)
+            folder = new_folder(home, account)
+            folder.mkdir(parents=True, exist_ok=True)
+            agent = Agent.model_validate({"id": account, "tool": tool_id, "configDir": str(folder), "provider": provider.model_dump(by_alias=True, exclude_none=True)})
+            settings.agents.append(agent)
+            _save_foundry_locked(home, settings, agent)
+        return [f"Start it with 'legion --account {account}'; it signs in to Azure through az when needed."]
+
+    return save
 
 
 def _save_foundry_locked(home: Path, settings: PersonalisationSettings, agent: Agent) -> None:
@@ -214,13 +253,6 @@ def _rebind(settings: PersonalisationSettings, account: str, new_id: Optional[st
             channel.accounts = [new_id if name == account else name for name in channel.accounts]
 
 
-def _move_footprints(home: Path, account: str, new_id: str) -> list[str]:
-    for entry in _footprints.read(home).entries:
-        if entry.kind == "folder" and f"account:{account}" in entry.owners:
-            _footprints.add(home, "folder", entry.path, f"account:{new_id}")
-    return _footprints.remove_owner(home, f"account:{account}")
-
-
 def rename(home: Path, account: str, new_id: str) -> list[str]:
     with _settings_io.writer(home):
         settings = _settings_io.load(home)
@@ -232,9 +264,8 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
             raise AccountError(f"unknown account '{account}'")
         _rebind(settings, account, new_id)
         old.id = new_id
-        lines = _move_footprints(home, account, new_id)
         _settings_io.save_locked(home, settings)
-    return [*lines, f"Config folder kept at {old.config_dir}; rename it yourself only if you want to."]
+    return [f"Config folder kept at {old.config_dir}; rename it yourself only if you want to."]
 
 
 def remove(home: Path, account: str) -> list[str]:
@@ -243,13 +274,7 @@ def remove(home: Path, account: str) -> list[str]:
         agent = _find(settings, account)
         if agent is None:
             return [f"skip: account remove {account} (already done)"]
-        original = settings.model_copy(deep=True)
         _rebind(settings, account, None)
         settings.agents = [other for other in settings.agents if other.id != account]
         _settings_io.save_locked(home, settings)
-        try:
-            lines = _footprints.remove_owner(home, f"account:{account}")
-        except Exception:
-            _settings_io.save_locked(home, original)
-            raise
-    return [*lines, f"Config folder kept at {agent.config_dir}."]
+    return [f"Config folder kept at {agent.config_dir}."]

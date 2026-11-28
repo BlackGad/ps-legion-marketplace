@@ -1,0 +1,209 @@
+import subprocess
+import sys
+from pathlib import Path
+from typing import Literal
+
+import pytest
+from click.testing import CliRunner, Result
+
+from legion.cli import main
+from legion.core._run import run_command
+from legion.services.repository import _lease
+
+PLAN_LAST = "  Remove .legion/"
+DONE = "Dismissed: legion is released from this repository."
+SKIP = "skip: legion in this repository (already dismissed)\n"
+
+
+def git(repo: Path, *args: str) -> str:
+    result = run_command("git", ["--literal-pathspecs", "-C", str(repo), *args])
+    assert result.exit_code == 0, result.error
+    return result.output.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "code repo"
+    path.mkdir()
+    git(path, "init", "--quiet")
+    git(path, "config", "user.name", "Fixture Owner")
+    git(path, "config", "user.email", "fixture@example.invalid")
+    (path / "AGENTS.md").write_text("owner rules\n", encoding="utf-8")
+    (path / ".gitignore").write_text("existing/\n", encoding="utf-8")
+    git(path, "add", ".")
+    git(path, "commit", "--quiet", "-m", "Fixture")
+    monkeypatch.chdir(path)
+    monkeypatch.delenv("LEGION_ROLE", raising=False)
+    return path
+
+
+def legion(*arguments: str, text: str = "") -> Result:
+    return CliRunner().invoke(main, list(arguments), input=text)
+
+
+def set_up(mode: Literal["private", "shared"]) -> None:
+    assert legion("repository", "setup", "--mode", mode).exit_code == 0
+
+
+def exclude_text(repo: Path) -> str:
+    return (repo / ".git/info/exclude").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("mode", ["private", "shared"])
+def test_dismiss_restores_the_repository(repo: Path, mode: Literal["private", "shared"]) -> None:
+    exclude_before = exclude_text(repo)
+    set_up(mode)
+    result = legion("dismiss", "--yes")
+    lines = result.output.splitlines()
+    assert result.exit_code == 0
+    assert lines[-1] == DONE
+    assert lines.index("Dismiss plan:") < lines.index(PLAN_LAST) < lines.index("Results:")
+    assert ("Warning: this repository's legion history in .legion/ is deleted with it." in lines) == (mode == "private")
+    assert not (repo / ".legion").exists()
+    assert exclude_text(repo) == exclude_before
+    assert (repo / ".gitignore").read_text(encoding="utf-8") == "existing/\n"
+    assert (repo / "AGENTS.md").read_text(encoding="utf-8") == "owner rules\n"
+    assert git(repo, "worktree", "list").count("\n") == 0
+
+
+def test_shared_changes_stay_uncommitted(repo: Path) -> None:
+    set_up("shared")
+    head = git(repo, "rev-parse", "HEAD")
+    assert legion("dismiss", "--yes").exit_code == 0
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert git(repo, "status", "--porcelain")
+
+
+@pytest.mark.parametrize(("answer", "removed"), [("y\n", True), ("n\n", False), ("", False)])
+def test_question_and_closed_input(repo: Path, answer: str, removed: bool) -> None:
+    set_up("private")
+    result = legion("dismiss", text=answer)
+    assert result.exit_code == 0
+    assert result.output.count("Apply? [y/N]") == 1
+    assert (not (repo / ".legion").exists()) == removed
+    assert (DONE in result.output) == removed
+
+
+@pytest.mark.usefixtures("repo")
+def test_repeat_skips() -> None:
+    set_up("shared")
+    assert legion("dismiss", "--yes").exit_code == 0
+    result = legion("dismiss", "--yes")
+    assert (result.exit_code, result.output) == (0, SKIP)
+
+
+@pytest.mark.usefixtures("repo")
+def test_repository_without_legion_skips() -> None:
+    result = legion("dismiss", "--yes")
+    assert (result.exit_code, result.output) == (0, SKIP)
+
+
+def test_owner_content_is_kept(repo: Path) -> None:
+    git(repo, "config", "core.autocrlf", "false")
+    (repo / "AGENTS.md").write_bytes(b"owner rules\r\n")
+    git(repo, "add", "--renormalize", ".")
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "crlf")
+    set_up("shared")
+    rules = repo / "AGENTS.md"
+    rules.write_bytes(rules.read_bytes() + b"owner tail\r\n")
+    assert legion("dismiss", "--yes").exit_code == 0
+    assert rules.read_bytes() == b"owner rules\r\nowner tail\r\n"
+
+
+def test_dismiss_keeps_existing_ignore_line_and_cleans_the_selected_rules(repo: Path) -> None:
+    ignore = repo / ".gitignore"
+    ignore.write_text("existing/\n.legion/temp/\n", encoding="utf-8")
+    custom = repo / "TEAM.md"
+    custom.write_text("team rules\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "Owner rules")
+    assert legion("repository", "setup", "--mode", "shared", "--rules-file", custom.name).exit_code == 0
+    assert "legion orchestration" in custom.read_text(encoding="utf-8")
+    assert legion("repository", "setup", "--mode", "shared", "--rules-file", custom.name).exit_code == 0
+    result = legion("dismiss", "--yes")
+    assert result.exit_code == 0
+    assert ignore.read_text(encoding="utf-8") == "existing/\n.legion/temp/\n"
+    assert "left in place: .legion/temp/" in result.output.split("Results:")[1]
+    assert custom.read_text(encoding="utf-8") == "team rules\n"
+
+
+@pytest.mark.parametrize("name", ["AGENTS.md", "CLAUDE.md", "TEAM.md"])
+def test_dismiss_shared_setup_without_edits_record(repo: Path, name: str) -> None:
+    configuration = repo / ".legion/configuration"
+    configuration.mkdir(parents=True)
+    if name == "TEAM.md":
+        (configuration / "workflow.md").write_text(f"## Repository choices\n\n- Rules file: `{name}`\n", encoding="utf-8")
+    rules = repo / name
+    rules.write_bytes(
+        b"owner rules\r\n\r\n"
+        b"## legion orchestration\r\n\r\n"
+        b"- This repo uses the legion plugin. Modes: a session is a legion member only when `LEGION_ROLE=member` is set; "
+        b"it acts as the overseer only when the owner asks to continue; otherwise it works ad hoc.\r\n"
+        b"- Tasks go to the legion accounts named in the owner's legion personalisation, not to same-tool subagents.\r\n"
+        b"- Plans and specs go to the paths recorded in `.legion/configuration/workflow.md`.\r\n"
+        b"- Fixed repo steps are scripts in `.legion/scripts/`, listed in `.legion/scripts/index.md`; use them instead of composing commands.\r\n"
+        b"\n## Owner section\n\nowner tail\n"
+    )
+    ignore = repo / ".gitignore"
+    ignore.write_text("existing/\n.legion/temp/\n.legion/docs/\n", encoding="utf-8")
+
+    result = legion("dismiss", "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert not (repo / ".legion").exists()
+    assert rules.read_bytes() == b"owner rules\r\n\n## Owner section\n\nowner tail\n"
+    assert ignore.read_text(encoding="utf-8") == "existing/\n.legion/temp/\n.legion/docs/\n"
+    results = result.output.split("Results:")[1]
+    assert ".gitignore" in results
+    assert "left in place: .legion/temp/, .legion/docs/" in results
+    assert legion("dismiss", "--yes").output == SKIP
+
+
+def test_dismiss_private_setup_without_edits_record(repo: Path) -> None:
+    inner = repo / ".legion"
+    inner.mkdir()
+    git(inner, "init", "--quiet")
+    exclude = repo / ".git/info/exclude"
+    original = exclude.read_bytes() + b".legion/\n"
+    exclude.write_bytes(original)
+
+    result = legion("dismiss", "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert not inner.exists()
+    assert exclude.read_bytes() == original
+    results = result.output.split("Results:")[1]
+    assert "Git exclude file" in results
+    assert "left in place: .legion/" in results
+
+
+def test_member_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    set_up("private")
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    result = legion("dismiss", "--yes")
+    assert result.exit_code == 1
+    assert (repo / ".legion").exists()
+
+
+def test_live_lease_of_another_session_is_refused(repo: Path) -> None:
+    set_up("private")
+    # A separate process: the test's parent can be the caller's own session, which dismiss may release.
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        _lease.take(repo, "codex", "codex-a", process_id=other.pid)
+        result = legion("dismiss", "--yes")
+    finally:
+        other.kill()
+        other.wait()
+    assert result.exit_code == 1
+    assert (repo / ".legion").exists()
+
+
+def test_lane_worktrees_are_removed(repo: Path) -> None:
+    set_up("private")
+    lane = repo / ".legion/temp/t1"
+    git(repo, "worktree", "add", "--quiet", "-b", "lane-t1", str(lane))
+    result = legion("dismiss", "--yes")
+    assert result.exit_code == 0
+    assert not (repo / ".legion").exists()
+    assert "t1" not in git(repo, "worktree", "list")

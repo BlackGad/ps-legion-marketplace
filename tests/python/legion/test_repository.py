@@ -539,7 +539,7 @@ def test_updating_a_bom_and_crlf_rules_file_keeps_its_format(tmp_path: Path) -> 
 def test_a_new_file_gets_the_umask_permissions(tmp_path: Path) -> None:
     previous = os.umask(0o022)
     try:
-        _repository._write(tmp_path / "new/file.md", "text\n")
+        _repository.write_text(tmp_path / "new/file.md", "text\n")
     finally:
         os.umask(previous)
     assert stat.S_IMODE((tmp_path / "new/file.md").stat().st_mode) == 0o644
