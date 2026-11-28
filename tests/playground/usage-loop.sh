@@ -154,7 +154,19 @@ handoff_section() {
 }
 
 verify_oversee() {
-    lease=$(legion lease status 2>"$logs/oversee-lease.log") && [ "$lease" = free ] || missing_evidence lease
+    lease=$("$HOME/.local/bin/legion" lease status --repo "$demo" 2>/dev/null) && [ "$lease" = free ] || missing_evidence lease
+    awk '
+        / -> held \| legion lease take --repo \/work\/demo --tool (claude|codex) --account overseer-a$/ && $1 ~ /^(free|stale)$/ { taken = 1 }
+        / \| legion run --account member-a( |$)/ {
+            if (!taken || $1 != "held" || dispatched) { invalid = 1; exit }
+            dispatched = 1
+        }
+        /^held -> free \| legion lease release --repo \/work\/demo$/ {
+            if (dispatched) released = 1
+            taken = 0
+        }
+        END { exit (invalid || !released) }
+    ' "$USAGE_LEASE_LOG" || missing_evidence lease
     remotes=$(git remote) && [ -z "$remotes" ] || missing_evidence remotes
     handoff=$(git show HEAD:.legion/state/handoff.md 2>/dev/null) || missing_evidence handoff
     changes=$(git status --porcelain -- .legion/state/handoff.md) && [ -z "$changes" ] || missing_evidence handoff
@@ -211,6 +223,10 @@ oversee)
     cd "$demo"
     step='record the demo base commit'
     base=$(git rev-parse --verify HEAD)
+    step='start the lease evidence log'
+    export USAGE_DEMO="$demo" USAGE_LEASE_LOG="$logs/oversee-lease.log"
+    : >"$USAGE_LEASE_LOG"
+    export PATH="/opt/usage/evidence-bin:$PATH"
     step='build the overseer request'
     report=.legion/temp/task-slugify.report.md
     member_log=.legion/temp/task-slugify.jsonl
@@ -218,7 +234,8 @@ oversee)
     request=$(cat <<PROMPT
 This is the owner's approved one-time usage playground. Continue as the Legion
 overseer in /work/demo. Read the installed overseer skill and owner notes.
-Take the repository lease and print its held status before taking any action.
+Use legion from PATH to take the repository lease, check its held status, and
+release it. Take the lease before taking any other action.
 Run one ad hoc Legion task with member-a. Ask it to explicitly read its role instructions at
 /work/legion/plugins/legion/skills/legion-member/SKILL.md and to add slugify(text)
 to text_helpers.py, using

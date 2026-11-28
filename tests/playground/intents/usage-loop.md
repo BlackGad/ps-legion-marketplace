@@ -26,12 +26,15 @@ Collect evidence from the setup output, the committed handoff history, the
 member task files under `.legion/temp/`, and the stage logs under
 `/work/usage-evidence/`. Require `oversee: evidence ok` as the script's final
 line. Record file paths and relevant status fields rather
-than copying raw transcripts. Verify that the lease was held before dispatch
-and released before exit, the running handoff row was committed before
-dispatch, `legion run` launched `member-a`, the report and member commit exist,
+than copying raw transcripts. Use `oversee-lease.log` to verify the Legion
+lease take, the recorded `legion run --account member-a` with the lease held,
+and the subsequent release. Verify that the running handoff row was committed
+before dispatch, the report and member commit exist,
 `python -m unittest` passes, the handoff records the verdict and has no running
 row, and `git remote -v` is empty. Record token usage for both accounts and
 Claude's cost fields when using Claude.
+If present, `task-slugify.report.md.last.md` is the final response saved by
+Codex's `-o` option, a fallback for the member report in the Legion run recipe.
 
 Allow 30 minutes. Claude enforces a one-turn ping and a 60-turn overseer run,
 with dollar caps. Codex uses one `exec` turn per call, with a 60-tool-call

@@ -152,6 +152,7 @@ def test_usage_start_mounts_only_selected_credentials(tmp_path: Path, monkeypatc
         assert all("/run/secrets/claude-token" not in arg for command in commands for arg in command)
     setup = next(command[-1] for command in commands if command[:3] == ("exec", "--user", "root"))
     assert ">/opt/usage/deadline" in setup
+    assert "shims/legion.py /opt/usage/evidence-bin/legion" in setup
     assert "/usr/local/bin/legion" in setup
     output = capsys.readouterr().out
     assert "Git Bash exec prefix: MSYS_NO_PATHCONV=1 docker exec -w /work/legion legion-play-linux-1" in output.splitlines()
@@ -233,6 +234,10 @@ def usage_stage(tmp_path: Path) -> Callable[[str], subprocess.CompletedProcess[s
     local_bin.mkdir(parents=True)
     (tmp_path / "demo").mkdir()
     (tmp_path / "tools").mkdir()
+    evidence_bin = tmp_path / "tools" / "evidence-bin"
+    evidence_bin.mkdir()
+    shutil.copyfile(PLAY.parent / "shims" / "legion.py", evidence_bin / "legion")
+    (evidence_bin / "legion").chmod(0o700)
     write(tmp_path / "tools", "deadline", str(int(time.time()) + 1800))
     (tmp_path / "secrets").mkdir()
     write(tmp_path / "secrets", "codex-auth", '{"fake":"fake-codex-credential"}')
@@ -241,6 +246,18 @@ def usage_stage(tmp_path: Path) -> Callable[[str], subprocess.CompletedProcess[s
         "complete-usage.sh",
         """#!/bin/sh
 set -eu
+missing=$(cat "$HOME/missing-evidence" 2>/dev/null || :)
+if [ "$missing" != take ]; then
+    legion lease take --repo "$PWD" --tool codex --account overseer-a
+fi
+if [ "$missing" != dispatch ]; then
+    legion --home "$HOME" run --account=member-a -- exec -C "$PWD" -o .legion/temp/task-slugify.report.md.last.md --json --api-key FAKE_PRIVATE
+fi
+if [ "$missing" = release ]; then
+    rm "$HOME/held"
+elif [ "$missing" != lease ]; then
+    legion lease release --repo="$PWD"
+fi
 mkdir -p .legion/state .legion/temp .legion/scripts
 printf '## State\nAd hoc task complete. Overseer verdict: accepted.\n\n## Legion running\nnone\n' >.legion/state/handoff.md
 printf 'def slugify(text): return text.lower()\n' >text_helpers.py
@@ -249,8 +266,7 @@ printf 'member report\n' >.legion/temp/task-slugify.report.md
 printf '{"type":"turn.completed"}\n' >.legion/temp/task-slugify.jsonl
 printf '#!/bin/sh\nexit 0\n' >.legion/scripts/check-task.sh
 chmod +x .legion/scripts/check-task.sh
-case "$(cat "$HOME/missing-evidence" 2>/dev/null || :)" in
-lease) touch "$HOME/held" ;;
+case "$missing" in
 running) sed -i 's/^none$/member-a/' .legion/state/handoff.md ;;
 remotes) git remote add example https://example.invalid/demo ;;
 gate) printf '#!/bin/sh\nexit 1\n' >.legion/scripts/check-task.sh ;;
@@ -269,7 +285,11 @@ git commit -qm 'Complete fake task'
         """#!/bin/sh
 set -eu
 if [ "$1" = lease ]; then
-    if [ -f "$HOME/held" ]; then printf '%s\\n' held; else printf '%s\\n' free; fi
+    case "$2" in
+    take) touch "$HOME/held" ;;
+    release) rm -f "$HOME/held" ;;
+    status) if [ -f "$HOME/held" ]; then printf '%s\\n' held; else printf '%s\\n' free; fi ;;
+    esac
     exit 0
 fi
 case " $* " in
@@ -340,6 +360,29 @@ def test_usage_codex_accounts_use_cli_defaults(tmp_path: Path, usage_stage: Call
     else:
         assert "--model\nsonnet\n" in calls
         assert "--argument=sonnet\n" in calls
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
+def test_usage_oversee_logs_lease_transitions_and_dispatch(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]]) -> None:
+    result = usage_stage("oversee")
+    assert result.returncode == 0, result.stderr
+    evidence = (tmp_path / "usage-evidence" / "oversee-lease.log").read_text(encoding="utf-8")
+    assert evidence.splitlines() == [
+        "free -> held | legion lease take --repo /work/demo --tool codex --account overseer-a",
+        "held -> - | legion run --account member-a -- exec -C /work/demo -o .legion/temp/task-slugify.report.md.last.md --json [redacted]",
+        "held -> free | legion lease release --repo /work/demo",
+    ]
+    assert "FAKE_PRIVATE" in (tmp_path / "calls").read_text(encoding="utf-8")
+    assert "FAKE_PRIVATE" not in evidence
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
+@pytest.mark.parametrize("missing", ["take", "dispatch", "release"])
+def test_usage_oversee_requires_ordered_lease_and_dispatch(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]], missing: str) -> None:
+    write(tmp_path, "missing-evidence", missing)
+    result = usage_stage("oversee")
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == ["oversee: missing lease"]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
