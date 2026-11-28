@@ -23,7 +23,10 @@ What did not work or ended wrongly: command, output, exit code, files left. "Non
 
 ## Suggested fixed tests
 
-For each real fault, one deterministic test for `tests/python/legion/test_lifecycle.py`: the command, the answers, and the line or exit code it must show.
+For each real fault, suggest one deterministic test with the command, answers,
+and expected line or exit code. Lifecycle tests go in
+`tests/python/legion/test_lifecycle.py` and playground tests in
+`tests/python/test_playground.py`.
 
 ## Usage loop
 
@@ -45,4 +48,6 @@ For each real fault, one deterministic test for `tests/python/legion/test_lifecy
 ## Cost and safety
 
 For the usage loop, record the token and cost fields printed by each CLI.
-Record the `play.py stop` safety line verbatim.
+The judge records the exact container name and gives the host overseer the
+saved report path. The host overseer runs the stop command and appends the
+`play.py stop` safety line verbatim.

@@ -231,7 +231,7 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: P
             shims = " ".join(f"/work/legion/tests/playground/shims/{secret}" for secret in names)
             write_checks = " && ".join(f"! touch -c /run/secrets/{secret} 2>/dev/null" for secret in names)
             read_checks = " && ".join(f"test -r /run/secrets/{secret}" for secret in names)
-            deadline = f' && printf "%s\\n" "$(( $(date +%s) + {intent.budget * 60} ))" >/opt/usage/deadline' if overseer == "codex" else ""
+            deadline = f'printf "%s\\n" "$(( $(date +%s) + {intent.budget * 60} ))" >/opt/usage/deadline'
             docker(
                 "exec",
                 "--user",
@@ -239,7 +239,7 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: P
                 name,
                 "sh",
                 "-c",
-                f"install -d -m 755 /opt/usage && install -m 755 {shims} /opt/usage && {write_checks}{deadline}",
+                f"install -d -m 755 /opt/usage && install -m 755 {shims} /opt/usage && {write_checks} && {deadline} && ln -s /home/owner/.local/bin/legion /usr/local/bin/legion",
             )
             docker(
                 "exec",
@@ -258,7 +258,8 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: P
     print(f"exec prefix: docker exec -w {folder} {name}")
     print(f'example: docker exec -w {folder} {name} {shell} "uv --version"')
     report = " --report <report.md>" if usage else ""
-    print(f"stop: python tests/playground/play.py stop {name}{report}")
+    stop_label = "overseer stop" if usage else "stop"
+    print(f"{stop_label}: python tests/playground/play.py stop {name}{report}")
 
 
 def slot_names(os_name: str) -> list[str]:

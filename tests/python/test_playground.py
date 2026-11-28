@@ -1,11 +1,12 @@
 import importlib.util
 import io
 import json
+import shlex
 import subprocess
 import sys
 import tarfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -112,7 +113,7 @@ def test_usage_container_arguments(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("overseer", ["claude", "codex"])
-def test_usage_start_mounts_only_selected_credentials(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overseer: str) -> None:
+def test_usage_start_mounts_only_selected_credentials(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], overseer: str) -> None:
     root = tmp_path / "fake-login"
     (root / "codex").mkdir(parents=True)
     write(root / "codex", "auth.json", "{}")
@@ -148,6 +149,17 @@ def test_usage_start_mounts_only_selected_credentials(tmp_path: Path, monkeypatc
     assert all(not {"-e", "--env", "--env-file"}.intersection(command) for command in commands)
     if overseer == "codex":
         assert all("/run/secrets/claude-token" not in arg for command in commands for arg in command)
+    setup = next(command[-1] for command in commands if command[:3] == ("exec", "--user", "root"))
+    assert ">/opt/usage/deadline" in setup
+    assert "/usr/local/bin/legion" in setup
+    assert "overseer stop: python tests/playground/play.py stop legion-play-linux-1 --report <report.md>" in capsys.readouterr().out
+
+
+def test_usage_judge_hands_the_container_to_the_overseer_for_stop() -> None:
+    intent = (PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8")
+    assert "Give the exact container name" in intent
+    assert "The host overseer runs" in intent
+    assert "play.py stop <name> --report <report.md>" in intent
 
 
 def test_overseer_option_requires_usage_intent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,35 +224,181 @@ def test_docker_commands_never_set_environment() -> None:
         assert all(f'"{flag}"' not in words and f"'{flag}'" not in words for flag in ("-e", "--env", "--env-file"))
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
-def test_codex_usage_stages_call_the_fake_accounts(tmp_path: Path) -> None:
+@pytest.fixture
+def usage_stage(tmp_path: Path) -> Callable[[str], subprocess.CompletedProcess[str]]:
     local_bin = tmp_path / ".local" / "bin"
     local_bin.mkdir(parents=True)
     (tmp_path / "demo").mkdir()
     (tmp_path / "tools").mkdir()
     write(tmp_path / "tools", "deadline", str(int(time.time()) + 1800))
-    script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8").replace("/work/", f"{tmp_path}/").replace("/opt/usage/", f"{tmp_path}/tools/")
+    (tmp_path / "secrets").mkdir()
+    write(tmp_path / "secrets", "codex-auth", '{"fake":"fake-codex-credential"}')
+    script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
+    script = script.replace("/work/", f"{tmp_path}/").replace("/opt/usage/", f"{tmp_path}/tools/").replace("/run/secrets/", f"{tmp_path}/secrets/")
     write(tmp_path, "usage-loop.sh", script)
-    write(local_bin, "legion", '#!/bin/sh\nprintf "%s\\n" "$@" >>"$HOME/calls"\nprintf "%s\\n" USAGE_OK\n')
+    write(
+        local_bin,
+        "legion",
+        """#!/bin/sh
+printf '%s\\n' "$@" >>"$HOME/calls"
+if [ "$1" = run ] && [ "$5" = exec ]; then
+    shift 5
+    exec codex "$@"
+fi
+printf '%s\\n' USAGE_OK
+""",
+    )
+    write(
+        local_bin,
+        "codex",
+        """#!/bin/sh
+if printf '%s\\n' "$@" | grep -qx -- -m; then
+    printf '%s\\n' '{"type":"turn.failed","error":{"message":"The model is not supported when using Codex with a ChatGPT account. fake-codex-credential"}}'
+    exit 27
+fi
+printf '%s\\n' USAGE_OK
+""",
+    )
     write(local_bin, "timeout", '#!/bin/sh\nset -eu\ntest "$1" = --signal=KILL\ntest "$2" -gt 0 && test "$2" -le 1800\nshift 2\nexec "$@"\n')
-    for command in ("legion", "timeout"):
+    for command in ("legion", "codex", "timeout"):
         (local_bin / command).chmod(0o700)
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(tmp_path)}
+
+    def run(stage: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["/bin/sh", str(tmp_path / "usage-loop.sh"), stage], env=env, capture_output=True, text=True, check=False)
+
+    return run
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
+@pytest.mark.parametrize("overseer", ["claude", "codex"])
+def test_usage_codex_accounts_use_cli_defaults(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]], overseer: str) -> None:
+    if overseer == "claude":
+        (tmp_path / "tools" / "claude-token").touch(mode=0o700)
     for stage in ("ping", "oversee"):
-        result = subprocess.run(["/bin/sh", str(tmp_path / "usage-loop.sh"), stage], env=env, capture_output=True, text=True, check=True)
+        result = usage_stage(stage)
+        assert result.returncode == 0, result.stderr
         assert result.stdout.startswith(f"{stage}: ")
     calls = (tmp_path / "calls").read_text(encoding="utf-8")
-    assert calls.count("run\n--account\noverseer-a\n--\nexec\n") == 2
     assert calls.count("run\n--account\nmember-a\n--\nexec\n") == 1
     assert "--sandbox\nread-only\n" in calls
-    assert "--dangerously-bypass-approvals-and-sandbox\n" in calls
-    assert "--json\n" in calls
-    assert "--max-budget-usd" not in calls
+    assert "gpt-5.4" not in calls
+    assert "Use the Codex account's CLI default model" in calls
+    if overseer == "codex":
+        assert calls.count("run\n--account\noverseer-a\n--\nexec\n") == 2
+        assert "--dangerously-bypass-approvals-and-sandbox\n" in calls
+        assert "--max-budget-usd" not in calls
+    else:
+        assert "--model\nsonnet\n" in calls
+        assert "--argument=sonnet\n" in calls
 
+
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
+def test_usage_codex_only_expired_deadline_is_visible(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]]) -> None:
     write(tmp_path / "tools", "deadline", "0")
-    result = subprocess.run(["/bin/sh", str(tmp_path / "usage-loop.sh"), "oversee"], env=env, capture_output=True, text=True, check=False)
-    assert result.returncode == 124
-    assert (tmp_path / "calls").read_text(encoding="utf-8") == calls
+    result = usage_stage("oversee")
+    assert result.returncode == 1
+    assert "30-minute deadline reached" in result.stderr
+    assert not (tmp_path / "calls").exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
+def test_usage_codex_only_missing_deadline_is_visible(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]]) -> None:
+    (tmp_path / "tools" / "deadline").unlink()
+    result = usage_stage("oversee")
+    assert result.returncode == 1
+    assert "deadline unavailable" in result.stderr
+    assert "overseer.log" in result.stderr
+    assert not (tmp_path / "calls").exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
+@pytest.mark.parametrize(
+    ("stage", "log", "event", "reason"),
+    [
+        (
+            "ping",
+            "codex-overseer-ping.log",
+            '{"type":"turn.failed","error":{"message":"The model is not supported when using Codex with a ChatGPT account. FAKE_PRIVATE"}}',
+            "not supported when using Codex with a ChatGPT account",
+        ),
+        (
+            "ping",
+            "claude-ping.log",
+            '{"api_error_status":401,"result":"Failed to authenticate. API Error: 401 OAuth access token is invalid. FAKE_PRIVATE","is_error":true}',
+            "401 OAuth access token is invalid",
+        ),
+        ("oversee", "overseer.log", '{"type":"turn.failed","error":{"message":"request failed: FAKE_PRIVATE"}}', "Codex turn failed"),
+        ("ping", "codex-overseer-ping.log", '{"type":"turn.completed","usage":{"debug":"FAKE_PRIVATE"}}', "USAGE_OK missing"),
+    ],
+)
+def test_usage_stage_prints_safe_failure_reason(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]], stage: str, log: str, event: str, reason: str) -> None:
+    if log == "claude-ping.log":
+        (tmp_path / "tools" / "claude-token").touch(mode=0o700)
+    status = 0 if reason == "USAGE_OK missing" else 27
+    write(
+        tmp_path / ".local" / "bin",
+        "legion",
+        f"#!/bin/sh\n(printf '%s\\n' FAKE_PRIVATE >&3) 2>/dev/null || :\nprintf '%s\\n' {shlex.quote(event)}\nexit {status}\n",
+    )
+    result = usage_stage(stage)
+    assert result.returncode == 1
+    assert reason in result.stderr
+    assert log in result.stderr
+    assert "FAKE_PRIVATE" not in result.stdout + result.stderr
+    assert "FAKE_PRIVATE" in (tmp_path / "usage-evidence" / log).read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
+@pytest.mark.parametrize("overseer", ["claude", "codex"])
+def test_usage_prepare_hides_only_wrapped_account_login_hints(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]], overseer: str) -> None:
+    if overseer == "claude":
+        (tmp_path / "tools" / "claude-token").touch(mode=0o700)
+    source = tmp_path / "legion"
+    source.mkdir()
+    write(source, "install.sh", "exit 0\n")
+    write(
+        tmp_path / ".local" / "bin",
+        "legion",
+        """#!/bin/sh
+set -eu
+case "$1" in
+repository)
+    mkdir -p .legion/scripts .legion/configuration
+    touch .legion/scripts/check-task.ps1 .legion/scripts/index.md .legion/configuration/workflow.md
+    git add .legion
+    git commit -m setup
+    ;;
+add)
+    mkdir -p "$HOME/.legion/agents/$4" "$HOME/.legion/configuration"
+    printf '%s\\n' "configured $4" "Log in once: fake $2 login" "success: configured $4 | log in: fake $2 login"
+    ;;
+account)
+    printf '%s\\n' "wrapped $4"
+    ;;
+esac
+""",
+    )
+    result = usage_stage("prepare")
+    assert result.returncode == 0, result.stderr
+    assert "Log in once:" not in result.stdout + result.stderr
+    assert " | log in:" not in result.stdout + result.stderr
+    assert "success: configured overseer-a" in result.stdout
+    assert "configured overseer-a" in result.stdout
+    assert "wrapped member-a" in result.stdout
+    assert (tmp_path / ".legion" / "agents" / "member-a" / "auth.json").is_file()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
+def test_usage_prepare_failure_identifies_the_step(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]]) -> None:
+    source = tmp_path / "legion"
+    source.mkdir()
+    write(source, "install.sh", "echo 'FAKE_PRIVATE' >&2\nexit 42\n")
+    result = usage_stage("prepare")
+    assert result.returncode == 1
+    assert "install Legion" in result.stderr
+    assert "prepare.log" in result.stderr
+    assert "FAKE_PRIVATE" not in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("location", ["docker logs", "report", "container", "clean", "codex-clean", "codex-report", "codex-member-log"])

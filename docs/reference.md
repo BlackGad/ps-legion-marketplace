@@ -310,7 +310,7 @@ If you push a commit to the release pull request by hand, run the `release` work
 
 ## Development
 
-The optional Linux usage playground uses `tests/playground/play.py codex-login` for a separate ChatGPT device sign-in and `start linux --intent usage-loop` for a Claude overseer and Codex member run. Add `--overseer codex` to run both roles with disposable copies of the Codex login. See the [playground guide](../tests/playground/README.md#usage-run-with-real-accounts).
+The optional Linux usage playground uses `tests/playground/play.py codex-login` for a separate ChatGPT device sign-in and `start linux --intent usage-loop` for a Claude overseer and Codex member run. Add `--overseer codex` to run both roles with disposable copies of the Codex login. Each Codex account uses its CLI default model. The judge reports the container name and report path, then the host overseer runs `play.py stop <name> --report <report.md>` and records the safety result. See the [playground guide](../tests/playground/README.md#usage-run-with-real-accounts).
 
 Repository rules, tests and the release flow are in [AGENTS.md](../AGENTS.md).
 

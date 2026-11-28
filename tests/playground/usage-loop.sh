@@ -5,24 +5,44 @@ export PATH="$HOME/.local/bin:$PATH"
 source=/work/legion
 demo=/work/demo
 logs=/work/usage-evidence
-member_model=gpt-5.4-mini
 if [ -x /opt/usage/claude-token ]; then
     overseer=claude
-    overseer_model=sonnet
     overseer_shim=claude-token
+    overseer_instruction='Use Claude Sonnet for overseer work.'
 else
     overseer=codex
-    overseer_model=gpt-5.4
     overseer_shim=codex-auth
+    overseer_instruction="Use the Codex account's CLI default model for overseer work."
 fi
-mkdir -p "$logs"
+
+stage=${1:-}
+step='create the evidence directory'
+log=
+exec 3>&2
+
+fail() {
+    trap - 0
+    if [ -n "$log" ]; then
+        printf '%s: %s (evidence: %s)\n' "$stage" "$1" "$log" >&3
+    else
+        printf '%s: %s\n' "$stage" "$1" >&3
+    fi
+    exit 1
+}
 
 run_codex() {
     if [ "$overseer" = claude ]; then
         "$@"
         return
     fi
-    remaining=$(( $(cat /opt/usage/deadline) - $(date +%s) ))
+    deadline=$(cat /opt/usage/deadline 2>/dev/null) || deadline=
+    case "$deadline" in
+        ''|*[!0-9]*)
+            printf '%s\n' 'usage: deadline unavailable' >&2
+            return 1
+            ;;
+    esac
+    remaining=$(( deadline - $(date +%s) ))
     if [ "$remaining" -le 0 ]; then
         printf '%s\n' 'usage: 30-minute deadline reached' >&2
         return 124
@@ -30,15 +50,40 @@ run_codex() {
     timeout --signal=KILL "$remaining" "$@"
 }
 
-case "${1:-}" in
-prepare)
-    if [ -f "$logs/prepared" ]; then
-        printf '%s\n' 'skip: usage preparation (already done)'
-        exit 0
+# Model output can contain credentials. Emit only fixed reasons matched in the evidence.
+run_logged() {
+    log=$1
+    shift
+    status=0
+    "$@" </dev/null >"$log" 2>&1 3>&- || status=$?
+    if [ "$status" -eq 124 ]; then
+        fail '30-minute deadline reached'
+    elif [ "$status" -eq 137 ] && [ "$overseer" = codex ]; then
+        fail 'account process killed or 30-minute deadline reached'
+    elif grep -qxF 'usage: deadline unavailable' "$log"; then
+        fail 'deadline unavailable'
+    elif grep -qF 'not supported when using Codex with a ChatGPT account' "$log"; then
+        fail 'model is not supported when using Codex with a ChatGPT account'
+    elif grep -qF '401 OAuth access token is invalid' "$log"; then
+        fail '401 OAuth access token is invalid'
+    elif grep -Eq '"type"[[:space:]]*:[[:space:]]*"turn[.]failed"' "$log"; then
+        fail 'Codex turn failed'
+    elif grep -Eq '"is_error"[[:space:]]*:[[:space:]]*true' "$log"; then
+        fail 'Claude reported an error'
+    elif [ "$status" -ne 0 ]; then
+        fail "account command exited $status"
     fi
+    if [ "$stage" = ping ] && ! grep -qF USAGE_OK "$log"; then
+        fail 'USAGE_OK missing'
+    fi
+}
+
+prepare() {
+    step='install Legion'
     sh "$source/install.sh" --source "$source" --yes
     legion status
 
+    step='set up the demo repository'
     git init -b main "$demo"
     cd "$demo"
     git config user.name 'Usage Playground'
@@ -66,11 +111,15 @@ PY
     sed -i 's/Delivery: `merge-request`/Delivery: local commit and overseer review/' .legion/configuration/workflow.md
     git add .legion/scripts/check-task.sh .legion/scripts/index.md .legion/configuration/workflow.md
     git commit -m 'test: use a Linux gate and local delivery'
+    step='run the demo gate'
     .legion/scripts/check-task.sh
+    step='check that the demo has no remotes'
     test -z "$(git remote)"
 
+    step='add the playground accounts'
     legion add "$overseer" --id overseer-a --source "$source" --yes
     legion add codex --id member-a --source "$source" --yes
+    step='install the dedicated credentials and configure the wrappers'
     install -m 600 /run/secrets/codex-auth "$HOME/.legion/agents/member-a/auth.json"
     if [ "$overseer" = codex ]; then
         install -m 600 /run/secrets/codex-auth "$HOME/.legion/agents/overseer-a/auth.json"
@@ -81,39 +130,60 @@ PY
 
 The owner approves this single ad hoc task, local commits, and running legion
 without a tool-level sandbox inside this disposable container. Route all coding
-to member-a at the light-tier model named in the request. Use $overseer_model for
-overseer work. Higher tiers, extra tasks, external delivery, and channels are declined.
+to member-a. Use the Codex account's CLI default model for member work.
+$overseer_instruction Extra tasks, external delivery, and channels are declined.
 Keep all work in /work/demo. The overseer reviews the member's report itself.
 NOTES
     legion status
     touch "$logs/prepared"
+}
+
+case "$stage" in
+prepare|ping|oversee) ;;
+*)
+    printf '%s\n' 'usage: usage-loop.sh prepare | ping | oversee' >&2
+    exit 2
+    ;;
+esac
+trap 'status=$?; if [ "$status" -ne 0 ]; then fail "could not $step (exit $status)"; fi' 0
+mkdir -p "$logs"
+
+case "$stage" in
+prepare)
+    if [ -f "$logs/prepared" ]; then
+        printf '%s\n' 'skip: usage preparation (already done)'
+        exit 0
+    fi
+    log="$logs/prepare.log"
+    prepare >"$log" 2>&1
+    step='show preparation output'
+    sed -e '/^Log in once:/d' -e 's/ | log in:.*$//' "$log"
     printf '%s\n' 'prepare: ok'
     ;;
 ping)
+    step='enter the demo repository'
     cd "$demo"
     if [ "$overseer" = codex ]; then
-        run_codex legion run --account overseer-a -- exec --sandbox read-only --json \
-            -m "$overseer_model" 'Reply with only USAGE_OK. Do not use tools.' </dev/null >"$logs/codex-overseer-ping.log" 2>&1
-        grep -q USAGE_OK "$logs/codex-overseer-ping.log"
+        run_logged "$logs/codex-overseer-ping.log" run_codex legion run --account overseer-a -- exec --sandbox read-only --json \
+            'Reply with only USAGE_OK. Do not use tools.'
     else
-        legion run --account overseer-a -- -p --model sonnet --max-turns 1 \
+        run_logged "$logs/claude-ping.log" legion run --account overseer-a -- -p --model sonnet --max-turns 1 \
             --max-budget-usd 0.25 --tools '' --strict-mcp-config --output-format json \
-            'Reply with only USAGE_OK.' >"$logs/claude-ping.log" 2>&1
-        grep -q USAGE_OK "$logs/claude-ping.log"
+            'Reply with only USAGE_OK.'
     fi
-    run_codex legion run --account member-a -- exec --sandbox read-only --json \
-        -m "$member_model" 'Reply with only USAGE_OK. Do not use tools.' </dev/null >"$logs/codex-ping.log" 2>&1
-    grep -q USAGE_OK "$logs/codex-ping.log"
+    run_logged "$logs/codex-ping.log" run_codex legion run --account member-a -- exec --sandbox read-only --json \
+        'Reply with only USAGE_OK. Do not use tools.'
     printf '%s\n' 'ping: ok'
     ;;
 oversee)
+    step='enter the demo repository'
     cd "$demo"
+    step='build the overseer request'
     request=$(cat <<PROMPT
 This is the owner's approved one-time usage playground. Continue as the Legion
 overseer in /work/demo. Read the installed overseer skill and owner notes.
 Take the repository lease and print its held status before taking any action.
-Run one ad hoc Legion task with the member account and model in these
-instructions. Ask the member to explicitly read its role instructions at
+Run one ad hoc Legion task with member-a. Ask it to explicitly read its role instructions at
 /work/legion/plugins/legion/skills/legion-member/SKILL.md and to add slugify(text)
 to text_helpers.py, using
 lowercase ASCII letters and digits and collapsing runs of other characters to
@@ -121,8 +191,9 @@ one hyphen with no leading or trailing hyphen. It must add a unittest, run the
 gate, commit locally, and write a member report in .legion/temp. Write and commit
 the running handoff row with the report and log paths before dispatch. Dispatch
 through legion run and save the member's JSON event stream so the judge can see
-its session and token usage. Run the member on $member_model. Use the installed
-Codex member recipe, including its worker profile. Do not dispatch a reviewer.
+its session and token usage. Use the Codex account's CLI default model. Omit
+the model flag when dispatching. Use the installed Codex member recipe,
+including its worker profile. Do not dispatch a reviewer.
 Review the member's commit, test and report yourself. Record the verdict in
 handoff, clear the running row and commit the handoff. Check the gate and that
 there are no Git remotes. Release the lease before returning. Report each
@@ -134,21 +205,16 @@ PROMPT
         request="$request
 You are account overseer-a (tool codex). Keep this task within 60 tool calls.
 Use your Codex exec process as the lease owner."
-        run_codex legion run --account overseer-a -- exec --dangerously-bypass-approvals-and-sandbox \
-            -C "$demo" --json -m "$overseer_model" "$request" </dev/null >"$logs/overseer.log" 2>&1
+        run_logged "$logs/overseer.log" run_codex legion run --account overseer-a -- exec --dangerously-bypass-approvals-and-sandbox \
+            -C "$demo" --json "$request"
     else
-        legion --account overseer-a --repo "$demo" --no-channel \
+        run_logged "$logs/overseer.log" legion --account overseer-a --repo "$demo" --no-channel \
             --argument=-p --argument=--append-system-prompt "--argument=$request" \
             --argument=--model --argument=sonnet --argument=--max-turns --argument=60 \
             --argument=--max-budget-usd --argument=4.75 --argument=--output-format --argument=json \
             --argument=--permission-mode --argument=acceptEdits \
-            "--argument=--allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill" \
-            >"$logs/overseer.log" 2>&1
+            "--argument=--allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill"
     fi
     printf '%s\n' 'oversee: finished (judge must verify the evidence)'
-    ;;
-*)
-    printf '%s\n' 'usage: usage-loop.sh prepare | ping | oversee' >&2
-    exit 2
     ;;
 esac

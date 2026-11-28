@@ -8,14 +8,16 @@ secrets: claude-token, codex-auth
 
 Act as the judge for one owner-approved run. Use the printed Docker exec
 prefix and run `sh tests/playground/usage-loop.sh prepare`, then `ping`, then
-`oversee` through the same script. Each stage must exit successfully. Skip
-the installer’s login hints. The account shims supply the dedicated credentials.
+`oversee` through the same script. Each stage must exit successfully. The
+account shims supply the dedicated credentials. After prepare, plain Docker
+exec commands can resolve `legion`.
 Keep the report on the host and use the supplied template.
 
 The demo repo is `/work/demo`. Claude Sonnet runs as `overseer-a` by default.
-With `--overseer codex`, GPT-5.4 runs as `overseer-a` via
+With `--overseer codex`, Codex runs as `overseer-a` via
 `legion run --account overseer-a -- exec`. Both modes use `legion run` to
-dispatch GPT-5.4 mini as `member-a`. The Codex-only mode mounts only the
+dispatch Codex as `member-a`. Each Codex account uses its CLI default model.
+The Codex-only mode mounts only the
 dedicated Codex login and gives each account its own disposable copy. In the demo the
 member implements `slugify(text)`, adds a unittest, commits locally, and writes
 a report. The overseer reviews the report and commit itself.
@@ -35,8 +37,10 @@ with dollar caps. Codex uses one `exec` turn per call, with a 60-tool-call
 instruction for the overseer. Codex has no dollar cap or CLI limit for tool
 calls within a turn. The Codex-only model calls use the shared 30-minute hard
 deadline. The container watchdog grants two extra minutes for cleanup, then
-stops the container and its processes. If a stage fails, record the
-failure and stop. Do not open credential files or send the raw logs elsewhere.
-Save the host report before running `play.py stop <name> --report <report.md>`.
-Append its safety result to the report. A missing piece of evidence, credential
-failure, watchdog exit, or failed safety check makes the run fail.
+stops the container and its processes. If a stage fails, record the terminal
+reason and evidence path, then skip the remaining stages. Do not open credential
+files or send the raw logs elsewhere. Give the exact container name printed at
+start and the saved report path to the host overseer, including after a failed
+stage. The host overseer runs `play.py stop <name> --report <report.md>` and
+appends its safety result to the report. A missing piece of evidence,
+credential failure, watchdog exit, or failed safety check makes the run fail.

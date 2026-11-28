@@ -94,6 +94,6 @@ Legion members have your full user rights. They are instructed to stay in their 
 
 [Details for maintainers and power users](docs/reference.md).
 
-The [Linux usage playground](tests/playground/README.md#usage-run-with-real-accounts) exercises a Claude or Codex overseer and a Codex member in Docker with dedicated logins.
+The [Linux usage playground](tests/playground/README.md#usage-run-with-real-accounts) exercises a Claude or Codex overseer and a Codex member in Docker with dedicated logins. Codex uses the account's CLI default model, and the host overseer runs the cleanup and safety scan after the judge reports.
 
 License: [MIT](LICENSE).
