@@ -33,9 +33,10 @@ from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launch import run_account
 from legion.core._settings_models import Agent, PersonalisationSettings
 
-WINDOWS = sys.platform == "win32"
-if not WINDOWS:
+if sys.platform != "win32":
     import pty
+
+WINDOWS = sys.platform == "win32"
 SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
 PARENT_VARIABLES = ("NO_COLOR", "TERM", "CLAUDECODE", "CLAUDE_CODE_*", "LEGION_ROLE", "LEGION_TASK", "TELEGRAM_STATE_DIR", "TELEGRAM_BOT_TOKEN")
 CONVERSATION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
