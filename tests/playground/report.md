@@ -24,3 +24,25 @@ What did not work or ended wrongly: command, output, exit code, files left. "Non
 ## Suggested fixed tests
 
 For each real fault, one deterministic test for `tests/python/legion/test_lifecycle.py`: the command, the answers, and the line or exit code it must show.
+
+## Usage loop
+
+| Stage | Result | Evidence |
+| --- | --- | --- |
+| Install | | |
+| Demo repository setup | | |
+| Accounts | | |
+| Account pings | | |
+| Overseer launch | | |
+| Lease taken | | |
+| Handoff written and member dispatched | | |
+| Member commit | | |
+| Member report | | |
+| Gate and empty remotes | | |
+| Review verdict and running row cleared | | |
+| Lease released | | |
+
+## Cost and safety
+
+For the usage loop, record the token and cost fields printed by each CLI.
+Record the `play.py stop` safety line verbatim.

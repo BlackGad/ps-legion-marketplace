@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+unset CODEX_HOME CODEX_API_KEY OPENAI_API_KEY CODEX_ACCESS_TOKEN
+CLAUDE_CODE_OAUTH_TOKEN=$(tr -d '\r' </run/secrets/claude-token)
+test -n "$CLAUDE_CODE_OAUTH_TOKEN"
+export CLAUDE_CODE_OAUTH_TOKEN
+exec claude "$@"

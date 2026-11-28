@@ -310,6 +310,8 @@ If you push a commit to the release pull request by hand, run the `release` work
 
 ## Development
 
+The optional Linux usage playground uses `tests/playground/play.py codex-login` for a separate ChatGPT device sign-in and `start linux --intent usage-loop` for a real Claude overseer and Codex member run. See the [playground guide](../tests/playground/README.md#usage-run-with-real-accounts).
+
 Repository rules, tests and the release flow are in [AGENTS.md](../AGENTS.md).
 
 License: [MIT](../LICENSE).

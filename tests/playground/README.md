@@ -1,6 +1,6 @@
 # Lifecycle playground
 
-A local, extra check before pushing at a stop point. An AI agent tries install, update and uninstall like a real owner inside a disposable container and reports what is not smooth. CI on Windows, macOS and Linux stays the required gate. Nothing here touches the owner's real home, PATH or registry, and no token enters an image or container.
+A local, extra check before pushing at a stop point. An AI agent tries install, update and uninstall like a real owner inside a disposable container and reports what is not smooth. CI on Windows, macOS and Linux stays the required gate. Lifecycle playgrounds are credential-free. The owner-started usage loop is the only exception and uses its own dedicated credentials.
 
 Needs Docker Desktop. It runs one mode at a time; the tool says which mode it needs and switches only with `--switch`. Only the committed branch (`HEAD`) is copied in, so commit first.
 
@@ -18,7 +18,22 @@ In Git Bash on Windows, set `MSYS_NO_PATHCONV=1` before `docker exec -w /work/le
 
 ## Intent files
 
-One flow per file in `intents/`: front matter with `covers:` (comma separated path globs; `*` also matches `/`), `os:` (`linux`, `windows` or `both`) and `budget:` (minutes), then plain text: the goal, who the agent plays and what to watch. Add a flow by adding a file.
+One flow per file in `intents/`: front matter with `covers:` (comma separated path globs; `*` also matches `/`), `os:` (`linux`, `windows` or `both`) and `budget:` (minutes), then plain text: the goal, who the agent plays and what to watch. An intent declaring `secrets:` is excluded from `select`.
+
+## Usage run with real accounts
+
+1. Run `python tests/playground/play.py codex-login` from the checkout. If prompted by ChatGPT, enable device code authorization in your security settings. Open the printed URL and enter the displayed code yourself. This saves the separate ChatGPT login in `.legion/temp/usage-secrets/codex/auth.json` under the main checkout, even if you run the command from a worktree.
+2. Generate a token with `claude setup-token` on your Claude account. Save only the token, on one line, in `.legion/temp/usage-secrets/claude-token` under the main checkout. The sign-in command prints the full path. Keep this scratch folder private.
+3. Run `python tests/playground/play.py start linux --intent usage-loop`. To use a separate scratch folder outside the repository, pass `--secrets <folder>` with the same two file paths relative to that folder.
+4. Give the judge the printed exec prefix, [usage-loop intent](intents/usage-loop.md) and [report template](report.md). Run the three stages in order using `sh tests/playground/usage-loop.sh prepare`, `ping` and `oversee` via the exec prefix. `prepare` stops before the first model request. The usage budget is 30 minutes plus a two-minute hard-stop grace period. Claude's print calls use turn and dollar caps. Codex uses your ChatGPT plan limits.
+5. Save the judge's report to a local scratch path and run `python tests/playground/play.py stop <name> --report <report.md>`. Append the safety line to the report. Stop halts the container before scanning its files, Docker logs, Docker environment and labels, and the report. A leak or incomplete scan leaves the container stopped. After inspection and any necessary credential rotation, run `stop <name> --force` to discard it. A watchdog exit fails the run even when the scan is clean.
+
+The credentials are mounted as read-only files during the run. The sign-in
+container alone mounts the dedicated Codex folder read-write. In the run,
+Codex uses a disposable copy of that login and can refresh it inside the
+container. If the saved login becomes invalid, remove the dedicated
+`codex/auth.json` and run `codex-login` again. The owner's regular CLI config
+folders are outside the containers.
 
 ## From a fault to a test
 

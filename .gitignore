@@ -1,4 +1,5 @@
 .agents/temp/
+.legion/temp/usage-secrets/
 docs/specs/
 docs/plans/
 docs/superpowers/
