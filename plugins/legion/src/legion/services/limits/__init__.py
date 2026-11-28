@@ -21,9 +21,10 @@ class AccountLimits(BaseModel):
 
 
 def configured_accounts(home: Optional[Path]) -> list[Agent]:
-    file = settings_path(legion_home(home))
+    home = legion_home(home)
+    file = settings_path(home)
     if not file.is_file():
-        raise LimitsError("No legion settings yet; run legion setup.")
+        raise LimitsError(f'No legion settings yet in "{home}". Run legion setup.')
     try:
         agents = PersonalisationSettings.model_validate_json(read_text(file)).agents
     except (OSError, ValueError) as error:

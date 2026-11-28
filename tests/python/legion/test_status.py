@@ -91,8 +91,13 @@ def scaffold(repo: Path) -> Path:
 def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    assert run(["--home", str(tmp_path / "home"), "status"]) == 0
-    assert capsys.readouterr().out.splitlines() == ["no legion settings yet. Run legion add <tool> to add an account.", "knowledge: off (not asked)", "repo none"]
+    home = tmp_path / "home"
+    assert run(["--home", str(home), "status"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f'no legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.',
+        "knowledge: off (not asked)",
+        "repo none",
+    ]
 
 
 @pytest.mark.parametrize("broken", ["invalid", "extra", "unreadable"])

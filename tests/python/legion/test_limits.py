@@ -615,7 +615,7 @@ def test_limits_for_one_account_pings_only_that_account(bench: Bench, capsys: py
 @pytest.mark.parametrize(
     ("agents", "words", "message"),
     [
-        (None, [], "No legion settings yet; run legion setup."),
+        (None, [], 'No legion settings yet in "{home}". Run legion setup.'),
         (ACCOUNTS, ["--id", "nobody"], "unknown account 'nobody'"),
         (ACCOUNTS, ["--id", "Claude-A"], "unknown account 'Claude-A'"),
     ],
@@ -626,7 +626,7 @@ def test_limits_errors_exit_one(bench: Bench, capsys: pytest.CaptureFixture[str]
         write_settings(bench.home, agents)
     assert run(["--home", str(bench.home), "limits", *words]) == 1
     captured = capsys.readouterr()
-    assert (captured.out, captured.err) == ("", message + "\n")
+    assert (captured.out, captured.err) == ("", message.format(home=bench.home) + "\n")
     assert bench.calls("claude") == []
 
 

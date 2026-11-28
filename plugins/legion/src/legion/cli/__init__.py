@@ -32,19 +32,31 @@ class _LegionGroup(click.Group):
 
 @click.group(cls=_LegionGroup, invoke_without_command=True, context_settings={"ignore_unknown_options": True}, help="Legion commands")
 @click.option("--version", is_flag=True, is_eager=True, expose_value=False, callback=_show_version, help="Show the version and exit.")
-@click.option("--home", type=click.Path(path_type=Path), help="Use this folder instead of the user's home folder.")
+@click.option("--home", type=click.Path(path_type=Path), help="Use this folder as the parent of .legion.")
 @click.pass_context
 def main(context: click.Context, home: Optional[Path]) -> None:
     # A pipe on Windows defaults to the ANSI code page; messages carry any text.
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
-    # A home may be given with ".." parts; keep one clean absolute path.
     if home is not None:
-        home = Path(os.path.normpath(home)).absolute()
+        home = _home.full_path(home)
+        _check_home(home, "--home")
+    elif launched_home := os.environ.get("LEGION_HOME"):
+        _check_home(_home.full_path(Path(launched_home)), "LEGION_HOME")
     context.obj = home
     if context.invoked_subcommand is None:
         _report_overseer(context, Path.cwd())
+
+
+def _check_home(path: Path, source: str) -> None:
+    if not _home.same_path(path, path.parent / ".legion"):
+        try:
+            path = _home.resolve_directory(path)
+        except (OSError, RuntimeError):
+            return
+    if _home.same_path(path, path.parent / ".legion") and ((path / "configuration").is_dir() or _home.footprint_index(path.parent).is_file()):
+        raise click.ClickException(f'{source} points to the .legion folder "{path}". Use its parent "{path.parent}" instead.')
 
 
 def _report_overseer(

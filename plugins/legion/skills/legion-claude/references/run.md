@@ -8,10 +8,10 @@ Pass a model (`--model <named-model>`) only as [model tiers](../../legion-overse
 LEGION_ROLE=member LEGION_TASK="<prompt file>" <command> -p --permission-mode bypassPermissions --strict-mcp-config < "<prompt file>" > "<report>.stdout.md"
 ```
 
-PowerShell 7: set `$legionHome` (the overseer's legion home), `$account`, `$promptText`, `$repoPath` and `$report` from the assigned task. Keep the same process environment and capture stdout in `<report>.stdout.md`.
+PowerShell 7: set `$dotLegionParent` to the overseer's [`<home>`](../../legion-overseer/references/task-loop.md#run-command). Set `$account`, `$promptText`, `$repoPath` and `$report` from the assigned task. Keep the same process environment and capture stdout in `<report>.stdout.md`.
 
 ```powershell
-$promptText | & legion --home $legionHome run --account $account -- -p --permission-mode bypassPermissions --strict-mcp-config > "${report}.stdout.md"
+$promptText | & legion --home $dotLegionParent run --account $account -- -p --permission-mode bypassPermissions --strict-mcp-config > "${report}.stdout.md"
 ```
 
 `--strict-mcp-config` (with no `--mcp-config`) makes the run load no MCP servers: only the overseer connects channels, and a legion run must never start a channel plugin or any other MCP server, or two programs poll one bot and the run swallows the owner's messages.

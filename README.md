@@ -44,6 +44,8 @@ Add preferences later in your own words. Say “use Telegram” when you want a 
 
 legion keeps settings in `~/.legion/configuration/`, account folders in `~/.legion/agents/`, and the running sessions' registrations in `~/.legion/run/`. The `legion` command is a [uv](https://docs.astral.sh/uv/) tool: setup installs it with `uv tool install` and, with your yes, runs `uv tool update-shell` so uv's tool folder is on your PATH. If the command is unavailable in your current terminal, open a new terminal. If it is still unavailable, add the folder named in the result to your PATH. Repository orchestration files live in `.legion/`.
 
+For an alternate user folder, see [what to pass to `legion --home`](plugins/legion/skills/legion-overseer/references/task-loop.md#run-command). If you pass Legion's `.legion` data folder, the command exits and names its parent.
+
 `legion dismiss` releases a repository. It removes the legion orchestration section from the rules file, reverses recorded ignore edits, and removes `.legion/`. It reports legion-related ignore lines it leaves in place.
 
 `legion status` lists outlanders separately from accounts. An outlander is the owner's default `~/.claude`, `~/.codex`, or `~/.copilot` folder when that tool's stock command is on PATH. Install puts Legion there for first setup and the owner's own work. The optional llm-wiki plugin goes into Legion accounts only. When setup can reuse the knowledge hub or an account's pinned wiki plugin, its results show `already done` for that target.

@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +67,35 @@ def test_relative_home_is_absolute_before_a_verb_receives_it(tmp_path: Path, mon
     monkeypatch.setattr(status_service, "status", status_report)
     assert run(["--home", "owner", "status"]) == 0
     assert received == [tmp_path / "owner"]
+
+
+@pytest.mark.parametrize("source", ["--home", "LEGION_HOME"])
+def test_cli_rejects_the_legion_data_folder(tmp_path: Path, source: str) -> None:
+    home = tmp_path / "owner home"
+    data = home / ".legion"
+    (data / "configuration").mkdir(parents=True)
+    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "LEGION_HOME": ""}
+    args = [sys.executable, "-m", "legion.cli"]
+    if source == "--home":
+        args.extend(["--home", str(data)])
+    else:
+        env[source] = str(data)
+
+    result = subprocess.run([*args, "run", "--account", "member-a", "--"], env=env, capture_output=True, text=True, encoding="utf-8", check=False)
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == f'Error: {source} points to the .legion folder "{data}". Use its parent "{home}" instead.\n'
+
+
+def test_cli_reports_the_home_when_run_settings_are_missing(tmp_path: Path) -> None:
+    home = tmp_path / ".legion"
+    home.mkdir()
+    result = subprocess.run([sys.executable, "-m", "legion.cli", "--home", str(home), "run", "--account", "member-a", "--"], capture_output=True, text=True, encoding="utf-8", check=False)
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == f'No legion settings yet in "{home}". Add an agent first.\n'
 
 
 def test_help_does_not_import_command_modules() -> None:
