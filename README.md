@@ -98,6 +98,6 @@ Legion members have your full user rights. They are instructed to stay in their 
 
 [Details for maintainers and power users](docs/reference.md).
 
-The Linux usage playground exercises a Claude or Codex overseer and a Codex member in Docker with dedicated logins. Codex uses the account's CLI default model. The playground verifies the Legion lease was taken before member dispatch and released before exit. The host overseer runs the cleanup and safety scan after the judge reports. See the [Linux usage playground](tests/playground/README.md#usage-run-with-real-accounts).
+The Linux usage playground exercises a Claude or Codex overseer and a Codex member in Docker with dedicated logins. Codex uses the account's CLI default model. The playground records lease transitions through the installed Legion launcher and verifies that the lease was held for member dispatch and released before exit. The host overseer runs the cleanup and safety scan after the judge reports. See the [Linux usage playground](tests/playground/README.md#usage-run-with-real-accounts).
 
 License: [MIT](LICENSE).

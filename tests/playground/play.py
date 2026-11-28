@@ -239,8 +239,8 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: P
                 name,
                 "sh",
                 "-c",
-                f"install -d -m 755 /opt/usage/evidence-bin && install -m 755 {shims} /opt/usage"
-                " && install -m 755 /work/legion/tests/playground/shims/legion.py /opt/usage/evidence-bin/legion"
+                f"install -d -m 755 /opt/usage && install -m 755 {shims} /opt/usage"
+                " && install -m 755 /work/legion/tests/playground/shims/legion.py /opt/usage/legion-recorder"
                 f" && {write_checks} && {deadline} && ln -s /home/owner/.local/bin/legion /usr/local/bin/legion",
             )
             docker(

@@ -152,7 +152,7 @@ def test_usage_start_mounts_only_selected_credentials(tmp_path: Path, monkeypatc
         assert all("/run/secrets/claude-token" not in arg for command in commands for arg in command)
     setup = next(command[-1] for command in commands if command[:3] == ("exec", "--user", "root"))
     assert ">/opt/usage/deadline" in setup
-    assert "shims/legion.py /opt/usage/evidence-bin/legion" in setup
+    assert "shims/legion.py /opt/usage/legion-recorder" in setup
     assert "/usr/local/bin/legion" in setup
     output = capsys.readouterr().out
     assert "Git Bash exec prefix: MSYS_NO_PATHCONV=1 docker exec -w /work/legion legion-play-linux-1" in output.splitlines()
@@ -234,10 +234,10 @@ def usage_stage(tmp_path: Path) -> Callable[..., subprocess.CompletedProcess[str
     local_bin.mkdir(parents=True)
     (tmp_path / "demo").mkdir()
     (tmp_path / "tools").mkdir()
-    evidence_bin = tmp_path / "tools" / "evidence-bin"
-    evidence_bin.mkdir()
-    shutil.copyfile(PLAY.parent / "shims" / "legion.py", evidence_bin / "legion")
-    (evidence_bin / "legion").chmod(0o700)
+    shutil.copyfile(PLAY.parent / "shims" / "legion.py", tmp_path / "tools" / "legion-recorder")
+    system_bin = tmp_path / "system-bin"
+    system_bin.mkdir()
+    (system_bin / "legion").symlink_to(local_bin / "legion")
     write(tmp_path / "tools", "deadline", str(int(time.time()) + 1800))
     (tmp_path / "secrets").mkdir()
     write(tmp_path / "secrets", "codex-auth", '{"fake":"fake-codex-credential"}')
@@ -250,7 +250,7 @@ missing=$(cat "$HOME/missing-evidence" 2>/dev/null || :)
 if [ "$missing" = full ]; then
     legion lease take --repo "$PWD" --tool codex --account overseer-a
 elif [ "$missing" != take ]; then
-    legion lease take
+    legion lease take --process-id 859
 fi
 if [ "$missing" != dispatch ]; then
     legion --home "$HOME" run --account=member-a -- exec -C "$PWD" -o .legion/temp/task-slugify.report.md.last.md --json --api-key FAKE_PRIVATE
@@ -258,7 +258,7 @@ fi
 if [ "$missing" = release ]; then
     rm "$HOME/held"
 elif [ "$missing" != lease ]; then
-    legion lease release --repo="$PWD"
+    legion lease release --process-id 859
 fi
 mkdir -p .legion/state .legion/temp .legion/scripts
 printf '## State\nAd hoc task complete. Overseer verdict: accepted.\n\n## Legion running\nnone\n' >.legion/state/handoff.md
@@ -296,7 +296,11 @@ if [ "$1" = lease ]; then
 fi
 case " $* " in
     *' --dangerously-bypass-approvals-and-sandbox '*|*' --argument=--append-system-prompt '*)
-        sh "$HOME/complete-usage.sh"
+        case "$(cat "$HOME/missing-evidence" 2>/dev/null || :)" in
+        login) bash -lc 'export HOME="$1"; export PATH="$HOME/.local/bin:$PATH"; exec sh "$HOME/complete-usage.sh"' bash "$HOME" ;;
+        system-bin) PATH="$HOME/system-bin:$PATH" sh "$HOME/complete-usage.sh" ;;
+        *) sh "$HOME/complete-usage.sh" ;;
+        esac
         ;;
 esac
 printf '%s\\n' "$@" >>"$HOME/calls"
@@ -374,17 +378,17 @@ def test_usage_rejects_stage_overseer_flag(tmp_path: Path, usage_stage: Callable
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
-@pytest.mark.parametrize("options", ["", " --tool codex --account overseer-a"])
-def test_usage_oversee_logs_lease_transitions_and_dispatch(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]], options: str) -> None:
-    if options:
-        write(tmp_path, "missing-evidence", "full")
+@pytest.mark.parametrize("shell_mode", ["process-id-only", "full", "login", "system-bin"])
+def test_usage_oversee_logs_lease_transitions_and_dispatch(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]], shell_mode: str) -> None:
+    write(tmp_path, "missing-evidence", shell_mode)
     result = usage_stage("oversee")
     assert result.returncode == 0, result.stderr
     evidence = (tmp_path / "usage-evidence" / "oversee-lease.log").read_text(encoding="utf-8")
     assert evidence.splitlines() == [
-        f"free -> held | legion lease take --repo /work/demo{options}",
+        "free -> held | legion lease take",
         "held -> - | legion run --account member-a -- exec -C /work/demo -o .legion/temp/task-slugify.report.md.last.md --json [redacted]",
-        "held -> free | legion lease release --repo /work/demo",
+        "held -> free | legion lease release",
+        "free -> free | legion lease status",
     ]
     assert "FAKE_PRIVATE" in (tmp_path / "calls").read_text(encoding="utf-8")
     assert "FAKE_PRIVATE" not in evidence
@@ -396,16 +400,25 @@ def test_usage_oversee_requires_ordered_lease_and_dispatch(tmp_path: Path, usage
     write(tmp_path, "missing-evidence", missing)
     result = usage_stage("oversee")
     assert result.returncode == 1
-    assert result.stdout.splitlines() == ["oversee: missing lease"]
+    assert result.stdout.splitlines() == [f"oversee: missing lease (evidence: {tmp_path}/usage-evidence/oversee-lease.log)"]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
-@pytest.mark.parametrize("missing", ["lease", "running", "remotes", "gate", "report"])
-def test_usage_oversee_rejects_missing_evidence(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]], missing: str) -> None:
+@pytest.mark.parametrize(
+    ("missing", "evidence"),
+    [
+        ("lease", "usage-evidence/oversee-lease.log"),
+        ("running", "demo/.legion/state/handoff.md"),
+        ("remotes", "demo/.git/config"),
+        ("gate", "usage-evidence/oversee-gate.log"),
+        ("report", "demo/.legion/temp/task-slugify.report.md"),
+    ],
+)
+def test_usage_oversee_rejects_missing_evidence(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]], missing: str, evidence: str) -> None:
     write(tmp_path, "missing-evidence", missing)
     result = usage_stage("oversee")
     assert result.returncode == 1
-    assert result.stdout.splitlines() == [f"oversee: missing {missing}"]
+    assert result.stdout.splitlines() == [f"oversee: missing {missing} (evidence: {tmp_path}/{evidence})"]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")

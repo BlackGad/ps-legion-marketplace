@@ -6,22 +6,24 @@ import subprocess
 import sys
 from pathlib import Path
 
-LEGION = str(Path.home() / ".local/bin/legion")
+LEGION = str(Path(__file__).resolve().with_name("legion-real"))
 STATES = {"free", "held", "stale", "foreign"}
 MEMBER_FLAGS = {"--", "exec", "--dangerously-bypass-approvals-and-sandbox", "--json", "-"}
 LAST_RESPONSE = ".legion/temp/task-slugify.report.md.last.md"
 
 
-def options(args: list[str]) -> dict[str, str]:
-    values = {}
+def lease_repo(args: list[str]) -> Path:
+    repo = Path.cwd()
     words = iter(args)
     for word in words:
         if word == "--":
             break
         flag, equals, value = word.partition("=")
-        if flag in {"--repo", "--account", "--tool", "--process-id"}:
-            values[flag] = value if equals else next(words, "")
-    return values
+        if flag == "--repo":
+            repo = Path(value if equals else next(words, ""))
+        elif flag in {"--account", "--tool", "--process-id"} and not equals:
+            next(words, None)
+    return repo.resolve()
 
 
 def state(repo: Path) -> str:
@@ -52,6 +54,9 @@ def member_command(args: list[str], demo: Path) -> list[str]:
 
 
 def main(args: list[str]) -> None:
+    if "USAGE_LEASE_LOG" not in os.environ:
+        os.execv(LEGION, [LEGION, *args])  # noqa: S606
+
     # The global --home can precede either verb. Its value is never logged.
     words = args
     if words[:1] == ["--home"]:
@@ -62,18 +67,11 @@ def main(args: list[str]) -> None:
     demo = Path(os.environ["USAGE_DEMO"]).resolve()
     if words[:1] == ["lease"] and len(words) >= 2 and words[1] in {"take", "status", "release"}:
         verb = words[1]
-        flags = options(words[2:])
-        if Path(flags.get("--repo", ".")).resolve() == demo:
-            command = ["legion", "lease", verb, "--repo", "/work/demo"]
-            if verb == "take":
-                if (tool := flags.get("--tool")) is not None:
-                    command += ["--tool", tool if tool in {"claude", "codex"} else "[redacted]"]
-                if (account := flags.get("--account")) is not None:
-                    command += ["--account", account if account == "overseer-a" else "[redacted]"]
+        if lease_repo(words[2:]) == demo:
             before = state(demo)
             result = subprocess.run([LEGION, *args], check=False)  # noqa: S603
             after = state(demo)
-            record(before, after if result.returncode == 0 else "unknown", command)
+            record(before, after if result.returncode == 0 else "unknown", ["legion", "lease", verb])
             raise SystemExit(result.returncode)
 
     if words[:3] == ["run", "--account", "member-a"] or words[:2] == ["run", "--account=member-a"]:

@@ -140,7 +140,7 @@ NOTES
 
 missing_evidence() {
     trap - 0
-    printf 'oversee: missing %s\n' "$1"
+    printf 'oversee: missing %s (evidence: %s)\n' "$1" "$2"
     exit 1
 }
 
@@ -154,30 +154,34 @@ handoff_section() {
 }
 
 verify_oversee() {
-    lease=$("$HOME/.local/bin/legion" lease status --repo "$demo" 2>/dev/null) && [ "$lease" = free ] || missing_evidence lease
+    lease=$(legion lease status --repo "$demo" 2>/dev/null) && [ "$lease" = free ] || missing_evidence lease "$USAGE_LEASE_LOG"
     awk '
-        / -> held \| legion lease take --repo \/work\/demo( --tool (claude|codex))?( --account overseer-a)?$/ && $1 ~ /^(free|stale)$/ { taken = 1 }
+        /^free -> held \| / {
+            if (dispatched) { invalid = 1; exit }
+            taken = 1
+        }
         / \| legion run --account member-a( |$)/ {
             if (!taken || $1 != "held" || dispatched) { invalid = 1; exit }
             dispatched = 1
         }
-        /^held -> free \| legion lease release --repo \/work\/demo$/ {
+        /^held -> free \| / {
             if (dispatched) released = 1
             taken = 0
         }
         END { exit (invalid || !released) }
-    ' "$USAGE_LEASE_LOG" || missing_evidence lease
-    remotes=$(git remote) && [ -z "$remotes" ] || missing_evidence remotes
-    handoff=$(git show HEAD:.legion/state/handoff.md 2>/dev/null) || missing_evidence handoff
-    changes=$(git status --porcelain -- .legion/state/handoff.md) && [ -z "$changes" ] || missing_evidence handoff
-    [ "$(printf '%s\n' "$handoff" | handoff_section 'Legion running')" = none ] || missing_evidence running
-    [ "$(printf '%s\n' "$handoff" | handoff_section State)" = "$accepted" ] || missing_evidence verdict
+    ' "$USAGE_LEASE_LOG" || missing_evidence lease "$USAGE_LEASE_LOG"
+    remotes=$(git remote) && [ -z "$remotes" ] || missing_evidence remotes "$demo/.git/config"
+    handoff_path=.legion/state/handoff.md
+    handoff=$(git show "HEAD:$handoff_path" 2>/dev/null) || missing_evidence handoff "$demo/$handoff_path"
+    changes=$(git status --porcelain -- "$handoff_path") && [ -z "$changes" ] || missing_evidence handoff "$demo/$handoff_path"
+    [ "$(printf '%s\n' "$handoff" | handoff_section 'Legion running')" = none ] || missing_evidence running "$demo/$handoff_path"
+    [ "$(printf '%s\n' "$handoff" | handoff_section State)" = "$accepted" ] || missing_evidence verdict "$demo/$handoff_path"
     for path in text_helpers.py test_text_helpers.py; do
-        commit=$(git log -1 --format=%H "$base..HEAD" -- "$path") && [ -n "$commit" ] || missing_evidence "commit ($path)"
+        commit=$(git log -1 --format=%H "$base..HEAD" -- "$path") && [ -n "$commit" ] || missing_evidence "commit ($path)" "$demo/$path"
     done
-    [ -s "$report" ] || missing_evidence report
-    [ -s "$member_log" ] || missing_evidence 'member log'
-    .legion/scripts/check-task.sh </dev/null >"$logs/oversee-gate.log" 2>&1 3>&- || missing_evidence gate
+    [ -s "$report" ] || missing_evidence report "$demo/$report"
+    [ -s "$member_log" ] || missing_evidence 'member log' "$demo/$member_log"
+    .legion/scripts/check-task.sh </dev/null >"$logs/oversee-gate.log" 2>&1 3>&- || missing_evidence gate "$logs/oversee-gate.log"
     printf '%s\n' 'oversee: evidence ok'
 }
 
@@ -223,10 +227,18 @@ oversee)
     cd "$demo"
     step='record the demo base commit'
     base=$(git rev-parse --verify HEAD)
+    step='install the Legion evidence recorder'
+    local_bin="$HOME/.local/bin"
+    # Plain Docker exec already uses a symlink to this entry point.
+    if [ ! -x "$local_bin/legion-real" ]; then
+        mv "$local_bin/legion" "$local_bin/legion-real"
+    fi
+    if [ ! -x "$local_bin/legion" ]; then
+        install -m 755 /opt/usage/legion-recorder "$local_bin/legion"
+    fi
     step='start the lease evidence log'
     export USAGE_DEMO="$demo" USAGE_LEASE_LOG="$logs/oversee-lease.log"
     : >"$USAGE_LEASE_LOG"
-    export PATH="/opt/usage/evidence-bin:$PATH"
     step='build the overseer request'
     report=.legion/temp/task-slugify.report.md
     member_log=.legion/temp/task-slugify.jsonl

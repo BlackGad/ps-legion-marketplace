@@ -26,9 +26,9 @@ Collect evidence from the setup output, the committed handoff history, the
 member task files under `.legion/temp/`, and the stage logs under
 `/work/usage-evidence/`. Require `oversee: evidence ok` as the script's final
 line. Record file paths and relevant status fields rather
-than copying raw transcripts. Use `oversee-lease.log` to verify the Legion
-lease take, the recorded `legion run --account member-a` with the lease held,
-and the subsequent release. Verify that the running handoff row was committed
+than copying raw transcripts. Use `oversee-lease.log` to verify the transition
+from free to held, the recorded `legion run --account member-a` with the lease
+held, and the transition back to free. Verify that the running handoff row was committed
 before dispatch, the report and member commit exist,
 `python -m unittest` passes, the handoff records the verdict and has no running
 row, and `git remote -v` is empty. Record token usage for both accounts and
