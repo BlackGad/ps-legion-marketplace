@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.24.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.23.1...v0.24.0) (2026-11-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **lifecycle:** Use legion update or legion uninstall [--purge] in place of install mode flags. Install and uninstall use all discovered targets.
+
+### Features
+
+* **lifecycle:** manage legion's lifecycle as one system ([#141](https://github.com/BlackGad/ps-legion-marketplace/issues/141)) ([654d000](https://github.com/BlackGad/ps-legion-marketplace/commit/654d00014a9fab9bb1dc3423f6506b21685152ab))
+
 ## [0.23.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.23.0...v0.23.1) (2026-11-28)
 
 
