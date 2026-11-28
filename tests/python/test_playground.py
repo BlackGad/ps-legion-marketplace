@@ -225,7 +225,7 @@ def test_codex_usage_stages_call_the_fake_accounts(tmp_path: Path) -> None:
     write(local_bin, "timeout", '#!/bin/sh\nset -eu\ntest "$1" = --signal=KILL\ntest "$2" -gt 0 && test "$2" -le 1800\nshift 2\nexec "$@"\n')
     for command in ("legion", "timeout"):
         (local_bin / command).chmod(0o700)
-    env = {"PATH": "/usr/bin", "HOME": str(tmp_path)}
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
     for stage in ("ping", "oversee"):
         result = subprocess.run(["/bin/sh", str(tmp_path / "usage-loop.sh"), stage], env=env, capture_output=True, text=True, check=True)
         assert result.stdout.startswith(f"{stage}: ")
