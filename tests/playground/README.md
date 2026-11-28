@@ -4,7 +4,7 @@ A local, extra check before pushing at a stop point. An AI agent tries install, 
 
 Needs Docker Desktop. It runs one mode at a time; the tool says which mode it needs and switches only with `--switch`. Only the committed branch (`HEAD`) is copied in, so commit first.
 
-To stay within the host's memory limit, run one Windows playground container or up to three Linux playground containers at a time. `play.py start` counts containers until `play.py stop` deletes them, including containers that Docker has stopped.
+To stay within the host's memory limit, run one Windows playground container or up to three Linux playground containers at a time. `play.py stop` accepts the exact slot names printed by `play.py start`, including for containers that Docker has stopped.
 
 ## Run a playground
 

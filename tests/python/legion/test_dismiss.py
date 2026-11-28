@@ -110,6 +110,21 @@ def test_owner_content_is_kept(repo: Path) -> None:
     assert rules.read_bytes() == b"owner rules\r\nowner tail\r\n"
 
 
+def test_dismiss_keeps_existing_ignore_line_and_cleans_the_selected_rules(repo: Path) -> None:
+    ignore = repo / ".gitignore"
+    ignore.write_text("existing/\n.legion/temp/\n", encoding="utf-8")
+    custom = repo / "TEAM.md"
+    custom.write_text("team rules\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "Owner rules")
+    assert legion("repository", "setup", "--mode", "shared", "--rules-file", custom.name).exit_code == 0
+    assert "legion orchestration" in custom.read_text(encoding="utf-8")
+    assert legion("repository", "setup", "--mode", "shared", "--rules-file", custom.name).exit_code == 0
+    assert legion("dismiss", "--yes").exit_code == 0
+    assert ignore.read_text(encoding="utf-8") == "existing/\n.legion/temp/\n"
+    assert custom.read_text(encoding="utf-8") == "team rules\n"
+
+
 def test_member_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
     monkeypatch.setenv("LEGION_ROLE", "member")

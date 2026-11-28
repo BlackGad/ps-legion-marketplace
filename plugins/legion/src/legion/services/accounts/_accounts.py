@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
@@ -166,6 +167,13 @@ def configure_subscription(home: Path, account: str, tool_id: str, command: str 
 
 
 def add_foundry(home: Path, account: str, tool_id: str, endpoint: str, names: list[str], default: Optional[str], aliases: Optional[list[str]], use_standard: bool, list_only: bool) -> list[str]:
+    change = prepare_foundry(home, account, tool_id, endpoint, names, default, aliases, use_standard, list_only)
+    return change if isinstance(change, list) else change()
+
+
+def prepare_foundry(
+    home: Path, account: str, tool_id: str, endpoint: str, names: list[str], default: Optional[str], aliases: Optional[list[str]], use_standard: bool, list_only: bool
+) -> list[str] | Callable[[], list[str]]:
     _check_id(account)
     tool = get_tool(tool_id)
     if tool.foundry is None or tool_id not in RECIPES:
@@ -182,15 +190,19 @@ def add_foundry(home: Path, account: str, tool_id: str, endpoint: str, names: li
     if list_only:
         return [_discovery.listing(discovery, []).model_dump_json(indent=2)]
     provider = _discovery.provider_block(endpoint, tool, names, default, aliases, discovery, use_standard=use_standard)
-    with _settings_io.writer(home, require_existing=False):
-        settings = _settings_io.load_or_empty(home)
-        check_new_id(settings, account)
-        folder = new_folder(home, account)
-        folder.mkdir(parents=True, exist_ok=True)
-        agent = Agent.model_validate({"id": account, "tool": tool_id, "configDir": str(folder), "provider": provider.model_dump(by_alias=True, exclude_none=True)})
-        settings.agents.append(agent)
-        _save_foundry_locked(home, settings, agent)
-    return [f"Start it with 'legion --account {account}'; it signs in to Azure through az when needed."]
+
+    def save() -> list[str]:
+        with _settings_io.writer(home, require_existing=False):
+            settings = _settings_io.load_or_empty(home)
+            check_new_id(settings, account)
+            folder = new_folder(home, account)
+            folder.mkdir(parents=True, exist_ok=True)
+            agent = Agent.model_validate({"id": account, "tool": tool_id, "configDir": str(folder), "provider": provider.model_dump(by_alias=True, exclude_none=True)})
+            settings.agents.append(agent)
+            _save_foundry_locked(home, settings, agent)
+        return [f"Start it with 'legion --account {account}'; it signs in to Azure through az when needed."]
+
+    return save
 
 
 def _save_foundry_locked(home: Path, settings: PersonalisationSettings, agent: Agent) -> None:

@@ -158,6 +158,22 @@ def local_marketplace(item: dict[str, object]) -> Path | None:
     return resolve_directory(Path(value)) if isinstance(value, str) and Path(value).is_absolute() and Path(value).is_dir() else None
 
 
+def _registered_copy(entry: CatalogTool, item: dict[str, object], copy: Copy | None) -> Copy | None:
+    field = entry.plugin.marketplace_listing.root_field
+    root = item.get(field) if field else None
+    if item and (field is None or (isinstance(root, str) and root and Path(root).is_dir())):
+        return copy
+    return None
+
+
+def registered_copy(entry: CatalogTool, folder: Path) -> Copy | None:
+    _, enabled, version = _plugin_state(entry, folder, LEGION_PLUGIN)
+    if not enabled:
+        return None
+    item = _marketplace_item(entry, folder, LEGION_MARKETPLACE)
+    return _registered_copy(entry, item, _targets.plugin_copy(folder, entry, version=version))
+
+
 def installation_steps(
     entry: CatalogTool,
     folder: Path,
@@ -165,6 +181,7 @@ def installation_steps(
     *,
     pin: PluginPin | None = None,
     updating: bool = False,
+    stable_version: Callable[[str], str] | None = None,
 ) -> Installation:
     checkout = source.checkout
     plugin = _wiki_recipe(entry.plugin, pin) if pin else entry.plugin
@@ -180,9 +197,7 @@ def installation_steps(
     registered = bool(item)
     steps: list[list[str]] = []
     before = _targets.plugin_copy(folder, entry, version=version) if listed and not pin else None
-    field = plugin.marketplace_listing.root_field
-    root = item.get(field) if field else None
-    ready = before is not None and registered and (field is None or (isinstance(root, str) and bool(root) and Path(root).is_dir()))
+    ready = _registered_copy(entry, item, before) is not None
     local = local_marketplace(item)
     if pin:
         ready = registered and _marketplace_matches(entry, folder, item, pin.source, pin.tag, pin.marketplace)
@@ -200,7 +215,10 @@ def installation_steps(
         ready = registered = False
 
     if ready and enabled and updating:
-        if local and before and _targets.plugin_digest(local / "plugins/legion") == _targets.plugin_digest(before[1]):
+        remote = _marketplace_origin(entry, folder, item, marketplace)
+        if stable_version and before and remote and remote[1] == "stable" and before[0] == stable_version(remote[0]):
+            return before, []
+        if local and not remote and before and _targets.plugin_digest(local / "plugins/legion") == _targets.plugin_digest(before[1]):
             return before, []
         return before, [args for args in (plugin.marketplace_update, plugin.update) if args]
     if ready and enabled:
@@ -277,15 +295,16 @@ def _wiki_recipe(plugin: Plugin, pin: PluginPin) -> Plugin:
     )
 
 
-def _marketplace_matches(entry: CatalogTool, folder: Path, item: dict[str, object], expected_source: str, tag: str, marketplace: str) -> bool:
+def _marketplace_origin(entry: CatalogTool, folder: Path, item: dict[str, object], marketplace: str) -> tuple[str, object] | None:
     nested = item.get("marketplaceSource") or item.get("source")
     details = nested if isinstance(nested, dict) else item
     source = details.get("repo") or details.get("url") or details.get("source")
     if not isinstance(source, str):
-        return False
+        return None
     source, _, source_ref = source.partition("#")
-    if source.removeprefix("GitHub: ").removesuffix(".git").removeprefix("https://github.com/").removeprefix("git@github.com:") != expected_source:
-        return False
+    source = source.removeprefix("GitHub: ").removesuffix(".git").removeprefix("https://github.com/").removeprefix("git@github.com:")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source):
+        return None
     ref = details.get("ref") or item.get("ref") or source_ref
     if not ref:
         # Codex and Copilot can omit the ref from their marketplace listings.
@@ -295,8 +314,12 @@ def _marketplace_matches(entry: CatalogTool, folder: Path, item: dict[str, objec
             elif entry.id == "copilot":
                 ref = json.loads((folder / "settings.json").read_text(encoding="utf-8-sig"))["extraKnownMarketplaces"][marketplace]["source"]["ref"]
         except (OSError, ValueError, TypeError, KeyError):
-            return False
-    return ref == tag
+            return source, None
+    return source, ref
+
+
+def _marketplace_matches(entry: CatalogTool, folder: Path, item: dict[str, object], expected_source: str, tag: str, marketplace: str) -> bool:
+    return _marketplace_origin(entry, folder, item, marketplace) == (expected_source, tag)
 
 
 def _removal_steps(plugin: Plugin, listed: bool, registered: bool) -> list[list[str]]:

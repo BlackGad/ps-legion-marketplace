@@ -575,13 +575,32 @@ def add(
         raise click.UsageError("--endpoint is required for Foundry")
     if account_id is None:
         raise click.UsageError("--id is required for Foundry")
+    from legion.core._apply import (
+        Plan,
+        Say,
+        Step,
+        apply,
+    )
     from legion.services.accounts import _accounts
-    from legion.services.lifecycle._lifecycle import first_run
+    from legion.services.lifecycle._lifecycle import ERRORS, first_run
 
     home = _home.legion_home(context.obj)
-    if not list_only:
-        first_run(home)
-    _report_account(context, lambda: _accounts.add_foundry(home, account_id, tool, endpoint, list(deployments), default_model, list(aliases), standard, list_only))
+
+    def foundry() -> list[str]:
+        change = _accounts.prepare_foundry(home, account_id, tool, endpoint, list(deployments), default_model, list(aliases), standard, list_only)
+        if isinstance(change, list):
+            return change
+
+        def save(say: Say) -> str:
+            first_run(home)
+            for line in change():
+                say(line)
+            return "created"
+
+        step = Step(f"Add {account_id} ({tool}, Foundry)", account_id, _accounts.new_folder(home, account_id), save)
+        return context.exit(apply(Plan("add", [step]), yes=yes, errors=ERRORS).exit_code)
+
+    _report_account(context, foundry)
 
 
 @main.group(help="Check and install the CLI tools legion needs")

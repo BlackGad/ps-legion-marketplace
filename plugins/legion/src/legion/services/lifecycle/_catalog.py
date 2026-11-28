@@ -6,13 +6,24 @@ from pathlib import Path
 import httpx
 from pydantic import ValidationError
 
-from legion.core._http import HttpsError, failure_text, get_bytes
+from legion.core._http import HttpsError, get_bytes
 from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
-from legion.core._settings_models import CatalogTool, ToolsCatalog
+from legion.core._settings_models import CatalogTool, PluginManifest, ToolsCatalog
 
 
 class CatalogError(ValueError):
     pass
+
+
+SOURCE_FORMS = "Choose a local checkout or a GitHub owner/repository for the marketplace source."
+
+
+def stable_version(source: str) -> str:
+    try:
+        data = get_bytes(f"https://raw.githubusercontent.com/{source}/stable/plugins/legion/plugin.json", 10)
+        return PluginManifest.model_validate_json(data).version
+    except (HttpsError, httpx.HTTPError, ValidationError):
+        raise CatalogError("Could not check the registered stable marketplace for an update.") from None
 
 
 def load_catalog(source: str | Path, ref: str) -> ToolsCatalog:
@@ -25,10 +36,10 @@ def load_catalog(source: str | Path, ref: str) -> ToolsCatalog:
         url = f"https://raw.githubusercontent.com/{source}/{branch}/plugins/legion/tools.json"
         try:
             data = get_bytes(url, 30)
-        except (HttpsError, httpx.HTTPError) as error:
-            raise CatalogError(f"could not read the tools catalog {url}: {failure_text(error)}") from error
+        except (HttpsError, httpx.HTTPError):
+            raise CatalogError(f"Could not read the tools catalog. {SOURCE_FORMS}") from None
     else:
-        raise CatalogError(f"unsupported marketplace source '{source}'")
+        raise CatalogError(SOURCE_FORMS)
     try:
         return ToolsCatalog.model_validate_json(data)
     except ValidationError as error:

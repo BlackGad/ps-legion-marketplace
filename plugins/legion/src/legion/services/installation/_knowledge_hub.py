@@ -1,6 +1,5 @@
 import json
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Literal
 
@@ -12,6 +11,7 @@ from legion.core._home import (
     resolve_directory,
     same_path,
 )
+from legion.core._run import RunResult, run_command
 from legion.core._validate import read_text
 
 HUB_PATH = "~/.legion/knowledge"
@@ -68,23 +68,23 @@ def _write_pointer(path: Path, data: dict[str, object], previous: dict[str, obje
     atomic_write_bytes(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), verify=lambda: _pointer(path) == previous)
 
 
-def _git(hub: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([shutil.which("git") or "git", *args], cwd=hub, capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False)
+def _git(hub: Path, *args: str) -> RunResult:
+    return run_command(shutil.which("git") or "git", args, cwd=hub)
 
 
 def _has_identity(hub: Path) -> bool:
-    return all(_git(hub, "config", key).stdout.strip() for key in ("user.name", "user.email"))
+    return all(_git(hub, "config", key).output.strip() for key in ("user.name", "user.email"))
 
 
 def _run(hub: Path, *args: str) -> None:
     result = _git(hub, *args)
-    if result.returncode != 0:
-        raise KnowledgeError(f"git failed: {result.stderr.strip()}")
+    if result.exit_code != 0:
+        raise KnowledgeError(f"git failed: {result.error.strip()}")
 
 
 def _is_own_repository(hub: Path) -> bool:
     result = _git(hub, "rev-parse", "--show-toplevel")
-    return result.returncode == 0 and same_path(resolve_directory(Path(result.stdout.strip())), resolve_directory(hub))
+    return result.exit_code == 0 and same_path(resolve_directory(Path(result.output.strip())), resolve_directory(hub))
 
 
 def _track(hub: Path, lines: list[str]) -> bool:
@@ -92,7 +92,7 @@ def _track(hub: Path, lines: list[str]) -> bool:
         lines.append("knowledge: git is not installed, so the hub has no history yet (knowledge still works)")
         return False
     own = _is_own_repository(hub)
-    if own and _git(hub, "rev-parse", "--verify", "HEAD").returncode == 0:
+    if own and _git(hub, "rev-parse", "--verify", "HEAD").exit_code == 0:
         lines.append("skip: knowledge hub git repository (already done)")
         return False
     if not own:

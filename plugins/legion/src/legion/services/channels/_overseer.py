@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import uuid
+from collections.abc import Callable
 from contextlib import redirect_stderr, suppress
 from pathlib import Path
 from typing import Optional
@@ -21,6 +22,7 @@ from legion.services.channels import _bridge, _channel
 from legion.services.repository import _lease, _repository
 from legion.core import (
     _home,
+    _process,
     _run,
     _settings_io,
     _stop_event,
@@ -35,6 +37,7 @@ from legion.core._settings_models import Agent, PersonalisationSettings
 
 if sys.platform != "win32":
     import pty
+    import select
 
 WINDOWS = sys.platform == "win32"
 SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
@@ -386,30 +389,64 @@ def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> 
     return saved.model_copy(update={"session": session}), launch
 
 
-def relaunch(repo: Path, launch: Launch, line: str, prompt: str) -> int:
+def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callable[[int, Callable[[], int | None]], None]) -> None:
     launch.arguments[-1] = prompt
     if sys.platform == "win32":
         print(line, flush=True)
-        with redirect_stderr(sys.__stderr__):
-            return start_launch(repo, launch, in_place=True)
+        payload = base64.urlsafe_b64encode(launch.model_dump_json().encode("utf-8")).decode("ascii")
+        child = subprocess.Popen([sys.executable, "-m", __name__, str(repo), payload], cwd=repo)
+        try:
+            _observe_start(child.pid, child.poll, observe)
+        except BaseException:
+            with suppress(subprocess.TimeoutExpired):
+                child.wait(timeout=1)
+            raise
+        child.wait()
+        return
 
     # An interactive CLI needs a controlling terminal even when the requesting command was piped.
-    child, terminal = pty.fork()
-    if not child:
+    pid, terminal = pty.fork()
+    if not pid:
         try:
             with redirect_stderr(sys.__stderr__):
                 code = start_launch(repo, launch, in_place=True)
         except (LauncherError, _settings_io.SettingsError, OverseerError, OSError, ValueError):
             code = 1
         os._exit(code)
+    code = None
+
+    def poll() -> int | None:
+        nonlocal code
+        with suppress(OSError):
+            if select.select([terminal], [], [], 0)[0]:
+                os.read(terminal, 4096)
+        if code is None:
+            waited, status = os.waitpid(pid, os.WNOHANG)
+            if waited:
+                code = os.waitstatus_to_exitcode(status)
+        return code
+
     try:
+        _observe_start(pid, poll, observe)
         # Drain the terminal without recording conversation output or credentials.
         with suppress(OSError):
             while os.read(terminal, 4096):
                 pass
+        if code is None:
+            os.waitpid(pid, 0)
     finally:
         os.close(terminal)
-    return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+        with suppress(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+
+
+def _observe_start(pid: int, poll: Callable[[], int | None], observe: Callable[[int, Callable[[], int | None]], None]) -> None:
+    try:
+        observe(pid, poll)
+    except BaseException:
+        with suppress(psutil.Error, OSError):
+            _process.end_tree(psutil.Process(pid))
+        raise
 
 
 # The new terminal runs this already prepared launch; selection and saving happen only in its parent.

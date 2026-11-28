@@ -5,7 +5,7 @@ import os
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
-from functools import cmp_to_key, partial
+from functools import cache, cmp_to_key, partial
 from pathlib import Path
 from typing import Literal
 
@@ -45,7 +45,12 @@ from legion.services.installation import (
 )
 from legion.services.installation._update import compare_versions
 from legion.services.lifecycle import _plugins, _targets
-from legion.services.lifecycle._catalog import CatalogError, catalog_tool, load_catalog
+from legion.services.lifecycle._catalog import (
+    CatalogError,
+    catalog_tool,
+    load_catalog,
+    stable_version,
+)
 from legion.services.repository._footprints import FootprintError
 
 Intent = Literal["setup", "install", "update"]
@@ -167,6 +172,7 @@ def _source_label(source: _plugins.Source) -> str:
 def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, updating: bool, rollback: bool) -> None:
     dry_run = changes.dry_run
     copies: list[Copy] = []
+    release = cache(stable_version) if rollback else None
     for entry in catalog.tools:
         folders = _targets.folders(home, entry, settings.agents)
         if not any(command for _, command in folders):
@@ -179,7 +185,9 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
                 continue
             target = entry.model_copy(update={"command": command})
             try:
-                prepared = _plugins.installation_steps(target, folder, source, updating=updating)
+                prepared = _plugins.installation_steps(target, folder, source, updating=updating, stable_version=release)
+            except CatalogError:
+                raise  # A failed preflight leaves the running overseer available.
             except ERRORS as error:
                 changes.steps.append(Step(line, entry.id, folder, partial(_removal_error, error)))
                 continue
@@ -194,7 +202,7 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
         if source.explicit and not source.checkout:
             changes.source_label = (changes.source_label or str(source.location)) + " (no available CLI for this marketplace; the command uses the bundled copy)"
     if updating:
-        _knowledge_steps(changes, home, catalog.tools, settings.agents, catalog.wiki, settings.knowledge_enabled)
+        _knowledge_steps(changes, home, catalog.tools, settings.agents, catalog.wiki, settings.knowledge_enabled, only_changes=rollback)
     uv = _uv_tool.find_uv()
     checkout_root = source.checkout / "plugins/legion" if source.checkout else None
     expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
@@ -480,7 +488,11 @@ def _setup_steps(
             missing_tools.add(entry.id)
             hints = ", ".join(_tool_install.install_hints(entry.id, _tool_install.current_platform()))
             changes.steps.append(Step(f"Install {entry.id} ({hints})", entry.id, home, partial(_install_cli, home, entry)))
-        copy = _targets.plugin_copy(folder, entry)
+        target = entry.model_copy(update={"command": command}) if command is not None else entry
+        try:
+            copy = _plugins.registered_copy(target, folder) if command is not None else None
+        except ERRORS:
+            copy = None  # The account step reports the listing failure during apply.
         rules = _accounts.get_tool(agent.tool).allow_rules or []
         needs_rules = _needs_rules(folder, rules)
         if copy and command is not None and not requested_here:
@@ -530,12 +542,12 @@ def _setup_account(
             _generated.write_generated(folder / "settings.json", json.dumps(data, indent=2, ensure_ascii=False) + "\n", executable=False)
         else:
             say(f"skip: permission rules in {folder} (already done)")
-    copy = _targets.plugin_copy(folder, entry)
+    entry = entry.model_copy(update={"command": command})
+    copy = _plugins.registered_copy(entry, folder)
     if copy:
         roots.append(copy)
         say(f"skip: legion in {folder} (already done)")
         return f"already done{guidance}"
-    entry = entry.model_copy(update={"command": command})
     return _install_plugin(entry, folder, source, roots, say) + guidance
 
 
@@ -567,7 +579,7 @@ def _with_knowledge(home: Path, run: Callable[[], str], say: Say) -> str:
         return run()
 
 
-def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agents: list[Agent], pin: PluginPin | None, enabled: bool | None) -> None:
+def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agents: list[Agent], pin: PluginPin | None, enabled: bool | None, *, only_changes: bool = False) -> None:
     if not enabled or pin is None:
         return
 
@@ -606,6 +618,13 @@ def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agen
         key = agent.tool, _targets.folder_key(folder)
         if key not in seen and not _targets.is_default_folder(home, entry, folder):
             seen.add(key)
+            if only_changes:
+                command = _targets.account_command(home, entry, agent.command)
+                if command is not None:
+                    target = entry.model_copy(update={"command": command})
+                    _, steps = _plugins.installation_steps(target, folder, _plugins.Source(pin.source, pin.tag), pin=pin)
+                    if not steps:
+                        continue
             changes.steps.append(Step(f"Ensure llm-wiki for {agent.id} in {folder}", f"{agent.id} knowledge", folder, partial(wiki, agent, entry, folder)))
 
 

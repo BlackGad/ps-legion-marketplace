@@ -2,6 +2,8 @@ import os
 from pathlib import Path
 from typing import Literal, Optional
 
+from pydantic import BaseModel, Field
+
 from legion.core import _validate
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._plugin import PLUGIN_ROOT
@@ -20,10 +22,44 @@ SCAFFOLD_FOLDERS = ("docs/specs", "docs/plans", "temp")
 RULES_HEADING = "## legion orchestration"
 SHARED_IGNORE_LINES = (".legion/temp/", ".legion/docs/")
 EXCLUDE_LINE = ".legion/"
+EDITS_FILE = ".legion/configuration/repository-edits.json"
 
 
 class RepositoryError(RuntimeError):
     pass
+
+
+class ExternalEdit(BaseModel):
+    appended: str
+    created: bool = False
+
+
+class RepositoryEdits(BaseModel):
+    files: dict[str, list[ExternalEdit]] = Field(default_factory=dict)
+    exclude: list[ExternalEdit] = Field(default_factory=list)
+
+
+def repository_edits(repo: Path) -> RepositoryEdits:
+    path = repo / EDITS_FILE
+    _no_links(repo, path)
+    try:
+        return RepositoryEdits.model_validate_json(read_optional(path)) if path.exists() else RepositoryEdits()
+    except ValueError:
+        raise RepositoryError("Cannot read the external edits recorded by repository setup") from None
+
+
+def exclude_path(repo: Path) -> Path:
+    name = git(repo, "rev-parse", "--git-path", "info/exclude", failure="Cannot find the repository exclude file").strip()
+    path = Path(os.path.normpath(repo / name))
+    _no_links(path.parent.parent, path)
+    return path
+
+
+def contained_file(repo: Path, name: str) -> Path:
+    path = Path(os.path.normpath(repo / name))
+    if path == repo or not path.is_relative_to(repo):
+        raise RepositoryError("The rules file must be inside the repository")
+    return path
 
 
 def git(repo: Path, *arguments: str, failure: str) -> str:
@@ -77,10 +113,7 @@ def _check_links(repo: Path, destinations: list[Path], exclude: Optional[Path]) 
 
 def _rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:
     if requested:
-        path = Path(os.path.normpath(repo / requested))
-        if not path.is_relative_to(repo):
-            raise RepositoryError("--rules-file must be inside the repository")
-        return requested
+        return contained_file(repo, requested).relative_to(repo).as_posix()
     present = [name for name in ("AGENTS.md", "CLAUDE.md") if (repo / name).exists()]
     if len(present) < 2:
         return present[0] if present else None
@@ -99,29 +132,30 @@ def _missing_ignore(path: Path, lines: tuple[str, ...]) -> list[str]:
     return [line for line in lines if line not in read_optional(path).splitlines()]
 
 
-def _add_ignore(path: Path, lines: tuple[str, ...]) -> bool:
+def _append(path: Path, content: str, suffix: str) -> ExternalEdit:
+    created = not path.exists()
+    if content and not content.endswith("\n"):
+        suffix = "\n" + suffix
+    write_text(path, content + suffix)
+    return ExternalEdit(appended=suffix.replace("\r\n", "\n"), created=created)
+
+
+def _add_ignore(path: Path, lines: tuple[str, ...]) -> ExternalEdit | None:
     missing = _missing_ignore(path, lines)
     if not missing:
-        return False
-    content = read_optional(path)
-    if content and not content.endswith("\n"):
-        content += "\n"
-    write_text(path, content + "\n".join(missing) + "\n")
-    return True
+        return None
+    return _append(path, read_optional(path), "\n".join(missing) + "\n")
 
 
 def _has_rules(path: Path) -> bool:
     return RULES_HEADING in read_optional(path).splitlines()
 
 
-def _update_rules(path: Path) -> bool:
+def _update_rules(path: Path) -> ExternalEdit | None:
     if _has_rules(path):
-        return False
+        return None
     content = read_optional(path)
-    if content and not content.endswith("\n"):
-        content += "\n"
-    write_text(path, content + ("\n" if content else "") + reference("rules-file-lines.md").rstrip() + "\n")
-    return True
+    return _append(path, content, ("\n" if content else "") + reference("rules-file-lines.md").rstrip() + "\n")
 
 
 def _no_edits(repo: Path, path: Path) -> None:
@@ -282,34 +316,43 @@ def _setup(repo: Path, mode: Literal["private", "shared"], gate: Optional[str], 
     ignore = (repo if shared else legion) / ".gitignore"
     ignore_lines = SHARED_IGNORE_LINES if shared else ("temp/", "docs/")
     generated = [legion / name for name in GENERATED_FILES]
-    exclude = None
-    if not shared:
-        name = git(repo, "rev-parse", "--git-path", "info/exclude", failure="Cannot find the repository exclude file").strip()
-        exclude = Path(os.path.normpath(repo / name))
-    destinations = [legion, inner, ignore, *generated, *(legion / folder for folder in SCAFFOLD_FOLDERS)]
-    if rules_path:
-        destinations.append(rules_path)
+    exclude = None if shared else exclude_path(repo)
+    receipt = repo / EDITS_FILE
+    files = [ignore, receipt, *generated, *([rules_path] if rules_path else [])]
+    destinations = [legion, inner, *files, *(legion / folder for folder in SCAFFOLD_FOLDERS)]
     _check_links(repo, destinations, exclude)
-    _check_file_destinations(repo, [ignore, *generated, *([rules_path] if rules_path else [])])
+    _check_file_destinations(repo, files)
     _check_templates()
     if shared:
-        _check_shared_ignore(repo, [*generated, ignore])
+        _check_shared_ignore(repo, [*generated, ignore, receipt])
     owner = repo if shared else legion
     if shared or inner.exists():
         _check_pending(owner, generated, ignore, ignore_lines, rules_path if shared else None)
     changed: list[Path] = []
+    edits = repository_edits(repo)
+
+    def record(history: list[ExternalEdit], edit: ExternalEdit) -> None:
+        history.append(edit)
+        write_text(receipt, edits.model_dump_json(indent=2) + "\n")
+        changed.append(receipt)
+
     lines = _scaffold(legion, mode, rules, gate, changed)
     issues = _validate.validate("project", legion / "configuration/project.json")
     if issues:
         raise RepositoryError("project.json is not valid: " + "; ".join(issues))
     prepared = False
-    if exclude and _add_ignore(exclude, (EXCLUDE_LINE,)):
+    if exclude and (edit := _add_ignore(exclude, (EXCLUDE_LINE,))):
+        record(edits.exclude, edit)
         prepared = True
-    if _add_ignore(ignore, ignore_lines):
-        changed.append(ignore)
-    paths = [*generated, ignore]
-    if shared and rules_path:
-        if _update_rules(rules_path):
+
+    ignored = _add_ignore(ignore, ignore_lines)
+    changed.extend([ignore] if ignored else [])
+    if shared and ignored:
+        record(edits.files.setdefault(".gitignore", []), ignored)
+    paths = [*generated, ignore, receipt]
+    if shared and rules_path and rules:
+        if edit := _update_rules(rules_path):
+            record(edits.files.setdefault(rules, []), edit)
             changed.append(rules_path)
             lines.append(f"updated {rules_path.name}")
         paths.append(rules_path)

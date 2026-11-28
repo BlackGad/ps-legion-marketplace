@@ -108,15 +108,14 @@ def copy_branch(name: str, os_name: str) -> None:
 
 def start(os_name: str, switch: bool) -> None:
     ensure_mode(os_name, switch)
-    prefix = f"legion-play-{os_name}-"
-    containers = set(docker("ps", "--all", "--filter", f"name=^/{prefix}", "--format", "{{.Names}}").splitlines())
-    limit = CONTAINER_LIMIT[os_name]
-    if len(containers) >= limit:
+    containers = set(docker("ps", "--all", "--filter", f"name=^/legion-play-{os_name}-", "--format", "{{.Names}}").splitlines())
+    slots = slot_names(os_name)
+    if containers.issuperset(slots):
         maximum = "one Windows playground container" if os_name == "windows" else "three Linux playground containers"
         raise SystemExit(f"Run at most {maximum} at a time. Stop a playground container before starting another.")
     build_image(os_name)
     # Docker reserves each slot name so concurrent starts cannot exceed the limit.
-    name = next(f"{prefix}{slot}" for slot in range(1, limit + 1) if f"{prefix}{slot}" not in containers)
+    name = next(slot for slot in slots if slot not in containers)
     # Hyper-V containers cannot be copied into while running.
     docker("create", "--name", name, IMAGES[os_name], *KEEP_ALIVE[os_name])
     try:
@@ -133,9 +132,13 @@ def start(os_name: str, switch: bool) -> None:
     print(f"stop: python tests/playground/play.py stop {name}")
 
 
+def slot_names(os_name: str) -> list[str]:
+    return [f"legion-play-{os_name}-{slot}" for slot in range(1, CONTAINER_LIMIT[os_name] + 1)]
+
+
 def stop(name: str, switch: bool) -> None:
-    os_name = name.split("-")[2] if name.count("-") == 3 else ""
-    if os_name not in OS_NAMES:
+    os_name = next((os_name for os_name in OS_NAMES if name in slot_names(os_name)), None)
+    if os_name is None:
         raise SystemExit(f"'{name}' is not a playground container name.")
     ensure_mode(os_name, switch)
     docker("rm", "-f", name)

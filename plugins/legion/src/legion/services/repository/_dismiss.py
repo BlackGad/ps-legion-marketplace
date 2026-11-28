@@ -16,37 +16,38 @@ from legion.core._apply import (
     apply,
 )
 from legion.core._run import run_command
-from legion.core._text import decode_text
 from legion.services.repository._lease import other_holder
 from legion.services.repository._repository import (
-    EXCLUDE_LINE,
-    SHARED_IGNORE_LINES,
+    ExternalEdit,
     RepositoryError,
+    _no_links,
     code_root,
+    contained_file,
+    exclude_path,
     git,
     read_optional,
-    reference,
+    repository_edits,
     write_text,
 )
 
-RULES_FILES = ("AGENTS.md", "CLAUDE.md")
 
-
-# The file text without the rules section as setup appended it; None when the file does not hold it exactly.
-def _without_rules(path: Path) -> str | None:
-    text = decode_text(path.read_bytes())[0].replace("\r\n", "\n")
-    block = reference("rules-file-lines.md").replace("\r\n", "\n").rstrip() + "\n"
-    start = text.find(block)
-    if start < 0:
-        return None
-    end = start + len(block)
-    if text[:start].endswith("\n"):
-        start -= 1
-    return text[:start] + text[end:]
-
-
-def _without_lines(path: Path, lines: tuple[str, ...]) -> str:
-    return "".join(line for line in read_optional(path).splitlines(keepends=True) if line.rstrip("\r\n") not in lines)
+def _undo_edits(path: Path, edits: list[ExternalEdit]) -> None:
+    original = read_optional(path).replace("\r\n", "\n")
+    text = original
+    created = False
+    for edit in reversed(edits):
+        start = text.find(edit.appended)
+        if start < 0 or not edit.appended or (start and not edit.appended.startswith("\n") and text[start - 1] != "\n"):
+            continue
+        before, after = text[:start], text[start + len(edit.appended) :]
+        separator = "\n" if before and after and not before.endswith("\n") else ""
+        text = before + separator + after
+        created |= edit.created
+    if text != original:
+        if created and not text:
+            path.unlink()
+        else:
+            write_text(path, text)
 
 
 def _lane_worktrees(repo: Path) -> list[Path]:
@@ -84,22 +85,16 @@ def _step(line: str, target: str, path: Path, change: Callable[[], None], *, res
     return Step(line, target, path, run, stop_on_failure=True)
 
 
-def _steps(repo: Path, private: bool) -> list[Step]:
+def _steps(repo: Path) -> list[Step]:
     steps: list[Step] = []
-    if private:
-        name = git(repo, "rev-parse", "--git-path", "info/exclude", failure="Cannot find the repository exclude file").strip()
-        exclude = Path(os.path.normpath(repo / name))
-        if EXCLUDE_LINE in read_optional(exclude).splitlines():
-            steps.append(_step(f"Remove the line {EXCLUDE_LINE} from {exclude}", "exclude", exclude, lambda: write_text(exclude, _without_lines(exclude, (EXCLUDE_LINE,)))))
-    else:
-        ignore = repo / ".gitignore"
-        present = tuple(line for line in SHARED_IGNORE_LINES if line in read_optional(ignore).splitlines())
-        if present:
-            steps.append(_step(f"Remove the lines {', '.join(present)} from .gitignore", ".gitignore", ignore, lambda: write_text(ignore, _without_lines(ignore, present))))
-        for name in RULES_FILES:
-            cleaned = _without_rules(repo / name) if (repo / name).is_file() else None
-            if cleaned is not None:
-                steps.append(_step(f"Remove the legion section from {name}", name, repo / name, partial(write_text, repo / name, cleaned)))
+    edits = repository_edits(repo)
+    if edits.exclude:
+        exclude = exclude_path(repo)
+        steps.append(_step("Remove recorded setup edits from the Git exclude file", "exclude", exclude, partial(_undo_edits, exclude, edits.exclude)))
+    for name, history in edits.files.items():
+        path = contained_file(repo, name)
+        _no_links(repo, path)
+        steps.append(_step(f"Remove recorded setup edits from {name}", name, path, partial(_undo_edits, path, history)))
     for lane in _lane_worktrees(repo):
         steps.append(_step(f"Remove the lane worktree {lane}", "lane", lane, partial(_remove_worktree, repo, lane)))
     steps.append(_step("Run git worktree prune", "worktrees", repo, partial(_prune, repo), result="pruned"))
@@ -123,5 +118,5 @@ def dismiss(repo: Path, yes: bool) -> int:
 
     private = (legion / ".git").exists()
     notice = "Warning: this repository's legion history in .legion/ is deleted with it." if private else "The file changes stay uncommitted for you to review."
-    changes = Plan("dismiss", _steps(repo, private), [notice], summary="Dismissed: legion is released from this repository.")
+    changes = Plan("dismiss", _steps(repo), [notice], summary="Dismissed: legion is released from this repository.")
     return apply(changes, yes=yes, errors=(RepositoryError, OSError)).exit_code

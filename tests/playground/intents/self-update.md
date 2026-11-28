@@ -14,4 +14,6 @@ Use a disposable container with no logins or mounted credentials. Install the ac
 4. While the resumed overseer is still running, bump the version in the disposable checkout's plugin manifest to simulate a second update. Run the installed `legion update --self --yes` without a source flag. Check that the first resumed process stops normally, the new version installs and the same conversation resumes again.
 5. Repeat against the now-unchanged checkout and check for `skip: self-update (already current)`. Verify that the current overseer's PID and the result file stay the same. Stop the container when finished.
 
+On Windows, also stall a stand-in uv during command replacement and leave a relaunched stand-in at a startup prompt without taking the lease. Set `LEGION_SELF_UPDATE_TIMEOUT` to a short positive number of seconds in the disposable fixture. For the uv stall, verify that the worker ends the descendant and reaches recovery. For the startup prompt, use the local fake HTTP transport in `tests/python/legion/fake_update_transport.py` and verify the worker records the fallback delivery. In both cases check the local result for the stage and outcome.
+
 Report the commands, timing, result line, and any friction or failures. Never try this in an owner session on the host.

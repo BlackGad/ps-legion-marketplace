@@ -19,6 +19,7 @@ from legion.core._home import (
     settings_path,
 )
 from legion.core._run import (
+    CommandTimeoutError,
     display_command,
     launch_environment,
     run_command,
@@ -88,6 +89,9 @@ def _write_constraints(uv: str, plugin_root: Path) -> Path:
     folder = Path(tempfile.mkdtemp(prefix="legion-constraints-"))
     try:
         (folder / "constraints.txt").write_text(export_constraints(plugin_root, uv), encoding="utf-8")
+    except CommandTimeoutError:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
     except (RuntimeError, OSError) as error:
         shutil.rmtree(folder, ignore_errors=True)
         raise UvToolError(str(error)) from error

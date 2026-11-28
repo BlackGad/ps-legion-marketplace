@@ -9,8 +9,10 @@ import subprocess
 import sys
 import sysconfig
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from pydantic import BaseModel, ConfigDict
 
@@ -18,6 +20,21 @@ from legion.core._home import resolve_directory, same_path
 
 # After a timeout kill, how long to wait for the pipes to close; a process that left the tree can hold them.
 DRAIN_SECONDS = 5
+_command_limit: ContextVar[float | None] = ContextVar("command_limit", default=None)
+
+
+class CommandTimeoutError(Exception):
+    pass
+
+
+# Bound each child command and keep its raw output away from progress callbacks.
+@contextmanager
+def bound_commands(seconds: float) -> Iterator[None]:
+    token = _command_limit.set(seconds)
+    try:
+        yield
+    finally:
+        _command_limit.reset(token)
 
 
 def display_command(words: Sequence[str]) -> str:
@@ -66,6 +83,10 @@ def run_command(
     *,
     progress: Callable[[str], None] | None = None,
 ) -> RunResult:
+    limit = _command_limit.get()
+    if limit is not None:
+        timeout = limit if timeout is None else min(timeout, limit)
+        progress = None
     if progress is not None and timeout is not None:
         raise ValueError("Live output requires a command without a timeout")
     on_windows = sys.platform == "win32"
@@ -120,6 +141,8 @@ def run_command(
     finally:
         if job:
             _close_job(job)
+    if timed_out and limit is not None:
+        raise CommandTimeoutError("Child command timed out")
     return RunResult(exit_code=-1 if timed_out else process.returncode, output=_text(output), error=_text(error), timed_out=timed_out)
 
 

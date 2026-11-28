@@ -193,6 +193,15 @@ def test_install_previews_uv_and_changes_nothing(lifecycle: Lifecycle) -> None:
     result = lifecycle.invoke("install", "--source", str(lifecycle.source), "--dry-run")
     ordered(result.output, "running legion sessions", "tool install", "--constraints", "--reinstall", "tool update-shell", "Nothing changed (dry run).")
     assert not lifecycle.uv.exists()
+
+
+def test_invalid_marketplace_source_is_redacted(lifecycle: Lifecycle) -> None:
+    source = "https://example.invalid/repo?access_token=synthetic-unique-marker"
+    result = lifecycle.invoke("install", "--dry-run", "--source", source, code=1)
+    for output in (result.stdout, result.stderr):
+        assert "synthetic-unique-marker" not in output
+        assert "example.invalid" not in output
+    assert "local checkout or a GitHub owner/repository" in result.stderr
     assert not list(lifecycle.home.iterdir())
 
 
@@ -291,12 +300,15 @@ def test_status_and_install_use_stock_default_folders(lifecycle: Lifecycle, monk
     account = lifecycle.account("claude")
     claude, codex = (lifecycle.outlander(tool) for tool in ("claude", "codex"))
     logs = [folder / "fake-cli.log" for folder in (account, claude, codex)]
-    before = [log.read_bytes() for log in logs]
+    before = [calls(log) for log in logs]
     result = lifecycle.invoke("status")
     ordered(result.output, "accounts\n", f"claude1  claude  {account}", "outlanders\n", f"claude  {claude}  legion {lifecycle.version}", f"codex  {codex}  legion {lifecycle.version}")
+    after = [calls(log) for log in logs]
+    assert after[0][len(before[0]) :] == [["plugin", "list", "--json"], ["plugin", "marketplace", "list", "--json"]]
+    assert after[1:] == before[1:]
     report = json.loads(lifecycle.invoke("status", "--json").output)
     assert [row["tool"] for row in report["outlanders"]] == ["claude", "codex"]
-    assert [log.read_bytes() for log in logs] == before
+    assert [calls(log) for log in logs] == after
     assert not any(folder.exists() for folder in overrides.values())
     assert not lifecycle.outlander("copilot").exists()
 
@@ -329,6 +341,30 @@ def test_install_enables_a_disabled_plugin_with_a_cached_version(lifecycle: Life
     assert f"{tool} plugin {'add' if tool == 'codex' else 'install'} {PLUGIN}" in result.output
     assert "plugin marketplace add" not in result.output
     assert read_json(state_file)["disabled"] == []
+
+
+@pytest.mark.parametrize("fault", ["disabled", "orphaned"])
+def test_setup_repairs_a_managed_cache_without_an_enabled_registration(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, fault: str) -> None:
+    lifecycle.enable("claude")
+    lifecycle.add("claude")
+    folder = lifecycle.account("claude")
+    state_file = folder / "fake-cli.json"
+    state = read_json(state_file)
+    if fault == "disabled":
+        state["disabled"] = [PLUGIN]
+    else:
+        state["marketplaces"] = {}
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_text("0.0.1\n", encoding="utf-8")
+    first_run = lifecycle.invoke("status")
+    assert read_json(state_file) == state
+    lifecycle.invoke("setup", "--yes")
+    repaired = read_json(state_file)
+    assert repaired["marketplaces"]
+    assert not repaired.get("disabled")
+    assert "Some steps need approval. Run legion setup." in first_run.output
 
 
 def test_account_command_off_path_does_not_create_an_outlander(lifecycle: Lifecycle) -> None:
@@ -950,27 +986,83 @@ def test_self_update_requires_an_overseer_lease(lifecycle: Lifecycle, self_updat
     assert not (lifecycle.home / ".legion/run/stop").exists()
 
 
-@pytest.mark.parametrize(("tool_id", "failure"), [("claude", None), ("claude", "uv"), ("claude", "target"), ("claude", "unexpected"), ("codex", None), ("copilot", None)])
-def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, failure: str | None) -> None:
-    lifecycle.enable(tool_id)
+def fake_update_http(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    injection = lifecycle.home / "transport"
+    injection.mkdir()
+    fence = (REPO / "tests/python/socket_fence/sitecustomize.py").read_text(encoding="utf-8")
+    (injection / "sitecustomize.py").write_text(
+        fence
+        + """
+import sys
+if "legion.cli" in sys.orig_argv and set(sys.orig_argv).intersection(("update", "telegram")):
+    from fake_update_transport import install
+    install()
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join((str(injection), str(Path(__file__).parent), os.environ["PYTHONPATH"])))
+
+
+def assert_stall_recovered(lifecycle: Lifecycle, result: Path, failure: str) -> None:
+    assert "timed out" in result.read_text(encoding="utf-8")
+    stage = "claude" if failure == "cli-stall" else "legion command"
+    assert stage in result.read_text(encoding="utf-8")
+    stalled = int((lifecycle.home / f"{failure}-pid").read_text(encoding="ascii"))
+    assert not psutil.pid_exists(stalled) or psutil.Process(stalled).status() == psutil.STATUS_ZOMBIE
+
+
+def await_update_result(path: Path, expected: str, deadline: float) -> str:
+    text = ""
+    while time.monotonic() < deadline:
+        with suppress(FileNotFoundError, PermissionError):
+            text = path.read_text(encoding="utf-8")
+            if expected in text:
+                return text
+        time.sleep(0.1)
+    pytest.fail(f"Expected {expected!r} in the self-update result, got {text!r}")
+
+
+@pytest.mark.parametrize("telegram_fails", [False, True])
+def test_self_update_reports_when_a_live_relaunch_never_takes_the_lease(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, telegram_fails: bool) -> None:
+    lifecycle.enable("claude")
     lifecycle.install()
-    lifecycle.add(tool_id)
-    repo = self_update_repo
+    lifecycle.add("claude")
     settings = read_json(lifecycle.settings)
-    if tool_id == "claude":
-        settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}]
+    settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}]
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
+    bot = lifecycle.home / ".legion/channels/telegram/main/.env"
+    bot.parent.mkdir(parents=True)
+    bot.write_text("TELEGRAM_BOT_TOKEN=0:fixture\n", encoding="utf-8")  # Inert input. The transport opens no sockets.
+    fake_update_http(lifecycle, monkeypatch)
+    message = self_update_repo / "telegram.json"
+    monkeypatch.setenv("FAKE_TELEGRAM_LOG", str(message))
+    if telegram_fails:
+        monkeypatch.setenv("FAKE_TELEGRAM_FAIL", "1")
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
-    tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
-    tool.mkdir()
-    original = tool / "installed"
-    original.write_text("old installed environment", encoding="utf-8")
-    entry = lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")
-    old_entry = entry.read_bytes()
+    monkeypatch.setenv("FAKE_RELAUNCH_PROMPT", "1")
+    monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "10")
+    lifecycle.publish_update()
+    with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=self_update_repo, stdin=subprocess.DEVNULL) as launcher:
+        assert launcher.wait(timeout=45) == 0, (self_update_repo / "self-update-request.txt").read_text(encoding="utf-8")
+    result = self_update_repo / ".legion/temp/self-update.log"
+    deadline = time.monotonic() + 55
+    outcome = "Telegram fallback failed" if telegram_fails else "Telegram fallback sent"
+    line = await_update_result(result, outcome, deadline)
+    prompt = self_update_repo / "prompt-pid"
+    assert prompt.is_file()
+    assert "timed out waiting for the replacement lease" in line
+    assert "timed out waiting for the replacement lease" in read_json(message)["text"][0]
+
+
+def configure_failure(repo: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None) -> None:
     if failure == "uv":
         monkeypatch.setenv("FAKE_UV_FAIL", "install")
     if failure == "target":
         monkeypatch.setenv("FAKE_CLI_FAIL", "plugin uninstall")
+    stall_settings = {"cli-stall": ("FAKE_CLI_STALL", "plugin uninstall"), "uv-stall": ("FAKE_UV_STALL", "install")}
+    if failure in stall_settings:
+        monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "3")
+        monkeypatch.setenv(*stall_settings[failure])
     if failure == "unexpected":
         # Inject a process-start failure after the stop event through Python's public audit boundary.
         injection = repo / "injection"
@@ -992,6 +1084,29 @@ if "LEGION_HOME" in os.environ:
             encoding="utf-8",
         )
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, (str(injection), os.environ.get("PYTHONPATH")))))
+
+
+@pytest.mark.parametrize(
+    ("tool_id", "failure"),
+    [("claude", None), ("claude", "uv"), ("claude", "target"), ("claude", "unexpected"), ("claude", "cli-stall"), ("claude", "uv-stall"), ("codex", None), ("copilot", None)],
+)
+def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, failure: str | None) -> None:
+    lifecycle.enable(tool_id)
+    lifecycle.install()
+    lifecycle.add(tool_id)
+    repo = self_update_repo
+    settings = read_json(lifecycle.settings)
+    if tool_id == "claude":
+        settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}]
+    lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
+    tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
+    tool.mkdir()
+    original = tool / "installed"
+    original.write_text("old installed environment", encoding="utf-8")
+    entry = lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")
+    old_entry = entry.read_bytes()
+    configure_failure(repo, monkeypatch, failure)
     lifecycle.publish_update()
     output = repo / "launcher.log"
     with output.open("wb") as stream:
@@ -1029,6 +1144,7 @@ if "LEGION_HOME" in os.environ:
         resumed_config = repo / "resumed-config.json"
         while not resumed_config.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
+        line = await_update_result(result, "replacement lease observed", deadline)
         assert starts.exists(), output.read_text(encoding="utf-8")
         assert len(calls(starts)) == 2, output.read_text(encoding="utf-8")
         first, resumed = calls(starts)
@@ -1045,7 +1161,7 @@ if "LEGION_HOME" in os.environ:
             assert resumed[:-1] == [f"--resume={FAKE_SESSION}", *extra, "-i"]
         assert "handoff" in resumed[-1]
         assert json.loads(resumed_config.read_text(encoding="utf-8")) == [str(lifecycle.account(tool_id)), channel]
-        assert result.read_text(encoding="utf-8").startswith("Legion self-update failed" if failure else "Legion self-update completed")
+        assert line.startswith("Legion self-update failed" if failure else "Legion self-update completed")
         if failure == "unexpected":
             assert "KeyError" in (lifecycle.home / ".legion/temp/self-update.err").read_text(encoding="utf-8")
         assert read_json(lifecycle.uv)["version"] == (lifecycle.version if failure else UPDATED)
@@ -1057,6 +1173,8 @@ if "LEGION_HOME" in os.environ:
         if failure == "uv":
             assert json.loads(lifecycle.uv.with_suffix(".recovery").read_text(encoding="utf-8")) == [str(lifecycle.home / ".legion/temp")]
             assert not list((lifecycle.home / ".legion/temp").glob("legion-recovery-*"))
+        if failure in ("cli-stall", "uv-stall"):
+            assert_stall_recovered(lifecycle, result, failure)
         assert (repo / ".legion/state/handoff.md").read_text(encoding="utf-8") == "Continue the fake task.\n"
         assert not (lifecycle.home / ".legion/run/stop").exists()
     finally:
@@ -1101,14 +1219,8 @@ def test_bare_installed_self_update_uses_its_own_runtime(lifecycle: Lifecycle, s
         result = repo / ".legion/temp/self-update.log"
         last_line = "Legion self-update failed before stopping the overseer." if worker_import_fails else "Legion self-update completed."
         deadline = time.monotonic() + 45
-        request = repo / "self-update-request.txt"
-        while not (result.exists() and result.read_text(encoding="utf-8").startswith(last_line)):
-            if request.exists():
-                request_output = request.read_text(encoding="utf-8")
-                assert result.exists() or "self-update queued" in request_output, request_output
-            assert launcher.poll() in (None, 0), output.read_text(encoding="utf-8")
-            assert time.monotonic() < deadline, output.read_text(encoding="utf-8")
-            time.sleep(0.05)
+        await_update_result(result, last_line, deadline)
+        assert launcher.poll() in (None, 0), output.read_text(encoding="utf-8")
         assert not any(args[:2] == ["tool", "run"] for args in calls(lifecycle.uv.with_suffix(".log")))
         if worker_import_fails:
             assert launcher.poll() is None
@@ -1136,12 +1248,32 @@ def test_bare_installed_self_update_uses_its_own_runtime(lifecycle: Lifecycle, s
             launcher.wait()
 
 
-@pytest.mark.parametrize("other_session", [False, True])
-def test_self_update_keeps_live_sessions_when_no_restart_is_safe(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, other_session: bool) -> None:
+@pytest.mark.parametrize("scenario", ["checkout", "other-session", "stable-with-knowledge"])
+def test_self_update_keeps_live_sessions_when_no_restart_is_safe(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
+    other_session = scenario == "other-session"
     lifecycle.enable("claude")
     lifecycle.install()
     lifecycle.add("claude")
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
+    if scenario == "stable-with-knowledge":
+        fake_update_http(lifecycle, monkeypatch)
+        monkeypatch.setenv("FAKE_STABLE_VERSION", lifecycle.version)
+        monkeypatch.setenv("FAKE_OVERSEER_DEFAULT_SOURCE", "1")
+        settings = read_json(lifecycle.settings)
+        settings["knowledgeEnabled"] = True
+        lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
+        for folder in (lifecycle.account("claude"), lifecycle.outlander("claude")):
+            state_file = folder / "fake-cli.json"
+            state = read_json(state_file)
+            state["marketplaces"]["ps-legion-marketplace"] = {"repo": "BlackGad/ps-legion-marketplace", "ref": "stable", "root": str(lifecycle.source)}
+            if folder == lifecycle.account("claude"):
+                wiki = "wiki@llm-wiki"
+                state["marketplaces"]["llm-wiki"] = {"repo": "nvk/llm-wiki", "ref": "v1.0.0"}
+                state["plugins"].append(wiki)
+                root = plugin_root("claude", folder, wiki)
+                root.mkdir(parents=True)
+                (root / "plugin.json").write_text('{"name":"wiki","version":"1.0.0"}', encoding="utf-8")
+            state_file.write_text(json.dumps(state), encoding="utf-8")
     run = lifecycle.home / ".legion/run"
     run.mkdir(exist_ok=True)
     if other_session:
@@ -1153,12 +1285,9 @@ def test_self_update_keeps_live_sessions_when_no_restart_is_safe(lifecycle: Life
             registration.write_text(str(member.pid), encoding="ascii")
         with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=self_update_repo, stdin=subprocess.DEVNULL) as launcher:
             try:
-                status = self_update_repo / "self-update-request.txt"
-                deadline = time.monotonic() + 15
-                while not status.exists() and launcher.poll() is None and time.monotonic() < deadline:
-                    time.sleep(0.05)
                 expected = f"other Legion sessions are running (process {member.pid})" if other_session else "skip: self-update (already current)"
-                assert expected in status.read_text(encoding="utf-8")
+                output = await_update_result(self_update_repo / "self-update-request.txt", expected, time.monotonic() + 45)
+                assert output.count(expected) == (2 if scenario == "stable-with-knowledge" else 1)
                 assert member.poll() is None
                 if not other_session:
                     assert launcher.poll() is None

@@ -4,6 +4,8 @@ Only Foundry agents need a model question during setup: “Standard mapping or c
 
 Discover deployments with `legion add <tool> --id <id> --provider foundry --endpoint <endpoint> --list`, or `legion account models --id <id> --list` for an existing agent. Discovery uses Azure CLI; never print or save its token.
 
+Foundry account creation shows the add plan and asks `Apply? [y/N]`. Closed input declines. Use `--yes` after the owner approves.
+
 For standard mapping:
 
 ```powershell

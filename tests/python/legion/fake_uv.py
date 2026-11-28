@@ -6,7 +6,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from fake_cli import log_call, write_shim
+from fake_cli import log_call, stall, write_shim
 
 
 def main(args: list[str]) -> int:
@@ -19,6 +19,8 @@ def main(args: list[str]) -> int:
         verb = group
     else:
         raise ValueError(f"unexpected uv arguments: {args}")
+    if os.environ.get("FAKE_UV_STALL") == verb:
+        stall(Path(os.environ["LEGION_HOME"]) / "uv-stall-pid")
     if os.environ.get("FAKE_UV_FAIL") == verb:
         if verb == "install" and os.environ.get("FAKE_OVERSEER_REQUEST"):
             tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
@@ -41,18 +43,7 @@ def main(args: list[str]) -> int:
         assert (Path.cwd() / "plugin.json").is_file()
         print("fake-dependency==1.0.0")
     elif verb == "install":
-        if os.environ.get("FAKE_OVERSEER_REQUEST"):
-            assert not list((Path(os.environ["LEGION_HOME"]) / ".legion/run").glob("*.pid"))
-        spec, flag, constraints, reinstall = operands
-        assert spec.endswith("[mcp]")
-        assert (flag, reinstall) == ("--constraints", "--reinstall")
-        assert "fake-dependency==1.0.0" in Path(constraints).read_text(encoding="utf-8")
-        root = Path(spec.removesuffix("[mcp]"))
-        version = json.loads((root / "plugin.json").read_text(encoding="utf-8"))["version"]
-        if os.environ.get("FAKE_OVERSEER_BARE_PYTHON"):
-            shutil.rmtree(Path(os.environ["UV_TOOL_DIR"]) / "legion")
-        state_file.write_text(json.dumps({"version": version, "source": str(root)}), encoding="utf-8")
-        write_shim(Path(os.environ["UV_TOOL_BIN_DIR"]), "legion", Path(__file__))
+        install(state_file, operands)
     elif verb == "uninstall":
         assert operands == ["legion"]
         state_file.unlink()
@@ -64,6 +55,21 @@ def main(args: list[str]) -> int:
     else:
         raise ValueError(f"unexpected uv arguments: {args}")
     return 0
+
+
+def install(state_file: Path, operands: list[str]) -> None:
+    if os.environ.get("FAKE_OVERSEER_REQUEST"):
+        assert not list((Path(os.environ["LEGION_HOME"]) / ".legion/run").glob("*.pid"))
+    spec, flag, constraints, reinstall = operands
+    assert spec.endswith("[mcp]")
+    assert (flag, reinstall) == ("--constraints", "--reinstall")
+    assert "fake-dependency==1.0.0" in Path(constraints).read_text(encoding="utf-8")
+    root = Path(spec.removesuffix("[mcp]"))
+    version = json.loads((root / "plugin.json").read_text(encoding="utf-8"))["version"]
+    if os.environ.get("FAKE_OVERSEER_BARE_PYTHON"):
+        shutil.rmtree(Path(os.environ["UV_TOOL_DIR"]) / "legion")
+    state_file.write_text(json.dumps({"version": version, "source": str(root)}), encoding="utf-8")
+    write_shim(Path(os.environ["UV_TOOL_BIN_DIR"]), "legion", Path(__file__))
 
 
 if __name__ == "__main__":

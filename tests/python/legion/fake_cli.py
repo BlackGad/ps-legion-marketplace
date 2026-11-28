@@ -31,6 +31,12 @@ def log_call(path: Path, args: list[str]) -> None:
         print(json.dumps(args), file=stream)
 
 
+def stall(path: Path) -> None:
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"])
+    path.write_text(str(child.pid), encoding="ascii")
+    child.wait()
+
+
 def plugin_root(tool: str, folder: Path, plugin: str = PLUGIN) -> Path:
     name, market = plugin.split("@")
     if tool == "copilot":
@@ -60,6 +66,10 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
     mode = os.environ.get("FAKE_OVERSEER_UVX")
     legion = ["legion"] if mode else [sys.executable, "-m", "legion.cli"]
     resumed = args[0] in ("--resume", "resume") or args[0].startswith("--resume=")
+    if resumed and os.environ.get("FAKE_RELAUNCH_PROMPT"):
+        (repo / "prompt-pid").write_text(str(os.getpid()), encoding="ascii")
+        time.sleep(60)
+        return 0
     if tool == "claude" and not resumed:
         project = folder / "projects/fake"
         project.mkdir(parents=True, exist_ok=True)
@@ -72,6 +82,7 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
     if resumed and not (repo / "request-again").exists():
         assert "Continue the fake task." in (repo / ".legion/state/handoff.md").read_text(encoding="utf-8")
         (repo / "resumed-config.json").write_text(json.dumps([str(folder), os.environ.get("TELEGRAM_STATE_DIR")]), encoding="utf-8")
+        time.sleep(1)
         return 0
     if tool == "codex":
         # The test requests from outside this process tree, as an app-server command does.
@@ -83,9 +94,14 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
         legion = ["uvx", "--isolated", "--from", f"{Path(source) / 'plugins/legion'}[mcp]", "legion"]
     copilot = ["--session-id", FAKE_SESSION] if tool == "copilot" else []
     bare_python = os.environ.get("FAKE_OVERSEER_BARE_PYTHON")
-    command = [bare_python, "-m", "legion.cli", "update", "--self", "--yes"] if bare_python else [*legion, "update", "--self", "--yes", "--source", source, *copilot]
+    source_args = [] if os.environ.get("FAKE_OVERSEER_DEFAULT_SOURCE") else ["--source", source]
+    command = [bare_python, "-m", "legion.cli", "update", "--self", "--yes"] if bare_python else [*legion, "update", "--self", "--yes", *source_args, *copilot]
     request = subprocess.run(command, check=False, capture_output=True, text=True)
-    (repo / "self-update-request.txt").write_text(request.stdout + request.stderr, encoding="utf-8")
+    output = request.stdout + request.stderr
+    if not source_args and "skip: self-update (already current)" in output:
+        repeated = subprocess.run(command, check=True, capture_output=True, text=True)
+        output += repeated.stdout + repeated.stderr
+    (repo / "self-update-request.txt").write_text(output, encoding="utf-8")
     if not bare_python:
         request.check_returncode()
     time.sleep(60)
@@ -105,6 +121,8 @@ def main(tool: str, args: list[str]) -> int:
     if marketplace:
         verb, *operands = operands
     qualified = f"marketplace {verb}" if marketplace else f"plugin {verb}"
+    if os.environ.get("FAKE_CLI_STALL") == qualified:
+        stall(Path(os.environ["LEGION_HOME"]) / "cli-stall-pid")
     fail_folder = os.environ.get("FAKE_CLI_FAIL_FOLDER")
     if os.environ.get("FAKE_CLI_FAIL") in (verb, qualified) and (fail_folder is None or Path(fail_folder) == folder):
         print(f"fake {tool}: {qualified} failed", file=sys.stderr)
@@ -125,7 +143,8 @@ def main(tool: str, args: list[str]) -> int:
 
     if marketplace and verb == "add":
         [location] = operands
-        source = Path(location).resolve()
+        checkout = os.environ.get("FAKE_CLI_MARKETPLACE_CHECKOUT")
+        source = Path(checkout if checkout and location == "BlackGad/ps-legion-marketplace#stable" else location).resolve()
         manifest = json.loads((source / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
         markets[manifest["name"]] = str(source)
     elif marketplace and verb == "remove":

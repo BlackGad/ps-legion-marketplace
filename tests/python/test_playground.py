@@ -58,6 +58,17 @@ def test_shipped_intents_parse_and_cover_something() -> None:
     assert all(intent.covers and intent.budget > 0 for intent in intents)
 
 
+@pytest.mark.parametrize("name", ["other-app-windows-1", "legion-play-windows-2", "legion-play-linux-04"])
+def test_stop_rejects_names_outside_the_allocated_slots(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_docker(command: list[str], **_options: object) -> None:
+        pytest.fail(f"Stop reached Docker with {command}")
+
+    monkeypatch.setattr("subprocess.run", fake_docker)
+    monkeypatch.setattr(sys, "argv", [str(PLAY), "stop", name])
+    with pytest.raises(SystemExit, match="not a playground container name"):
+        play.main()
+
+
 @pytest.mark.parametrize(("os_name", "count", "message"), [("windows", 1, "one Windows playground container"), ("linux", 3, "three Linux playground containers")])
 def test_start_refuses_when_the_container_limit_is_reached(os_name: str, count: int, message: str, monkeypatch: pytest.MonkeyPatch) -> None:
     def docker(*args: str, **_options: bool) -> str:

@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 from test_foundry_run import (
     ENDPOINT,
     ACCESS_CALL,
@@ -12,6 +13,7 @@ from test_foundry_run import (
 )
 
 from legion.services.accounts import _accounts
+from legion.cli import main
 from legion.core import _settings_io
 from legion.core._home import settings_path
 from legion.core._settings_models import Agent, PersonalisationSettings
@@ -65,6 +67,24 @@ def test_list_prints_the_matching_deployments_changes_nothing_and_needs_no_ready
     assert [item["name"] for item in listed["deployments"]] == ["claude-opus-x", "claude-sonnet-x"]
     assert [item["state"] for item in listed["deployments"]] == ["new", "new"]
     assert settings_path(bench.home).read_bytes() == before
+
+
+def test_foundry_add_asks_before_creating_an_account(bench: Bench) -> None:
+    args = ["--home", str(bench.home), "add", "claude", "--id", "claude-dev", "--provider", "foundry", "--endpoint", ENDPOINT]
+    runner = CliRunner()
+    original = settings_path(bench.home).read_bytes()
+    listed = runner.invoke(main, [*args, "--list"])
+    assert listed.exit_code == 0
+    assert json.loads(listed.output)["deployments"]
+    args += ["--deployment", "claude-opus-x", "--default", "claude-opus-x"]
+    declined = runner.invoke(main, args, input="")
+    assert declined.exit_code == 0
+    assert "Apply? [y/N]" in declined.output
+    assert settings_path(bench.home).read_bytes() == original
+    assert not (bench.home / ".legion/agents/claude-dev").exists()
+    approved = runner.invoke(main, [*args, "--yes"])
+    assert approved.exit_code == 0
+    assert len(saved(bench).agents) == 1
 
 
 def test_add_saves_the_account_and_writes_the_picker_but_no_launcher_and_a_repeat_changes_nothing(bench: Bench) -> None:
