@@ -212,7 +212,7 @@ def test_docker_commands_never_set_environment() -> None:
         assert all(f'"{flag}"' not in words and f"'{flag}'" not in words for flag in ("-e", "--env", "--env-file"))
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="usage stages run on Linux")
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
 def test_codex_usage_stages_call_the_fake_accounts(tmp_path: Path) -> None:
     local_bin = tmp_path / ".local" / "bin"
     local_bin.mkdir(parents=True)
