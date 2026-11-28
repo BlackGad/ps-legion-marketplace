@@ -10,7 +10,7 @@ from legion.cli import main
 from legion.core._run import run_command
 from legion.services.repository import _lease
 
-PLAN_LAST = "Plan: Remove .legion/"
+PLAN_LAST = "  Remove .legion/"
 DONE = "Dismissed: legion is released from this repository."
 SKIP = "skip: legion in this repository (already dismissed)\n"
 
@@ -57,7 +57,7 @@ def test_dismiss_restores_the_repository(repo: Path, mode: Literal["private", "s
     lines = result.output.splitlines()
     assert result.exit_code == 0
     assert lines[-1] == DONE
-    assert PLAN_LAST in lines
+    assert lines.index("Dismiss plan:") < lines.index(PLAN_LAST) < lines.index("Results:")
     assert ("Warning: this repository's legion history in .legion/ is deleted with it." in lines) == (mode == "private")
     assert not (repo / ".legion").exists()
     assert exclude_text(repo) == exclude_before

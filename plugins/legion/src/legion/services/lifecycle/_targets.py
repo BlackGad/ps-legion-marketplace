@@ -17,6 +17,7 @@ from legion.core._settings_models import (
     Agent,
     CatalogTool,
     PluginManifest,
+    PluginPin,
     ToolDescriptor,
 )
 from legion.core._validate import read_text
@@ -97,18 +98,26 @@ def _claude_manifests(folder: Path, cache: Path) -> list[Path]:
         return []
 
 
-def plugin_copy(folder: Path, tool: CatalogTool | ToolDescriptor, name: str = "legion", *, version: str | None = None) -> tuple[str, Path] | None:
+def plugin_names(pin: PluginPin) -> dict[str, str]:
+    return {LEGION_MARKETPLACE: pin.marketplace, LEGION_PLUGIN: pin.plugin_id, "legion": pin.plugin_id.split("@", 1)[0]}
+
+
+def plugin_copy(folder: Path, tool: CatalogTool | ToolDescriptor, pin: PluginPin | None = None, *, version: str | None = None) -> tuple[str, Path] | None:
     root = tool.plugin.installed_root
-    if name == "wiki":
-        root = "installed-plugins/llm-wiki/wiki" if tool.id == "copilot" else "plugins/cache/llm-wiki/wiki"
-    local = _copilot_local_manifest(folder) if name == "legion" and tool.id == "copilot" else None
+    name = "legion"
+    if pin:
+        names = plugin_names(pin)
+        name = names["legion"]
+        if root:
+            root = "/".join(names.get(part, part) for part in root.split("/"))
+    local = _copilot_local_manifest(folder) if pin is None and tool.id == "copilot" else None
     cache = folder / root if root else None
     files = [local] if local is not None else sorted(cache.rglob("plugin.json")) if cache else []
-    if cache is not None and name == "legion" and tool.id == "claude":
+    if cache is not None and pin is None and tool.id == "claude":
         files = _claude_manifests(folder, cache) or files
     latest = None
     for file in files:
-        if name == "legion" and file.parent.name in (".claude-plugin", ".codex-plugin"):
+        if pin is None and file.parent.name in (".claude-plugin", ".codex-plugin"):
             continue
         try:
             manifest = PluginManifest.model_validate_json(read_text(file))
@@ -121,8 +130,8 @@ def plugin_copy(folder: Path, tool: CatalogTool | ToolDescriptor, name: str = "l
     return latest
 
 
-def installed_version(folder: Path, tool: CatalogTool | ToolDescriptor, name: str = "legion") -> str | None:
-    copy = plugin_copy(folder, tool, name)
+def installed_version(folder: Path, tool: CatalogTool | ToolDescriptor, pin: PluginPin | None = None) -> str | None:
+    copy = plugin_copy(folder, tool, pin)
     return copy[0] if copy else None
 
 

@@ -69,8 +69,6 @@ def test_list_prints_the_matching_deployments_changes_nothing_and_needs_no_ready
 
 def test_add_saves_the_account_and_writes_the_picker_but_no_launcher_and_a_repeat_changes_nothing(bench: Bench) -> None:
     folder = bench.home / ".legion" / "agents" / "claude-dev"
-    folder.mkdir(parents=True)
-    (folder / "settings.json").write_text('{"theme":"dark"}', encoding="utf-8")
     add(bench)
     settings = _settings_io.load(bench.home)
     agent = settings.agents[0]
@@ -81,7 +79,6 @@ def test_add_saves_the_account_and_writes_the_picker_but_no_launcher_and_a_repea
     assert agent.command is None
     assert settings_issues(settings) == []
     picker = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
-    assert picker["theme"] == "dark"
     assert picker["modelPicker"]["replaceBuiltInOptions"] is True
     assert [item["model"] for item in picker["modelPicker"]["options"]] == ["claude-opus-x", "claude-sonnet-x"]
     assert [item["label"] for item in picker["modelPicker"]["options"]] == ["claude-opus-x", "claude-sonnet-x"]
@@ -129,6 +126,10 @@ def test_models_list_marks_new_kept_and_gone_and_a_failed_discovery_never_marks_
 
 def test_models_changes_default_aliases_and_picker_and_prints_nothing(bench: Bench) -> None:
     add(bench)
+    config = bench.home / ".legion" / "agents" / "claude-dev" / "settings.json"
+    picker = json.loads(config.read_text(encoding="utf-8"))
+    picker["theme"] = "dark"
+    config.write_text(json.dumps(picker), encoding="utf-8")
     rows = [CLAUDE_ROWS[0], {"name": "claude-haiku-x", "properties": {"model": {"name": "claude-haiku-x"}}}]
     bench.answers({**ANSWERS, DEPLOYMENTS_KEY: {"stdout": json.dumps(rows)}})
     assert models(bench, (["claude-opus-x", "claude-haiku-x"], "claude-haiku-x", ["claude-opus-x=opus", "claude-haiku-x=haiku"])) == []
@@ -136,19 +137,20 @@ def test_models_changes_default_aliases_and_picker_and_prints_nothing(bench: Ben
     assert provider is not None
     assert provider.default == "claude-haiku-x"
     assert provider.deployments[1].alias == "haiku"
-    picker = json.loads((bench.home / ".legion" / "agents" / "claude-dev" / "settings.json").read_text(encoding="utf-8"))
+    picker = json.loads(config.read_text(encoding="utf-8"))
+    assert picker["theme"] == "dark"
     assert [item["model"] for item in picker["modelPicker"]["options"]] == ["claude-opus-x", "claude-haiku-x"]
 
 
-def test_unreadable_claude_settings_stop_add_and_leave_everything_as_it_was(bench: Bench) -> None:
+def test_unreadable_claude_settings_stop_a_model_change(bench: Bench) -> None:
     add(bench)
-    folder = bench.home / ".legion" / "agents" / "claude-bad"
-    folder.mkdir(parents=True)
+    folder = bench.home / ".legion" / "agents" / "claude-dev"
     (folder / "settings.json").write_text("{bad", encoding="utf-8")
+    before = settings_path(bench.home).read_bytes()
     with pytest.raises(ValueError, match=r"settings\.json is not valid JSON; fix or remove it"):
-        add(bench, "claude-bad")
+        models(bench, (["claude-opus-x"], "claude-opus-x", []))
     assert (folder / "settings.json").read_text(encoding="utf-8") == "{bad"
-    assert len(_settings_io.load(bench.home).agents) == 1
+    assert settings_path(bench.home).read_bytes() == before
 
 
 def test_rename_moves_a_foundry_account(bench: Bench) -> None:

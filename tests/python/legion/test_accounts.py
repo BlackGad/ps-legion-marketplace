@@ -1,5 +1,6 @@
 import json
 import shlex
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -17,10 +18,9 @@ from launcher_fakes import (
 )
 
 from legion.services.accounts import _accounts
+from legion.services.accounts._launchers import LauncherError
 from legion.core import _settings_io
 from legion.core._home import settings_path
-
-OLD_FOLDER = "Existing account config folder does not exist."
 
 
 class World:
@@ -70,7 +70,13 @@ def account(world: World, *words: str) -> int:
 
 
 def add(world: World, account_id: str = "codex-a", tool_id: str = "codex", *more: str) -> int:
-    return account(world, "add", "--id", account_id, "--tool", tool_id, *more)
+    try:
+        for line in _accounts.add_subscription(world.home, account_id, tool_id):
+            print(line)
+    except (_accounts.AccountError, LauncherError, _settings_io.SettingsError, OSError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return account(world, "add", "--id", account_id, "--tool", tool_id, *more) if more else 0
 
 
 def says(capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
@@ -107,13 +113,9 @@ def test_new_account_stores_a_command_that_is_not_the_stock_cli(world: World, ca
     capsys.readouterr()
 
 
-def test_add_with_a_command_sets_the_command(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    folder = world.base / "existing"
-    folder.mkdir()
-    assert account(world, "add", "--id", "codex-a", "--tool", "codex", "--command", str(world.custom), "--config-dir", str(folder)) == 0
-    assert says(capsys)[0].splitlines()[-1] == f"Copied {folder} into {world.folder('codex-a')}; open it with 'legion --account codex-a'."
-    assert world.agents() == [{"id": "codex-a", "tool": "codex", "configDir": str(world.folder("codex-a")), "command": str(world.custom)}]
-    # On an existing account it is the repair path: the stored command is replaced by the registered one.
+def test_add_with_a_command_replaces_the_stored_command(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    assert add(world, "codex-a", "codex", "--command", str(world.custom)) == 0
+    capsys.readouterr()
     other = fake_cli(world.base / "other", "other-codex")
     assert account(world, "add", "--id", "codex-a", "--tool", "codex", "--command", str(other)) == 0
     assert says(capsys)[0].splitlines() == ["wrote: command of account codex-a"]
@@ -121,68 +123,16 @@ def test_add_with_a_command_sets_the_command(world: World, capsys: pytest.Captur
 
 
 def test_add_with_the_stock_command_clears_the_stored_command(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    folder = world.base / "existing"
-    folder.mkdir()
-    assert account(world, "add", "--id", "codex-a", "--tool", "codex", "--command", str(world.custom), "--config-dir", str(folder)) == 0
+    assert add(world, "codex-a", "codex", "--command", str(world.custom)) == 0
     stock = world.tools / ("codex.cmd" if WINDOWS else "codex")
     assert account(world, "add", "--id", "codex-a", "--tool", "codex", "--command", str(stock)) == 0
     assert "command" not in world.agents()[0]
     capsys.readouterr()
 
 
-def test_adopting_an_existing_folder_copies_it_into_the_account(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    folder = world.base / "existing account"
-    folder.mkdir()
-    (folder / "settings.json").write_text('{"theme":"dark"}', encoding="utf-8")
-    assert add(world, "claude-existing", "claude", "--config-dir", str(folder)) == 0
-    target = world.folder("claude-existing")
-    assert says(capsys)[0].splitlines() == [f"copying {folder} into {target}", f"Copied {folder} into {target}; open it with 'legion --account claude-existing'."]
-    assert world.agents() == [{"id": "claude-existing", "tool": "claude", "configDir": str(target)}]
-    assert (target / "settings.json").read_text(encoding="utf-8") == '{"theme":"dark"}'
-    assert (folder / "settings.json").read_text(encoding="utf-8") == '{"theme":"dark"}'
-    before = world.settings_bytes()
-    assert add(world, "claude-existing", "claude", "--config-dir", str(target)) == 0
-    assert says(capsys) == ("skip: account claude-existing (already done)\n", "")
-    assert world.settings_bytes() == before
-
-
-def test_a_relative_or_home_config_dir_is_copied(world: World) -> None:
-    (world.base / "existing account").mkdir()
-    (world.home / "from-home").mkdir()
-    (world.home / "from-home" / "marker.txt").write_text("home", encoding="utf-8")
-    assert add(world, "codex-a", "codex", "--config-dir", "./existing account") == 0
-    assert add(world, "codex-b", "codex", "--config-dir", "~/from-home") == 0
-    assert [entry["configDir"] for entry in world.agents()] == [str(world.folder("codex-a")), str(world.folder("codex-b"))]
-    assert (world.folder("codex-b") / "marker.txt").read_text(encoding="utf-8") == "home"
-
-
-def test_a_missing_config_dir_and_a_different_folder_for_an_existing_id_are_refused(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world, "claude-a", "claude", "--config-dir", "~/missing") == 1
-    assert says(capsys) == ("", OLD_FOLDER + "\n")
-    assert not settings_path(world.home).exists()
-    assert add(world, "claude-a", "claude") == 0
-    before = world.settings_bytes()
-    capsys.readouterr()
-    assert add(world, "claude-a", "claude", "--config-dir", str(world.base)) == 1
-    assert says(capsys) == ("", "account 'claude-a' already has its folder; legion add claude <folder> copies a folder into a new account\n")
-    assert world.settings_bytes() == before
-
-
-def test_a_target_with_files_is_refused_and_the_source_stays(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    folder = world.base / "existing"
-    folder.mkdir()
-    (folder / "a.txt").write_text("a", encoding="utf-8")
-    world.folder("codex-a").mkdir(parents=True)
-    (world.folder("codex-a") / "other.txt").write_text("x", encoding="utf-8")
-    assert add(world, "codex-a", "codex", "--config-dir", str(folder)) == 1
-    assert "already has files" in says(capsys)[1]
-    assert not settings_path(world.home).exists()
-    assert (folder / "a.txt").read_text(encoding="utf-8") == "a"
-
-
 @pytest.mark.parametrize(("account_id", "tool_id", "message"), [("Bad id", "codex", "id 'Bad id' must match ^[a-z][a-z0-9-]*$"), ("codex-a", "unknown-tool", "unknown tool 'unknown-tool'")])
 def test_an_invalid_first_add_creates_no_settings_folder(world: World, capsys: pytest.CaptureFixture[str], account_id: str, tool_id: str, message: str) -> None:
-    assert account(world, "add", "--id", account_id, "--tool", tool_id) == 1
+    assert add(world, account_id, tool_id) == 1
     assert says(capsys) == ("", message + "\n")
     assert not (world.home / ".legion").exists()
 
@@ -208,9 +158,11 @@ def test_ids_that_cannot_name_an_account_are_refused(world: World, capsys: pytes
 
 
 def test_a_missing_command_file_is_refused_in_one_line(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world, "codex-a", "codex", "--command", str(world.base / "gone")) == 1
+    assert add(world) == 0
+    before = world.settings_bytes()
+    assert account(world, "add", "--id", "codex-a", "--tool", "codex", "--command", str(world.base / "gone")) == 1
     assert says(capsys)[1].count("\n") == 1
-    assert not settings_path(world.home).exists()
+    assert world.settings_bytes() == before
 
 
 @pytest.mark.parametrize("custom", [False, True])
@@ -253,13 +205,15 @@ def test_add_requires_executable_native_posix_target(world: World, monkeypatch: 
     if WINDOWS:
         real_access = _accounts.os.access
         monkeypatch.setattr(_accounts.os, "access", lambda path, mode: False if Path(path) == command and mode == _accounts.os.X_OK else real_access(path, mode))
+    assert add(world) == 0
+    before = world.settings_bytes()
     words = ("add", "--id", "codex-a", "--tool", "codex", "--command", str(command))
     if interpreted:
         assert account(world, *words) == 0
     else:
         assert account(world, *words) == 1
         assert "not executable" in says(capsys)[1]
-        assert not settings_path(world.home).exists()
+        assert world.settings_bytes() == before
 
 
 @pytest.mark.parametrize("verb", ["rename", "remove"])
@@ -301,11 +255,11 @@ def test_an_account_whose_command_file_is_gone_needs_the_owner(world: World, cap
     assert add(world, "codex-a", "codex", "--command", str(world.custom)) == 0
     world.custom.unlink()
     capsys.readouterr()
-    assert add(world) == 1
+    assert account(world, "add", "--id", "codex-a", "--tool", "codex") == 1
     assert says(capsys) == ("", "target needed: codex-a; ask the owner for the registered executable\n")
     # register names the executable once, and the account remembers it.
     other = fake_cli(world.base / "other", "other-codex")
-    assert account(world, "add", "--id", "codex-a", "--tool", "codex", "--command", str(other), "--config-dir", str(world.folder("codex-a"))) == 0
+    assert account(world, "add", "--id", "codex-a", "--tool", "codex", "--command", str(other)) == 0
     assert world.agents()[0]["command"] == str(other)
 
 
@@ -423,9 +377,13 @@ def watched_lock() -> Iterator[list[str]]:
 @pytest.mark.parametrize("verb", ["add", "rename", "remove"])
 def test_every_change_reads_and_writes_the_settings_under_the_writer_lock(world: World, verb: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert add(world, "codex-a") == 0
-    words = {"add": ["add", "--id", "codex-b", "--tool", "codex"], "rename": ["rename", "--id", "codex-a", "--new-id", "codex-b"], "remove": ["remove", "--id", "codex-a"]}[verb]
     with watched_lock() as events:
-        assert account(world, *words) == 0
+        if verb == "add":
+            assert add(world, "codex-b") == 0
+        elif verb == "rename":
+            assert account(world, "rename", "--id", "codex-a", "--new-id", "codex-b") == 0
+        else:
+            assert account(world, "remove", "--id", "codex-a") == 0
     assert events
     assert all(event.endswith("under lock") for event in events)
     assert "save under lock" in events

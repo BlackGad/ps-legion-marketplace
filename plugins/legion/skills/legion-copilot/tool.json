@@ -5,7 +5,6 @@
   "overseerArgs": ["-i"],
   "plugin": {
     "defaultConfigDir": "~/.copilot",
-    "adoptRewrite": ["config.json"],
     "installedRoot": "installed-plugins/ps-legion-marketplace/legion",
     "marketplaceAddRef": ["plugin", "marketplace", "add", "{source}#{ref}"],
     "marketplaceAdd": ["plugin", "marketplace", "add", "{source}"],

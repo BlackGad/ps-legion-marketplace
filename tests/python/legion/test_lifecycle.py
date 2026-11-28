@@ -15,6 +15,7 @@ import psutil
 import pytest
 from click.testing import CliRunner, Result
 
+from app_fakes import make_link
 from fake_cli import (
     CONFIG,
     FAKE_SESSION,
@@ -159,7 +160,11 @@ def test_fresh_install_without_a_cli(lifecycle: Lifecycle) -> None:
     state = read_json(lifecycle.uv)
     assert state["version"] == lifecycle.version
     assert Path(state["source"]) == lifecycle.source / "plugins/legion"
-    assert calls(lifecycle.uv.with_suffix(".log")).count(["tool", "update-shell"]) == int(sys.platform == "win32")
+    commands = calls(lifecycle.uv.with_suffix(".log"))
+    assert ["export", "--frozen", "--no-default-groups", "--extra", "mcp", "--no-emit-project", "--no-hashes"] in commands
+    (install,) = [command for command in commands if command[:2] == ["tool", "install"]]
+    assert not Path(install[4]).exists()
+    assert commands.count(["tool", "update-shell"]) == int(sys.platform == "win32")
     assert not lifecycle.settings.exists()
     assert not any(lifecycle.outlander(tool).exists() for tool in CONFIG)
 
@@ -171,7 +176,63 @@ def test_uv_install_failure_keeps_the_plugin_copy(lifecycle: Lifecycle, monkeypa
     ordered(result.output, f"claude plugin install {PLUGIN}", WAITING, "Results:", "failed: uv tool install exited 1")
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
     assert not lifecycle.uv.exists()
+    (install,) = [command for command in calls(lifecycle.uv.with_suffix(".log")) if command[:2] == ["tool", "install"]]
+    assert not Path(install[4]).exists()
     assert not (lifecycle.home / ".legion/run/stop").exists()
+
+
+def test_uv_export_failure_stops_before_installing(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_UV_FAIL", "export")
+    result = lifecycle.install(code=1)
+    assert "failed: uv export failed" in result.output
+    assert not any(command[:2] == ["tool", "install"] for command in calls(lifecycle.uv.with_suffix(".log")))
+    assert not (lifecycle.home / ".legion/run/stop").exists()
+
+
+def test_install_previews_uv_and_changes_nothing(lifecycle: Lifecycle) -> None:
+    result = lifecycle.invoke("install", "--source", str(lifecycle.source), "--dry-run")
+    ordered(result.output, "running legion sessions", "tool install", "--constraints", "--reinstall", "tool update-shell", "Nothing changed (dry run).")
+    assert not lifecycle.uv.exists()
+    assert not list(lifecycle.home.iterdir())
+
+
+def test_install_requires_uv_to_apply(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    only_on_path(monkeypatch, lifecycle.bin_dir / "empty")
+    assert "uv is missing" in lifecycle.invoke("install", "--dry-run").output
+    assert "failed: uv is missing" in lifecycle.install(code=1).output
+    assert not lifecycle.uv.exists()
+
+
+def test_install_refuses_a_linked_legion_folder(lifecycle: Lifecycle) -> None:
+    elsewhere = lifecycle.home.with_name("linked")
+    elsewhere.mkdir()
+    make_link(lifecycle.home / ".legion", elsewhere)
+    assert "contains a link" in lifecycle.install(code=1).output
+    assert not list(elsewhere.iterdir())
+    assert not lifecycle.uv.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows schedules replacement from the installed uv environment")
+def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.install()
+    lifecycle.publish_update()
+    tools = lifecycle.home / "uv tools"
+    monkeypatch.setenv("UV_TOOL_DIR", str(tools))
+    installed = tools / "legion"
+    shutil.copytree(sys.prefix, installed)
+    python = installed / Path(sys.executable).relative_to(sys.prefix)
+    args = ["--home", str(lifecycle.home), "update", "--source", str(lifecycle.source), "--yes"]
+    child = subprocess.run([str(python), __file__, json.dumps(args), ""], capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+    code, output = json.loads(child.stdout)
+    assert code == 0, output
+    assert "replacement scheduled" in output
+    receipt = lifecycle.home / ".legion/uv-source"
+    stop = lifecycle.home / ".legion/run/stop"
+    deadline = time.monotonic() + 15
+    while not receipt.is_file() or stop.exists():
+        assert time.monotonic() < deadline, (lifecycle.home / ".legion/temp/uv-tool.log").read_text(encoding="utf-8")
+        time.sleep(0.05)
+    assert read_json(lifecycle.uv)["version"] == UPDATED
 
 
 def test_fresh_install_with_clis(lifecycle: Lifecycle) -> None:
@@ -385,6 +446,30 @@ def test_add_new_account(lifecycle: Lifecycle) -> None:
     assert not lifecycle.outlander("claude").exists()
 
 
+def test_add_chooses_a_fresh_folder(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("codex")
+    old = lifecycle.account("codex")
+    old.mkdir(parents=True)
+    login = old / "auth.json"
+    login.write_text("old login", encoding="utf-8")
+    args = ("add", "codex", "--source", str(lifecycle.source))
+    refused = lifecycle.invoke(*args, "--id", old.name, "--yes", code=1)
+    assert "already has data" in refused.output
+    assert not lifecycle.settings.exists()
+    output = lifecycle.invoke(*args, "--yes").output
+    fresh = old.with_name("codex2")
+    assert f"Add codex2 (codex) in {fresh}" in output
+    assert "Log in once:" in output
+    assert login.read_text(encoding="utf-8") == "old login"
+    assert not (fresh / login.name).exists()
+
+
+def test_account_configuration_requires_an_existing_account(lifecycle: Lifecycle) -> None:
+    result = lifecycle.invoke("account", "add", "--id", "codex1", "--tool", "codex", code=1)
+    assert "Create it with legion add codex" in result.output
+    assert not lifecycle.settings.exists()
+
+
 def test_add_reports_plugin_failure_and_exits_one(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     lifecycle.enable("claude")
     monkeypatch.setenv("FAKE_CLI_FAIL", "plugin install")
@@ -437,7 +522,7 @@ def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle) -> None:
     folder = lifecycle.account("claude")
     (plugin_root("claude", folder) / "plugin.json").unlink()
     result = lifecycle.invoke("status")
-    ordered(result.output, "Finish plan", "Create notes", "needs approval", "Results:", "accounts")
+    ordered(result.output, "Finish plan", "Create notes", "Results:", "need approval. Run legion setup.", "accounts")
     assert QUESTION not in result.output
     assert notes.is_file()
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
@@ -748,21 +833,8 @@ def test_purge_keeps_legion_files_after_uv_failure(lifecycle: Lifecycle, monkeyp
     lifecycle.await_removal(lifecycle.home / ".legion")
 
 
-@pytest.mark.parametrize(
-    ("verb", "flag"),
-    [("install", flag) for flag in ("--tool", "--config-dir", "--update", "--uninstall", "--purge")] + [("uninstall", flag) for flag in ("--tool", "--config-dir")],
-)
-def test_lifecycle_rejects_removed_options(lifecycle: Lifecycle, verb: str, flag: str) -> None:
-    assert f"No such option '{flag}'" in lifecycle.invoke(verb, flag, code=2).output
-
-
-if __name__ == "__main__":
-    result = CliRunner().invoke(main, json.loads(sys.argv[1]), input=sys.argv[2])
-    print(json.dumps([result.exit_code, result.output]))
-
-
 @pytest.mark.parametrize("verb", ["install", "update"])
-def test_playground_applies_same_version_checkout(lifecycle: Lifecycle, verb: str) -> None:
+def test_same_version_checkout_is_applied(lifecycle: Lifecycle, verb: str) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
     checkout = lifecycle.source.with_name("second checkout")
@@ -775,7 +847,7 @@ def test_playground_applies_same_version_checkout(lifecycle: Lifecycle, verb: st
     assert Path(read_json(lifecycle.uv)["source"]) == checkout / "plugins/legion"
 
 
-def test_playground_mixed_install_reports_already_done(lifecycle: Lifecycle) -> None:
+def test_mixed_install_reports_already_done(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
     lifecycle.enable("codex")
@@ -785,7 +857,7 @@ def test_playground_mixed_install_reports_already_done(lifecycle: Lifecycle) -> 
 
 
 @pytest.mark.parametrize("verb", ["install", "update"])
-def test_playground_repeat_needs_no_approval(lifecycle: Lifecycle, verb: str) -> None:
+def test_repeat_needs_no_approval(lifecycle: Lifecycle, verb: str) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
     result = lifecycle.invoke(verb, "--source", str(lifecycle.source), answer="")
@@ -795,7 +867,7 @@ def test_playground_repeat_needs_no_approval(lifecycle: Lifecycle, verb: str) ->
 
 
 @pytest.mark.parametrize("reachable", [True, False])
-def test_playground_path_result(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, reachable: bool) -> None:
+def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, reachable: bool) -> None:
     monkeypatch.setenv("FAKE_UV_FAIL", "update-shell")
     if reachable:
         write_shim(lifecycle.bin_dir, "legion", Path(__file__))
@@ -810,7 +882,7 @@ def test_playground_path_result(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
         ordered(last, "not on PATH in this terminal.", "Open a new terminal.", f"If legion is still unavailable, add {lifecycle.home / 'tool bin'} to your PATH.")
 
 
-def test_playground_purge_result(lifecycle: Lifecycle) -> None:
+def test_purge_reports_the_platform_result(lifecycle: Lifecycle) -> None:
     lifecycle.install()
     output = lifecycle.invoke_in_child("uninstall", "--purge", answer="y\n")
     if sys.platform == "win32":
@@ -822,7 +894,7 @@ def test_playground_purge_result(lifecycle: Lifecycle) -> None:
     lifecycle.await_removal(lifecycle.home / ".legion")
 
 
-def test_playground_uninstall_preview_and_prompt(lifecycle: Lifecycle) -> None:
+def test_uninstall_previews_steps_and_asks_before_stopping(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
     output = lifecycle.invoke("uninstall", "--dry-run").output
@@ -833,7 +905,7 @@ def test_playground_uninstall_preview_and_prompt(lifecycle: Lifecycle) -> None:
 
 
 @pytest.mark.parametrize("answer", ["", "n\n"])
-def test_playground_add_declines_without_editing(lifecycle: Lifecycle, answer: str) -> None:
+def test_add_declines_without_editing(lifecycle: Lifecycle, answer: str) -> None:
     lifecycle.enable("claude")
     output = lifecycle.invoke("add", "claude", "--source", str(lifecycle.source), answer=answer).output
     ordered(output, "Setup plan:", str(lifecycle.source), QUESTION + "\n", "Nothing changed.")
@@ -841,30 +913,17 @@ def test_playground_add_declines_without_editing(lifecycle: Lifecycle, answer: s
     assert not lifecycle.settings.exists()
 
 
-def test_playground_status_after_install_names_add(lifecycle: Lifecycle) -> None:
+def test_status_after_install_names_add(lifecycle: Lifecycle) -> None:
     lifecycle.install()
     ordered(lifecycle.invoke("status").output, "no legion settings yet", "legion add <tool>")
 
 
-def test_playground_catalog_accepts_legacy_installer(lifecycle: Lifecycle) -> None:
+def test_catalog_accepts_legacy_installer(lifecycle: Lifecycle) -> None:
     # The 0.23.1 installer rejects unknown plugin fields in a checkout catalog.
     catalog = read_json(lifecycle.source / "plugins/legion/tools.json")
     for tool in catalog["tools"]:
         assert "adoptRewrite" not in tool["plugin"]
     lifecycle.install()
-
-
-def test_playground_intents_use_checkout_and_current_update_command() -> None:
-    intents = REPO / "tests/playground/intents"
-    assert "legion install --update" not in (intents / "install-update.md").read_text(encoding="utf-8")
-    assert "install.sh --source /work/legion" in (intents / "bootstrap-one-liner.md").read_text(encoding="utf-8")
-
-
-def test_self_update_operator_instructions() -> None:
-    skill = (REPO / "plugins/legion/skills/legion-update/SKILL.md").read_text(encoding="utf-8")
-    ordered(skill.split("\n3. ", 1)[1].split("\n4. ", 1)[0], "running members", "handoff", "ask whether")
-    reference = (REPO / "docs/reference.md").read_text(encoding="utf-8")
-    assert "The original shell stays available on macOS and Linux." in reference
 
 
 @pytest.fixture
@@ -1111,9 +1170,15 @@ def test_self_update_keeps_live_sessions_when_no_restart_is_safe(lifecycle: Life
                 member.kill()
                 # Let Legion and the fake session leave normally in the no-op case.
                 if launcher.poll() is None:
-                    children = psutil.Process(launcher.pid).children(recursive=True)
-                    for child in reversed(children):
-                        with suppress(psutil.NoSuchProcess):
-                            child.kill()
-                    psutil.wait_procs(children, timeout=5)
-                    launcher.kill()
+                    with suppress(psutil.NoSuchProcess):
+                        children = psutil.Process(launcher.pid).children(recursive=True)
+                        for child in reversed(children):
+                            with suppress(psutil.NoSuchProcess):
+                                child.kill()
+                        psutil.wait_procs(children, timeout=5)
+                        launcher.kill()
+
+
+if __name__ == "__main__":
+    result = CliRunner().invoke(main, json.loads(sys.argv[1]), input=sys.argv[2])
+    print(json.dumps([result.exit_code, result.output]))

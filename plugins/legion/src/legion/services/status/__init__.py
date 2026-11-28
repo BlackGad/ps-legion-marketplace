@@ -8,6 +8,8 @@ from legion.services.repository import _lease
 from legion.services.installation import _knowledge_hub, _uv_tool
 from legion.services.status import _status
 from legion.services.lifecycle import _targets
+from legion.core._plugin import DEFAULT_SOURCE
+from legion.services.lifecycle._catalog import load_catalog
 from legion.core._home import (
     legion_home,
     settings_path,
@@ -119,13 +121,14 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     accounts = []
     missing_wiki = []
     knowledge = settings.knowledge_enabled if settings else None
+    pin = load_catalog(DEFAULT_SOURCE, "release").wiki if knowledge else None
     if settings is not None:
         for agent in settings.agents:
             matches = [tool for tool in tools if tool.id == agent.tool]
             tool = matches[0] if len(matches) == 1 else None
             config = _targets.account_folder(home, agent)
             version = _targets.installed_version(config, tool) if tool else None
-            if knowledge and (tool is None or (not _targets.is_default_folder(home, tool, config) and _targets.installed_version(config, tool, "wiki") is None)):
+            if knowledge and (tool is None or (not _targets.is_default_folder(home, tool, config) and (pin is None or _targets.installed_version(config, tool, pin) is None))):
                 missing_wiki.append(agent.id)
             accounts.append(AccountStatus(id=agent.id, tool=agent.tool, config_dir=agent.config_dir, legion_version=version))
     outlanders = [

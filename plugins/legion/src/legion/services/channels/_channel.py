@@ -27,7 +27,7 @@ def _descriptor(kind: str) -> ChannelDescriptor:
     return matches[0]
 
 
-def _agent(settings: PersonalisationSettings, account: str) -> Agent:
+def require_agent(settings: PersonalisationSettings, account: str) -> Agent:
     matches = [agent for agent in settings.agents if agent.id == account]
     if not matches:
         raise ChannelError(f"unknown account '{account}'")
@@ -48,7 +48,7 @@ def bot_folder_line(channel_id: str, ready: bool, setup: str) -> str:
 
 
 def _bindable_agent(settings: PersonalisationSettings, account: str, descriptor: ChannelDescriptor) -> Agent:
-    agent = _agent(settings, account)
+    agent = require_agent(settings, account)
     if agent.tool not in descriptor.launch:
         raise ChannelError(f"account '{account}' uses {agent.tool}, which {descriptor.id} does not support")
     if agent.provider is not None:
@@ -93,7 +93,7 @@ def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
     if ready is not None and ready.command:
         lines.append(f"{ready.command:<10} {'found' if shutil.which(ready.command) else 'not found'}")
     for account in accounts:
-        agent = _agent(settings, account)
+        agent = require_agent(settings, account)
         if agent.tool not in descriptor.launch:
             lines.append(f"{account:<10} not supported ({kind} supports: {', '.join(descriptor.launch)})")
             continue

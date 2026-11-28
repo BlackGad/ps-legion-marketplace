@@ -22,6 +22,10 @@ HUB_FILES = {
 }
 
 
+class KnowledgeError(ValueError):
+    pass
+
+
 def is_repository(home: Path) -> bool:
     return (home_path(HUB_PATH, home) / ".git").exists()
 
@@ -44,8 +48,10 @@ def _pointer(path: Path) -> dict[str, object]:
         data = json.loads(read_text(path))
     except FileNotFoundError:
         return {}
+    except ValueError as error:
+        raise KnowledgeError(str(error)) from error
     if not isinstance(data, dict):
-        raise TypeError("llm-wiki config must be a JSON object")
+        raise KnowledgeError("llm-wiki config must be a JSON object")
     return data
 
 
@@ -73,7 +79,7 @@ def _has_identity(hub: Path) -> bool:
 def _run(hub: Path, *args: str) -> None:
     result = _git(hub, *args)
     if result.returncode != 0:
-        raise RuntimeError(f"git failed: {result.stderr.strip()}")
+        raise KnowledgeError(f"git failed: {result.stderr.strip()}")
 
 
 def _is_own_repository(hub: Path) -> bool:
@@ -148,5 +154,5 @@ def purge(home: Path, lines: list[str]) -> None:
                 _write_pointer(path, remaining, data)
             elif _pointer(path) == data:
                 path.unlink(missing_ok=True)
-    except (OSError, ValueError, TypeError, RuntimeError) as error:
+    except (OSError, KnowledgeError) as error:
         lines.append(f"knowledge: could not clean up the llm-wiki pointer: {error}")

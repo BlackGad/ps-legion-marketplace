@@ -9,6 +9,7 @@ from typing import Literal, Optional
 import click
 
 from legion.core import _home, _plugin
+from legion.core._plugin import DEFAULT_SOURCE
 
 
 def _show_version(context: click.Context, _parameter: click.Parameter, value: bool) -> None:
@@ -26,9 +27,7 @@ class _LegionGroup(click.Group):
     def resolve_command(self, ctx: click.Context, args: list[str]) -> tuple[Optional[str], Optional[click.Command], list[str]]:
         if args and args[0].startswith("-"):
             return "", _launch_command(""), args
-        verb, command, remaining = super().resolve_command(ctx, args)
-        ctx.meta["lifecycle_args"] = remaining
-        return verb, command, remaining
+        return super().resolve_command(ctx, args)
 
 
 @click.group(cls=_LegionGroup, invoke_without_command=True, context_settings={"ignore_unknown_options": True}, help="Legion commands")
@@ -44,18 +43,6 @@ def main(context: click.Context, home: Optional[Path]) -> None:
     if home is not None:
         home = Path(os.path.normpath(home)).absolute()
     context.obj = home
-    verb = context.invoked_subcommand
-    args = context.meta.get("lifecycle_args", ())
-    skip = verb in ("mcp", "run", "lease", "inbox", "telegram", "validate", "uninstall")
-    skip = skip or any(flag in args for flag in ("--help", "--json", "--dry-run")) or (verb == "update" and "--check" in args)
-    skip = skip or (verb == "update" and "--self" in args)
-    if not skip:
-        from legion.services.lifecycle import _lifecycle
-
-        resolved = _home.legion_home(home)
-        updating = verb == "update"
-        if not updating or not _lifecycle.update_blocked(resolved):
-            _lifecycle.first_run(resolved)
     if context.invoked_subcommand is None:
         _report_overseer(context, Path.cwd())
 
@@ -78,6 +65,9 @@ def _report_overseer(
     from legion.services.repository._repository import RepositoryError
     from legion.core._settings_io import SettingsError
 
+    from legion.services.lifecycle._lifecycle import first_run
+
+    first_run(_home.legion_home(context.obj))
     try:
         context.exit(_overseer.run(repo, _home.legion_home(context.obj), account=account, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=pick))
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
@@ -116,7 +106,7 @@ def validate(context: click.Context, kind: str, path: Path) -> None:
 @main.command("update", help="Check for updates, or update legion to the newest version of its track")
 @click.option("--check", is_flag=True, help="Check for updates without installing.")
 @click.option("--force", is_flag=True, help="Check again even if today's result is cached; requires --check.")
-@click.option("--source", default="BlackGad/ps-legion-marketplace")
+@click.option("--source", default=DEFAULT_SOURCE)
 @click.option("--ref", type=click.Choice(["release", "main"]), default="release")
 @click.option("--dry-run", is_flag=True)
 @click.option("--yes", is_flag=True, help="Confirm the update without prompting.")
@@ -157,21 +147,26 @@ def _run_lifecycle(
     intent: Literal["install", "update", "setup", "uninstall", "purge"],
     yes: bool,
     *,
-    source: str = "BlackGad/ps-legion-marketplace",
+    source: str = DEFAULT_SOURCE,
     ref: str = "release",
     dry_run: bool = False,
     account_tool: str | None = None,
-    account_folder: str | None = None,
     account_id: str | None = None,
     knowledge: bool | None = None,
 ) -> None:
     from legion.services.lifecycle import _lifecycle
 
     home = _home.legion_home(context.obj)
+    from legion.core._apply import apply
+
     if intent in ("uninstall", "purge"):
         click.echo("Checking Legion installations...")
     try:
         with _lifecycle.saved_path():
+            if intent in ("uninstall", "purge"):
+                context.exit(_lifecycle.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
+            if intent == "setup":
+                _lifecycle.first_run(home)
             changes = _lifecycle.plan(
                 home,
                 intent,
@@ -180,11 +175,10 @@ def _run_lifecycle(
                 ref=ref,
                 dry_run=dry_run,
                 account_tool=account_tool,
-                account_folder=account_folder,
                 account_id=account_id,
                 knowledge=knowledge,
             )
-            code = _lifecycle.apply(changes, yes=yes)
+            code = apply(changes, yes=yes, errors=_lifecycle.ERRORS).exit_code
     except _lifecycle.ERRORS as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
@@ -202,7 +196,7 @@ def _report_lines(context: click.Context, change: Callable[[], list[str]], error
 
 
 @main.command("install", help="Install legion for available coding CLIs")
-@click.option("--source", default="BlackGad/ps-legion-marketplace")
+@click.option("--source", default=DEFAULT_SOURCE)
 @click.option("--ref", type=click.Choice(["release", "main"]), default="release")
 @click.option("--dry-run", is_flag=True)
 @click.option("--yes", is_flag=True)
@@ -237,6 +231,10 @@ def mcp_command(context: click.Context) -> None:
 @click.option("--json", "as_json", is_flag=True, help="Print the typed status report as JSON.")
 @click.pass_obj
 def status(home: Optional[Path], as_json: bool) -> None:
+    if not as_json:
+        from legion.services.lifecycle._lifecycle import first_run
+
+        first_run(_home.legion_home(home))
     from legion.services.status import _status
     from legion.services.status import status as status_report
 
@@ -414,14 +412,8 @@ def dismiss(context: click.Context, yes: bool) -> None:
     from legion.services.repository import _dismiss
     from legion.services.repository._repository import RepositoryError
 
-    def ask() -> bool:
-        try:
-            return click.prompt("Apply? [y/N]", default="", show_default=False, prompt_suffix=" ").strip().lower() in ("y", "yes")
-        except click.Abort:
-            return False
-
     try:
-        _dismiss.dismiss(Path.cwd(), yes, ask, click.echo)
+        context.exit(_dismiss.dismiss(Path.cwd(), yes))
     except (RepositoryError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
@@ -491,7 +483,7 @@ def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...]) 
     _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts)))
 
 
-@main.group(help="Add, register, rename or remove accounts")
+@main.group(help="Configure, rename or remove accounts")
 def account() -> None:
     pass
 
@@ -509,47 +501,15 @@ _account_id_option = click.option("--id", "account_id", required=True, help="the
 _account_tool_option = click.option("--tool", "tool_id", required=True, help="the tool, such as claude, codex or copilot")
 
 
-@account.command("add", help="Add a subscription account (a new folder, or a copy of an existing one), or change the command of an existing one.")
+@account.command("add", help="Repair an existing subscription account or set its CLI program.")
 @_account_id_option
 @_account_tool_option
 @click.option("--command", help="the account's own CLI program, when it is not the tool's stock command")
-@click.option("--config-dir", help="an existing folder to copy into the new account")
-@click.option("--provider", type=click.Choice(["foundry"]))
-@click.option("--endpoint")
-@click.option("--deployment", "deployments", multiple=True)
-@click.option("--default", "default_model")
-@click.option("--alias", "aliases", multiple=True)
-@click.option("--standard", is_flag=True)
-@click.option("--list", "list_only", is_flag=True)
 @click.pass_context
-def account_add(
-    context: click.Context,
-    account_id: str,
-    tool_id: str,
-    command: Optional[str],
-    config_dir: Optional[str],
-    provider: Optional[str],
-    endpoint: Optional[str],
-    deployments: tuple[str, ...],
-    default_model: Optional[str],
-    aliases: tuple[str, ...],
-    standard: bool,
-    list_only: bool,
-) -> None:
+def account_add(context: click.Context, account_id: str, tool_id: str, command: str | None) -> None:
     from legion.services.accounts import _accounts
 
-    if standard and (aliases or default_model):
-        raise click.UsageError("--standard cannot be combined with --alias or --default")
-    if standard and provider != "foundry":
-        raise click.UsageError("--standard is only for Foundry add or models")
-    if provider == "foundry":
-        if config_dir:
-            raise click.UsageError("--config-dir is for existing subscription accounts; omit it for Foundry.")
-        if not endpoint:
-            raise click.UsageError("--endpoint is required for Foundry")
-        _report_account(context, lambda: _accounts.add_foundry(_home.legion_home(context.obj), account_id, tool_id, endpoint, list(deployments), default_model, list(aliases), standard, list_only))
-        return
-    _report_account(context, lambda: _accounts.add_subscription(_home.legion_home(context.obj), account_id, tool_id, command, config_dir, click.echo))
+    _report_account(context, lambda: _accounts.configure_subscription(_home.legion_home(context.obj), account_id, tool_id, command))
 
 
 @account.command("models", help="Show or change a Foundry account's deployments")
@@ -577,18 +537,51 @@ def setup(context: click.Context, yes: bool, knowledge: Optional[bool]) -> None:
     _run_lifecycle(context, "setup", yes, knowledge=knowledge)
 
 
-@main.command("add", help="Add a claude, codex or copilot account (a new folder, or a copy of an existing one)")
+@main.command("add", help="Add a new claude, codex or copilot account")
 @click.argument("tool")
-@click.argument("folder", required=False)
 @click.option("--yes", is_flag=True, help="Apply without asking.")
-@click.option("--id", "account_id", hidden=True, help="the account id, for one add")
+@click.option("--id", "account_id", help="Choose an account id.")
 @click.option("--source", hidden=True, help="where the plugin installer takes legion from")
+@click.option("--provider", type=click.Choice(["foundry"]))
+@click.option("--endpoint")
+@click.option("--deployment", "deployments", multiple=True)
+@click.option("--default", "default_model")
+@click.option("--alias", "aliases", multiple=True)
+@click.option("--standard", is_flag=True)
+@click.option("--list", "list_only", is_flag=True)
 @click.pass_context
-def add(context: click.Context, tool: str, folder: Optional[str], yes: bool, account_id: Optional[str], source: Optional[str]) -> None:
-    tool_id, separator, inline_folder = tool.partition(":")
-    if separator:
-        folder = inline_folder if folder is None else f"{inline_folder}:{folder}"
-    _run_lifecycle(context, "setup", yes, source=source or "BlackGad/ps-legion-marketplace", account_tool=tool_id, account_folder=folder, account_id=account_id)
+def add(
+    context: click.Context,
+    tool: str,
+    yes: bool,
+    account_id: str | None,
+    source: str | None,
+    provider: str | None,
+    endpoint: str | None,
+    deployments: tuple[str, ...],
+    default_model: str | None,
+    aliases: tuple[str, ...],
+    standard: bool,
+    list_only: bool,
+) -> None:
+    if standard and (aliases or default_model):
+        raise click.UsageError("--standard cannot be combined with --alias or --default")
+    if provider is None:
+        if endpoint or deployments or default_model or aliases or standard or list_only:
+            raise click.UsageError("Foundry options require --provider foundry")
+        _run_lifecycle(context, "setup", yes, source=source or DEFAULT_SOURCE, account_tool=tool, account_id=account_id)
+        return
+    if not endpoint:
+        raise click.UsageError("--endpoint is required for Foundry")
+    if account_id is None:
+        raise click.UsageError("--id is required for Foundry")
+    from legion.services.accounts import _accounts
+    from legion.services.lifecycle._lifecycle import first_run
+
+    home = _home.legion_home(context.obj)
+    if not list_only:
+        first_run(home)
+    _report_account(context, lambda: _accounts.add_foundry(home, account_id, tool, endpoint, list(deployments), default_model, list(aliases), standard, list_only))
 
 
 @main.group(help="Check and install the CLI tools legion needs")

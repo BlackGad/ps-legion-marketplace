@@ -6,8 +6,9 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from legion.core import _settings_io, _stop_event
 from legion.core._home import (
@@ -21,7 +22,6 @@ from legion.core._run import (
     display_command,
     launch_environment,
     run_command,
-    run_foreground,
 )
 from legion.core._settings_models import PluginManifest
 from legion.services.installation import _handover, _user_path
@@ -34,6 +34,12 @@ HANDOVER_LOG = Path(".legion/temp/uv-tool.log")
 SOURCE_RECEIPT = Path(".legion/uv-source")
 
 
+@dataclass(frozen=True)
+class Result:
+    state: Literal["previewed", "already done", "installed", "on PATH", "not on PATH", "scheduled", "removed"]
+    lines: tuple[str, ...]
+
+
 class UvToolError(ValueError):
     pass
 
@@ -43,7 +49,10 @@ def find_uv() -> Optional[str]:
 
 
 def plugin_version(plugin_root: Path) -> str:
-    return PluginManifest.model_validate_json((plugin_root / "plugin.json").read_text(encoding="utf-8-sig")).version
+    try:
+        return PluginManifest.model_validate_json((plugin_root / "plugin.json").read_text(encoding="utf-8-sig")).version
+    except ValueError as error:
+        raise UvToolError(str(error)) from error
 
 
 # The version of the installed legion tool, or None when uv lists none.
@@ -113,10 +122,7 @@ def _hand_over(home: Path, command: list[str], cleanup: list[Path], purge: list[
     if purge and log.parent not in purge and log.parent.parent not in purge:
         # Keeping the hub can leave a new log directory outside the original purge list.
         purge = [*purge, log.parent]
-    if receipt:
-        _handover.start(command, cleanup, purge=purge, log=log, receipt=receipt)
-    else:
-        _handover.start(command, cleanup, purge=purge, log=log)
+    _handover.start(command, cleanup, purge=purge, log=log, receipt=receipt)
 
 
 def handover_failure(home: Path) -> str | None:
@@ -178,51 +184,51 @@ def install(
     update_shell: bool = False,
     *,
     updating: bool = False,
-    progress: Callable[[str], None] | None = None,
+    progress: Callable[[str], None],
     receipt: str | None = None,
     rollback: bool = False,
-) -> list[str]:
+) -> Result:
     if not dry_run:
         _check_install_home(home)
     uv = find_uv()
     if uv is None:
         if dry_run:
-            return [UV_MISSING]
+            return Result("previewed", (UV_MISSING,))
         raise UvToolError(UV_MISSING)
     version = plugin_version(plugin_root)
     if not replacement_needed(uv, plugin_root, home, receipt):
         if update_shell and path_repair_needed(uv):
             if dry_run:
-                return [display_command([uv, "tool", "update-shell"])]
+                return Result("previewed", (display_command([uv, "tool", "update-shell"]),))
             instruction = _path_result(uv, update_shell=True)
-            return [f"legion command {version} is installed but not on PATH in this terminal. {instruction}" if instruction else f"legion command {version} is on PATH."]
-        return [f"skip: legion command {version} (already done)"]
+            if instruction:
+                return Result("not on PATH", (f"legion command {version} is installed but not on PATH in this terminal. {instruction}",))
+            return Result("on PATH", (f"legion command {version} is on PATH.",))
+        return Result("already done", (f"skip: legion command {version} (already done)",))
     spec = f"{plugin_root}[mcp]"
     if dry_run:
         shell = [display_command([uv, "tool", "update-shell"])] if update_shell else []
-        return [STOP_NOTICE, display_command([uv, "tool", "install", spec, "--constraints", "<exported uv.lock>", "--reinstall"]), *shell]
+        return Result("previewed", (STOP_NOTICE, display_command([uv, "tool", "install", spec, "--constraints", "<exported uv.lock>", "--reinstall"]), *shell))
     scheduled = _replace(uv, spec, home, plugin_root, version, updating, update_shell, progress, receipt, rollback)
     if scheduled:
-        return [scheduled]
+        return Result("scheduled", (scheduled,))
     outcome = f"legion {version} is installed; restart your sessions." if updating else f"legion command {version} installed"
     instruction = _path_result(uv, update_shell=update_shell)
-    return [f"legion command {version} is installed but not on PATH in this terminal. {instruction}" if instruction else outcome]
+    if instruction:
+        return Result("not on PATH", (f"legion command {version} is installed but not on PATH in this terminal. {instruction}",))
+    return Result("installed", (outcome,))
 
 
-def _replace(
-    uv: str, spec: str, home: Path, plugin_root: Path, version: str, updating: bool, update_shell: bool, progress: Callable[[str], None] | None, receipt: str | None, rollback: bool
-) -> str | None:
+def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, updating: bool, update_shell: bool, progress: Callable[[str], None], receipt: str | None, rollback: bool) -> str | None:
     detached = sys.platform == "win32" and running_from_tool(uv)
     if detached and rollback:
         raise UvToolError("Self-update requires a separate uv environment")
-    if progress is not None:
-        progress("Waiting for running Legion sessions to exit...")
+    progress("Waiting for running Legion sessions to exit...")
     stop_running(home, updating=updating)
     folder: Optional[Path] = None
     handed_over = False
     try:
-        if progress is not None:
-            progress(f"Preparing locked dependencies for legion {version}...")
+        progress(f"Preparing locked dependencies for legion {version}...")
         folder = _write_constraints(uv, plugin_root)
         command = [uv, "tool", "install", spec, "--constraints", str(folder / "constraints.txt"), "--reinstall"]
         source_file = home / SOURCE_RECEIPT
@@ -233,17 +239,13 @@ def _replace(
             if update_shell and path_missing(uv):
                 run_command(uv, ["tool", "update-shell"])
             cleanup = [folder, _stop_event.stop_path(home)]
-            if receipt:
-                _hand_over(home, command, cleanup, [], (source_file, receipt))
-            else:
-                _hand_over(home, command, cleanup, [])
+            _hand_over(home, command, cleanup, [], (source_file, receipt) if receipt else None)
             handed_over = True
             scheduled = f"legion command {version} replacement scheduled. Check the result in {home / HANDOVER_LOG}."
             if updating:
                 scheduled += " Restart your sessions after the replacement succeeds."
             return scheduled
-        if progress is not None:
-            progress(f"Installing legion {version} with uv...")
+        progress(f"Installing legion {version} with uv...")
         with _restore_failed_replacement(uv, home, source_file) if rollback else nullcontext():
             source_file.unlink(missing_ok=True)
             exit_code = _run_install(uv, command[1:], progress)
@@ -301,10 +303,7 @@ def _restore_failed_replacement(uv: str, home: Path, receipt: Path) -> Iterator[
             shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _run_install(uv: str, arguments: list[str], progress: Callable[[str], None] | None) -> int:
-    if progress is None:
-        return run_foreground(uv, arguments)
-
+def _run_install(uv: str, arguments: list[str], progress: Callable[[str], None]) -> int:
     def report(line: str) -> None:
         if not (line.startswith("warning:") and "is not on your PATH" in line):
             progress(line)
@@ -313,14 +312,14 @@ def _run_install(uv: str, arguments: list[str], progress: Callable[[str], None] 
 
 
 # Remove the tool and any approved folders after exit. The helper also lifts the stop event.
-def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge: list[Path] | None = None, progress: Callable[[str], None] | None = None) -> list[str]:
+def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge: list[Path] | None = None, progress: Callable[[str], None] | None = None) -> Result | None:
     uv = find_uv()
     command = [uv, "tool", "uninstall", TOOL] if uv is not None and installed_version(uv) is not None else []
     purge = purge or []
     if not (command or purge):
-        return []
+        return None
     if dry_run:
-        return [STOP_NOTICE, display_command(command)] if command else []
+        return Result("previewed", (STOP_NOTICE, display_command(command))) if command else None
     if command and not stopped:
         stop_running(home)
         stopped = True
@@ -340,7 +339,8 @@ def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge
         finally:
             if stopped:
                 _stop_event.clear_stop(home)
-        return ["legion command removed and Legion data purged." if command and purge else "legion command removed." if command else "Legion data purged."]
+        line = "legion command removed and Legion data purged." if command and purge else "legion command removed." if command else "Legion data purged."
+        return Result("removed", (line,))
 
     try:
         _hand_over(home, command, [_stop_event.stop_path(home)] if stopped else [], purge)
@@ -349,5 +349,6 @@ def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge
             _stop_event.clear_stop(home)
         raise
     if purge:
-        return ["legion command removal scheduled, followed by Legion data removal." if command else "Legion folder removal scheduled."]
-    return [f"legion command removal scheduled. Check the result in {home / HANDOVER_LOG}."]
+        line = "legion command removal scheduled, followed by Legion data removal." if command else "Legion folder removal scheduled."
+        return Result("scheduled", (line,))
+    return Result("scheduled", (f"legion command removal scheduled. Check the result in {home / HANDOVER_LOG}.",))

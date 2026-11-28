@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import psutil
 import pytest
 
 from legion.core import _stop_event
@@ -114,7 +115,9 @@ def test_stop_waits_for_a_windows_legion_launcher_after_its_python_unregisters(t
     registered.parents.return_value = [python, launcher]
     monkeypatch.setattr(_stop_event, "sys", SimpleNamespace(platform=platform, stderr=sys.stderr))
     monkeypatch.setattr(_stop_event, "_registered_processes", lambda home: [] if _stop_event.stop_path(home).exists() else [registered])
-    monkeypatch.setattr(_stop_event, "_still_running", lambda process: process is launcher)
+    launcher.is_running.return_value = True
+    launcher.status.return_value = psutil.STATUS_RUNNING
+    registered.is_running.return_value = False
     assert _stop_event.stop_all(tmp_path, timeout=0, updating=True) == remaining
 
 

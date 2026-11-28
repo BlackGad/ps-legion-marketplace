@@ -24,22 +24,18 @@ from legion.core import (
     _settings_io,
     _stop_event,
 )
+from legion.core._apply import apply
 from legion.core._atomic_write import atomic_write_bytes
-from legion.services.accounts import _launchers
-from legion.services.accounts._accounts import get_tool
 from legion.services.channels import _channel, _overseer, _telegram
 from legion.services.installation import _uv_tool
 from legion.services.lifecycle import _lifecycle
 from legion.services.repository import _lease, _repository
 
-if sys.platform != "win32":
-    import pty
-
 RESULT = Path(".legion/temp/self-update.log")
 WORKER_ERROR = Path(".legion/temp/self-update.err")
 HANDOFF = Path(".legion/state/handoff.md")
 START_FAILURE = "Legion self-update failed before stopping the overseer. Read the saved handoff and check the update log."
-ERRORS = (*_lifecycle.ERRORS, _channel.ChannelError, _overseer.OverseerError, _repository.RepositoryError, psutil.Error)
+ERRORS = (*_lifecycle.ERRORS, _channel.ChannelError, _overseer.OverseerError, _repository.RepositoryError, psutil.Error, ValueError)
 
 
 class OtherSessionsError(ValueError):
@@ -52,67 +48,6 @@ def _source(source: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source):
         raise ValueError("Choose a local checkout or a GitHub owner/repository for self-update")
     return source
-
-
-def _check_live_launch(pid: int, repo: Path, launch: _overseer.Launch, tool: str, session: str, config: tuple[str, Path]) -> None:
-    # The legacy launcher keeps one history entry per repository. Verify that entry against the lease owner.
-    try:
-        process = psutil.Process(pid)
-        actual = process.cmdline()[:-1]  # the startup prompt
-        environment = process.environ()
-        cwd = _home.resolve_directory(Path(process.cwd()))
-    except (psutil.Error, NotImplementedError) as error:
-        raise ValueError("Could not verify the live overseer launch") from error
-    prefix = _overseer._resume_arguments(tool, session)
-    arguments = launch.arguments[len(prefix) : -1]
-    if tool == "claude":
-        # The active conversation started either with --session-id or --resume.
-        arguments = [session, *arguments]
-        if len(actual) <= len(arguments) or actual[-len(arguments) - 1] not in ("--session-id", "--resume"):
-            raise ValueError("The live Claude conversation does not match the saved launch")
-    if not _home.same_path(cwd, repo) or (arguments and actual[-len(arguments) :] != arguments):
-        raise ValueError("The live overseer repository or arguments do not match the saved launch")
-    variable, folder = config
-    expected = launch.environment | {variable: str(folder)}
-    for name, value in expected.items():
-        actual_path = environment.get(name)
-        if not actual_path or not _home.same_path(_home.resolve_directory(Path(actual_path)), _home.resolve_directory(Path(value))):
-            raise ValueError("The live overseer account or channel folder does not match the saved launch")
-    if "TELEGRAM_STATE_DIR" not in expected and environment.get("TELEGRAM_STATE_DIR"):
-        raise ValueError("The live Telegram channel does not match the saved launch")
-
-
-def _resume(repo: Path, home: Path, pid: int, session_id: str | None) -> tuple[_overseer.LastLaunch, _overseer.Launch]:
-    current = _lease.state(repo)
-    lease = current.lease
-    if current.state != "held" or lease is None or lease.pid != pid or not _stop_event.has_registered_ancestor(home, pid=pid):
-        raise ValueError("Self-update requires the live overseer lease under its Legion launcher")
-    saved = _overseer.load_last(repo, home)
-    if saved is None or saved.account != lease.account:
-        raise ValueError("The saved launch does not match this overseer lease")
-    settings = _settings_io.load(home)
-    agent = _channel._agent(settings, saved.account)
-    if agent.tool != lease.tool:
-        raise ValueError("The saved account tool does not match this overseer lease")
-    if session_id is not None and agent.tool != "copilot":
-        raise ValueError("--session-id is only used for Copilot self-update")
-    tool = get_tool(agent.tool)
-    _launchers.target(agent, tool, home)
-    if agent.tool == "claude":
-        session, resume = _overseer._session(saved.session, agent, home)
-        if not resume:
-            raise ValueError("The current Claude conversation has not been saved yet")
-    else:
-        session = (lease.session or "") if agent.tool == "codex" else (session_id or "")
-    if not _overseer.CONVERSATION_ID.fullmatch(session):
-        raise ValueError("Need the current conversation ID (use /session id and --session-id for Copilot)")
-    resume_flags = {"--resume", "--continue", "--session-id"}
-    resume_flags.update(("-r", "-c") if agent.tool == "claude" else ("resume",) if agent.tool == "codex" else ())
-    if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
-        raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
-    launch = _overseer._launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home)
-    _check_live_launch(pid, repo, launch, agent.tool, session, (tool.config_env, _home.home_path(agent.config_dir, home)))
-    return saved.model_copy(update={"session": session}), launch
 
 
 def _check_other_sessions(home: Path, pid: int) -> None:
@@ -141,7 +76,7 @@ def _check_other_sessions(home: Path, pid: int) -> None:
 
 
 def request(home: Path, source: str, ref: str, session_id: str | None, *, source_explicit: bool) -> int:
-    repo = _repository._code_root(Path.cwd())
+    repo = _repository.code_root(Path.cwd())
     current = _lease.state(repo).lease
     caller = _process.process_info(os.getpid())
     if caller is None or current is None:
@@ -161,7 +96,7 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
             pass
     except Timeout:
         raise ValueError("A Legion self-update is already running in this home") from None
-    _resume(repo, home, current.pid, session_id)
+    _overseer.prepare_resume(repo, home, current.pid, session_id)
     source = _source(source)
     uv = _uv_tool.find_uv()
     if uv is None:
@@ -253,43 +188,19 @@ def _update(home: Path, repo: Path, owner: psutil.Process, source: str, ref: str
             _uv_tool.stop_running(home)
         except _uv_tool.UvToolError:
             return "Legion self-update failed while waiting for registered sessions to exit."
-        if _stop_event._still_running(owner) or _lease.state(repo).state in ("held", "foreign"):
+        if _stop_event.still_running(owner) or _lease.state(repo).state in ("held", "foreign"):
             return "Legion self-update failed because the repository still has a live overseer."
         with _lifecycle.saved_path():
             changes = _lifecycle.plan(home, "update", source=source, source_explicit=source_explicit, ref=ref, self_update=True)
-            if _lifecycle.apply(changes, yes=True, say=lambda _line: None):
-                return f"Legion self-update failed while updating {changes.failed_target}."
+            result = apply(changes, yes=True, say=lambda _line: None, errors=_lifecycle.ERRORS)
+            if result.failures:
+                target, _ = result.failures[0]
+                return f"Legion self-update failed while updating {target}."
             if not changes.steps:
                 return "Legion self-update completed. Legion is already current."
             return "Legion self-update completed."
     finally:
         _stop_event.clear_stop(home)
-
-
-def _relaunch(repo: Path, launch: _overseer.Launch, line: str) -> int:
-    launch.arguments[-1] = f"{line} Continue as the overseer. Take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
-    if sys.platform == "win32":
-        print(line, flush=True)
-        with redirect_stderr(sys.__stderr__):
-            return _overseer.start_launch(repo, launch, in_place=True)
-
-    # An interactive CLI needs a controlling terminal even when the requesting command was piped.
-    child, terminal = pty.fork()
-    if not child:
-        try:
-            with redirect_stderr(sys.__stderr__):
-                code = _overseer.start_launch(repo, launch, in_place=True)
-        except ERRORS:
-            code = 1
-        os._exit(code)
-    try:
-        # Drain the terminal without recording conversation output or credentials.
-        with suppress(OSError):
-            while os.read(terminal, 4096):
-                pass
-    finally:
-        os.close(terminal)
-    return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
 
 
 def _wait_for_request(requester: int, started: datetime) -> None:
@@ -309,7 +220,7 @@ def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: 
     try:
         saved = None
         try:
-            saved, launch = _resume(repo, home, pid, session_id)
+            saved, launch = _overseer.prepare_resume(repo, home, pid, session_id)
             owner = psutil.Process(pid)
             _write_result(repo, "Legion self-update is waiting for the requesting command to exit.")
             _wait_for_request(requester, started)
@@ -334,7 +245,7 @@ def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: 
             _log_error(error)
             line = "Legion self-update failed while preparing the update."
         try:
-            owner_running = _stop_event._still_running(owner)
+            owner_running = _stop_event.still_running(owner)
         except Exception as error:
             _log_error(error)
             owner_running = psutil.pid_exists(pid)
@@ -360,7 +271,8 @@ def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: 
         lock.release()
 
     try:
-        code = _relaunch(repo, launch, line)
+        prompt = f"{line} Continue as the overseer. Take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
+        code = _overseer.relaunch(repo, launch, line, prompt)
     except Exception as error:
         _log_error(error)
         code = 1

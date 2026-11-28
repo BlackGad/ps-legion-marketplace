@@ -8,6 +8,7 @@ import tempfile
 import tomllib
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from legion.services.accounts._launchers import command_prefix
@@ -23,6 +24,29 @@ from legion.core._settings_models import (
 )
 
 
+Copy = tuple[str, Path]
+Installation = tuple[Copy | None, list[list[str]]]
+
+
+class PluginError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Source:
+    location: str | Path
+    ref: str
+    explicit: bool = False
+    checkout: Path | None = None
+    digest: str | None = None
+
+    @classmethod
+    def resolve(cls, location: str | Path, ref: str, explicit: bool) -> "Source":
+        folder = Path(location)
+        checkout = resolve_directory(folder) if folder.is_dir() else None
+        return cls(location, ref, explicit, checkout, _targets.plugin_digest(checkout / "plugins/legion") if checkout else None)
+
+
 def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bool = False, progress: Callable[[str], None] | None = None) -> str:
     env = dict(os.environ)
     env[entry.config_env] = str(folder)
@@ -33,7 +57,7 @@ def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bo
     result = run_command(str(program), [*prefix, *arguments], env=env, cwd=Path(tempfile.gettempdir()), progress=progress)
     if result.exit_code:
         detail = result.error.strip() or result.output.strip()
-        raise ValueError(f"{entry.command} {'listing ' if listing else ''}exited {result.exit_code}" + (f"\n{detail}" if detail else ""))
+        raise PluginError(f"{entry.command} {'listing ' if listing else ''}exited {result.exit_code}" + (f"\n{detail}" if detail else ""))
     return result.output
 
 
@@ -58,7 +82,7 @@ def _marketplace_item(entry: CatalogTool, folder: Path, name: str) -> dict[str, 
                 return item
         return {}
     except (ValueError, TypeError, KeyError) as error:
-        raise ValueError(f"{entry.id} marketplace listing returned invalid JSON") from error
+        raise PluginError(f"{entry.id} marketplace listing returned invalid JSON") from error
 
 
 # The id is the first word of a listing row, or the second after a bullet in any spelling (the Windows console may print it as other
@@ -83,7 +107,7 @@ def _plugin_state(entry: CatalogTool, folder: Path, plugin_id: str) -> tuple[boo
             if not isinstance(items, list):
                 raise TypeError("expected a JSON array")
         except (ValueError, TypeError) as error:
-            raise ValueError(f"{entry.id} plugin listing returned invalid JSON") from error
+            raise PluginError(f"{entry.id} plugin listing returned invalid JSON") from error
         matches = [item for item in items if isinstance(item, dict) and item.get(listing.id_field) == plugin_id and isinstance(item.get(listing.enabled_field), bool)]
         enabled = [item for item in matches if item[listing.enabled_field]]
         version = next((item["version"] for item in enabled or matches if isinstance(item.get("version"), str)), None)
@@ -97,11 +121,6 @@ def _plugin_state(entry: CatalogTool, folder: Path, plugin_id: str) -> tuple[boo
             version = match[1]
             break
     return bool(lines), bool(enabled), version
-
-
-def verified_copy(entry: CatalogTool, folder: Path) -> tuple[str, Path] | None:
-    _, enabled, version = _plugin_state(entry, folder, LEGION_PLUGIN)
-    return _targets.plugin_copy(folder, entry, version=version) if enabled else None
 
 
 def command_line(entry: CatalogTool, arguments: list[str], folder: Path) -> str:
@@ -121,9 +140,9 @@ def run_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bo
 
     try:
         _execute(entry, arguments, folder, progress=progress)
-    except ValueError as error:
+    except PluginError as error:
         detail = "\n".join(tail).strip()
-        raise ValueError(f"{error}\n{detail}" if detail else str(error)) from error
+        raise PluginError(f"{error}\n{detail}" if detail else str(error)) from error
 
 
 def local_marketplace(item: dict[str, object]) -> Path | None:
@@ -142,21 +161,18 @@ def local_marketplace(item: dict[str, object]) -> Path | None:
 def installation_steps(
     entry: CatalogTool,
     folder: Path,
-    source: str | Path,
-    ref: str,
+    source: Source,
     *,
     pin: PluginPin | None = None,
     updating: bool = False,
-    checkout: Path | None = None,
-    checkout_digest: str | None = None,
-    source_explicit: bool = False,
-) -> tuple[tuple[str, Path] | None, list[list[str]]]:
+) -> Installation:
+    checkout = source.checkout
     plugin = _wiki_recipe(entry.plugin, pin) if pin else entry.plugin
     marketplace = pin.marketplace if pin else LEGION_MARKETPLACE
     plugin_id = pin.plugin_id if pin else LEGION_PLUGIN
-    branch = pin.tag if pin else "main" if ref == "main" else "stable"
+    branch = pin.tag if pin else "main" if source.ref == "main" else "stable"
     template = plugin.marketplace_add if checkout else plugin.marketplace_add_ref
-    location = checkout.as_posix() if checkout else str(source)
+    location = checkout.as_posix() if checkout else str(source.location)
     add = [word.replace("{source}", location).replace("{ref}", branch) for word in template]
 
     item = _marketplace_item(entry, folder, marketplace)
@@ -169,17 +185,17 @@ def installation_steps(
     ready = before is not None and registered and (field is None or (isinstance(root, str) and bool(root) and Path(root).is_dir()))
     local = local_marketplace(item)
     if pin:
-        ready = registered and _pinned_marketplace(entry, folder, item, pin)
+        ready = registered and _marketplace_matches(entry, folder, item, pin.source, pin.tag, pin.marketplace)
         if not ready:
             steps.extend(_removal_steps(plugin, listed, registered))
             registered = False
     elif checkout:
         matching = local is not None and same_path(checkout, local)
-        if matching and ready and before and _targets.plugin_digest(before[1]) == checkout_digest:
+        if matching and ready and before and _targets.plugin_digest(before[1]) == source.digest:
             return before, [] if enabled else [plugin.install]
         steps.extend(_removal_steps(plugin, listed, registered))
         ready = registered = False
-    elif (source_explicit or ref == "main") and registered and not _marketplace_matches(entry, folder, item, str(source), branch, marketplace):
+    elif (source.explicit or source.ref == "main") and registered and not _marketplace_matches(entry, folder, item, str(source.location), branch, marketplace):
         steps.extend(_removal_steps(plugin, listed, registered))
         ready = registered = False
 
@@ -197,31 +213,60 @@ def installation_steps(
     return before, steps
 
 
-def ensure(
+def install(
     entry: CatalogTool,
     folder: Path,
-    source: str | Path,
-    ref: str,
+    source: Source,
     dry_run: bool,
     say: Callable[[str], None],
     *,
-    pin: PluginPin,
-) -> str:
-    _, steps = installation_steps(entry, folder, source, ref, pin=pin)
+    pin: PluginPin | None = None,
+    updating: bool = False,
+    prepared: Installation | None = None,
+) -> tuple[Copy | None, str]:
+    before, steps = prepared if prepared is not None else installation_steps(entry, folder, source, pin=pin, updating=updating)
     if not steps:
-        say(f"skip: {pin.plugin_id} in {folder} (already done)")
-        return "already done"
+        label = pin.plugin_id if pin else f"legion {before[0]}" if before else None
+        if label:
+            say(f"skip: {label} in {folder} (already done)")
+            return before, "already done"
+
+    before_digest = None
     if not dry_run:
         folder.mkdir(parents=True, exist_ok=True)
+        if updating and before:
+            before_digest = _targets.plugin_digest(before[1])
     for arguments in steps:
         run_step(entry, arguments, folder, dry_run, say)
-    if not dry_run and not _pinned_marketplace(entry, folder, _marketplace_item(entry, folder, pin.marketplace), pin):
-        raise ValueError(f"llm-wiki marketplace could not be verified at {pin.tag}")
-    return "previewed" if dry_run else "ready"
+    if dry_run:
+        return before, "previewed"
+    if pin:
+        if not _marketplace_matches(entry, folder, _marketplace_item(entry, folder, pin.marketplace), pin.source, pin.tag, pin.marketplace):
+            raise PluginError(f"llm-wiki marketplace could not be verified at {pin.tag}")
+        return None, "ready"
+
+    _, enabled, listed_version = _plugin_state(entry, folder, LEGION_PLUGIN)
+    after = _targets.plugin_copy(folder, entry, version=listed_version) if enabled else None
+    if after is None:
+        raise PluginError(f"{entry.id} legion copy is missing after {'update' if updating else 'install'}")
+    version, root = after
+    if source.digest is not None and _targets.plugin_digest(root) != source.digest:
+        raise PluginError(f"{entry.id} did not install the checkout contents in {folder}")
+    if updating and before:
+        if before[0] != version:
+            say(f"legion {before[0]} -> {version}")
+            return after, f"{before[0]} -> {version}"
+        update_steps = [args for args in (entry.plugin.marketplace_update, entry.plugin.update) if args]
+        if steps == update_steps and before_digest == _targets.plugin_digest(root):
+            say(f"skip: legion {version} in {folder} (already done)")
+            return after, "already done"
+    if entry.hooks.hint:
+        say(entry.hooks.hint)
+    return after, f"installed legion {version}"
 
 
 def _wiki_recipe(plugin: Plugin, pin: PluginPin) -> Plugin:
-    names = {LEGION_MARKETPLACE: pin.marketplace, LEGION_PLUGIN: pin.plugin_id}
+    names = _targets.plugin_names(pin)
     return plugin.model_copy(
         update={
             "install": [names.get(word, word) for word in plugin.install],
@@ -230,10 +275,6 @@ def _wiki_recipe(plugin: Plugin, pin: PluginPin) -> Plugin:
             "marketplace_update": [],
         }
     )
-
-
-def _pinned_marketplace(entry: CatalogTool, folder: Path, item: dict[str, object], pin: PluginPin) -> bool:
-    return _marketplace_matches(entry, folder, item, pin.source, pin.tag, pin.marketplace)
 
 
 def _marketplace_matches(entry: CatalogTool, folder: Path, item: dict[str, object], expected_source: str, tag: str, marketplace: str) -> bool:

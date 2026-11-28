@@ -7,10 +7,12 @@ import httpx
 from pydantic import ValidationError
 
 from legion.core._http import HttpsError, failure_text, get_bytes
-from legion.core._plugin import PLUGIN_ROOT
+from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
 from legion.core._settings_models import CatalogTool, ToolsCatalog
 
-DEFAULT_SOURCE = "BlackGad/ps-legion-marketplace"
+
+class CatalogError(ValueError):
+    pass
 
 
 def load_catalog(source: str | Path, ref: str) -> ToolsCatalog:
@@ -24,17 +26,17 @@ def load_catalog(source: str | Path, ref: str) -> ToolsCatalog:
         try:
             data = get_bytes(url, 30)
         except (HttpsError, httpx.HTTPError) as error:
-            raise ValueError(f"could not read the tools catalog {url}: {failure_text(error)}") from error
+            raise CatalogError(f"could not read the tools catalog {url}: {failure_text(error)}") from error
     else:
-        raise ValueError(f"unsupported marketplace source '{source}'")
+        raise CatalogError(f"unsupported marketplace source '{source}'")
     try:
         return ToolsCatalog.model_validate_json(data)
     except ValidationError as error:
-        raise ValueError(f"invalid tools catalog: {error}") from error
+        raise CatalogError(f"invalid tools catalog: {error}") from error
 
 
 def catalog_tool(catalog: ToolsCatalog, tool_id: str) -> CatalogTool:
     for entry in catalog.tools:
         if entry.id == tool_id:
             return entry
-    raise ValueError(f"unknown tool '{tool_id}'")
+    raise CatalogError(f"unknown tool '{tool_id}'")

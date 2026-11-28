@@ -1005,15 +1005,15 @@ asyncio.run(main())
         finally:
             self.env["PATH"] = old
 
-    def foundry_launch(self) -> str:
-        output = self.account_run("ci-foundry", "--version")
+    def foundry_launch(self, account: str = "ci-foundry") -> str:
+        output = self.account_run(account, "--version")
         require(not list((self.home / ".legion/temp").glob("copilot-providers-*.json")), "Copilot provider file remains")
         return output
 
     def foundry(self, repeat: bool) -> str:
         if "copilot" in self.not_tested:
             return "not tested: Copilot was not tested from checkout"
-        args = ("account", "add", "--id", "ci-foundry", "--tool", "copilot", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a")
+        args = ("add", "copilot", "--id", "ci-foundry", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a")
         with self.fake_az():
             output = self.legion(*args, owner=True)
             if repeat:
@@ -1074,23 +1074,23 @@ asyncio.run(main())
                     lines.append(again)
                 lines += [self.legion("channel", "check", "--kind", "telegram", "--account", account, owner=True), self.legion("channel", "remove", "--id", "ci-no-pwsh", owner=True)]
             tool = self.active()[0]
-            add_account = ("account", "add", "--id", "ci-no-pwsh", "--tool", tool)
+            add_account = ("add", tool, "--id", "ci-no-pwsh", "--source", self.targets[tool][0], "--yes")
             lines.append(self.legion(*add_account, owner=True))
             if repeat:
                 again = self.legion(*add_account, owner=True)
                 contains(again, "skip:")
                 lines.append(again)
             lines.append(self.account_run("ci-no-pwsh", "--version"))
-            lines.append(self.legion("remove", "--id", "ci-no-pwsh", owner=True))
+            if repeat:
+                lines.append(self.legion("remove", "--id", "ci-no-pwsh", owner=True))
             if "copilot" not in self.not_tested:
                 with self.fake_az():
                     lines.append(
-                        self.legion(
-                            "account", "add", "--id", "ci-foundry", "--tool", "copilot", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a", owner=True
-                        )
+                        self.legion("add", "copilot", "--id", "ci-foundry-no-pwsh", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a", owner=True)
                     )
-                    lines.append(self.foundry_launch())
-                    lines.append(self.legion("remove", "--id", "ci-foundry", owner=True))
+                    lines.append(self.foundry_launch("ci-foundry-no-pwsh"))
+                    if repeat:
+                        lines.append(self.legion("remove", "--id", "ci-foundry-no-pwsh", owner=True))
             return "\n".join(lines)
 
     def targets_for_uninstall(self, all_tools: bool = False) -> list[tuple[str, Path]]:

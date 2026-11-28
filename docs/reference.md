@@ -87,9 +87,9 @@ For options, use the script-block form in Windows PowerShell.
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.ps1))) -Update -DryRun
 ```
 
-`-Source <source>` in PowerShell and `--source <source>` in the POSIX bootstrap select a GitHub marketplace or a local checkout for install and update. The default is `BlackGad/ps-legion-marketplace`. To test a checkout on Linux, run `sh /work/legion/install.sh --source /work/legion`. Legion applies changes to an explicitly selected checkout even when its version stays the same. A repeat with identical contents and registrations does no work. `-HomeRoot <folder>` uses that folder as the home for `~/.legion` and the files the installer writes, for a test or an alternate home; the default is your real home. `-Ref release|main` picks the track (default `release`, the `stable` branch). To follow `main`, add `-Ref main` to the install line; to switch tracks, select the desired source and ref explicitly. The catalog comes from the bundled `tools.json` for the default source on the release track, and from the remote `tools.json` of the chosen source and branch otherwise (`-Ref main` included); a local checkout as source uses its own file. Remote dry runs read it once. The shared catalog stays readable by the 0.23.1 installer. Account adoption gets its file rewrite list from the individual tool descriptors.
+`-Source <source>` in PowerShell and `--source <source>` in the POSIX bootstrap select a GitHub marketplace or a local checkout for install and update. The default is `BlackGad/ps-legion-marketplace`. To test a checkout on Linux, run `sh /work/legion/install.sh --source /work/legion`. Legion applies changes to an explicitly selected checkout even when its version stays the same. A repeat with identical contents and registrations does no work. `-HomeRoot <folder>` uses that folder as the home for `~/.legion` and the files the installer writes, for a test or an alternate home; the default is your real home. `-Ref release|main` picks the track (default `release`, the `stable` branch). To follow `main`, add `-Ref main` to the install line; to switch tracks, select the desired source and ref explicitly. The catalog comes from the bundled `tools.json` for the default source on the release track, and from the remote `tools.json` of the chosen source and branch otherwise (`-Ref main` included); a local checkout as source uses its own file. Remote dry runs read it once. The shared catalog stays readable by the 0.23.1 installer.
 
-To add a signed-in account folder, run `legion add codex <existing folder>`. The folder must exist; setup copies it into `~/.legion/agents/<id>`, rewrites the folder's own absolute paths in the files the tool's descriptor lists (`adoptRewrite` in `tool.json`; credentials and history are copied as they are), and records the copy. The original folder stays untouched, so the copy has its own login; the account then starts through `legion --account <id>` or `legion pick`. A target folder that already has files is refused, and so is a different folder for an existing id. Setup installs a missing CLI, and legion only where a folder has none, under the same approval; moving an installed legion to a new version is the update flow's job. Only the owner logs in if the CLI asks. An account's existing program can instead be registered through the tool's account guide.
+Run `legion add <tool> [--id <id>]` to create an account in `~/.legion/agents/<id>`. Run the login command shown in the results and sign in once. Start the overseer with `legion --account <id>` or `legion pick`. Setup installs a missing CLI and installs legion in accounts that need it under the same approval. Use `legion update` to upgrade an installed copy. The matching tool's account guide also describes configuring an existing account's CLI program.
 
 ### Version checks and catalog revisions
 
@@ -193,7 +193,8 @@ These are the main commands; `legion help` lists all of them:
 | --- | --- |
 | `legion setup [--yes]` | Finish setup: settings, commands, legion in every account |
 | `legion setup --knowledge/--no-knowledge` | Turn llm-wiki on or decline it. A hub that needs no changes and accounts with the pinned plugin already enabled appear as `already done` in the setup results. Turning knowledge off after an opt-in removes the wiki plugin and marketplace from every account and keeps the hub and its pointer. If knowledge was never enabled, a decline leaves manual installs in place. The choice is part of the setup plan. Use `--yes` to apply it without a prompt. |
-| `legion add <tool> [<folder>] [--yes]` | Add a claude, codex or copilot account, in a new folder or a copy of an existing one |
+| `legion add <tool> [--id <id>] [--yes]` | Create a subscription account and show its login command |
+| `legion add <tool> --id <id> --provider foundry --endpoint <url> --deployment <name> --default <name>` | Create a Foundry account |
 | `legion remove --id <id>` | Remove an account; keep its folder |
 | `legion status` | Show accounts, outlanders, channels, knowledge and this repository |
 | `legion [--no-channel]` | Start the overseer here, set up if needed; resumes the last conversation (see [launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)) |
@@ -211,16 +212,16 @@ The owner command also accepts these account, channel and repository verbs:
 
 | Command | What it does |
 | --- | --- |
-| `legion account add --id <id> --tool <tool> [--provider foundry --endpoint <url> --deployment <name> --default <name>]` | Add or repair a subscription or Foundry account; with `--config-dir <dir>` it copies an existing folder into the new account; with `--command <path>` it sets or changes the account's CLI program |
+| `legion account add --id <id> --tool <tool> [--command <path>]` | Repair an existing subscription account or set its CLI program |
 | `legion account rename --id <id> --new-id <new>` | Rename an account id; keep its folder |
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
 | `legion channel add --id <id> --kind telegram --target <chat> --account <account>` | Bind a Telegram destination to an account |
 | `legion channel check --kind telegram --account <account>` | Show channel prerequisites without launching a tool |
 | `legion channel remove --id <id>` | Remove a channel binding |
 | `legion repository setup --repo <path> [--mode shared] [--gate <command>] [--rules-file <file>]` | Set up repository orchestration |
-| `legion dismiss [--yes]` | Release this repository from the legion |
+| `legion dismiss [--yes]` | Release this repository from the legion and report the results |
 
-On the first owner command after the installed version changes, Legion checks for pending setup work. It applies steps that need no new approval, such as restoring missing notes, and lists any steps you can approve by running `legion setup`. It records the version in `~/.legion/version` after a successful check. If the check fails, Legion prints the error to stderr, continues your command and retries next time. Machine commands such as `mcp`, `run`, `lease`, `inbox`, `telegram`, `validate`, and `update --check` skip this check, as do JSON output, dry runs and uninstall.
+After the installed version changes, Legion checks for pending setup work when you launch the overseer, run `legion status` for text output, run `legion setup` or add an account. It applies steps that need no new approval, such as restoring missing notes. If steps need approval, it points you to `legion setup`. Legion records the version in `~/.legion/version` after a successful check. If the check fails, Legion prints the error to stderr, continues your command and retries on the next eligible command.
 
 `dismiss` shows its plan, then asks `Apply? [y/N]` (closed input means no; `--yes` skips). It removes what setup added outside `.legion/` (Private: the `.legion/` line in `.git/info/exclude`; Shared: the `.gitignore` lines and the legion section of the rules file, left uncommitted for review), removes lane worktrees under `.legion/temp/`, runs `git worktree prune`, then deletes `.legion/`. A Private repository warns first that its legion history goes with the folder. It refuses in a member session and while another live session holds the overseer lease. A repository without legion prints `skip: legion in this repository (already dismissed)`.
 
@@ -232,7 +233,7 @@ Runs pass no model flag by default; a flag is passed only when owner notes name 
 
 The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers saved launches, account selection and channel defaults.
 
-Foundry agents use one Azure endpoint per agent, such as `https://<resource>.cognitiveservices.azure.com`, and the owner's `az` login. Setup can copy an existing folder without changing its provider settings. For an explicit provider configuration request, use the matching account guide with values already supplied by the owner. Model preferences for work remain in notes.
+Foundry agents use one Azure endpoint per agent, such as `https://<resource>.cognitiveservices.azure.com`, and the owner's `az` login. For an explicit provider configuration request, use the matching account guide with values already supplied by the owner. Model preferences for work remain in notes.
 
 Manage accounts through the account's tool skill. See the shared [terms](../plugins/legion/skills/legion-overseer/references/terms.md) for account actions and model preferences.
 

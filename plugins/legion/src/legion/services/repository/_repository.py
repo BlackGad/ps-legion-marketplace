@@ -18,24 +18,26 @@ GENERATED_FILES = (
 )
 SCAFFOLD_FOLDERS = ("docs/specs", "docs/plans", "temp")
 RULES_HEADING = "## legion orchestration"
+SHARED_IGNORE_LINES = (".legion/temp/", ".legion/docs/")
+EXCLUDE_LINE = ".legion/"
 
 
 class RepositoryError(RuntimeError):
     pass
 
 
-def _git(repo: Path, *arguments: str, failure: str) -> str:
+def git(repo: Path, *arguments: str, failure: str) -> str:
     result = run_command("git", ["--literal-pathspecs", "-C", str(repo), *arguments])
     if result.exit_code:
         raise RepositoryError(failure)
     return result.output
 
 
-def _read(path: Path) -> str:
+def read_optional(path: Path) -> str:
     return _validate.read_text(path) if path.exists() else ""
 
 
-def _reference(name: str) -> str:
+def reference(name: str) -> str:
     path = PLUGIN_ROOT / "skills/legion-repository/references" / name
     if not path.is_file():
         raise RepositoryError(f"Required repository template is missing: {name}")
@@ -46,7 +48,7 @@ def _reference(name: str) -> str:
 
 
 # An existing owner file keeps its BOM, encoding and newlines and is replaced whole; a new file is created with the umask's permissions.
-def _write(path: Path, text: str) -> None:
+def write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         atomic_write_bytes(path, encode_text(text, decode_text(path.read_bytes())[1], normalize_newlines=True))
@@ -82,43 +84,43 @@ def _rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:
     present = [name for name in ("AGENTS.md", "CLAUDE.md") if (repo / name).exists()]
     if len(present) < 2:
         return present[0] if present else None
-    if "@AGENTS.md" in _read(repo / "CLAUDE.md"):
+    if "@AGENTS.md" in read_optional(repo / "CLAUDE.md"):
         return "AGENTS.md"
-    if "@CLAUDE.md" in _read(repo / "AGENTS.md"):
+    if "@CLAUDE.md" in read_optional(repo / "AGENTS.md"):
         return "CLAUDE.md"
     raise RepositoryError("choose --rules-file: AGENTS.md, CLAUDE.md")
 
 
 def _status(repo: Path, path: Path) -> str:
-    return _git(repo, "status", "--porcelain", "-z", "--untracked-files=all", "--", str(path), failure=f"Cannot read the Git status of {path}")[:2]
+    return git(repo, "status", "--porcelain", "-z", "--untracked-files=all", "--", str(path), failure=f"Cannot read the Git status of {path}")[:2]
 
 
 def _missing_ignore(path: Path, lines: tuple[str, ...]) -> list[str]:
-    return [line for line in lines if line not in _read(path).splitlines()]
+    return [line for line in lines if line not in read_optional(path).splitlines()]
 
 
 def _add_ignore(path: Path, lines: tuple[str, ...]) -> bool:
     missing = _missing_ignore(path, lines)
     if not missing:
         return False
-    content = _read(path)
+    content = read_optional(path)
     if content and not content.endswith("\n"):
         content += "\n"
-    _write(path, content + "\n".join(missing) + "\n")
+    write_text(path, content + "\n".join(missing) + "\n")
     return True
 
 
 def _has_rules(path: Path) -> bool:
-    return RULES_HEADING in _read(path).splitlines()
+    return RULES_HEADING in read_optional(path).splitlines()
 
 
 def _update_rules(path: Path) -> bool:
     if _has_rules(path):
         return False
-    content = _read(path)
+    content = read_optional(path)
     if content and not content.endswith("\n"):
         content += "\n"
-    _write(path, content + ("\n" if content else "") + _reference("rules-file-lines.md").rstrip() + "\n")
+    write_text(path, content + ("\n" if content else "") + reference("rules-file-lines.md").rstrip() + "\n")
     return True
 
 
@@ -154,14 +156,14 @@ def _workflow(rules: Optional[str], has_gate: bool, private: bool) -> str:
     ]
     if has_gate:
         choices.append("- Gate: `check-task.ps1`")
-    text = _reference("workflow-template.md").rstrip() + "\n\n" + "\n".join(choices) + "\n"
+    text = reference("workflow-template.md").rstrip() + "\n\n" + "\n".join(choices) + "\n"
     if private:
-        text += "\n" + _reference("rules-file-lines.md").rstrip() + "\n"
+        text += "\n" + reference("rules-file-lines.md").rstrip() + "\n"
     return text
 
 
 def _index(has_gate: bool, command: Optional[str]) -> str:
-    text = _reference("scripts-index-template.md")
+    text = reference("scripts-index-template.md")
     example = next((line for line in text.splitlines() if line.startswith("| `check-task.ps1` |")), None)
     if example is None:
         raise RepositoryError("Required repository template is malformed: scripts-index-template.md")
@@ -180,12 +182,12 @@ def _scaffold(legion: Path, mode: str, rules: Optional[str], gate: Optional[str]
         if path.exists():
             kept.append(name)
         else:
-            _write(path, text)
+            write_text(path, text)
             changed.append(path)
             lines.append(f"created .legion/{name}{note}")
 
     gate_path = legion / "scripts/check-task.ps1"
-    matches_gate = bool(gate and (not gate_path.exists() or _read(gate_path) == _gate_text(gate)))
+    matches_gate = bool(gate and (not gate_path.exists() or read_optional(gate_path) == _gate_text(gate)))
     if gate and not matches_gate:
         lines.append("skip: .legion/scripts/check-task.ps1 (exists; --gate not applied, edit the script to change the gate)")
     elif gate:
@@ -194,10 +196,10 @@ def _scaffold(legion: Path, mode: str, rules: Optional[str], gate: Optional[str]
         kept.append("scripts/check-task.ps1")
     # Only the supplied command can describe the gate; never recover it by parsing a script.
     has_gate = gate_path.exists()
-    create("configuration/project.json", _reference("project-template.json"))
+    create("configuration/project.json", reference("project-template.json"))
     create("configuration/workflow.md", _workflow(rules, has_gate, mode == "private"))
     create("scripts/index.md", _index(has_gate, gate if matches_gate else None))
-    create("state/handoff.md", _reference("handoff-template.md"))
+    create("state/handoff.md", reference("handoff-template.md"))
     create("state/history/.gitkeep", "")
     for folder in SCAFFOLD_FOLDERS:
         (legion / folder).mkdir(parents=True, exist_ok=True)
@@ -224,13 +226,13 @@ def _pending(repo: Path, paths: list[Path], written: list[Path]) -> list[Path]:
 
 def _commit(repo: Path, identity_repo: Path, paths: list[Path]) -> None:
     names = [str(path) for path in paths]
-    _git(repo, "add", "--", *names, failure="Cannot stage setup files")
+    git(repo, "add", "--", *names, failure="Cannot stage setup files")
     identity = []
     for key in ("user.name", "user.email"):
         value = run_command("git", ["-C", str(identity_repo), "config", key])
         if not value.exit_code and value.output.strip():
             identity += ["-c", f"{key}={value.output.strip()}"]
-    _git(repo, *identity, "commit", "--quiet", "-m", "Set up legion orchestration", "--", *names, failure="Cannot commit setup files")
+    git(repo, *identity, "commit", "--quiet", "-m", "Set up legion orchestration", "--", *names, failure="Cannot commit setup files")
 
 
 def _check_file_destinations(repo: Path, paths: list[Path]) -> None:
@@ -241,13 +243,13 @@ def _check_file_destinations(repo: Path, paths: list[Path]) -> None:
 
 def _check_templates() -> None:
     for name in ("project-template.json", "workflow-template.md", "scripts-index-template.md", "handoff-template.md", "rules-file-lines.md"):
-        _reference(name)
+        reference(name)
     _index(False, None)
 
 
 def _check_shared_ignore(repo: Path, paths: list[Path]) -> None:
     for path in paths:
-        tracked = _git(repo, "ls-files", "--", str(path), failure="Cannot check tracked orchestration files")
+        tracked = git(repo, "ls-files", "--", str(path), failure="Cannot check tracked orchestration files")
         if tracked:
             continue
         ignored = run_command("git", ["-C", str(repo), "check-ignore", "-v", "--", str(path)])
@@ -255,34 +257,34 @@ def _check_shared_ignore(repo: Path, paths: list[Path]) -> None:
             raise RepositoryError(f"{path.relative_to(repo)} is ignored by {ignored.output.strip()}; remove the conflicting ignore rule before setup")
 
 
-def _code_root(repo: Path) -> Path:
-    root = _git(repo, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree").removesuffix("\n").removesuffix("\r")
+def code_root(repo: Path) -> Path:
+    root = git(repo, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree").removesuffix("\n").removesuffix("\r")
     repo = Path(root).resolve()
     if os.path.normcase(repo.name) == os.path.normcase(".legion"):
-        root = _git(repo.parent, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree").removesuffix("\n").removesuffix("\r")
+        root = git(repo.parent, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree").removesuffix("\n").removesuffix("\r")
         repo = Path(root).resolve()
     return repo
 
 
 def _setup(repo: Path, mode: Literal["private", "shared"], gate: Optional[str], rules_file: Optional[str]) -> list[str]:
-    repo = _code_root(repo)
+    repo = code_root(repo)
     legion = repo / ".legion"
     inner = legion / ".git"
     shared = mode == "shared"
     if shared and inner.exists():
         raise RepositoryError("This layout already has Private Git history")
-    if not shared and _git(repo, "ls-files", "--", ".legion", failure="Cannot check tracked orchestration files").strip():
+    if not shared and git(repo, "ls-files", "--", ".legion", failure="Cannot check tracked orchestration files").strip():
         raise RepositoryError("The code repo already shares .legion (Shared)")
     rules = _rules_name(repo, rules_file)
     if shared and not rules:
         raise RepositoryError("Shared needs a rules file: choose --rules-file <file>")
     rules_path = repo / rules if rules else None
     ignore = (repo if shared else legion) / ".gitignore"
-    ignore_lines = (".legion/temp/", ".legion/docs/") if shared else ("temp/", "docs/")
+    ignore_lines = SHARED_IGNORE_LINES if shared else ("temp/", "docs/")
     generated = [legion / name for name in GENERATED_FILES]
     exclude = None
     if not shared:
-        name = _git(repo, "rev-parse", "--git-path", "info/exclude", failure="Cannot find the repository exclude file").strip()
+        name = git(repo, "rev-parse", "--git-path", "info/exclude", failure="Cannot find the repository exclude file").strip()
         exclude = Path(os.path.normpath(repo / name))
     destinations = [legion, inner, ignore, *generated, *(legion / folder for folder in SCAFFOLD_FOLDERS)]
     if rules_path:
@@ -301,7 +303,7 @@ def _setup(repo: Path, mode: Literal["private", "shared"], gate: Optional[str], 
     if issues:
         raise RepositoryError("project.json is not valid: " + "; ".join(issues))
     prepared = False
-    if exclude and _add_ignore(exclude, (".legion/",)):
+    if exclude and _add_ignore(exclude, (EXCLUDE_LINE,)):
         prepared = True
     if _add_ignore(ignore, ignore_lines):
         changed.append(ignore)
@@ -312,7 +314,7 @@ def _setup(repo: Path, mode: Literal["private", "shared"], gate: Optional[str], 
             lines.append(f"updated {rules_path.name}")
         paths.append(rules_path)
     if not shared and not inner.exists():
-        _git(repo, "init", "--quiet", str(legion), failure="Cannot initialize Private history")
+        git(repo, "init", "--quiet", str(legion), failure="Cannot initialize Private history")
         prepared = True
     pending = _pending(owner, paths, changed)
     if pending:
