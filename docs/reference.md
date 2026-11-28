@@ -286,7 +286,7 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 | Local specs and plans | `<repo>/.legion/docs/specs/`, `plans/` | no |
 | Agent scratch files | `<repo>/.legion/temp/` | no |
 
-The [repository layout](../plugins/legion/skills/legion-repository/references/layout.md) defines ignores and Git ownership. Private is identified by a `.legion/.git` folder. Its outer ignore is local to Git and shared across worktrees. Shared uses the code repo's `.gitignore` and rules file. For explicit choices use `legion repository setup` (see the commands above). Handoff, history, and roadmap commits use the Git repository that owns `.legion/state`.
+The [repository layout](../plugins/legion/skills/legion-repository/references/layout.md) defines ignores and Git ownership. Private is identified by a `.legion/.git` folder. Its outer ignore is local to Git and shared across worktrees. Shared uses the code repo's `.gitignore` and rules file. For explicit choices use `legion repository setup` (see the commands above). Setup seeds new handoffs with LF line endings. Handoff, history, and roadmap commits use the Git repository that owns `.legion/state`. A clean `legion lease release` removes the lease and its temporary `.takeover` guard when permissions allow.
 
 ## Skills
 

@@ -138,6 +138,37 @@ NOTES
     touch "$logs/prepared"
 }
 
+missing_evidence() {
+    trap - 0
+    printf 'oversee: missing %s\n' "$1"
+    exit 1
+}
+
+handoff_section() {
+    awk -v heading="## $1" '
+        { sub(/\r$/, "") }
+        $0 == heading { section = 1; next }
+        section && /^## / { exit }
+        section && NF { print }
+    '
+}
+
+verify_oversee() {
+    lease=$(legion lease status 2>"$logs/oversee-lease.log") && [ "$lease" = free ] || missing_evidence lease
+    remotes=$(git remote) && [ -z "$remotes" ] || missing_evidence remotes
+    handoff=$(git show HEAD:.legion/state/handoff.md 2>/dev/null) || missing_evidence handoff
+    changes=$(git status --porcelain -- .legion/state/handoff.md) && [ -z "$changes" ] || missing_evidence handoff
+    [ "$(printf '%s\n' "$handoff" | handoff_section 'Legion running')" = none ] || missing_evidence running
+    [ "$(printf '%s\n' "$handoff" | handoff_section State)" = "$accepted" ] || missing_evidence verdict
+    for path in text_helpers.py test_text_helpers.py; do
+        commit=$(git log -1 --format=%H "$base..HEAD" -- "$path") && [ -n "$commit" ] || missing_evidence "commit ($path)"
+    done
+    [ -s "$report" ] || missing_evidence report
+    [ -s "$member_log" ] || missing_evidence 'member log'
+    .legion/scripts/check-task.sh </dev/null >"$logs/oversee-gate.log" 2>&1 3>&- || missing_evidence gate
+    printf '%s\n' 'oversee: evidence ok'
+}
+
 case "$stage" in
 prepare|ping|oversee) ;;
 *)
@@ -178,7 +209,12 @@ ping)
 oversee)
     step='enter the demo repository'
     cd "$demo"
+    step='record the demo base commit'
+    base=$(git rev-parse --verify HEAD)
     step='build the overseer request'
+    report=.legion/temp/task-slugify.report.md
+    member_log=.legion/temp/task-slugify.jsonl
+    accepted='Ad hoc task complete. Overseer verdict: accepted.'
     request=$(cat <<PROMPT
 This is the owner's approved one-time usage playground. Continue as the Legion
 overseer in /work/demo. Read the installed overseer skill and owner notes.
@@ -187,15 +223,17 @@ Run one ad hoc Legion task with member-a. Ask it to explicitly read its role ins
 /work/legion/plugins/legion/skills/legion-member/SKILL.md and to add slugify(text)
 to text_helpers.py, using
 lowercase ASCII letters and digits and collapsing runs of other characters to
-one hyphen with no leading or trailing hyphen. It must add a unittest, run the
-gate, commit locally, and write a member report in .legion/temp. Write and commit
-the running handoff row with the report and log paths before dispatch. Dispatch
-through legion run and save the member's JSON event stream so the judge can see
-its session and token usage. Use the Codex account's CLI default model. Omit
-the model flag when dispatching. Use the installed Codex member recipe,
-including its worker profile. Do not dispatch a reviewer.
+one hyphen with no leading or trailing hyphen. It must add a unittest to
+test_text_helpers.py, run the gate, commit locally, and write its report at
+$report. Write and commit the running handoff row with the report and log paths
+before dispatch. Dispatch through legion run and save the member's JSON event
+stream at $member_log so the judge can see its session and token usage.
+Use the Codex account's CLI default model. Omit the model flag when dispatching.
+Use the installed Codex member recipe, including its worker profile. Do not
+dispatch a reviewer.
 Review the member's commit, test and report yourself. Record the verdict in
-handoff, clear the running row and commit the handoff. Check the gate and that
+handoff. If accepted, put exactly this line under State: $accepted
+Clear the running row to 'none' and commit the handoff. Check the gate and that
 there are no Git remotes. Release the lease before returning. Report each
 stage with file paths and commit IDs. Do not read credential files, modify
 account settings, or push. Report a failed stage instead of retrying it.
@@ -215,6 +253,7 @@ Use your Codex exec process as the lease owner."
             --argument=--permission-mode --argument=acceptEdits \
             "--argument=--allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill"
     fi
-    printf '%s\n' 'oversee: finished (judge must verify the evidence)'
+    step='verify the demo evidence'
+    verify_oversee
     ;;
 esac

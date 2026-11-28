@@ -14,7 +14,7 @@ To stay within the host's memory limit, run one Windows playground container or 
 4. `python tests/playground/play.py stop <name>` deletes the container. A failed `start` deletes its own container.
 5. Read the report. Switch Docker back to Linux when finished.
 
-In Git Bash on Windows, set `MSYS_NO_PATHCONV=1` before `docker exec -w /work/legion ...`, or the path is rewritten.
+For a Linux container from Git Bash on Windows, copy the printed `Git Bash exec prefix`. It sets `MSYS_NO_PATHCONV=1` so Docker receives `/work/legion` unchanged.
 
 ## Intent files
 
@@ -26,6 +26,8 @@ One flow per file in `intents/`: front matter with `covers:` (comma separated pa
 2. Choose the overseer. For Codex as both overseer and member, run `python tests/playground/play.py start linux --intent usage-loop --overseer codex`. This requires only `codex/auth.json`. For the default Claude overseer, generate a token with `claude setup-token`, save the token on one line in `.legion/temp/usage-secrets/claude-token` under the main checkout, and run `python tests/playground/play.py start linux --intent usage-loop`.
 3. To use a separate scratch folder outside the repository, add `--secrets <folder>` to the start command and put the selected credentials at the same paths relative to that folder. Keep the scratch folder private.
 4. Give the judge the container name, printed exec prefix, [usage-loop intent](intents/usage-loop.md) and [report template](report.md). The judge runs `sh tests/playground/usage-loop.sh prepare`, `ping` and `oversee` in order via the exec prefix. `prepare` stops before the first model request and suppresses the wrapped accounts' login hints. After it succeeds, plain `docker exec` finds `legion` through `/usr/local/bin/legion`. A failed stage prints a safe reason and the evidence path when available, then exits 1.
+
+`oversee` checks the demo repository for a free lease, empty remotes, a committed accepted handoff with no running row, committed changes to the helper and its tests, a member report and log, and a passing gate. It prints `oversee: evidence ok` on success or `oversee: missing <item>` and exits 1 when an evidence check fails. The judge also reviews the evidence described in the intent.
 5. The judge gives the host overseer the exact container name and the saved local report path, including after a failure. The host overseer runs `python tests/playground/play.py stop <name> --report <report.md>` and appends the safety line to the report. Stop halts the container before scanning its files, Docker logs, Docker environment and labels, and the report. A leak or incomplete scan leaves the container stopped. After inspection and any necessary credential rotation, run `stop <name> --force` to discard it. A watchdog exit fails the run even when the scan is clean.
 
 Claude Sonnet's print calls use turn and dollar caps. Codex accounts use their

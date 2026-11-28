@@ -235,7 +235,7 @@ def _scaffold(legion: Path, mode: str, rules: Optional[str], gate: Optional[str]
     create("configuration/project.json", reference("project-template.json"))
     create("configuration/workflow.md", _workflow(rules, has_gate, mode == "private"))
     create("scripts/index.md", _index(has_gate, gate if matches_gate else None))
-    create("state/handoff.md", reference("handoff-template.md"))
+    create("state/handoff.md", reference("handoff-template.md").replace("\r\n", "\n"))
     create("state/history/.gitkeep", "")
     for folder in SCAFFOLD_FOLDERS:
         (legion / folder).mkdir(parents=True, exist_ok=True)

@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -152,7 +153,9 @@ def test_usage_start_mounts_only_selected_credentials(tmp_path: Path, monkeypatc
     setup = next(command[-1] for command in commands if command[:3] == ("exec", "--user", "root"))
     assert ">/opt/usage/deadline" in setup
     assert "/usr/local/bin/legion" in setup
-    assert "overseer stop: python tests/playground/play.py stop legion-play-linux-1 --report <report.md>" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Git Bash exec prefix: MSYS_NO_PATHCONV=1 docker exec -w /work/legion legion-play-linux-1" in output.splitlines()
+    assert "overseer stop: python tests/playground/play.py stop legion-play-linux-1 --report <report.md>" in output
 
 
 def test_usage_judge_hands_the_container_to_the_overseer_for_stop() -> None:
@@ -233,6 +236,30 @@ def usage_stage(tmp_path: Path) -> Callable[[str], subprocess.CompletedProcess[s
     write(tmp_path / "tools", "deadline", str(int(time.time()) + 1800))
     (tmp_path / "secrets").mkdir()
     write(tmp_path / "secrets", "codex-auth", '{"fake":"fake-codex-credential"}')
+    write(
+        tmp_path,
+        "complete-usage.sh",
+        """#!/bin/sh
+set -eu
+mkdir -p .legion/state .legion/temp .legion/scripts
+printf '## State\nAd hoc task complete. Overseer verdict: accepted.\n\n## Legion running\nnone\n' >.legion/state/handoff.md
+printf 'def slugify(text): return text.lower()\n' >text_helpers.py
+printf '# test change\n' >test_text_helpers.py
+printf 'member report\n' >.legion/temp/task-slugify.report.md
+printf '{"type":"turn.completed"}\n' >.legion/temp/task-slugify.jsonl
+printf '#!/bin/sh\nexit 0\n' >.legion/scripts/check-task.sh
+chmod +x .legion/scripts/check-task.sh
+case "$(cat "$HOME/missing-evidence" 2>/dev/null || :)" in
+lease) touch "$HOME/held" ;;
+running) sed -i 's/^none$/member-a/' .legion/state/handoff.md ;;
+remotes) git remote add example https://example.invalid/demo ;;
+gate) printf '#!/bin/sh\nexit 1\n' >.legion/scripts/check-task.sh ;;
+report) rm .legion/temp/task-slugify.report.md ;;
+esac
+git add text_helpers.py test_text_helpers.py .legion/state/handoff.md
+git commit -qm 'Complete fake task'
+""",
+    )
     script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
     script = script.replace("/work/", f"{tmp_path}/").replace("/opt/usage/", f"{tmp_path}/tools/").replace("/run/secrets/", f"{tmp_path}/secrets/")
     write(tmp_path, "usage-loop.sh", script)
@@ -240,8 +267,18 @@ def usage_stage(tmp_path: Path) -> Callable[[str], subprocess.CompletedProcess[s
         local_bin,
         "legion",
         """#!/bin/sh
+set -eu
+if [ "$1" = lease ]; then
+    if [ -f "$HOME/held" ]; then printf '%s\\n' held; else printf '%s\\n' free; fi
+    exit 0
+fi
+case " $* " in
+    *' --dangerously-bypass-approvals-and-sandbox '*|*' --argument=--append-system-prompt '*)
+        sh "$HOME/complete-usage.sh"
+        ;;
+esac
 printf '%s\\n' "$@" >>"$HOME/calls"
-if [ "$1" = run ] && [ "$5" = exec ]; then
+if [ "$1" = run ] && [ "${5:-}" = exec ]; then
     shift 5
     exec codex "$@"
 fi
@@ -263,8 +300,19 @@ printf '%s\\n' USAGE_OK
     for command in ("legion", "codex", "timeout"):
         (local_bin / command).chmod(0o700)
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(tmp_path)}
+    git = shutil.which("git", path=env["PATH"])
+    assert git is not None
 
     def run(stage: str) -> subprocess.CompletedProcess[str]:
+        if stage == "oversee":
+            demo = tmp_path / "demo"
+            for command in (
+                ("init", "-q"),
+                ("config", "user.name", "Fixture"),
+                ("config", "user.email", "fixture@example.invalid"),
+                ("commit", "-qm", "Seed", "--allow-empty"),
+            ):
+                subprocess.run([git, *command], cwd=demo, env=env, check=True)
         return subprocess.run(["/bin/sh", str(tmp_path / "usage-loop.sh"), stage], env=env, capture_output=True, text=True, check=False)
 
     return run
@@ -284,6 +332,7 @@ def test_usage_codex_accounts_use_cli_defaults(tmp_path: Path, usage_stage: Call
     assert "--sandbox\nread-only\n" in calls
     assert "gpt-5.4" not in calls
     assert "Use the Codex account's CLI default model" in calls
+    assert result.stdout.splitlines()[-1] == "oversee: evidence ok"
     if overseer == "codex":
         assert calls.count("run\n--account\noverseer-a\n--\nexec\n") == 2
         assert "--dangerously-bypass-approvals-and-sandbox\n" in calls
@@ -291,6 +340,15 @@ def test_usage_codex_accounts_use_cli_defaults(tmp_path: Path, usage_stage: Call
     else:
         assert "--model\nsonnet\n" in calls
         assert "--argument=sonnet\n" in calls
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
+@pytest.mark.parametrize("missing", ["lease", "running", "remotes", "gate", "report"])
+def test_usage_oversee_rejects_missing_evidence(tmp_path: Path, usage_stage: Callable[[str], subprocess.CompletedProcess[str]], missing: str) -> None:
+    write(tmp_path, "missing-evidence", missing)
+    result = usage_stage("oversee")
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [f"oversee: missing {missing}"]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")

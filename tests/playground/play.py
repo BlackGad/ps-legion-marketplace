@@ -254,9 +254,12 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: P
         raise
     folder = WORK[os_name] + ("/" if os_name == "linux" else "\\") + "legion"
     shell = "bash -lc" if os_name == "linux" else "powershell -NoProfile -Command"
+    prefix = f"docker exec -w {folder} {name}"
     print(f"container: {name}")
-    print(f"exec prefix: docker exec -w {folder} {name}")
-    print(f'example: docker exec -w {folder} {name} {shell} "uv --version"')
+    print(f"exec prefix: {prefix}")
+    if os_name == "linux":
+        print(f"Git Bash exec prefix: MSYS_NO_PATHCONV=1 {prefix}")
+    print(f'example: {prefix} {shell} "uv --version"')
     report = " --report <report.md>" if usage else ""
     stop_label = "overseer stop" if usage else "stop"
     print(f"{stop_label}: python tests/playground/play.py stop {name}{report}")

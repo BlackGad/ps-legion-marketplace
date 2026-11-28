@@ -24,7 +24,8 @@ a report. The overseer reviews the report and commit itself.
 
 Collect evidence from the setup output, the committed handoff history, the
 member task files under `.legion/temp/`, and the stage logs under
-`/work/usage-evidence/`. Record file paths and relevant status fields rather
+`/work/usage-evidence/`. Require `oversee: evidence ok` as the script's final
+line. Record file paths and relevant status fields rather
 than copying raw transcripts. Verify that the lease was held before dispatch
 and released before exit, the running handoff row was committed before
 dispatch, `legion run` launched `member-a`, the report and member commit exist,

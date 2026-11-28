@@ -48,6 +48,26 @@ def snapshot(repo: Path) -> dict[str, tuple[bytes, int]]:
     return {str(p.relative_to(repo)): (p.read_bytes(), p.stat().st_mtime_ns) for p in repo.rglob("*") if p.is_file() and ".git" not in p.relative_to(repo).parts}
 
 
+def test_setup_handoff_rewrite_keeps_git_diff_small(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    template_dir = Path("skills/legion-repository/references")
+    shutil.copytree(_repository.PLUGIN_ROOT / template_dir, tmp_path / template_dir)
+    template = tmp_path / template_dir / "handoff-template.md"
+    text = template.read_text(encoding="utf-8")
+    template.write_text(text, encoding="utf-8", newline="\r\n")
+    monkeypatch.setattr(_repository, "PLUGIN_ROOT", tmp_path)
+    git(repo, "config", "core.autocrlf", "false")
+
+    setup(repo, "shared")
+    relative = ".legion/state/handoff.md"
+    handoff = repo / relative
+    seed = handoff.read_bytes()
+    handoff.write_text(text.replace("## Legion running\nnone", "## Legion running\nmember-a: slugify"), encoding="utf-8", newline="\n")
+    git(repo, "commit", "-am", "Record running task")
+
+    assert b"\r" not in seed
+    assert git(repo, "show", "--format=", "--numstat", "HEAD", "--", relative) == f"1\t1\t{relative}"
+
+
 @pytest.mark.parametrize("mode", MODES)
 def test_fresh_and_repeat(repo: Path, mode: Literal["private", "shared"]) -> None:
     before = git(repo, "rev-parse", "HEAD")
