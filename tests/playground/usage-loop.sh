@@ -6,7 +6,29 @@ source=/work/legion
 demo=/work/demo
 logs=/work/usage-evidence
 member_model=gpt-5.4-mini
+if [ -x /opt/usage/claude-token ]; then
+    overseer=claude
+    overseer_model=sonnet
+    overseer_shim=claude-token
+else
+    overseer=codex
+    overseer_model=gpt-5.4
+    overseer_shim=codex-auth
+fi
 mkdir -p "$logs"
+
+run_codex() {
+    if [ "$overseer" = claude ]; then
+        "$@"
+        return
+    fi
+    remaining=$(( $(cat /opt/usage/deadline) - $(date +%s) ))
+    if [ "$remaining" -le 0 ]; then
+        printf '%s\n' 'usage: 30-minute deadline reached' >&2
+        return 124
+    fi
+    timeout --signal=KILL "$remaining" "$@"
+}
 
 case "${1:-}" in
 prepare)
@@ -47,17 +69,20 @@ PY
     .legion/scripts/check-task.sh
     test -z "$(git remote)"
 
-    legion add claude --id overseer-a --source "$source" --yes
+    legion add "$overseer" --id overseer-a --source "$source" --yes
     legion add codex --id member-a --source "$source" --yes
     install -m 600 /run/secrets/codex-auth "$HOME/.legion/agents/member-a/auth.json"
-    legion account add --id overseer-a --tool claude --command /opt/usage/claude-token
+    if [ "$overseer" = codex ]; then
+        install -m 600 /run/secrets/codex-auth "$HOME/.legion/agents/overseer-a/auth.json"
+    fi
+    legion account add --id overseer-a --tool "$overseer" --command "/opt/usage/$overseer_shim"
     legion account add --id member-a --tool codex --command /opt/usage/codex-auth
-    cat >>"$HOME/.legion/configuration/notes.md" <<'NOTES'
+    cat >>"$HOME/.legion/configuration/notes.md" <<NOTES
 
 The owner approves this single ad hoc task, local commits, and running legion
 without a tool-level sandbox inside this disposable container. Route all coding
-to member-a at the light-tier model named in the request. Use sonnet for overseer
-work. Higher tiers, extra tasks, external delivery, and channels are declined.
+to member-a at the light-tier model named in the request. Use $overseer_model for
+overseer work. Higher tiers, extra tasks, external delivery, and channels are declined.
 Keep all work in /work/demo. The overseer reviews the member's report itself.
 NOTES
     legion status
@@ -66,12 +91,18 @@ NOTES
     ;;
 ping)
     cd "$demo"
-    legion run --account overseer-a -- -p --model sonnet --max-turns 1 \
-        --max-budget-usd 0.25 --tools '' --strict-mcp-config --output-format json \
-        'Reply with only USAGE_OK.' >"$logs/claude-ping.log" 2>&1
-    grep -q USAGE_OK "$logs/claude-ping.log"
-    legion run --account member-a -- exec --sandbox read-only --json \
-        -m "$member_model" 'Reply with only USAGE_OK. Do not use tools.' >"$logs/codex-ping.log" 2>&1
+    if [ "$overseer" = codex ]; then
+        run_codex legion run --account overseer-a -- exec --sandbox read-only --json \
+            -m "$overseer_model" 'Reply with only USAGE_OK. Do not use tools.' </dev/null >"$logs/codex-overseer-ping.log" 2>&1
+        grep -q USAGE_OK "$logs/codex-overseer-ping.log"
+    else
+        legion run --account overseer-a -- -p --model sonnet --max-turns 1 \
+            --max-budget-usd 0.25 --tools '' --strict-mcp-config --output-format json \
+            'Reply with only USAGE_OK.' >"$logs/claude-ping.log" 2>&1
+        grep -q USAGE_OK "$logs/claude-ping.log"
+    fi
+    run_codex legion run --account member-a -- exec --sandbox read-only --json \
+        -m "$member_model" 'Reply with only USAGE_OK. Do not use tools.' </dev/null >"$logs/codex-ping.log" 2>&1
     grep -q USAGE_OK "$logs/codex-ping.log"
     printf '%s\n' 'ping: ok'
     ;;
@@ -99,13 +130,21 @@ stage with file paths and commit IDs. Do not read credential files, modify
 account settings, or push. Report a failed stage instead of retrying it.
 PROMPT
 )
-    legion --account overseer-a --repo "$demo" --no-channel \
-        --argument=-p --argument=--append-system-prompt "--argument=$request" \
-        --argument=--model --argument=sonnet --argument=--max-turns --argument=60 \
-        --argument=--max-budget-usd --argument=4.75 --argument=--output-format --argument=json \
-        --argument=--permission-mode --argument=acceptEdits \
-        "--argument=--allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill" \
-        >"$logs/overseer.log" 2>&1
+    if [ "$overseer" = codex ]; then
+        request="$request
+You are account overseer-a (tool codex). Keep this task within 60 tool calls.
+Use your Codex exec process as the lease owner."
+        run_codex legion run --account overseer-a -- exec --dangerously-bypass-approvals-and-sandbox \
+            -C "$demo" --json -m "$overseer_model" "$request" </dev/null >"$logs/overseer.log" 2>&1
+    else
+        legion --account overseer-a --repo "$demo" --no-channel \
+            --argument=-p --argument=--append-system-prompt "--argument=$request" \
+            --argument=--model --argument=sonnet --argument=--max-turns --argument=60 \
+            --argument=--max-budget-usd --argument=4.75 --argument=--output-format --argument=json \
+            --argument=--permission-mode --argument=acceptEdits \
+            "--argument=--allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill" \
+            >"$logs/overseer.log" 2>&1
+    fi
     printf '%s\n' 'oversee: finished (judge must verify the evidence)'
     ;;
 *)

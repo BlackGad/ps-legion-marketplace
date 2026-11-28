@@ -30,7 +30,8 @@ CODEX_LOGIN = "codex-auth"
 SECRET_FILES = {"claude-token": "claude-token", CODEX_LOGIN: "codex/auth.json"}
 USAGE_LABEL = "legion.playground.usage"
 SOURCE_LABEL = "legion.playground.secrets"
-CODEX_AUTH = "/home/owner/.legion/agents/member-a/auth.json"
+OVERSEER_LABEL = "legion.playground.overseer"
+OVERSEERS = ("claude", "codex")
 AGENTS = "/home/owner/.legion/agents"
 RESOURCES = ["--memory", "4g", "--cpus", "2"]
 
@@ -159,39 +160,46 @@ def claude_token(path: Path) -> bytes:
     return token
 
 
-def usage_sources(folder: Path) -> dict[str, Path]:
+def usage_secret_names(overseer: str) -> tuple[str, ...]:
+    if overseer not in OVERSEERS:
+        raise ValueError("Unknown usage overseer.")
+    return (CODEX_LOGIN,) if overseer == "codex" else tuple(SECRET_FILES)
+
+
+def usage_sources(folder: Path, overseer: str = "claude") -> dict[str, Path]:
     resolved = resolve_directory(folder)
-    if not same_path(resolved, resolve_directory(secrets_folder())) and any(is_under(resolved, resolve_directory(repo), allow_equal=True) for repo in (project_root(), ROOT)):
+    if any(is_under(resolved, resolve_directory(repo), allow_equal=True) for repo in (project_root(), ROOT)) and not same_path(resolved, resolve_directory(secrets_folder())):
         raise SystemExit("Use the dedicated usage-secrets folder or a secrets folder outside the repository.")
     if not owner_path_safe(folder, Path(folder.absolute().anchor)):
         raise SystemExit("The secrets folder must use a path without links.")
-    sources = {secret: resolved / filename for secret, filename in SECRET_FILES.items()}
+    sources = {secret: resolved / SECRET_FILES[secret] for secret in usage_secret_names(overseer)}
     for path in sources.values():
         if not owner_path_safe(path, resolved):
             raise SystemExit("Secret files must use paths without links.")
-    claude_token(sources["claude-token"])
+    if "claude-token" in sources:
+        claude_token(sources["claude-token"])
     if not sources[CODEX_LOGIN].is_file():
         raise SystemExit("Codex sign-in is missing. Run play.py codex-login.")
     return sources
 
 
-def usage_create_args(sources: dict[str, Path], budget: int) -> list[str]:
-    args = [*RESOURCES, "--label", f"{USAGE_LABEL}=1", "--label", f"{SOURCE_LABEL}={sources['claude-token'].parent}"]
+def usage_create_args(sources: dict[str, Path], budget: int, overseer: str = "claude") -> list[str]:
+    args = [*RESOURCES, "--label", f"{USAGE_LABEL}=1", "--label", f"{SOURCE_LABEL}={sources[CODEX_LOGIN].parents[1]}", "--label", f"{OVERSEER_LABEL}={overseer}"]
     for secret, path in sources.items():
         args.extend(("--mount", bind(path, f"/run/secrets/{secret}", readonly=True)))
     return [*args, IMAGES["linux"], "sleep", str(budget * 60 + 120)]
 
 
-def check_mounts(info: dict) -> None:
+def check_mounts(info: dict, overseer: str) -> None:
     mounts = info.get("Mounts", [])
-    expected = {f"/run/secrets/{secret}" for secret in SECRET_FILES}
+    expected = {f"/run/secrets/{secret}" for secret in usage_secret_names(overseer)}
     if len(mounts) != len(expected) or {mount["Destination"] for mount in mounts} != expected:
         raise SystemExit("safety: failed (unexpected mounts)")
     if any(mount["Type"] != "bind" or mount["RW"] is not False for mount in mounts):
         raise SystemExit("safety: failed (secret mounts must be read-only binds)")
 
 
-def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: Path | None = None) -> None:
+def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: Path | None = None, overseer: str | None = None) -> None:
     intent = next((item for item in load_intents(HERE / "intents") if item.name == intent_name), None) if intent_name else None
     if intent_name and not intent:
         raise SystemExit("Unknown playground intent.")
@@ -200,11 +208,14 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: P
     usage = bool(intent and intent.secrets)
     if secrets and not usage:
         raise SystemExit("--secrets requires an explicit usage intent.")
+    if overseer and not usage:
+        raise SystemExit("--overseer requires an explicit usage intent.")
+    overseer = overseer or "claude"
     args = [IMAGES[os_name], *KEEP_ALIVE[os_name]]
     if intent and usage:
         if os_name != "linux" or set(intent.secrets) != SECRET_FILES.keys():
-            raise SystemExit("The usage intent requires Linux and both usage credentials.")
-        args = usage_create_args(usage_sources(secrets or secrets_folder()), intent.budget)
+            raise SystemExit("The usage intent must declare Linux and the supported usage credentials.")
+        args = usage_create_args(usage_sources(secrets or secrets_folder(), overseer), intent.budget, overseer)
     ensure_mode(os_name, switch)
     name = free_slot(os_name)
     build_image(os_name)
@@ -213,9 +224,14 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: P
     try:
         copy_branch(name, os_name)
         if usage:
-            check_mounts(inspect_container(name))
+            check_mounts(inspect_container(name), overseer)
         docker("start", name)
-        if usage:
+        if intent and usage:
+            names = usage_secret_names(overseer)
+            shims = " ".join(f"/work/legion/tests/playground/shims/{secret}" for secret in names)
+            write_checks = " && ".join(f"! touch -c /run/secrets/{secret} 2>/dev/null" for secret in names)
+            read_checks = " && ".join(f"test -r /run/secrets/{secret}" for secret in names)
+            deadline = f' && printf "%s\\n" "$(( $(date +%s) + {intent.budget * 60} ))" >/opt/usage/deadline' if overseer == "codex" else ""
             docker(
                 "exec",
                 "--user",
@@ -223,16 +239,14 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: P
                 name,
                 "sh",
                 "-c",
-                "install -d -m 755 /opt/usage && "
-                "install -m 755 /work/legion/tests/playground/shims/claude-token /work/legion/tests/playground/shims/codex-auth /opt/usage && "
-                "! touch -c /run/secrets/claude-token 2>/dev/null && ! touch -c /run/secrets/codex-auth 2>/dev/null",
+                f"install -d -m 755 /opt/usage && install -m 755 {shims} /opt/usage && {write_checks}{deadline}",
             )
             docker(
                 "exec",
                 name,
                 "sh",
                 "-c",
-                "test -r /run/secrets/claude-token && test -r /run/secrets/codex-auth && mkdir -p /home/owner/.legion/agents",
+                f"{read_checks} && mkdir -p {AGENTS}",
             )
             print("safety: read-only mounts verified")
     except BaseException:
@@ -277,16 +291,22 @@ def codex_tokens(content: bytes) -> list[bytes]:
     return [value.encode() for value in values]
 
 
-def report_leaks(entries: Iterable[tuple[str, bytes]], secrets: dict[str, list[bytes]]) -> bool:
+def codex_auth_copies(overseer: str) -> set[str]:
+    accounts = ("member-a", "overseer-a") if overseer == "codex" else ("member-a",)
+    return {f"{AGENTS}/{account}/auth.json" for account in accounts}
+
+
+def report_leaks(entries: Iterable[tuple[str, bytes]], secrets: dict[str, list[bytes]], *, overseer: str = "claude") -> bool:
     leaked = False
     reported = set()
+    auth_copies = codex_auth_copies(overseer)
     for location, content in entries:
         path = location.encode(errors="replace")
         for secret, values in secrets.items():
             place = (location, secret)
             if place in reported:
                 continue
-            scan_content = location != CODEX_AUTH or secret != CODEX_LOGIN
+            scan_content = location not in auth_copies or secret != CODEX_LOGIN
             if any(value in path or (scan_content and value in content) for value in values):
                 visible = path
                 for other_values in secrets.values():
@@ -309,19 +329,23 @@ def file_chunks(location: str, stream: IO[bytes], overlap: int) -> Iterator[tupl
 
 def scan_usage(name: str, info: dict, report: Path) -> bool:
     try:
-        check_mounts(info)
-        sources = usage_sources(Path(info["Config"]["Labels"][SOURCE_LABEL]))
-        codex = codex_tokens(sources[CODEX_LOGIN].read_bytes())
+        labels = info["Config"]["Labels"]
+        overseer = labels.get(OVERSEER_LABEL, "claude")
+        check_mounts(info, overseer)
+        sources = usage_sources(Path(labels[SOURCE_LABEL]), overseer)
+        codex = set(codex_tokens(sources[CODEX_LOGIN].read_bytes()))
+        auth_snapshots = {path.removeprefix(AGENTS.rsplit("/", 1)[0] + "/") for path in codex_auth_copies(overseer)}
         with docker_output("cp", f"{name}:{AGENTS}", "-") as output, tarfile.open(fileobj=output, mode="r|*") as archive:
             for member in archive:
-                if member.name.removeprefix("./") == "agents/member-a/auth.json":
+                if member.name.removeprefix("./") in auth_snapshots:
                     if not member.isfile():
                         raise ValueError("invalid Codex auth snapshot")
                     auth = archive.extractfile(member)
                     assert auth is not None
-                    codex = list(set(codex + codex_tokens(auth.read())))
-                    break
-        secrets = {"claude-token": [claude_token(sources["claude-token"])], CODEX_LOGIN: codex}
+                    codex.update(codex_tokens(auth.read()))
+        secrets = {CODEX_LOGIN: list(codex)}
+        if "claude-token" in sources:
+            secrets["claude-token"] = [claude_token(sources["claude-token"])]
         overlap = max(len(value) for values in secrets.values() for value in values) - 1
         metadata = json.dumps({key: info["Config"].get(key) for key in ("Env", "Labels")}, ensure_ascii=False).encode()
         leaked = report_leaks([("docker inspect (environment and labels)", metadata)], secrets)
@@ -338,7 +362,7 @@ def scan_usage(name: str, info: dict, report: Path) -> bool:
                 if member.isfile():
                     data = archive.extractfile(member)
                     assert data is not None
-                    leaked |= report_leaks(file_chunks(location, data, overlap), secrets)
+                    leaked |= report_leaks(file_chunks(location, data, overlap), secrets, overseer=overseer)
                 else:
                     leaked |= report_leaks([(location, member.linkname.encode(errors="replace"))], secrets)
     except (OSError, KeyError, TypeError, ValueError, tarfile.TarError, SystemExit):
@@ -431,6 +455,7 @@ def main() -> None:
     start_parser.add_argument("os", choices=OS_NAMES)
     start_parser.add_argument("--intent")
     start_parser.add_argument("--secrets", type=Path)
+    start_parser.add_argument("--overseer", choices=OVERSEERS, help="usage-loop overseer (default: claude)")
     stop_parser = commands.add_parser("stop")
     stop_parser.add_argument("name")
     stop_parser.add_argument("--report", type=Path)
@@ -441,7 +466,7 @@ def main() -> None:
     commands.add_parser("select").add_argument("--base", required=True)
     args = parser.parse_args()
     if args.command == "start":
-        start(args.os, args.switch, args.intent, args.secrets)
+        start(args.os, args.switch, args.intent, args.secrets, args.overseer)
     elif args.command == "stop":
         stop(args.name, args.switch, report=args.report, force=args.force)
     elif args.command == "codex-login":

@@ -12,8 +12,11 @@ prefix and run `sh tests/playground/usage-loop.sh prepare`, then `ping`, then
 the installer’s login hints. The account shims supply the dedicated credentials.
 Keep the report on the host and use the supplied template.
 
-The demo repo is `/work/demo`. Claude Sonnet runs as `overseer-a` and uses
-`legion run` to dispatch the light Codex model as `member-a`. In the demo the
+The demo repo is `/work/demo`. Claude Sonnet runs as `overseer-a` by default.
+With `--overseer codex`, GPT-5.4 runs as `overseer-a` via
+`legion run --account overseer-a -- exec`. Both modes use `legion run` to
+dispatch GPT-5.4 mini as `member-a`. The Codex-only mode mounts only the
+dedicated Codex login and gives each account its own disposable copy. In the demo the
 member implements `slugify(text)`, adds a unittest, commits locally, and writes
 a report. The overseer reviews the report and commit itself.
 
@@ -24,11 +27,15 @@ than copying raw transcripts. Verify that the lease was held before dispatch
 and released before exit, the running handoff row was committed before
 dispatch, `legion run` launched `member-a`, the report and member commit exist,
 `python -m unittest` passes, the handoff records the verdict and has no running
-row, and `git remote -v` is empty. Record Claude's token and cost fields and
-Codex's token usage where reported.
+row, and `git remote -v` is empty. Record token usage for both accounts and
+Claude's cost fields when using Claude.
 
-Allow 30 minutes. The container watchdog grants two extra minutes for cleanup,
-then stops the container and its processes. If a stage fails, record the
+Allow 30 minutes. Claude enforces a one-turn ping and a 60-turn overseer run,
+with dollar caps. Codex uses one `exec` turn per call, with a 60-tool-call
+instruction for the overseer. Codex has no dollar cap or CLI limit for tool
+calls within a turn. The Codex-only model calls use the shared 30-minute hard
+deadline. The container watchdog grants two extra minutes for cleanup, then
+stops the container and its processes. If a stage fails, record the
 failure and stop. Do not open credential files or send the raw logs elsewhere.
 Save the host report before running `play.py stop <name> --report <report.md>`.
 Append its safety result to the report. A missing piece of evidence, credential
