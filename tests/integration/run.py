@@ -1013,7 +1013,7 @@ asyncio.run(main())
     def foundry(self, repeat: bool) -> str:
         if "copilot" in self.not_tested:
             return "not tested: Copilot was not tested from checkout"
-        args = ("add", "copilot", "--id", "ci-foundry", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a")
+        args = ("add", "copilot", "--id", "ci-foundry", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a", "--yes")
         with self.fake_az():
             output = self.legion(*args, owner=True)
             if repeat:
@@ -1086,7 +1086,9 @@ asyncio.run(main())
             if "copilot" not in self.not_tested:
                 with self.fake_az():
                     lines.append(
-                        self.legion("add", "copilot", "--id", "ci-foundry-no-pwsh", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a", owner=True)
+                        self.legion(
+                            "add", "copilot", "--id", "ci-foundry-no-pwsh", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a", "--yes", owner=True
+                        )
                     )
                     lines.append(self.foundry_launch("ci-foundry-no-pwsh"))
                     if repeat:
