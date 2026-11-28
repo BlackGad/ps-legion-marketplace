@@ -197,7 +197,7 @@ def test_usage_stop_scans_stopped_container_and_retains_leaks(tmp_path: Path, mo
     def docker_output(command: str, *_args: str, **_options: bool) -> Iterator[io.BytesIO]:
         assert commands.count("stop") == 1
         data = {
-            "cp": tar(("auth.json", auth)),
+            "cp": tar(("agents/member-a/auth.json", auth)),
             "logs": planted.encode() if location == "docker logs" else b"",
             "export": tar((play.CODEX_AUTH.lstrip("/"), auth), ("work/demo/evidence.log", planted if location == "container" else "clean")),
         }

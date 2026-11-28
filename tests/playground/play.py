@@ -31,6 +31,7 @@ SECRET_FILES = {"claude-token": "claude-token", CODEX_LOGIN: "codex/auth.json"}
 USAGE_LABEL = "legion.playground.usage"
 SOURCE_LABEL = "legion.playground.secrets"
 CODEX_AUTH = "/home/owner/.legion/agents/member-a/auth.json"
+AGENTS = "/home/owner/.legion/agents"
 RESOURCES = ["--memory", "4g", "--cpus", "2"]
 
 
@@ -226,7 +227,13 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, secrets: P
                 "install -m 755 /work/legion/tests/playground/shims/claude-token /work/legion/tests/playground/shims/codex-auth /opt/usage && "
                 "! touch -c /run/secrets/claude-token 2>/dev/null && ! touch -c /run/secrets/codex-auth 2>/dev/null",
             )
-            docker("exec", name, "install", "-D", "-m", "600", "/run/secrets/codex-auth", CODEX_AUTH)
+            docker(
+                "exec",
+                name,
+                "sh",
+                "-c",
+                "test -r /run/secrets/claude-token && test -r /run/secrets/codex-auth && mkdir -p /home/owner/.legion/agents",
+            )
             print("safety: read-only mounts verified")
     except BaseException:
         docker("rm", "-f", name, check=False)
@@ -305,13 +312,15 @@ def scan_usage(name: str, info: dict, report: Path) -> bool:
         check_mounts(info)
         sources = usage_sources(Path(info["Config"]["Labels"][SOURCE_LABEL]))
         codex = codex_tokens(sources[CODEX_LOGIN].read_bytes())
-        with docker_output("cp", f"{name}:{CODEX_AUTH}", "-") as output, tarfile.open(fileobj=output, mode="r|*") as archive:
-            member = archive.next()
-            if member is None or not member.isfile():
-                raise ValueError("missing Codex auth snapshot")
-            auth = archive.extractfile(member)
-            assert auth is not None
-            codex = list(set(codex + codex_tokens(auth.read())))
+        with docker_output("cp", f"{name}:{AGENTS}", "-") as output, tarfile.open(fileobj=output, mode="r|*") as archive:
+            for member in archive:
+                if member.name.removeprefix("./") == "agents/member-a/auth.json":
+                    if not member.isfile():
+                        raise ValueError("invalid Codex auth snapshot")
+                    auth = archive.extractfile(member)
+                    assert auth is not None
+                    codex = list(set(codex + codex_tokens(auth.read())))
+                    break
         secrets = {"claude-token": [claude_token(sources["claude-token"])], CODEX_LOGIN: codex}
         overlap = max(len(value) for values in secrets.values() for value in values) - 1
         metadata = json.dumps({key: info["Config"].get(key) for key in ("Env", "Labels")}, ensure_ascii=False).encode()

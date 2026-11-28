@@ -49,6 +49,7 @@ PY
 
     legion add claude --id overseer-a --source "$source" --yes
     legion add codex --id member-a --source "$source" --yes
+    install -m 600 /run/secrets/codex-auth "$HOME/.legion/agents/member-a/auth.json"
     legion account add --id overseer-a --tool claude --command /opt/usage/claude-token
     legion account add --id member-a --tool codex --command /opt/usage/codex-auth
     cat >>"$HOME/.legion/configuration/notes.md" <<'NOTES'
