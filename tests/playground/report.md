@@ -37,7 +37,7 @@ and expected line or exit code. Lifecycle tests go in
 | Accounts | | |
 | Account pings | | |
 | Overseer launch | | |
-| Lease taken | | |
+| Lease taken and held before dispatch | | |
 | Handoff written and member dispatched | | |
 | Member commit | | |
 | Member report | | |
@@ -49,5 +49,6 @@ and expected line or exit code. Lifecycle tests go in
 
 For the usage loop, record the token and cost fields printed by each CLI.
 The judge records the exact container name and gives the host overseer the
-saved report path. The host overseer runs the stop command and appends the
-`play.py stop` safety line verbatim.
+saved report path. The host overseer runs `play.py stop --report` with the
+container name and report path. The command appends the safety line here.
+Mark the run green after the stop command succeeds and records `safety: ok`.

@@ -52,7 +52,7 @@ For an alternate user folder, see [what to pass to `legion --home`](plugins/legi
 
 Repository setup offers [Private (default) or Shared](plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage for notes and history.
 
-In a Legion-launched session, `legion lease take` uses the session's account and tool. For an explicit home override, run `legion --home <home> lease take`. In a session you started yourself, use `legion lease take --tool <tool> --account <id>`.
+In a Legion-launched session, `legion lease take` uses the session's account and tool. For an explicit home override, run `legion --home <home> lease take`. After a self-update, or whenever launcher identity is unavailable, use `legion lease take --tool <tool> --account <id>`.
 
 ## What you can do
 

@@ -272,7 +272,7 @@ def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: 
     try:
         saved = None
         try:
-            saved, launch = _overseer.prepare_resume(repo, home, pid, session_id)
+            saved, launch, tool = _overseer.prepare_resume(repo, home, pid, session_id)
             owner = psutil.Process(pid)
             _write_result(repo, "Legion self-update is waiting for the requesting command to exit.")
             _wait_for_request(requester, started)
@@ -320,10 +320,10 @@ def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: 
     finally:
         lock.release()
 
-    return _resume(home, repo, saved, launch, updated, line, starting)
+    return _resume(home, repo, saved, launch, updated, line, starting, tool)
 
 
-def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overseer.Launch, updated: bool, line: str, starting: str) -> int:
+def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overseer.Launch, updated: bool, line: str, starting: str, tool: str) -> int:
     observed = False
 
     def observe(launcher: int, poll: Callable[[], int | None]) -> None:
@@ -332,7 +332,7 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overse
         while time.monotonic() < deadline:
             current = _lease.state(repo)
             lease = current.lease
-            if current.state == "held" and lease and lease.account == saved.account and launcher in {parent.pid for parent in _process.ancestors(lease.pid)}:
+            if current.state == "held" and lease and (lease.tool, lease.account) == (tool, saved.account) and launcher in {parent.pid for parent in _process.ancestors(lease.pid)}:
                 observed = True
                 outcome = "Legion self-update completed." if updated else line
                 try:
@@ -347,7 +347,8 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overse
         raise RelaunchError("timed out waiting for the replacement lease")
 
     try:
-        prompt = f"{line} Continue as the overseer. Take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
+        take = f"legion lease take --tool {tool} --account {saved.account}"
+        prompt = f"{line} Continue as the overseer. Run `{take}` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
         _overseer.relaunch(repo, launch, line, prompt, observe)
     except Exception as error:
         _log_error(error)

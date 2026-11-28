@@ -40,7 +40,7 @@ heartbeat() {
         sleep 1
         elapsed=$(( elapsed + 1 ))
         if [ $(( elapsed % 30 )) -eq 0 ] && kill -0 "$1" 2>/dev/null; then
-            printf 'oversee: running %ss (log: %s)\n' "$elapsed" "$log"
+            printf '%s: running %ss\n' "$stage" "$elapsed"
         fi
     done
 }
@@ -50,16 +50,12 @@ run_logged() {
     log=$1
     shift
     status=0
-    if [ "$stage" = oversee ]; then
-        "$@" </dev/null >"$log" 2>&1 3>&- &
-        cli_pid=$!
-        heartbeat "$cli_pid" &
-        heartbeat_pid=$!
-        wait "$cli_pid" || status=$?
-        wait "$heartbeat_pid"
-    else
-        "$@" </dev/null >"$log" 2>&1 3>&- || status=$?
-    fi
+    "$@" </dev/null >"$log" 2>&1 3>&- &
+    cli_pid=$!
+    heartbeat "$cli_pid" &
+    heartbeat_pid=$!
+    wait "$cli_pid" || status=$?
+    wait "$heartbeat_pid"
     if grep -Eq '"type"[[:space:]]*:[[:space:]]*"turn[.]failed"' "$log"; then
         fail 'Codex turn failed'
     elif grep -E '^\{[[:space:]]*"type"[[:space:]]*:[[:space:]]*"result"' "$log" | grep -E '"is_error"[[:space:]]*:[[:space:]]*true' >/dev/null; then

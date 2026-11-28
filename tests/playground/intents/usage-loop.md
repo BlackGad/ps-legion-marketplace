@@ -20,9 +20,11 @@ and the logs under `/work/usage-evidence/` to verify the loop.
 
 - Installation, repository setup, both accounts and both pings succeeded.
 - In `overseer.log`, match Claude Bash calls and outputs by tool-use ID, or
-  read Codex command execution events. Confirm a free lease was taken, the
-  lease was held when the overseer dispatched through `legion run --account
-  member-a`, and the lease returned to free after release.
+  read Codex command execution events. Confirm a free lease was taken. Cite the
+  `legion lease status` result showing `held` before the `legion run --account
+  member-a` dispatch, with the log lines or event IDs for both commands. Mark
+  the pre-dispatch observation missing if the first recorded `held` follows
+  dispatch. Confirm the lease returned to free after release.
 - The running handoff row was committed before dispatch. The member's commit,
   report and JSON event log exist. Use the `.last.md` report fallback if needed.
 - The gate passed, Git remotes are empty, the overseer recorded the verdict,
@@ -33,5 +35,6 @@ and the logs under `/work/usage-evidence/` to verify the loop.
 
 Give the exact container name printed at start and the saved report path to
 the host overseer, including after a failed stage. The host overseer runs
-`play.py stop <name> --report <report.md>` and appends its safety result to the
-report. Missing evidence or a failed safety check fails the run.
+`play.py stop <name> --report <report.md>`, which appends its safety result to
+the report. Mark the run green only once stop exits successfully and the report
+contains `safety: ok`. Missing evidence or a failed safety check fails the run.

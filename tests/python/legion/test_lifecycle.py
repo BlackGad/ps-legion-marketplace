@@ -1088,7 +1088,7 @@ if "LEGION_HOME" in os.environ:
 
 @pytest.mark.parametrize(
     ("tool_id", "failure"),
-    [("claude", None), ("claude", "uv"), ("claude", "target"), ("claude", "unexpected"), ("claude", "cli-stall"), ("claude", "uv-stall"), ("codex", None), ("copilot", None)],
+    [("claude", None), ("claude", "legacy"), ("claude", "uv"), ("claude", "target"), ("claude", "unexpected"), ("claude", "cli-stall"), ("claude", "uv-stall"), ("codex", None), ("copilot", None)],
 )
 def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, failure: str | None) -> None:
     lifecycle.enable(tool_id)
@@ -1107,6 +1107,38 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     entry = lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")
     old_entry = entry.read_bytes()
     configure_failure(repo, monkeypatch, failure)
+    if failure == "legacy":
+        # Reproduce the two v0.24.0 relaunch boundaries while both CLIs and the installer stay fake.
+        # The replacement's lease command still runs the current CLI against that PID-only registration.
+        injection = repo / "injection"
+        injection.mkdir()
+        socket_fence = (REPO / "tests/python/socket_fence/sitecustomize.py").read_text(encoding="utf-8")
+        (injection / "sitecustomize.py").write_text(
+            socket_fence
+            + """
+
+if "LEGION_HOME" in os.environ:
+    from legion.core import _stop_event
+    from legion.services.channels import _overseer
+
+    register = _stop_event.registered
+    relaunch = _overseer.relaunch
+
+    def pid_only(home, on_stop, *, wait_for_stop=False, account=None):
+        return register(home, on_stop, wait_for_stop=wait_for_stop)
+
+    def legacy_prompt(repo, launch, line, prompt, observe):
+        legacy = f"{line} Continue as the overseer. Take the lease, read .legion/state/handoff.md and .legion/temp/self-update.log, then report the result on every connected channel."
+        return relaunch(repo, launch, line, legacy, observe)
+
+    _stop_event.registered = pid_only
+    _overseer.relaunch = legacy_prompt
+""",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, (str(injection), os.environ.get("PYTHONPATH")))))
+        monkeypatch.setenv("FAKE_LEGACY_TAKEOVER", str(REPO / "plugins/legion/skills/legion-overseer/references/takeover.md"))
+        failure = None
     lifecycle.publish_update()
     output = repo / "launcher.log"
     with output.open("wb") as stream:
@@ -1141,10 +1173,10 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
         starts = repo / "overseer.jsonl"
         result = repo / ".legion/temp/self-update.log"
         deadline = time.monotonic() + 40
+        line = await_update_result(result, "replacement lease observed", deadline)
         resumed_config = repo / "resumed-config.json"
         while not resumed_config.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
-        line = await_update_result(result, "replacement lease observed", deadline)
         assert starts.exists(), output.read_text(encoding="utf-8")
         assert len(calls(starts)) == 2, output.read_text(encoding="utf-8")
         first, resumed = calls(starts)

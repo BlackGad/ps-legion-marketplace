@@ -2,12 +2,16 @@
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
+import threading
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -30,9 +34,12 @@ CODEX_LOGIN = "codex-auth"
 SECRET_FILES = {"claude-token": "claude-token", CODEX_LOGIN: "codex/auth.json"}
 USAGE_LABEL = "legion.playground.usage"
 OVERSEER_LABEL = "legion.playground.overseer"
+CREDENTIAL_LABEL = "legion.playground.sha256."
 OVERSEERS = ("claude", "codex")
 AGENTS = "/home/owner/.legion/agents"
 RESOURCES = ["--memory", "4g", "--cpus", "2"]
+SCAN_HEARTBEAT_SECONDS = 30
+GIT_OBJECT = re.compile(r"(.*/objects)/([0-9a-f]{2}/[0-9a-f]{38,62}|pack/pack-[0-9a-f]{40,64}\.pack)")
 
 
 def secrets_folder() -> Path:
@@ -47,6 +54,13 @@ class Intent:
     budget: int
     text: str
     secrets: list[str]
+
+
+@dataclass
+class Credential:
+    content: bytes
+    digest: str
+    fingerprint: str
 
 
 def parse_intent(name: str, content: str) -> Intent:
@@ -149,11 +163,8 @@ def bind(source: Path, target: str, *, readonly: bool) -> str:
     return f"type=bind,source={source},target={target}" + (",readonly" if readonly else "")
 
 
-def claude_token(path: Path) -> bytes:
-    try:
-        token = path.read_bytes().rstrip(b"\r\n")
-    except OSError:
-        raise SystemExit(f"Create the Claude setup-token file at {path}") from None
+def parse_claude_token(content: bytes) -> bytes:
+    token = content.rstrip(b"\r\n")
     if len(token.split()) != 1 or token.strip() != token or token.startswith((b"{", b"\xef\xbb\xbf")) or b"\0" in token:
         raise SystemExit("claude-token must contain the setup-token on one line.")
     return token
@@ -174,17 +185,40 @@ def usage_sources(overseer: str) -> dict[str, Path]:
     for path in sources.values():
         if not owner_path_safe(path, resolved):
             raise SystemExit("Secret files must use paths without links.")
-    if "claude-token" in sources:
-        claude_token(sources["claude-token"])
-    if not sources[CODEX_LOGIN].is_file():
-        raise SystemExit("Codex sign-in is missing. Run play.py codex-login.")
     return sources
 
 
-def usage_create_args(sources: dict[str, Path], budget: int, overseer: str = "claude") -> list[str]:
+def file_version(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    # Windows reports creation time here and stat/fstat can disagree on its precision.
+    change_time = info.st_ctime_ns if os.name != "nt" else 0
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, change_time
+
+
+def read_credentials(sources: dict[str, Path]) -> dict[str, Credential]:
+    credentials = {}
+    for secret, path in sources.items():
+        try:
+            with path.open("rb") as stream:
+                version = file_version(os.fstat(stream.fileno()))
+                content = stream.read()
+                if version != file_version(path.stat()):
+                    raise SystemExit("safety: failed (credential source changed while being read)")
+        except OSError:
+            if secret == CODEX_LOGIN:
+                raise SystemExit("Codex sign-in is unreadable. Run play.py codex-login.") from None
+            raise SystemExit(f"Create the Claude setup-token file at {path}") from None
+        digest = hashlib.sha256(content).hexdigest()
+        fingerprint = hashlib.sha256(f"{version}:{digest}".encode("ascii")).hexdigest()
+        credentials[secret] = Credential(content, digest, fingerprint)
+    return credentials
+
+
+def usage_create_args(sources: dict[str, Path], budget: int, overseer: str = "claude", *, fingerprints: dict[str, str] | None = None) -> list[str]:
     args = [*RESOURCES, "--label", f"{USAGE_LABEL}=1", "--label", f"{OVERSEER_LABEL}={overseer}"]
     for secret, path in sources.items():
         args.extend(("--mount", bind(path, f"/run/secrets/{secret}", readonly=True)))
+        if fingerprints is not None:
+            args.extend(("--label", f"{CREDENTIAL_LABEL}{secret}={fingerprints[secret]}"))
     return [*args, IMAGES["linux"], "sleep", str(budget * 60 + 120)]
 
 
@@ -218,10 +252,16 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, overseer: 
         raise SystemExit("--overseer requires an explicit usage intent.")
     overseer = overseer or "claude"
     args = [IMAGES[os_name], *KEEP_ALIVE[os_name]]
+    credentials = {}
     if intent and usage:
         if os_name != "linux" or set(intent.secrets) != SECRET_FILES.keys():
             raise SystemExit("The usage intent must declare Linux and the supported usage credentials.")
-        args = usage_create_args(usage_sources(overseer), intent.budget, overseer)
+        sources = usage_sources(overseer)
+        credentials = read_credentials(sources)
+        if "claude-token" in credentials:
+            parse_claude_token(credentials["claude-token"].content)
+        fingerprints = {secret: credential.fingerprint for secret, credential in credentials.items()}
+        args = usage_create_args(sources, intent.budget, overseer, fingerprints=fingerprints)
     ensure_mode(os_name, switch)
     name = free_slot(os_name)
     build_image(os_name)
@@ -233,6 +273,10 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, overseer: 
             check_mounts(inspect_container(name), overseer)
         docker("start", name)
         if usage:
+            for secret, credential in credentials.items():
+                output = docker("exec", name, "sha256sum", f"/run/secrets/{secret}")
+                if output.split()[:1] != [credential.digest]:
+                    raise SystemExit("safety: failed (mounted credential changed during start)")
             prepare_usage(name, overseer)
     except BaseException:
         docker("rm", "-f", name, check=False)
@@ -307,22 +351,87 @@ def report_leaks(entries: Iterable[tuple[str, bytes]], secrets: dict[str, list[b
     return leaked
 
 
-def file_chunks(location: str, stream: IO[bytes], overlap: int) -> Iterator[tuple[str, bytes]]:
+def file_chunks(location: str, stream: IO[bytes], overlap: int, size: int | None = None) -> Iterator[tuple[str, bytes]]:
     tail = b""
     yield location, b""
-    while data := stream.read(65536):
+    while size is None or size > 0:
+        data = stream.read(65536 if size is None else min(size, 65536))
+        if not data:
+            if size:
+                raise OSError("Truncated Git object")
+            break
+        if size is not None:
+            size -= len(data)
         chunk = tail + data
         yield location, chunk
         tail = chunk[-overlap:] if overlap else b""
 
 
-def scan_usage(name: str, info: dict, report: Path) -> bool:
+def git_object_chunks(git_dir: Path, location: str, overlap: int) -> Iterator[tuple[str, bytes]]:
+    # Git reads only the staged object store and a generated config. Ignore host Git configuration.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    git = [shutil.which("git") or "git", "--git-dir", str(git_dir)]
+    for pack in (git_dir / "objects/pack").glob("*.pack"):
+        subprocess.run([*git, "index-pack", str(pack)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)  # noqa: S603
+    with subprocess.Popen([*git, "cat-file", "--batch-all-objects", "--batch"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:  # noqa: S603
+        assert process.stdout is not None
+        try:
+            while header := process.stdout.readline():
+                oid, _, size = header.split()
+                yield from file_chunks(f"{location} ({oid.decode('ascii')})", process.stdout, overlap, int(size))
+                if process.stdout.read(1) != b"\n":
+                    raise OSError("Invalid Git object delimiter")
+            if process.wait() != 0:
+                raise OSError("Git could not read the object store")
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def filesystem_chunks(output: IO[bytes], scratch: Path, overlap: int) -> Iterator[tuple[str, bytes]]:
+    stores: dict[tuple[str, int], Path] = {}
+    with tarfile.open(fileobj=output, mode="r|*") as archive:
+        for member in archive:
+            location = "/" + member.name.removeprefix("./").lstrip("/")
+            if match := GIT_OBJECT.fullmatch(location):
+                store, relative = match.groups()
+                length = len(relative.removeprefix("pack/pack-").removesuffix(".pack").replace("/", ""))
+                if not member.isfile() or length not in (40, 64):
+                    raise OSError("Invalid Git object file")
+                git_dir = stores.setdefault((store, length), scratch / str(len(stores)))
+                target = git_dir / "objects" / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                data = archive.extractfile(member)
+                assert data is not None
+                with target.open("xb") as saved:
+                    shutil.copyfileobj(data, saved)
+                with target.open("rb") as saved:
+                    yield from file_chunks(location, saved, overlap)
+            elif location.startswith(("/home/owner/", "/work/", "/tmp/")):  # noqa: S108
+                if member.isfile():
+                    data = archive.extractfile(member)
+                    assert data is not None
+                    yield from file_chunks(location, data, overlap)
+                else:
+                    yield location, member.linkname.encode(errors="replace")
+    for (store, length), git_dir in stores.items():
+        (git_dir / "refs").mkdir()
+        (git_dir / "HEAD").write_text("ref: refs/heads/scan\n", encoding="ascii")
+        if length == 64:
+            (git_dir / "config").write_text("[core]\nrepositoryFormatVersion = 1\n[extensions]\nobjectFormat = sha256\n", encoding="ascii")
+        yield from git_object_chunks(git_dir, store, overlap)
+
+
+def scan_usage(name: str, info: dict, report: IO[bytes]) -> str:
     try:
         labels = info["Config"]["Labels"]
         overseer = labels.get(OVERSEER_LABEL, "claude")
         check_mounts(info, overseer)
-        sources = usage_sources(overseer)
-        codex = set(codex_tokens(sources[CODEX_LOGIN].read_bytes()))
+        credentials = read_credentials(usage_sources(overseer))
+        if any(labels.get(CREDENTIAL_LABEL + secret) != credential.fingerprint for secret, credential in credentials.items()):
+            return "safety: failed (credential source changed or fingerprint missing)"
+        codex = set(codex_tokens(credentials[CODEX_LOGIN].content))
         auth_snapshots = {path.removeprefix(AGENTS.rsplit("/", 1)[0] + "/") for path in codex_auth_copies(overseer)}
         with docker_output("cp", f"{name}:{AGENTS}", "-") as output, tarfile.open(fileobj=output, mode="r|*") as archive:
             for member in archive:
@@ -333,33 +442,36 @@ def scan_usage(name: str, info: dict, report: Path) -> bool:
                     assert auth is not None
                     codex.update(codex_tokens(auth.read()))
         secrets = {CODEX_LOGIN: list(codex)}
-        if "claude-token" in sources:
-            secrets["claude-token"] = [claude_token(sources["claude-token"])]
+        if "claude-token" in credentials:
+            secrets["claude-token"] = [parse_claude_token(credentials["claude-token"].content)]
         overlap = max(len(value) for values in secrets.values() for value in values) - 1
         metadata = json.dumps({key: info["Config"].get(key) for key in ("Env", "Labels")}, ensure_ascii=False).encode()
         leaked = report_leaks([("docker inspect (environment and labels)", metadata)], secrets)
         with docker_output("logs", name, logs=True) as output:
             leaked |= report_leaks(file_chunks("docker logs", output, overlap), secrets)
-        with report.open("rb") as output:
-            leaked |= report_leaks(file_chunks(str(report), output, overlap), secrets)
-        # Scan the stopped filesystem without copying it to the host or following symlinks.
-        with docker_output("export", name) as output, tarfile.open(fileobj=output, mode="r|*") as archive:
-            for member in archive:
-                location = "/" + member.name.removeprefix("./").lstrip("/")
-                if not location.startswith(("/home/owner/", "/work/", "/tmp/")):  # noqa: S108
-                    continue
-                if member.isfile():
-                    data = archive.extractfile(member)
-                    assert data is not None
-                    leaked |= report_leaks(file_chunks(location, data, overlap), secrets, overseer=overseer)
-                else:
-                    leaked |= report_leaks([(location, member.linkname.encode(errors="replace"))], secrets)
-    except (OSError, KeyError, TypeError, ValueError, tarfile.TarError, SystemExit):
-        print("safety: failed (a scan source could not be read)")
-        return False
-    if not leaked:
-        print("safety: ok")
-    return not leaked
+        leaked |= report_leaks(file_chunks(str(report.name), report, overlap), secrets)
+        with tempfile.TemporaryDirectory() as scratch, docker_output("export", name) as output:
+            leaked |= report_leaks(filesystem_chunks(output, Path(scratch), overlap), secrets, overseer=overseer)
+    except (OSError, KeyError, TypeError, ValueError, tarfile.TarError, subprocess.SubprocessError, SystemExit):
+        return "safety: failed (a scan source could not be read)"
+    return "safety: failed (credential leak detected)" if leaked else "safety: ok"
+
+
+@contextmanager
+def scan_heartbeat() -> Iterator[None]:
+    finished = threading.Event()
+
+    def beat() -> None:
+        while not finished.wait(SCAN_HEARTBEAT_SECONDS):
+            print("stop: scanning usage evidence", flush=True)
+
+    thread = threading.Thread(target=beat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        finished.set()
+        thread.join()
 
 
 def stop(name: str, switch: bool, *, report: Path | None = None, force: bool = False) -> None:
@@ -375,7 +487,19 @@ def stop(name: str, switch: bool, *, report: Path | None = None, force: bool = F
         if was_running:
             docker("stop", "--time", "0", name)
             info = inspect_container(name)
-        if not scan_usage(name, info, report):
+        try:
+            with report.open("r+b") as stream:
+                before = file_version(os.fstat(stream.fileno()))
+                with scan_heartbeat():
+                    result = scan_usage(name, info, stream)
+                if before != file_version(report.stat()):
+                    raise SystemExit("safety: failed (report changed during scan). Usage container kept stopped.")
+                stream.seek(0, os.SEEK_END)
+                stream.write(f"\n\n{result}\n".encode())
+        except OSError:
+            raise SystemExit("safety: failed (could not append to report). Usage container kept stopped.") from None
+        print(result)
+        if result != "safety: ok":
             raise SystemExit("Usage container kept stopped. Use stop --force to delete it after inspection.")
         docker("rm", name)
         if not was_running or info["State"].get("OOMKilled"):

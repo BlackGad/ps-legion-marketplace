@@ -356,7 +356,7 @@ def _check_live_launch(pid: int, repo: Path, launch: Launch, tool: str, session:
         raise ValueError("The live Telegram channel does not match the saved launch")
 
 
-def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> tuple[LastLaunch, Launch]:
+def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> tuple[LastLaunch, Launch, str]:
     current = _lease.state(repo)
     lease = current.lease
     if current.state != "held" or lease is None or lease.pid != pid or not _stop_event.has_registered_ancestor(home, pid=pid):
@@ -386,7 +386,7 @@ def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> 
         raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
     launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home)
     _check_live_launch(pid, repo, launch, agent.tool, session, (tool.config_env, _home.home_path(agent.config_dir, home)))
-    return saved.model_copy(update={"session": session}), launch
+    return saved.model_copy(update={"session": session}), launch, lease.tool
 
 
 def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callable[[int, Callable[[], int | None]], None]) -> None:
