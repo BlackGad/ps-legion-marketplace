@@ -13,7 +13,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -252,7 +252,7 @@ def slot_names(os_name: str) -> list[str]:
 
 
 @contextmanager
-def docker_output(*args: str, logs: bool = False) -> Iterator[BinaryIO]:
+def docker_output(*args: str, logs: bool = False) -> Iterator[IO[bytes]]:
     stderr = subprocess.STDOUT if logs else subprocess.DEVNULL
     with subprocess.Popen(["docker", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr) as process:  # noqa: S603, S607
         assert process.stdout is not None
@@ -298,7 +298,7 @@ def report_leaks(entries: Iterable[tuple[str, bytes]], secrets: dict[str, list[b
     return leaked
 
 
-def file_chunks(location: str, stream: BinaryIO, overlap: int) -> Iterator[tuple[str, bytes]]:
+def file_chunks(location: str, stream: IO[bytes], overlap: int) -> Iterator[tuple[str, bytes]]:
     tail = b""
     yield location, b""
     while data := stream.read(65536):
