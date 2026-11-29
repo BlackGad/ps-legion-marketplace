@@ -15,7 +15,7 @@ from legion.services.accounts._launchers import command_prefix
 from legion.services.lifecycle import _targets
 from legion.services.lifecycle._targets import LEGION_MARKETPLACE, LEGION_PLUGIN
 from legion.core._home import resolve_directory, same_path
-from legion.core._run import display_command, run_command
+from legion.core._run import RunResult, display_command, run_command
 from legion.core._settings_models import (
     CatalogTool,
     JsonListing,
@@ -30,6 +30,13 @@ Installation = tuple[Copy | None, list[list[str]]]
 
 class PluginError(ValueError):
     pass
+
+
+class PluginCommandError(PluginError):
+    def __init__(self, message: str, command: str, result: RunResult) -> None:
+        super().__init__(message)
+        self.command = command
+        self.result = result
 
 
 @dataclass(frozen=True)
@@ -57,7 +64,8 @@ def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bo
     result = run_command(str(program), [*prefix, *arguments], env=env, cwd=Path(tempfile.gettempdir()), progress=progress)
     if result.exit_code:
         detail = result.error.strip() or result.output.strip()
-        raise PluginError(f"{entry.command} {'listing ' if listing else ''}exited {result.exit_code}" + (f"\n{detail}" if detail else ""))
+        message = f"{entry.command} {'listing ' if listing else ''}exited {result.exit_code}" + (f"\n{detail}" if detail else "")
+        raise PluginCommandError(message, display_command([str(program), *prefix, *arguments]), result)
     return result.output
 
 
@@ -142,7 +150,9 @@ def run_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bo
         _execute(entry, arguments, folder, progress=progress)
     except PluginError as error:
         detail = "\n".join(tail).strip()
-        raise PluginError(f"{error}\n{detail}" if detail else str(error)) from error
+        if detail:
+            raise PluginError(f"{error}\n{detail}") from error
+        raise
 
 
 def local_marketplace(item: dict[str, object]) -> Path | None:

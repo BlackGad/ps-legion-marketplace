@@ -272,6 +272,8 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, overseer: 
         if usage:
             check_mounts(inspect_container(name), overseer)
         docker("start", name)
+        if os_name == "linux" and not usage:
+            docker("exec", "--user", "root", name, "chown", "-Rh", "owner", "/work/legion")
         if usage:
             for secret, credential in credentials.items():
                 output = docker("exec", name, "sha256sum", f"/run/secrets/{secret}")

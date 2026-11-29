@@ -15,7 +15,6 @@ from unittest.mock import ANY, MagicMock
 import pytest
 
 from cli_runner import run
-from legion.services.accounts import _launch
 from legion.services.channels import _inbox
 from legion.services.foundry import _az
 from legion.services.foundry._az import AzAccessToken
@@ -442,7 +441,9 @@ def expired_foundry_account(home: Path, monkeypatch: pytest.MonkeyPatch) -> list
     foundry = {"kind": "foundry", "endpoint": "https://example.test", "default": "m", "deployments": [{"name": "m"}]}
     codex = {"id": "codex-a", "tool": "codex", "configDir": str(home / CODEX_HOME), "provider": foundry}
     settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [codex], "channels": []}), encoding="utf-8")
-    monkeypatch.setattr(_launch, "target", lambda *_args: fake_command(home))
+    command = fake_command(home)
+    command.rename(home / f"codex{command.suffix}")
+    monkeypatch.setenv("PATH", str(home), prepend=os.pathsep)
     timeouts: list[Optional[float]] = []
 
     def expired(timeout: Optional[float] = None) -> AzAccessToken:

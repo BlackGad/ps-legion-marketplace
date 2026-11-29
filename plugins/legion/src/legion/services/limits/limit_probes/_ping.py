@@ -1,5 +1,6 @@
 # What every tool's recipe shares: the limits row, its formats and the ping from a disposable folder.
 
+import math
 import re
 import shutil
 import tempfile
@@ -11,7 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, computed_field
 
 from legion.core._run import RunResult, run_command
-from legion.services.accounts._launch import AccountCommand
+from legion.services.accounts._account_command import AccountCommand
 
 
 # One row of the limits table; every field a tool does not expose stays 'unknown'.
@@ -32,18 +33,16 @@ class LimitRow(BaseModel):
         return f"{min(100, max(0, 100 - int(self.used.removesuffix('%'))))}%"
 
 
-# A finished ping. folder is the resolved ping folder, which a Codex session names as its working folder.
-class Ping(RunResult):
-    folder: Path
-
-
 def format_reset_time(unix_seconds: float) -> str:
-    return datetime.fromtimestamp(unix_seconds, UTC).astimezone().strftime("%Y-%m-%d %H:%M")
+    try:
+        return datetime.fromtimestamp(unix_seconds, UTC).astimezone().strftime("%Y-%m-%d %H:%M")
+    except (OSError, OverflowError, ValueError):
+        return "unknown"
 
 
 # round() rounds half to even, as PowerShell's [math]::Round does.
 def format_used_percent(percent: float) -> str:
-    return f"{round(percent)}%"
+    return f"{round(percent)}%" if math.isfinite(percent) else "unknown"
 
 
 def first_line(text: str) -> str:
@@ -59,7 +58,7 @@ def find_executable(name: str) -> str:
 
 # A fresh empty folder keeps a ping away from every project's settings, rules and hooks.
 # The git init a Codex ping needs and the ping itself share one deadline.
-def ping(command: AccountCommand, arguments: Sequence[str], timeout: float, *, git: bool = False) -> Ping:
+def ping(command: AccountCommand, arguments: Sequence[str], timeout: float, *, git: bool = False) -> RunResult:
     deadline = time.monotonic() + timeout
     work = Path(tempfile.mkdtemp(prefix="legion-limits-"))
     try:
@@ -70,14 +69,13 @@ def ping(command: AccountCommand, arguments: Sequence[str], timeout: float, *, g
             if initialised.exit_code != 0:
                 raise RuntimeError(f"git init failed (exit code {initialised.exit_code})")
         words = command.words(arguments)
-        result = run_command(words[0], words[1:], timeout=max(0.0, deadline - time.monotonic()), env=command.environment(), cwd=work)
-        return Ping(**result.model_dump(), folder=work.resolve())
+        return run_command(words[0], words[1:], timeout=max(0.0, deadline - time.monotonic()), env=command.environment(), cwd=work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
 # The status of a ping that gave no readout. Only the tool's own quota wording counts as 'limit reached'.
-def ping_failure(result: Ping, quota_pattern: str) -> str:
+def ping_failure(result: RunResult, quota_pattern: str) -> str:
     if result.timed_out:
         return "ping timed out"
     text = result.error + "\n" + result.output

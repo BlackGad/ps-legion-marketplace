@@ -55,7 +55,15 @@ def _approved() -> bool:
     return answer.strip().lower() in ("y", "yes")
 
 
-def apply(changes: Plan, *, yes: bool = False, say: Say = click.echo, errors: tuple[type[Exception], ...] = (OSError,), on_step: Callable[[Step], None] | None = None) -> Results:
+def apply(
+    changes: Plan,
+    *,
+    yes: bool = False,
+    say: Say = click.echo,
+    errors: tuple[type[Exception], ...] = (OSError,),
+    on_step: Callable[[Step], None] | None = None,
+    on_failure: Callable[[Exception], None] | None = None,
+) -> Results:
     results = Results([])
     for notice in changes.notices:
         say(notice)
@@ -81,6 +89,8 @@ def apply(changes: Plan, *, yes: bool = False, say: Say = click.echo, errors: tu
         try:
             outcome = step.run(say)
         except errors as error:
+            if on_failure is not None:
+                on_failure(error)
             result = f"failed: {' '.join(str(error).split())}"
             results.failures.append((step.target, result))
             if step.stop_on_failure:

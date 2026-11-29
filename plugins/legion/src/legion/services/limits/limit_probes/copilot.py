@@ -2,10 +2,10 @@
 
 from pathlib import Path
 
-from legion.services.accounts._launch import AccountCommand
+from legion.core._run import RunResult
+from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits.limit_probes._ping import (
     LimitRow,
-    Ping,
     ping,
     ping_failure,
 )
@@ -17,7 +17,7 @@ def read(command: AccountCommand, _folder: Path, timeout: float) -> list[LimitRo
     return rows(ping(command, ARGUMENTS, timeout))
 
 
-def rows(result: Ping) -> list[LimitRow]:
+def rows(result: RunResult) -> list[LimitRow]:
     if result.exit_code == 0:
         return [LimitRow(status="answers; no limit readout")]
     return [LimitRow(status=ping_failure(result, "quota"))]

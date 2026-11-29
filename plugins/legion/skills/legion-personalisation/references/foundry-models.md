@@ -15,9 +15,7 @@ legion account models --id <id> --standard
 
 `--standard` uses discovered deployments. Optional `--deployment` limits it to selected discovered names. Do not combine it with `--alias` or `--default`. Explicit choices still use the commands in the tool's account guide.
 
-Claude maps `opus`, `sonnet` and `haiku` from separate tokens in the deployment name or model. Split on hyphens, underscores, dots and spaces, ignoring case. Compare numeric tokens left to right to choose the newest. Use numbers from the deployment name, or from the model when the name has none. Missing trailing numbers count as zero. The default is sonnet, else the first mapped alias. Fable is never chosen automatically.
-
-Codex and Copilot save no aliases. They prefer the newest deployment containing the `sol` token, else the newest deployment. Copilot discovery still includes only supported Claude deployments.
+The [Claude](../../legion-claude/tool.json), [Codex](../../legion-codex/tool.json) and [Copilot](../../legion-copilot/tool.json) tool descriptors list the Foundry deployment families and permitted aliases. Let Legion apply the automatic selection and default rules. Matching uses separate, case-insensitive tokens split on hyphens, underscores, dots and spaces. Versions compare numeric tokens left to right, using the model when the deployment name has none. Missing trailing numbers count as zero.
 
 A missing match or a tie at the newest version stops before writing files. The message names the unresolved alias and candidates. Ask the owner about that alias only. Keep resolved choices, resolve any further missing aliases, then save the full selection with explicit flags. If discovery failed, resolve discovery first.
 

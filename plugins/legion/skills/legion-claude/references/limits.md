@@ -1,5 +1,5 @@
 # Claude Code limits
 
-Check one explicit account at a time as the [read tools guide](../../legion-overseer/references/read-tools.md) describes; it pings the account, consumes quota and may be billable. Keep unknown readouts unknown; only this account's quota or window result can justify calling it exhausted.
+Use the [limits table](../../legion-overseer/references/read-tools.md) before dispatch. It shows live members and the last usage event saved by a [member run](run.md) or explicit ping, with its age. It shows `unknown` until Claude supplies a reading.
 
-Legion reads the account check; do not repeat it by hand. Foundry accounts have no subscription window: the Azure token check (`token ok` or the Azure error) does not prove deployment access or capacity. Never use one account's result for another.
+Foundry limits report pay per use and the saved default deployment. See the [read tools guide](../../legion-overseer/references/read-tools.md) for an explicit token check.

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Callable
-from contextlib import redirect_stderr, suppress
+from contextlib import suppress
 from pathlib import Path
 from typing import Optional
 
@@ -30,14 +30,9 @@ from legion.core import (
 )
 from legion.core._atomic_write import atomic_write_bytes
 from legion.services.accounts import _launchers
-from legion.services.accounts._launchers import LauncherError
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launch import run_account
 from legion.core._settings_models import Agent, PersonalisationSettings
-
-if sys.platform != "win32":
-    import pty
-    import select
 
 WINDOWS = sys.platform == "win32"
 SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
@@ -389,63 +384,26 @@ def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> 
     return saved.model_copy(update={"session": session}), launch, lease.tool
 
 
-def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callable[[int, Callable[[], int | None]], None]) -> None:
+def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callable[[int, Callable[[], int | None]], None], runtime: Path) -> None:
     launch.arguments[-1] = prompt
-    if sys.platform == "win32":
+    if WINDOWS:
         print(line, flush=True)
-        payload = base64.urlsafe_b64encode(launch.model_dump_json().encode("utf-8")).decode("ascii")
-        child = subprocess.Popen([sys.executable, "-m", __name__, str(repo), payload], cwd=repo)
-        try:
-            _observe_start(child.pid, child.poll, observe)
-        except BaseException:
-            with suppress(subprocess.TimeoutExpired):
-                child.wait(timeout=1)
-            raise
-        child.wait()
-        return
-
-    # An interactive CLI needs a controlling terminal even when the requesting command was piped.
-    pid, terminal = pty.fork()
-    if not pid:
-        try:
-            with redirect_stderr(sys.__stderr__):
-                code = start_launch(repo, launch, in_place=True)
-        except (LauncherError, _settings_io.SettingsError, OverseerError, OSError, ValueError):
-            code = 1
-        os._exit(code)
-    code = None
-
-    def poll() -> int | None:
-        nonlocal code
-        with suppress(OSError):
-            if select.select([terminal], [], [], 0)[0]:
-                os.read(terminal, 4096)
-        if code is None:
-            waited, status = os.waitpid(pid, os.WNOHANG)
-            if waited:
-                code = os.waitstatus_to_exitcode(status)
-        return code
-
+    payload = base64.urlsafe_b64encode(launch.model_dump_json().encode("utf-8")).decode("ascii")
+    marker = runtime / "overseer.runtime"
+    command = _run.supervise_runtime(marker, [sys.executable, "-m", __name__, str(repo), payload], terminal=not WINDOWS)
     try:
-        _observe_start(pid, poll, observe)
-        # Drain the terminal without recording conversation output or credentials.
-        with suppress(OSError):
-            while os.read(terminal, 4096):
-                pass
-        if code is None:
-            os.waitpid(pid, 0)
-    finally:
-        os.close(terminal)
-        with suppress(ChildProcessError):
-            os.waitpid(pid, os.WNOHANG)
-
-
-def _observe_start(pid: int, poll: Callable[[], int | None], observe: Callable[[int, Callable[[], int | None]], None]) -> None:
+        child = subprocess.Popen(command, cwd=repo)
+    except BaseException:
+        marker.unlink(missing_ok=True)
+        raise
     try:
-        observe(pid, poll)
+        observe(child.pid, child.poll)
     except BaseException:
         with suppress(psutil.Error, OSError):
-            _process.end_tree(psutil.Process(pid))
+            _process.end_tree(psutil.Process(child.pid))
+        with suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=1)
+            marker.unlink(missing_ok=True)
         raise
 
 

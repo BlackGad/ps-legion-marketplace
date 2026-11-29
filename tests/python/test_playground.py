@@ -68,6 +68,18 @@ def test_shipped_intents_parse_and_cover_something() -> None:
     assert all(intent.covers and intent.budget > 0 for intent in intents)
 
 
+def test_self_update_bump_keeps_plugin_manifests_in_sync(tmp_path: Path) -> None:
+    checkout = tmp_path / "disposable checkout"
+    plugin = checkout / "plugins/legion"
+    manifests = [plugin / name for name in ("plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json")]
+    for path in manifests:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"name":"legion","version":"0.24.0"}', encoding="utf-8")
+    helper = PLAY.parent / "bump_self_update.py"
+    subprocess.run([sys.executable, str(helper), "0.24.1"], cwd=checkout, check=True)
+    assert [json.loads(path.read_text(encoding="utf-8")) for path in manifests] == [{"name": "legion", "version": "0.24.1"}] * 3
+
+
 @pytest.mark.parametrize("name", ["other-app-windows-1", "legion-play-windows-2", "legion-play-linux-04"])
 def test_stop_rejects_names_outside_the_allocated_slots(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_docker(command: list[str], **_options: object) -> None:
@@ -92,6 +104,27 @@ def test_start_refuses_when_the_container_limit_is_reached(os_name: str, count: 
     monkeypatch.setattr(sys, "argv", [str(PLAY), "start", os_name])
     with pytest.raises(SystemExit, match=message):
         play.main()
+
+
+def test_linux_self_update_start_makes_the_checkout_owner_writable(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands: list[list[str]] = []
+
+    def docker(command: list[str], **options: object) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
+        assert command[0] == "docker"
+        commands.append(command[1:])
+        if command[1] == "cp":
+            archive = options["stdin"]
+            assert isinstance(archive, io.BufferedReader)
+            assert archive.read()
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+        output = {"version": "linux", "image": "fake-image"}.get(command[1], "")
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    play.start("linux", False, "self-update")
+    name = "legion-play-linux-1"
+    assert commands[-3:] == [["cp", "-", f"{name}:/work"], ["start", name], ["exec", "--user", "root", name, "chown", "-Rh", "owner", "/work/legion"]]
+    assert "--mount" not in next(command for command in commands if command[0] == "create")
 
 
 USAGE_INTENT = INTENT.replace("budget: 15", "budget: 15\nsecrets: claude-token, codex-auth")
@@ -353,7 +386,7 @@ def history_objects(repo: Path, token: str, packed: bool) -> list[tuple[str, byt
     if packed:
         commands.append(("gc",))
     for command in commands:
-        subprocess.run([git, *command], cwd=repo, capture_output=True, check=True)
+        subprocess.run([git, "-c", "gc.auto=0", "-c", "maintenance.auto=false", *command], cwd=repo, capture_output=True, check=True)
     objects = repo / ".git" / "objects"
     entries = [(f"work/demo/.git/objects/{path.relative_to(objects).as_posix()}", path.read_bytes()) for path in objects.rglob("*") if path.is_file()]
     assert all(token.encode() not in data for _, data in entries)

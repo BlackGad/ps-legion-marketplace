@@ -7,9 +7,11 @@ import os
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import psutil
 
@@ -40,7 +42,7 @@ def stop_raised(home: Path, *, pid: int | None = None) -> bool:
 
 # Registers this process until the block ends and calls `on_stop` once from a helper thread when the stop file appears.
 @contextlib.contextmanager
-def registered(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool = False, account: tuple[str, str] | None = None) -> Iterator[None]:
+def registered(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool = False, account: tuple[str, str] | tuple[str, str, Literal["member"]] | None = None) -> Iterator[None]:
     pid = os.getpid()
     registration = run_folder(home) / f"{pid}.pid"
     # Written whole, so a reader never sees an empty file.
@@ -72,9 +74,19 @@ def ancestor_account(home: Path) -> tuple[str, str] | None:
             continue
         if entry := _read_registration(registration):
             _, lines = entry
-            if len(lines) == 3 and all(lines[1:]):
+            if len(lines) >= 3 and all(lines[1:3]):
                 return lines[1], lines[2]
     return None
+
+
+def running_members(home: Path) -> Counter[tuple[str, str]]:
+    counts: Counter[tuple[str, str]] = Counter()
+    for registration in run_folder(home).glob("*.pid"):
+        if owner_path_safe(registration, home) and (entry := _read_registration(registration)):
+            _, lines = entry
+            if len(lines) == 4 and lines[3] == "member":
+                counts[lines[1], lines[2]] += 1
+    return counts
 
 
 def raise_stop(home: Path, protected: set[int] | None = None) -> None:

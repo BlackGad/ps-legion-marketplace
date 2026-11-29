@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from threading import Event
 
 import psutil
 
@@ -35,9 +36,15 @@ def log_call(path: Path, args: list[str]) -> None:
 
 
 def stall(path: Path) -> None:
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"])
-    path.write_text(str(child.pid), encoding="ascii")
-    child.wait()
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read(1)"], stdin=subprocess.PIPE) as child:
+        pending = path.with_suffix(".tmp")
+        pending.write_text(json.dumps([child.pid, psutil.Process(child.pid).create_time()]), encoding="ascii")
+        pending.replace(path)
+        try:
+            child.wait(timeout=180)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            raise
 
 
 def plugin_root(tool: str, folder: Path, plugin: str = PLUGIN) -> Path:
@@ -61,6 +68,17 @@ def list_plugins(tool: str, folder: Path, installed: list[str], disabled: list[s
             print(f"  * {plugin} (v{version}) ({'enabled' if enabled else 'disabled'})")
     if tool == "claude":
         print(json.dumps(rows))
+
+
+def request_update(command: list[str], output_path: Path, *, repeat_if_current: bool = False, allow_failure: bool = False) -> None:
+    request = subprocess.run(command, check=False, capture_output=True, text=True)
+    output = request.stdout + request.stderr
+    if repeat_if_current and "skip: self-update (already current)" in output:
+        repeated = subprocess.run(command, check=True, capture_output=True, text=True)
+        output += repeated.stdout + repeated.stderr
+    output_path.write_text(output, encoding="utf-8")
+    if not allow_failure:
+        request.check_returncode()
 
 
 def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
@@ -92,38 +110,48 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
             assert "Pass --tool and --account" in bare.stderr
             instructions = Path(takeover).read_text(encoding="utf-8").split("The lease is ", 1)[1]
         command = re.search(r"`(legion lease take[^`]*)`", instructions)
-        assert command
-        identity = shlex.split(command[1].replace("<tool>", tool).replace("<id>", f"{tool}1"))[3:]
+        if takeover:
+            assert command
+        if command:
+            identity = shlex.split(command[1].replace("<tool>", tool).replace("<id>", f"{tool}1"))[3:]
     subprocess.run(
         [*lease_command, *identity],
         check=True,
         env=os.environ | {"CODEX_THREAD_ID": FAKE_SESSION},
     )
-    if resumed and not (repo / "request-again").exists():
+    request_again = repo / "request-again"
+    output_path = repo / "self-update-request.txt"
+    if resumed and (mode or not request_again.exists()):
         assert "Continue the fake task." in (repo / ".legion/state/handoff.md").read_text(encoding="utf-8")
         (repo / "resumed-config.json").write_text(json.dumps([str(folder), os.environ.get("TELEGRAM_STATE_DIR")]), encoding="utf-8")
-        time.sleep(1)
+        if mode:
+            # The playground owner signals the live lease holder to run the installed command.
+            deadline = time.monotonic() + 15 * 60
+            while time.monotonic() < deadline:
+                if request_again.exists():
+                    request_again.unlink()
+                    request_update([*legion, "update", "--self", "--yes", "--source", source], output_path)
+                time.sleep(0.25)
+        else:
+            if os.environ.get("FAKE_FAILED_WORKER_PROBE"):
+                (repo / "replacement-pid").write_text(f"{os.getpid()}\n", encoding="ascii")
+                Event().wait(60)
+            else:
+                time.sleep(1)
         return 0
     if tool == "codex":
         # The test requests from outside this process tree, as an app-server command does.
         (repo / "codex-ready").touch()
         time.sleep(60)
         return 0
-    (repo / "request-again").unlink(missing_ok=True)
+    request_again.unlink(missing_ok=True)
     if mode == "1":
         legion = ["uvx", "--isolated", "--from", f"{Path(source) / 'plugins/legion'}[mcp]", "legion"]
     copilot = ["--session-id", FAKE_SESSION] if tool == "copilot" else []
     bare_python = os.environ.get("FAKE_OVERSEER_BARE_PYTHON")
     source_args = [] if os.environ.get("FAKE_OVERSEER_DEFAULT_SOURCE") else ["--source", source]
     command = [bare_python, "-m", "legion.cli", "update", "--self", "--yes"] if bare_python else [*legion, "update", "--self", "--yes", *source_args, *copilot]
-    request = subprocess.run(command, check=False, capture_output=True, text=True)
-    output = request.stdout + request.stderr
-    if not source_args and "skip: self-update (already current)" in output:
-        repeated = subprocess.run(command, check=True, capture_output=True, text=True)
-        output += repeated.stdout + repeated.stderr
-    (repo / "self-update-request.txt").write_text(output, encoding="utf-8")
-    if not bare_python:
-        request.check_returncode()
+    request_update(command, output_path, repeat_if_current=not source_args, allow_failure=bool(bare_python))
     time.sleep(60)
     return 0
 
@@ -145,8 +173,7 @@ def main(tool: str, args: list[str]) -> int:
         stall(Path(os.environ["LEGION_HOME"]) / "cli-stall-pid")
     fail_folder = os.environ.get("FAKE_CLI_FAIL_FOLDER")
     if os.environ.get("FAKE_CLI_FAIL") in (verb, qualified) and (fail_folder is None or Path(fail_folder) == folder):
-        print(f"fake {tool}: {qualified} failed", file=sys.stderr)
-        return 1
+        return fail_command(tool, qualified)
 
     state_file = folder / "fake-cli.json"
     state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {"marketplaces": {}, "plugins": []}
@@ -198,6 +225,17 @@ def main(tool: str, args: list[str]) -> int:
         raise ValueError(f"unexpected {tool} arguments: {args}")
     state_file.write_text(json.dumps(state), encoding="utf-8")
     return 0
+
+
+def fail_command(tool: str, qualified: str) -> int:
+    if marker := os.environ.get("FAKE_FAILED_WORKER_PROBE"):
+        worker = next(parent for parent in psutil.Process().parents() if "legion.services.lifecycle._self_update" in parent.cmdline())
+        Path(marker).write_text(str(worker.pid), encoding="ascii")
+    if os.environ.get("FAKE_CLI_FAILURE_TAIL"):
+        for index in range(10):
+            print(f"failure detail {index}", flush=True)
+    print(f"fake {tool}: {qualified} failed", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

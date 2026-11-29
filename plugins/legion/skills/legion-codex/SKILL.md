@@ -13,7 +13,7 @@ Use this tool skill for Codex CLI operations only. Load `legion-personalisation`
 
 - Set `LEGION_ROLE=member` and `LEGION_TASK` only for a member task using [run.md](references/run.md). Never turn an interactive session into member mode.
 - Resume only on the same account and in the same repository folder. Never read credential files.
-- Ping before declaring an account out of credit; report an absent rate-limit record as unknown.
+- Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing.
 - Legion runs without a sandbox, with full user rights, so it can use the owner's installed tools; follow the legion safeguards.
 - Launch long work in the background and wait for completion rather than polling logs. Capture exit status and report.
 
@@ -26,7 +26,7 @@ Use this tool skill for Codex CLI operations only. Load `legion-personalisation`
 
 ## Stop and verification
 
-Stop and report when the account is unconfigured, prompt/report path is missing, a resume would use another account, or the required launch mode cannot be applied. Verify exit status and report after a run, and validate personalisation after account changes. Do not claim exhaustion without a ping result.
+Stop and report when the account is unconfigured, prompt/report path is missing, a resume would use another account, or the required launch mode cannot be applied. Verify exit status and report after a run, and validate personalisation after account changes.
 
 ## Launcher and plugins
 

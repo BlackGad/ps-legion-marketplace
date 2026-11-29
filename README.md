@@ -30,7 +30,7 @@ The bootstrap offers to install uv if it is missing, then announces when it star
 
 ## Why mix tools
 
-Different tools and providers give independent reviews another perspective. Without a stated preference, the overseer picks among your eligible accounts by task, capacity and cost, never reviews code with the agent that wrote it, and says which account it chose. Each CLI uses that account's own default model. Preferences you state later are saved in notes and take priority.
+Different tools and providers give independent reviews another perspective. Without a stated preference, the overseer picks among your eligible accounts by task, capacity and cost, never reviews code with the agent that wrote it, and says which account it chose. The overseer follows the [model tiers](plugins/legion/skills/legion-overseer/references/task-loop.md#model-tiers) and gives your saved preferences priority.
 
 ## First-time setup
 
@@ -38,7 +38,7 @@ Different tools and providers give independent reviews another perspective. With
 2. **Add accounts.** Open your AI tool and say “Add a Codex agent called `<name>`”. You can also say “summon a minion”. Setup asks only which accounts to add. One yes approves installing legion into the selected accounts. Each account gets a fresh folder at `~/.legion/agents/<id>`. Setup shows the command to start the tool in that folder. Run it once and log in yourself.
 3. **Start work.** Run `legion` in your repository; it sets up orchestration if needed and reopens the last conversation. Describe what you want done, then say “Continue.” Before the first legion task, the overseer asks once about running without a sandbox and saves your answer in notes. Future sessions continue from the handoff.
 
-Install, update, setup and account creation show the plan and ask once with `Apply? [y/N]` when they need approval. You can pipe a yes or use `--yes`. Steps print as they run, and the results table shows which targets succeeded or failed. After a version change, launching the overseer or running human-readable status, setup or add finishes pending setup steps that need no new approval.
+Install, update, setup and account creation show the plan and ask once with `Apply? [y/N]` when they need approval. You can pipe a yes or use `--yes`. Steps print as they run, and the results table shows which targets succeeded or failed. After a version change, launching the overseer or running human-readable status, setup or add shows a Finish plan only when setup work is pending and applies steps that need no new approval. Setup turns off Claude's default commit and pull request attribution and preserves account overrides.
 
 Add preferences later in your own words. Say “use Telegram” when you want a channel.
 
@@ -65,13 +65,17 @@ Open your AI tool and say:
 - “Add an Azure Foundry agent.”
 - “What was learned elsewhere?”
 
+`legion limits` shows live members per account and the age of the last saved Claude or Codex reading. Renaming an account carries its reading forward. Removing an account clears its reading. The usual check sends no prompt. Use `legion limits --id <id> --ping` for a fresh check of one account. A ping can consume quota and ends with a short result in text mode.
+
+Before pushing, run `legion check push --repo . --base <ref>` to check commit attribution. Add `--body <file>` to check the proposed pull request text too. See [push check](docs/reference.md#push-check).
+
 ## Update and uninstall
 
 Say “Update legion” or “Uninstall legion,” or run `legion update` or `legion uninstall`. For a plain update on Windows, close your Legion session, run `legion update` from a terminal, then reopen Legion. A plain update started from a registered Windows session refuses before making changes.
 
 One update covers registered accounts and outlanders. Before replacing the command, Legion waits for the MCP servers and `legion run` wrappers registered in its home to exit, with the updater and its ancestors exempt. The bootstrap and macOS/Linux updates show plugin steps, uv's progress, and the result in the terminal. On Windows, the installed `legion` command schedules its own replacement after it exits and gives you the log path. Check `~/.legion/temp/uv-tool.log` for a scheduled update or plain uninstall result. `legion status` flags failures recorded in the log. Restart your sessions after a successful update and use the handoff to recover stopped members. See [running sessions and recovery](docs/reference.md#running-sessions-and-the-stop-event). If `legion` is unavailable, run the matching one-liner in PowerShell.
 
-A launched overseer can update itself with your approval. It saves the handoff, waits for other Legion sessions to close, runs `legion update --self --yes`, and comes back in the same conversation, account, repository and channels. A current installation keeps its running overseer. The worker records each update stage in `.legion/temp/self-update.log` and confirms the restart when the replacement takes the lease. If startup fails, it tries Telegram directly and records the delivery result. See the [self-update guide](docs/reference.md#overseer-self-update) for the first update from 0.23.1.
+A launched overseer can update itself with your approval. It saves the handoff, waits for other Legion sessions to close, runs `legion update --self --yes`, and comes back in the same conversation, account, repository and channels. A current installation keeps its running overseer. The worker records each update stage in `.legion/temp/self-update.log`. For a command failure, the log includes the command, exit code and last output lines. The worker exits after confirming the replacement lease or reporting a startup failure and its Telegram delivery result. See the [self-update guide](docs/reference.md#overseer-self-update) for the first update from 0.23.1.
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.ps1))) -Update

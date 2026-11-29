@@ -29,7 +29,7 @@ from legion.core._apply import Plan, Step, apply
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
 from legion.services.channels import _channel, _overseer
 from legion.services.installation import _uv_tool
-from legion.services.lifecycle import _lifecycle
+from legion.services.lifecycle import _lifecycle, _plugins
 from legion.services.repository import _lease, _repository
 
 RESULT = Path(".legion/temp/self-update.log")
@@ -139,14 +139,6 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
 
 
 def _start_worker(home: Path, repo: Path, error_log: Path, arguments: list[str], *, installed: bool) -> None:
-    # A base-Python supervisor removes the temporary runtime after the worker unloads its files.
-    supervisor = """
-import shutil, subprocess, sys
-try:
-    raise SystemExit(subprocess.call(sys.argv[2:]))
-finally:
-    shutil.rmtree(sys.argv[1], ignore_errors=True)
-"""
     environment = _run.launch_environment() | {"LEGION_HOME": str(home)}
     error_log.parent.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="legion-worker-", dir=error_log.parent))
@@ -157,8 +149,7 @@ finally:
             runtime = scratch / "environment"
             shutil.copytree(sys.prefix, runtime, symlinks=sys.platform != "win32")
             python = runtime / python.relative_to(sys.prefix)
-        base_python = getattr(sys, "_base_executable", sys.executable)
-        command = [base_python, "-I", "-c", supervisor, str(scratch), str(python), "-m", __name__, str(ready), *arguments]
+        command = _run.supervise_runtime(scratch / "worker.runtime", [str(python), "-m", __name__, str(ready), *arguments])
         if sys.platform == "win32":
             # Inherit fresh console handles so the resumed overseer can interact with the owner.
             process = subprocess.Popen(command, cwd=repo, env=environment, creationflags=subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_BREAKAWAY_FROM_JOB)
@@ -178,12 +169,12 @@ finally:
     ready.unlink()
 
 
-def _write_result(repo: Path, line: str) -> None:
+def _write_result(repo: Path, line: str, details: str = "") -> None:
     if not _home.owner_path_safe(repo / RESULT, repo):
         raise ValueError("The self-update log path contains a link")
     for attempt in range(5):
         try:
-            atomic_write_bytes(repo / RESULT, f"{line}\n".encode(), keep_mode=False)
+            atomic_write_bytes(repo / RESULT, f"{line}\n{details}".encode(), keep_mode=False)
             return
         except AtomicWriteError as error:
             # A reader following the result can briefly deny replacement on Windows.
@@ -192,9 +183,9 @@ def _write_result(repo: Path, line: str) -> None:
             time.sleep(0.025)
 
 
-def _report_failure(home: Path, repo: Path, channels: list[str], line: str) -> None:
+def _report_failure(home: Path, repo: Path, channels: list[str], line: str, details: str = "") -> None:
     with suppress(OSError, ValueError):
-        _write_result(repo, line)
+        _write_result(repo, line, details)
     sent = failed = 0
     try:
         settings = _settings_io.load(home)
@@ -219,7 +210,7 @@ def _report_failure(home: Path, repo: Path, channels: list[str], line: str) -> N
     if not outcomes:
         outcomes.append("No Telegram fallback destination configured.")
     with suppress(OSError, ValueError):
-        _write_result(repo, " ".join([line, *outcomes]))
+        _write_result(repo, " ".join([line, *outcomes]), details)
 
 
 def _log_error(error: Exception) -> None:
@@ -229,28 +220,55 @@ def _log_error(error: Exception) -> None:
         print(type(error).__name__, file=sys.stderr, flush=True)
 
 
-def _update(home: Path, repo: Path, owner: psutil.Process, changes: Plan) -> tuple[bool, str]:
+def _update(home: Path, repo: Path, owner: psutil.Process, changes: Plan) -> tuple[bool, str, str]:
     # Preparation and plugin changes happen after the old launcher has released its files.
     stage = "waiting for registered sessions to exit"
+    command = ""
+    result: _run.RunResult | None = None
 
     def record(step: Step) -> None:
-        nonlocal stage
+        nonlocal stage, command, result
         stage = f"updating {step.target}"
+        command, result = "", None
         _write_result(repo, f"Legion self-update is {stage}.")
+
+    def report(words: str, outcome: _run.RunResult | None) -> None:
+        nonlocal command, result
+        command, result = words, outcome
+
+    def report_failure(error: Exception) -> None:
+        # A listing can fail while building the plan and be reported by its step later.
+        if isinstance(error, _plugins.PluginCommandError):
+            report(error.command, error.result)
+
+    def failure(reason: str = "") -> tuple[bool, str, str]:
+        line = f"Legion self-update failed while {stage}"
+        if not command:
+            return False, f"{line}. {reason}".rstrip(), ""
+        status = f"exit code {result.exit_code}" if result is not None else "could not start"
+        if result is not None and result.timed_out:
+            status = f"timed out, {status}"
+        details = []
+        if result is not None:
+            if result.exit_code == 0 and reason:
+                details.append(reason)
+            details.extend([*result.output.splitlines(), *result.error.splitlines()][-5:])
+        return False, f"{line}. {command} ({status}).", "".join(f"{detail}\n" for detail in details)
 
     try:
         _uv_tool.stop_running(home)
         if _stop_event.still_running(owner) or _lease.state(repo).state in ("held", "foreign"):
-            return False, "Legion self-update failed because the repository still has a live overseer."
-        result = apply(changes, yes=True, say=lambda _line: None, errors=_lifecycle.ERRORS, on_step=record)
-        if result.failures:
-            return False, f"Legion self-update failed while {stage}."
-        return True, "Legion update applied."
+            return False, "Legion self-update failed because the repository still has a live overseer.", ""
+        with _run.bound_commands(_timeout(COMMAND_SECONDS), report):
+            applied = apply(changes, yes=True, say=lambda _line: None, errors=_lifecycle.ERRORS, on_step=record, on_failure=report_failure)
+        if applied.failures:
+            return failure(applied.failures[0][1])
+        return True, "Legion update applied.", ""
     except _run.CommandTimeoutError:
-        return False, f"Legion self-update failed because a command timed out while {stage}."
+        return failure("A command timed out.")
     except Exception as error:
         _log_error(error)
-        return False, f"Legion self-update failed while {stage}."
+        return failure()
     finally:
         _stop_event.clear_stop(home)
 
@@ -286,7 +304,7 @@ def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: 
                     _write_result(repo, "Legion self-update skipped. Legion is already current.")
                     return 0
                 _write_result(repo, "Legion self-update is stopping registered sessions.")
-                updated, line = _update(home, repo, owner, changes)
+                updated, line, details = _update(home, repo, owner, changes)
         except Exception as error:
             _log_error(error)
             line = START_FAILURE
@@ -304,7 +322,7 @@ def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: 
             _log_error(error)
             owner_running = psutil.pid_exists(pid)
         if owner_running:
-            _report_failure(home, repo, saved.channels, f"{line} The overseer is still running.")
+            _report_failure(home, repo, saved.channels, f"{line} The overseer is still running.", details)
             return 1
         # History supports manual recovery. The in-memory launch can still resume if saving fails.
         try:
@@ -313,17 +331,17 @@ def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: 
             _log_error(error)
         starting = f"{line} Waiting for the replacement overseer to take the lease."
         try:
-            _write_result(repo, starting)
+            _write_result(repo, starting, details)
         except Exception as error:
             _log_error(error)
             line = f"{line} The result file could not be written."
     finally:
         lock.release()
 
-    return _resume(home, repo, saved, launch, updated, line, starting, tool)
+    return _resume(home, repo, saved, launch, updated, line, starting, tool, details, ready.parent)
 
 
-def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overseer.Launch, updated: bool, line: str, starting: str, tool: str) -> int:
+def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overseer.Launch, updated: bool, line: str, starting: str, tool: str, details: str, runtime: Path) -> int:
     observed = False
 
     def observe(launcher: int, poll: Callable[[], int | None]) -> None:
@@ -336,8 +354,8 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overse
                 observed = True
                 outcome = "Legion self-update completed." if updated else line
                 try:
-                    if (repo / RESULT).read_text(encoding="utf-8").strip() == starting:
-                        _write_result(repo, f"{outcome} Overseer replacement lease observed.")
+                    if (repo / RESULT).read_text(encoding="utf-8").partition("\n")[0] == starting:
+                        _write_result(repo, f"{outcome} Overseer replacement lease observed.", details)
                 except (OSError, ValueError) as error:
                     _log_error(error)
                 return
@@ -349,13 +367,13 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overse
     try:
         take = f"legion lease take --tool {tool} --account {saved.account}"
         prompt = f"{line} Continue as the overseer. Run `{take}` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
-        _overseer.relaunch(repo, launch, line, prompt, observe)
+        _overseer.relaunch(repo, launch, line, prompt, observe, runtime)
     except Exception as error:
         _log_error(error)
         if not observed:
             reason = str(error) if isinstance(error, RelaunchError) else "could not start"
             failure = f"{line} Overseer relaunch {reason}. Open Legion in this repository and read the saved handoff."
-            _report_failure(home, repo, saved.channels, failure)
+            _report_failure(home, repo, saved.channels, failure, details)
             return 1
     return int(not updated)
 

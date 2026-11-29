@@ -73,7 +73,7 @@ if __name__ == "__main__":
     connection = Connection(Path(sys.argv[1]))
     try:
         connection.ready()
-        connection.send("tools/call", {"name": "limits", "arguments": {"accounts": ["claude-a"]}}, 3)
+        connection.send("tools/call", {"name": "status", "arguments": {"repo": sys.argv[3]}}, 3)
         pid = Path(sys.argv[2])
         pid.write_text(str(connection.process.pid), encoding="utf-8")
         pid.with_suffix(".ready").touch()

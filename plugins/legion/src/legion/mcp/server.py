@@ -7,10 +7,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import (
-    Annotated,
-    Optional,
-)
+from typing import Optional
 
 import anyio
 import psutil
@@ -20,22 +17,15 @@ from anyio.abc import (
 )
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import (
-    Field,
-    TypeAdapter,
-)
+from pydantic import TypeAdapter
 
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
-from legion.core._run import DRAIN_SECONDS
 from legion.services.limits import AccountLimits
 from legion.services.status import StatusReport
 
 # Leave 5 s for serialization within Copilot's documented 30 s default.
 CALL_BUDGET = 25.0
-# Reserve time for CLI startup and output, plus both process drain waits after a timeout.
-PROBE_RESERVE = 2 * DRAIN_SECONDS + 2.0
-PROBE_BUDGET = CALL_BUDGET - PROBE_RESERVE
 # How long the server gets to end on its own after the stop event, before the process is ended.
 STOP_GRACE_SECONDS = 2.0
 
@@ -111,12 +101,11 @@ def build(home: Optional[Path] = None) -> FastMCP:
         return StatusReport.model_validate_json(report)
 
     @server.tool(
-        description=f"Ping each named account; consumes quota and may be billable, creates a ping folder and Codex session; Foundry checks az; capped at {CALL_BUDGET:g}s per call.",
-        annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=False, openWorldHint=True),
+        description="Read live member counts and the last saved usage reading for named accounts. Does not launch account programs.",
+        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
-    async def limits(accounts: list[str], timeout: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 120) -> list[AccountLimits]:
-        effective_timeout = min(timeout, PROBE_BUDGET)
-        arguments = ["limits", "--json", "--timeout", str(effective_timeout)]
+    async def limits(accounts: list[str]) -> list[AccountLimits]:
+        arguments = ["limits", "--json"]
         for account in accounts:
             arguments += ["--id", account]
         return TypeAdapter(list[AccountLimits]).validate_json(await _run_cli(arguments, home))

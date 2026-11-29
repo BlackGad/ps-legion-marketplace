@@ -120,6 +120,31 @@ def validate(context: click.Context, kind: str, path: Path) -> None:
     context.exit(1 if issues else 0)
 
 
+@main.group("check", help="Run read-only checks")
+def check() -> None:
+    pass
+
+
+@check.command("push", help="Check commits and an optional PR body for attribution")
+@click.option("--repo", required=True, type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--base", required=True, help="Base commit or ref to compare with HEAD.")
+@click.option("--body", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="File containing the PR body.")
+@click.pass_context
+def check_push(context: click.Context, repo: Path, base: str, body: Path | None) -> None:
+    from legion.services.repository import _push_check
+    from legion.services.repository._repository import RepositoryError
+
+    try:
+        issues = _push_check.findings(repo, base, body)
+    except (RepositoryError, OSError, ValueError) as error:
+        raise click.ClickException(str(error)) from error
+    if issues:
+        for issue in issues:
+            click.echo(issue)
+        context.exit(1)
+    click.echo("push check: ok")
+
+
 @main.command("update", help="Check for updates, or update legion to the newest version of its track")
 @click.option("--check", is_flag=True, help="Check for updates without installing.")
 @click.option("--force", is_flag=True, help="Check again even if today's result is cached; requires --check.")
@@ -231,7 +256,7 @@ def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> 
     _run_lifecycle(context, "purge" if purge else "uninstall", yes, dry_run=dry_run)
 
 
-@main.command("mcp", help="Serve read-only status and explicit-account limits over MCP stdio")
+@main.command("mcp", help="Serve read-only status and saved account limits over MCP stdio")
 @click.pass_context
 def mcp_command(context: click.Context) -> None:
     try:
@@ -266,22 +291,30 @@ def status(home: Optional[Path], as_json: bool) -> None:
 @main.command(
     "limits",
     help=(
-        "Show each account's usage windows and reset times. Each named account runs a real minimal ping through its own program, consuming quota and billable on paid accounts. "
-        "A ping creates a disposable folder; Codex leaves a session record. Foundry runs az account get-access-token instead. Each account can take up to 120 seconds. "
-        "A bare text call selects all accounts. JSON and the MCP tool require explicit --id values."
+        "Show live member counts and the last saved usage reading without launching any tools. A bare text call selects all accounts. "
+        "JSON and the MCP tool require explicit account IDs. Use --id <id> --ping to check one account. "
+        "A ping consumes quota and may be billable. It creates a disposable folder; Codex leaves a session record. Foundry runs az account get-access-token instead."
     ),
 )
-@click.option("--id", "accounts", multiple=True, help="Account to ping; repeat for each selected account.")
-@click.option("--timeout", type=click.FloatRange(min=0, min_open=True), default=120.0, show_default=True, help="Maximum seconds per account.")
+@click.option("--id", "accounts", multiple=True, help="Account to show; repeat to select several.")
+@click.option("--ping", is_flag=True, help="Probe exactly one account named by --id.")
+@click.option("--timeout", type=click.FloatRange(min=0, min_open=True), default=120.0, show_default=True, help="Maximum seconds for a ping.")
 @click.option("--json", "as_json", is_flag=True, help="Print typed limits as JSON; requires explicit --id values.")
 @click.pass_context
-def limits(context: click.Context, accounts: tuple[str, ...], timeout: float, as_json: bool) -> None:
+def limits(context: click.Context, accounts: tuple[str, ...], ping: bool, timeout: float, as_json: bool) -> None:
     if not math.isfinite(timeout):
         raise click.BadParameter("must be finite", param_hint="--timeout")
+    if ping and len(accounts) != 1:
+        raise click.UsageError("--ping requires exactly one --id")
     from pydantic import TypeAdapter
 
-    from legion.services.limits.limit_probes import LimitsError, report_lines
-    from legion.services.limits import AccountLimits, configured_accounts, limits as limits_report
+    from legion.services.limits.limit_probes import LimitsError
+    from legion.services.limits import (
+        AccountLimits,
+        configured_accounts,
+        limits as limits_report,
+        report_lines,
+    )
 
     try:
         # A bare text call lists every account; --json and the MCP tool name their accounts.
@@ -290,7 +323,9 @@ def limits(context: click.Context, accounts: tuple[str, ...], timeout: float, as
             if not accounts:
                 click.echo("No accounts yet; run legion add.")
                 return
-        reports = limits_report(context.obj, accounts, timeout)
+        if ping:
+            click.echo(f"Checking {accounts[0]}...", err=True)
+        reports = limits_report(context.obj, accounts, timeout, ping=ping)
     except LimitsError as error:
         click.echo(str(error), err=True)
         context.exit(1)
@@ -299,6 +334,10 @@ def limits(context: click.Context, accounts: tuple[str, ...], timeout: float, as
         return
     for line in report_lines(reports):
         click.echo(line)
+    if ping:
+        [report] = reports
+        result = "reading saved" if report.observed_at is not None else ", ".join(dict.fromkeys(row.status for row in report.rows))
+        click.echo(f"Limits check for {report.account}: {result.rstrip('.')}.")
 
 
 @main.group(help="Send or read repository overseer messages")

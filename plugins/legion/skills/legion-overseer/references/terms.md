@@ -1,8 +1,8 @@
 # Terms
 
-Skill text keeps the plain words: agent/account, legion member, and overseer. Recognize Overlord words when the owner uses them; never require them. Replies stay plain unless owner notes ask for that style. An agent is an account: a CLI with its own config folder and login. A model is chosen per run, not stored on the agent.
+Skill text keeps the plain words: agent/account, legion member, and overseer. Recognize Overlord words when the owner uses them; never require them. Replies stay plain unless owner notes ask for that style. An agent is an account: a CLI with its own config folder and login. A model is chosen per run by the [dispatch checklist](task-loop.md#dispatch-checklist), not stored on the agent.
 
-See [model tiers](task-loop.md#model-tiers) for examples and the one-time cost question.
+See [model tiers](task-loop.md#model-tiers) for the task-to-model rule and the one-time cost question.
 
 | Meaning | Technical words | Overlord words |
 | --- | --- | --- |
@@ -10,7 +10,7 @@ See [model tiers](task-loop.md#model-tiers) for examples and the one-time cost q
 | Update an agent | rename, change folder, bind to a channel, update the agent | rename a minion, assign a minion to a channel |
 | Remove an agent | remove an agent, delete the account, offboard | unsummon, retire a minion |
 | Release a repository | dismiss the repository, take legion out of this repository | release the floor |
-| Model preference (saved in notes) | use astra for reviews, prefer sonnet for small tasks, never use Fable without asking | grant a minion astra's power |
+| Model preference (saved in notes) | use `<model>` for reviews | grant a minion a stronger model |
 | All workers | agents, workers, the team | the legion, denizens of Nazarick |
 | One worker | agent, worker, account | minion, guardian |
 | The coordinator | overseer, orchestrator, lead | Albedo, overseer of the guardians |

@@ -9,6 +9,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psutil
@@ -16,6 +17,7 @@ import pytest
 from click.testing import CliRunner, Result
 
 from app_fakes import make_link
+import fake_cli
 from fake_cli import (
     CONFIG,
     FAKE_SESSION,
@@ -42,6 +44,65 @@ def read_json(file: Path) -> dict[str, Any]:
 
 def calls(path: Path) -> list[list[str]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize(
+    ("prompt", "account"),
+    [("continue as the overseer", "claude1"), ("Run `legion lease take --tool claude --account chosen-account`.", "chosen-account")],
+)
+def test_fake_resume_takes_and_records_the_lease(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prompt: str, account: str) -> None:
+    args = ["--resume", FAKE_SESSION, "--", prompt]
+    home = tmp_path / "home"
+    handoff = tmp_path / ".legion/state/handoff.md"
+    handoff.parent.mkdir(parents=True)
+    handoff.write_text("Continue the fake task.\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "account"))
+    monkeypatch.setenv("LEGION_HOME", str(home))
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(tmp_path / "checkout"))
+    monkeypatch.setattr(fake_cli, "time", SimpleNamespace(sleep=lambda _seconds: None))
+    commands: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", lambda command, **_options: commands.append(command))
+
+    assert fake_cli.main("claude", args) == 0
+    assert commands == [[sys.executable, "-m", "legion.cli", "--home", str(home), "lease", "take", "--process-id", str(os.getpid()), "--tool", "claude", "--account", account]]
+    assert calls(tmp_path / "overseer.jsonl") == [args]
+
+
+@pytest.mark.parametrize("request_while_running", [False, True])
+def test_playground_fake_resume_has_time_to_request_another_update(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request_while_running: bool) -> None:
+    handoff = tmp_path / ".legion/state/handoff.md"
+    handoff.parent.mkdir(parents=True)
+    handoff.write_text("Continue the fake task.\n", encoding="utf-8")
+    marker = tmp_path / "request-again"
+    elapsed = 0.0
+    requests: list[list[str]] = []
+
+    def sleep(seconds: float) -> None:
+        nonlocal elapsed
+        assert (tmp_path / "resumed-config.json").is_file()
+        elapsed += seconds
+        if request_while_running and elapsed >= 2 and not requests:
+            marker.touch()
+
+    def run(command: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
+        if command[1:3] != ["--home", str(tmp_path)]:
+            requests.append(command)
+        return subprocess.CompletedProcess(command, 0, "skip: self-update (already current)\n", "")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "account"))
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path))
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(tmp_path / "checkout"))
+    monkeypatch.setenv("FAKE_OVERSEER_UVX", "1")
+    monkeypatch.setattr(fake_cli, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep))
+    monkeypatch.setattr(subprocess, "run", run)
+
+    assert fake_cli.main("claude", ["--resume", FAKE_SESSION, "Run `legion lease take --tool claude --account claude1`."]) == 0
+    assert elapsed == 15 * 60
+    assert requests == ([["legion", "update", "--self", "--yes", "--source", str(tmp_path / "checkout")]] if request_while_running else [])
+    assert not marker.exists()
+    assert (tmp_path / "self-update-request.txt").is_file() == request_while_running
 
 
 def ordered(output: str, *parts: str) -> None:
@@ -421,7 +482,8 @@ def test_outlander_keeps_a_manually_installed_wiki(lifecycle: Lifecycle) -> None
     assert not upgrades  # A current local marketplace needs no upgrade.
 
 
-def test_repeat_knowledge_setup_reports_the_hub_and_pinned_wiki_already_done(lifecycle: Lifecycle) -> None:
+@pytest.fixture
+def knowledge_ready(lifecycle: Lifecycle) -> Lifecycle:
     lifecycle.enable("claude")
     lifecycle.add("claude")
     folder = lifecycle.account("claude")
@@ -436,14 +498,49 @@ def test_repeat_knowledge_setup_reports_the_hub_and_pinned_wiki_already_done(lif
     (root / "plugin.json").write_text('{"name":"wiki","version":"1.0.0"}', encoding="utf-8")
 
     lifecycle.invoke("setup", "--knowledge", "--yes")
+    return lifecycle
+
+
+def test_repeat_knowledge_setup_reports_the_hub_and_pinned_wiki_already_done(knowledge_ready: Lifecycle) -> None:
+    lifecycle = knowledge_ready
+    folder = lifecycle.account("claude")
     log = folder / "fake-cli.log"
     before = len(calls(log))
     output = lifecycle.invoke("setup", "--knowledge", "--yes").output
-    assert f"skip: {wiki} in {folder} (already done)" in output
+    assert f"skip: wiki@llm-wiki in {folder} (already done)" in output
     rows = output.split("Results:\n", 1)[1].splitlines()
     assert any(row.startswith("knowledge hub ") and row.endswith("  already done") for row in rows)
     assert any(row.startswith("claude1 knowledge ") and row.endswith("  already done") for row in rows)
     assert all("list" in args for args in calls(log)[before:])
+
+
+@pytest.mark.parametrize("missing", [None, "legion", "wiki"], ids=["ready", "legion-missing", "wiki-missing"])
+def test_status_after_version_change_reports_pending_work(knowledge_ready: Lifecycle, missing: str | None) -> None:
+    lifecycle = knowledge_ready
+    folder = lifecycle.account("claude")
+    if missing == "legion":
+        (plugin_root("claude", folder) / "plugin.json").unlink()
+    elif missing == "wiki":
+        state_file = folder / "fake-cli.json"
+        state = read_json(state_file)
+        state["plugins"].remove("wiki@llm-wiki")
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_text("0.0.1\n", encoding="utf-8")
+
+    result = lifecycle.invoke("status")
+
+    assert result.stderr == ""
+    assert "Prepare the knowledge hub" not in result.output
+    approval = "Some steps need approval. Run legion setup."
+    if missing == "legion":
+        ordered(result.output, "Finish plan:", "Install legion for claude", approval)
+    elif missing == "wiki":
+        ordered(result.output, "Ensure llm-wiki", approval)
+    else:
+        assert "Finish plan:" not in result.output
+        assert approval not in result.output
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
 
 
 @pytest.mark.parametrize("answer", ["n\n", ""], ids=["no", "eof"])
@@ -500,6 +597,28 @@ def test_add_chooses_a_fresh_folder(lifecycle: Lifecycle) -> None:
     assert not (fresh / login.name).exists()
 
 
+def test_readding_a_removed_account_starts_without_a_limits_reading(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.settings.write_text(
+        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude1", "tool": "claude", "configDir": "~/.legion/agents/old"}], "channels": []}),
+        encoding="utf-8",
+    )
+    reading = lifecycle.home / ".legion/temp/limits/claude1.json"
+    reading.parent.mkdir(parents=True)
+    reading.write_text(json.dumps({"observed_at": time.time(), "rows": [{"window": "5h", "used": "69%", "status": "allowed"}]}), encoding="utf-8")
+    assert "31% left" in lifecycle.invoke("limits", "--id", "claude1").output
+
+    lifecycle.invoke("remove", "--id", "claude1")
+    lifecycle.invoke("add", "claude", "--id", "claude1", "--source", str(lifecycle.source), "--yes")
+
+    output = lifecycle.invoke("limits", "--id", "claude1").output
+    row = output.splitlines()[-1]
+    assert row.split()[0] == "claude1"
+    assert row.split()[-1] == "unknown"
+    assert not reading.exists()
+
+
 def test_account_configuration_requires_an_existing_account(lifecycle: Lifecycle) -> None:
     result = lifecycle.invoke("account", "add", "--id", "codex1", "--tool", "codex", code=1)
     assert "Create it with legion add codex" in result.output
@@ -524,9 +643,33 @@ def test_setup_with_nothing_to_do(lifecycle: Lifecycle) -> None:
     files = [lifecycle.settings, folder / "fake-cli.json", lifecycle.uv]
     before = [path.read_bytes() for path in files]
     result = lifecycle.invoke("setup")
-    assert result.output.splitlines() == ["Nothing to do."]
+    assert result.output.splitlines() == [f"skip: attribution in {folder} (already done)", "Nothing to do."]
     assert [path.read_bytes() for path in files] == before
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
+
+
+@pytest.mark.parametrize("existing", [None, {"commit": "Custom attribution"}], ids=["new", "owner-value"])
+def test_setup_fills_missing_claude_attribution(lifecycle: Lifecycle, existing: dict[str, str] | None) -> None:
+    lifecycle.enable("claude")
+    lifecycle.add("claude")
+    folder = lifecycle.account("claude")
+    settings_file = folder / "settings.json"
+    expected = {"commit": "", "pr": ""}
+    if existing is not None:
+        settings = read_json(settings_file)
+        settings["attribution"] = existing
+        settings["permissions"]["allow"].append("Read")
+        settings_file.write_text(json.dumps(settings), encoding="utf-8")
+        expected.update(existing)
+        lifecycle.invoke("setup", "--yes")
+        assert "Read" in read_json(settings_file)["permissions"]["allow"]
+    assert read_json(settings_file)["attribution"] == expected
+    before = settings_file.read_bytes()
+    written = settings_file.stat().st_mtime_ns
+    result = lifecycle.invoke("setup", "--yes")
+    assert f"skip: attribution in {folder} (already done)" in result.output
+    assert settings_file.read_bytes() == before
+    assert settings_file.stat().st_mtime_ns == written
 
 
 def test_plain_install_uses_the_newest_copy_once(lifecycle: Lifecycle) -> None:
@@ -1007,8 +1150,11 @@ def assert_stall_recovered(lifecycle: Lifecycle, result: Path, failure: str) -> 
     assert "timed out" in result.read_text(encoding="utf-8")
     stage = "claude" if failure == "cli-stall" else "legion command"
     assert stage in result.read_text(encoding="utf-8")
-    stalled = int((lifecycle.home / f"{failure}-pid").read_text(encoding="ascii"))
-    assert not psutil.pid_exists(stalled) or psutil.Process(stalled).status() == psutil.STATUS_ZOMBIE
+    pid, started = json.loads((lifecycle.home / f"{failure}-pid").read_text(encoding="ascii"))
+    with suppress(psutil.NoSuchProcess):
+        child = psutil.Process(pid)
+        if child.create_time() == started and child.status() != psutil.STATUS_ZOMBIE:
+            child.wait(timeout=10)
 
 
 def await_update_result(path: Path, expected: str, deadline: float) -> str:
@@ -1057,12 +1203,58 @@ def test_self_update_reports_when_a_live_relaunch_never_takes_the_lease(lifecycl
 def configure_failure(repo: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None) -> None:
     if failure == "uv":
         monkeypatch.setenv("FAKE_UV_FAIL", "install")
-    if failure == "target":
+    if failure in {"target", "worker-exits"}:
         monkeypatch.setenv("FAKE_CLI_FAIL", "plugin uninstall")
+    if failure == "target":
+        monkeypatch.setenv("FAKE_CLI_FAILURE_TAIL", "1")
+    if failure == "listing":
+        monkeypatch.setenv("FAKE_CLI_FAIL", "marketplace list")
+    if failure == "worker-exits":
+        monkeypatch.setenv("FAKE_FAILED_WORKER_PROBE", str(repo / "worker-pid"))
     stall_settings = {"cli-stall": ("FAKE_CLI_STALL", "plugin uninstall"), "uv-stall": ("FAKE_UV_STALL", "install")}
     if failure in stall_settings:
-        monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "3")
         monkeypatch.setenv(*stall_settings[failure])
+        monkeypatch.setenv("FAKE_STALL_MARKER", f"{failure}-pid")
+        # Keep the real command budgets through preflight and relaunch. Force
+        # expiry at the subprocess boundary once the fake has started its child.
+        injection = repo / "injection"
+        injection.mkdir()
+        socket_fence = (REPO / "tests/python/socket_fence/sitecustomize.py").read_text(encoding="utf-8")
+        (injection / "sitecustomize.py").write_text(
+            socket_fence
+            + """
+
+import subprocess
+import sys
+import time
+
+if "legion.services.lifecycle._self_update" in sys.orig_argv:
+    marker = Path(os.environ["LEGION_HOME"], os.environ["FAKE_STALL_MARKER"])
+    communicate = subprocess.Popen.communicate
+    expired = False
+
+    def expire_at_stall(process, input=None, timeout=None):
+        global expired
+        if timeout is None or expired:
+            return communicate(process, input=input, timeout=timeout)
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if marker.is_file():
+                expired = True
+                return communicate(process, input=input, timeout=0)
+            if remaining <= 0:
+                return communicate(process, input=input, timeout=0)
+            try:
+                return communicate(process, input=input, timeout=min(0.1, remaining))
+            except subprocess.TimeoutExpired:
+                input = None
+
+    subprocess.Popen.communicate = expire_at_stall
+""",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join((str(injection), os.environ["PYTHONPATH"])))
     if failure == "unexpected":
         # Inject a process-start failure after the stop event through Python's public audit boundary.
         injection = repo / "injection"
@@ -1088,7 +1280,18 @@ if "LEGION_HOME" in os.environ:
 
 @pytest.mark.parametrize(
     ("tool_id", "failure"),
-    [("claude", None), ("claude", "legacy"), ("claude", "uv"), ("claude", "target"), ("claude", "unexpected"), ("claude", "cli-stall"), ("claude", "uv-stall"), ("codex", None), ("copilot", None)],
+    [
+        ("claude", None),
+        ("claude", "legacy"),
+        ("claude", "uv"),
+        ("claude", "target"),
+        ("claude", "listing"),
+        ("claude", "unexpected"),
+        ("claude", "cli-stall"),
+        ("claude", "uv-stall"),
+        ("codex", None),
+        ("copilot", None),
+    ],
 )
 def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, failure: str | None) -> None:
     lifecycle.enable(tool_id)
@@ -1127,9 +1330,9 @@ if "LEGION_HOME" in os.environ:
     def pid_only(home, on_stop, *, wait_for_stop=False, account=None):
         return register(home, on_stop, wait_for_stop=wait_for_stop)
 
-    def legacy_prompt(repo, launch, line, prompt, observe):
+    def legacy_prompt(repo, launch, line, prompt, observe, runtime):
         legacy = f"{line} Continue as the overseer. Take the lease, read .legion/state/handoff.md and .legion/temp/self-update.log, then report the result on every connected channel."
-        return relaunch(repo, launch, line, legacy, observe)
+        return relaunch(repo, launch, line, legacy, observe, runtime)
 
     _stop_event.registered = pid_only
     _overseer.relaunch = legacy_prompt
@@ -1166,13 +1369,17 @@ if "LEGION_HOME" in os.environ:
                 check=False,
             )
             assert request.returncode == 0, request.stderr
-        assert launcher.wait(timeout=40) == 0, output.read_text(encoding="utf-8")
+        # The launcher, lease command and update preflight all start fresh
+        # interpreters. Under Windows parallel load this can take over 40 s.
+        assert launcher.wait(timeout=120) == 0, output.read_text(encoding="utf-8")
         launched_output = output.read_text(encoding="utf-8")
         assert "stopped for an update" in launched_output
         assert "the launch failed" not in launched_output
         starts = repo / "overseer.jsonl"
         result = repo / ".legion/temp/self-update.log"
-        deadline = time.monotonic() + 40
+        # The worker also starts a series of plugin and uv commands before it
+        # can launch the replacement, which exceeded 40 s in the stress run.
+        deadline = time.monotonic() + 120
         line = await_update_result(result, "replacement lease observed", deadline)
         resumed_config = repo / "resumed-config.json"
         while not resumed_config.exists() and time.monotonic() < deadline:
@@ -1202,7 +1409,19 @@ if "LEGION_HOME" in os.environ:
             assert original.read_text(encoding="utf-8") == "old installed environment"
         if failure == "target":
             assert sum(line[:2] == ["tool", "install"] for line in calls(lifecycle.uv.with_suffix(".log"))) == 1
+            assert f"plugin uninstall {PLUGIN}" in resumed[-1]
+            assert f"plugin uninstall {PLUGIN}" in line
+            assert "exit code 1" in line
+            assert "failure detail 9\nfake claude: plugin uninstall failed" in line
+            assert "failure detail 0" not in line
+        if failure == "listing":
+            assert "plugin marketplace list --json" in resumed[-1]
+            assert "exit code 1" in line
+            assert "\nfake claude: marketplace list failed" in line
         if failure == "uv":
+            assert "tool install" in resumed[-1]
+            assert "exit code 1" in line
+            assert "fake uv: install failed" in line
             assert json.loads(lifecycle.uv.with_suffix(".recovery").read_text(encoding="utf-8")) == [str(lifecycle.home / ".legion/temp")]
             assert not list((lifecycle.home / ".legion/temp").glob("legion-recovery-*"))
         if failure in ("cli-stall", "uv-stall"):
@@ -1213,6 +1432,33 @@ if "LEGION_HOME" in os.environ:
         if launcher.poll() is None:
             launcher.kill()
             launcher.wait()
+
+
+def test_failed_self_update_worker_exits_while_the_replacement_holds_the_lease(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("claude")
+    lifecycle.install()
+    lifecycle.add("claude")
+    repo = self_update_repo
+    configure_failure(repo, monkeypatch, "worker-exits")
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
+    lifecycle.publish_update()
+    replacement_pid = repo / "replacement-pid"
+    with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=repo, stdin=subprocess.DEVNULL) as launcher:
+        try:
+            assert launcher.wait(timeout=120) == 0
+            deadline = time.monotonic() + 120
+            await_update_result(repo / ".legion/temp/self-update.log", "replacement lease observed", deadline)
+            worker_pid = int((repo / "worker-pid").read_text(encoding="ascii"))
+            replacement = psutil.Process(int(await_update_result(replacement_pid, "\n", deadline)))
+            with suppress(psutil.NoSuchProcess):
+                psutil.Process(worker_pid).wait(timeout=5)
+            assert replacement.is_running()
+        finally:
+            if replacement_pid.exists():
+                with suppress(psutil.NoSuchProcess):
+                    psutil.Process(int(replacement_pid.read_text(encoding="ascii"))).terminate()
+            if launcher.poll() is None:
+                launcher.kill()
 
 
 @pytest.mark.parametrize("worker_import_fails", [False, True])
@@ -1250,7 +1496,8 @@ def test_bare_installed_self_update_uses_its_own_runtime(lifecycle: Lifecycle, s
     try:
         result = repo / ".legion/temp/self-update.log"
         last_line = "Legion self-update failed before stopping the overseer." if worker_import_fails else "Legion self-update completed."
-        deadline = time.monotonic() + 45
+        # This launch also copies and starts a separate interpreter before the worker can resume.
+        deadline = time.monotonic() + 120
         await_update_result(result, last_line, deadline)
         assert launcher.poll() in (None, 0), output.read_text(encoding="utf-8")
         assert not any(args[:2] == ["tool", "run"] for args in calls(lifecycle.uv.with_suffix(".log")))

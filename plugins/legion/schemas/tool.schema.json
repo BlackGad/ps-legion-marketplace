@@ -564,6 +564,15 @@
       "type": "array",
       "uniqueItems": true
     },
+    "accountSettings": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "type": "object"
+    },
     "plugin": {
       "$ref": "#/$defs/Plugin"
     },

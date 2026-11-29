@@ -1,5 +1,5 @@
 # Copilot CLI limits
 
-Check one explicit account at a time as the [read tools guide](../../legion-overseer/references/read-tools.md) describes; it pings the account and may be billable.
+Use the [limits table](../../legion-overseer/references/read-tools.md) before dispatch. It shows live members and `no readout` for Copilot usage.
 
-Copilot has no limit readout. A normal answer proves only that it can answer now. A network or authentication failure is `ping failed`, not exhaustion. Foundry's Azure token check does not prove deployment access or capacity and does not refresh a running agent's fixed token. Follow its expiry notice and restart with `legion run --account <id> -- --resume`. Never use one account's result for another.
+A normal answer to an explicit ping confirms Copilot can respond at the time of the check. Network or authentication failures appear as `ping failed`. Foundry limits report pay per use and the saved default deployment. See the [read tools guide](../../legion-overseer/references/read-tools.md) for an explicit token check. When a running agent gives an expiry notice, restart it with `legion run --account <id> -- --resume`.

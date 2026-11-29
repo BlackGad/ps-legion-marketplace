@@ -41,20 +41,22 @@ def test_tool_skills_keep_owner_approval_and_resume_constraints(tool: str) -> No
     if tool != "copilot":
         assert "SHA-256" in install
         assert re.search(r"vendor|checksum|integrity", install, re.IGNORECASE)
-        assert re.search("Stop before launching a reviewer", run, re.IGNORECASE)
+    assert "normal member recipe" in run
+    assert "reviews.md#frozen-review-route" in run
 
 
-def test_reviewer_denials_and_foundry_limits() -> None:
-    run = read("legion-copilot/references/run.md")
-    assert "--deny-tool=write --deny-tool=shell" in run
-    assert re.search(r"cannot enforce.*stop", run, re.IGNORECASE)
+def test_frozen_review_route() -> None:
+    reviews = read("legion-overseer/references/reviews.md")
+    for phrase in ("git worktree add --detach", "git status --porcelain", "git rev-parse HEAD", "Discard the result", "permits the repository's gates"):
+        assert phrase in reviews
+    assert "reviews.md#frozen-review-route" in read("legion-overseer/references/milestone-flow.md")
+
+
+def test_foundry_limits() -> None:
     accounts = read("legion-copilot/references/accounts.md")
     for phrase in ("fixed bearer token", "does not refresh", "legion run --account <id> -- --resume"):
         assert phrase in accounts
     assert "not yet proven against Foundry" in read("legion-codex/references/accounts.md")
-    reviews = read("legion-overseer/references/reviews.md").lower()
-    assert "tool-enforced read-only" in reviews
-    assert "stop" in reviews
 
 
 def test_knowledge_installation_and_updates_need_owner_approval() -> None:
@@ -77,7 +79,6 @@ def test_overseer_default_routing_and_reviewer_independence() -> None:
         "task tier, capacity and cost",
         "not provider-independent",
         "no distinct account",
-        "must establish exhaustion",
         "Owner notes win for the roles they name",
     ):
         assert phrase.lower() in routing[0].lower()
@@ -149,3 +150,92 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
     for phrase in ("within about 60 seconds", "repository inbox", "answer the owner", "Before waiting, tell the owner"):
         assert phrase.lower() in codex
     assert "unless a background command is running that will notify" in read("legion-claude/references/run.md").lower()
+
+
+def test_lanes_limit_full_suites_and_use_numbered_scratch() -> None:
+    lanes = read("legion-overseer/references/lanes.md")
+    assert "allow two lanes to run the full test suite at once" in lanes
+    assert ".legion/temp/t<N>" in lanes
+    for file in sorted((SKILLS / "legion-overseer").rglob("*.md")):
+        assert "floor-<n>" not in file.read_text(encoding="utf-8"), file.name
+
+
+def test_every_dispatch_starts_with_one_checklist_and_a_routing_line() -> None:
+    task = read("legion-overseer/references/task-loop.md")
+    checklist = re.search(r"(?s)## Dispatch checklist.*?\n## ", task)
+    assert checklist
+    for phrase in (
+        "legion limits",
+        "owner notes",
+        "model tiers",
+        "routing line",
+        "handoff row",
+        "dispatch message",
+        "percent left",
+        "column header",
+        "clear quota error from the account establishes exhaustion",
+        "Ping only when the owner asks",
+    ):
+        assert phrase in checklist[0], phrase
+    for tier in ("light", "fast", "working", "strong", "frontier", "on every provider"):
+        assert tier in task.lower(), tier
+    assert "task-loop.md#dispatch-checklist" in read("legion-overseer/SKILL.md")
+    assert "task-loop.md#dispatch-checklist" in read("legion-overseer/references/reviews.md")
+    assert "#dispatch-checklist" in task
+
+
+def test_overseer_skill_states_goals_and_exceptions() -> None:
+    skill = read("legion-overseer/SKILL.md")
+    for phrase in ("saving the owner's time", "never sit idle", "ruling", "read-only light", "numbered", "references/forge.md", "references/playground.md"):
+        assert phrase.lower() in skill.lower(), phrase
+    review = read("legion-overseer/references/reviews.md").lower()
+    for phrase in ("batched", "second round", "never re-review", "base commit"):
+        assert phrase in review, phrase
+    assert "recheck the test first" in read("legion-overseer/references/prompts/investigation.md")
+    assert "hand-built" in read("legion-overseer/references/prompts/review.md")
+    assert "boundary" in read("legion-overseer/references/prompts/review.md")
+    assert "report file" in read("legion-overseer/references/communication.md")
+
+
+def test_forge_reference_covers_every_forge_and_the_draft_flow() -> None:
+    forge = read("legion-overseer/references/forge.md")
+    for phrase in (
+        "gh pr create --draft",
+        "glab mr create --draft",
+        "az repos pr create --draft true",
+        "gh pr edit",
+        "glab mr update",
+        "az repos pr update",
+        "gh pr ready",
+        "az repos pr update --id <pr> --draft false",
+        "--allow-empty",
+        "never a push",
+        "legion check push",
+        "tell the owner once",
+    ):
+        assert phrase in forge, phrase
+
+
+def test_playground_reference_keeps_the_judge_apart_from_the_overseer() -> None:
+    playground = read("legion-overseer/references/playground.md")
+    for phrase in ("light-tier judge", "never the judge", "leak scan", "deterministic test first", "only on the owner's word", "scripts/index.md"):
+        assert phrase in playground, phrase
+
+
+FINALISATION = read("legion-overseer/references/finalisation.md")
+
+
+def finalisation_section(name: str) -> str:
+    match = re.search(rf"^## (?:\d\. )?{name}\n.*?(?=^## |\Z)", FINALISATION, re.DOTALL | re.MULTILINE)
+    assert match
+    return match.group(0).rstrip()
+
+
+@pytest.mark.parametrize(
+    ("prompt", "stages"),
+    [("rethink", ["Inquisition", "Synthesis"]), ("simplify", ["Synthesis", "Purification"]), ("judge", ["Judgment"])],
+)
+def test_finalisation_prompts_carry_their_stage_sections_verbatim(prompt: str, stages: list[str]) -> None:
+    text = read(f"legion-overseer/references/prompts/{prompt}.md")
+    for stage in stages:
+        assert finalisation_section(stage) in text

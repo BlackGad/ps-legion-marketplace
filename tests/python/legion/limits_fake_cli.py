@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Publish readiness only after closing the PID file. Readers never need to open the marker.
@@ -34,13 +35,17 @@ def own_setting(name: str, key: str) -> str:
 def write_session(codex_home: Path) -> None:
     folder = codex_home / "sessions" / "2026" / "11" / "22"
     folder.mkdir(parents=True, exist_ok=True)
-    records = [line for line in Path(own_setting("codex", "SESSION")).read_text(encoding="utf-8").splitlines() if '"session_meta"' not in line]
-    metadata = json.dumps({"type": "session_meta", "payload": {"id": "probe", "cwd": str(Path.cwd())}})
-    (folder / "rollout-new.jsonl").write_text("\n".join([metadata, *records]) + "\n", encoding="utf-8")
+    records = [json.loads(line) for line in Path(own_setting("codex", "SESSION")).read_text(encoding="utf-8").splitlines() if '"session_meta"' not in line]
+    session = setting("SESSION_ID") or "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+    metadata = {"type": "session_meta", "payload": {"id": session}}
+    observed = datetime.now(UTC).isoformat()
+    lines = [metadata, *[{"timestamp": observed, **record} for record in records]]
+    (folder / f"rollout-2026-11-22T00-00-00-{session}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    print(f"session id: {session}", file=sys.stderr)
     if setting("CONCURRENT"):
-        other = json.dumps({"type": "session_meta", "payload": {"id": "other", "cwd": "/another-project"}})
-        records = Path(own_setting("codex", "SESSION")).read_text(encoding="utf-8").splitlines()
-        (folder / "rollout-concurrent.jsonl").write_text("\n".join([other, *records]) + "\n", encoding="utf-8")
+        other = {"type": "session_meta", "payload": {"id": "9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"}}
+        reading = {"timestamp": observed, "rate_limits": {"primary": {"used_percent": 99, "window_minutes": 300}}}
+        (folder / f"rollout-2026-11-21T00-00-00-{other['payload']['id']}.jsonl").write_text(f"{json.dumps(other)}\n{json.dumps(reading)}\n", encoding="utf-8")
 
 
 def main() -> int:
@@ -83,6 +88,8 @@ def main() -> int:
         sys.stdout.write(answer.get("stdout", ""))
         sys.stderr.write(answer.get("stderr", ""))
         return int(answer.get("exit", 0))
+    if delay := own_setting(name, "DELAY"):
+        time.sleep(float(delay))
     if name == "git" and not own_setting(name, "EXIT") and not own_setting(name, "SLEEP"):
         (Path(sys.argv[2]) / ".git").mkdir()
         return 0
