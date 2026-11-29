@@ -1,12 +1,12 @@
 {
   "audience": "public",
-  "checkpoint_id": "sha256:2c9f5ace090ebed5db0b59851b4aed0fce28735df6a0319d41df5ddce1a9ef70",
+  "checkpoint_id": "sha256:fb1a12da0acd867b296b5da4cb3d591761b8c650d19ba466b5d5511edce4645d",
   "coverage": {
-    "knowledge_word_count": 3903,
+    "knowledge_word_count": 3910,
     "minimum_retention_ratio": 0.2,
     "mode": "comprehensive",
     "omissions": [],
-    "retention_ratio": 0.7478,
+    "retention_ratio": 0.7482,
     "section_map": [
       {
         "section": "How the work fits together",
@@ -78,9 +78,9 @@
         ]
       }
     ],
-    "source_word_count": 5219
+    "source_word_count": 5226
   },
-  "created_at": "2026-11-29T17:14:26Z",
+  "created_at": "2026-11-29T17:20:27Z",
   "exclusions": [
     "Private source material and setup details fall outside the public audience.",
     "Tool workarounds without supporting public guidance fall outside this checkpoint."
@@ -92,7 +92,7 @@
     },
     {
       "path": "project-knowledge.md",
-      "sha256": "f52914769f4cd7a10c9bff8f13d45195afbe6fdf457dcda0c7fdbe1292f69f91"
+      "sha256": "8fc9f9c8ab3396ecc633909e25b5bbda066e1293b0531875f2785d2139ceadbf"
     },
     {
       "path": "sources.md",
@@ -209,9 +209,9 @@
       "path": "docs/knowledge-sources/legion-baseline/methods/repository-topology.md",
       "reason": "Carries Repository Topology in full.",
       "reuse": "Public method reproduced verbatim.",
-      "sha256": "832cda0818d528e39f4a8d4e374752bb824dee584b64535d9553422b83e3c3cc",
+      "sha256": "9a3b2c02cddce996b78e86d606c00432562fb5aa7d750b8101760f39521de9aa",
       "wiki": "legion-baseline",
-      "words": 1318
+      "words": 1325
     },
     {
       "access": "public",
@@ -369,7 +369,7 @@
     }
   ],
   "project": {
-    "revision": "e364b03f385d258a74d53bb8952c08107a419521",
+    "revision": "e31833511303c456e2563fab8a2824f97ee0fc86",
     "revision_scope": "Base revision at authoring time. Source hashes identify the reviewed files.",
     "slug": "legion-baseline",
     "title": "Legion baseline"

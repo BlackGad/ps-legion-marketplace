@@ -409,7 +409,7 @@ When introducing or modifying automation:
 
 - Investigate existing scripts, commands, and development mechanisms before creating new ones.
 - Extend or reuse existing mechanisms where appropriate.
-- Use the established location for development commands and tools. Create a dedicated location when it makes them easier to find.
+- Use the established location for development commands and tools. Create a dedicated location only when an actual need justifies it, such as making them easier to find.
 - Consolidate duplicated automation logic.
 - Avoid independently implementing equivalent procedures across scripts, CI workflows, and agent integrations.
 - Prefer conventional ecosystem tooling over custom implementations.
