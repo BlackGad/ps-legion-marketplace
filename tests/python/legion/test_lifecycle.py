@@ -1255,6 +1255,31 @@ if "legion.services.lifecycle._self_update" in sys.orig_argv:
             encoding="utf-8",
         )
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join((str(injection), os.environ["PYTHONPATH"])))
+    if failure == "window":
+        # Record how the worker's console is shown through the process-start boundary.
+        injection = repo / "injection"
+        injection.mkdir()
+        socket_fence = (REPO / "tests/python/socket_fence/sitecustomize.py").read_text(encoding="utf-8")
+        (injection / "sitecustomize.py").write_text(
+            socket_fence
+            + """
+
+import json
+import subprocess
+
+start = subprocess.Popen.__init__
+
+def record(self, *args, **options):
+    window = options.get("startupinfo")
+    if "LEGION_HOME" in os.environ and options.get("creationflags", 0) & subprocess.CREATE_NEW_CONSOLE:
+        Path(options["cwd"], "console-window.json").write_text(json.dumps([window.dwFlags, window.wShowWindow]), encoding="utf-8")
+    start(self, *args, **options)
+
+subprocess.Popen.__init__ = record
+""",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, (str(injection), os.environ.get("PYTHONPATH")))))
     if failure == "unexpected":
         # Inject a process-start failure after the stop event through Python's public audit boundary.
         injection = repo / "injection"
@@ -1291,6 +1316,7 @@ if "LEGION_HOME" in os.environ:
         ("claude", "uv-stall"),
         ("codex", None),
         ("copilot", None),
+        pytest.param("claude", "window", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows opens a console window")),
     ],
 )
 def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, failure: str | None) -> None:
@@ -1309,7 +1335,9 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     original.write_text("old installed environment", encoding="utf-8")
     entry = lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")
     old_entry = entry.read_bytes()
+    scenario = failure
     configure_failure(repo, monkeypatch, failure)
+    failure = None if scenario == "window" else failure
     if failure == "legacy":
         # Reproduce the two v0.24.0 relaunch boundaries while both CLIs and the installer stay fake.
         # The replacement's lease command still runs the current CLI against that PID-only registration.
@@ -1399,6 +1427,7 @@ if "LEGION_HOME" in os.environ:
         else:
             assert resumed[:-1] == [f"--resume={FAKE_SESSION}", *extra, "-i"]
         assert "handoff" in resumed[-1]
+        assert_console_minimized(repo, scenario)
         assert json.loads(resumed_config.read_text(encoding="utf-8")) == [str(lifecycle.account(tool_id)), channel]
         assert line.startswith("Legion self-update failed" if failure else "Legion self-update completed")
         if failure == "unexpected":
@@ -1432,6 +1461,12 @@ if "LEGION_HOME" in os.environ:
         if launcher.poll() is None:
             launcher.kill()
             launcher.wait()
+
+
+def assert_console_minimized(repo: Path, scenario: str | None) -> None:
+    if scenario == "window":
+        # STARTF_USESHOWWINDOW with SW_SHOWMINNOACTIVE
+        assert json.loads((repo / "console-window.json").read_text(encoding="utf-8")) == [1, 7]
 
 
 def test_failed_self_update_worker_exits_while_the_replacement_holds_the_lease(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
