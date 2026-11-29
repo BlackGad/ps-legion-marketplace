@@ -1,28 +1,29 @@
 # Import the Legion baseline
 
-Use the hub announced by the session-start hook or resolve it as in [consult.md](consult.md). If the hub or wiki plugin is missing, report the pending result below and stop the import. The hook displays this notice with a 12-digit hex ID.
+Use the hub announced by the session-start hook or resolve it as in [consult.md](consult.md). If the hub or wiki plugin is missing, [record why the import is pending](#report-the-result) and stop the import. Use the installed wiki workflows or their conversational equivalents. Confirm they target this same hub before changing it.
 
-```text
-Legion baseline <id> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".
-```
+## Completion record
 
-The bundle is `baseline/docs/knowledge/legion-baseline/` under the installed `legion-knowledge` skill directory. The helper is `bin/llm-wiki` under the installed wiki plugin root. Use the named wiki workflows or their conversational equivalents.
+`<hub>/.legion-baseline.json` has `{"checkpointId": "sha256:<64 lowercase hex>", "topic": "legion-baseline-<first 12 hex>"}`. The topic is eligible for lookup only when both fields agree and the named directory exists directly under `<hub>/topics/`. Reject linked topic directories. A missing or invalid record leaves readers with owner evidence only.
 
-1. Run `llm-wiki checkpoint verify <bundle> --json`. Require success, audience `public` and status `passed`. Compare the full `checkpoint_id` from the verified `checkpoint.json` with `checkpointId` in `<hub>/topics/legion-baseline/.legion-baseline.json`. A match means the import is complete.
-2. Finish any interrupted archive of this managed topic. If the active topic exists, run the wiki `archive topic legion-baseline` workflow on it whole. This includes any unfinished topic with a missing or unreadable marker. Archive the old topic before starting the new import so withdrawn rules leave active guidance.
-3. Free the fixed slug for init. The wiki archive workflow uses `<hub>/topics/.archive/legion-baseline/` and reserves the slug in `<hub>/wikis.json`. Choose an unused suffix such as `legion-baseline-1`. Re-key the archived entry and update its path to that name, then rename the archived directory to match. Keep its archived status and refresh the hub index. If interrupted, finish the archive registry update or the pending directory rename before trying to archive or initialise again. Limit these repairs to the managed baseline and its archives.
-4. Run the wiki `init legion-baseline` workflow. Follow `checkpoint import` with `ingest-collection` scoped to the new topic. Ingest `index.md`, `project-knowledge.md`, and `sources.md` as one collection. Carry the checkpoint ID, audience, source IDs, trust and staleness as provenance. Scope deduplication to the new topic so archived copies cannot prevent a retry.
-5. Add the following instruction under `## Compile Guidance` in the new topic's `schema.md`. Then run the wiki `compile` workflow for `legion-baseline` only.
+## Import and switch
+
+1. Verify `baseline/docs/knowledge/legion-baseline/` under the installed skill directory using `bin/llm-wiki checkpoint verify <bundle> --json` from the installed wiki plugin. Require audience `public`, status `passed` and zero overrides. Derive the topic name from the verified full checkpoint ID. If that ID is already completed and active, stop without writes.
+2. Claim the hub using one exclusive directory creation (`Path.mkdir()` without `exist_ok`) at `<hub>/.legion-baseline-import/`. If it exists, continue consulting under the current completion record and leave the import to the holder. Record the holder's host and session in the claim. Re-read the completion record and stop if it now matches the active import or if an existing record is malformed.
+
+   Release your claim on success or a handled stop. After a hard interruption, resume the holder's session or have one overseer clear the claim during a pause in imports, after confirming the holder has stopped. A hub replicated across machines needs one designated importing overseer because the claim is exclusive only on a shared filesystem.
+3. Check the target in `wikis.json` and under `topics/` and `topics/.archive/`. For a new target, create its directory exclusively, then write `.legion-baseline-owner` inside it with the full verified ID before populating it. For a retry, require this receipt with the exact full ID and require any existing registry entry to point to that live directory. Stop on any other occupied name, including an archive or a reservation whose receipt was never written. Reject links and junctions at managed paths. For a retry, keep completed work and resume the first incomplete step.
+4. Use the wiki `init` layout in the owned directory, answering its scope prompt with “Legion's public lessons and methods.” Defer registration until compilation succeeds. Follow `checkpoint import` with `ingest-collection` scoped to the owned topic by its exact path. Ingest all five bundle files as one collection with the checkpoint ID, audience, source IDs, trust and staleness as provenance. Deduplicate within this topic by checkpoint ID and path/hash. Add the following to `## Compile Guidance` in its `schema.md` and run the wiki `compile` workflow on this topic only.
 
    > Cite the imported baseline for its rules. Link to relevant owner articles for exceptions and read the cited articles before applying those exceptions within their stated scope. Link to the Method index in the imported `project-knowledge.md` so it can be read on its own.
 
-   Keep all compile writes, including backlink edits, in the baseline topic.
-6. Check that compilation finished and the new topic is active. Write `<hub>/topics/legion-baseline/.legion-baseline.json` last with `{"checkpointId": "<id>"}`. Re-read it and confirm it matches the verified ID.
+   Use only the new checkpoint for baseline rules. Keep all compile writes, including backlink edits, in the owned topic.
+5. Register the compiled topic and archive the predecessor named by the old completion record using `archive topic <previous-topic>`. Before archiving, require a valid record and the matching `.legion-baseline-owner` receipt on the exact topic. Confirm the registry resolves to that path. If a prior attempt already moved it, require the matching receipt at the archive path and no live copy, then finish only its archive bookkeeping. Stop on ambiguous ownership, a conflicting registry path or an occupied archive destination. With no completion record, skip predecessor archival.
+6. Confirm the new topic is compiled and registered and the predecessor is archived. Publish the completion record last using a temporary file in the hub and atomic replacement. Re-read it before releasing the claim.
 
 ## Report the result
 
-Record the result in the handoff. For every pending import, record what will let it resume. Use the console and connected channels as the owner directs.
+Record the result in the handoff. For a pending import, record the reason and what will let it resume. Continue research using [the same lookup order](consult.md). Use the console and connected channels as the owner directs.
 
 - **Success** Say `Legion baseline <id> imported.` if the owner's notes ask for knowledge updates.
-- **Pending** Tell the owner whether the hub or wiki plugin is missing and that research continues without baseline evidence. Point to [setup](llm-wiki-setup.md) for a missing hub. Resume import in a session with both.
-- **Failure** Tell the owner which step failed and that import is pending. Continue research without baseline evidence.
+- **Pending** Tell the owner which step is waiting or failed. Point to [setup](llm-wiki-setup.md) for a missing hub. A session with the wiki plugin can resume once the blocker clears.

@@ -35,12 +35,21 @@ When the hook says the baseline is not imported or the owner asks to import it, 
 ## Stop conditions
 
 Stop a lookup or filing if the hub is missing. If the lesson cannot be expressed without client details, do not file it.
-Stop the import if the marker already matches the verified checkpoint or an import step fails. Leave a failed import pending. Stop the upstream offer if the rewrite lacks public evidence or owner approval.
+Stop the import when the verified checkpoint is already active, the hub is claimed, ownership is unclear, or an import step fails. Record any pending import and continue consulting. Stop the upstream offer if the rewrite lacks public evidence or owner approval.
 
 ## Verification
 
 - [ ] Lookup cites the note actually read, or accurately reports no match.
 - [ ] Filed lesson is general, tagged with the neutral label, and re-read for sensitive details.
 - [ ] Behavior-changing lessons are also in the owner's notes.
-- [ ] The active baseline was compiled before the marker was written, and the owner's topics stayed untouched.
+- [ ] The completion record names the new baseline only after compilation and any predecessor archive. The owner's topics stayed untouched.
 - [ ] An upstream pull request matches the public diff the owner approved.
+
+### Guided baseline switch
+
+For changes to import or consult, the overseer runs this check in an isolated, wiki-capable hub. Seal two synthetic public checkpoints. Give A a rule B replaces and a second rule B withdraws. Add an owner topic with an exception scoped to one case, then checksum the owner topic.
+
+1. Import A and consult inside and outside the exception's scope. Run A again and compare the hub files, including the registry, topic and completion record. Confirm the second import wrote nothing.
+2. Put an owner fixture at B's intended name. Attempt B and confirm the fixture and A are unchanged. Set the collision fixture aside yourself, then start two overseers against this hub. Only the claim holder may import. The other must continue its lookup using A.
+3. Interrupt the holder after B has been populated but before archiving A. Check the hook listing and consultation with and without the wiki plugin. A is still eligible and B stays hidden. Resume the interrupted import and check that B is the only completed active baseline and A is archived at its original name.
+4. Check that the owner exception still wins, B fills the gap outside its scope, and the withdrawn rule is absent in normal query and a fresh compile. Compare owner topic and collision fixture checksums and confirm the claim is gone.

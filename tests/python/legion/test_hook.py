@@ -372,36 +372,41 @@ def ship_baseline(plugin: Path, checkpoint_id: str) -> None:
     bundle.write_text(json.dumps({"checkpoint_id": checkpoint_id}), encoding="utf-8")
 
 
-def mark_baseline(hub: Path, text: str) -> None:
-    marker = hub / "topics" / "legion-baseline" / ".legion-baseline.json"
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(text, encoding="utf-8")
+def record_baseline(hub: Path, text: str) -> None:
+    (hub / ".legion-baseline.json").write_text(text, encoding="utf-8")
 
 
 SHIPPED_ID = "sha256:" + "0123456789abcdef" * 4
+SHIPPED_TOPIC = "legion-baseline-0123456789ab"
+OLD_ID = "sha256:" + "f" * 64
+OLD_TOPIC = "legion-baseline-ffffffffffff"
 BASELINE_LINE = 'Legion baseline 0123456789ab (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".'
 
 
-def test_pending_baseline_is_flagged_without_a_marker(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
+def test_pending_baseline_is_flagged_and_hidden_without_a_completion_record(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
     ship_baseline(no_baseline_bundle, SHIPPED_ID)
     home = tmp_path / "home"
-    make_hub(home, {"alpha": ["One"]})
+    make_hub(home, {"alpha": ["One"], SHIPPED_TOPIC: ["Unfinished"]})
     lines = mode_text(repo, {"LEGION_HOME": str(home)}).splitlines()
-    assert lines[-2:] == [_hook.OVERSEER_KNOWLEDGE, BASELINE_LINE]
+    assert lines[2:] == ["- Title of alpha: One", _hook.OVERSEER_KNOWLEDGE, BASELINE_LINE]
 
 
-def test_imported_baseline_is_not_flagged(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
+def test_completed_baseline_is_listed_without_a_notice(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
     ship_baseline(no_baseline_bundle, SHIPPED_ID)
     home = tmp_path / "home"
-    mark_baseline(make_hub(home, {}), json.dumps({"checkpointId": SHIPPED_ID}))
-    assert BASELINE_LINE not in mode_text(repo, {"LEGION_HOME": str(home)})
+    hub = make_hub(home, {SHIPPED_TOPIC: ["Completed"]})
+    record_baseline(hub, json.dumps({"checkpointId": SHIPPED_ID, "topic": SHIPPED_TOPIC}))
+    lines = mode_text(repo, {"LEGION_HOME": str(home)}).splitlines()
+    assert lines[2:] == [f"- Title of {SHIPPED_TOPIC}: Completed", _hook.OVERSEER_KNOWLEDGE]
 
 
-def test_old_marker_flags_the_baseline_again(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
+def test_previous_baseline_stays_visible_during_a_pending_import(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
     ship_baseline(no_baseline_bundle, SHIPPED_ID)
     home = tmp_path / "home"
-    mark_baseline(make_hub(home, {}), json.dumps({"checkpointId": "sha256:" + "f" * 64}))
-    assert mode_text(repo, {"LEGION_HOME": str(home)}).splitlines()[-1] == BASELINE_LINE
+    hub = make_hub(home, {OLD_TOPIC: ["Previous"], SHIPPED_TOPIC: ["Unfinished"]})
+    record_baseline(hub, json.dumps({"checkpointId": OLD_ID, "topic": OLD_TOPIC}))
+    lines = mode_text(repo, {"LEGION_HOME": str(home)}).splitlines()
+    assert lines[2:] == [f"- Title of {OLD_TOPIC}: Previous", _hook.OVERSEER_KNOWLEDGE, BASELINE_LINE]
 
 
 def test_members_get_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
@@ -412,20 +417,33 @@ def test_members_get_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bu
     assert "is not imported" not in text
 
 
-@pytest.mark.parametrize("marker", ["{broken", "[]", "{}"])
-def test_unreadable_marker_counts_as_not_imported(repo: Path, tmp_path: Path, no_baseline_bundle: Path, marker: str) -> None:
+@pytest.mark.parametrize(
+    "record",
+    ["{broken", "[]", "{}", json.dumps({"checkpointId": SHIPPED_ID, "topic": OLD_TOPIC}), json.dumps({"checkpointId": SHIPPED_ID, "topic": "../owner"})],
+)
+def test_invalid_completion_record_hides_the_baseline(repo: Path, tmp_path: Path, no_baseline_bundle: Path, record: str) -> None:
     ship_baseline(no_baseline_bundle, SHIPPED_ID)
     home = tmp_path / "home"
-    mark_baseline(make_hub(home, {}), marker)
+    hub = make_hub(home, {SHIPPED_TOPIC: ["Hidden"], OLD_TOPIC: ["Also hidden"]})
+    record_baseline(hub, record)
     text = mode_text(repo, {"LEGION_HOME": str(home)})
-    assert text.startswith(ORCHESTRATED)
-    assert text.splitlines()[-1] == BASELINE_LINE
+    assert text.splitlines() == [ORCHESTRATED, f"Knowledge hub: {hub}", _hook.OVERSEER_KNOWLEDGE, BASELINE_LINE]
 
 
-def test_unreadable_bundle_prints_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
+def test_completion_record_pointing_at_an_archived_topic_counts_as_pending(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
+    ship_baseline(no_baseline_bundle, SHIPPED_ID)
+    home = tmp_path / "home"
+    hub = make_hub(home, {SHIPPED_TOPIC: ["Archived"]})
+    (hub / "topics" / SHIPPED_TOPIC).rename(hub / "topics" / ".archive" / SHIPPED_TOPIC)
+    record_baseline(hub, json.dumps({"checkpointId": SHIPPED_ID, "topic": SHIPPED_TOPIC}))
+    assert mode_text(repo, {"LEGION_HOME": str(home)}).splitlines() == [ORCHESTRATED, f"Knowledge hub: {hub}", _hook.OVERSEER_KNOWLEDGE, BASELINE_LINE]
+
+
+@pytest.mark.parametrize("contents", ["{broken", json.dumps({"checkpoint_id": "not a checkpoint ID"})])
+def test_invalid_bundle_prints_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bundle: Path, contents: str) -> None:
     bundle = no_baseline_bundle / _hook.BASELINE_BUNDLE
     bundle.parent.mkdir(parents=True)
-    bundle.write_text("{broken", encoding="utf-8")
+    bundle.write_text(contents, encoding="utf-8")
     home = tmp_path / "home"
     make_hub(home, {})
     assert "is not imported" not in mode_text(repo, {"LEGION_HOME": str(home)})

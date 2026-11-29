@@ -270,7 +270,7 @@ A hook at session start decides the mode:
 
 A session you start yourself is never a legion member.
 
-The hook is a small Python script in the plugin copy. `uv` starts it with Python 3.12 or later, offline and without downloads. When uv or Python is missing, the hook prints one line asking you to run the legion installer, and the session starts normally. Update notices use the local cache. With knowledge on and a hub present, an overseer session also gets the hub block; it ends with `Legion baseline <id> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".` when the baseline shipped with the plugin is not the one marked in the hub (`topics/legion-baseline/.legion-baseline.json`). A missing, invalid or unexpected marker counts as not imported; an unreadable bundle prints nothing. Members never get that line.
+The hook is a small Python script in the plugin copy. `uv` starts it with Python 3.12 or later, offline and without downloads. When uv or Python is missing, the hook prints one line asking you to run the legion installer, and the session starts normally. Update notices use the local cache. With knowledge on and a hub present, the overseer hook lists owner topics and the completed active baseline. It ends with `Legion baseline <id> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".` if the shipped checkpoint lacks a matching valid completion record and live topic. An unreadable bundle produces no notice. Members never get that line.
 
 Legion passes the configured home when it starts an account for the overseer or a member run. The hook uses the login home by default. When starting a host directly for an alternate `legion --home` installation, set `LEGION_HOME` to the same absolute path. See the [definition of `<home>`](../plugins/legion/skills/legion-overseer/references/task-loop.md#run-command). If the CLI receives Legion's `.legion` data folder as the home, it exits with code 1 and names its parent.
 
@@ -308,7 +308,9 @@ The [repository layout](../plugins/legion/skills/legion-repository/references/la
 
 ## Knowledge baseline
 
-Each Legion release ships a sealed llm-wiki checkpoint of public lessons. When knowledge is enabled, the first overseer session with the wiki plugin verifies and imports a new checkpoint. It archives the previous baseline and compiles a fresh topic. Your topics stay untouched. The overseer records pending imports in the handoff and continues research without baseline evidence. Codex and Copilot can consult an imported baseline as Markdown without the plugin.
+Each Legion release ships a sealed llm-wiki checkpoint of public lessons. With knowledge enabled, the first overseer session with the wiki plugin verifies the checkpoint and claims the hub for import. It compiles the checkpoint in `topics/legion-baseline-<12 hex>/`, named after the first 12 hex digits of the checkpoint ID, and archives the previous managed topic at `topics/.archive/<previous-topic>/`. It writes `<hub>/.legion-baseline.json` last with the full `checkpointId` and `topic` name. A topic of unproven ownership is left untouched, even when its name matches.
+
+The overseer records pending imports in the handoff. Research can still use the last completed baseline while its topic is live. Legion lookups and planning skip unfinished topics and archives. Codex and Copilot can read the active baseline as Markdown without the wiki plugin.
 
 The knowledge baseline contains a method index and the full Milestone finalisation, Repository Topology, and Documentation Stratification methods. When planning, the overseer checks the index, opens only methods that apply, and turns them into concrete task instructions. The skill rules and milestone closing prompts work with knowledge disabled.
 

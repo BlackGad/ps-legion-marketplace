@@ -1,13 +1,14 @@
 import json
 import re
-from pathlib import Path
+from hashlib import sha256
 
 import pytest
 from conftest import REPO
 
 SKILLS = REPO / "plugins/legion/skills"
 BUNDLE = SKILLS / "legion-knowledge/baseline/docs/knowledge/legion-baseline"
-METHODS = REPO / "docs/knowledge-sources/legion-baseline/methods"
+SOURCES = REPO / "docs/knowledge-sources/legion-baseline"
+METHODS = SOURCES / "methods"
 FILES = {"checkpoint.json", "index.md", "privacy-report.json", "project-knowledge.md", "sources.md"}
 
 
@@ -15,37 +16,57 @@ def read_json(name: str) -> dict:
     return json.loads((BUNDLE / name).read_text(encoding="utf-8"))
 
 
+def content_id(record: dict, id_field: str) -> str:
+    payload = {key: value for key, value in record.items() if key != id_field}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "sha256:" + sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def test_bundle_has_exactly_the_five_files() -> None:
     assert {path.name for path in BUNDLE.iterdir()} == FILES
 
 
-def test_checkpoint_is_public_with_a_hash_id() -> None:
+def test_bundle_matches_its_public_seal() -> None:
     checkpoint = read_json("checkpoint.json")
-    assert checkpoint["audience"] == "public"
-    assert checkpoint["checkpoint_id"].startswith("sha256:")
-
-
-def test_privacy_report_passed_clean() -> None:
     report = read_json("privacy-report.json")
+    assert checkpoint["audience"] == report["audience"] == "public"
+    assert checkpoint["checkpoint_id"] == report["checkpoint_id"] == content_id(checkpoint, "checkpoint_id")
+    assert report["report_id"] == content_id(report, "report_id")
     assert report["status"] == "passed"
     assert report["findings"] == []
     assert report["overrides"] == []
+    assert report["source_override_count"] == 0
+    assert checkpoint["source_overrides"] == []
+
+    scanned = [{"path": name, "sha256": sha256((BUNDLE / name).read_bytes()).hexdigest()} for name in sorted(FILES - {"privacy-report.json"})]
+    assert report["files"] == scanned
+    assert checkpoint["files"] == [item for item in scanned if item["path"] != "checkpoint.json"]
 
 
-def test_inputs_are_relative_paths_that_exist_in_the_repository() -> None:
-    for item in read_json("checkpoint.json")["inputs"]:
-        path = Path(item["path"])
-        assert not path.is_absolute(), path
-        assert (REPO / path).is_file(), path
+def test_checkpoint_covers_the_reviewed_sources() -> None:
+    checkpoint = read_json("checkpoint.json")
+    lessons = {source.stem: source for source in SOURCES.glob("lb-*.md")}
+    sources = {**lessons, **{f"lb-method-{source.stem}": source for source in METHODS.glob("*.md")}}
+    expected = {identifier: (source.relative_to(REPO).as_posix(), sha256(source.read_bytes()).hexdigest()) for identifier, source in sources.items()}
+    inputs = checkpoint["inputs"]
+    assert len(inputs) == len(expected)
+    assert {item["id"]: (item["path"], item["sha256"]) for item in inputs} == expected
+
+    ledger = (BUNDLE / "sources.md").read_text(encoding="utf-8")
+    knowledge = (BUNDLE / "project-knowledge.md").read_text(encoding="utf-8")
+    covered = {source for section in checkpoint["coverage"]["section_map"] for source in section["sources"]}
+    for item in inputs:
+        identifier, path = item["id"], item["path"]
+        assert f"| `{identifier}` | `{path}` |" in ledger
+        assert f"{item['wiki']}:{path}" in covered
+        if identifier in lessons:
+            assert f"[{identifier}]" in knowledge
 
 
 def test_checkpoint_carries_the_method_index_and_full_methods_verbatim() -> None:
-    sources = {item["id"]: item["path"] for item in read_json("checkpoint.json")["inputs"]}
     sections = re.split(rb"\n(?=# )", (BUNDLE / "project-knowledge.md").read_bytes())
-    assert (METHODS / "index.md").is_file()
-    for source in METHODS.glob("*.md"):
-        assert sources.get(f"lb-method-{source.stem}") == source.relative_to(REPO).as_posix()
-        assert source.read_bytes() in sections, source.name
+    for name in ("index", "milestone-finalisation", "repository-topology", "documentation-stratification"):
+        assert (METHODS / f"{name}.md").read_bytes() in sections, name
 
 
 @pytest.mark.parametrize(
