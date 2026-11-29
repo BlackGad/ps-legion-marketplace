@@ -298,23 +298,10 @@ def test_codex_ping_stops_when_git_init_fails(bench: Bench, fake: dict[str, str]
     assert bench.calls("codex") == []
 
 
-def test_codex_init_and_ping_share_one_deadline(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    timeouts: list[float] = []
-    communicate = subprocess.Popen.communicate
-
-    def record_deadline(process, input=None, timeout=None):
-        assert timeout is not None
-        timeouts.append(timeout)
-        if len(timeouts) == 1:
-            time.sleep(1)
-        return communicate(process, input=input, timeout=timeout)
-
-    monkeypatch.setattr(subprocess.Popen, "communicate", record_deadline)
-    bench.fake(SESSION=str(FIXTURES / "codex-session.jsonl"))
-    bench.rows("codex-a", "codex", timeout=30)
-    assert len(timeouts) == 2
-    assert timeouts[0] <= 30
-    assert timeouts[1] <= 29
+def test_codex_init_and_ping_share_one_deadline(bench: Bench) -> None:
+    bench.fake(GIT_DELAY="5", CODEX_DELAY="5", SESSION=str(FIXTURES / "codex-session.jsonl"))
+    assert bench.rows("codex-a", "codex", timeout=8) == [LimitRow(status="ping timed out")]
+    assert len(bench.calls("git")) == len(bench.calls("codex")) == 1
 
 
 def test_codex_without_git_is_an_error(bench: Bench) -> None:
@@ -388,22 +375,14 @@ def assert_ping_child_exited(pid: int) -> None:
     assert process_started_at(pid) is None
 
 
-def test_slow_ping_times_out_and_ends_its_whole_tree(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    bench.fake(SLEEP="60")
-    communicate = subprocess.Popen.communicate
-    grandchild = None
-
-    def expire_after_start(process, input=None, timeout=None):
-        nonlocal grandchild
-        if grandchild is None:
-            grandchild = wait_for_ping_child(bench)
-            timeout = 0
-        return communicate(process, input=input, timeout=timeout)
-
-    monkeypatch.setattr(subprocess.Popen, "communicate", expire_after_start)
-    assert bench.rows("copilot-a", "copilot") == [LimitRow(status="ping timed out")]
-    assert grandchild is not None
-    assert_ping_child_exited(grandchild)
+def test_slow_ping_times_out_and_ends_its_whole_tree(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    bench.fake(SLEEP="12")
+    assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--ping", "--timeout", "8"]) == 0
+    assert "ping timed out" in capsys.readouterr().out
+    marker = bench.logs / "grandchild.pid"
+    assert marker.is_file(), "the fake ping never started its grandchild"
+    assert_ping_child_exited(int(marker.read_text(encoding="utf-8")))
     assert_disposable_folder(bench.calls("copilot")[0]["folder"])
 
 
@@ -602,7 +581,7 @@ def test_limits_reports_all_accounts_without_launching_tools(bench: Bench, capfd
 def test_limits_for_one_account_pings_only_that_account(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--ping"]) == 0
-    assert "answers; no limit readout" in capsys.readouterr().out
+    assert capsys.readouterr().out.splitlines()[-1] == "Limits check for copilot-a: answers; no limit readout."
     assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [0, 0, 1, 0]
 
 
@@ -633,6 +612,21 @@ def test_ping_saves_last_reading(bench: Bench, tmp_path: Path, capsys: pytest.Ca
     assert run(arguments) == 0
     assert "31% left, just now" in capsys.readouterr().out
     assert len(bench.calls("claude")) == 2
+
+
+def test_account_rename_moves_its_saved_limits_reading(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    bench.fake(CLAUDE_STDOUT=str(FIXTURES / "claude-stream.jsonl"))
+    command = ["--home", str(bench.home)]
+    assert run([*command, "limits", "--id", "claude-a", "--ping"]) == 0
+    assert run([*command, "account", "rename", "--id", "claude-a", "--new-id", "claude-b"]) == 0
+    capsys.readouterr()
+
+    assert run([*command, "limits", "--id", "claude-b"]) == 0
+    output = capsys.readouterr().out
+    assert "claude-b" in output
+    assert "31% left" in output
+    assert len(bench.calls("claude")) == 1
 
 
 def member_run(bench: Bench, tool: str, *arguments: str) -> subprocess.CompletedProcess[str]:

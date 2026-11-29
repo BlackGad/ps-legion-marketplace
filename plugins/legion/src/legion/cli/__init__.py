@@ -334,6 +334,10 @@ def limits(context: click.Context, accounts: tuple[str, ...], ping: bool, timeou
         return
     for line in report_lines(reports):
         click.echo(line)
+    if ping:
+        [report] = reports
+        result = "reading saved" if report.observed_at is not None else ", ".join(dict.fromkeys(row.status for row in report.rows))
+        click.echo(f"Limits check for {report.account}: {result.rstrip('.')}.")
 
 
 @main.group(help="Send or read repository overseer messages")

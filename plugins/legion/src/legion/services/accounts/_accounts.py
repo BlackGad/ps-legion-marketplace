@@ -254,6 +254,9 @@ def _rebind(settings: PersonalisationSettings, account: str, new_id: Optional[st
 
 
 def rename(home: Path, account: str, new_id: str) -> list[str]:
+    # Limits probes also import this module for tool lookup.
+    from legion.services.limits._readings import change_account_reading  # noqa: PLC0415
+
     with _settings_io.writer(home):
         settings = _settings_io.load(home)
         old = _find(settings, account)
@@ -264,11 +267,14 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
             raise AccountError(f"unknown account '{account}'")
         _rebind(settings, account, new_id)
         old.id = new_id
-        _settings_io.save_locked(home, settings)
+        with change_account_reading(home, account, new_id):
+            _settings_io.save_locked(home, settings)
     return [f"Config folder kept at {old.config_dir}; rename it yourself only if you want to."]
 
 
 def remove(home: Path, account: str) -> list[str]:
+    from legion.services.limits._readings import change_account_reading  # noqa: PLC0415
+
     with _settings_io.writer(home):
         settings = _settings_io.load_unchecked(home)
         agent = _find(settings, account)
@@ -276,5 +282,6 @@ def remove(home: Path, account: str) -> list[str]:
             return [f"skip: account remove {account} (already done)"]
         _rebind(settings, account, None)
         settings.agents = [other for other in settings.agents if other.id != account]
-        _settings_io.save_locked(home, settings)
+        with change_account_reading(home, account):
+            _settings_io.save_locked(home, settings)
     return [f"Config folder kept at {agent.config_dir}."]

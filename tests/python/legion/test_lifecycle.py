@@ -536,6 +536,28 @@ def test_add_chooses_a_fresh_folder(lifecycle: Lifecycle) -> None:
     assert not (fresh / login.name).exists()
 
 
+def test_readding_a_removed_account_starts_without_a_limits_reading(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.settings.write_text(
+        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude1", "tool": "claude", "configDir": "~/.legion/agents/old"}], "channels": []}),
+        encoding="utf-8",
+    )
+    reading = lifecycle.home / ".legion/temp/limits/claude1.json"
+    reading.parent.mkdir(parents=True)
+    reading.write_text(json.dumps({"observed_at": time.time(), "rows": [{"window": "5h", "used": "69%", "status": "allowed"}]}), encoding="utf-8")
+    assert "31% left" in lifecycle.invoke("limits", "--id", "claude1").output
+
+    lifecycle.invoke("remove", "--id", "claude1")
+    lifecycle.invoke("add", "claude", "--id", "claude1", "--source", str(lifecycle.source), "--yes")
+
+    output = lifecycle.invoke("limits", "--id", "claude1").output
+    row = output.splitlines()[-1]
+    assert row.split()[0] == "claude1"
+    assert row.split()[-1] == "unknown"
+    assert not reading.exists()
+
+
 def test_account_configuration_requires_an_existing_account(lifecycle: Lifecycle) -> None:
     result = lifecycle.invoke("account", "add", "--id", "codex1", "--tool", "codex", code=1)
     assert "Create it with legion add codex" in result.output

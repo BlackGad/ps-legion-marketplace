@@ -88,6 +88,8 @@ def main() -> int:
         sys.stdout.write(answer.get("stdout", ""))
         sys.stderr.write(answer.get("stderr", ""))
         return int(answer.get("exit", 0))
+    if delay := own_setting(name, "DELAY"):
+        time.sleep(float(delay))
     if name == "git" and not own_setting(name, "EXIT") and not own_setting(name, "SLEEP"):
         (Path(sys.argv[2]) / ".git").mkdir()
         return 0

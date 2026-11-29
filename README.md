@@ -65,7 +65,7 @@ Open your AI tool and say:
 - “Add an Azure Foundry agent.”
 - “What was learned elsewhere?”
 
-`legion limits` shows live members per account and the age of the last saved Claude or Codex reading. The usual check sends no prompt. Use `legion limits --id <id> --ping` for a fresh check of one account. A ping can consume quota.
+`legion limits` shows live members per account and the age of the last saved Claude or Codex reading. Renaming an account carries its reading forward. Removing an account clears its reading. The usual check sends no prompt. Use `legion limits --id <id> --ping` for a fresh check of one account. A ping can consume quota and ends with a short result in text mode.
 
 Before pushing, run `legion check push --repo . --base <ref>` to check commit attribution. Add `--body <file>` to check the proposed pull request text too. See [push check](docs/reference.md#push-check).
 
