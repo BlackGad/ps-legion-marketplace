@@ -19,3 +19,9 @@ After the note passes the checks, commit it in the [configured hub](consult.md).
 Members flag a general lesson in their report so the overseer can make the offer. Check the handoff for a previous offer for the filed note. Write a fresh Markdown lesson with a stable ID, the condition, the action, the reason and a public evidence path in the Legion repository. Leave out all personal details, private sources and local paths. Skip the offer if the lesson needs private evidence.
 
 Show the full diff for the new file and name the destination, `docs/knowledge-sources/legion-baseline/<lesson-id>.md` in `BlackGad/ps-legion-marketplace` on `main`. Record the offer against the filed note in the handoff and ask for one yes using the owner communication rules. Open a normal pull request with the approved addition only after a yes. A decline or silence closes the offer and keeps the lesson local.
+
+## Move knowledge
+
+The hub is a git repository: the owner pushes it to a private remote with `git -C <hub> push`, and clones it as the hub on the other machine.
+
+For a checkpoint, the wiki's `checkpoint create` writes a sealed bundle into a repository after a privacy scan, for an audience of private, team or public. The other side runs `checkpoint import --wiki <name>`; their own articles are never overwritten.

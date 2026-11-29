@@ -18,6 +18,7 @@ Use this planner to decide when to consult or file durable, cross-project lesson
 - A lesson that changes future behavior also goes into the owner's notes using [file.md](references/file.md); no workflow rule may depend only on the wiki.
 - Only the overseer imports the baseline or offers a lesson upstream. Import leaves the owner's topics untouched and asks only before clearing a stale claim.
 - Never install llm-wiki or dependencies yourself.
+- When moving knowledge, do nothing until the owner says yes to the exact step. Never push the hub or create a checkpoint without that yes, and never publish private knowledge.
 
 If `knowledgeEnabled` is missing or false, stop.
 
@@ -34,12 +35,10 @@ When the hook says the baseline is not imported or the owner asks to import it, 
 
 ## Move knowledge
 
-When the owner asks to take knowledge elsewhere, explain the two ways. Do nothing until the owner says yes to the exact step.
+When the owner asks to take knowledge elsewhere, explain the two ways and follow [file.md](references/file.md#move-knowledge).
 
-- **The whole hub, same owner, another machine.** The hub is a git repository. The owner pushes it to a private remote and clones it as the hub on the other machine.
-- **A checkpoint, another person or project.** The wiki's `checkpoint create` writes a sealed bundle into a repository after a privacy scan, for an audience of private, team or public. The other side runs `checkpoint import --wiki <name>` and gets it as source evidence; their own articles are never overwritten.
-
-Never push the hub or create a checkpoint without the owner's explicit yes, and never publish private knowledge.
+- **The whole hub, same owner, another machine.** The owner pushes the hub to a private remote and clones it there.
+- **A checkpoint, another person or project.** A sealed bundle, privacy-scanned for a private, team or public audience, that the other side imports as source evidence without overwriting their own articles.
 
 ## Stop conditions
 
