@@ -25,7 +25,7 @@ foreach ($configEnv in $configEnvs) {
     $savedConfig[$configEnv] = [Environment]::GetEnvironmentVariable($configEnv, 'Process')
     Remove-Item -LiteralPath "Env:$configEnv" -ErrorAction SilentlyContinue
 }
-$guard = Join-Path $PSScriptRoot ('../.agents/temp/test-home-' + [guid]::NewGuid().ToString('N'))
+$guard = Join-Path $PSScriptRoot ('../.legion/temp/test-home-' + [guid]::NewGuid().ToString('N'))
 $guardLink = Join-Path $guard 'linked'
 $guardHome = Join-Path $guardLink 'home'
 $physical = Join-Path $guard 'physical'
@@ -91,7 +91,7 @@ try {
         else { [Environment]::SetEnvironmentVariable($configEnv, $savedConfig[$configEnv], 'Process') }
     }
     $guardPath = [IO.Path]::GetFullPath($guard)
-    $allowed = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../.agents/temp/'))
+    $allowed = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../.legion/temp/'))
     if (-not (Test-LegionPathUnder -Path $guardPath -Root $allowed)) { throw 'Unsafe test-home cleanup' }
     # Unlink first: recursive cleanup must never walk through the home link.
     Remove-Item -LiteralPath $guardLink -Force

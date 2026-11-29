@@ -192,15 +192,15 @@ testpaths = ["tests/python"]
 addopts = [
     "-n",
     "auto",
-    "--basetemp=.agents/temp/python/pytest-tmp",
+    "--basetemp=.legion/temp/python/pytest-tmp",
     "--cov=legion",
     "--cov-config=pyproject.toml",
     "--cov-report=term-missing",
-    "--cov-report=xml:.agents/temp/python/coverage.xml",
-    "--junitxml=.agents/temp/python/junit.xml",
+    "--cov-report=xml:.legion/temp/python/coverage.xml",
+    "--junitxml=.legion/temp/python/junit.xml",
 ]
-cache_dir = ".agents/temp/python/pytest-cache"
+cache_dir = ".legion/temp/python/pytest-cache"
 markers = ["wheel: builds and installs a wheel offline using the local uv cache"]
 
 [tool.coverage.run]
-data_file = ".agents/temp/python/.coverage"
+data_file = ".legion/temp/python/.coverage"

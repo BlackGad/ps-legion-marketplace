@@ -53,8 +53,8 @@ jobs:
     permissions:
       contents: read
     env:
-      UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/.agents/temp/python/env
-      UV_CACHE_DIR: ${{ github.workspace }}/.agents/temp/python/cache
+      UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/.legion/temp/python/env
+      UV_CACHE_DIR: ${{ github.workspace }}/.legion/temp/python/cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,7 +75,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-${{ runner.os }}
-          path: .agents/temp/python/junit.xml
+          path: .legion/temp/python/junit.xml
           include-hidden-files: true
           if-no-files-found: ignore
 
