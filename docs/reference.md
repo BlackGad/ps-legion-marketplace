@@ -235,7 +235,7 @@ After the installed version changes, Legion checks for pending setup work when y
 
 A bare `legion` creates Private orchestration by default; ask the tool for [Private or Shared](../plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage and a repository check command when needed. Each repository's overseer has its own Telegram bot folder, `~/.legion/channels/telegram/<channel id>`; the launcher points the session at it.
 
-Voice messages can be transcribed offline and replies spoken offline, on the owner's yes. Everything goes in `~/.legion/temp/voice/`, which deleting removes; ffmpeg is the only tool outside it. See the [voice reference](../plugins/legion/skills/legion-telegram/references/voice.md).
+Voice messages can be transcribed offline and replies spoken offline, on the owner's yes. Everything goes in `~/.legion/temp/voice/`, which deleting removes; only ffmpeg, and Python if uv must download one, live outside it. See the [voice reference](../plugins/legion/skills/legion-telegram/references/voice.md).
 
 The console and each connected channel are equal; the rules are in the [personalisation skill](../plugins/legion/skills/legion-personalisation/SKILL.md#identity-and-hard-rules).
 
