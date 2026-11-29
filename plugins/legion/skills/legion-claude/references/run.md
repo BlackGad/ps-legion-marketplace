@@ -22,7 +22,7 @@ The member writes `<report>`. Legion saves the usage reading from the event stre
 
 To continue a legion task after a question, use the same account and folder and add `--resume <session-id>` to the worker arguments above. Use `--continue` only when the latest session is certainly the task session. Keep the task environment and output flags, and append stdout to `<report>.stdout.md`. Never resume a Claude session with another account.
 
-Tool-enforced read-only reviewer dispatch is unsupported by this adapter: no verified fresh-run or resume recipe is supplied. Stop before launching a reviewer or reviewer follow-up through this tool. A read-only prompt does not enforce access restrictions; do not reuse the legion recipe for reviews. Tell the overseer to select a routed tool with a documented enforced reviewer recipe, or ask the owner how to proceed if none is available.
+For the Judge, read-only reviews and reviewer follow-ups, use the normal member recipe above from the frozen detached worktree with the read-only brief. The reviewer may run repository gates there and writes its report under ignored scratch. The brief governs reviewer conduct. The overseer verifies the checkout after the run using the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route).
 
 For interactive overseer launches with explicit account/model/argument choices and selected channels, use the [launcher guide](../../legion-personalisation/references/launcher.md). Install and account login steps stay in [accounts.md](accounts.md).
 

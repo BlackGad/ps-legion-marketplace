@@ -2,7 +2,7 @@
 
 Before every send, apply [formats.md](formats.md).
 
-Resolve every requested destination separately from `channels` in the owner settings; use its `target` with the connected session's tool. Do not collapse two same-kind destinations. Verify that the session account is bound and that the session exposes the expected tools. Claude sessions send only through the plugin tools below; never call the Bot API directly from Claude. Codex has no plugin: it uses `legion telegram send` and `react` from the Codex section, which read the token inside their own process.
+Keep authorized notices and follow-ups reaching the owner through a receiver outage or an overseer handoff. Before every authorized send, resolve each requested destination separately from `channels` in the owner settings and verify the session account is bound. Send to the configured `target` and check the delivery result for that destination. A polling failure or missing receiver environment variable does not cancel delivery. Use the plugin tool in a Claude session when available for that binding. Use the Legion sender below for Codex or when the authorized binding has no usable plugin send tool. Keep credentials inside the sending tool.
 
 The supported session contract is `reply(chat_id, text, format, reply_to?, files?)`. Inspect the actual tool definition before use. Always supply `chat_id`, `text`, and explicit `format`. `reply_to` is an optional message ID; `files` is an array of absolute paths. Images appear inline; other files are documents. The plugin returns sent message IDs. It supports files up to 50 MB each.
 
@@ -22,13 +22,13 @@ When the owner's notes select plain text, use `text` explicitly:
 
 Check the attachment exists first. Inspect delivery evidence for each resolved target and both text and image. Ask the owner to confirm both arrived. If evidence or confirmation is missing, record incomplete work. Automated fake evidence never establishes live connectivity.
 
-## Codex
+## Legion sender
 
-On Codex the channel is the bridge: when `TELEGRAM_STATE_DIR` is set, Telegram is connected even though no plugin tools exist. Owner messages arrive in the inbox (read it as the legion-overseer inbox reference says) as `from: telegram` with an indented body whose first line is `telegram chat_id=<id> message_id=<id> user=<name>`. Reply with the chat id from that line, using the owner command. Pass `--format` on every send because the generic CLI defaults to `text`. Check stdout, stderr and the exit code:
+Use the configured channel ID and its `target`. An incoming inbox message can supply an optional reply or reaction message ID when it belongs to that same target. Pass `--format` on every send using the owner's chosen format. Check stdout, stderr and the exit code.
 
 ```text
 legion telegram send --channel <id> --chat <chat id> --text <text> --format <text|markdownv2> [--reply-to <message id>] [--file <path>]...
 legion telegram react --channel <id> --chat <chat id> --message <message id> --emoji <emoji>
 ```
 
-`send` prints only the sent message ids and splits text over 4096 characters. A Bot API error prints one plain line and exits non-zero.
+`send` prints the sent message IDs and splits text over 4096 characters. Confirm delivery for each destination from those IDs and a successful exit, or from the plugin's returned message IDs. Record any failed or partial delivery using the available result and tell the owner on the console or another authorized channel that works.

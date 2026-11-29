@@ -41,20 +41,22 @@ def test_tool_skills_keep_owner_approval_and_resume_constraints(tool: str) -> No
     if tool != "copilot":
         assert "SHA-256" in install
         assert re.search(r"vendor|checksum|integrity", install, re.IGNORECASE)
-        assert re.search("Stop before launching a reviewer", run, re.IGNORECASE)
+    assert "normal member recipe" in run
+    assert "reviews.md#frozen-review-route" in run
 
 
-def test_reviewer_denials_and_foundry_limits() -> None:
-    run = read("legion-copilot/references/run.md")
-    assert "--deny-tool=write --deny-tool=shell" in run
-    assert re.search(r"cannot enforce.*stop", run, re.IGNORECASE)
+def test_frozen_review_route() -> None:
+    reviews = read("legion-overseer/references/reviews.md")
+    for phrase in ("git worktree add --detach", "git status --porcelain", "git rev-parse HEAD", "Discard the result", "permits the repository's gates"):
+        assert phrase in reviews
+    assert "reviews.md#frozen-review-route" in read("legion-overseer/references/milestone-flow.md")
+
+
+def test_foundry_limits() -> None:
     accounts = read("legion-copilot/references/accounts.md")
     for phrase in ("fixed bearer token", "does not refresh", "legion run --account <id> -- --resume"):
         assert phrase in accounts
     assert "not yet proven against Foundry" in read("legion-codex/references/accounts.md")
-    reviews = read("legion-overseer/references/reviews.md").lower()
-    assert "tool-enforced read-only" in reviews
-    assert "stop" in reviews
 
 
 def test_knowledge_installation_and_updates_need_owner_approval() -> None:

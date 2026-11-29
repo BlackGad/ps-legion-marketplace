@@ -27,7 +27,7 @@ Use the shared [terms](references/terms.md) for accounts, models, and the owner'
 - **Task:** one plan step. One legion member does it in one run, with tests and a commit. The overseer reviews it. Tasks are numbered 1, 2, 3 in plan order. Number fix rounds for task N as N.1, N.2, and so on. The lane folder and branch carry the number ([lanes](references/lanes.md)).
 - **Ad hoc work:** a single request outside any milestone.
 
-Pick the size from the owner's words. Keep ad hoc work light: send one scoped task to legion and review it. Use a spec only if the method skill calls for one. A standalone milestone needs no roadmap. Create a goal only when the owner names a larger outcome or asks for a roadmap. Never create a goal or milestone on your own.
+Before calling a workflow change ad hoc, read the handoff and compare the request with the scope and acceptance criteria of existing roadmaps. Even a small change belongs in the milestone that owns it so it gets that milestone's research, spec, plan and review. Follow [roadmap.md](references/roadmap.md) for activation and switching. Use the owner's words to size work outside that scope. Keep ad hoc work light by sending one scoped task to legion and reviewing it. Use a spec for ad hoc work only if the method skill calls for one. A standalone milestone needs no roadmap. Create a goal or milestone only at the owner's request.
 
 Suggest a milestone once if ad hoc work keeps growing. Suggest a goal once if a milestone needs several specs, parts that could ship separately, or several pull requests. The owner decides. Use [roadmap.md](references/roadmap.md) for goals, switching and status; use [milestone-flow.md](references/milestone-flow.md) for milestones.
 
@@ -59,7 +59,7 @@ Follow [pending results](references/pending-results.md) for every promised futur
 4. Consult `legion-knowledge` at research, after two failed attempts or a familiar failure, and at close-out. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
 5. Before ending, confirm the handoff reflects the actual stage, no completed row remains “running,” fixed steps used indexed scripts, and the lease is released only when the owner ends overseer work or hands over, not while waiting for the owner.
 
-When the owner authorizes you to update your own launched session, use [legion-update](../legion-update/SKILL.md). Save the handoff and keep the lease while Legion takes over the restart. When you come back, take the stale lease, read the handoff and update result, and tell the owner what happened on the console and every connected channel before resuming work.
+Use [legion-update](../legion-update/SKILL.md) for updates and recovery. Save the owner's time by routing preparation, release-note work, smoke checks and verification to the cheapest authorized member that can do them. The overseer owns approval, the handoff, the restart and lease, and delivery of the verified result on the console and every connected channel before resuming work.
 
 ## Stop and verification
 

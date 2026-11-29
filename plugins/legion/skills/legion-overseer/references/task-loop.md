@@ -19,7 +19,7 @@ This is the first item of every dispatch, resume and review round. The question 
 
 1. Read `legion limits` (free; it sends nothing). The table shows percent left; read the column header to know which window a number is. The Running column counts live members. Ping only when the owner asks, or when a run failed without a clear quota error. A clear quota error from the account establishes exhaustion. Tell the owner and route the work to another allowed account.
 2. Read the [owner notes](../../legion-personalisation/references/fields.md) again ([the rule](../SKILL.md#reread-notes)). Notes win for the roles and models they name.
-3. Choose a model using the [model tiers](#model-tiers).
+3. Choose the account and model that will actually launch using the [model tiers](#model-tiers). For research and design, apply the routing rule there before any launch.
 4. Write one routing line with the task, tier, account, model, and the notes line followed. Put it in the handoff row and at the top of the dispatch message. A run without a routing line is not dispatched.
 
 ## Model tiers
@@ -29,10 +29,12 @@ Use the cheapest tier whose capability covers the task. Step up after a failure.
 - **Light** follows exact written steps with little judgement. Examples include named fixes, doc edits, mechanical moves, digests, and judging against a fixed form.
 - **Fast** handles small, self-contained work that calls for judgement in one place.
 - **Working** builds across files, writes tests, and debugs to a spec.
-- **Strong** holds the whole system in view for design, planning, reviews, and unclear failures.
+- **Strong** holds the whole system in view for research, design, planning, reviews, and unclear failures.
 - **Frontier** tackles the hardest open problems, only on the owner's word.
 
 Run the milestone Judge on another provider than the work it judges. Keep model names in owner notes and the knowledge hub. Do not discover models or offer model lists for subscription accounts. Pass the full versioned name when selecting a model. Omit the flag when notes name none and the account default fits.
+
+Research and design use the strong tier the owner allowed so the scope and design reflect the whole system. Launch with the account and model selected in the routing line. If the owner's named research model is unavailable, say so before spending on a substitute. Use an account default only when it fits the allowed tier and the owner's model choice.
 
 Before the first strong-tier choice, read notes and the current conversation for an answer. If none exists, ask once: “Stronger models can cost more. May I use them for reviews, design and planning?” Wait for the answer. Save a free-form line in owner notes, such as “Strong models are allowed for reviews and design.” Save a refusal too, such as “Use each agent's default model; do not choose stronger models.” On refusal, pass no model flag. Never ask again while notes hold an answer; only a later owner change replaces it.
 
