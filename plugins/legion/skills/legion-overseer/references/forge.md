@@ -14,7 +14,9 @@ After the branch exists: if it has no commit of its own, make an empty start com
 | --- | --- |
 | GitHub | `gh pr create --draft --base <base> --title "<conventional subject>" --body-file <page>` |
 | GitLab | `glab mr create --draft --target-branch <base> --title "<conventional subject>" --description "$(cat <page>)"` |
+| GitLab (PowerShell) | `glab mr create --draft --target-branch <base> --title "<conventional subject>" --description (Get-Content -Raw <page>)` |
 | Azure DevOps | `az repos pr create --draft true --target-branch <base> --title "<conventional subject>" --description "$(cat <page>)"` |
+| Azure DevOps (PowerShell) | `az repos pr create --draft true --target-branch <base> --title "<conventional subject>" --description (Get-Content -Raw <page>)` |
 
 The title is a conventional commit subject. Keep the page file under `.legion/temp/`.
 
@@ -26,7 +28,9 @@ The description is the purpose in one or two plain sentences, then the numbered 
 | --- | --- |
 | GitHub | `gh pr edit <pr> --body-file <page>` |
 | GitLab | `glab mr update <mr> --description "$(cat <page>)"` |
+| GitLab (PowerShell) | `glab mr update <mr> --description (Get-Content -Raw <page>)` |
 | Azure DevOps | `az repos pr update --id <pr> --description "$(cat <page>)"` |
+| Azure DevOps (PowerShell) | `az repos pr update --id <pr> --description (Get-Content -Raw <page>)` |
 
 This is an edit, never a push, so it starts no CI run. Task commits stay local until the next authorized push, as [pending results](pending-results.md) says. Run the same push check on the page before every write.
 
