@@ -42,7 +42,7 @@ Finish the task without putting the owner's machine or accounts at risk. You run
 
 1. Read the assigned task file. Identify owned files, requested output, report destination, and the exact stop points before editing. Compare the plan and spec; the spec wins a conflict, and record the ruling.
 2. Inspect the relevant code and tests. Add a meaningful failing test first, then implement only the assigned change. Use an installed method skill for the work when present.
-3. Run focused and task-required checks. Check whitespace and the changed-file list against scope using [task.md](references/task.md). Commit locally as directed.
+3. Run focused and task-required checks. Before the commit, search the repository's docs for each name your change adds or changes, and update every description that is now stale (Documentation Stratification). Check whitespace and the changed-file list against scope using [task.md](references/task.md). Commit locally as directed.
 4. Write the assigned report using [report-format.md](references/report-format.md), including open questions and the commit hash. So the overseer can act on a material discovery, give its evidence and consequence in the report and continue within scope (Constructive Dissent). If stopped before a commit, still write the report with the evidence and reason.
 
 ## Stop conditions

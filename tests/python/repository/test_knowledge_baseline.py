@@ -75,6 +75,7 @@ def test_checkpoint_carries_the_method_index_and_full_methods_verbatim() -> None
         ("legion-member/SKILL.md", "Repository layout", "Repository Topology", 1),
         ("legion-overseer/references/reviews.md", "Repository layout", "Repository Topology", 1),
         ("legion-member/SKILL.md", "Documentation", "Documentation Stratification", 2),
+        ("legion-overseer/references/reviews.md", "Documentation", "Documentation Stratification", 1),
         ("legion-member/SKILL.md", "Requested work", "Constructive Dissent", 1),
     ],
 )
@@ -169,6 +170,14 @@ def test_task_brief_step_places_files_and_docs_by_method() -> None:
         "that describes the changed behavior in the file scope (Repository Topology, Documentation Stratification)."
     )
     assert sentence in content
+
+
+def test_member_checks_docs_before_commit_and_overseer_review_applies_the_checks() -> None:
+    member = (SKILLS / "legion-member/SKILL.md").read_text(encoding="utf-8")
+    assert "search the repository's docs for each name your change adds or changes" in member
+    assert "update every description that is now stale (Documentation Stratification)" in member
+    loop = (SKILLS / "legion-overseer/references/task-loop.md").read_text(encoding="utf-8")
+    assert 'applying the "Repository layout" and "Documentation" checks in [reviews.md]' in loop
 
 
 def test_every_overseer_take_over_step_starts_its_own_line() -> None:
