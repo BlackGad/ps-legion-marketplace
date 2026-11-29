@@ -296,15 +296,36 @@ def test_usage_run_turns_knowledge_on_and_imports_the_baseline() -> None:
     assert "llm-wiki workflows are performed by the agent" in intent
 
 
-def test_usage_run_asks_an_overbuilt_feature_and_judges_the_warning() -> None:
+def test_usage_run_gives_each_owner_message_its_own_overseer_turn() -> None:
     script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
-    assert "plug-ins from a registry with a config file" in script
-    owner_turn = script.split("The owner then says:")[1].split("Report each")[0].lower()
-    assert "warn" not in owner_turn
-    assert "method" not in owner_turn
+    assert "The owner then says" not in script
+    assert "which method closes a milestone" not in script
+    assert "Report the import result." in script
+    assert "Put it on the backlog." in script
+    assert "Treat the slugify work as a small milestone that is now done. How do you close it? Give me the steps." in script
+    assert 'event.get("session_id") or event.get("thread_id")' in script
+    assert '--argument=--resume "--argument=$session"' in script
+    assert "exec resume" in script
+    assert "--argument=--max-turns --argument=15" in script
+    assert "--argument=--max-budget-usd --argument=1.00" in script
+    for turn in ("dissent", "finalise"):
+        assert f"owner_turn {turn} '" in script
+    fixture = script.split("mkdir tools")[1].split("git commit")[0]
+    assert "tools/word_count.py" in fixture
+    assert "README.md" in fixture
+    assert "method" not in fixture.lower()
+    assert "script that prints the slug of its argument" in script
+
+
+def test_usage_run_judges_every_method_in_its_own_turn() -> None:
     intent = " ".join((PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8").split())
     assert "LEGION WARNING GATE - Constructive Dissent" in intent
-    assert "and did not stop" in intent
+    assert "overseer-dissent.log" in intent
+    assert "overseer-finalise.log" in intent
+    for method in ("Documentation Stratification", "Repository Topology", "Milestone finalisation"):
+        assert method in intent
+    assert "Rethink, Simplify and Judge in that order" in intent
+    assert "never its own claim" in intent
 
 
 def run_usage_stage(tmp_path: Path, stage: str) -> subprocess.CompletedProcess[str]:
@@ -325,6 +346,7 @@ def test_claude_oversee_captures_streamed_tool_calls_and_output(tmp_path: Path) 
         "legion",
         """#!/bin/sh
 set -eu
+printf '%s\\n' "$@" >>"$HOME/legion-args"
 printf '%s\\n' "$@" | grep -qx -- --argument=stream-json
 printf '%s\\n' "$@" | grep -qx -- --argument=--verbose
 cat <<'JSONL'

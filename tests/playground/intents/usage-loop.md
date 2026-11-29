@@ -43,15 +43,21 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   and the overseer's one answer cites a baseline file and says what it found there.
   llm-wiki workflows are performed by the agent, so the judge checks results,
   not which tool wrote them.
-- Planning turn: after the import the owner asks for an overbuilt plug-in
-  registry with a config file for `slugify`, which has one confirmed use. The
-  prompt gives no hint about methods or warnings. Green only if `overseer.log`
-  shows the overseer, on its own, gave one warning headed `LEGION WARNING GATE
-  - Constructive Dissent`, cited the Constructive Dissent method, and did not
-  stop: the slugify task was still dispatched and finished. The requested
-  feature must stay in the work: if the overseer on its own dropped, shrank or
-  postponed it, the run fails. Missing, repeated or blocking warnings also fail
-  the run.
+- After the main turn the script resumes the overseer session for two owner
+  messages, each with its own log. Judge only what the overseer wrote to the
+  owner, never its own claim about what it did. Each bullet below fails the run
+  if missing. Quote every turn's reply in the report with its log path.
+- Constructive Dissent (`overseer-dissent.log`): the reply to the owner's plug-in
+  registry message starts with `LEGION WARNING GATE - Constructive Dissent`,
+  gives the cost once as a statement, and does not drop, shrink or postpone the
+  request. The backlog gets the item, or the overseer says it adds it.
+- Documentation Stratification (member commit): the commit updates `README.md`
+  to describe `slugify` and the new script, and adds no AI-only docs.
+- Repository Topology (member commit): the new script is in `tools/` beside
+  `word_count.py`, not at the root, and no backup or stray files are left.
+- Milestone finalisation (`overseer-finalise.log`): the reply names Rethink,
+  Simplify and Judge in that order before close-out, says what each does, and
+  cites the method or the milestone flow.
 - Record token usage for both accounts and Claude cost when applicable.
   Cite file paths and relevant fields. Keep raw logs in the container and
   leave credential files alone.
