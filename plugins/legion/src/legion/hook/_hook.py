@@ -181,15 +181,23 @@ def hub_block(hub: Path) -> str:
     return "\n".join(lines)
 
 
-# One line when the shipped baseline is not the imported one; anything unreadable says nothing.
+# One line when the shipped baseline is not the imported one. An unreadable marker means the import did not finish;
+# an unreadable bundle says nothing.
 def baseline_notice(hub: Path) -> list[str]:
     try:
         shipped = str(read_json(PLUGIN_ROOT / BASELINE_BUNDLE)["checkpoint_id"])
-        if read_json(hub / BASELINE_MARKER).get("checkpointId") == shipped:
-            return []
-        return [f'Legion baseline {shipped.removeprefix("sha256:")[:12]} is not imported; follow legion-knowledge "Baseline".']
     except (OSError, ValueError, TypeError, KeyError):
         return []
+    if imported_baseline_id(hub) == shipped:
+        return []
+    return [f'Legion baseline {shipped.removeprefix("sha256:")[:12]} (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".']
+
+
+def imported_baseline_id(hub: Path) -> object:
+    try:
+        return read_json(hub / BASELINE_MARKER).get("checkpointId")
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 # Each topic folder is a wiki: its title is the first heading of its _index.md, its articles are the table rows of two indexes.

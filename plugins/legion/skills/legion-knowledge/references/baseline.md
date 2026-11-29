@@ -3,7 +3,7 @@
 Use the hub announced by the session-start hook or resolve it as in [consult.md](consult.md). If the hub or wiki plugin is missing, report the pending result below and stop the import. The hook displays this notice with a 12-digit hex ID.
 
 ```text
-Legion baseline <id> is not imported; follow legion-knowledge "Baseline".
+Legion baseline <id> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".
 ```
 
 The bundle is `baseline/docs/knowledge/legion-baseline/` under the installed `legion-knowledge` skill directory. The helper is `bin/llm-wiki` under the installed wiki plugin root. Use the named wiki workflows or their conversational equivalents.

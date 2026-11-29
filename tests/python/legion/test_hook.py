@@ -379,7 +379,7 @@ def mark_baseline(hub: Path, text: str) -> None:
 
 
 SHIPPED_ID = "sha256:" + "0123456789abcdef" * 4
-BASELINE_LINE = 'Legion baseline 0123456789ab is not imported; follow legion-knowledge "Baseline".'
+BASELINE_LINE = 'Legion baseline 0123456789ab (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".'
 
 
 def test_pending_baseline_is_flagged_without_a_marker(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
@@ -412,14 +412,14 @@ def test_members_get_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bu
     assert "is not imported" not in text
 
 
-@pytest.mark.parametrize("marker", ["{broken", "[]"])
-def test_unreadable_marker_prints_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bundle: Path, marker: str) -> None:
+@pytest.mark.parametrize("marker", ["{broken", "[]", "{}"])
+def test_unreadable_marker_counts_as_not_imported(repo: Path, tmp_path: Path, no_baseline_bundle: Path, marker: str) -> None:
     ship_baseline(no_baseline_bundle, SHIPPED_ID)
     home = tmp_path / "home"
     mark_baseline(make_hub(home, {}), marker)
     text = mode_text(repo, {"LEGION_HOME": str(home)})
     assert text.startswith(ORCHESTRATED)
-    assert "is not imported" not in text
+    assert text.splitlines()[-1] == BASELINE_LINE
 
 
 def test_unreadable_bundle_prints_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
