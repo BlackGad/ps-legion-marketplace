@@ -12,10 +12,10 @@ from pydantic import (
     ValidationError,
 )
 
+from legion.core._run import RunResult
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits.limit_probes._ping import (
     LimitRow,
-    Ping,
     format_reset_time,
     format_used_percent,
     ping,
@@ -44,18 +44,18 @@ class StreamMessage(BaseModel):
     errors: list[str] | None = None
 
 
-class MemberStream:
+class ClaudeStream:
     def __init__(self) -> None:
         self.result: str | None = None
         self.session_id: str | None = None
         self.reading: tuple[list[LimitRow], float] | None = None
 
-    def read(self, stream: IO[bytes], sink: IO[bytes]) -> None:
+    def read(self, stream: Iterable[bytes], sink: IO[bytes] | None = None) -> None:
         for line in stream:
             try:
                 message = StreamMessage.model_validate_json(line)
             except ValidationError:
-                if not line.lstrip().startswith(b"{"):
+                if sink is not None and not line.lstrip().startswith(b"{"):
                     sink.write(line)
                     sink.flush()
                 continue
@@ -71,25 +71,14 @@ def read(command: AccountCommand, _folder: Path, timeout: float) -> list[LimitRo
     return rows(ping(command, ARGUMENTS, timeout))
 
 
-def rows(result: Ping) -> list[LimitRow]:
-    if info := _last_rate_limit_info(result.output.splitlines()):
-        return _info_rows(info)
+def rows(result: RunResult) -> list[LimitRow]:
+    stream = ClaudeStream()
+    stream.read(result.output.encode("utf-8").splitlines())
+    if stream.reading is not None:
+        return stream.reading[0]
     if result.exit_code == 0:
         return [LimitRow(status="no limit readout")]
     return [LimitRow(status=ping_failure(result, "usage limit|rate limit"))]
-
-
-# A line that is not an event of the expected shape is skipped.
-def _last_rate_limit_info(lines: Iterable[str]) -> Optional[RateLimitInfo]:
-    info = None
-    for line in lines:
-        try:
-            event = StreamMessage.model_validate_json(line)
-        except ValidationError:
-            continue
-        if event.type == "rate_limit_event" and event.rate_limit_info:
-            info = event.rate_limit_info
-    return info
 
 
 def _info_rows(info: RateLimitInfo) -> list[LimitRow]:

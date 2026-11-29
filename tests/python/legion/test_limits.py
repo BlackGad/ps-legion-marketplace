@@ -8,7 +8,6 @@ import time
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from collections.abc import Mapping, Sequence
 from typing import (
     Any,
     Optional,
@@ -26,17 +25,17 @@ from legion.core._settings_models import Agent
 from legion.services.limits.limit_probes import (
     LimitsError,
     LimitRow,
-    _ping,
     account_rows,
     claude,
     codex,
 )
 from legion.services.limits import limits
-from legion.services.limits.limit_probes._ping import Ping, format_used_percent
+from legion.services.limits.limit_probes._ping import format_used_percent
 
 FIXTURES = REPO / "tests" / "fixtures" / "limits"
 FAKE_CLI = Path(__file__).with_name("limits_fake_cli.py")
 ACCESS_VALUE = "fake-access-value"
+SESSION_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 TOKEN_ARGUMENTS = ["account", "get-access-token", "--resource", "https://cognitiveservices.azure.com", "-o", "json"]
 CONFIG_ENVIRONMENT = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}
 FOUNDRY = {"kind": "foundry", "endpoint": "https://my-resource.cognitiveservices.azure.com", "default": "model-a", "deployments": [{"name": "model-a"}]}
@@ -301,15 +300,16 @@ def test_codex_ping_stops_when_git_init_fails(bench: Bench, fake: dict[str, str]
 
 def test_codex_init_and_ping_share_one_deadline(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     timeouts: list[float] = []
-    real_run = _ping.run_command
+    communicate = subprocess.Popen.communicate
 
-    def spy(command: str, arguments: Sequence[str], timeout: Optional[float] = None, env: Optional[Mapping[str, str]] = None, cwd: Optional[Path] = None) -> RunResult:
+    def record_deadline(process, input=None, timeout=None):
         assert timeout is not None
         timeouts.append(timeout)
-        time.sleep(1)
-        return real_run(command, arguments, timeout=timeout, env=env, cwd=cwd)
+        if len(timeouts) == 1:
+            time.sleep(1)
+        return communicate(process, input=input, timeout=timeout)
 
-    monkeypatch.setattr(_ping, "run_command", spy)
+    monkeypatch.setattr(subprocess.Popen, "communicate", record_deadline)
     bench.fake(SESSION=str(FIXTURES / "codex-session.jsonl"))
     bench.rows("codex-a", "codex", timeout=30)
     assert len(timeouts) == 2
@@ -332,24 +332,20 @@ def test_codex_never_reuses_another_sessions_windows(tmp_path: Path, exit_code: 
     sessions = tmp_path / "codex" / "sessions"
     sessions.mkdir(parents=True)
     (sessions / "old.jsonl").write_text((FIXTURES / "codex-session.jsonl").read_text(encoding="utf-8"), encoding="utf-8")
-    probe = tmp_path / "probe"
-    probe.mkdir()
-    ping = Ping(exit_code=exit_code, output="", error="probe failed", timed_out=timed_out, folder=probe.resolve())
-    assert codex.rows(ping, tmp_path / "codex") == [LimitRow(status=expected)]
+    ping = RunResult(exit_code=exit_code, output="", error="probe failed", timed_out=timed_out)
+    assert codex.rows(ping, tmp_path / "codex", datetime.now(UTC)) == [LimitRow(status=expected)]
 
 
-def test_codex_matches_a_session_named_through_a_link(fence: Fence) -> None:
-    # The session names the probe through the fence's linked home; the ping folder is the physical path.
-    probe = fence.temp / "legion-limits-linked"
-    probe.mkdir()
-    sessions = fence.temp / "codex" / "sessions"
-    sessions.mkdir(parents=True)
-    records = (FIXTURES / "codex-session.jsonl").read_text(encoding="utf-8").splitlines()[1:]
-    metadata = json.dumps({"type": "session_meta", "payload": {"cwd": str(probe)}})
-    (sessions / "probe.jsonl").write_text("\n".join([metadata, *records]) + "\n", encoding="utf-8")
-    assert probe.resolve() != probe
-    rows = codex.rows(Ping(exit_code=0, output="", error="", timed_out=False, folder=probe.resolve()), fence.temp / "codex")
-    assert [(row.window, row.used) for row in rows] == [("5h", "12%"), ("7d", "40%")]
+def test_codex_refuses_a_linked_session_file(fence: Fence) -> None:
+    started = datetime.now(UTC)
+    session = codex_session(fence.temp / "outside")
+    linked = fence.temp / "codex" / "sessions" / session.name
+    linked.parent.mkdir(parents=True)
+    try:
+        linked.symlink_to(session)
+    except OSError as error:
+        pytest.skip(f"file symlinks unavailable: {error}")
+    assert codex.member_reading(linked.parent.parent, SESSION_ID, started) is None
 
 
 @pytest.mark.parametrize(("minutes", "expected"), [(300, "5h"), (10080, "7d"), (90, "90m"), (None, "primary")])
@@ -524,31 +520,34 @@ def test_json_row_has_used_and_left() -> None:
     assert LimitRow(window="5h", used="38%").model_dump(mode="json") == {"window": "5h", "used": "38%", "left": "62%", "resets": "unknown", "status": "unknown"}
 
 
-def test_codex_skips_unreadable_session_lines(tmp_path: Path) -> None:
-    probe = tmp_path / "probe"
-    probe.mkdir()
-    sessions = tmp_path / "codex" / "sessions"
-    (sessions / "0-folder.jsonl").mkdir(parents=True)
-    (sessions / "a-broken.jsonl").write_text("not json\n", encoding="utf-8")
-    (sessions / "b-list.jsonl").write_text("[1]\n", encoding="utf-8")
-    metadata = json.dumps({"type": "session_meta", "payload": {"cwd": str(probe)}})
-    records = (FIXTURES / "codex-session.jsonl").read_text(encoding="utf-8").splitlines()[1:]
-    (sessions / "c-probe.jsonl").write_text("\n".join([metadata, *records, '{"rate_limits": broken', '["rate_limits"]']) + "\n", encoding="utf-8")
-    rows = codex.rows(Ping(exit_code=0, output="", error="", timed_out=False, folder=probe.resolve()), tmp_path / "codex")
-    assert [(row.window, row.used) for row in rows] == [("5h", "12%"), ("7d", "40%")]
+def codex_session(folder: Path, suffix: str = "", session: str = SESSION_ID) -> Path:
+    path = folder / "sessions" / f"rollout-2026-11-22T00-00-00-{SESSION_ID}{suffix}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    metadata = {"type": "session_meta", "payload": {"id": session}}
+    fixture = (FIXTURES / "codex-session.jsonl").read_text(encoding="utf-8").splitlines()[1:]
+    records = [{"timestamp": datetime.now(UTC).isoformat(), **json.loads(line)} for line in fixture]
+    path.write_text("".join(json.dumps(record) + "\n" for record in [metadata, *records]), encoding="utf-8")
+    return path
 
 
-def test_codex_reads_past_session_files_it_cannot_read_or_decode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    probe = tmp_path / "probe"
-    probe.mkdir()
-    sessions = tmp_path / "codex" / "sessions"
-    sessions.mkdir(parents=True)
-    (sessions / "a-binary.jsonl").write_bytes(b"\xff\xfe not utf-8\n")
-    locked = sessions / "b-locked.jsonl"
-    locked.write_text("{}\n", encoding="utf-8")
-    metadata = json.dumps({"type": "session_meta", "payload": {"cwd": str(probe)}})
-    records = (FIXTURES / "codex-session.jsonl").read_text(encoding="utf-8").splitlines()[1:]
-    (sessions / "c-probe.jsonl").write_text("\n".join([metadata, *records]) + "\n", encoding="utf-8")
+def test_codex_keeps_the_latest_valid_record(tmp_path: Path) -> None:
+    started = datetime.now(UTC)
+    path = codex_session(tmp_path)
+    later = {"timestamp": datetime.now(UTC).isoformat(), "rate_limits": {"primary": {"used_percent": 77.0, "window_minutes": 300}}}
+    with path.open("a", encoding="utf-8") as lines:
+        lines.write(json.dumps(later) + '\n{"rate_limits": broken\n["rate_limits"]\n')
+    reading = codex.member_reading(tmp_path, SESSION_ID, started)
+    assert reading is not None
+    assert [(row.window, row.used) for row in reading[0]] == [("5h", "77%")]
+
+
+def test_codex_reads_past_unusable_session_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    started = datetime.now(UTC)
+    codex_session(tmp_path, "_valid")
+    wrong_id = codex_session(tmp_path, "_wrong-id", session="other")
+    wrong_id.write_text(wrong_id.read_text(encoding="utf-8").replace('"used_percent": 12', '"used_percent": 99'), encoding="utf-8")
+    codex_session(tmp_path, "_binary").write_bytes(b"\xff\xfe not utf-8\n")
+    locked = codex_session(tmp_path, "_locked")
     real_open = Path.open
 
     def refuse_locked(path: Path, *args: Any, **kwargs: Any) -> Any:
@@ -557,45 +556,9 @@ def test_codex_reads_past_session_files_it_cannot_read_or_decode(tmp_path: Path,
         return real_open(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", refuse_locked)
-    rows = codex.rows(Ping(exit_code=0, output="", error="", timed_out=False, folder=probe.resolve()), tmp_path / "codex")
-    assert [(row.window, row.used) for row in rows] == [("5h", "12%"), ("7d", "40%")]
-
-
-def test_codex_reads_past_session_files_whose_metadata_is_refused(tmp_path: Path) -> None:
-    probe = tmp_path / "probe"
-    probe.mkdir()
-    sessions = tmp_path / "codex" / "sessions"
-    sessions.mkdir(parents=True)
-    refused = sessions / "a-refused.jsonl"
-    refused.write_text("{}\n", encoding="utf-8")
-    metadata = json.dumps({"type": "session_meta", "payload": {"cwd": str(probe)}})
-    records = (FIXTURES / "codex-session.jsonl").read_text(encoding="utf-8").splitlines()[1:]
-    (sessions / "b-probe.jsonl").write_text("\n".join([metadata, *records]) + "\n", encoding="utf-8")
-    real_stat = Path.stat
-
-    def refuse_metadata(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
-        if path == refused:
-            raise PermissionError(13, "Permission denied")
-        return real_stat(path, follow_symlinks=follow_symlinks)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(Path, "stat", refuse_metadata)
-        rows = codex.rows(Ping(exit_code=0, output="", error="", timed_out=False, folder=probe.resolve()), tmp_path / "codex")
-    assert [(row.window, row.used) for row in rows] == [("5h", "12%"), ("7d", "40%")]
-
-
-# Only the latest valid record counts; a later record of another shape does not hide it.
-def test_codex_keeps_the_latest_valid_record(tmp_path: Path) -> None:
-    probe = tmp_path / "probe"
-    probe.mkdir()
-    sessions = tmp_path / "codex" / "sessions"
-    sessions.mkdir(parents=True)
-    metadata = json.dumps({"type": "session_meta", "payload": {"cwd": str(probe)}})
-    records = (FIXTURES / "codex-session.jsonl").read_text(encoding="utf-8").splitlines()[1:]
-    later = json.dumps({"rate_limits": {"primary": {"used_percent": 77.0, "window_minutes": 300}}})
-    (sessions / "probe.jsonl").write_text("\n".join([metadata, *records, later, '{"rate_limits": broken']) + "\n", encoding="utf-8")
-    rows = codex.rows(Ping(exit_code=0, output="", error="", timed_out=False, folder=probe.resolve()), tmp_path / "codex")
-    assert [(row.window, row.used) for row in rows] == [("5h", "77%")]
+    reading = codex.member_reading(tmp_path, SESSION_ID, started)
+    assert reading is not None
+    assert [(row.window, row.used) for row in reading[0]] == [("5h", "12%"), ("7d", "40%")]
 
 
 def test_foundry_az_that_never_answers_is_stopped(bench: Bench) -> None:
@@ -651,15 +614,25 @@ def test_ping_requires_one_account(bench: Bench, capsys: pytest.CaptureFixture[s
     assert not list(bench.logs.iterdir())
 
 
-def test_ping_saves_last_reading(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+def test_ping_saves_last_reading(bench: Bench, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     bench.fake(CLAUDE_STDOUT=str(FIXTURES / "claude-stream.jsonl"))
     arguments = ["--home", str(bench.home), "limits", "--id", "claude-a"]
     assert run([*arguments, "--ping"]) == 0
-    capsys.readouterr()
+    assert capsys.readouterr().err == "Checking claude-a...\n"
+    reading = bench.home / ".legion" / "temp" / "limits" / "claude-a.json"
+    saved = reading.read_bytes()
+    assert set(json.loads(saved)) == {"observed_at", "rows"}
+
+    failure = tmp_path / "failure.txt"
+    failure.write_text("private diagnostic", encoding="utf-8")
+    bench.fake(CLAUDE_STDOUT="", CLAUDE_STDERR=str(failure), CLAUDE_EXIT="1")
+    assert run([*arguments, "--ping"]) == 0
+    assert "ping failed: private diagnostic" in capsys.readouterr().out
+    assert reading.read_bytes() == saved
     assert run(arguments) == 0
     assert "31% left, just now" in capsys.readouterr().out
-    assert len(bench.calls("claude")) == 1
+    assert len(bench.calls("claude")) == 2
 
 
 def member_run(bench: Bench, tool: str, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -677,8 +650,7 @@ def member_run(bench: Bench, tool: str, *arguments: str) -> subprocess.Completed
 
 def test_codex_member_caches_only_its_session_without_a_ping(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
-    session = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-    bench.fake(CODEX_SESSION=str(FIXTURES / "codex-session.jsonl"), SESSION_ID=session, CONCURRENT="1")
+    bench.fake(CODEX_SESSION=str(FIXTURES / "codex-session.jsonl"), SESSION_ID=SESSION_ID, CONCURRENT="1")
     result = member_run(bench, "codex", "exec", "-")
     assert result.returncode == 0, result.stderr
     assert run(["--home", str(bench.home), "limits", "--id", "codex-a"]) == 0
@@ -748,23 +720,21 @@ def test_limits_takes_at_most_one_named_account_and_no_other_flags(bench: Bench,
 
 
 # A line whose shape does not match is skipped like unreadable JSON; the last readable event still counts.
-def test_claude_skips_an_event_of_the_wrong_shape(tmp_path: Path) -> None:
+def test_claude_skips_an_event_of_the_wrong_shape() -> None:
     good = (FIXTURES / "claude-stream.jsonl").read_text(encoding="utf-8")
     wrong = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": "high", "resetsAt": "tomorrow"}}}})
-    rows = claude.rows(Ping(exit_code=0, output=good + wrong + "\n", error="", timed_out=False, folder=tmp_path))
+    rows = claude.rows(RunResult(exit_code=0, output=good + wrong + "\n", error="", timed_out=False))
     assert [(row.window, row.used) for row in rows] == [("five_hour", "69%"), ("seven_day", "55%")]
-    assert claude.rows(Ping(exit_code=0, output=wrong + "\n", error="", timed_out=False, folder=tmp_path)) == [LimitRow(status="no limit readout")]
+    assert claude.rows(RunResult(exit_code=0, output=wrong + "\n", error="", timed_out=False)) == [LimitRow(status="no limit readout")]
 
 
 def test_codex_skips_limits_of_the_wrong_shape(tmp_path: Path) -> None:
-    probe = tmp_path / "probe"
-    probe.mkdir()
-    sessions = tmp_path / "codex" / "sessions"
-    sessions.mkdir(parents=True)
-    metadata = json.dumps({"type": "session_meta", "payload": {"cwd": str(probe)}})
-    wrong = json.dumps({"payload": {"rate_limits": {"primary": {"used_percent": "lots", "resets_at": "soon"}}}})
-    (sessions / "probe.jsonl").write_text(metadata + "\n" + wrong + "\n", encoding="utf-8")
-    assert codex.rows(Ping(exit_code=0, output="", error="", timed_out=False, folder=probe.resolve()), tmp_path / "codex") == [LimitRow(status="no limit readout")]
+    started = datetime.now(UTC)
+    path = codex_session(tmp_path)
+    metadata = path.read_text(encoding="utf-8").splitlines()[0]
+    wrong = json.dumps({"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": "lots", "resets_at": "soon"}}}})
+    path.write_text(metadata + "\n" + wrong + "\n", encoding="utf-8")
+    assert codex.member_reading(tmp_path, SESSION_ID, started) is None
 
 
 @pytest.mark.parametrize("answer", ['{"accessToken": 42}', '{"accessToken": ""}', "[]"])

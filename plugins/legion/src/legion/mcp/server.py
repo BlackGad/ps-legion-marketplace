@@ -7,10 +7,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import (
-    Annotated,
-    Optional,
-)
+from typing import Optional
 
 import anyio
 import psutil
@@ -20,10 +17,7 @@ from anyio.abc import (
 )
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import (
-    Field,
-    TypeAdapter,
-)
+from pydantic import TypeAdapter
 
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
@@ -38,10 +32,10 @@ STOP_GRACE_SECONDS = 2.0
 
 # Each tool call runs the matching CLI as one child process, so cancelling a call means ending that process tree.
 # The child gets its own temporary folder; it is removed after the child ends, even when the child was killed.
-async def _run_cli(arguments: list[str], home: Optional[Path], cwd: Optional[Path] = None, *, timeout: float | None = None) -> bytes:
+async def _run_cli(arguments: list[str], home: Optional[Path], cwd: Optional[Path] = None) -> bytes:
     if os.environ.get("LEGION_ROLE") == "member" or os.environ.get("LEGION_TASK"):
         raise ValueError("Legion members do not use MCP tools")
-    deadline = anyio.current_time() + (CALL_BUDGET if timeout is None else min(CALL_BUDGET, timeout))
+    deadline = anyio.current_time() + CALL_BUDGET
     temp = Path(tempfile.mkdtemp(prefix="legion-mcp-"))
     try:
         return await _run_child(arguments, home, cwd, {**os.environ, "TEMP": str(temp), "TMP": str(temp), "TMPDIR": str(temp)}, deadline)
@@ -110,11 +104,11 @@ def build(home: Optional[Path] = None) -> FastMCP:
         description="Read live member counts and the last saved usage reading for named accounts. Does not launch account programs.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
-    async def limits(accounts: list[str], timeout: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 120) -> list[AccountLimits]:
+    async def limits(accounts: list[str]) -> list[AccountLimits]:
         arguments = ["limits", "--json"]
         for account in accounts:
             arguments += ["--id", account]
-        return TypeAdapter(list[AccountLimits]).validate_json(await _run_cli(arguments, home, timeout=timeout))
+        return TypeAdapter(list[AccountLimits]).validate_json(await _run_cli(arguments, home))
 
     return server
 

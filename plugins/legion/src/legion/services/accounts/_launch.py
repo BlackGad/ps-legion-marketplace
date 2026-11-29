@@ -1,7 +1,6 @@
 # Start an overseer or member in its own account's config folder and track the run.
 
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -18,7 +17,7 @@ import psutil
 from legion.core import _process, _settings_io, _stop_event
 from legion.core._home import home_path
 from legion.core._run import _cmd_line
-from legion.services.accounts._account_command import account_command
+from legion.services.accounts._account_command import account_command, reported_session_id
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry.copilot import write_provider
 from legion.services.limits._readings import save_reading
@@ -36,31 +35,22 @@ def _foreground() -> bool:
         return False
 
 
-# A session or thread id as the tools print it, such as "session id: <uuid>" or {"session_id": "<uuid>"}.
-UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-SESSION_ID = re.compile(rf"(?:session|thread)[ _-]?id\W{{1,4}}({UUID})", re.IGNORECASE)
-CODEX_SESSION = re.compile(rf"session id: ({UUID})", re.IGNORECASE)
 READER_SECONDS = 5
 
 
 # Copies what the account's program prints to ours unchanged, and keeps the last session id it printed.
-def _copy(stream: IO[bytes], sink: IO[bytes], session: list[str], codex_session: list[str] | None) -> None:
+def _copy(stream: IO[bytes], sink: IO[bytes], session: list[str]) -> None:
     for line in stream:
         sink.write(line)
         sink.flush()
-        text = line.decode("utf-8", errors="replace")
-        if codex_session is not None and not codex_session and (match := CODEX_SESSION.fullmatch(text.strip())):
-            codex_session.append(match[1].lower())
-        ids = SESSION_ID.findall(text)
-        if ids:
-            session[:] = [ids[-1]]
+        if session_id := reported_session_id(line.decode("utf-8", errors="replace")):
+            session[:] = [session_id]
 
 
 # A terminal stays attached to the program itself; a redirected stream passes through legion, which reads the session id from it.
 def _start_readers(
     child: "subprocess.Popen[bytes]",
     session: list[str],
-    codex_session: list[str] | None,
     read_claude: Callable[[IO[bytes], IO[bytes]], None] | None,
 ) -> list[threading.Thread]:
     readers: list[threading.Thread] = []
@@ -69,7 +59,7 @@ def _start_readers(
             if sink is sys.stdout and read_claude is not None:
                 reader = threading.Thread(target=read_claude, args=(stream, sink.buffer), daemon=True)
             else:
-                reader = threading.Thread(target=_copy, args=(stream, sink.buffer, session, codex_session if sink is sys.stderr else None), daemon=True)
+                reader = threading.Thread(target=_copy, args=(stream, sink.buffer, session), daemon=True)
             reader.start()
             readers.append(reader)
     return readers
@@ -121,8 +111,8 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
     member = child_env.get("LEGION_ROLE", "").lower() == "member"
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     stream_json = "--output-format=stream-json" in arguments or ("--output-format", "stream-json") in pairwise(arguments)
-    claude_stream = claude.MemberStream() if member and agent.tool == "claude" and stream_json else None
-    codex_session: list[str] | None = [] if member and agent.tool == "codex" and agent.provider is None else None
+    claude_stream = claude.ClaudeStream() if member and agent.tool == "claude" and stream_json else None
+    read_codex_usage = member and agent.tool == "codex" and agent.provider is None
     path = command.provider_file[0] if command.provider_file else None
     ready = threading.Event()
     identity: psutil.Process | None = None
@@ -145,7 +135,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
                 if sys.platform == "win32" and Path(line[0]).suffix.lower() in (".cmd", ".bat"):
                     line = _cmd_line(line)
                 stdout = None if sys.stdout.isatty() and claude_stream is None else subprocess.PIPE
-                stderr = None if sys.stderr.isatty() and codex_session is None else subprocess.PIPE
+                stderr = None if sys.stderr.isatty() and not read_codex_usage else subprocess.PIPE
                 started = datetime.now(UTC)
                 child = subprocess.Popen(line, cwd=cwd, env=child_env, stdout=stdout, stderr=stderr)
                 with suppress(psutil.NoSuchProcess):
@@ -153,7 +143,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
             finally:
                 ready.set()
             session: list[str] = []
-            readers = _start_readers(child, session, codex_session, claude_stream.read if claude_stream else None)
+            readers = _start_readers(child, session, claude_stream.read if claude_stream else None)
             code = _wait(child)
             for reader in readers:
                 reader.join(READER_SECONDS)
@@ -166,8 +156,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
                     sys.stdout.buffer.flush()
                 session_id = claude_stream.session_id or session_id
                 reading = claude_stream.reading
-            elif codex_session:
-                session_id = codex_session[0]
+            elif read_codex_usage and session_id:
                 folder = home_path(agent.config_dir, home)
                 reading = codex.member_reading(folder, session_id, started)
             if reading is not None:

@@ -214,7 +214,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove legion (running sessions are stopped first); purge also removes settings, notes and legion-made logins |
 | `legion help` | Show this list |
 
-Legion saves readings under `~/.legion/temp/limits/`. Codex reads the member's own session file, and Claude reads the event stream while writing the final response as the Markdown report fallback. Claude and Codex show `unknown` until a reading is available. Foundry shows `pay per use` and the saved default deployment. Copilot shows `no readout`. JSON and the MCP limits tool include `running`, `observed_at` (Unix seconds), and the `used` and `left` values for each window.
+Legion saves readings under `~/.legion/temp/limits/`. Codex finds the session file by the ID reported by that run or ping. Claude reads usage events from the stream and writes the final response as the Markdown report fallback for members. Failed ping diagnostics are omitted from saved readings. Claude and Codex show `unknown` until a reading is available. Foundry shows `pay per use` and the saved default deployment. Copilot shows `no readout`. JSON and the MCP limits tool include `running`, `observed_at` (Unix seconds), and the `used` and `left` values for each window.
 
 The owner command also accepts these account, channel and repository verbs:
 

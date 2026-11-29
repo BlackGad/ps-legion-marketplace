@@ -1,5 +1,5 @@
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Optional
 
@@ -42,13 +42,11 @@ def configured_accounts(home: Optional[Path]) -> list[Agent]:
     return agents
 
 
-def limits(home: Optional[Path], accounts: Sequence[str], timeout: float = DEFAULT_TIMEOUT, *, ping: Callable[[Agent], None] | None = None) -> list[AccountLimits]:
+def limits(home: Optional[Path], accounts: Sequence[str], timeout: float = DEFAULT_TIMEOUT, *, ping: bool = False) -> list[AccountLimits]:
     if isinstance(accounts, (str, bytes)):
         raise LimitsError("pass account ids as a list or tuple")
     if not accounts:
         raise LimitsError("name at least one account")
-    if ping is not None and len(accounts) != 1:
-        raise LimitsError("--ping requires exactly one --id")
     home = legion_home(home)
     agents = {agent.id: agent for agent in configured_accounts(home)}
     # Validate the complete selection before starting any potentially billable probe.
@@ -62,8 +60,7 @@ def limits(home: Optional[Path], accounts: Sequence[str], timeout: float = DEFAU
     reports = []
     for agent in selected:
         observed_at = None
-        if ping is not None:
-            ping(agent)
+        if ping:
             rows = account_rows(agent, home, timeout)
             now = time.time()
             if save_reading(home, agent, rows, now):

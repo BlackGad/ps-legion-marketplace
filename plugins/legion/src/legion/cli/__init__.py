@@ -323,7 +323,9 @@ def limits(context: click.Context, accounts: tuple[str, ...], ping: bool, timeou
             if not accounts:
                 click.echo("No accounts yet; run legion add.")
                 return
-        reports = limits_report(context.obj, accounts, timeout, ping=(lambda agent: click.echo(f"Checking {agent.id}...", err=True)) if ping else None)
+        if ping:
+            click.echo(f"Checking {accounts[0]}...", err=True)
+        reports = limits_report(context.obj, accounts, timeout, ping=ping)
     except LimitsError as error:
         click.echo(str(error), err=True)
         context.exit(1)

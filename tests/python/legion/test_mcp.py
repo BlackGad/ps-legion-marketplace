@@ -126,14 +126,14 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
 
 
 def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--id", "claude-a", "--timeout", "5", "--json"]) == 0
+    assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--id", "claude-a", "--json"]) == 0
     expected = json.loads(capsys.readouterr().out)
 
     async def check() -> None:
         params = StdioServerParameters(command=sys.executable, args=["-m", "legion.cli", "--home", str(bench.home), "mcp"], env=dict(os.environ))
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
-            result = await session.call_tool("limits", {"accounts": ["copilot-a", "claude-a"], "timeout": 5})
+            result = await session.call_tool("limits", {"accounts": ["copilot-a", "claude-a"]})
             assert not result.isError
             # MCP structured output requires an object; the SDK wraps array results.
             assert result.structuredContent == {"result": expected}
@@ -147,18 +147,12 @@ def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.
     [
         ({}, "accounts"),
         ({"accounts": []}, "name at least one account"),
-        ({"accounts": ["claude-a", "unknown"], "timeout": 1}, "unknown account"),
+        ({"accounts": ["claude-a", "unknown"]}, "unknown account"),
         ({"accounts": "claude-a"}, "array"),
         ({"accounts": '["claude-a"]'}, "array"),
         ({"accounts": '["codex-a"]'}, "array"),
         ({"accounts": {"0": "claude-a"}}, "array"),
         ({"accounts": [42]}, "string"),
-        ({"accounts": ["claude-a"], "timeout": "1"}, "number"),
-        ({"accounts": ["claude-a"], "timeout": True}, "number"),
-        ({"accounts": ["claude-a"], "timeout": 0}, "minimum"),
-        ({"accounts": ["claude-a"], "timeout": -1}, "minimum"),
-        ({"accounts": ["claude-a"], "timeout": None}, "number"),
-        ({"accounts": ["claude-a"], "timeout": float("inf")}, "number"),
     ],
 )
 def test_invalid_limits_never_start_probes(connection: Connection, bench: Bench, arguments: dict[str, Any], message: str) -> None:

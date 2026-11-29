@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Optional
 
@@ -13,11 +13,11 @@ from pydantic import (
     ValidationError,
 )
 
-from legion.core._home import owner_path_safe, resolve_directory, same_path
-from legion.services.accounts._account_command import AccountCommand
+from legion.core._home import owner_path_safe
+from legion.core._run import RunResult
+from legion.services.accounts._account_command import AccountCommand, reported_session_id
 from legion.services.limits.limit_probes._ping import (
     LimitRow,
-    Ping,
     format_reset_time,
     format_used_percent,
     ping,
@@ -51,7 +51,6 @@ class RateLimitsRecord(BaseModel):
 
 
 class SessionPayload(BaseModel):
-    cwd: Optional[str] = None
     id: Optional[str] = None
 
 
@@ -62,10 +61,11 @@ class SessionMeta(BaseModel):
 
 # Codex needs a git folder to run.
 def read(command: AccountCommand, folder: Path, timeout: float) -> list[LimitRow]:
-    return rows(ping(command, ARGUMENTS, timeout, git=True), folder)
+    started = datetime.now(UTC)
+    return rows(ping(command, ARGUMENTS, timeout, git=True), folder, started)
 
 
-def rows(result: Ping, folder: Path) -> list[LimitRow]:
+def rows(result: RunResult, folder: Path, started: datetime) -> list[LimitRow]:
     if result.timed_out:
         return [LimitRow(status="ping timed out")]
     # A quota error names the time to try again.
@@ -76,8 +76,10 @@ def rows(result: Ping, folder: Path) -> list[LimitRow]:
         return [LimitRow(resets=retry.group(1) if retry else "unknown", status="limit reached")]
     if result.exit_code != 0:
         return [LimitRow(status=ping_failure(result, "usage limit"))]
-    limits = _session_limits(folder / "sessions", result.folder)
-    return (_window_rows(limits) if limits else []) or [LimitRow(status="no limit readout")]
+    session_id = reported_session_id(result.error) or reported_session_id(result.output)
+    if session_id and (reading := member_reading(folder, session_id, started)):
+        return reading[0]
+    return [LimitRow(status="no limit readout")]
 
 
 def _window_rows(limits: RateLimits) -> list[LimitRow]:
@@ -102,23 +104,6 @@ def window_name(minutes: Optional[int], fallback: str) -> str:
     return f"{minutes}m"
 
 
-# Only the ping's disposable working folder can identify its session; timestamps cannot.
-# A record of another shape is skipped like unreadable JSON, and a file that cannot be read or decoded like a foreign one.
-def _session_limits(sessions: Path, ping_folder: Path) -> Optional[RateLimits]:
-    for file in sorted(sessions.rglob("*.jsonl")):
-        try:
-            if not file.is_file():
-                continue
-            with file.open(encoding="utf-8") as lines:
-                if not _is_session_of(lines.readline(), ping_folder):
-                    continue
-                limits, _ = _latest_limits(lines)
-        except (OSError, UnicodeDecodeError):
-            continue
-        return limits
-    return None
-
-
 def member_reading(folder: Path, session_id: str, started: datetime) -> tuple[list[LimitRow], float] | None:
     sessions = folder / "sessions"
     latest: tuple[list[LimitRow], float] | None = None
@@ -140,7 +125,7 @@ def member_reading(folder: Path, session_id: str, started: datetime) -> tuple[li
     return latest
 
 
-def _latest_limits(lines: Iterable[str], since: datetime | None = None) -> tuple[RateLimits | None, datetime | None]:
+def _latest_limits(lines: Iterable[str], since: datetime) -> tuple[RateLimits | None, datetime | None]:
     limits = None
     observed = None
     for line in lines:
@@ -150,18 +135,9 @@ def _latest_limits(lines: Iterable[str], since: datetime | None = None) -> tuple
             record = RateLimitsRecord.model_validate_json(line)
         except ValidationError:
             continue
-        if since is not None and (record.timestamp is None or record.timestamp < since):
+        if record.timestamp is None or record.timestamp < since:
             continue
         found = (record.payload and record.payload.rate_limits) or record.rate_limits
         if found and (found.primary or found.secondary):
             limits, observed = found, record.timestamp
     return limits, observed
-
-
-def _is_session_of(first_line: str, ping_folder: Path) -> bool:
-    try:
-        metadata = SessionMeta.model_validate_json(first_line)
-    except ValidationError:
-        return False
-    cwd = metadata.payload.cwd if metadata.type == "session_meta" and metadata.payload else None
-    return bool(cwd) and same_path(resolve_directory(Path(cwd)), ping_folder)
