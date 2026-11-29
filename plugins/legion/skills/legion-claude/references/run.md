@@ -5,20 +5,22 @@ Pass a model (`--model <named-model>`) only as [model tiers](../../legion-overse
 `<command>` is the [run command](../../legion-overseer/references/task-loop.md#run-command). The overseer supplies `<repo>`, `<prompt file>`, and `<report>`, all within the assigned repository or worktree. Start there and inherit the owner's environment, including user PATH and installed tools. Use a fresh process for each task; set `LEGION_ROLE=member` and `LEGION_TASK=<prompt file>` for that process only. Use the worker profile below. From `<repo>`:
 
 ```sh
-LEGION_ROLE=member LEGION_TASK="<prompt file>" <command> -p --permission-mode bypassPermissions --strict-mcp-config < "<prompt file>" > "<report>.stdout.md"
+LEGION_ROLE=member LEGION_TASK="<prompt file>" <command> -p --permission-mode bypassPermissions --strict-mcp-config --output-format stream-json --verbose < "<prompt file>" > "<report>.stdout.md"
 ```
 
 PowerShell 7: set `$dotLegionParent` to the overseer's [`<home>`](../../legion-overseer/references/task-loop.md#run-command). Set `$account`, `$promptText`, `$repoPath` and `$report` from the assigned task. Keep the same process environment and capture stdout in `<report>.stdout.md`.
 
 ```powershell
-$promptText | & legion --home $dotLegionParent run --account $account -- -p --permission-mode bypassPermissions --strict-mcp-config > "${report}.stdout.md"
+$promptText | & legion --home $dotLegionParent run --account $account -- -p --permission-mode bypassPermissions --strict-mcp-config --output-format stream-json --verbose > "${report}.stdout.md"
 ```
 
 `--strict-mcp-config` (with no `--mcp-config`) makes the run load no MCP servers: only the overseer connects channels, and a legion run must never start a channel plugin or any other MCP server, or two programs poll one bot and the run swallows the owner's messages.
 
-Legion always uses this unsandboxed profile so it can edit, run checks, and commit using the real machine setup. Stop if it cannot be applied; do not fall back to a sandbox or provision tools. The member writes `<report>`; stdout goes to `<report>.stdout.md`, which the overseer reads only when `<report>` is missing. For a background launch, redirect stdin from the prompt file, stdout to `<report>.stdout.md`, and stderr to a separate task log; close unused stdin and wait for process completion rather than reading the log repeatedly. Do not put credentials in the prompt or log.
+Legion uses this unsandboxed profile so the member can edit, run checks and commit with the installed tools. Follow the [member host boundary](../../legion-member/SKILL.md#host-safety). Host restrictions are in the skill. Keep the account's config folder in use so Claude can load its plugin skills. Stop if the profile cannot be applied.
 
-To continue a legion task after a question, use the same account and folder with `--resume <session-id> -p --permission-mode bypassPermissions --strict-mcp-config` (or `--continue -p --permission-mode bypassPermissions --strict-mcp-config` only when the latest session is certainly the task session). Preserve the task environment and unsandboxed profile, and append its stdout to `<report>.stdout.md`. Never resume a Claude session with another account.
+The member writes `<report>`. Legion saves the usage reading from the event stream and writes the final response text to stdout. The overseer reads `<report>.stdout.md` when `<report>` is missing. For a background launch, redirect stdin from the prompt file, stdout to the fallback file and stderr to a separate task log. Close unused stdin and wait for completion. Keep credentials out of the prompt and logs.
+
+To continue a legion task after a question, use the same account and folder and add `--resume <session-id>` to the worker arguments above. Use `--continue` only when the latest session is certainly the task session. Keep the task environment and output flags, and append stdout to `<report>.stdout.md`.
 
 Tool-enforced read-only reviewer dispatch is unsupported by this adapter: no verified fresh-run or resume recipe is supplied. Stop before launching a reviewer or reviewer follow-up through this tool. A read-only prompt does not enforce access restrictions; do not reuse the legion recipe for reviews. Tell the overseer to select a routed tool with a documented enforced reviewer recipe, or ask the owner how to proceed if none is available.
 

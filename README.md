@@ -61,6 +61,8 @@ Open your AI tool and say:
 - “Continue.” / “Next milestone.”
 - “Add another legion member.”
 - “Check limits for `<account name>`.”
+
+`legion limits` shows live members per account and the age of the last saved Claude or Codex reading. The usual check sends no prompt. Use `legion limits --id <id> --ping` for a fresh check of one account. A ping can consume quota.
 - “Change my notification preferences.”
 - “Add an Azure Foundry agent.”
 - “What was learned elsewhere?”

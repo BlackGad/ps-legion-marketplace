@@ -14,7 +14,7 @@ Use this tool skill for Claude Code operations only. Load `legion-personalisatio
 - Set `LEGION_ROLE=member` and `LEGION_TASK` only for a member task using [run.md](references/run.md). Do not turn an interactive session into member mode.
 - Legion runs without a sandbox, with full user rights, so it can use the owner's installed tools; follow the legion safeguards.
 - Resume only with the same account, config directory, and repository folder. Never read credential files.
-- Ping before declaring an account out of credit. Do not infer limits from a failed long run alone.
+- Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing. A quota error from this account establishes exhaustion.
 - Run long work in a background process and wait for its completion event or process exit; do not poll its logs. Capture the report and exit status.
 - Keep fixed repository checks in the repository's script index. Do not install tools without owner approval.
 
@@ -27,7 +27,7 @@ Use this tool skill for Claude Code operations only. Load `legion-personalisatio
 
 ## Stop and verification
 
-Stop and report when the account is missing from personalisation, the task prompt or report path is unknown, or a resume would switch accounts. After a run, check its exit status and report file; after an account change, validate personalisation. Do not claim exhaustion without a ping result.
+Stop and report when the account is missing from personalisation, the task prompt or report path is unknown, or a resume would switch accounts. After a run, check its exit status and report file; after an account change, validate personalisation.
 
 ## Launcher and plugins
 

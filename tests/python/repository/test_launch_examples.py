@@ -10,7 +10,7 @@ import pytest
 from conftest import REPO
 
 WORKER_ARGS = {
-    "claude": ["-p", "--permission-mode", "bypassPermissions", "--strict-mcp-config"],
+    "claude": ["-p", "--permission-mode", "bypassPermissions", "--strict-mcp-config", "--output-format", "stream-json", "--verbose"],
     "codex": ["exec", "--dangerously-bypass-approvals-and-sandbox", "-C", "repo with spaces", "-o", "report with spaces.last.md", "-"],
     "copilot": ["-p", "Read and follow the task in task prompt with spaces.md.", "-s", "--allow-all-tools", "--deny-tool=shell(git push)"],
 }

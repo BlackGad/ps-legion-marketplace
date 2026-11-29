@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from legion.services.accounts._launch import AccountCommand
+from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits.limit_probes._ping import (
     LimitRow,
     Ping,
