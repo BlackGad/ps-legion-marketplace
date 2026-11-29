@@ -7,13 +7,21 @@ from typing import Optional
 import psutil
 
 from legion.core._process import ProcessInfo, owner_process, process_info
+from legion.core._stop_event import ancestor_account
 from legion.services.repository._lease import LeaseError, take
 
 APP_SERVER_REFUSAL = "pid {pid} is the Codex app-server daemon, not your session; pass --process-id <the Codex session process id>"
 UNREADABLE_REFUSAL = "cannot read the command line of Codex process {pid}; pass --process-id <the Codex session process id>"
 
 
-def take_for_session(repo: Path, tool: str, account: str, process_id: Optional[int] = None) -> str:
+def take_for_session(repo: Path, tool: Optional[str], account: Optional[str], process_id: Optional[int] = None, *, home: Path | None = None) -> str:
+    if tool is None or account is None:
+        identity = ancestor_account(home) if home is not None else None
+        if identity is None:
+            raise LeaseError("Pass --tool and --account, or start the session with the Legion launcher.")
+        launched_tool, launched_account = identity
+        tool = launched_tool if tool is None else tool
+        account = launched_account if account is None else account
     if process_id is None:
         try:
             process = owner_process()

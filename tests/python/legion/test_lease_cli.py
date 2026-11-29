@@ -37,6 +37,7 @@ def test_take_status_release_round_trip(tmp_path: Path, capsys: pytest.CaptureFi
     assert capsys.readouterr().out == "held\n"
     assert run(["lease", "release", *repo, *owner]) == 0
     assert capsys.readouterr().out == "lease released\n"
+    assert list(lease_path(tmp_path).parent.iterdir()) == []
     assert run(["lease", "release", *repo, *owner]) == 0
     assert capsys.readouterr().out == "skip: lease release (already done)\n"
     assert run(["lease", "status", *repo]) == 0
@@ -65,9 +66,6 @@ def test_release_without_a_lock_skips_even_without_an_owner(tmp_path: Path, monk
     [
         ["lease"],
         ["lease", "borrow"],
-        ["lease", "take"],
-        ["lease", "take", "--tool", "codex"],
-        ["lease", "take", "--account", "codex-a"],
         ["lease", "take", "--tool", "codex", "--account", "codex-a", "--process-id", "abc"],
         ["lease", "status", "--tool", "codex"],
         ["lease", "status", "--process-id", "1"],

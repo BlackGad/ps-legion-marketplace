@@ -6,6 +6,7 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict
 
 from legion.core._home import legion_home, settings_path
+from legion.core._settings_io import missing_settings_message
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.core._validate import read_text
 from legion.services.limits.limit_probes import DEFAULT_TIMEOUT, LimitsError, account_rows
@@ -21,9 +22,10 @@ class AccountLimits(BaseModel):
 
 
 def configured_accounts(home: Optional[Path]) -> list[Agent]:
-    file = settings_path(legion_home(home))
+    home = legion_home(home)
+    file = settings_path(home)
     if not file.is_file():
-        raise LimitsError("No legion settings yet; run legion setup.")
+        raise LimitsError(missing_settings_message(file))
     try:
         agents = PersonalisationSettings.model_validate_json(read_text(file)).agents
     except (OSError, ValueError) as error:

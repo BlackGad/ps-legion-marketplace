@@ -23,4 +23,32 @@ What did not work or ended wrongly: command, output, exit code, files left. "Non
 
 ## Suggested fixed tests
 
-For each real fault, one deterministic test for `tests/python/legion/test_lifecycle.py`: the command, the answers, and the line or exit code it must show.
+For each real fault, suggest one deterministic test with the command, answers,
+and expected line or exit code. Lifecycle tests go in
+`tests/python/legion/test_lifecycle.py` and playground tests in
+`tests/python/test_playground.py`.
+
+## Usage loop (usage runs only)
+
+| Stage | Result | Evidence |
+| --- | --- | --- |
+| Install | | |
+| Demo repository setup | | |
+| Accounts | | |
+| Account pings | | |
+| Overseer launch | | |
+| Lease taken and held before dispatch | | |
+| Handoff written and member dispatched | | |
+| Member commit | | |
+| Member report | | |
+| Gate and empty remotes | | |
+| Review verdict and running row cleared | | |
+| Lease released | | |
+
+## Cost and safety (usage runs only)
+
+For the usage loop, record the token and cost fields printed by each CLI.
+The judge records the exact container name and gives the host overseer the
+saved report path. The host overseer runs `play.py stop --report` with the
+container name and report path. The command appends the safety line here.
+Mark the run green after the stop command succeeds and records `safety: ok`.

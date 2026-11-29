@@ -40,11 +40,12 @@ def stop_raised(home: Path, *, pid: int | None = None) -> bool:
 
 # Registers this process until the block ends and calls `on_stop` once from a helper thread when the stop file appears.
 @contextlib.contextmanager
-def registered(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool = False) -> Iterator[None]:
+def registered(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool = False, account: tuple[str, str] | None = None) -> Iterator[None]:
     pid = os.getpid()
     registration = run_folder(home) / f"{pid}.pid"
     # Written whole, so a reader never sees an empty file.
-    atomic_write_bytes(registration, str(os.getpid()).encode("ascii"), keep_mode=False)
+    contents = "\n".join((str(pid), *(account or ())))
+    atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
     finished = threading.Event()
 
     def watch() -> None:
@@ -64,6 +65,18 @@ def registered(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool =
         registration.unlink(missing_ok=True)
 
 
+def ancestor_account(home: Path) -> tuple[str, str] | None:
+    for ancestor in _process.ancestors(os.getpid()):
+        registration = run_folder(home) / f"{ancestor.pid}.pid"
+        if not owner_path_safe(registration, home):
+            continue
+        if entry := _read_registration(registration):
+            _, lines = entry
+            if len(lines) == 3 and all(lines[1:]):
+                return lines[1], lines[2]
+    return None
+
+
 def raise_stop(home: Path, protected: set[int] | None = None) -> None:
     # Store the exclusions for the entire handover, including after the updater exits.
     contents = "\n".join(map(str, [os.getpid(), *sorted(protected or ())]))
@@ -74,22 +87,28 @@ def clear_stop(home: Path) -> None:
     stop_path(home).unlink(missing_ok=True)
 
 
+def _read_registration(registration: Path) -> tuple[psutil.Process, list[str]] | None:
+    try:
+        lines = registration.read_text(encoding="utf-8").splitlines()
+        pid = int(lines[0])
+        if pid > 0 and registration.stem == str(pid):
+            written = datetime.fromtimestamp(registration.stat().st_mtime, UTC)
+            process = psutil.Process(pid)
+            started = datetime.fromtimestamp(process.create_time(), UTC)
+            if (started <= written or _process.same_start_time(started, written)) and still_running(process):
+                return process, lines
+    except (OSError, ValueError, IndexError, OverflowError, psutil.Error):
+        pass
+    return None
+
+
 # The registration of a dead process or a reused pid is removed.
 def _registered_processes(home: Path, *, discard_stale: bool = True) -> list[psutil.Process]:
     alive: list[psutil.Process] = []
     for registration in sorted(run_folder(home).glob("*.pid")):
-        try:
-            pid = int(registration.read_text(encoding="ascii"))
-            written = datetime.fromtimestamp(registration.stat().st_mtime, UTC)
-            if pid > 0:
-                process = psutil.Process(pid)
-                started = datetime.fromtimestamp(process.create_time(), UTC)
-                if (started <= written or _process.same_start_time(started, written)) and still_running(process):
-                    alive.append(process)
-                    continue
-        except (OSError, ValueError, OverflowError, psutil.Error):
-            pass
-        if discard_stale:
+        if entry := _read_registration(registration):
+            alive.append(entry[0])
+        elif discard_stale:
             # On Windows a process can be deleting its own registration at the same time.
             with contextlib.suppress(PermissionError):
                 registration.unlink(missing_ok=True)

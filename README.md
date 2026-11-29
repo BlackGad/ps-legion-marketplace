@@ -44,11 +44,15 @@ Add preferences later in your own words. Say “use Telegram” when you want a 
 
 legion keeps settings in `~/.legion/configuration/`, account folders in `~/.legion/agents/`, and the running sessions' registrations in `~/.legion/run/`. The `legion` command is a [uv](https://docs.astral.sh/uv/) tool: setup installs it with `uv tool install` and, with your yes, runs `uv tool update-shell` so uv's tool folder is on your PATH. If the command is unavailable in your current terminal, open a new terminal. If it is still unavailable, add the folder named in the result to your PATH. Repository orchestration files live in `.legion/`.
 
+For an alternate user folder, see [what to pass to `legion --home`](plugins/legion/skills/legion-overseer/references/task-loop.md#run-command). If you pass Legion's `.legion` data folder, the command exits and names its parent.
+
 `legion dismiss` releases a repository. It removes the legion orchestration section from the rules file, reverses recorded ignore edits, and removes `.legion/`. It reports legion-related ignore lines it leaves in place.
 
 `legion status` lists outlanders separately from accounts. An outlander is the owner's default `~/.claude`, `~/.codex`, or `~/.copilot` folder when that tool's stock command is on PATH. Install puts Legion there for first setup and the owner's own work. The optional llm-wiki plugin goes into Legion accounts only. When setup can reuse the knowledge hub or an account's pinned wiki plugin, its results show `already done` for that target.
 
 Repository setup offers [Private (default) or Shared](plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage for notes and history.
+
+In a Legion-launched session, `legion lease take` uses the session's account and tool. For an explicit home override, run `legion --home <home> lease take`. After a self-update, or whenever launcher identity is unavailable, use `legion lease take --tool <tool> --account <id>`.
 
 ## What you can do
 
@@ -93,5 +97,7 @@ Run `legion uninstall --purge`, or use this PowerShell one-liner:
 Legion members have your full user rights. They are instructed to stay in their assigned repository, never push or install tools, and report missing tools. These are instructions, not enforced access limits. Use accounts you trust, or leave legion unused. Never share tokens or credentials with an agent.
 
 [Details for maintainers and power users](docs/reference.md).
+
+[Linux usage playground](tests/playground/README.md#usage-run-with-real-accounts).
 
 License: [MIT](LICENSE).

@@ -10,6 +10,7 @@ import psutil
 
 from legion.core import _process
 from legion.core._home import home_path
+from legion.core._settings_io import missing_settings_message
 from legion.core._settings_models import (
     ChannelDescriptor,
     PersonalisationSettings,
@@ -79,7 +80,7 @@ def status_lines(report: StatusReport) -> list[str]:
     if settings.state == "ok":
         lines = ["accounts", *(f"  {agent.id}  {agent.tool}  {agent.config_dir}  legion {agent.legion_version or 'missing'}" for agent in report.accounts)]
     elif settings.state == "missing":
-        lines = ["no legion settings yet. Run legion add <tool> to add an account."]
+        lines = [missing_settings_message(settings.path)]
     else:
         problem = "cannot be read" if settings.state == "unreadable" else "are not valid"
         lines = [f"legion settings {problem}: {settings.path}; run legion setup"]

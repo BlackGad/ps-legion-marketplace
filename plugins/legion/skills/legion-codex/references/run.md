@@ -8,10 +8,10 @@ Pass a model (`-m <named-model>`) only as [model tiers](../../legion-overseer/re
 LEGION_ROLE=member LEGION_TASK="<prompt>" <command> exec --dangerously-bypass-approvals-and-sandbox -C "<repo>" -o "<report>.last.md" - < "<prompt>"
 ```
 
-PowerShell 7: set `$legionHome` (the overseer's legion home), `$account`, `$promptText`, `$repoPath` and `$report` from the assigned task. Keep the same process environment.
+PowerShell 7: set `$dotLegionParent` to the overseer's [`<home>`](../../legion-overseer/references/task-loop.md#run-command). Set `$account`, `$promptText`, `$repoPath` and `$report` from the assigned task. Keep the same process environment.
 
 ```powershell
-$promptText | & legion --home $legionHome run --account $account -- exec --dangerously-bypass-approvals-and-sandbox -C $repoPath -o "${report}.last.md" -
+$promptText | & legion --home $dotLegionParent run --account $account -- exec --dangerously-bypass-approvals-and-sandbox -C $repoPath -o "${report}.last.md" -
 ```
 
 Legion always uses this unsandboxed profile so it can edit, run checks, and commit using the real machine setup. Stop if it cannot be applied; do not fall back to a sandbox or provision tools. The legion writes `<report>`; the overseer reads `<report>` and falls back to `<report>.last.md` (the last response saved by `-o`) only when `<report>` is missing. For a background process, redirect stdin from the prompt file and close it after sending, keep stderr in a task log, and wait for process completion, not log polls.
@@ -27,5 +27,7 @@ For interactive overseer launches with explicit account/model/argument choices a
 Codex gets no completion notice, so ending the turn ends the watch. Before waiting, tell the owner in the console and every connected channel that replies will be slower, and why. Then wait in the foreground, each wait returning within about 60 seconds. Prefer waiting on the same execution session with a timeout. To recover from a process id alone, use a timed wait (`Wait-Process -Id <pid> -Timeout 60` on Windows) or a bounded liveness check (`kill -0 <pid>`, then a short sleep, on POSIX). For CI, read it the way the repository is configured, with a timeout; on GitHub Actions, for example, `gh run watch <id> --exit-status` under a 60-second timeout. A timeout means still pending: read the repository inbox, answer the owner on the console and connected channels, then resume waiting until the result is terminal; then collect and act. These bounded waits are the allowed exception to "never poll in a loop". Never end the turn while a promised result is pending, except at a real owner decision or blocker, recorded in the handoff first (if the lease was lost, follow the takeover rule instead). Why and the blocking notice: [Keep the main session responsive](../../legion-overseer/SKILL.md#identity-and-hard-rules).
 
 ## Taking the overseer lease
+
+In a Legion-launched session, start with `legion lease take`. After a self-update or whenever launcher identity is unavailable, use `legion lease take --tool codex --account <id>`.
 
 Shell commands under the Codex app-server run below a long-lived `codex app-server` daemon, not below your session, so `legion lease take` refuses to guess. Pass `--process-id` with the interactive Codex session's process id: on Windows run `Get-CimInstance Win32_Process -Filter "Name='codex.exe'" | Select ProcessId,CommandLine` and pick the `codex.exe` whose command line has no `app-server`; on Linux and macOS run `ps -eo pid,command | grep '[c]odex'` and pick the one without `app-server`. If several Codex sessions run, pick the one started from this terminal or whose command line resumes this thread id; if it is still unclear, ask the owner for the pid. Reuse the same pid for `legion lease release --process-id`.

@@ -140,7 +140,7 @@ def test_an_invalid_first_add_creates_no_settings_folder(world: World, capsys: p
 @pytest.mark.parametrize("words", [["rename", "--id", "codex-a", "--new-id", "codex-b"], ["remove", "--id", "codex-a"]])
 def test_the_other_verbs_need_settings(world: World, capsys: pytest.CaptureFixture[str], words: list[str]) -> None:
     assert account(world, *words) == 1
-    assert says(capsys) == ("", "No legion settings yet; add an agent first.\n")
+    assert says(capsys) == ("", f'No legion settings yet at "{world.home / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.\n')
     assert list(world.home.iterdir()) == []
 
 

@@ -32,19 +32,36 @@ class _LegionGroup(click.Group):
 
 @click.group(cls=_LegionGroup, invoke_without_command=True, context_settings={"ignore_unknown_options": True}, help="Legion commands")
 @click.option("--version", is_flag=True, is_eager=True, expose_value=False, callback=_show_version, help="Show the version and exit.")
-@click.option("--home", type=click.Path(path_type=Path), help="Use this folder instead of the user's home folder.")
+@click.option("--home", type=click.Path(path_type=Path), help="Use this folder as the parent of .legion.")
 @click.pass_context
 def main(context: click.Context, home: Optional[Path]) -> None:
     # A pipe on Windows defaults to the ANSI code page; messages carry any text.
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
-    # A home may be given with ".." parts; keep one clean absolute path.
-    if home is not None:
-        home = Path(os.path.normpath(home)).absolute()
-    context.obj = home
+    selected_home = _resolve_home(home)
+    context.obj = selected_home if home is not None else None
+    context.meta["session_home"] = selected_home
     if context.invoked_subcommand is None:
         _report_overseer(context, Path.cwd())
+
+
+def _resolve_home(home: Path | None) -> Path | None:
+    if home is not None:
+        path, source = _home.full_path(home), "--home"
+    elif launched_home := os.environ.get("LEGION_HOME"):
+        path, source = _home.full_path(Path(launched_home)), "LEGION_HOME"
+    else:
+        return None
+    checked = path
+    if not _home.same_path(path, path.parent / ".legion"):
+        try:
+            checked = _home.resolve_directory(path)
+        except (OSError, RuntimeError):
+            return path
+    if _home.same_path(checked, checked.parent / ".legion") and ((checked / "configuration").is_dir() or _home.footprint_index(checked.parent).is_file()):
+        raise click.ClickException(f'{source} points to the .legion folder "{checked}". Use its parent "{checked.parent}" instead.')
+    return path
 
 
 def _report_overseer(
@@ -123,10 +140,10 @@ def update(context: click.Context, check: bool, force: bool, source: str, ref: s
             raise click.UsageError("--self requires --yes and cannot be combined with --check or --dry-run")
         from legion.services.lifecycle import _self_update
 
-        launched_home = os.environ.get("LEGION_HOME")
-        home = context.obj or (_home.full_path(Path(launched_home)) if launched_home else None)
         try:
-            code = _self_update.request(_home.legion_home(home), source, ref, session_id, source_explicit=context.get_parameter_source("source") == click.core.ParameterSource.COMMANDLINE)
+            code = _self_update.request(
+                _home.legion_home(context.meta["session_home"]), source, ref, session_id, source_explicit=context.get_parameter_source("source") == click.core.ParameterSource.COMMANDLINE
+            )
         except _self_update.ERRORS as error:
             raise click.ClickException(str(error)) from None
         context.exit(code)
@@ -377,14 +394,14 @@ def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
 
 @lease.command("take", help="Take the lease for this session; a stale lease is replaced")
 @_repo_option
-@click.option("--tool", required=True)
-@click.option("--account", required=True)
+@click.option("--tool", help="the owner tool (defaults to the launched session's tool)")
+@click.option("--account", help="the owner account (defaults to the launched session's account)")
 @_process_option
 @click.pass_context
-def lease_take(context: click.Context, repo: Optional[Path], tool: str, account: str, process_id: Optional[int]) -> None:
+def lease_take(context: click.Context, repo: Optional[Path], tool: Optional[str], account: Optional[str], process_id: Optional[int]) -> None:
     from legion.services.repository import _lease_take
 
-    _report_lease(context, lambda: _lease_take.take_for_session(repo or Path.cwd(), tool, account, process_id))
+    _report_lease(context, lambda: _lease_take.take_for_session(repo or Path.cwd(), tool, account, process_id, home=context.meta["session_home"]))
 
 
 @lease.command("status", help="Print free, held, stale or foreign")

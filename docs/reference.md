@@ -54,7 +54,7 @@ The detached worker starts with the same Legion code as the requesting command. 
 
 The worker checks the registered stable release, enabled plugin, installed command and managed wiki pin before stopping the running overseer. After stopping it, the worker records the current stage in `.legion/temp/self-update.log` without capturing raw CLI output there. It gives each update command up to three minutes. On timeout, the worker ends its process tree and goes through recovery.
 
-The result records a successful restart when the replacement overseer takes the lease within 90 seconds. The resumed overseer reports the result on every connected channel. If the relaunch exits early or misses the deadline, the worker tries the configured Telegram destinations directly and records the outcome of each send as a count in the local result. For manual recovery, open Legion in the same repository and read the saved handoff. Worker diagnostics and the temporary uv recovery copy live under `<home>/.legion/temp/`.
+The result records a successful restart when the replacement overseer takes the lease within 90 seconds. The resumed overseer uses `legion lease take --tool <tool> --account <id>` with the same tool and account as before the restart, then reports the result on every connected channel. The explicit identity also works with a 0.24.0 launcher registration, which records only the PID. If the relaunch exits early or misses the deadline, the worker tries the configured Telegram destinations directly and records the outcome of each send as a count in the local result. For manual recovery, open Legion in the same repository and read the saved handoff. Worker diagnostics and the temporary uv recovery copy live under `<home>/.legion/temp/`.
 
 When the installed version is 0.23.1, give the running overseer this command or point it to this guide in the checkout. It starts the same update command from the newer release with uvx. Run it from the launched overseer's repository after a release with self-update is published.
 
@@ -180,7 +180,7 @@ For every Claude account, setup also adds the permission rule `Bash(LEGION_ROLE=
 Run `legion status` before making changes. It has separate `accounts` and `outlanders` headings and reads plugin versions from disk without launching the coding CLIs. The outlanders heading appears when a stock command is available. `legion status --json` and the MCP `status` tool include an `outlanders` list. Before setup, with no stock CLI on PATH and outside an orchestrated repository, status prints:
 
 ```text
-no legion settings yet. Run legion add <tool> to add an account.
+no legion settings yet at "<home>/.legion/configuration/personalisation.json". Run legion add <tool> to add an account.
 knowledge: off (not asked)
 repo none
 ```
@@ -256,9 +256,11 @@ A session you start yourself is never a legion member.
 
 The hook is a small Python script in the plugin copy. `uv` starts it with Python 3.12 or later, offline and without downloads. When uv or Python is missing, the hook prints one line asking you to run the legion installer, and the session starts normally. Update notices use the local cache.
 
-Legion passes the configured home when it starts an account for the overseer or a member run. The hook uses the login home by default. When starting a host directly for an alternate `legion --home` installation, set `LEGION_HOME` to the same absolute path.
+Legion passes the configured home when it starts an account for the overseer or a member run. The hook uses the login home by default. When starting a host directly for an alternate `legion --home` installation, set `LEGION_HOME` to the same absolute path. See the [definition of `<home>`](../plugins/legion/skills/legion-overseer/references/task-loop.md#run-command). If the CLI receives Legion's `.legion` data folder as the home, it exits with code 1 and names its parent.
 
 The hook reports whether a repository lease file is present. `legion lease status`, `legion lease take`, and `legion status` check whether the process in the lease is still live.
+
+From a Legion-launched session, run `legion lease take`. The launcher records the account and tool for its process, and the command looks up that registration in its process ancestry. `legion --home <home> lease take` looks up the registration in the specified home and takes precedence over `LEGION_HOME`. An explicit `--tool` or `--account` overrides the corresponding value. After a self-update or whenever launcher identity is unavailable, run `legion lease take --tool <tool> --account <id>`. Add `--repo <repo>` when taking the lease for a different working directory.
 
 On Windows, `legion status` also warns when a bound channel's launch flag is absent from a recognized native CLI session, including outside an orchestrated repo. Members, unknown or ambiguous accounts, and unsupported or unreadable sessions stay silent.
 
@@ -286,7 +288,7 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 | Local specs and plans | `<repo>/.legion/docs/specs/`, `plans/` | no |
 | Agent scratch files | `<repo>/.legion/temp/` | no |
 
-The [repository layout](../plugins/legion/skills/legion-repository/references/layout.md) defines ignores and Git ownership. Private is identified by a `.legion/.git` folder. Its outer ignore is local to Git and shared across worktrees. Shared uses the code repo's `.gitignore` and rules file. For explicit choices use `legion repository setup` (see the commands above). Handoff, history, and roadmap commits use the Git repository that owns `.legion/state`.
+The [repository layout](../plugins/legion/skills/legion-repository/references/layout.md) defines ignores and Git ownership. Private is identified by a `.legion/.git` folder. Its outer ignore is local to Git and shared across worktrees. Shared uses the code repo's `.gitignore` and rules file. For explicit choices use `legion repository setup` (see the commands above). Setup seeds new handoffs with LF line endings. Handoff, history, and roadmap commits use the Git repository that owns `.legion/state`. A clean `legion lease release` removes the lease and its temporary `.takeover` guard when permissions allow.
 
 ## Skills
 
@@ -309,6 +311,8 @@ legion decides who does the work, where, and where the record lives. How one pie
 If you push a commit to the release pull request by hand, run the `release` workflow once through `workflow_dispatch` to post the `gate` and `integration` statuses on the new head.
 
 ## Development
+
+See the [Linux usage playground](../tests/playground/README.md#usage-run-with-real-accounts).
 
 Repository rules, tests and the release flow are in [AGENTS.md](../AGENTS.md).
 

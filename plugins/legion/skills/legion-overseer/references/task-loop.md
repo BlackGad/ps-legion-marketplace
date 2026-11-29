@@ -34,7 +34,9 @@ For a Foundry agent, resolve a requested tier word against separate tokens in di
 
 ## Run command
 
-`<command>` in a tool's run recipe is `legion --home <home> run --account <id> --`, where `<home>` is the overseer's legion home (its `LEGION_HOME`, or your user folder when unset) and `legion` is the uv tool on PATH. Legion starts that account's own program with its config folder and passes every word after `--` to it. Always pass that home with `--home`; another home can hold an account with the same id.
+`<home>` is the folder that contains `.legion`. Use the overseer's `LEGION_HOME` when set and your user folder otherwise. Never pass the `.legion` folder itself.
+
+`<command>` in a tool's run recipe is `legion --home <home> run --account <id> --`. Use the uv tool on PATH and always pass `--home` because another home can hold an account with the same id. Legion starts the account's program with its own config folder and forwards every word after `--`.
 
 ## legion run and updates
 

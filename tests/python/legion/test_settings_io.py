@@ -45,8 +45,9 @@ def folder_names(home: Path) -> list[str]:
 
 
 def test_load_without_settings_refuses(tmp_path: Path) -> None:
-    with pytest.raises(SettingsError, match=r"^No legion settings yet; add an agent first\.$"):
+    with pytest.raises(SettingsError) as error:
         _settings_io.load(tmp_path)
+    assert str(error.value) == f'No legion settings yet at "{tmp_path / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.'
 
 
 def test_load_reads_a_bom_file(tmp_path: Path) -> None:

@@ -2,12 +2,15 @@
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+import psutil
 
 CONFIG = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}
 MARKETPLACE = "ps-legion-marketplace"
@@ -74,8 +77,25 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
         project = folder / "projects/fake"
         project.mkdir(parents=True, exist_ok=True)
         (project / f"{args[1]}.jsonl").touch()
+    home = Path(os.environ["LEGION_HOME"])
+    lease_command = [*legion, "--home", str(home), "lease", "take", "--process-id", str(os.getpid())]
+    identity = ["--tool", tool, "--account", f"{tool}1"]
+    if resumed:
+        instructions = args[-1]
+        if takeover := os.environ.get("FAKE_LEGACY_TAKEOVER"):
+            parents = [parent.pid for parent in psutil.Process().parents()]
+            registrations = [(home / ".legion/run" / f"{pid}.pid", str(pid)) for pid in parents]
+            assert any(path.is_file() and path.read_text(encoding="utf-8").splitlines() == [pid] for path, pid in registrations)
+            assert "Take the lease," in instructions
+            bare = subprocess.run(lease_command, capture_output=True, text=True, check=False)
+            assert bare.returncode != 0
+            assert "Pass --tool and --account" in bare.stderr
+            instructions = Path(takeover).read_text(encoding="utf-8").split("The lease is ", 1)[1]
+        command = re.search(r"`(legion lease take[^`]*)`", instructions)
+        assert command
+        identity = shlex.split(command[1].replace("<tool>", tool).replace("<id>", f"{tool}1"))[3:]
     subprocess.run(
-        [*legion, "--home", os.environ["LEGION_HOME"], "lease", "take", "--tool", tool, "--account", f"{tool}1", "--process-id", str(os.getpid())],
+        [*lease_command, *identity],
         check=True,
         env=os.environ | {"CODEX_THREAD_ID": FAKE_SESSION},
     )

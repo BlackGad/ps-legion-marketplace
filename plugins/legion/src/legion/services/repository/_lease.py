@@ -4,7 +4,7 @@ import os
 import socket
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -103,7 +103,7 @@ def release(repo: Path, process_id: Optional[int] = None) -> str:
     if not path.exists():
         return "skip: lease release (already done)"
     pid, started = _owner(process_id)
-    with _guard(path):
+    with _guard(path) as guard_path:
         current = state(repo)
         if current.state == "free":
             return "skip: lease release (already done)"
@@ -111,6 +111,11 @@ def release(repo: Path, process_id: Optional[int] = None) -> str:
         if found is not None and started is not None and found.process_started_at is not None and same_host(found.host) and found.pid == pid and same_start_time(found.process_started_at, started):
             if not _remove(path):
                 raise LeaseError("lease change in progress in another session; retry")
+            if os.name == "posix":
+                # Unlink after removing the lease, while still holding the guard. FileLock
+                # rejects the unlinked inode if a contender already had it open.
+                with suppress(OSError):
+                    guard_path.unlink(missing_ok=True)
             return "lease released"
         raise LeaseError("lease belongs to another session; cannot release it")
 
@@ -127,14 +132,15 @@ def _owner(process_id: Optional[int]) -> tuple[int, Optional[datetime]]:
 
 # A paused holder keeps the OS lock until it exits.
 @contextmanager
-def _guard(path: Path) -> Iterator[None]:
-    lock = FileLock(path.with_name(path.name + ".takeover"), timeout=0)
+def _guard(path: Path) -> Iterator[Path]:
+    guard_path = path.with_name(path.name + ".takeover")
+    lock = FileLock(guard_path, timeout=0)
     try:
         lock.acquire()
     except (Timeout, OSError):
         raise LeaseError("lease change in progress in another session; retry") from None
     try:
-        yield
+        yield guard_path
     finally:
         lock.release()
 

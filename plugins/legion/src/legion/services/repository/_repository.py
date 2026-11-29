@@ -82,7 +82,7 @@ def reference(name: str) -> str:
     text = _validate.read_text(path)
     if not text.strip():
         raise RepositoryError(f"Required repository template is empty: {name}")
-    return text
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 # An existing owner file keeps its BOM, encoding and newlines and is replaced whole; a new file is created with the umask's permissions.

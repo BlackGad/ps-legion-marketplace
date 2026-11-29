@@ -147,17 +147,17 @@ def test_stop_all_during_uninstall_does_not_ask_a_registered_ancestor_to_restart
 def registered_pid(home: Path) -> int:
     assert wait_for(lambda: list(run_folder(home).glob("*.pid")))
     (registration,) = run_folder(home).glob("*.pid")
-    return int(registration.read_text(encoding="ascii"))
+    return int(registration.read_text(encoding="utf-8").splitlines()[0])
 
 
 # A process that registers, then sleeps; `handler` is the Python text of its stop handler.
-def start_registered(home: Path, handler: str, seconds: float) -> subprocess.Popen[bytes]:
+def start_registered(home: Path, handler: str, seconds: float, account: tuple[str, str] | None = None) -> subprocess.Popen[bytes]:
     lines = [
         "import os, sys, time",
         "from pathlib import Path",
         "from legion.core import _stop_event",
         "_stop_event.CHECK_SECONDS = 0.05",
-        f"with _stop_event.registered(Path(sys.argv[1]), {handler}):",
+        f"with _stop_event.registered(Path(sys.argv[1]), {handler}, account={account!r}):",
         f"    time.sleep({seconds})",
     ]
     return subprocess.Popen([sys.executable, "-c", os.linesep.join(lines), str(home)])
@@ -195,12 +195,16 @@ sys.stdin.read()
             child.communicate(timeout=10)
 
 
-def test_stop_all_waits_for_a_real_process_that_ends_on_the_stop_file_and_leaves_no_registration(tmp_path: Path) -> None:
-    child = start_registered(tmp_path, "lambda: os._exit(0)", 60)
+@pytest.mark.parametrize("account", [None, ("codex", "owner-a")])
+def test_stop_all_waits_for_a_real_process_that_ends_on_the_stop_file_and_leaves_no_registration(tmp_path: Path, account: tuple[str, str] | None) -> None:
+    child = start_registered(tmp_path, "lambda: os._exit(0)", 60, account)
     try:
-        registered_pid(tmp_path)
-        assert _stop_event.stop_all(tmp_path, timeout=30, poll=0.05) == []
-        assert child.wait(30) == 0
+        pid = registered_pid(tmp_path)
+        registration = run_folder(tmp_path) / f"{pid}.pid"
+        assert registration.read_text(encoding="utf-8").splitlines() == [str(pid), *(account or ())]
+        assert _stop_event.running(tmp_path) == [pid]
+        assert _stop_event.stop_all(tmp_path, timeout=30, poll=0.05, updating=True) == []
+        assert child.poll() == 0 or child.wait(30) == 0
     finally:
         child.kill()
     assert list(run_folder(tmp_path).glob("*.pid")) == []

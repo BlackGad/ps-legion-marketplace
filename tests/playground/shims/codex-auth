@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
+unset OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN
+test -r "${CODEX_HOME:?}/auth.json"
+exec codex -c cli_auth_credentials_store=file "$@"

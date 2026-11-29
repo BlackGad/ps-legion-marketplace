@@ -19,12 +19,16 @@ class SettingsError(Exception):
     pass
 
 
+def missing_settings_message(path: Path | str) -> str:
+    return f'No legion settings yet at "{path}". Run legion add <tool> to add an account.'
+
+
 @contextmanager
 def writer(home: Path, *, require_existing: bool = True) -> Iterator[None]:
     try:
         path = settings_path(home).resolve()
         if require_existing and not path.is_file():
-            raise SettingsError("No legion settings yet; add an agent first.")
+            raise SettingsError(missing_settings_message(settings_path(home)))
         path.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(str(path) + ".lock", timeout=30):
             yield
@@ -46,7 +50,7 @@ def load_unchecked(home: Path) -> PersonalisationSettings:
 def _load(home: Path, *, references: bool) -> PersonalisationSettings:
     path = settings_path(home)
     if not path.exists():
-        raise SettingsError("No legion settings yet; add an agent first.")
+        raise SettingsError(missing_settings_message(path))
     try:
         text = _validate.read_text(path)
     except (OSError, ValueError) as error:
