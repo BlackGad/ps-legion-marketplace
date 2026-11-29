@@ -29,6 +29,12 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   report and JSON event log exist. Use the `.last.md` report fallback if needed.
 - The gate passed, Git remotes are empty, the overseer recorded the verdict,
   and the final committed handoff has no running row.
+- Knowledge: `prepare` turned knowledge on. The hub's `.legion-baseline.json`
+  names the shipped checkpoint ID (compare the checkout's `checkpoint.json`),
+  `topics/legion-baseline-<12 hex>/` exists, the overseer's final hook notice
+  (`legion status` or a new session start) no longer says the baseline is not
+  imported, and the overseer's one answer cites the baseline topic and says
+  what it found there.
 - Record token usage for both accounts and Claude cost when applicable.
   Cite file paths and relevant fields. Keep raw logs in the container and
   leave credential files alone.
