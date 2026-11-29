@@ -62,8 +62,11 @@ Open your AI tool and say:
 - “Add another legion member.”
 - “Check limits for `<account name>`.”
 - “Change my notification preferences.”
+- “Can you hear voice messages or reply out loud?” See [legion-voice](plugins/legion/skills/legion-voice/SKILL.md) for offline options.
 - “Add an Azure Foundry agent.”
 - “What was learned elsewhere?”
+
+See the [full skill list](docs/reference.md#skills).
 
 `legion limits` shows live members per account and the age of the last saved Claude or Codex reading. Renaming an account carries its reading forward. Removing an account clears its reading. The usual check sends no prompt. Use `legion limits --id <id> --ping` for a fresh check of one account. A ping can consume quota and ends with a short result in text mode.
 

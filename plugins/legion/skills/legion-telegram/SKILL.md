@@ -9,6 +9,8 @@ Read the [owner's notes](../legion-personalisation/references/fields.md) first. 
 
 Follow [sending](references/send.md) for every owner-facing Telegram update, including receipts, progress, decisions, completions, handoffs and spontaneous updates.
 
+For Telegram audio files, follow [audio in and out](references/send.md#audio-in-and-out). For transcription or spoken replies, use [legion-voice](../legion-voice/SKILL.md).
+
 Choose supported accounts. Check what is already ready. Preview missing work and wait for yes. Follow [installation](references/install.md).
 
 Guide the owner through [connection](references/connect.md). The owner handles secrets and pairing alone. Never request or inspect credentials.

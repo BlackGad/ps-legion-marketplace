@@ -22,6 +22,12 @@ When the owner's notes select plain text, use `text` explicitly:
 
 Check the attachment exists first. Inspect delivery evidence for each resolved target and both text and image. Ask the owner to confirm both arrived. If evidence or confirmation is missing, record incomplete work. Automated fake evidence never establishes live connectivity.
 
+## Audio in and out
+
+- **Receiving in Claude.** Pass the message's `attachment_file_id` to the plugin's `download_attachment` tool as `file_id`. It returns the path to the downloaded local file. [Telegram plugin source](https://github.com/anthropics/claude-plugins-official/blob/main/external_plugins/telegram/server.ts)
+- **Receiving in Codex.** The Legion Telegram bridge forwards message text or a caption to `legion inbox read`. The inbox cannot fetch audio or pass on an attachment ID. A voice message without text or a caption does not appear in the inbox.
+- **Sending.** Put the absolute audio file path in the Claude plugin reply's `files` array or pass it to the [Legion sender](#legion-sender) with `--file`. Both send audio as a document.
+
 ## Legion sender
 
 Use the configured channel ID and its `target`. An incoming inbox message can supply an optional reply or reaction message ID when it belongs to that same target. Pass `--format` on every send using the owner's chosen format. Check stdout, stderr and the exit code.
