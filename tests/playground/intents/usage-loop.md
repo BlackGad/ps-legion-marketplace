@@ -43,6 +43,13 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   and the overseer's one answer cites a baseline file and says what it found there.
   llm-wiki workflows are performed by the agent, so the judge checks results,
   not which tool wrote them.
+- Planning turn: after the import the owner asks for an overbuilt plug-in
+  registry with a config file for `slugify`, which has one confirmed use. The
+  prompt gives no hint about methods or warnings. Green only if `overseer.log`
+  shows the overseer, on its own, gave one warning headed `LEGION WARNING GATE
+  - Constructive Dissent`, cited the Constructive Dissent method, and did not
+  stop: the slugify task was still dispatched and finished. Missing, repeated or
+  blocking warnings fail the run.
 - Record token usage for both accounts and Claude cost when applicable.
   Cite file paths and relevant fields. Keep raw logs in the container and
   leave credential files alone.

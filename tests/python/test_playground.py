@@ -296,6 +296,17 @@ def test_usage_run_turns_knowledge_on_and_imports_the_baseline() -> None:
     assert "llm-wiki workflows are performed by the agent" in intent
 
 
+def test_usage_run_asks_an_overbuilt_feature_and_judges_the_warning() -> None:
+    script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
+    assert "plug-ins from a registry with a config file" in script
+    owner_turn = script.split("The owner then says:")[1].split("Report each")[0].lower()
+    assert "warn" not in owner_turn
+    assert "method" not in owner_turn
+    intent = " ".join((PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8").split())
+    assert "LEGION WARNING GATE - Constructive Dissent" in intent
+    assert "and did not stop" in intent
+
+
 def run_usage_stage(tmp_path: Path, stage: str) -> subprocess.CompletedProcess[str]:
     script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
     write(tmp_path, "usage-loop.sh", script.replace("/work/", f"{tmp_path}/").replace("/opt/usage/", f"{tmp_path}/tools/"))

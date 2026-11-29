@@ -80,7 +80,7 @@ Knowledge is Legion's shared memory: lessons that carry from one project to the 
 
 **What the overseer does with it.** It consults the hub before planning and when a failure looks familiar, and files lessons when a milestone closes. Your own notes and lessons win wherever they apply.
 
-**The shipped baseline.** Each Legion release ships a verified bundle of public lessons and methods: Milestone finalisation, Repository Topology and Documentation Stratification. The first overseer session after an update imports the new baseline into your hub and archives the previous one. Legion skills carry rules for running and reviewing work even when knowledge is off.
+**The shipped baseline.** Each Legion release ships a verified bundle of public lessons and methods: Milestone finalisation, Repository Topology, Documentation Stratification and Constructive Dissent. When planning, adding a backlog item or starting a milestone, the overseer checks the method index and opens only methods that apply. Constructive Dissent gives the owner one brief, recognizable warning when a cost or opportunity may have been overlooked, then the work continues. The first overseer session after an update imports the new baseline into your hub and archives the previous one. Legion skills carry rules for running and reviewing work even when knowledge is off.
 
 **Share a lesson with Legion.** When a lesson you filed could help others, your overseer shows a public rewrite and where it would go. One yes authorizes a pull request.
 

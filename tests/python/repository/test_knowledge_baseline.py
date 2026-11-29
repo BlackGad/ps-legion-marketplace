@@ -65,7 +65,7 @@ def test_checkpoint_covers_the_reviewed_sources() -> None:
 
 def test_checkpoint_carries_the_method_index_and_full_methods_verbatim() -> None:
     sections = re.split(rb"\n(?=# )", (BUNDLE / "project-knowledge.md").read_bytes())
-    for name in ("index", "milestone-finalisation", "repository-topology", "documentation-stratification"):
+    for name in ("index", "milestone-finalisation", "repository-topology", "documentation-stratification", "constructive-dissent"):
         assert (METHODS / f"{name}.md").read_bytes() in sections, name
 
 
@@ -75,6 +75,7 @@ def test_checkpoint_carries_the_method_index_and_full_methods_verbatim() -> None
         ("legion-member/SKILL.md", "Repository layout", "Repository Topology", 1),
         ("legion-overseer/references/reviews.md", "Repository layout", "Repository Topology", 1),
         ("legion-member/SKILL.md", "Documentation", "Documentation Stratification", 2),
+        ("legion-member/SKILL.md", "Requested work", "Constructive Dissent", 1),
     ],
 )
 def test_every_baked_rule_names_its_source(file: str, section: str, method: str, minimum_rules: int) -> None:
@@ -86,3 +87,62 @@ def test_every_baked_rule_names_its_source(file: str, section: str, method: str,
     for rule in rules:
         assert rule.startswith("- "), rule
         assert f"({method})" in rule, rule
+
+
+OWNER_EDITS = [
+    ("shared Legion knowledge skill, not", "shared Legion method, not"),
+    (
+        "Issue a warning when a proposal introduces a meaningful and reasonably supported concern.",
+        "Warn when evidence points to an overlooked cost or opportunity large enough to change the owner's choice. Use ordinary engineering judgment silently for routine decisions already delegated.",
+    ),
+    ("attributed to the Legion knowledge skill.", "attributed to the Constructive Dissent method."),
+    (
+        "Implement Constructive Dissent as a shared, model-independent Legion knowledge skill.",
+        "Keep the full method in Legion's shared knowledge baseline. Put its short planning, communication and reporting rules in the existing overseer and member skills.",
+    ),
+]
+WARNING_FORMAT = (
+    "Use the heading **LEGION WARNING GATE - Constructive Dissent**. In a sentence or two, name the applicable principle "
+    "and explain the concrete consequence. Include a viable alternative or an important uncertainty when it helps. "
+    "Continue the authorized work."
+)
+
+
+def test_constructive_dissent_is_the_owner_text_with_the_approved_edits() -> None:
+    method = (METHODS / "constructive-dissent.md").read_text(encoding="utf-8")
+    for original, edited in OWNER_EDITS:
+        assert edited in method
+        assert original not in method
+    assert WARNING_FORMAT in method
+    assert "Use a consistent, recognizable format:" not in method
+    assert "Request for Critical Evaluation" not in method
+    for heading in ("## Intent", "## 1. Product Awareness", "## 6. User Authority", "## 9. Legion Knowledge Skill", "**Warn, do not restrict.**"):
+        assert heading in method
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        "legion-overseer/SKILL.md",
+        "legion-overseer/references/communication.md",
+        "legion-member/SKILL.md",
+    ],
+)
+def test_constructive_dissent_rules_name_their_source(file: str) -> None:
+    content = (SKILLS / file).read_text(encoding="utf-8")
+    assert "(Constructive Dissent)" in content
+    if file.endswith("communication.md"):
+        assert "**LEGION WARNING GATE - Constructive Dissent**" in content
+
+
+def test_member_report_rule_names_its_source() -> None:
+    content = (SKILLS / "legion-member/SKILL.md").read_text(encoding="utf-8")
+    sentence = "give its evidence and consequence in the report and continue within scope (Constructive Dissent)"
+    assert sentence in content
+
+
+def test_method_index_is_consulted_when_work_is_added_or_a_milestone_starts() -> None:
+    consult = (SKILLS / "legion-knowledge/references/consult.md").read_text(encoding="utf-8")
+    assert "when an item is added to the backlog, or when a milestone is named or started" in consult
+    overseer = (SKILLS / "legion-overseer/SKILL.md").read_text(encoding="utf-8")
+    assert "when a backlog item is added or a milestone is named or started" in overseer
