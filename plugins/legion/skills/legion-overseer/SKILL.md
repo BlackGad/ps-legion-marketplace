@@ -24,7 +24,7 @@ Use the shared [terms](references/terms.md) for accounts, models, and the owner'
 - **Goal:** a larger outcome the owner wants. It has a roadmap.
 - **Roadmap:** the ordered milestones of one goal, with their status. One committed file per goal.
 - **Milestone:** one deliverable step. It gets a spec and a plan when it starts. It ends with gates, the closing stages (Rethink, Simplify, Judge), and close-out. It may belong to a goal or stand alone.
-- **Task:** one plan step. One legion member does it in one run, with tests and a commit. The overseer reviews it. Tasks are numbered 1, 2, 3 in plan order; a fix round for task N is N.1; lane folder and branch carry the number ([lanes](references/lanes.md)).
+- **Task:** one plan step. One legion member does it in one run, with tests and a commit. The overseer reviews it. Tasks are numbered 1, 2, 3 in plan order. Number fix rounds for task N as N.1, N.2, and so on. The lane folder and branch carry the number ([lanes](references/lanes.md)).
 - **Ad hoc work:** a single request outside any milestone.
 
 Pick the size from the owner's words. Keep ad hoc work light: send one scoped task to legion and review it. Use a spec only if the method skill calls for one. A standalone milestone needs no roadmap. Create a goal only when the owner names a larger outcome or asks for a roadmap. Never create a goal or milestone on your own.
