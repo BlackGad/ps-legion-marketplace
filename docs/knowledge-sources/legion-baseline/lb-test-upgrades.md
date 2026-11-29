@@ -1,11 +1,11 @@
-# Test upgrades from the published version
+# Test the supported update path
 
 **ID** `lb-test-upgrades`
 
 **When it applies:** A change affects installation, update, or startup after an update.
 
-**Action:** Start with the latest published version in an isolated setup and exercise its supported update path into the candidate build. Check the first result, the installed versions, and whether the existing settings and registrations still work. Keep manifest versions in agreement when simulating a new release.
+**Action:** Install legion in an isolated setup, then run the supported update path with `legion update`. Check the update result, installed versions, and whether existing settings and registrations still work.
 
-**Reason:** The installed version starts the transition. A clean install cannot show whether that older code can complete the update or hand control to the new version.
+**Reason:** Updating an existing installation shows what happens to the installed tools and the setup already in use.
 
 **Public evidence:** [Installer and update reference](../../reference.md) and [Install and update playground](../../../tests/playground/intents/install-update.md)

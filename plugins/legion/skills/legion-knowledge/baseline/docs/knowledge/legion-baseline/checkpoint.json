@@ -1,24 +1,26 @@
 {
   "audience": "public",
-  "checkpoint_id": "sha256:bac9e13eda73be6ef1ed0e86133e2ede47b9af42f7374c44635d0e0e8f1d8f05",
+  "checkpoint_id": "sha256:6df3b057d871878081d499d3c0ec46b898d151a2aec7e5ec6ff45cafa88373da",
   "coverage": {
-    "knowledge_word_count": 758,
+    "knowledge_word_count": 1081,
     "minimum_retention_ratio": 0.2,
     "mode": "comprehensive",
     "omissions": [],
-    "retention_ratio": 0.4258,
+    "retention_ratio": 0.4441,
     "section_map": [
       {
         "section": "How the work fits together",
         "sources": [
-          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-split-work.md"
+          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-split-work.md",
+          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-save-owner-time.md"
         ]
       },
       {
         "section": "Decisions and alternatives",
         "sources": [
           "legion-baseline:docs/knowledge-sources/legion-baseline/lb-route-work.md",
-          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-reuse-platform-code.md"
+          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-reuse-platform-code.md",
+          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-keep-it-simple.md"
         ]
       },
       {
@@ -31,7 +33,8 @@
         "section": "Requirements and limits",
         "sources": [
           "legion-baseline:docs/knowledge-sources/legion-baseline/lb-use-repo-identity.md",
-          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-set-up-member-runs.md"
+          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-set-up-member-runs.md",
+          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-keep-task-intent.md"
         ]
       },
       {
@@ -56,9 +59,9 @@
         ]
       }
     ],
-    "source_word_count": 1780
+    "source_word_count": 2434
   },
-  "created_at": "2026-11-29T15:53:43Z",
+  "created_at": "2026-11-29T16:08:41Z",
   "exclusions": [
     "Private source material and setup details fall outside the public audience.",
     "Tool workarounds without supporting public guidance fall outside this checkpoint."
@@ -70,11 +73,11 @@
     },
     {
       "path": "project-knowledge.md",
-      "sha256": "f9f6311c3392a04ff102f94b00e0f0800c838bf593fe129ecaa94f6eb9ece1de"
+      "sha256": "ee8c291589f0edf38f6e7fcce5304ba1260373ee1ef96948f30e2530e316b4ad"
     },
     {
       "path": "sources.md",
-      "sha256": "764ea274e561a21df0477440d44c21121d6bc1d8d2090eb9abf8f2c81b7df2c7"
+      "sha256": "ea09b3335310677f0086d0e4cf0bbd2916d5105c4d8ec0d3b36171778d88f8e0"
     }
   ],
   "gaps": [
@@ -88,9 +91,9 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-check-current-ci.md",
       "reason": "Covers checking and reporting CI on the current commit.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "b98d57067e3f2820c3c3114f5874625569778530817be3ce1fbabbfcc967d557",
+      "sha256": "17ed4a720629b792969b50e55a63d0eccacca7d7501b96e7b4243bc05b758a7c",
       "wiki": "legion-baseline",
-      "words": 95
+      "words": 99
     },
     {
       "access": "public",
@@ -108,11 +111,11 @@
       "confidence": "high",
       "id": "lb-finish-milestone",
       "path": "docs/knowledge-sources/legion-baseline/lb-finish-milestone.md",
-      "reason": "Covers system-wide simplification and acceptance.",
+      "reason": "Covers the finalisation objective, stages, runs, and acceptance.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "b101df515cee0185021004016affe2b8fd2efc6458fa38b440ba74a8837fc0ef",
+      "sha256": "e7453dd43fda4a66ad749b697ca84bc7cd4e730bb299fbec43178d3297ba33c6",
       "wiki": "legion-baseline",
-      "words": 114
+      "words": 411
     },
     {
       "access": "public",
@@ -121,9 +124,20 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-format-replies.md",
       "reason": "Covers the format used for channel messages.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "9bee4f4d8bbe8ccdf49056f5f381dfc1fdec06be9131943b6b09cd847a232c69",
+      "sha256": "50d6e21d0b4b88df971d37e07c8821ae50fb743359352fa74b85f6c2bb09b6a2",
       "wiki": "legion-baseline",
-      "words": 88
+      "words": 83
+    },
+    {
+      "access": "public",
+      "confidence": "high",
+      "id": "lb-keep-it-simple",
+      "path": "docs/knowledge-sources/legion-baseline/lb-keep-it-simple.md",
+      "reason": "Covers simple, readable changes that preserve correctness.",
+      "reuse": "Public guidance with evidence linked in the lesson.",
+      "sha256": "f7d1831eb962729b61de93227968a0bf5204119aa2c1457a8b377f7edc6f37ea",
+      "wiki": "legion-baseline",
+      "words": 129
     },
     {
       "access": "public",
@@ -132,9 +146,20 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-keep-owner-reachable.md",
       "reason": "Covers responsive waits and owner questions.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "58eda17a068379512e113e40ac162fb370fa725eafcf99cd66811305a62e6786",
+      "sha256": "45563b11de7e17d49b73e82b3b02d1a90226bb5c9cf0b391b7193420e879629b",
       "wiki": "legion-baseline",
-      "words": 102
+      "words": 117
+    },
+    {
+      "access": "public",
+      "confidence": "high",
+      "id": "lb-keep-task-intent",
+      "path": "docs/knowledge-sources/legion-baseline/lb-keep-task-intent.md",
+      "reason": "Covers what a rule or brief must retain when shortened.",
+      "reuse": "Public guidance with evidence linked in the lesson.",
+      "sha256": "ff3080b498cc7a2755e2eb60da380d65f06b6c82feda5b330bf6aed70d52cb40",
+      "wiki": "legion-baseline",
+      "words": 114
     },
     {
       "access": "public",
@@ -198,9 +223,20 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-route-work.md",
       "reason": "Explains how to choose and record the account and model.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "306def231a668eef5d3dadbc288c2aa15154fbc2a18d8a4204a6c30ce26810aa",
+      "sha256": "207b25f6029bc8681c0eda3086a4d853e3859f1350d9e3b2c3f1703a10e48bcb",
       "wiki": "legion-baseline",
-      "words": 105
+      "words": 102
+    },
+    {
+      "access": "public",
+      "confidence": "high",
+      "id": "lb-save-owner-time",
+      "path": "docs/knowledge-sources/legion-baseline/lb-save-owner-time.md",
+      "reason": "Covers scheduling and checks that save the owner's time.",
+      "reuse": "Public guidance with evidence linked in the lesson.",
+      "sha256": "c213d69bc457b24a52c13964f14c1c13fdbd13d83cdda8ece858a7d31f91368d",
+      "wiki": "legion-baseline",
+      "words": 130
     },
     {
       "access": "public",
@@ -251,11 +287,11 @@
       "confidence": "high",
       "id": "lb-test-upgrades",
       "path": "docs/knowledge-sources/legion-baseline/lb-test-upgrades.md",
-      "reason": "Covers the first upgrade from the latest release.",
+      "reason": "Covers isolated testing of the supported update path.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "8ac3a2b0c0447c02505143f387e84b6cbe8403506d544f9043c37b3f1dbd0502",
+      "sha256": "22dc2dff27160d442a705a70956d174ff5222286de127af0e50463fe9cc6c1ad",
       "wiki": "legion-baseline",
-      "words": 113
+      "words": 86
     },
     {
       "access": "public",
@@ -270,7 +306,7 @@
     }
   ],
   "project": {
-    "revision": "4464da42da39eec62cdb09cf5f8f41d9bb179808",
+    "revision": "f732270afdfd75fa2daed765ce3773fe1b49a966",
     "revision_scope": "Public evidence at authoring time. Source hashes identify the lesson files.",
     "slug": "legion-baseline",
     "title": "Legion baseline"

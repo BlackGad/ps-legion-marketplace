@@ -1,4 +1,4 @@
-# Record the reason for an account choice
+# Record the routing choice
 
 **ID** `lb-route-work`
 
