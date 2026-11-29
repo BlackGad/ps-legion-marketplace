@@ -8,6 +8,37 @@ Full methods live in `methods/`. The source ledger records their stable IDs. The
 
 When the sources change, rebuild the checkpoint, seal it for a public audience with zero overrides, and verify the shipped copy. Review the source and checkpoint changes together.
 
+## Rebuild the checkpoint
+
+For a switch check, use a scratch directory as the repository root and copy this source tree to `docs/knowledge-sources/legion-baseline/` inside it. For either a check or a release, copy the current bundle from `plugins/legion/skills/legion-knowledge/baseline/docs/knowledge/legion-baseline/` to a scratch stage.
+
+Update the synthesis in `project-knowledge.md` to reflect the source changes. Keep the method index and full methods verbatim. For sources added or removed, update `sources.md`, `checkpoint.json` → `inputs`, and `coverage.section_map` together. Drop coverage rows whose sources were all removed. For a release, record the producing revision in `project.revision`.
+
+In Bash, set `stage` to the absolute path of the staged bundle and `wiki_helper` to the absolute path of `bin/llm-wiki` from the installed wiki plugin. Run this from the source tree's repository root.
+
+```bash
+uv run --offline --no-project --no-python-downloads --python 3.12 python -c '
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import sys
+
+manifest_path = Path(sys.argv[1]) / "checkpoint.json"
+manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+for source in manifest["inputs"]:
+    content = Path(source["path"]).read_bytes()
+    source["sha256"] = sha256(content).hexdigest()
+    source["words"] = len(re.findall(r"\b[\w][\w\x27-]*\b", content.decode("utf-8")))
+manifest["coverage"]["source_word_count"] = sum(source["words"] for source in manifest["inputs"])
+manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+' "$stage"
+uv run --offline --no-project --no-python-downloads --python 3.12 python "$wiki_helper" checkpoint seal "$stage" --audience public --json
+uv run --offline --no-project --no-python-downloads --python 3.12 python "$wiki_helper" checkpoint verify "$stage" --json
+```
+
+Require `passed` and zero overrides. For a release, copy all five staged files back to the shipped bundle and verify that copy too.
+
 ## Add a method
 
 Use this procedure when the owner gives the repository maintainer a new method.

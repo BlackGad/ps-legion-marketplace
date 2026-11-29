@@ -74,7 +74,7 @@ Before pushing, run `legion check push --repo . --base <ref>` to check commit at
 
 ## Knowledge baseline
 
-Each Legion release ships a verified bundle of public lessons. With knowledge enabled, the first overseer session with the llm-wiki plugin imports it into your hub. The last completed baseline stays available until its topic is archived. Your notes and lessons take priority within their scope, and the active baseline fills gaps.
+Each Legion release ships a verified bundle of public lessons. With knowledge enabled, the first overseer session with the llm-wiki plugin imports it into your hub. The previous baseline stays available until its topic is archived. Its replacement becomes available when the import finishes. Your notes and lessons take priority within their scope, and the active baseline fills gaps.
 
 The knowledge baseline includes a method index and the full Milestone finalisation, Repository Topology, and Documentation Stratification methods. When planning, the overseer checks the index and opens only methods that apply. Legion skills carry rules for running and reviewing work even when knowledge is off.
 

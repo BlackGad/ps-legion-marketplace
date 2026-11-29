@@ -16,7 +16,7 @@ Use this planner to decide when to consult or file durable, cross-project lesson
 - File at milestone close-out and immediately after a hard problem is solved.
 - Before filing, generalise and remove client names, source code, hosts, addresses, and secrets. Tag the entry with the project's neutral label. Rewrite an unsafe example or drop it.
 - A lesson that changes future behavior also goes into the owner's notes using [file.md](references/file.md); no workflow rule may depend only on the wiki.
-- Only the overseer imports the baseline or offers a lesson upstream. The import runs without owner questions and leaves the owner's topics untouched.
+- Only the overseer imports the baseline or offers a lesson upstream. Import leaves the owner's topics untouched and asks only before clearing a stale claim.
 - Never install llm-wiki or dependencies yourself.
 
 If `knowledgeEnabled` is missing or false, stop.
@@ -35,7 +35,7 @@ When the hook says the baseline is not imported or the owner asks to import it, 
 ## Stop conditions
 
 Stop a lookup or filing if the hub is missing. If the lesson cannot be expressed without client details, do not file it.
-Stop the import when the verified checkpoint is already active, the hub is claimed, ownership is unclear, or an import step fails. Record any pending import and continue consulting. Stop the upstream offer if the rewrite lacks public evidence or owner approval.
+Stop the import when the verified checkpoint is already active, another claim remains, ownership is unclear, or an import step fails. Record any pending import and continue consulting. Stop the upstream offer if the rewrite lacks public evidence or owner approval.
 
 ## Verification
 
@@ -47,9 +47,10 @@ Stop the import when the verified checkpoint is already active, the hub is claim
 
 ### Guided baseline switch
 
-For changes to import or consult, the overseer runs this check in an isolated, wiki-capable hub. Seal two synthetic public checkpoints. Give A a rule B replaces and a second rule B withdraws. Add an owner topic with an exception scoped to one case, then checksum the owner topic.
+For import or consult changes, use the shipped baseline as A. Copy its source into scratch, edit one lesson and remove another for B.
+Rebuild and seal B as `docs/knowledge-sources/legion-baseline/README.md` describes. Use an isolated hub with a checksummed owner topic that overrides the changed lesson in one case.
 
 1. Import A and consult inside and outside the exception's scope. Run A again and compare the hub files, including the registry, topic and completion record. Confirm the second import wrote nothing.
-2. Put an owner fixture at B's intended name. Attempt B and confirm the fixture and A are unchanged. Set the collision fixture aside yourself, then start two overseers against this hub. Only the claim holder may import. The other must continue its lookup using A.
-3. Interrupt the holder after B has been populated but before archiving A. Check the hook listing and consultation with and without the wiki plugin. A is still eligible and B stays hidden. Resume the interrupted import and check that B is the only completed active baseline and A is archived at its original name.
-4. Check that the owner exception still wins, B fills the gap outside its scope, and the withdrawn rule is absent in normal query and a fresh compile. Compare owner topic and collision fixture checksums and confirm the claim is gone.
+2. Put an owner fixture at B's intended name. Attempt B and confirm the fixture and A are unchanged. Set the fixture aside, then pause the holder after compiling B and before archiving A. You can simulate one holder and one contender. Check that the contender writes nothing and the hook and Markdown lookup still use A.
+3. Resume the holder. Check the registry throughout the switch for at most one active managed baseline. Confirm A is archived at its original name and B is the only completed active baseline.
+4. Repeat with the real wiki plugin to verify ingest, compile, archive and query. Check that scoped queries agree with Markdown lookup, the owner exception wins in scope, B applies elsewhere, and the withdrawn rule is absent in normal query and a fresh compile. Compare fixture checksums and confirm the claim is gone.

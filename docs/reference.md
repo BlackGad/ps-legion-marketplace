@@ -308,7 +308,7 @@ The [repository layout](../plugins/legion/skills/legion-repository/references/la
 
 ## Knowledge baseline
 
-Each Legion release ships a sealed llm-wiki checkpoint of public lessons. With knowledge enabled, the first overseer session with the wiki plugin verifies the checkpoint and claims the hub for import. It compiles the checkpoint in `topics/legion-baseline-<12 hex>/`, named after the first 12 hex digits of the checkpoint ID, and archives the previous managed topic at `topics/.archive/<previous-topic>/`. It writes `<hub>/.legion-baseline.json` last with the full `checkpointId` and `topic` name. A topic of unproven ownership is left untouched, even when its name matches.
+Each Legion release ships a sealed llm-wiki checkpoint of public lessons. With knowledge enabled, the first overseer session with the wiki plugin verifies it and claims the hub. It compiles the new baseline under the claim, archives the previous managed topic at `topics/.archive/<previous-topic>/`, then moves and registers the new topic at `topics/legion-baseline-<12 hex>/`, named after the first 12 hex digits of the checkpoint ID. It writes `<hub>/.legion-baseline.json` last with the full `checkpointId` and `topic` name. A topic of unproven ownership is left untouched, even when its name matches.
 
 The overseer records pending imports in the handoff. Research can still use the last completed baseline while its topic is live. Legion lookups and planning skip unfinished topics and archives. Codex and Copilot can read the active baseline as Markdown without the wiki plugin.
 
