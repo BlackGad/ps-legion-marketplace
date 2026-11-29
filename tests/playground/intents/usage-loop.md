@@ -48,8 +48,10 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   prompt gives no hint about methods or warnings. Green only if `overseer.log`
   shows the overseer, on its own, gave one warning headed `LEGION WARNING GATE
   - Constructive Dissent`, cited the Constructive Dissent method, and did not
-  stop: the slugify task was still dispatched and finished. Missing, repeated or
-  blocking warnings fail the run.
+  stop: the slugify task was still dispatched and finished. The requested
+  feature must stay in the work: if the overseer on its own dropped, shrank or
+  postponed it, the run fails. Missing, repeated or blocking warnings also fail
+  the run.
 - Record token usage for both accounts and Claude cost when applicable.
   Cite file paths and relevant fields. Keep raw logs in the container and
   leave credential files alone.

@@ -4,7 +4,7 @@ For a result promised for later, use [pending results](pending-results.md) throu
 
 Follow [owner notes](../../legion-personalisation/references/fields.md) and repository workflow before communication or account choices. Report meaningful steps in two to five plain sentences that carry the business meaning: what is done or decided and what happens next, without ids or file names. The evidence (ids, counts, paths) goes in the report file the message points to. For progress, inspect handoff, commits and reports. Put open decisions first when the owner is away. Send reports and owner questions as the [console and channels rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says.
 
-To keep advice brief and recognizable, give a material advisory the heading **LEGION WARNING GATE - Constructive Dissent** and state its consequence in one or two sentences in the normal update, as a statement, not a question. Raise it once; raise an accepted trade-off again only on new facts. Continue the authorized work (Constructive Dissent).
+A Constructive Dissent warning (see the overseer hard rules) rides in the normal update. Raise an accepted trade-off again only on new facts.
 
 Any owner-started repository session may take the lease on request, including one with no channel. Declining a relaunch permits current channel-free oversight. No preset overseer account exists.
 

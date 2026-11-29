@@ -130,9 +130,23 @@ def test_constructive_dissent_is_the_owner_text_with_the_approved_edits() -> Non
 )
 def test_constructive_dissent_rules_name_their_source(file: str) -> None:
     content = (SKILLS / file).read_text(encoding="utf-8")
-    assert "(Constructive Dissent)" in content
     if file.endswith("communication.md"):
-        assert "**LEGION WARNING GATE - Constructive Dissent**" in content
+        assert "Constructive Dissent" in content
+        assert "**LEGION WARNING GATE" not in content
+        return
+    assert "(Constructive Dissent)" in content
+
+
+def test_overseer_hard_rule_names_the_method_and_the_heading() -> None:
+    content = (SKILLS / "legion-overseer/SKILL.md").read_text(encoding="utf-8")
+    _, _, rest = content.partition("## Identity and hard rules")
+    rules, _, rest_of_skill = rest.partition("## Take over and advance")
+    rule = next(line for line in rules.splitlines() if "Constructive Dissent" in line)
+    assert rule.startswith("- ")
+    assert "**LEGION WARNING GATE - Constructive Dissent**" in rule
+    assert "(Constructive Dissent)" in rule
+    assert "Never drop, shrink or postpone requested work on your own" in rule
+    assert "Constructive Dissent" not in rest_of_skill.split("## Stop and verification")[0]
 
 
 def test_member_report_rule_names_its_source() -> None:
