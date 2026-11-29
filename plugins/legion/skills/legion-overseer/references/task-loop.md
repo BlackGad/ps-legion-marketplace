@@ -1,11 +1,11 @@
 # Task loop
 
 Use the terms and work sizes in [the overseer skill](../SKILL.md#terms-and-work-size).
-Keep each dispatched worker owned through its report, review and owner update under [pending results](pending-results.md).
+Keep each dispatched worker owned through its report, review and owner update under [pending results](pending-results.md). Every branch of work opens a draft pull request at once and keeps its progress page current: [forge.md](forge.md). A repository whose scripts index lists a playground adds a playground step at each stop point: [playground.md](playground.md).
 
 1. Read the task from the plan and its spec. For ad hoc work, write one explicitly scoped brief from the owner's request; no milestone plan is needed. In either case, dispatch inside the assigned repository worktree. Put the available spec and plan, rules file, base commit, file scope, report path, checks, commit message, and stop points into [prompts/task.md](prompts/task.md). For an ad hoc brief, omit absent plan/spec inputs from the prompt. Keep every task input inside that worktree; copy ignored inputs into its `.legion/temp/` before dispatch if needed, and pass the local absolute paths. Use `legion-member` for the worker contract; do not duplicate it in the prompt.
-2. Read [owner notes](../../legion-personalisation/references/fields.md) again, before each dispatch and resume ([the rule](../SKILL.md#reread-notes)), and the repository workflow. Owner preferences always win; save newly stated preferences using the [shared memory rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules). Without preferences, follow [default routing](#default-routing). Follow [model tiers](#model-tiers) when choosing a model. Check the legion consent below before launching. Ping through the tool skill before declaring an account out of credit. If no legion account is usable, follow [milestone-flow.md](milestone-flow.md#execution-choice) for a milestone. For ad hoc work, use the [overseer's in-session fallback](../SKILL.md#identity-and-hard-rules) if possible; otherwise record the blocked next action and tell the owner.
-3. Create task prompt/report/log paths under the assigned worktree's `.legion/temp/`. Write a handoff row and next action to disk **before** the tool skill launches the process, and add the member's session id to that row as soon as `legion run` reports it ([legion run and updates](#legion-run-and-updates)). Use `skills/legion-<agent.tool>/SKILL.md` and its run reference (stop if the tool skill is missing) with `LEGION_ROLE=member` and `LEGION_TASK=<prompt path>` on that process only. Set the process working directory to the assigned worktree and inherit the owner's environment. Legion runs without a sandbox; dispatch only the plan task or scoped ad hoc brief, inside that worktree. Long work runs in the background; wait for completion, do not poll logs. A simulation describes the proposed run without executing it; show commands only when requested or when the owner must run them themselves.
+2. Work through the [dispatch checklist](#dispatch-checklist) before each dispatch and resume, and read the repository workflow. Owner preferences always win; save newly stated preferences using the [shared memory rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules). Without preferences, follow [default routing](#default-routing). Check the legion consent below before launching. Ping through the tool skill before declaring an account out of credit. If no legion account is usable, follow [milestone-flow.md](milestone-flow.md#execution-choice) for a milestone. For ad hoc work, use the [overseer's in-session fallback](../SKILL.md#identity-and-hard-rules) if possible; otherwise record the blocked next action and tell the owner.
+3. Create task prompt/report/log paths under the assigned worktree's `.legion/temp/`. Write a handoff row (with the routing line) and next action to disk **before** the tool skill launches the process, and add the member's session id to that row as soon as `legion run` reports it ([legion run and updates](#legion-run-and-updates)). Use `skills/legion-<agent.tool>/SKILL.md` and its run reference (stop if the tool skill is missing) with `LEGION_ROLE=member` and `LEGION_TASK=<prompt path>` on that process only. Set the process working directory to the assigned worktree and inherit the owner's environment. Legion runs without a sandbox; dispatch only the plan task or scoped ad hoc brief, inside that worktree. Long work runs in the background; wait for completion, do not poll logs. A simulation describes the proposed run without executing it; show commands only when requested or when the owner must run them themselves.
 4. Read the report (if `<report>` is missing, the fallback its run recipe names: `<report>.stdout.md`, or `<report>.last.md` for Codex) and inspect status, commit message, changed-file list, and the risky change against the task scope. Check tests, script results, open questions, encoding, and user rulings. Fixed before/after gates come from `workflow.md` and `scripts/index.md`. Never run a missing or unindexed gate.
 5. If a real defect remains, add the scoped fix to the plan or ad hoc brief before dispatch. A scope or API question goes to the owner. If a worker reports a missing or wrong-version tool, stop dispatching the blocked task and ask the owner how to proceed; do not tell legion to download or install it. If an account ran out mid-task, save a patch and fresh-run on another routed account; resume only on the original account and folder. Do not amend or force-push. Record the result, clear the row, and write the next handoff state before the next task; commit it with the task's stage.
 
@@ -13,20 +13,35 @@ Legion writes its report; overseer alone writes handoff. Delivery follows `workf
 
 Before dispatch in a worktree, prepare its configuration and scripts using [lanes.md](lanes.md), including the Private copies. In Private mode, all worktrees share `.git/info/exclude`. The `.legion/` entry keeps each worktree's prompts, reports, and logs out of code Git. Commit state through the owning Git repository in [takeover.md](takeover.md).
 
+## Dispatch checklist
+
+This is the first item of every dispatch, resume and review round. The question it answers: does this run use the right account and model, as the owner's notes and the limits say?
+
+1. Read `legion limits` (free; it sends nothing). The table shows percent left; read the column header to know which window a number is. A "Running" count tells how many members already work on the account. Ping an account only when you must know its exact state.
+2. Read the [owner notes](../../legion-personalisation/references/fields.md) again ([the rule](../SKILL.md#reread-notes)). Notes win for the roles and models they name.
+3. Pick the model by the task kind, using the [model tiers](#model-tiers) below.
+4. Write one routing line: task kind, account, model, and the notes line followed. Put it in the handoff row and at the top of the dispatch message. A run without a routing line is not dispatched.
+
+Done looks like: the routing line exists, matches the notes, and an account at its limit was either skipped for another routed account or reported to the owner first.
+
+An account at its limit: tell the owner, then route the work to another allowed account. Never resume on a different account.
+
 ## Model tiers
 
-Runs pass no model flag by default. Use each account's own CLI default unless owner notes name a model or allow a tier for this work. Do not discover models or offer model lists for subscription agents. These are examples, not fixed model assignments:
+Pass models as the tool names them, by full versioned name; omit the model flag when notes name none and the account default fits the task kind. Model names live in the owner's notes, not here. Five tiers, cheapest first: light, fast, working, strong, frontier. A named model means its tier on every provider.
 
-| Tier | Work | Examples |
-| --- | --- | --- |
-| Higher | Review, design, planning and other brain work | opus, astra, argon |
-| Working | Coding tasks | sol, sonnet, carbon |
+| Task kind | Tier |
+| --- | --- |
+| Light: fix rounds with a named fix, doc and comment edits, renames, log digests, playground judges | light |
+| Mid: builds and coding tasks | working |
+| Top: design, planning and reviews; never light | strong |
+| The judge | strong, on another provider than the work it judges |
 
-Never choose Fable automatically. Use it only when the owner asks.
+The cheapest tier that does the job; escalate on failure. Never choose the frontier tier automatically; use it only when the owner asks.
 
-Before the first higher-tier choice, read notes and the current conversation for an answer. If none exists, ask once: “Higher-tier models can cost more. May I use them for reviews, design and planning?” Wait for the answer. Save a free-form line in owner notes, such as “Higher-tier models are allowed for reviews and design.” Save a refusal too, such as “Use each agent's default model; do not choose higher-tier models.” On refusal, pass no model flag. Never ask again while notes hold an answer; only a later owner change replaces it.
+Before the first strong-tier choice, read notes and the current conversation for an answer. If none exists, ask once: “Stronger models can cost more. May I use them for reviews, design and planning?” Wait for the answer. Save a free-form line in owner notes, such as “Strong models are allowed for reviews and design.” Save a refusal too, such as “Use each agent's default model; do not choose stronger models.” On refusal, pass no model flag. Never ask again while notes hold an answer; only a later owner change replaces it.
 
-Tell the owner once: “The overseer works best when you start its session on a higher model; it cannot switch its own model.” Record that this was said in owner notes so later sessions do not repeat it.
+Tell the owner once: “The overseer works best when you start its session on a stronger model; it cannot switch its own model.” Record that this was said in owner notes so later sessions do not repeat it.
 
 ## Foundry runs
 
