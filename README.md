@@ -72,13 +72,23 @@ See the [full skill list](docs/reference.md#skills).
 
 Before pushing, run `legion check push --repo . --base <ref>` to check commit attribution. Add `--body <file>` to check the proposed pull request text too. See [push check](docs/reference.md#push-check).
 
-## Knowledge baseline
+## Knowledge
 
-Each Legion release ships a verified bundle of public lessons. With knowledge enabled, the first overseer session with the llm-wiki plugin creates and compiles a new topic in your hub, archives any previous baseline, then publishes the new one for Legion lookups. Your notes and lessons take priority within their scope, and the active baseline fills gaps.
+Knowledge is Legion's shared memory: lessons that carry from one project to the next. It is optional and uses the llm-wiki plugin.
 
-The knowledge baseline includes a method index and the full Milestone finalisation, Repository Topology, and Documentation Stratification methods. When planning, the overseer checks the index and opens only methods that apply. Legion skills carry rules for running and reviewing work even when knowledge is off.
+**Turn it on.** Choose knowledge during `legion setup`, or run `legion setup --knowledge`. Setup creates your knowledge hub and puts it under git so a mistake can be undone.
 
-When you file a lesson that could help others, your overseer can show you a public rewrite and where it would go. One yes authorizes a pull request. See the [knowledge baseline reference](docs/reference.md#knowledge-baseline).
+**What the overseer does with it.** It consults the hub before planning and when a failure looks familiar, and files lessons when a milestone closes. Your own notes and lessons win wherever they apply.
+
+**The shipped baseline.** Each Legion release ships a verified bundle of public lessons and methods: Milestone finalisation, Repository Topology and Documentation Stratification. The first overseer session after an update imports the new baseline into your hub and archives the previous one. Legion skills carry rules for running and reviewing work even when knowledge is off.
+
+**Share a lesson with Legion.** When a lesson you filed could help others, your overseer shows a public rewrite and where it would go. One yes authorizes a pull request.
+
+**Move knowledge.** Ask your overseer; it does nothing until you say yes.
+- *Same you, another machine:* push the hub, which is a git repository, to a private remote and clone it as the hub on the other machine.
+- *Another person or project:* export a checkpoint, a sealed bundle written into a repository after a privacy check, for a private, team or public audience. The other side imports it as source evidence and keeps their own articles.
+
+See the [knowledge reference](docs/reference.md#knowledge-baseline).
 
 ## Update and uninstall
 

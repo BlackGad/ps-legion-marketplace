@@ -316,6 +316,13 @@ The knowledge baseline contains a method index and the full Milestone finalisati
 
 Legion reads your notes and topics first. Your lesson wins wherever its stated scope applies, and the baseline fills gaps. If they conflict, the overseer cites both and tells you which lesson applies. To contribute a general lesson, review the overseer's public rewrite, exact diff and destination. If you say yes, the overseer opens a pull request adding the lesson under `docs/knowledge-sources/legion-baseline/`. See the [knowledge skill](../plugins/legion/skills/legion-knowledge/SKILL.md).
 
+### Move knowledge
+
+The overseer explains both ways when asked and acts only after the owner's yes.
+
+- **Whole hub, same owner:** the hub is a git repository (setup creates it). Push it to a private remote and clone it as the hub on the other machine. Never push it to a public remote.
+- **Checkpoint, another person or project:** the wiki's `checkpoint create` writes a sealed bundle into a repository after a mandatory privacy scan, with an audience of `private`, `team` or `public`. The other side runs `checkpoint import --wiki <name>` and receives it as source evidence; local articles are never overwritten.
+
 ## Skills
 
 | Skill | Job |

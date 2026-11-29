@@ -32,6 +32,15 @@ When the hook says the baseline is not imported or the owner asks to import it, 
 3. File new lessons in an owner topic using [file.md](references/file.md) and the installed wiki skill, or use [no-plugin.md](references/no-plugin.md). Re-read the stored note and fix or remove unsafe content before reporting completion.
 4. When a filed lesson applies generally, the overseer prepares a fresh public rewrite, shows the exact diff and destination, and asks once. A yes authorizes a normal pull request. A decline or silence keeps the lesson local. Follow [file.md](references/file.md#offer-a-lesson-upstream).
 
+## Move knowledge
+
+When the owner asks to take knowledge elsewhere, explain the two ways. Do nothing until the owner says yes to the exact step.
+
+- **The whole hub, same owner, another machine.** The hub is a git repository. The owner pushes it to a private remote and clones it as the hub on the other machine.
+- **A checkpoint, another person or project.** The wiki's `checkpoint create` writes a sealed bundle into a repository after a privacy scan, for an audience of private, team or public. The other side runs `checkpoint import --wiki <name>` and gets it as source evidence; their own articles are never overwritten.
+
+Never push the hub or create a checkpoint without the owner's explicit yes, and never publish private knowledge.
+
 ## Stop conditions
 
 Stop a lookup or filing if the hub is missing. If the lesson cannot be expressed without client details, do not file it.
