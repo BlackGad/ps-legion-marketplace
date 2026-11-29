@@ -7,10 +7,6 @@ from conftest import REPO
 SKILLS = REPO / "plugins/legion/skills"
 
 
-# Written by another task of the same milestone; remove once both files are integrated.
-PENDING_FILES = {"forge.md", "playground.md"}
-
-
 def read(relative: str) -> str:
     return (SKILLS / relative).read_text(encoding="utf-8")
 
@@ -23,7 +19,7 @@ def read(relative: str) -> str:
 def test_local_markdown_links_resolve(file: Path) -> None:
     for link in re.findall(r"\[[^\]]+\]\(([^)]+)\)", file.read_text(encoding="utf-8")):
         target = link.split("#", 1)[0]
-        if target and not re.match(r"https?://", target, re.IGNORECASE) and Path(target).name not in PENDING_FILES:
+        if target and not re.match(r"https?://", target, re.IGNORECASE):
             assert (file.parent / target).exists(), target
 
 
