@@ -22,7 +22,7 @@ The title is a conventional commit subject. Keep the page file under `.legion/te
 
 ## Progress page
 
-The description is the purpose in one or two plain sentences, then the numbered task checklist (`- [ ] 1 <task>`, `- [x] 2 <task>`; fix rounds `N.1`). Edit it at every task change: started, finished, added, dropped. Write the page file, then update:
+The description is the purpose in one or two plain sentences, then the numbered task checklist (see [task numbering](../SKILL.md#terms-and-work-size)). Edit it at every task change: started, finished, added, dropped. Write the page file, then update:
 
 | Forge | Update the description |
 | --- | --- |
@@ -36,7 +36,7 @@ This is an edit, never a push, so it starts no CI run. Task commits stay local u
 
 ## Ready
 
-Mark ready only when the branch is ready to merge: gates green and reviews done. The owner merges.
+Mark ready only when the branch is ready to merge: gates green and the required review complete. The owner merges.
 
 | Forge | Mark ready |
 | --- | --- |

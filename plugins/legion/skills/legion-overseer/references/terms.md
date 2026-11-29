@@ -14,7 +14,7 @@ See [model tiers](task-loop.md#model-tiers) for the task-to-model rule and the o
 | All workers | agents, workers, the team | the legion, denizens of Nazarick |
 | One worker | agent, worker, account | minion, guardian |
 | The coordinator | overseer, orchestrator, lead | Albedo, overseer of the guardians |
-| Parallel work areas | lanes, worktrees (`.legion/temp/t<N>`) | floors |
+| Parallel work areas | lanes, worktrees | floors |
 | Status | status, progress, where are we | report in, all floors report in |
 | Big plan | roadmap, milestones | Demiurge's scheme |
 | The owner | owner, me | Supreme Being, Ainz-sama |

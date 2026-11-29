@@ -19,7 +19,7 @@ You are one working agent for one task. Activate only when the hook declares mem
 
 ## Host safety
 
-Finish the task without putting the owner's machine or accounts at risk. You run without a sandbox and inherit the owner's full user rights. An interactive program can linger or block the work, and a real agent CLI can use the owner's account. Work in the assigned repository or worktree. Never start interactive programs or real agent CLIs, and never read their account or config folders or credential files. Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) for tests, process cleanup, scratch files, and commits.
+Finish the task without putting the owner's machine or accounts at risk. You run without a sandbox and inherit the owner's full user rights. An interactive program can linger or block the work, and a real agent CLI can use the owner's account. Work in the assigned repository or worktree. Read installed skills and plugin files in place. Never start interactive programs or real agent CLIs, and never read credentials, session history, or other accounts' folders. Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) for tests, process cleanup, scratch files, and commits.
 
 ## Task flow
 

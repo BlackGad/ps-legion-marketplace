@@ -1,6 +1,6 @@
 # Run Copilot CLI
 
-Pass a model (`--model <named-model>`) only as [model tiers](../../legion-overseer/references/task-loop.md#model-tiers) allows; for Foundry, pass the deployment name as [Foundry routing](../../legion-overseer/references/task-loop.md#foundry-runs) says.
+Pass a model (`--model <named-model>`) only as [model tiers](../../legion-overseer/references/task-loop.md#model-tiers) allow; for Foundry, pass the deployment name as [Foundry routing](../../legion-overseer/references/task-loop.md#foundry-runs) says.
 
 `<command>` is the [run command](../../legion-overseer/references/task-loop.md#run-command). Read the task prompt from the overseer's file. The prompt, report and logs stay inside the assigned repository or worktree, under `.legion/temp/` for scratch files; never invent a path directly under the system temp folder. If no report path was supplied, keep the `<report>` placeholder and ask the overseer for it. Start there and inherit the owner's environment, including user PATH and installed tools. Use the worker profile below. In the task repo, legion prompt mode is:
 

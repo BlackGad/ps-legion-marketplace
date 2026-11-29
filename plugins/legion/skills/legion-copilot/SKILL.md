@@ -15,7 +15,7 @@ Use this tool skill for Copilot CLI operations only. Load `legion-personalisatio
 - Legion runs without a sandbox, with full user rights, so it can use the owner's installed tools; follow the legion safeguards.
 - Read-only reviewers require explicit write and shell tool denials. Never let a review modify the frozen checkout.
 - Resume only on the same account and folder. Never read credentials.
-- Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing. A quota error from this account establishes exhaustion.
+- Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing.
 - Run long work in the background, wait for completion, and capture the report and exit status; do not poll logs.
 
 ## Operations

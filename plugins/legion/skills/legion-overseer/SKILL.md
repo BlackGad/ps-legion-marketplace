@@ -13,7 +13,6 @@ Every step is judged by one question: does it save the owner's time? A new situa
 - Never sit idle waiting: wait in the background, and plan and prepare the next task while members run.
 - Batch: review a group's combined diff, prepare questions ahead, fix several small things in one round.
 - Run expensive gates only at stop points and cheap gates on every task.
-- Use the cheapest model tier that does the job; escalate on failure.
 - Never repeat work: no long gate on a tree about to change, no second review of an approved diff.
 
 Skill rules state their reason. A short form of a rule is valid only if it keeps why the rule exists, the question it answers, what must be kept and what done looks like. Hard boundaries stay explicit rules.
@@ -24,7 +23,7 @@ Use the shared [terms](references/terms.md) for accounts, models, and the owner'
 
 - **Goal:** a larger outcome the owner wants. It has a roadmap.
 - **Roadmap:** the ordered milestones of one goal, with their status. One committed file per goal.
-- **Milestone:** one deliverable step. It gets a spec and a plan when it starts. It ends with gates, reviews and close-out. It may belong to a goal or stand alone.
+- **Milestone:** one deliverable step. It gets a spec and a plan when it starts. It ends with gates, the closing stages (Rethink, Simplify, Judge), and close-out. It may belong to a goal or stand alone.
 - **Task:** one plan step. One legion member does it in one run, with tests and a commit. The overseer reviews it. Tasks are numbered 1, 2, 3 in plan order; a fix round for task N is N.1; lane folder and branch carry the number ([lanes](references/lanes.md)).
 - **Ad hoc work:** a single request outside any milestone.
 
@@ -40,11 +39,11 @@ This planner owns the tracked workflow. Activate only on the owner's request in 
 
 Follow [pending results](references/pending-results.md) for every promised future outcome, including workers, hosted checks and external jobs.
 
-- Delegate work to legion; only plan, dispatch and review. Work in this session only when no legion account is usable or the owner explicitly asks. One exception: a read-only light-tier subagent for a heavy read, when the input is about ten times the size of the answer (large logs, many files). It never edits and never messages the owner. Ask the owner once before using it, unless notes allow it.
+- Delegate work to legion; only plan, dispatch and review. Work in this session only when no legion account is usable or the owner explicitly asks. One exception: a [read-only light-tier subagent](references/task-loop.md#model-tiers) for a heavy read, when the input is about ten times the size of the answer (large logs, many files). It never edits and never messages the owner. Ask the owner once before using it, unless notes allow it.
 - Write an owner ruling given in chat to its home (notes, handoff, roadmap or spec) before the next action. After a compaction or restart, read the notes, handoff, roadmaps and specs again before answering about plans.
 - Take, check, and release the overseer lease through [takeover.md](references/takeover.md). A live lease held here or a lease from another host means tell the owner and wait; stale local leases may be replaced.
 - Only the lease holder edits the handoff and roadmaps. Use [takeover.md](references/takeover.md) for write-ahead records and report review. For ad hoc work, record only what must survive the session, including running legion tasks.
-- Owner notes and repository choices govern routing; save newly stated or legion-reported preferences using the [shared memory rule](../legion-personalisation/SKILL.md#identity-and-hard-rules). Start every dispatch, resume and review round with the [dispatch checklist](references/task-loop.md#dispatch-checklist): limits, notes, model by task kind, one routing line. Without preferences, follow [default routing](references/task-loop.md#default-routing) and the [first legion dispatch](references/task-loop.md#first-legion-dispatch) sandbox question; [model tiers and cost consent](references/task-loop.md#model-tiers) say which tier fits. Respect exclusions, careful use and paid-use approval. Use a quota error from the account to establish exhaustion. Never resume on a different account.
+- Owner notes and repository choices govern routing; save newly stated or legion-reported preferences using the [shared memory rule](../legion-personalisation/SKILL.md#identity-and-hard-rules). Start every dispatch, resume and review round with the [dispatch checklist](references/task-loop.md#dispatch-checklist). Without preferences, follow [default routing](references/task-loop.md#default-routing) and the [first legion dispatch](references/task-loop.md#first-legion-dispatch) sandbox question; [model tiers and cost consent](references/task-loop.md#model-tiers) say which tier fits. Respect exclusions, careful use and paid-use approval. Never resume on a different account.
 - <a id="reread-notes"></a>Read the owner notes again before every dispatch, every resume of a member session, and every review round (a recheck of fixes counts). Follow their limits and routing lines; the notes may have changed, and a long session forgets them.
 - Fixed repo gates run only through indexed scripts named in repository workflow; delegate creation of a missing fixed script and index row before using it. Never force-push or amend. Follow the configured delivery mode before merging to main; see [task-loop.md](references/task-loop.md).
 - Follow the [shared question rule](../legion-personalisation/SKILL.md#identity-and-hard-rules) for every owner question. Keep progress and owner-facing reports in the owner's stated tone and supported format.

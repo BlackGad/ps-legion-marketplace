@@ -10,7 +10,7 @@ At a stop point (milestone gate, before marking the PR ready), for a repository 
 
 1. **Select.** List the intents whose covered paths the diff touches against the base branch. Run only those. Intents that declare secrets (real credentials) are never selected; run one only on the owner's word.
 2. **Start one disposable container per intent.** Respect the guide's limits on how many run at once and on which operating mode. Commit first: only the committed branch is copied in. Note each container name and its exec prefix.
-3. **Brief a light-tier judge** with three things: the intent file, the exec prefix and the fixed report form. It acts only through the prefix, within the intent's time budget, and writes the filled report. A light-tier prompt keeps exact steps; do not paraphrase the intent.
+3. **Brief a [light-tier judge](task-loop.md#model-tiers)** with three things: the intent file, the exec prefix and the fixed report form. It acts only through the prefix, within the intent's time budget, and writes the filled report. Pass the intent as written.
 4. **Stop and scan.** The overseer, never the judge, stops the container with the guide's stop command and runs the leak scan it provides. A leak, a changed credential or an incomplete scan leaves the container stopped for inspection; tell the owner.
 5. **Read the report.** Judge it as a new owner would: not-smooth items and failures matter even when every command exited 0.
 6. **Fault to test.** Each real fault becomes a deterministic test first, watched failing, then fixed. The playground never replaces CI or the milestone gate.

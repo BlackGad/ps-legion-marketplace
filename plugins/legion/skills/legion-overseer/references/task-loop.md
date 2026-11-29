@@ -1,7 +1,7 @@
 # Task loop
 
 Use the terms and work sizes in [the overseer skill](../SKILL.md#terms-and-work-size).
-Keep each dispatched worker owned through its report, review and owner update under [pending results](pending-results.md). Every branch of work opens a draft pull request at once and keeps its progress page current: [forge.md](forge.md). A repository whose scripts index lists a playground adds a playground step at each stop point: [playground.md](playground.md).
+Keep each dispatched worker owned through its report, review and owner update under [pending results](pending-results.md).
 
 1. Read the task from the plan and its spec. For ad hoc work, write one explicitly scoped brief from the owner's request; no milestone plan is needed. In either case, dispatch inside the assigned repository worktree. Put the available spec and plan, rules file, base commit, file scope, report path, checks, commit message, and stop points into [prompts/task.md](prompts/task.md). For an ad hoc brief, omit absent plan/spec inputs from the prompt. Keep every task input inside that worktree; copy ignored inputs into its `.legion/temp/` before dispatch if needed, and pass the local absolute paths. Use `legion-member` for the worker contract; do not duplicate it in the prompt.
 2. Work through the [dispatch checklist](#dispatch-checklist) before each dispatch and resume, and read the repository workflow. Owner preferences always win; save newly stated preferences using the [shared memory rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules). Without preferences, follow [default routing](#default-routing). Check the legion consent below before launching. If no legion account is usable, follow [milestone-flow.md](milestone-flow.md#execution-choice) for a milestone. For ad hoc work, use the [overseer's in-session fallback](../SKILL.md#identity-and-hard-rules) if possible; otherwise record the blocked next action and tell the owner.
@@ -17,27 +17,22 @@ Before dispatch in a worktree, prepare its configuration and scripts using [lane
 
 This is the first item of every dispatch, resume and review round. The question it answers: does this run use the right account and model, as the owner's notes and the limits say?
 
-1. Read `legion limits` (free; it sends nothing). The table shows percent left; read the column header to know which window a number is. A "Running" count tells how many members already work on the account. Ping an account only when you must know its exact state.
+1. Read `legion limits` (free; it sends nothing). The table shows percent left; read the column header to know which window a number is. The Running column counts live members. Ping only when the owner asks, or when a run failed without a clear quota error. A clear quota error from the account establishes exhaustion. Tell the owner and route the work to another allowed account.
 2. Read the [owner notes](../../legion-personalisation/references/fields.md) again ([the rule](../SKILL.md#reread-notes)). Notes win for the roles and models they name.
-3. Pick the model by the task kind, using the [model tiers](#model-tiers) below.
-4. Write one routing line: task kind, account, model, and the notes line followed. Put it in the handoff row and at the top of the dispatch message. A run without a routing line is not dispatched.
-
-Done looks like: the routing line exists, matches the notes, and an account at its limit was either skipped for another routed account or reported to the owner first.
-
-An account at its limit: tell the owner, then route the work to another allowed account. Never resume on a different account.
+3. Choose a model using the [model tiers](#model-tiers).
+4. Write one routing line with the task, tier, account, model, and the notes line followed. Put it in the handoff row and at the top of the dispatch message. A run without a routing line is not dispatched.
 
 ## Model tiers
 
-Pass models as the tool names them, by full versioned name; omit the model flag when notes name none and the account default fits the task kind. Model names live in the owner's notes, not here. Five tiers, cheapest first: light, fast, working, strong, frontier. A named model means its tier on every provider.
+Use the cheapest tier whose capability covers the task. Step up after a failure. A tier means the same capability on every provider.
 
-| Task kind | Tier |
-| --- | --- |
-| Light: fix rounds with a named fix, doc and comment edits, renames, log digests, playground judges | light |
-| Mid: builds and coding tasks | working |
-| Top: design, planning and reviews; never light | strong |
-| The judge | strong, on another provider than the work it judges |
+- **Light** follows exact written steps with little judgement. Examples include named fixes, doc edits, mechanical moves, digests, and judging against a fixed form.
+- **Fast** handles small, self-contained work that calls for judgement in one place.
+- **Working** builds across files, writes tests, and debugs to a spec.
+- **Strong** holds the whole system in view for design, planning, reviews, and unclear failures.
+- **Frontier** tackles the hardest open problems, only on the owner's word.
 
-The cheapest tier that does the job; escalate on failure. Never choose the frontier tier automatically; use it only when the owner asks.
+Run the milestone Judge on another provider than the work it judges. Keep model names in owner notes and the knowledge hub. Do not discover models or offer model lists for subscription accounts. Pass the full versioned name when selecting a model. Omit the flag when notes name none and the account default fits.
 
 Before the first strong-tier choice, read notes and the current conversation for an answer. If none exists, ask once: “Stronger models can cost more. May I use them for reviews, design and planning?” Wait for the answer. Save a free-form line in owner notes, such as “Strong models are allowed for reviews and design.” Save a refusal too, such as “Use each agent's default model; do not choose stronger models.” On refusal, pass no model flag. Never ask again while notes hold an answer; only a later owner change replaces it.
 
@@ -59,7 +54,7 @@ Each `legion run` wrapper registers itself while its program runs. An update or 
 
 ## Default routing
 
-Owner notes win for the roles they name. Choose among allowed accounts by task tier, capacity and cost, and say which one. A quota error from the account must establish exhaustion. The reviewer is never the author and preferably another provider. If no other-provider account is usable, a distinct account of the same provider reviews and you tell the owner plainly that the review is not provider-independent; ask the owner only when no distinct account can review at all.
+Owner notes win for the roles they name. Choose among allowed accounts by task tier, capacity and cost, and say which one. For task and ad hoc reviews, the reviewer is never the author and preferably uses another provider. If no other-provider account is usable, a distinct account of the same provider reviews and you tell the owner plainly that the review is not provider-independent; ask the owner only when no distinct account can review at all.
 
 ## First legion dispatch
 

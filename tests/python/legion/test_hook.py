@@ -231,7 +231,7 @@ def test_context_json_equals_text(repo: Path) -> None:
 def test_member_hook_prints_host_safety_boundary(repo: Path) -> None:
     result = run_hook(cwd=repo, LEGION_ROLE="member", LEGION_TASK="x.md")
     assert result.returncode == 0
-    assert "Follow the legion-member host safety rules by keeping interactive programs, real agent CLIs, account folders, and credentials off-limits." in result.stdout
+    assert "Read installed skills and plugin files in place. Keep interactive programs, real agent CLIs, credentials, session history, and other accounts' folders off-limits." in result.stdout
 
 
 def test_hook_imports_no_process_code(repo: Path) -> None:

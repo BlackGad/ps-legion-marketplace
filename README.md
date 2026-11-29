@@ -30,7 +30,7 @@ The bootstrap offers to install uv if it is missing, then announces when it star
 
 ## Why mix tools
 
-Different tools and providers give independent reviews another perspective. Without a stated preference, the overseer picks among your eligible accounts by task, capacity and cost, never reviews code with the agent that wrote it, and says which account it chose. Each CLI uses that account's own default model. Preferences you state later are saved in notes and take priority.
+Different tools and providers give independent reviews another perspective. Without a stated preference, the overseer picks among your eligible accounts by task, capacity and cost, never reviews code with the agent that wrote it, and says which account it chose. The overseer follows the [model tiers](plugins/legion/skills/legion-overseer/references/task-loop.md#model-tiers) and gives your saved preferences priority.
 
 ## First-time setup
 
@@ -61,11 +61,11 @@ Open your AI tool and say:
 - “Continue.” / “Next milestone.”
 - “Add another legion member.”
 - “Check limits for `<account name>`.”
-
-`legion limits` shows live members per account and the age of the last saved Claude or Codex reading. The usual check sends no prompt. Use `legion limits --id <id> --ping` for a fresh check of one account. A ping can consume quota.
 - “Change my notification preferences.”
 - “Add an Azure Foundry agent.”
 - “What was learned elsewhere?”
+
+`legion limits` shows live members per account and the age of the last saved Claude or Codex reading. The usual check sends no prompt. Use `legion limits --id <id> --ping` for a fresh check of one account. A ping can consume quota.
 
 Before pushing, run `legion check push --repo . --base <ref>` to check commit attribution. Add `--body <file>` to check the proposed pull request text too. See [push check](docs/reference.md#push-check).
 

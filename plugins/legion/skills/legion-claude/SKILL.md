@@ -14,7 +14,7 @@ Use this tool skill for Claude Code operations only. Load `legion-personalisatio
 - Set `LEGION_ROLE=member` and `LEGION_TASK` only for a member task using [run.md](references/run.md). Do not turn an interactive session into member mode.
 - Legion runs without a sandbox, with full user rights, so it can use the owner's installed tools; follow the legion safeguards.
 - Resume only with the same account, config directory, and repository folder. Never read credential files.
-- Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing. A quota error from this account establishes exhaustion.
+- Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing.
 - Run long work in a background process and wait for its completion event or process exit; do not poll its logs. Capture the report and exit status.
 - Keep fixed repository checks in the repository's script index. Do not install tools without owner approval.
 

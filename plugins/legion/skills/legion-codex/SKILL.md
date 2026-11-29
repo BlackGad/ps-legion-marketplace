@@ -13,7 +13,7 @@ Use this tool skill for Codex CLI operations only. Load `legion-personalisation`
 
 - Set `LEGION_ROLE=member` and `LEGION_TASK` only for a member task using [run.md](references/run.md). Never turn an interactive session into member mode.
 - Resume only on the same account and in the same repository folder. Never read credential files.
-- Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing. A quota error from this account establishes exhaustion.
+- Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing.
 - Legion runs without a sandbox, with full user rights, so it can use the owner's installed tools; follow the legion safeguards.
 - Launch long work in the background and wait for completion rather than polling logs. Capture exit status and report.
 
