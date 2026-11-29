@@ -27,3 +27,5 @@ Check each account and destination. Record only verified bindings. Keep unfinish
 Agree on a short test. Send the text and bundled image using [sending](references/send.md). Ask the owner to confirm both arrived.
 
 Offer to continue oversight in the chosen account. Name it before a relaunch. A session can oversee without a channel.
+
+Owners who send voice messages, or want spoken replies, can be offered offline hearing and speech. See [voice](references/voice.md).
