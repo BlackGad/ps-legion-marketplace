@@ -1,8 +1,8 @@
-# Public lesson sources
+# Public baseline sources
 
-Paths are relative to the legion repository root. Each ID is the stable ID of its lesson. Each lesson links to the public guidance that supports it. The manifest records the exact source hashes and the reason each lesson was included.
+Paths are relative to the legion repository root. The manifest records each stable source ID, the exact file hash, and why the source was included.
 
-| Source ID | Lesson file |
+| Source ID | Source file |
 | --- | --- |
 | `lb-check-current-ci` | `docs/knowledge-sources/legion-baseline/lb-check-current-ci.md` |
 | `lb-check-hook-trust` | `docs/knowledge-sources/legion-baseline/lb-check-hook-trust.md` |
@@ -11,7 +11,10 @@ Paths are relative to the legion repository root. Each ID is the stable ID of it
 | `lb-keep-it-simple` | `docs/knowledge-sources/legion-baseline/lb-keep-it-simple.md` |
 | `lb-keep-owner-reachable` | `docs/knowledge-sources/legion-baseline/lb-keep-owner-reachable.md` |
 | `lb-keep-task-intent` | `docs/knowledge-sources/legion-baseline/lb-keep-task-intent.md` |
+| `lb-method-milestone-finalisation` | `docs/knowledge-sources/legion-baseline/methods/milestone-finalisation.md` |
+| `lb-method-repository-topology` | `docs/knowledge-sources/legion-baseline/methods/repository-topology.md` |
 | `lb-recover-member` | `docs/knowledge-sources/legion-baseline/lb-recover-member.md` |
+| `lb-repository-topology` | `docs/knowledge-sources/legion-baseline/lb-repository-topology.md` |
 | `lb-resume-member` | `docs/knowledge-sources/legion-baseline/lb-resume-member.md` |
 | `lb-retry-safely` | `docs/knowledge-sources/legion-baseline/lb-retry-safely.md` |
 | `lb-reuse-platform-code` | `docs/knowledge-sources/legion-baseline/lb-reuse-platform-code.md` |

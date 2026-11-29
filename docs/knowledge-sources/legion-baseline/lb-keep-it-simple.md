@@ -8,4 +8,6 @@
 
 **Reason:** A solution with fewer concepts and less indirection takes less effort to understand and maintain.
 
-**Public evidence:** [Finalisation](../../../plugins/legion/skills/legion-overseer/references/finalisation.md) and [Member task flow](../../../plugins/legion/skills/legion-member/SKILL.md#task-flow)
+The legion knowledge baseline carries the full [Milestone finalisation method](methods/milestone-finalisation.md). The run prompts in the [milestone flow](../../../plugins/legion/skills/legion-overseer/references/milestone-flow.md) carry what each run needs.
+
+**Public evidence:** [Member task flow](../../../plugins/legion/skills/legion-member/SKILL.md#task-flow)

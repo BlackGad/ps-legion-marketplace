@@ -1,12 +1,12 @@
 {
   "audience": "public",
-  "checkpoint_id": "sha256:6df3b057d871878081d499d3c0ec46b898d151a2aec7e5ec6ff45cafa88373da",
+  "checkpoint_id": "sha256:2a027a5c4f01b124e4f06c5fdc3e7ce45ffd98cc78bf0fa4001986ff40b2e945",
   "coverage": {
-    "knowledge_word_count": 1081,
+    "knowledge_word_count": 3862,
     "minimum_retention_ratio": 0.2,
     "mode": "comprehensive",
     "omissions": [],
-    "retention_ratio": 0.4441,
+    "retention_ratio": 0.7458,
     "section_map": [
       {
         "section": "How the work fits together",
@@ -45,7 +45,8 @@
           "legion-baseline:docs/knowledge-sources/legion-baseline/lb-check-current-ci.md",
           "legion-baseline:docs/knowledge-sources/legion-baseline/lb-test-tool-boundaries.md",
           "legion-baseline:docs/knowledge-sources/legion-baseline/lb-test-upgrades.md",
-          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-finish-milestone.md"
+          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-finish-milestone.md",
+          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-repository-topology.md"
         ]
       },
       {
@@ -57,11 +58,23 @@
           "legion-baseline:docs/knowledge-sources/legion-baseline/lb-keep-owner-reachable.md",
           "legion-baseline:docs/knowledge-sources/legion-baseline/lb-format-replies.md"
         ]
+      },
+      {
+        "section": "Milestone finalisation method",
+        "sources": [
+          "legion-baseline:docs/knowledge-sources/legion-baseline/methods/milestone-finalisation.md"
+        ]
+      },
+      {
+        "section": "Repository Topology",
+        "sources": [
+          "legion-baseline:docs/knowledge-sources/legion-baseline/methods/repository-topology.md"
+        ]
       }
     ],
-    "source_word_count": 2434
+    "source_word_count": 5178
   },
-  "created_at": "2026-11-29T16:08:41Z",
+  "created_at": "2026-11-29T16:55:47Z",
   "exclusions": [
     "Private source material and setup details fall outside the public audience.",
     "Tool workarounds without supporting public guidance fall outside this checkpoint."
@@ -69,15 +82,15 @@
   "files": [
     {
       "path": "index.md",
-      "sha256": "a35cda04acd3a1da9eba908f55bcb838e9775031819413ffcac171f2f99d3e61"
+      "sha256": "71679cd27a6bb7b2d93724a48c910fda9d4064749b81f9fcdb89e9c09c41da5f"
     },
     {
       "path": "project-knowledge.md",
-      "sha256": "ee8c291589f0edf38f6e7fcce5304ba1260373ee1ef96948f30e2530e316b4ad"
+      "sha256": "f3f1af1c6a001f5001789482b8fc41a0ead9f2dbcec975d710da77bd601e7af9"
     },
     {
       "path": "sources.md",
-      "sha256": "ea09b3335310677f0086d0e4cf0bbd2916d5105c4d8ec0d3b36171778d88f8e0"
+      "sha256": "9ce1841e79683d8555df54d4f50047f39ed74a8a83f4010e624e93b1702d91ef"
     }
   ],
   "gaps": [
@@ -111,11 +124,11 @@
       "confidence": "high",
       "id": "lb-finish-milestone",
       "path": "docs/knowledge-sources/legion-baseline/lb-finish-milestone.md",
-      "reason": "Covers the finalisation objective, stages, runs, and acceptance.",
+      "reason": "Points to the full milestone finalisation method and the closing runs.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "e7453dd43fda4a66ad749b697ca84bc7cd4e730bb299fbec43178d3297ba33c6",
+      "sha256": "0a96a5151a9d084ae78629e5f4f4c982a2ed2470ce02706baf400efabaad1eaf",
       "wiki": "legion-baseline",
-      "words": 411
+      "words": 132
     },
     {
       "access": "public",
@@ -135,9 +148,9 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-keep-it-simple.md",
       "reason": "Covers simple, readable changes that preserve correctness.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "f7d1831eb962729b61de93227968a0bf5204119aa2c1457a8b377f7edc6f37ea",
+      "sha256": "a581f9e8870fb7cf822fd70e65115ca668f1b10ccdae15ee6ae7821c580bcf68",
       "wiki": "legion-baseline",
-      "words": 129
+      "words": 152
     },
     {
       "access": "public",
@@ -164,6 +177,28 @@
     {
       "access": "public",
       "confidence": "high",
+      "id": "lb-method-milestone-finalisation",
+      "path": "docs/knowledge-sources/legion-baseline/methods/milestone-finalisation.md",
+      "reason": "Carries Milestone finalisation method in full.",
+      "reuse": "Public method reproduced verbatim.",
+      "sha256": "84e11d96cbf0947e24508977afd52acd3dae163d5b22c41656b699a58a4be963",
+      "wiki": "legion-baseline",
+      "words": 1603
+    },
+    {
+      "access": "public",
+      "confidence": "high",
+      "id": "lb-method-repository-topology",
+      "path": "docs/knowledge-sources/legion-baseline/methods/repository-topology.md",
+      "reason": "Carries Repository Topology in full.",
+      "reuse": "Public method reproduced verbatim.",
+      "sha256": "832cda0818d528e39f4a8d4e374752bb824dee584b64535d9553422b83e3c3cc",
+      "wiki": "legion-baseline",
+      "words": 1318
+    },
+    {
+      "access": "public",
+      "confidence": "high",
       "id": "lb-recover-member",
       "path": "docs/knowledge-sources/legion-baseline/lb-recover-member.md",
       "reason": "Covers recovering a member watch without starting duplicate work.",
@@ -171,6 +206,17 @@
       "sha256": "b7aad2720ac8e688dab5a4456423dda64f8a0f69245bbd518726297f2afa3c23",
       "wiki": "legion-baseline",
       "words": 119
+    },
+    {
+      "access": "public",
+      "confidence": "high",
+      "id": "lb-repository-topology",
+      "path": "docs/knowledge-sources/legion-baseline/lb-repository-topology.md",
+      "reason": "Points to the full Repository Topology method.",
+      "reuse": "Public guidance with evidence linked in the lesson.",
+      "sha256": "1f3cf86e73e2199ae34f5ff72d8e05e823e4486466cbb68ec37516cfad0a3ec8",
+      "wiki": "legion-baseline",
+      "words": 79
     },
     {
       "access": "public",
@@ -306,15 +352,15 @@
     }
   ],
   "project": {
-    "revision": "f732270afdfd75fa2daed765ce3773fe1b49a966",
-    "revision_scope": "Public evidence at authoring time. Source hashes identify the lesson files.",
+    "revision": "b57f4314007c454cf315f069af9ccb78d757c00f",
+    "revision_scope": "Base revision at authoring time. Source hashes identify the reviewed files.",
     "slug": "legion-baseline",
     "title": "Legion baseline"
   },
   "schema": "llm-wiki/project-knowledge-checkpoint/v1",
   "scope": {
     "purpose": "Shared guidance on planning, assigning, testing, and reviewing work with legion.",
-    "source_policy": "Use public baseline lessons with supporting repository guidance."
+    "source_policy": "Use public baseline lessons with supporting repository guidance and carry full methods verbatim."
   },
   "source_overrides": []
 }

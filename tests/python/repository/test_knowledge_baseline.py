@@ -1,6 +1,8 @@
 import json
+import re
 from pathlib import Path
 
+import pytest
 from conftest import REPO
 
 BUNDLE = REPO / "plugins/legion/skills/legion-knowledge/baseline/docs/knowledge/legion-baseline"
@@ -33,3 +35,15 @@ def test_inputs_are_relative_paths_that_exist_in_the_repository() -> None:
         path = Path(item["path"])
         assert not path.is_absolute(), path
         assert (REPO / path).is_file(), path
+
+
+@pytest.mark.parametrize("slug", ["milestone-finalisation", "repository-topology"])
+def test_checkpoint_carries_the_full_method(slug: str) -> None:
+    source_path = f"docs/knowledge-sources/legion-baseline/methods/{slug}.md"
+    sources = {item["id"]: item["path"] for item in read_json("checkpoint.json")["inputs"]}
+    assert sources.get(f"lb-method-{slug}") == source_path
+
+    method = (REPO / source_path).read_text(encoding="utf-8")
+    knowledge = (BUNDLE / "project-knowledge.md").read_text(encoding="utf-8")
+    sections = re.split(r"\n(?=# )", knowledge)
+    assert method.rstrip("\n") in [section.rstrip("\n") for section in sections]
