@@ -37,6 +37,7 @@ WORKER_ERROR = Path(".legion/temp/self-update.err")
 HANDOFF = Path(".legion/state/handoff.md")
 START_FAILURE = "Legion self-update failed before stopping the overseer. Read the saved handoff and check the update log."
 ERRORS = (*_lifecycle.ERRORS, _channel.ChannelError, _overseer.OverseerError, _repository.RepositoryError, psutil.Error, ValueError)
+SW_SHOWMINNOACTIVE = 7  # Windows: show minimized, keep the active window
 COMMAND_SECONDS = 180.0
 LEASE_SECONDS = 90.0
 TELEGRAM_SECONDS = 30.0
@@ -152,7 +153,9 @@ def _start_worker(home: Path, repo: Path, error_log: Path, arguments: list[str],
         command = _run.supervise_runtime(scratch / "worker.runtime", [str(python), "-m", __name__, str(ready), *arguments])
         if sys.platform == "win32":
             # Inherit fresh console handles so the resumed overseer can interact with the owner.
-            process = subprocess.Popen(command, cwd=repo, env=environment, creationflags=subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_BREAKAWAY_FROM_JOB)
+            # The console opens minimized on the taskbar without taking focus; the owner opens it when wanted.
+            window = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=SW_SHOWMINNOACTIVE)
+            process = subprocess.Popen(command, cwd=repo, env=environment, startupinfo=window, creationflags=subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_BREAKAWAY_FROM_JOB)
         else:
             with error_log.open("ab") as errors:
                 process = subprocess.Popen(command, cwd=repo, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)
