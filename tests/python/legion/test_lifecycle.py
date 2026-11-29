@@ -1157,15 +1157,21 @@ def assert_stall_recovered(lifecycle: Lifecycle, result: Path, failure: str) -> 
             child.wait(timeout=10)
 
 
-def await_update_result(path: Path, expected: str, deadline: float) -> str:
+def await_update_result(path: Path, expected: str, deadline: float, *, worker_error: Path | None = None) -> str:
     text = ""
     while time.monotonic() < deadline:
         with suppress(FileNotFoundError, PermissionError):
             text = path.read_text(encoding="utf-8")
             if expected in text:
                 return text
+            if worker_error is not None and "Legion self-update failed before stopping the overseer." in text:
+                break
         time.sleep(0.1)
-    pytest.fail(f"Expected {expected!r} in the self-update result, got {text!r}")
+    message = f"Expected {expected!r} in the self-update result, got {text!r}"
+    if worker_error is not None:
+        with suppress(FileNotFoundError, PermissionError):
+            message += f"\n{worker_error.read_text(encoding='utf-8')}"
+    pytest.fail(message)
 
 
 @pytest.mark.parametrize("telegram_fails", [False, True])
@@ -1513,7 +1519,7 @@ def test_bare_installed_self_update_uses_its_own_runtime(lifecycle: Lifecycle, s
         (injection / "sitecustomize.py").write_text(
             (REPO / "tests/python/socket_fence/sitecustomize.py").read_text(encoding="utf-8")
             + "\nimport sys\n"
-            + "if sys.argv[0] == '-m' and any('legion-worker-' in part for part in Path(sys.prefix).parts):\n"
+            + "if 'legion.services.lifecycle._self_update' in sys.orig_argv:\n"
             + "    sys.modules['legion.services.lifecycle._self_update'] = None\n",
             encoding="utf-8",
         )
@@ -1530,13 +1536,15 @@ def test_bare_installed_self_update_uses_its_own_runtime(lifecycle: Lifecycle, s
         )
     try:
         result = repo / ".legion/temp/self-update.log"
+        worker_error = lifecycle.home / ".legion/temp/self-update.err"
         last_line = "Legion self-update failed before stopping the overseer." if worker_import_fails else "Legion self-update completed."
         # This launch also copies and starts a separate interpreter before the worker can resume.
         deadline = time.monotonic() + 120
-        await_update_result(result, last_line, deadline)
+        await_update_result(result, last_line, deadline, worker_error=worker_error)
         assert launcher.poll() in (None, 0), output.read_text(encoding="utf-8")
         assert not any(args[:2] == ["tool", "run"] for args in calls(lifecycle.uv.with_suffix(".log")))
         if worker_import_fails:
+            assert "ImportError: No module named legion.services.lifecycle._self_update" in worker_error.read_text(encoding="utf-8")
             assert launcher.poll() is None
             assert len(calls(repo / "overseer.jsonl")) == 1
             assert not (lifecycle.home / ".legion/run/stop").exists()
