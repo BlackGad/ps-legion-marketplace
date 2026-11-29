@@ -68,6 +68,18 @@ def test_shipped_intents_parse_and_cover_something() -> None:
     assert all(intent.covers and intent.budget > 0 for intent in intents)
 
 
+def test_self_update_bump_keeps_plugin_manifests_in_sync(tmp_path: Path) -> None:
+    checkout = tmp_path / "disposable checkout"
+    plugin = checkout / "plugins/legion"
+    manifests = [plugin / name for name in ("plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json")]
+    for path in manifests:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"name":"legion","version":"0.24.0"}', encoding="utf-8")
+    helper = PLAY.parent / "bump_self_update.py"
+    subprocess.run([sys.executable, str(helper), "0.24.1"], cwd=checkout, check=True)
+    assert [json.loads(path.read_text(encoding="utf-8")) for path in manifests] == [{"name": "legion", "version": "0.24.1"}] * 3
+
+
 @pytest.mark.parametrize("name", ["other-app-windows-1", "legion-play-windows-2", "legion-play-linux-04"])
 def test_stop_rejects_names_outside_the_allocated_slots(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_docker(command: list[str], **_options: object) -> None:

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from threading import Event
 
 import psutil
 
@@ -129,10 +130,14 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
             while time.monotonic() < deadline:
                 if request_again.exists():
                     request_again.unlink()
-                    request_update([*legion, "update", "--self", "--yes"], output_path)
+                    request_update([*legion, "update", "--self", "--yes", "--source", source], output_path)
                 time.sleep(0.25)
         else:
-            time.sleep(1)
+            if os.environ.get("FAKE_FAILED_WORKER_PROBE"):
+                (repo / "replacement-pid").write_text(f"{os.getpid()}\n", encoding="ascii")
+                Event().wait(60)
+            else:
+                time.sleep(1)
         return 0
     if tool == "codex":
         # The test requests from outside this process tree, as an app-server command does.
@@ -168,8 +173,7 @@ def main(tool: str, args: list[str]) -> int:
         stall(Path(os.environ["LEGION_HOME"]) / "cli-stall-pid")
     fail_folder = os.environ.get("FAKE_CLI_FAIL_FOLDER")
     if os.environ.get("FAKE_CLI_FAIL") in (verb, qualified) and (fail_folder is None or Path(fail_folder) == folder):
-        print(f"fake {tool}: {qualified} failed", file=sys.stderr)
-        return 1
+        return fail_command(tool, qualified)
 
     state_file = folder / "fake-cli.json"
     state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {"marketplaces": {}, "plugins": []}
@@ -221,6 +225,17 @@ def main(tool: str, args: list[str]) -> int:
         raise ValueError(f"unexpected {tool} arguments: {args}")
     state_file.write_text(json.dumps(state), encoding="utf-8")
     return 0
+
+
+def fail_command(tool: str, qualified: str) -> int:
+    if marker := os.environ.get("FAKE_FAILED_WORKER_PROBE"):
+        worker = next(parent for parent in psutil.Process().parents() if "legion.services.lifecycle._self_update" in parent.cmdline())
+        Path(marker).write_text(str(worker.pid), encoding="ascii")
+    if os.environ.get("FAKE_CLI_FAILURE_TAIL"):
+        for index in range(10):
+            print(f"failure detail {index}", flush=True)
+    print(f"fake {tool}: {qualified} failed", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":
