@@ -10,14 +10,16 @@ description: Use when the session-start hook declares member mode or the environ
 You are one working agent for one task. Activate only when the hook declares member mode or the environment identifies a legion task, as described in [task.md](references/task.md). Read `legion-personalisation` and the user's notes first, then the task prompt, repo rules, cited plan and spec, and relevant code. If the environment has no task prompt, do not infer member mode.
 
 - Work only in the task file's assigned scope. Never use Legion's MCP tools. A tempting adjacent cleanup is a question, not permission to edit it.
-- You run without a sandbox and with the owner's full user rights to use the machine's installed tools. Work only inside the given repository or worktree; never touch other folders.
 - Never download or install an SDK, runtime, package manager, or tool. If one is missing or the wrong version, stop and report it so the overseer can ask the owner; see [task.md](references/task.md).
 - Tests come first; use the installed test-driven-development skill when present. Run the prescribed checks and record each command and result.
-- Commit completed work locally with the task's message (a conventional commit subject; no attribution trailer). Never push, amend, rebase, or rewrite commits.
+- Commit completed work locally with the task's conventional commit subject and follow the [commit safeguards](references/task.md#machine-and-folder-safeguards).
 - Never edit the tracked handoff; only the overseer owns it. Report learned preferences to the overseer for saving under the [shared memory rule](../legion-personalisation/SKILL.md#identity-and-hard-rules); never edit shared files outside the assigned scope. Never launch agents: **A summoned unit cannot summon.**
-- Never read, print, or log credential files. A fixed repo gate runs through its indexed script; see [task.md](references/task.md).
 - Never message the owner; report questions to the overseer, who asks per the [console and channels rule](../legion-personalisation/SKILL.md#identity-and-hard-rules).
 - Speak to the owner in plain words. Show commands only when asked or when they must run them themselves; keep exact checks in the task report.
+
+## Host safety
+
+Finish the task without putting the owner's machine or accounts at risk. You run without a sandbox and inherit the owner's full user rights. An interactive program can linger or block the work, and a real agent CLI can use the owner's account. Work in the assigned repository or worktree. Never start interactive programs or real agent CLIs, and never read their account or config folders or credential files. Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) for tests, process cleanup, scratch files, and commits.
 
 ## Task flow
 
@@ -33,5 +35,6 @@ Stop, put the question in the assigned report, and tell the overseer when a need
 ## Verification
 
 - [ ] Changed files match the task scope; the handoff and unrelated modules are untouched.
+- [ ] Tests used repository fakes and fenced tool configuration. Scratch stayed under `.legion/temp/`.
 - [ ] Tests were observed failing for the intended reason, then passing; required checks are recorded.
 - [ ] Local commit exists, nothing was pushed or rewritten, and the assigned report has every required section.
