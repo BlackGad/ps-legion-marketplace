@@ -149,3 +149,22 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
     for phrase in ("within about 60 seconds", "repository inbox", "answer the owner", "Before waiting, tell the owner"):
         assert phrase.lower() in codex
     assert "unless a background command is running that will notify" in read("legion-claude/references/run.md").lower()
+
+
+FINALISATION = read("legion-overseer/references/finalisation.md")
+
+
+def finalisation_section(name: str) -> str:
+    match = re.search(rf"^## (?:\d\. )?{name}\n.*?(?=^## |\Z)", FINALISATION, re.DOTALL | re.MULTILINE)
+    assert match
+    return match.group(0).rstrip()
+
+
+@pytest.mark.parametrize(
+    ("prompt", "stages"),
+    [("rethink", ["Inquisition", "Synthesis"]), ("simplify", ["Synthesis", "Purification"]), ("judge", ["Judgment"])],
+)
+def test_finalisation_prompts_carry_their_stage_sections_verbatim(prompt: str, stages: list[str]) -> None:
+    text = read(f"legion-overseer/references/prompts/{prompt}.md")
+    for stage in stages:
+        assert finalisation_section(stage) in text

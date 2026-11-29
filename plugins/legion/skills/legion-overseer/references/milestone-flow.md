@@ -16,10 +16,11 @@ When the owner starts a goal milestone, check the active-milestone rule in [road
 | Milestone gate | Tasks complete | Run indexed milestone scripts once from base. Exit with read results. |
 | Gate fixes | Gate fails | Scope a fix using installed debugging/TDD methods; rerun affected gates. Exit when clean. |
 | Performance check | Gate clean | Compare named paired runs for time and allocation when the repo has a budget; profile suspicious results. Exit within budget or with explained gap sent to owner. |
-| Reviews | Code final | Use [reviews.md](reviews.md) on a frozen commit. Exit when every independent report is verified. |
-| Findings to owner | Reports verified | Deduplicate, rank by agreement then severity, present a short table, ask for the fix decision. Exit with owner ruling. |
-| Review fixes | Approved findings | Use [prompts/fix.md](prompts/fix.md), one reproducing test per finding; record unreproducible claims. Exit with verified fixes and review. |
-| Close-out | Tasks, gates, reviews, fixes complete | Archive milestone evidence in `state/history/`. For a goal milestone, set its roadmap status to `done` and link that history. Propose roadmap changes learned during the milestone; wait for the owner's yes before changing its structure. Standalone milestones skip roadmap edits. Consult/file `legion-knowledge`, clean temp after needed reports are archived, and commit handoff and roadmap edits with the stage. Exit when milestone is closed. |
+| Playground | Gate clean | When the repository's scripts index lists a playground, run it at this stop point with [playground.md](playground.md). Otherwise skip. Exit with the faults found turned into deterministic tests. |
+| Rethink | Gate and playground clean | One read-only run (strong tier) with [prompts/rethink.md](prompts/rethink.md): Inquisition, then Synthesis, from [finalisation.md](finalisation.md). Decisions that change product scope or contracts go to the owner. Exit with decisions recorded. |
+| Simplify | Rethink decisions settled | One run (working tier) with [prompts/simplify.md](prompts/simplify.md): apply the Synthesis decisions, then Purification. Exit with cheap checks green and the changes committed. |
+| Judge | Simplify done | One fresh-context run (strong tier, another provider than Simplify) with [prompts/judge.md](prompts/judge.md) on a frozen commit; it is the only end review. A finding goes back to the stage that owns it; repeat only the affected checks. Exit with an acceptance decision. |
+| Close-out | Tasks, gates and the Judge complete | Archive milestone evidence in `state/history/`. For a goal milestone, set its roadmap status to `done` and link that history. Propose roadmap changes learned during the milestone; wait for the owner's yes before changing its structure. Standalone milestones skip roadmap edits. Consult/file `legion-knowledge`, clean temp after needed reports are archived, and commit handoff and roadmap edits with the stage. Exit when milestone is closed. |
 
 ## Execution choice
 
