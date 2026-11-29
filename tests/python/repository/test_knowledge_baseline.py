@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 from conftest import REPO
 
-BUNDLE = REPO / "plugins/legion/skills/legion-knowledge/baseline/docs/knowledge/legion-baseline"
+SKILLS = REPO / "plugins/legion/skills"
+BUNDLE = SKILLS / "legion-knowledge/baseline/docs/knowledge/legion-baseline"
+METHODS = REPO / "docs/knowledge-sources/legion-baseline/methods"
 FILES = {"checkpoint.json", "index.md", "privacy-report.json", "project-knowledge.md", "sources.md"}
 
 
@@ -37,13 +39,22 @@ def test_inputs_are_relative_paths_that_exist_in_the_repository() -> None:
         assert (REPO / path).is_file(), path
 
 
-@pytest.mark.parametrize("slug", ["milestone-finalisation", "repository-topology"])
-def test_checkpoint_carries_the_full_method(slug: str) -> None:
-    source_path = f"docs/knowledge-sources/legion-baseline/methods/{slug}.md"
+def test_checkpoint_carries_the_method_index_and_full_methods_verbatim() -> None:
     sources = {item["id"]: item["path"] for item in read_json("checkpoint.json")["inputs"]}
-    assert sources.get(f"lb-method-{slug}") == source_path
+    sections = re.split(rb"\n(?=# )", (BUNDLE / "project-knowledge.md").read_bytes())
+    assert (METHODS / "index.md").is_file()
+    for source in METHODS.glob("*.md"):
+        assert sources.get(f"lb-method-{source.stem}") == source.relative_to(REPO).as_posix()
+        assert source.read_bytes() in sections, source.name
 
-    method = (REPO / source_path).read_text(encoding="utf-8")
-    knowledge = (BUNDLE / "project-knowledge.md").read_text(encoding="utf-8")
-    sections = re.split(r"\n(?=# )", knowledge)
-    assert method.rstrip("\n") in [section.rstrip("\n") for section in sections]
+
+@pytest.mark.parametrize("file", ["legion-member/SKILL.md", "legion-overseer/references/reviews.md"])
+def test_every_baked_topology_rule_names_its_source(file: str) -> None:
+    content = (SKILLS / file).read_text(encoding="utf-8")
+    _, heading, rest = content.partition("**Repository layout**\n\n")
+    assert heading, file
+    rules = rest.split("\n\n", 1)[0].splitlines()
+    assert rules, file
+    for rule in rules:
+        assert rule.startswith("- "), rule
+        assert "(Repository Topology)" in rule, rule

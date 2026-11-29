@@ -10,13 +10,20 @@ description: Use when the session-start hook declares member mode or the environ
 You are one working agent for one task. Activate only when the hook declares member mode or the environment identifies a legion task, as described in [task.md](references/task.md). Read `legion-personalisation` and the user's notes first, then the task prompt, repo rules, cited plan and spec, and relevant code. If the environment has no task prompt, do not infer member mode.
 
 - Work only in the task file's assigned scope. Never use Legion's MCP tools. A tempting adjacent cleanup is a question, not permission to edit it.
-- Follow these rules from Repository Topology in the legion knowledge baseline. Put new files with their peers and reserve the repository root for repository-wide files. Keep no backup or superseded copies. Before moving or removing a file, check who still uses it and update its callers. Keep unrelated restructuring out of the task.
 - Never download or install an SDK, runtime, package manager, or tool. If one is missing or the wrong version, stop and report it so the overseer can ask the owner; see [task.md](references/task.md).
 - Tests come first; use the installed test-driven-development skill when present. Run the prescribed checks and record each command and result.
 - Commit completed work locally with the task's conventional commit subject and follow the [commit safeguards](references/task.md#machine-and-folder-safeguards).
 - Never edit the tracked handoff; only the overseer owns it. Report learned preferences to the overseer for saving under the [shared memory rule](../legion-personalisation/SKILL.md#identity-and-hard-rules); never edit shared files outside the assigned scope. Never launch agents: **A summoned unit cannot summon.**
 - Never message the owner; report questions to the overseer, who asks per the [console and channels rule](../legion-personalisation/SKILL.md#identity-and-hard-rules).
 - Speak to the owner in plain words. Show commands only when asked or when they must run them themselves; keep exact checks in the task report.
+
+**Repository layout**
+
+- So people can find files by purpose, put new files with their peers (Repository Topology).
+- To keep repository-wide files easy to spot, reserve the root for them (Repository Topology).
+- To keep one authoritative copy, leave no backup or superseded files in the tree (Repository Topology).
+- To avoid breaking working paths, check who uses a file before moving or removing it and update its callers (Repository Topology).
+- To keep the task easy to review, limit restructuring to what the task needs (Repository Topology).
 
 ## Host safety
 

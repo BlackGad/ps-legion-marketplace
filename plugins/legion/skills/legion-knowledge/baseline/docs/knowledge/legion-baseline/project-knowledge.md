@@ -66,6 +66,11 @@ Where a lesson applies, follow its public evidence link for the current procedur
 
 The source ledger links every lesson and method to its public source in the legion repository. The checkpoint is shared guidance. Use the evidence revision and source hashes to check provenance. Refresh from reviewed public sources, preserve their IDs, and seal and verify the new bundle.
 
+# Method index
+
+- Milestone finalisation applies when complete milestone work is ready for system-wide review, simplification, and final judgment. Source `milestone-finalisation.md`.
+- Repository Topology applies to repository tasks involving file placement, structure, configuration, development tooling, ownership, lifecycle, or navigation. Source `repository-topology.md`.
+
 # Milestone finalisation method
 
 ## Motivation

@@ -1,12 +1,12 @@
 {
   "audience": "public",
-  "checkpoint_id": "sha256:2a027a5c4f01b124e4f06c5fdc3e7ce45ffd98cc78bf0fa4001986ff40b2e945",
+  "checkpoint_id": "sha256:2c9f5ace090ebed5db0b59851b4aed0fce28735df6a0319d41df5ddce1a9ef70",
   "coverage": {
-    "knowledge_word_count": 3862,
+    "knowledge_word_count": 3903,
     "minimum_retention_ratio": 0.2,
     "mode": "comprehensive",
     "omissions": [],
-    "retention_ratio": 0.7458,
+    "retention_ratio": 0.7478,
     "section_map": [
       {
         "section": "How the work fits together",
@@ -60,6 +60,12 @@
         ]
       },
       {
+        "section": "Method index",
+        "sources": [
+          "legion-baseline:docs/knowledge-sources/legion-baseline/methods/index.md"
+        ]
+      },
+      {
         "section": "Milestone finalisation method",
         "sources": [
           "legion-baseline:docs/knowledge-sources/legion-baseline/methods/milestone-finalisation.md"
@@ -72,9 +78,9 @@
         ]
       }
     ],
-    "source_word_count": 5178
+    "source_word_count": 5219
   },
-  "created_at": "2026-11-29T16:55:47Z",
+  "created_at": "2026-11-29T17:14:26Z",
   "exclusions": [
     "Private source material and setup details fall outside the public audience.",
     "Tool workarounds without supporting public guidance fall outside this checkpoint."
@@ -82,15 +88,15 @@
   "files": [
     {
       "path": "index.md",
-      "sha256": "71679cd27a6bb7b2d93724a48c910fda9d4064749b81f9fcdb89e9c09c41da5f"
+      "sha256": "9c1e8a2530c612cce0f5d1716d2f06355b802eef61988caf8cc1ef5ed22c10b7"
     },
     {
       "path": "project-knowledge.md",
-      "sha256": "f3f1af1c6a001f5001789482b8fc41a0ead9f2dbcec975d710da77bd601e7af9"
+      "sha256": "f52914769f4cd7a10c9bff8f13d45195afbe6fdf457dcda0c7fdbe1292f69f91"
     },
     {
       "path": "sources.md",
-      "sha256": "9ce1841e79683d8555df54d4f50047f39ed74a8a83f4010e624e93b1702d91ef"
+      "sha256": "ca3ce25dfeb0ec1b99452f6d083a72d7497796dc8c275b317ba891c2e293832d"
     }
   ],
   "gaps": [
@@ -173,6 +179,17 @@
       "sha256": "ff3080b498cc7a2755e2eb60da380d65f06b6c82feda5b330bf6aed70d52cb40",
       "wiki": "legion-baseline",
       "words": 114
+    },
+    {
+      "access": "public",
+      "confidence": "high",
+      "id": "lb-method-index",
+      "path": "docs/knowledge-sources/legion-baseline/methods/index.md",
+      "reason": "Names each method and when it applies so planning only opens relevant methods.",
+      "reuse": "Public method index reproduced verbatim.",
+      "sha256": "5b047a13a816cbc90b8cf84440589d3c6b3ec6a62ec7ebb14f3a4bf5149a291b",
+      "wiki": "legion-baseline",
+      "words": 41
     },
     {
       "access": "public",
@@ -352,7 +369,7 @@
     }
   ],
   "project": {
-    "revision": "b57f4314007c454cf315f069af9ccb78d757c00f",
+    "revision": "e364b03f385d258a74d53bb8952c08107a419521",
     "revision_scope": "Base revision at authoring time. Source hashes identify the reviewed files.",
     "slug": "legion-baseline",
     "title": "Legion baseline"

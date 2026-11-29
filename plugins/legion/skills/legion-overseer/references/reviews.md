@@ -16,6 +16,12 @@ Send the same [prompts/review.md](prompts/review.md) brief to each reviewer, wit
 
 Keep review volume low, in this order: batched reviews at stop points first (one review over a group's combined diff); a second round only if the first finds many issues; never re-review an approved diff. Verify a member's claim about existing tests on the base commit, not on the member's branch.
 
-Apply these rules from Repository Topology in the legion knowledge baseline when reviewing a diff. Check that new files live with their peers and the repository root holds only repository-wide files. Look for backup or superseded copies and unrelated restructuring. For each move or removal, confirm the author checked who still uses the file and updated its callers.
+**Repository layout**
+
+- So people can find files by purpose, check that new files live with their peers (Repository Topology).
+- To keep repository-wide files easy to spot, check that the root holds only those files (Repository Topology).
+- To keep one authoritative copy, flag backup or superseded files in the tree (Repository Topology).
+- To avoid breaking working paths, check that the author traced who uses each moved or removed file and updated its callers (Repository Topology).
+- To keep the task easy to review, flag restructuring the task does not need (Repository Topology).
 
 Merge confirmed findings by underlying rule and owner type. Rank agreement between independent reviewers first, then severity; report at most one screen to the owner. Ask for the fix round before dispatching [prompts/fix.md](prompts/fix.md). A review never edits the frozen checkout. If [default routing](task-loop.md#default-routing) or the owner's requested diversity cannot be met with configured accounts, record the limitation and ask the owner how to proceed.

@@ -11,6 +11,7 @@ Paths are relative to the legion repository root. The manifest records each stab
 | `lb-keep-it-simple` | `docs/knowledge-sources/legion-baseline/lb-keep-it-simple.md` |
 | `lb-keep-owner-reachable` | `docs/knowledge-sources/legion-baseline/lb-keep-owner-reachable.md` |
 | `lb-keep-task-intent` | `docs/knowledge-sources/legion-baseline/lb-keep-task-intent.md` |
+| `lb-method-index` | `docs/knowledge-sources/legion-baseline/methods/index.md` |
 | `lb-method-milestone-finalisation` | `docs/knowledge-sources/legion-baseline/methods/milestone-finalisation.md` |
 | `lb-method-repository-topology` | `docs/knowledge-sources/legion-baseline/methods/repository-topology.md` |
 | `lb-recover-member` | `docs/knowledge-sources/legion-baseline/lb-recover-member.md` |
