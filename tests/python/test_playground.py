@@ -386,7 +386,7 @@ def history_objects(repo: Path, token: str, packed: bool) -> list[tuple[str, byt
     if packed:
         commands.append(("gc",))
     for command in commands:
-        subprocess.run([git, *command], cwd=repo, capture_output=True, check=True)
+        subprocess.run([git, "-c", "gc.auto=0", "-c", "maintenance.auto=false", *command], cwd=repo, capture_output=True, check=True)
     objects = repo / ".git" / "objects"
     entries = [(f"work/demo/.git/objects/{path.relative_to(objects).as_posix()}", path.read_bytes()) for path in objects.rglob("*") if path.is_file()]
     assert all(token.encode() not in data for _, data in entries)
