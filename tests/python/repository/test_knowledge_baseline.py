@@ -1,0 +1,88 @@
+import json
+import re
+from hashlib import sha256
+
+import pytest
+from conftest import REPO
+
+SKILLS = REPO / "plugins/legion/skills"
+BUNDLE = SKILLS / "legion-knowledge/baseline/docs/knowledge/legion-baseline"
+SOURCES = REPO / "docs/knowledge-sources/legion-baseline"
+METHODS = SOURCES / "methods"
+FILES = {"checkpoint.json", "index.md", "privacy-report.json", "project-knowledge.md", "sources.md"}
+
+
+def read_json(name: str) -> dict:
+    return json.loads((BUNDLE / name).read_text(encoding="utf-8"))
+
+
+def content_id(record: dict, id_field: str) -> str:
+    payload = {key: value for key, value in record.items() if key != id_field}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "sha256:" + sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def test_bundle_has_exactly_the_five_files() -> None:
+    assert {path.name for path in BUNDLE.iterdir()} == FILES
+
+
+def test_bundle_matches_its_public_seal() -> None:
+    checkpoint = read_json("checkpoint.json")
+    report = read_json("privacy-report.json")
+    assert checkpoint["audience"] == report["audience"] == "public"
+    assert checkpoint["checkpoint_id"] == report["checkpoint_id"] == content_id(checkpoint, "checkpoint_id")
+    assert report["report_id"] == content_id(report, "report_id")
+    assert report["status"] == "passed"
+    assert report["findings"] == []
+    assert report["overrides"] == []
+    assert report["source_override_count"] == 0
+    assert checkpoint["source_overrides"] == []
+
+    scanned = [{"path": name, "sha256": sha256((BUNDLE / name).read_bytes()).hexdigest()} for name in sorted(FILES - {"privacy-report.json"})]
+    assert report["files"] == scanned
+    assert checkpoint["files"] == [item for item in scanned if item["path"] != "checkpoint.json"]
+
+
+def test_checkpoint_covers_the_reviewed_sources() -> None:
+    checkpoint = read_json("checkpoint.json")
+    lessons = {source.stem: source for source in SOURCES.glob("lb-*.md")}
+    sources = {**lessons, **{f"lb-method-{source.stem}": source for source in METHODS.glob("*.md")}}
+    expected = {identifier: (source.relative_to(REPO).as_posix(), sha256(source.read_bytes()).hexdigest()) for identifier, source in sources.items()}
+    inputs = checkpoint["inputs"]
+    assert len(inputs) == len(expected)
+    assert {item["id"]: (item["path"], item["sha256"]) for item in inputs} == expected
+
+    ledger = (BUNDLE / "sources.md").read_text(encoding="utf-8")
+    knowledge = (BUNDLE / "project-knowledge.md").read_text(encoding="utf-8")
+    covered = {source for section in checkpoint["coverage"]["section_map"] for source in section["sources"]}
+    for item in inputs:
+        identifier, path = item["id"], item["path"]
+        assert f"| `{identifier}` | `{path}` |" in ledger
+        assert f"{item['wiki']}:{path}" in covered
+        if identifier in lessons:
+            assert f"[{identifier}]" in knowledge
+
+
+def test_checkpoint_carries_the_method_index_and_full_methods_verbatim() -> None:
+    sections = re.split(rb"\n(?=# )", (BUNDLE / "project-knowledge.md").read_bytes())
+    for name in ("index", "milestone-finalisation", "repository-topology", "documentation-stratification"):
+        assert (METHODS / f"{name}.md").read_bytes() in sections, name
+
+
+@pytest.mark.parametrize(
+    ("file", "section", "method", "minimum_rules"),
+    [
+        ("legion-member/SKILL.md", "Repository layout", "Repository Topology", 1),
+        ("legion-overseer/references/reviews.md", "Repository layout", "Repository Topology", 1),
+        ("legion-member/SKILL.md", "Documentation", "Documentation Stratification", 2),
+    ],
+)
+def test_every_baked_rule_names_its_source(file: str, section: str, method: str, minimum_rules: int) -> None:
+    content = (SKILLS / file).read_text(encoding="utf-8")
+    _, heading, rest = content.partition(f"**{section}**\n\n")
+    assert heading, file
+    rules = rest.split("\n\n", 1)[0].splitlines()
+    assert len(rules) >= minimum_rules, file
+    for rule in rules:
+        assert rule.startswith("- "), rule
+        assert f"({method})" in rule, rule

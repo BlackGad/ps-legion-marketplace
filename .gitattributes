@@ -2,3 +2,5 @@
 /install.sh text eol=lf
 /tests/playground/shims/* text eol=lf
 /tests/playground/usage-loop.sh text eol=lf
+/docs/knowledge-sources/legion-baseline/**/*.md text eol=lf
+/plugins/legion/skills/legion-knowledge/baseline/docs/knowledge/legion-baseline/* -text whitespace=cr-at-eol

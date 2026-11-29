@@ -42,6 +42,22 @@ COMMAND_SECONDS = 180.0
 LEASE_SECONDS = 90.0
 TELEGRAM_SECONDS = 30.0
 
+# Log import failures before the worker can open its error log.
+_WORKER_BOOTSTRAP = """
+import runpy
+import sys
+import traceback
+
+error_log = sys.argv.pop(1)
+module = sys.argv.pop(1)
+try:
+    runpy.run_module(module, run_name="__main__", alter_sys=True)
+except Exception:
+    with open(error_log, "a", encoding="utf-8") as errors:
+        traceback.print_exc(file=errors)
+    raise SystemExit(1)
+"""
+
 
 class OtherSessionsError(ValueError):
     pass
@@ -142,15 +158,16 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
 def _start_worker(home: Path, repo: Path, error_log: Path, arguments: list[str], *, installed: bool) -> None:
     environment = _run.launch_environment() | {"LEGION_HOME": str(home)}
     error_log.parent.mkdir(parents=True, exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(prefix="legion-worker-", dir=error_log.parent))
+    # Reserve path space for Windows native extensions inside the copied runtime.
+    scratch = Path(tempfile.mkdtemp(prefix="su-", dir=error_log.parent))
     ready = scratch / "ready"
     python = Path(sys.executable)
     try:
         if installed:
-            runtime = scratch / "environment"
+            runtime = scratch / "py"
             shutil.copytree(sys.prefix, runtime, symlinks=sys.platform != "win32")
             python = runtime / python.relative_to(sys.prefix)
-        command = _run.supervise_runtime(scratch / "worker.runtime", [str(python), "-m", __name__, str(ready), *arguments])
+        command = _run.supervise_runtime(scratch / "worker.runtime", [str(python), "-c", _WORKER_BOOTSTRAP, str(error_log), __name__, str(ready), *arguments])
         if sys.platform == "win32":
             # Inherit fresh console handles so the resumed overseer can interact with the owner.
             # The console opens minimized on the taskbar without taking focus; the owner opens it when wanted.

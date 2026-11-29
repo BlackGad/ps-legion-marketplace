@@ -4,6 +4,8 @@ Use the terms in [the overseer skill](../SKILL.md#terms-and-work-size) and the [
 
 When the owner starts a goal milestone, check the active-milestone rule in [roadmap.md](roadmap.md), set its status to `active`, and commit it with the stage.
 
+The closing prompts are complete on their own. The [legion knowledge baseline](../../legion-knowledge/references/consult.md) carries the full milestone finalisation method.
+
 | State | Enter when | Action and exit condition |
 | --- | --- | --- |
 | Research | Owner starts or selects a milestone | Launch research through the [dispatch checklist](task-loop.md#dispatch-checklist) using the [research and design routing rule](task-loop.md#model-tiers). Read the roadmap and existing specs when present, code, and reuse evidence. Consult `legion-knowledge`. Exit with a research note, scope, task split, and questions. |
@@ -17,7 +19,7 @@ When the owner starts a goal milestone, check the active-milestone rule in [road
 | Gate fixes | Gate fails | Scope a fix using installed debugging/TDD methods; rerun affected gates. Exit when clean. |
 | Performance check | Gate clean | Compare named paired runs for time and allocation when the repo has a budget; profile suspicious results. Exit within budget or with explained gap sent to owner. |
 | Playground | Gate clean | When the repository's scripts index lists a playground, run it at this stop point with [playground.md](playground.md). Otherwise skip. Exit with the faults found turned into deterministic tests. |
-| Rethink | Gate and playground clean | One run via the [frozen review route](reviews.md#frozen-review-route) with [prompts/rethink.md](prompts/rethink.md): Inquisition, then Synthesis, from [finalisation.md](finalisation.md). Decisions that change product scope or contracts go to the owner. Exit with decisions recorded. |
+| Rethink | Gate and playground clean | One run via the [frozen review route](reviews.md#frozen-review-route) with [prompts/rethink.md](prompts/rethink.md): Inquisition, then Synthesis. Decisions that change product scope or contracts go to the owner. Exit with decisions recorded. |
 | Simplify | Rethink decisions settled | One run with [prompts/simplify.md](prompts/simplify.md): apply the Synthesis decisions, then Purification. Exit with cheap checks green and the changes committed. |
 | Judge | Simplify done | One fresh-context run via the [frozen review route](reviews.md#frozen-review-route) with [prompts/judge.md](prompts/judge.md). This is the only end review. Record the Judge's [correction trace](#correction-trace) and acceptance decision. Send each finding back to its owning stage and repeat only the affected checks. |
 | Close-out | Tasks, gates and the Judge complete | Archive milestone evidence in `state/history/`. For a goal milestone, set its roadmap status to `done` and link that history. Propose roadmap changes learned during the milestone; wait for the owner's yes before changing its structure. Standalone milestones skip roadmap edits. Consult/file `legion-knowledge`, clean temp after needed reports are archived, and commit handoff and roadmap edits with the stage. Exit when milestone is closed. |

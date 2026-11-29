@@ -35,6 +35,7 @@ A settings field exists only if a script reads it. Everything else is a plain-wo
 - README and docs/reference.md describe what legion does now: no history or migration notes.
 - Resolve paths with `resolve_directory` and compare them with `same_path` in `plugins/legion/src/legion/core/_home.py`. Keep deliberate link-refusal checks lexical.
 - Skills talk to the owner in plain words. `SKILL.md` holds the flow and the conversation; commands, script paths and flags go in `references/`.
+- For a new owner method, follow the [maintainer procedure](docs/knowledge-sources/legion-baseline/README.md#add-a-method).
 - **Small app:** the Python app holds only what must be deterministic (setup, install, update, lifetime, status, legion's own MCP); workflows stay in skills and notes; prefer deleting code to adding it.
 - **Progress and result:** a command that can take more than a few seconds shows what it is doing and ends with one plain result line.
 - **Test at the boundary:** tests replace only external tools and check what the owner sees; never patch private helpers.

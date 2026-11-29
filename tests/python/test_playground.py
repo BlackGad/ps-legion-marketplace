@@ -287,6 +287,15 @@ def test_docker_commands_never_set_environment() -> None:
         assert all(f'"{flag}"' not in words and f"'{flag}'" not in words for flag in ("-e", "--env", "--env-file"))
 
 
+def test_usage_run_turns_knowledge_on_and_imports_the_baseline() -> None:
+    script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
+    assert "legion setup --knowledge --yes" in script
+    assert 'legion-knowledge "Baseline"' in script
+    intent = (PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8")
+    assert ".legion-baseline.json" in intent
+    assert "llm-wiki workflows are performed by the agent" in intent
+
+
 def run_usage_stage(tmp_path: Path, stage: str) -> subprocess.CompletedProcess[str]:
     script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
     write(tmp_path, "usage-loop.sh", script.replace("/work/", f"{tmp_path}/").replace("/opt/usage/", f"{tmp_path}/tools/"))

@@ -12,8 +12,8 @@ from typing import Optional, TextIO
 
 from legion.core._home import home_path, settings_path
 from legion.core._lease_record import LeaseUnreadableError, read_lease, same_host
-from legion.services.installation import _update
 from legion.core._plugin import PLUGIN_ROOT
+from legion.services.installation import _update
 
 MEMBER = (
     "legion: you are a legion member. Load the legion-member skill to read your task from LEGION_TASK and follow it. "
@@ -31,6 +31,10 @@ MAX_TOPIC_LINES = 40
 MAX_BLOCK_CHARS = 4000
 MEMBER_KNOWLEDGE = "Before you start, open only the notes whose titles match your task; do not read the whole hub."
 OVERSEER_KNOWLEDGE = "Read the matching notes before research, after two failed attempts, and when a failure looks familiar; cite the note."
+BASELINE_BUNDLE = Path("skills/legion-knowledge/baseline/docs/knowledge/legion-baseline/checkpoint.json")
+BASELINE_RECORD = ".legion-baseline.json"
+BASELINE_TOPIC = re.compile(r"legion-baseline-[0-9a-f]{12}", re.IGNORECASE)
+CHECKPOINT_ID = re.compile(r"sha256:([0-9a-f]{12})[0-9a-f]{52}")
 FAILURE = "legion: mode detection failed; continuing without mode context."
 
 
@@ -151,7 +155,8 @@ def read_json(path: Path) -> dict[str, object]:
 
 # The whole block is bounded: at most MAX_TOPIC_LINES topics and MAX_BLOCK_CHARS characters of topic lines.
 def hub_block(hub: Path) -> str:
-    folders = topic_folders(hub)
+    imported_id, active_topic = active_baseline(hub) or (None, None)
+    folders = topic_folders(hub, active_topic)
     names_only = len(folders) > MAX_TOPIC_LINES
     left_out = names_only
     lines = [f"Knowledge hub: {hub}"]
@@ -175,13 +180,42 @@ def hub_block(hub: Path) -> str:
     if left_out:
         lines.append(f"more in {hub / '_index.md'}")
     lines.append(OVERSEER_KNOWLEDGE)
+    if notice := baseline_notice(imported_id):
+        lines.append(notice)
     return "\n".join(lines)
 
 
-# Each topic folder is a wiki: its title is the first heading of its _index.md, its articles are the table rows of two indexes.
-def topic_folders(hub: Path) -> list[Path]:
+# An unreadable bundle says nothing.
+def baseline_notice(imported_id: str | None) -> str | None:
     try:
-        return sorted(path for path in (hub / "topics").iterdir() if path.is_dir() and not path.name.startswith("."))
+        shipped = read_json(PLUGIN_ROOT / BASELINE_BUNDLE).get("checkpoint_id")
+    except (OSError, ValueError, TypeError):
+        return None
+    match = CHECKPOINT_ID.fullmatch(shipped) if isinstance(shipped, str) else None
+    if match is None or shipped == imported_id:
+        return None
+    return f'Legion baseline {match[1]} (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".'
+
+
+def active_baseline(hub: Path) -> tuple[str, str] | None:
+    try:
+        record = read_json(hub / BASELINE_RECORD)
+        checkpoint_id = record.get("checkpointId")
+        if not isinstance(checkpoint_id, str) or (match := CHECKPOINT_ID.fullmatch(checkpoint_id)) is None:
+            return None
+        topic = f"legion-baseline-{match[1]}"
+        path = hub / "topics" / topic
+        if record.get("topic") == topic and path.is_dir() and not (path.is_symlink() or path.is_junction()):
+            return checkpoint_id, topic
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
+# Each topic folder is a wiki: its title is the first heading of its _index.md, its articles are the table rows of two indexes.
+def topic_folders(hub: Path, active_topic: str | None) -> list[Path]:
+    try:
+        return sorted(path for path in (hub / "topics").iterdir() if not path.name.startswith(".") and (path.name == active_topic or not BASELINE_TOPIC.fullmatch(path.name)) and path.is_dir())
     except OSError:
         return []
 

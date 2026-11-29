@@ -54,7 +54,7 @@ The detached worker starts with the same Legion code as the requesting command. 
 
 The worker checks the registered stable release, enabled plugin, installed command and managed wiki pin before stopping the running overseer. After stopping it, the worker records the current stage in `.legion/temp/self-update.log`. A failed command is named in the result line, and the local log includes its exit code and up to five final output lines. The worker gives each update command up to three minutes. On timeout, it ends the command's process tree and goes through recovery. The replacement launcher keeps running independently after the worker confirms its lease and exits.
 
-The result records a successful restart when the replacement overseer takes the lease within 90 seconds. The resumed overseer uses `legion lease take --tool <tool> --account <id>` with the same tool and account as before the restart, then reports the result on every connected channel. The explicit identity also works with a 0.24.0 launcher registration, which records only the PID. If the relaunch exits early or misses the deadline, the worker tries the configured Telegram destinations directly and records the outcome of each send as a count in the local result. For manual recovery, open Legion in the same repository and read the saved handoff. Worker diagnostics and the temporary uv recovery copy live under `<home>/.legion/temp/`.
+The result records a successful restart when the replacement overseer takes the lease within 90 seconds. The resumed overseer uses `legion lease take --tool <tool> --account <id>` with the same tool and account as before the restart, then reports the result on every connected channel. The explicit identity also works with a 0.24.0 launcher registration, which records only the PID. If the relaunch exits early or misses the deadline, the worker tries the configured Telegram destinations directly and records the outcome of each send as a count in the local result. For manual recovery, open Legion in the same repository and read the saved handoff. Worker diagnostics, including import errors during startup, are in `<home>/.legion/temp/self-update.err`. The temporary uv recovery copy also lives under `<home>/.legion/temp/`.
 
 When the installed version is 0.23.1, give the running overseer this command or point it to this guide in the checkout. It starts the same update command from the newer release with uvx. Run it from the launched overseer's repository after a release with self-update is published.
 
@@ -270,7 +270,7 @@ A hook at session start decides the mode:
 
 A session you start yourself is never a legion member.
 
-The hook is a small Python script in the plugin copy. `uv` starts it with Python 3.12 or later, offline and without downloads. When uv or Python is missing, the hook prints one line asking you to run the legion installer, and the session starts normally. Update notices use the local cache.
+The hook is a small Python script in the plugin copy. `uv` starts it with Python 3.12 or later, offline and without downloads. When uv or Python is missing, the hook prints one line asking you to run the legion installer, and the session starts normally. Update notices use the local cache. With knowledge on and a hub present, the overseer hook lists owner topics and the completed active baseline. It ends with `Legion baseline <id> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".` if the shipped checkpoint lacks a matching valid completion record and live topic. An unreadable bundle produces no notice. Members never get that line.
 
 Legion passes the configured home when it starts an account for the overseer or a member run. The hook uses the login home by default. When starting a host directly for an alternate `legion --home` installation, set `LEGION_HOME` to the same absolute path. See the [definition of `<home>`](../plugins/legion/skills/legion-overseer/references/task-loop.md#run-command). If the CLI receives Legion's `.legion` data folder as the home, it exits with code 1 and names its parent.
 
@@ -305,6 +305,23 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 | Agent scratch files | `<repo>/.legion/temp/` | no |
 
 The [repository layout](../plugins/legion/skills/legion-repository/references/layout.md) defines ignores and Git ownership. Private is identified by a `.legion/.git` folder. Its outer ignore is local to Git and shared across worktrees. Shared uses the code repo's `.gitignore` and rules file. For explicit choices use `legion repository setup` (see the commands above). Setup seeds new handoffs with LF line endings. Handoff, history, and roadmap commits use the Git repository that owns `.legion/state`. A clean `legion lease release` removes the lease and its temporary `.takeover` guard when permissions allow.
+
+## Knowledge baseline
+
+Each Legion release ships a sealed llm-wiki checkpoint of public lessons. With knowledge enabled, the first overseer session with the wiki plugin verifies it and claims the hub. The wiki `init` workflow creates and registers `topics/legion-baseline-<12 hex>/`, named for the first 12 hex digits of the checkpoint ID. The overseer writes an ownership receipt, imports the checkpoint with the wiki's `checkpoint import` and compiles with `--wiki <topic>`, and archives the previous managed topic at `topics/.archive/<previous-topic>/`. It writes `<hub>/.legion-baseline.json` last with the full `checkpointId` and `topic` name. A topic of unproven ownership is left untouched.
+
+The overseer records pending imports in the handoff. Lookups and planning use the baseline named by the valid hub record, so research can still use the previous baseline while its topic is live. During a switch the wiki registry briefly lists both baselines; Legion reads only the one named by the hub record, but an owner's own query that does not name a topic may also see the new one before it is published. Codex and Copilot can read the active baseline as Markdown without the wiki plugin.
+
+The knowledge baseline contains a method index and the full Milestone finalisation, Repository Topology, and Documentation Stratification methods. When planning, the overseer checks the index, opens only methods that apply, and turns them into concrete task instructions. The skill rules and milestone closing prompts work with knowledge disabled.
+
+Legion reads your notes and topics first. Your lesson wins wherever its stated scope applies, and the baseline fills gaps. If they conflict, the overseer cites both and tells you which lesson applies. To contribute a general lesson, review the overseer's public rewrite, exact diff and destination. If you say yes, the overseer opens a pull request adding the lesson under `docs/knowledge-sources/legion-baseline/`. See the [knowledge skill](../plugins/legion/skills/legion-knowledge/SKILL.md).
+
+### Move knowledge
+
+The overseer explains both ways when asked and acts only after the owner's yes.
+
+- **Whole hub, same owner:** the hub is a git repository (setup creates it). Push it to a private remote and clone it as the hub on the other machine. Never push it to a public remote.
+- **Checkpoint, another person or project:** the wiki's `checkpoint create` writes a sealed bundle into a repository after a mandatory privacy scan, with an audience of `private`, `team` or `public`. The other side runs `checkpoint import --wiki <name>` and receives it as source evidence; local articles are never overwritten.
 
 ## Skills
 

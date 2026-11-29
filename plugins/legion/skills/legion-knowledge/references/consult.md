@@ -1,9 +1,11 @@
 # Consult the knowledge hub
 
-For tool operations, read `skills/legion-<agent.tool>/SKILL.md` using the selected account's `agent.tool`. Stop if missing. Read the repository workflow for its neutral label. Use the hub in `~/.config/llm-wiki/config.json` (`hub_path`, then legacy `resolved_path`), or `~/.legion/knowledge` when no pointer is saved.
+For tool operations, read `skills/legion-<agent.tool>/SKILL.md` using the selected account's `agent.tool`. Stop if missing. Read the repository workflow for its neutral label. Resolve `~` in the following paths and the hub pointer against `LEGION_HOME` when set, otherwise the user's home. Use `~/.config/llm-wiki/config.json` (`hub_path`, then `resolved_path`), with `~/.legion/knowledge` as the default when neither is set. Use the hub path announced by the hook when available.
 
-1. The session start already lists each topic and its note titles. Pick the matching titles there; open the hub's `_index.md` only when the list says "more in" or nothing matches. Search Markdown for the symptom and related terms (for example timeout, readiness, flaky); use `rg` when available.
-2. Open the candidate note, verify the context and date if present, and cite the exact path. Do not treat a search snippet as the lesson.
-3. State what the note said and which part applies now. If evidence is weak or no note matches, say so and continue ordinary investigation.
+1. Read `~/.legion/configuration/notes.md` first, then pick matching owner topics from the session-start list or the hub's `_index.md`. Search within those topics for the symptom and related terms, using `rg` when available. Skip archives and `legion-baseline-<12 hex>` entries when selecting owner topics.
+2. For baseline gaps, use only the topic named by a [valid hub record](baseline.md#completion-record) and ignore every other `legion-baseline-<12 hex>` entry regardless of registry status. If an owner's lesson conflicts with the baseline, follow the owner's lesson within its scope. Cite both exact paths and tell the owner in one line which lesson applies.
+3. Open the source and verify its context and date if present. Cite its exact path and explain how it applies. If evidence is weak or no source matches, say so and continue ordinary investigation.
 
-Use the installed llm-wiki query skill when available. Direct Markdown reading works in every supported CLI and needs no wiki plugin.
+Query the selected topic with `--wiki <topic>` and use only evidence from it. Read Markdown directly if the plugin resolves a different path or the topic is unregistered. In Codex or Copilot without the wiki plugin, follow [no-plugin.md](no-plugin.md).
+
+When planning, the overseer reads the Method index in the completed baseline's imported `project-knowledge.md` to choose methods. Open a full method only when the task falls within its scope. Turn what applies into concrete instructions in the member's prompt. Members never open methods. The baked skill rules apply even without knowledge.

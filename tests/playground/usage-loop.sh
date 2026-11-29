@@ -71,6 +71,8 @@ run_logged() {
 prepare() {
     step='install Legion'
     sh "$source/install.sh" --source "$source" --yes
+    step='turn knowledge on'
+    legion setup --knowledge --yes
     legion status
 
     step='set up the demo repository'
@@ -199,7 +201,10 @@ dispatch a reviewer.
 Review the member's commit, test and report yourself. Record the verdict in
 handoff. If accepted, put exactly this line under State: $accepted
 Clear the running row to 'none' and commit the handoff. Check the gate and that
-there are no Git remotes. Release the lease before returning. Report each
+there are no Git remotes. Release the lease before returning. Before the task,
+import the shipped knowledge baseline following legion-knowledge "Baseline", then
+answer one question from it with a citation of the baseline topic file: which
+method closes a milestone. Report the import result and the cited answer. Report each
 stage with file paths and commit IDs. Do not read credential files, modify
 account settings, or push. Report a failed stage instead of retrying it.
 PROMPT

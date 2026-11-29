@@ -72,13 +72,31 @@ See the [full skill list](docs/reference.md#skills).
 
 Before pushing, run `legion check push --repo . --base <ref>` to check commit attribution. Add `--body <file>` to check the proposed pull request text too. See [push check](docs/reference.md#push-check).
 
+## Knowledge
+
+Knowledge is Legion's shared memory: lessons that carry from one project to the next. It is optional and uses the llm-wiki plugin.
+
+**Turn it on.** Choose knowledge during `legion setup`, or run `legion setup --knowledge`. Setup creates your knowledge hub and puts it under git so a mistake can be undone.
+
+**What the overseer does with it.** It consults the hub before planning and when a failure looks familiar, and files lessons when a milestone closes. Your own notes and lessons win wherever they apply.
+
+**The shipped baseline.** Each Legion release ships a verified bundle of public lessons and methods: Milestone finalisation, Repository Topology and Documentation Stratification. The first overseer session after an update imports the new baseline into your hub and archives the previous one. Legion skills carry rules for running and reviewing work even when knowledge is off.
+
+**Share a lesson with Legion.** When a lesson you filed could help others, your overseer shows a public rewrite and where it would go. One yes authorizes a pull request.
+
+**Move knowledge.** Ask your overseer; it does nothing until you say yes.
+- *Same you, another machine:* push the hub, which is a git repository, to a private remote and clone it as the hub on the other machine.
+- *Another person or project:* export a checkpoint, a sealed bundle written into a repository after a privacy check, for a private, team or public audience. The other side imports it as source evidence and keeps their own articles.
+
+See the [knowledge reference](docs/reference.md#knowledge-baseline).
+
 ## Update and uninstall
 
 Say “Update legion” or “Uninstall legion,” or run `legion update` or `legion uninstall`. For a plain update on Windows, close your Legion session, run `legion update` from a terminal, then reopen Legion. A plain update started from a registered Windows session refuses before making changes.
 
 One update covers registered accounts and outlanders. Before replacing the command, Legion waits for the MCP servers and `legion run` wrappers registered in its home to exit, with the updater and its ancestors exempt. The bootstrap and macOS/Linux updates show plugin steps, uv's progress, and the result in the terminal. On Windows, the installed `legion` command schedules its own replacement after it exits and gives you the log path. Check `~/.legion/temp/uv-tool.log` for a scheduled update or plain uninstall result. `legion status` flags failures recorded in the log. Restart your sessions after a successful update and use the handoff to recover stopped members. See [running sessions and recovery](docs/reference.md#running-sessions-and-the-stop-event). If `legion` is unavailable, run the matching one-liner in PowerShell.
 
-A launched overseer can update itself with your approval. It saves the handoff, waits for other Legion sessions to close, runs `legion update --self --yes`, and comes back in the same conversation, account, repository and channels. A current installation keeps its running overseer. The worker records each update stage in `.legion/temp/self-update.log`. For a command failure, the log includes the command, exit code and last output lines. The worker exits after confirming the replacement lease or reporting a startup failure and its Telegram delivery result. See the [self-update guide](docs/reference.md#overseer-self-update) for the first update from 0.23.1.
+A launched overseer can update itself with your approval. It saves the handoff, waits for other Legion sessions to close, runs `legion update --self --yes`, and comes back in the same conversation, account, repository and channels. A current installation keeps its running overseer. The worker records each update stage in `.legion/temp/self-update.log`. For a command failure, the log includes the command, exit code and last output lines. Worker import errors are recorded in `<home>/.legion/temp/self-update.err`. The worker exits after confirming the replacement lease or reporting a startup failure and its Telegram delivery result. See the [self-update guide](docs/reference.md#overseer-self-update) for the first update from 0.23.1.
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.ps1))) -Update

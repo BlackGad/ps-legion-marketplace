@@ -1,0 +1,36 @@
+{
+  "audience": "public",
+  "checkpoint_id": "sha256:b56bb3fc72e531d3aa3b928c6b2872e8b51620d78ff39b8f10134c50e77c73c6",
+  "coverage": {
+    "knowledge_word_count": 6564,
+    "minimum_retention_ratio": 0.2,
+    "retention_ratio": 0.8283,
+    "source_word_count": 7925
+  },
+  "files": [
+    {
+      "path": "checkpoint.json",
+      "sha256": "e9cd3140e660c5887154bc44dae2523a72303f5b0ecfb6b69bcf826c27a8a8ee"
+    },
+    {
+      "path": "index.md",
+      "sha256": "9c1e8a2530c612cce0f5d1716d2f06355b802eef61988caf8cc1ef5ed22c10b7"
+    },
+    {
+      "path": "project-knowledge.md",
+      "sha256": "43c987a6e088d3ab10fe688de6591b008ccb9c02b67d3d28a19578bdc8fd354b"
+    },
+    {
+      "path": "sources.md",
+      "sha256": "8b4713f87fb06ffbaa6b32d58c2be1ab467bed66e1c6a0fd1b336810d0bd9be5"
+    }
+  ],
+  "findings": [],
+  "overrides": [],
+  "report_id": "sha256:4842d99c668c0f2688c1da5a38046f0eb756def2a9ed5577678b2da8616828d4",
+  "scanned_at": "2026-11-29T18:07:00Z",
+  "scanner_version": 1,
+  "schema": "llm-wiki/checkpoint-privacy-report/v1",
+  "source_override_count": 0,
+  "status": "passed"
+}
