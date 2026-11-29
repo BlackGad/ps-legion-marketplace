@@ -30,11 +30,19 @@ and the logs under `/work/usage-evidence/` to verify the loop.
 - The gate passed, Git remotes are empty, the overseer recorded the verdict,
   and the final committed handoff has no running row.
 - Knowledge: `prepare` turned knowledge on. The hub's `.legion-baseline.json`
-  names the shipped checkpoint ID (compare the checkout's `checkpoint.json`),
-  `topics/legion-baseline-<12 hex>/` exists, the overseer's final hook notice
-  (`legion status` or a new session start) no longer says the baseline is not
-  imported, and the overseer's one answer cites the baseline topic and says
-  what it found there.
+  names the shipped checkpoint ID (compare the checkout's `checkpoint.json`).
+  Check the files, not the tool that wrote them:
+  the raw notes carry the checkpoint ID as provenance;
+  the `topics/legion-baseline-<12 hex>/` topic holds the ownership receipt with
+  the full ID;
+  the claim folder is gone;
+  the compiled article cites the checkpoint as evidence;
+  the hub record names the shipped checkpoint;
+  the "baseline is not imported" notice is gone from the overseer's final hook
+  notice (`legion status` or a new session start);
+  and the overseer's one answer cites a baseline file and says what it found there.
+  llm-wiki workflows are performed by the agent, so the judge checks results,
+  not which tool wrote them.
 - Record token usage for both accounts and Claude cost when applicable.
   Cite file paths and relevant fields. Keep raw logs in the container and
   leave credential files alone.

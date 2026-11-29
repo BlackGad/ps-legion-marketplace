@@ -293,6 +293,7 @@ def test_usage_run_turns_knowledge_on_and_imports_the_baseline() -> None:
     assert 'legion-knowledge "Baseline"' in script
     intent = (PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8")
     assert ".legion-baseline.json" in intent
+    assert "llm-wiki workflows are performed by the agent" in intent
 
 
 def run_usage_stage(tmp_path: Path, stage: str) -> subprocess.CompletedProcess[str]:
