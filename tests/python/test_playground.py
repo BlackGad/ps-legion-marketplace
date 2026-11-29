@@ -94,6 +94,27 @@ def test_start_refuses_when_the_container_limit_is_reached(os_name: str, count: 
         play.main()
 
 
+def test_linux_self_update_start_makes_the_checkout_owner_writable(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands: list[list[str]] = []
+
+    def docker(command: list[str], **options: object) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
+        assert command[0] == "docker"
+        commands.append(command[1:])
+        if command[1] == "cp":
+            archive = options["stdin"]
+            assert isinstance(archive, io.BufferedReader)
+            assert archive.read()
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+        output = {"version": "linux", "image": "fake-image"}.get(command[1], "")
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    play.start("linux", False, "self-update")
+    name = "legion-play-linux-1"
+    assert commands[-3:] == [["cp", "-", f"{name}:/work"], ["start", name], ["exec", "--user", "root", name, "chown", "-Rh", "owner", "/work/legion"]]
+    assert "--mount" not in next(command for command in commands if command[0] == "create")
+
+
 USAGE_INTENT = INTENT.replace("budget: 15", "budget: 15\nsecrets: claude-token, codex-auth")
 
 

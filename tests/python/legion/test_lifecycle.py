@@ -9,6 +9,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psutil
@@ -16,6 +17,7 @@ import pytest
 from click.testing import CliRunner, Result
 
 from app_fakes import make_link
+import fake_cli
 from fake_cli import (
     CONFIG,
     FAKE_SESSION,
@@ -42,6 +44,65 @@ def read_json(file: Path) -> dict[str, Any]:
 
 def calls(path: Path) -> list[list[str]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize(
+    ("prompt", "account"),
+    [("continue as the overseer", "claude1"), ("Run `legion lease take --tool claude --account chosen-account`.", "chosen-account")],
+)
+def test_fake_resume_takes_and_records_the_lease(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prompt: str, account: str) -> None:
+    args = ["--resume", FAKE_SESSION, "--", prompt]
+    home = tmp_path / "home"
+    handoff = tmp_path / ".legion/state/handoff.md"
+    handoff.parent.mkdir(parents=True)
+    handoff.write_text("Continue the fake task.\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "account"))
+    monkeypatch.setenv("LEGION_HOME", str(home))
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(tmp_path / "checkout"))
+    monkeypatch.setattr(fake_cli, "time", SimpleNamespace(sleep=lambda _seconds: None))
+    commands: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", lambda command, **_options: commands.append(command))
+
+    assert fake_cli.main("claude", args) == 0
+    assert commands == [[sys.executable, "-m", "legion.cli", "--home", str(home), "lease", "take", "--process-id", str(os.getpid()), "--tool", "claude", "--account", account]]
+    assert calls(tmp_path / "overseer.jsonl") == [args]
+
+
+@pytest.mark.parametrize("request_while_running", [False, True])
+def test_playground_fake_resume_has_time_to_request_another_update(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request_while_running: bool) -> None:
+    handoff = tmp_path / ".legion/state/handoff.md"
+    handoff.parent.mkdir(parents=True)
+    handoff.write_text("Continue the fake task.\n", encoding="utf-8")
+    marker = tmp_path / "request-again"
+    elapsed = 0.0
+    requests: list[list[str]] = []
+
+    def sleep(seconds: float) -> None:
+        nonlocal elapsed
+        assert (tmp_path / "resumed-config.json").is_file()
+        elapsed += seconds
+        if request_while_running and elapsed >= 2 and not requests:
+            marker.touch()
+
+    def run(command: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
+        if command[1:3] != ["--home", str(tmp_path)]:
+            requests.append(command)
+        return subprocess.CompletedProcess(command, 0, "skip: self-update (already current)\n", "")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "account"))
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path))
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(tmp_path / "checkout"))
+    monkeypatch.setenv("FAKE_OVERSEER_UVX", "1")
+    monkeypatch.setattr(fake_cli, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep))
+    monkeypatch.setattr(subprocess, "run", run)
+
+    assert fake_cli.main("claude", ["--resume", FAKE_SESSION, "Run `legion lease take --tool claude --account claude1`."]) == 0
+    assert elapsed == 15 * 60
+    assert requests == ([["legion", "update", "--self", "--yes"]] if request_while_running else [])
+    assert not marker.exists()
+    assert (tmp_path / "self-update-request.txt").is_file() == request_while_running
 
 
 def ordered(output: str, *parts: str) -> None:
