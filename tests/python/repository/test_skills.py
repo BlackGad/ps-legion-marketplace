@@ -219,3 +219,22 @@ def test_playground_reference_keeps_the_judge_apart_from_the_overseer() -> None:
     playground = read("legion-overseer/references/playground.md")
     for phrase in ("light-tier judge", "never the judge", "leak scan", "deterministic test first", "only on the owner's word", "scripts/index.md"):
         assert phrase in playground, phrase
+
+
+FINALISATION = read("legion-overseer/references/finalisation.md")
+
+
+def finalisation_section(name: str) -> str:
+    match = re.search(rf"^## (?:\d\. )?{name}\n.*?(?=^## |\Z)", FINALISATION, re.DOTALL | re.MULTILINE)
+    assert match
+    return match.group(0).rstrip()
+
+
+@pytest.mark.parametrize(
+    ("prompt", "stages"),
+    [("rethink", ["Inquisition", "Synthesis"]), ("simplify", ["Synthesis", "Purification"]), ("judge", ["Judgment"])],
+)
+def test_finalisation_prompts_carry_their_stage_sections_verbatim(prompt: str, stages: list[str]) -> None:
+    text = read(f"legion-overseer/references/prompts/{prompt}.md")
+    for stage in stages:
+        assert finalisation_section(stage) in text
