@@ -28,7 +28,7 @@ You are one working agent for one task. Activate only when the hook declares mem
 **Documentation**
 
 - So readers can complete their task, put essential guidance in the place they already use, in words they understand. Create AI consumer docs only on explicit request (Documentation Stratification).
-- So readers can trust a change, update each affected description of the current contract in the same change. Preserve accurate wording and remove stale claims (Documentation Stratification).
+- So readers can trust a change, update each affected description of the current contract in the same change, even when the task's file list leaves that document out. Preserve accurate wording and remove stale claims (Documentation Stratification).
 
 **Requested work**
 
