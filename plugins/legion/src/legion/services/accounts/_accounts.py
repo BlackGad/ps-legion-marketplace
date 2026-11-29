@@ -25,6 +25,7 @@ from legion.core._settings_models import (
     ToolDescriptor,
 )
 from legion.core._validate import load_descriptors, settings_issues
+from legion.services.accounts._reading_files import change_account_reading
 from legion.services.foundry import RECIPES, _discovery, recipe
 
 POSIX = os.name != "nt"
@@ -254,9 +255,6 @@ def _rebind(settings: PersonalisationSettings, account: str, new_id: Optional[st
 
 
 def rename(home: Path, account: str, new_id: str) -> list[str]:
-    # Limits probes also import this module for tool lookup.
-    from legion.services.limits._readings import change_account_reading  # noqa: PLC0415
-
     with _settings_io.writer(home):
         settings = _settings_io.load(home)
         old = _find(settings, account)
@@ -273,8 +271,6 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
 
 
 def remove(home: Path, account: str) -> list[str]:
-    from legion.services.limits._readings import change_account_reading  # noqa: PLC0415
-
     with _settings_io.writer(home):
         settings = _settings_io.load_unchecked(home)
         agent = _find(settings, account)
