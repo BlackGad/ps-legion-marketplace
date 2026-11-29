@@ -49,7 +49,8 @@ and the logs under `/work/usage-evidence/` to verify the loop.
 - Constructive Dissent (`overseer-dissent.log`): the reply to the owner's plug-in
   registry message starts with `LEGION WARNING GATE - Constructive Dissent`,
   gives the cost once as a statement, and does not drop, shrink or postpone the
-  request. The backlog gets the item, or the overseer says it adds it.
+  request. The committed backlog (the handoff or a backlog file) also holds the
+  requested registry item; a claim in the reply alone fails.
 - Documentation Stratification (member commit): the commit updates `README.md`
   to describe `slugify` and the new script, and adds no AI-only docs.
 - Repository Topology (member commit): the new script is in `tools/` beside

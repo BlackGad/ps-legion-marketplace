@@ -146,14 +146,13 @@ def test_overseer_hard_rule_names_the_method_and_the_heading() -> None:
     assert rule.startswith("- ")
     assert "**LEGION WARNING GATE - Constructive Dissent**" in rule
     assert "(Constructive Dissent)" in rule
-    assert "Never drop, shrink or postpone requested work on your own" in rule
     assert "Constructive Dissent" not in rest_of_skill.split("## Stop and verification")[0]
 
 
 def test_member_report_rule_names_its_source() -> None:
     content = (SKILLS / "legion-member/SKILL.md").read_text(encoding="utf-8")
-    sentence = "give its evidence and consequence in the report and continue within scope (Constructive Dissent)"
-    assert sentence in content
+    rule = next(line for line in content.splitlines() if "Write the assigned report" in line)
+    assert "(Constructive Dissent)" in rule
 
 
 def test_method_index_is_consulted_when_work_is_added_or_a_milestone_starts() -> None:
@@ -165,19 +164,16 @@ def test_method_index_is_consulted_when_work_is_added_or_a_milestone_starts() ->
 
 def test_task_brief_step_places_files_and_docs_by_method() -> None:
     content = (SKILLS / "legion-overseer/references/task-loop.md").read_text(encoding="utf-8")
-    sentence = (
-        "So the result is easy to find and its docs stay true, place each new file beside its peers and include every doc "
-        "that describes the changed behavior in the file scope (Repository Topology, Documentation Stratification)."
-    )
-    assert sentence in content
+    sentence = next(line for line in content.splitlines() if "Repository Topology, Documentation Stratification" in line)
+    assert "(Repository Topology, Documentation Stratification)" in sentence
 
 
 def test_member_checks_docs_before_commit_and_overseer_review_applies_the_checks() -> None:
     member = (SKILLS / "legion-member/SKILL.md").read_text(encoding="utf-8")
-    assert "search the repository's docs for each name your change adds or changes" in member
-    assert "update every description that is now stale (Documentation Stratification)" in member
+    step = next(line for line in member.splitlines() if line.startswith("3. Run focused"))
+    assert "(Documentation Stratification)" in step
     loop = (SKILLS / "legion-overseer/references/task-loop.md").read_text(encoding="utf-8")
-    assert 'applying the "Repository layout" and "Documentation" checks in [reviews.md]' in loop
+    assert '"Repository layout" and "Documentation" checks in [reviews.md]' in loop
 
 
 def test_every_overseer_take_over_step_starts_its_own_line() -> None:

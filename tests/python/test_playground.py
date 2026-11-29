@@ -304,10 +304,10 @@ def test_usage_run_gives_each_owner_message_its_own_overseer_turn() -> None:
     assert "Put it on the backlog." in script
     assert "Treat the slugify work as a small milestone that is now done. How do you close it? Give me the steps." in script
     assert 'event.get("session_id") or event.get("thread_id")' in script
-    assert '--argument=--resume "--argument=$session"' in script
+    assert '-p --resume "$session" "$2"' in script
     assert "exec resume" in script
-    assert "--argument=--max-turns --argument=15" in script
-    assert "--argument=--max-budget-usd --argument=1.00" in script
+    assert "--max-turns 15" in script
+    assert "--max-budget-usd 1.00" in script
     for turn in ("dissent", "finalise"):
         assert f"owner_turn {turn} '" in script
     fixture = script.split("mkdir tools")[1].split("git commit")[0]
@@ -346,9 +346,12 @@ def test_claude_oversee_captures_streamed_tool_calls_and_output(tmp_path: Path) 
         "legion",
         """#!/bin/sh
 set -eu
+echo CALL >>"$HOME/legion-args"
 printf '%s\\n' "$@" >>"$HOME/legion-args"
-printf '%s\\n' "$@" | grep -qx -- --argument=stream-json
-printf '%s\\n' "$@" | grep -qx -- --argument=--verbose
+if [ "$1" != run ]; then
+    printf '%s\\n' "$@" | grep -qx -- --argument=stream-json
+    printf '%s\\n' "$@" | grep -qx -- --argument=--verbose
+fi
 cat <<'JSONL'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_take","name":"Bash","input":{"command":"legion lease take"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_take","content":"lease taken"}]},"tool_use_result":{"stdout":"lease taken","stderr":"","interrupted":false}}
@@ -378,6 +381,16 @@ JSONL
     assert tool_result["tool_use_id"] == tool_use["id"]
     assert tool_result["content"] == "lease taken"
     assert outcome["tool_use_result"]["stdout"] == "lease taken"
+    calls = [call.split("\n") for call in (tmp_path / "legion-args").read_text(encoding="utf-8").split("CALL\n")[1:]]
+    follow_ups = [call for call in calls if call[0] == "run"]
+    assert len(follow_ups) == 2
+    for call in follow_ups:
+        words = [word for word in call if word]
+        assert words.count("--resume") == 1
+        assert words[words.index("--resume") + 1] == "session-1"
+        messages = [word for word in words if " " in word]
+        assert len(messages) == 1
+        assert words[words.index("--resume") + 2] == messages[0]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")

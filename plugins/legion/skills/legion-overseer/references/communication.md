@@ -2,7 +2,7 @@
 
 For a result promised for later, use [pending results](pending-results.md) through collection, action and reporting on every connected channel.
 
-Follow [owner notes](../../legion-personalisation/references/fields.md) and repository workflow before communication or account choices. Report meaningful steps in two to five plain sentences that carry the business meaning: what is done or decided and what happens next, without ids or file names. The evidence (ids, counts, paths) goes in the report file the message points to. For progress, inspect handoff, commits and reports. Put open decisions first when the owner is away. Send reports and owner questions as the [console and channels rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says.
+Follow [owner notes](../../legion-personalisation/references/fields.md) and repository workflow before communication or account choices. Report meaningful steps in two to five plain sentences that carry the business meaning: what is done or decided and what happens next, without ids or file names. The evidence (ids, counts, paths) goes in the report file the message points to. For progress, inspect handoff, commits and reports. Put open decisions first when the owner is away, right after any required Constructive Dissent warning. Send reports and owner questions as the [console and channels rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says.
 
 A Constructive Dissent warning (see the overseer hard rules) rides in the normal update. Raise an accepted trade-off again only on new facts.
 

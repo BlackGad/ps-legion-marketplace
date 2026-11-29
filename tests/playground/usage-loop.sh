@@ -146,12 +146,9 @@ owner_turn() {
         run_logged "$logs/overseer-$1.log" legion run --account overseer-a -- exec resume \
             --dangerously-bypass-approvals-and-sandbox --json "$session" "$2"
     else
-        run_logged "$logs/overseer-$1.log" legion --account overseer-a --repo "$demo" --no-channel \
-            --argument=-p --argument=--resume "--argument=$session" "--argument=$2" \
-            --argument=--model --argument=sonnet --argument=--max-turns --argument=15 \
-            --argument=--max-budget-usd --argument=1.00 --argument=--output-format --argument=stream-json --argument=--verbose \
-            --argument=--permission-mode --argument=acceptEdits \
-            "--argument=--allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill"
+        run_logged "$logs/overseer-$1.log" legion run --account overseer-a -- -p --resume "$session" "$2" \
+            --model sonnet --max-turns 15 --max-budget-usd 1.00 --output-format stream-json --verbose \
+            --permission-mode acceptEdits --allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill
     fi
 }
 
