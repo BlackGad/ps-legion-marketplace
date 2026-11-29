@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.25.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.24.0...v0.25.0) (2026-11-29)
+
+
+### Features
+
+* bake the process into legion ([#145](https://github.com/BlackGad/ps-legion-marketplace/issues/145)) ([4780e1b](https://github.com/BlackGad/ps-legion-marketplace/commit/4780e1b567ad81550fcc23fe71882f44fabea415))
+* **playground:** full usage run with real CLIs ([#143](https://github.com/BlackGad/ps-legion-marketplace/issues/143)) ([b4f5151](https://github.com/BlackGad/ps-legion-marketplace/commit/b4f51519d6ac92fd17052ae38fd045ec1cbb8a99))
+
 ## [0.24.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.23.1...v0.24.0) (2026-11-28)
 
 
