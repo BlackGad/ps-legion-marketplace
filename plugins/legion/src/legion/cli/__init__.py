@@ -120,6 +120,31 @@ def validate(context: click.Context, kind: str, path: Path) -> None:
     context.exit(1 if issues else 0)
 
 
+@main.group("check", help="Run read-only checks")
+def check() -> None:
+    pass
+
+
+@check.command("push", help="Check commits and an optional PR body for attribution")
+@click.option("--repo", required=True, type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--base", required=True, help="Base commit or ref to compare with HEAD.")
+@click.option("--body", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="File containing the PR body.")
+@click.pass_context
+def check_push(context: click.Context, repo: Path, base: str, body: Path | None) -> None:
+    from legion.services.repository import _push_check
+    from legion.services.repository._repository import RepositoryError
+
+    try:
+        issues = _push_check.findings(repo, base, body)
+    except (RepositoryError, OSError, ValueError) as error:
+        raise click.ClickException(str(error)) from error
+    if issues:
+        for issue in issues:
+            click.echo(issue)
+        context.exit(1)
+    click.echo("push check: ok")
+
+
 @main.command("update", help="Check for updates, or update legion to the newest version of its track")
 @click.option("--check", is_flag=True, help="Check for updates without installing.")
 @click.option("--force", is_flag=True, help="Check again even if today's result is cached; requires --check.")
