@@ -160,3 +160,21 @@ def test_method_index_is_consulted_when_work_is_added_or_a_milestone_starts() ->
     assert "when an item is added to the backlog, or when a milestone is named or started" in consult
     overseer = (SKILLS / "legion-overseer/SKILL.md").read_text(encoding="utf-8")
     assert "when a backlog item is added or a milestone is named or started" in overseer
+
+
+def test_task_brief_step_places_files_and_docs_by_method() -> None:
+    content = (SKILLS / "legion-overseer/references/task-loop.md").read_text(encoding="utf-8")
+    sentence = (
+        "So the result is easy to find and its docs stay true, place each new file beside its peers and include every doc "
+        "that describes the changed behavior in the file scope (Repository Topology, Documentation Stratification)."
+    )
+    assert sentence in content
+
+
+def test_every_overseer_take_over_step_starts_its_own_line() -> None:
+    content = (SKILLS / "legion-overseer/SKILL.md").read_text(encoding="utf-8")
+    section = content.partition("## Take over and advance")[2].partition("\n## ")[0]
+    steps = [line for line in section.splitlines() if re.match(r"\d+\. ", line)]
+    assert len(steps) >= 5
+    assert [int(line.split(".")[0]) for line in steps] == list(range(1, len(steps) + 1))
+    assert not re.search(r"\S\d+\. [A-Z]", section)
