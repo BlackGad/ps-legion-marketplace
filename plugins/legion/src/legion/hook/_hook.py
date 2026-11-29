@@ -17,7 +17,8 @@ from legion.core._plugin import PLUGIN_ROOT
 
 MEMBER = (
     "legion: you are a legion member. Load the legion-member skill to read your task from LEGION_TASK and follow it. "
-    "Do not load legion-overseer. A summoned unit cannot summon: never start other agents."
+    "Do not load legion-overseer. A summoned unit cannot summon: never start other agents. "
+    "Follow the legion-member host safety rules by keeping interactive programs, real agent CLIs, account folders, and credentials off-limits."
 )
 MEMBER_WITHOUT_TASK = "legion: LEGION_ROLE=member without LEGION_TASK; ignored."
 ORCHESTRATED = "legion: this repo is orchestrated. Say continue to act as the overseer."
