@@ -5,6 +5,7 @@ import stat
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from collections.abc import Mapping, Sequence
@@ -13,6 +14,7 @@ from typing import (
     Optional,
 )
 
+import psutil
 import pytest
 from cli_runner import run
 from conftest import REPO, Fence
@@ -372,17 +374,68 @@ def test_copilot_quota_is_the_limit_and_other_failures_are_not(bench: Bench) -> 
     assert row.status.startswith("ping failed: ")
 
 
-def test_slow_ping_times_out_and_ends_its_whole_tree(bench: Bench) -> None:
-    bench.fake(SLEEP="60")
-    started = time.monotonic()
-    assert bench.rows("copilot-a", "copilot", timeout=3) == [LimitRow(status="ping timed out")]
-    assert time.monotonic() - started < 30
-    grandchild = int((bench.logs / "grandchild.pid").read_text(encoding="utf-8"))
+def wait_for_ping_child(bench: Bench) -> int:
+    marker = bench.logs / "grandchild.pid"
+    deadline = time.monotonic() + 30
+    while not marker.is_file() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert marker.is_file(), "the fake ping never started its grandchild"
+    pid = int(marker.read_text(encoding="utf-8"))
+    assert process_started_at(pid) is not None
+    return pid
+
+
+def assert_ping_child_exited(pid: int) -> None:
     deadline = time.monotonic() + 10
-    while process_started_at(grandchild) is not None and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert process_started_at(grandchild) is None
+    while process_started_at(pid) is not None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert process_started_at(pid) is None
+
+
+def test_slow_ping_times_out_and_ends_its_whole_tree(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench.fake(SLEEP="60")
+    communicate = subprocess.Popen.communicate
+    grandchild = None
+
+    def expire_after_start(process, input=None, timeout=None):
+        nonlocal grandchild
+        if grandchild is None:
+            grandchild = wait_for_ping_child(bench)
+            timeout = 0
+        return communicate(process, input=input, timeout=timeout)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", expire_after_start)
+    assert bench.rows("copilot-a", "copilot") == [LimitRow(status="ping timed out")]
+    assert grandchild is not None
+    assert_ping_child_exited(grandchild)
     assert_disposable_folder(bench.calls("copilot")[0]["folder"])
+
+
+def test_interrupted_ping_ends_its_process_tree(bench: Bench, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    bench.fake(SLEEP="60")
+    grandchild = None
+    children: list[psutil.Process] = []
+
+    def interrupt_after_start(process, **_kwargs):
+        nonlocal grandchild
+        grandchild = psutil.Process(wait_for_ping_child(bench))
+        root = psutil.Process(process.pid)
+        children.extend([*root.children(recursive=True), root])
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", interrupt_after_start)
+    try:
+        assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--ping"]) == 1
+        assert "Aborted!" in capsys.readouterr().err
+        assert grandchild is not None
+        assert_ping_child_exited(grandchild.pid)
+        assert_disposable_folder(bench.calls("copilot")[0]["folder"])
+    finally:
+        for child in reversed(children):
+            if child.is_running():
+                with suppress(psutil.NoSuchProcess):
+                    child.kill()
 
 
 def test_foundry_token_ok_never_shows_the_token(bench: Bench, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:

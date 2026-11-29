@@ -112,15 +112,10 @@ def run_command(
     try:
         if progress is not None:
             assert process.stdout is not None
-            try:
-                with process.stdout:
-                    for line in process.stdout:
-                        progress(_text(line).rstrip("\r\n"))
-                return RunResult(exit_code=process.wait(), output="", error="", timed_out=False)
-            except BaseException:
-                _kill_tree(process, job)
-                process.wait()
-                raise
+            with process.stdout:
+                for line in process.stdout:
+                    progress(_text(line).rstrip("\r\n"))
+            return RunResult(exit_code=process.wait(), output="", error="", timed_out=False)
         try:
             output, error = process.communicate(timeout=timeout)
             timed_out = False
@@ -138,6 +133,10 @@ def run_command(
                     process.wait()
                     output, error = b"", b""
             timed_out = True
+    except BaseException:
+        _kill_tree(process, job)
+        process.wait()
+        raise
     finally:
         if job:
             _close_job(job)
