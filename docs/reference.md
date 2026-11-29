@@ -270,7 +270,7 @@ A hook at session start decides the mode:
 
 A session you start yourself is never a legion member.
 
-The hook is a small Python script in the plugin copy. `uv` starts it with Python 3.12 or later, offline and without downloads. When uv or Python is missing, the hook prints one line asking you to run the legion installer, and the session starts normally. Update notices use the local cache.
+The hook is a small Python script in the plugin copy. `uv` starts it with Python 3.12 or later, offline and without downloads. When uv or Python is missing, the hook prints one line asking you to run the legion installer, and the session starts normally. Update notices use the local cache. With knowledge on and a hub present, an overseer session also gets the hub block; it ends with `Legion baseline <id> is not imported; follow legion-knowledge "Baseline".` when the baseline shipped with the plugin is not the one marked in the hub (`topics/legion-baseline/.legion-baseline.json`). Members never get that line.
 
 Legion passes the configured home when it starts an account for the overseer or a member run. The hook uses the login home by default. When starting a host directly for an alternate `legion --home` installation, set `LEGION_HOME` to the same absolute path. See the [definition of `<home>`](../plugins/legion/skills/legion-overseer/references/task-loop.md#run-command). If the CLI receives Legion's `.legion` data folder as the home, it exits with code 1 and names its parent.
 

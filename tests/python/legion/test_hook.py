@@ -357,6 +357,80 @@ def make_hub(home: Path, topics: dict[str, list[str]], *, enabled: bool = True) 
     return hub
 
 
+# The plugin bundle stays absent unless a test installs one, so hub tests see no baseline line.
+@pytest.fixture(autouse=True)
+def no_baseline_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    plugin = tmp_path / "bundle-plugin"
+    plugin.mkdir()
+    monkeypatch.setattr(_hook, "PLUGIN_ROOT", plugin)
+    return plugin
+
+
+def ship_baseline(plugin: Path, checkpoint_id: str) -> None:
+    bundle = plugin / _hook.BASELINE_BUNDLE
+    bundle.parent.mkdir(parents=True)
+    bundle.write_text(json.dumps({"checkpoint_id": checkpoint_id}), encoding="utf-8")
+
+
+def mark_baseline(hub: Path, text: str) -> None:
+    marker = hub / "topics" / "legion-baseline" / ".legion-baseline.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(text, encoding="utf-8")
+
+
+SHIPPED_ID = "sha256:" + "0123456789abcdef" * 4
+BASELINE_LINE = 'Legion baseline 0123456789ab is not imported; follow legion-knowledge "Baseline".'
+
+
+def test_pending_baseline_is_flagged_without_a_marker(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
+    ship_baseline(no_baseline_bundle, SHIPPED_ID)
+    home = tmp_path / "home"
+    make_hub(home, {"alpha": ["One"]})
+    lines = mode_text(repo, {"LEGION_HOME": str(home)}).splitlines()
+    assert lines[-2:] == [_hook.OVERSEER_KNOWLEDGE, BASELINE_LINE]
+
+
+def test_imported_baseline_is_not_flagged(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
+    ship_baseline(no_baseline_bundle, SHIPPED_ID)
+    home = tmp_path / "home"
+    mark_baseline(make_hub(home, {}), json.dumps({"checkpointId": SHIPPED_ID}))
+    assert BASELINE_LINE not in mode_text(repo, {"LEGION_HOME": str(home)})
+
+
+def test_old_marker_flags_the_baseline_again(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
+    ship_baseline(no_baseline_bundle, SHIPPED_ID)
+    home = tmp_path / "home"
+    mark_baseline(make_hub(home, {}), json.dumps({"checkpointId": "sha256:" + "f" * 64}))
+    assert mode_text(repo, {"LEGION_HOME": str(home)}).splitlines()[-1] == BASELINE_LINE
+
+
+def test_members_get_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
+    ship_baseline(no_baseline_bundle, SHIPPED_ID)
+    home = tmp_path / "home"
+    make_hub(home, {})
+    text = mode_text(repo, {"LEGION_HOME": str(home), "LEGION_ROLE": "member", "LEGION_TASK": "x.md"})
+    assert "is not imported" not in text
+
+
+@pytest.mark.parametrize("marker", ["{broken", "[]"])
+def test_unreadable_marker_prints_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bundle: Path, marker: str) -> None:
+    ship_baseline(no_baseline_bundle, SHIPPED_ID)
+    home = tmp_path / "home"
+    mark_baseline(make_hub(home, {}), marker)
+    text = mode_text(repo, {"LEGION_HOME": str(home)})
+    assert text.startswith(ORCHESTRATED)
+    assert "is not imported" not in text
+
+
+def test_unreadable_bundle_prints_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
+    bundle = no_baseline_bundle / _hook.BASELINE_BUNDLE
+    bundle.parent.mkdir(parents=True)
+    bundle.write_text("{broken", encoding="utf-8")
+    home = tmp_path / "home"
+    make_hub(home, {})
+    assert "is not imported" not in mode_text(repo, {"LEGION_HOME": str(home)})
+
+
 def test_knowledge_off_adds_nothing(repo: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
     make_hub(home, {"alpha": ["One"]}, enabled=False)

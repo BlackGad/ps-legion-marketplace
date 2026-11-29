@@ -31,6 +31,8 @@ MAX_TOPIC_LINES = 40
 MAX_BLOCK_CHARS = 4000
 MEMBER_KNOWLEDGE = "Before you start, open only the notes whose titles match your task; do not read the whole hub."
 OVERSEER_KNOWLEDGE = "Read the matching notes before research, after two failed attempts, and when a failure looks familiar; cite the note."
+BASELINE_BUNDLE = Path("skills/legion-knowledge/baseline/docs/knowledge/legion-baseline/checkpoint.json")
+BASELINE_MARKER = Path("topics/legion-baseline/.legion-baseline.json")
 FAILURE = "legion: mode detection failed; continuing without mode context."
 
 
@@ -175,7 +177,19 @@ def hub_block(hub: Path) -> str:
     if left_out:
         lines.append(f"more in {hub / '_index.md'}")
     lines.append(OVERSEER_KNOWLEDGE)
+    lines.extend(baseline_notice(hub))
     return "\n".join(lines)
+
+
+# One line when the shipped baseline is not the imported one; anything unreadable says nothing.
+def baseline_notice(hub: Path) -> list[str]:
+    try:
+        shipped = str(read_json(PLUGIN_ROOT / BASELINE_BUNDLE)["checkpoint_id"])
+        if read_json(hub / BASELINE_MARKER).get("checkpointId") == shipped:
+            return []
+        return [f'Legion baseline {shipped.removeprefix("sha256:")[:12]} is not imported; follow legion-knowledge "Baseline".']
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
 
 
 # Each topic folder is a wiki: its title is the first heading of its _index.md, its articles are the table rows of two indexes.
