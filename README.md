@@ -76,7 +76,7 @@ Before pushing, run `legion check push --repo . --base <ref>` to check commit at
 
 Each Legion release ships a verified bundle of public lessons. With knowledge enabled, the first overseer session with the llm-wiki plugin imports it into your hub. Your notes and lessons take priority within their scope, and the baseline fills gaps.
 
-The knowledge baseline includes a method index and the full Milestone finalisation and Repository Topology methods. When planning, the overseer checks the index and opens only methods that apply. Legion skills carry rules for running and reviewing work even when knowledge is off.
+The knowledge baseline includes a method index and the full Milestone finalisation, Repository Topology, and Documentation Stratification methods. When planning, the overseer checks the index and opens only methods that apply. Legion skills carry rules for running and reviewing work even when knowledge is off.
 
 When you file a lesson that could help others, your overseer can show you a public rewrite and where it would go. One yes authorizes a pull request. See the [knowledge baseline reference](docs/reference.md#knowledge-baseline).
 

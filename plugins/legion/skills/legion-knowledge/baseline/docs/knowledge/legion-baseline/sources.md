@@ -6,11 +6,13 @@ Paths are relative to the legion repository root. The manifest records each stab
 | --- | --- |
 | `lb-check-current-ci` | `docs/knowledge-sources/legion-baseline/lb-check-current-ci.md` |
 | `lb-check-hook-trust` | `docs/knowledge-sources/legion-baseline/lb-check-hook-trust.md` |
+| `lb-documentation-stratification` | `docs/knowledge-sources/legion-baseline/lb-documentation-stratification.md` |
 | `lb-finish-milestone` | `docs/knowledge-sources/legion-baseline/lb-finish-milestone.md` |
 | `lb-format-replies` | `docs/knowledge-sources/legion-baseline/lb-format-replies.md` |
 | `lb-keep-it-simple` | `docs/knowledge-sources/legion-baseline/lb-keep-it-simple.md` |
 | `lb-keep-owner-reachable` | `docs/knowledge-sources/legion-baseline/lb-keep-owner-reachable.md` |
 | `lb-keep-task-intent` | `docs/knowledge-sources/legion-baseline/lb-keep-task-intent.md` |
+| `lb-method-documentation-stratification` | `docs/knowledge-sources/legion-baseline/methods/documentation-stratification.md` |
 | `lb-method-index` | `docs/knowledge-sources/legion-baseline/methods/index.md` |
 | `lb-method-milestone-finalisation` | `docs/knowledge-sources/legion-baseline/methods/milestone-finalisation.md` |
 | `lb-method-repository-topology` | `docs/knowledge-sources/legion-baseline/methods/repository-topology.md` |

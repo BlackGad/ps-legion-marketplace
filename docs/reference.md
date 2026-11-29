@@ -310,7 +310,7 @@ The [repository layout](../plugins/legion/skills/legion-repository/references/la
 
 Each Legion release ships a sealed llm-wiki checkpoint of public lessons. When knowledge is enabled, the first overseer session with the wiki plugin verifies and imports a new checkpoint. It archives the previous baseline and compiles a fresh topic. Your topics stay untouched. The overseer records pending imports in the handoff and continues research without baseline evidence. Codex and Copilot can consult an imported baseline as Markdown without the plugin.
 
-The knowledge baseline contains a method index and the full Milestone finalisation and Repository Topology methods. When planning, the overseer checks the index, opens only methods that apply, and turns them into concrete task instructions. The skill rules and milestone closing prompts work with knowledge disabled.
+The knowledge baseline contains a method index and the full Milestone finalisation, Repository Topology, and Documentation Stratification methods. When planning, the overseer checks the index, opens only methods that apply, and turns them into concrete task instructions. The skill rules and milestone closing prompts work with knowledge disabled.
 
 Legion reads your notes and topics first. Your lesson wins wherever its stated scope applies, and the baseline fills gaps. If they conflict, the overseer cites both and tells you which lesson applies. To contribute a general lesson, review the overseer's public rewrite, exact diff and destination. If you say yes, the overseer opens a pull request adding the lesson under `docs/knowledge-sources/legion-baseline/`. See the [knowledge skill](../plugins/legion/skills/legion-knowledge/SKILL.md).
 

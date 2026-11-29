@@ -25,6 +25,11 @@ You are one working agent for one task. Activate only when the hook declares mem
 - To avoid breaking working paths, check who uses a file before moving or removing it and update its callers (Repository Topology).
 - To keep the task easy to review, limit restructuring to what the task needs (Repository Topology).
 
+**Documentation**
+
+- So readers can complete their task, put essential guidance in the place they already use, in words they understand. Create AI consumer docs only on explicit request (Documentation Stratification).
+- So readers can trust a change, update each affected description of the current contract in the same change. Preserve accurate wording and remove stale claims (Documentation Stratification).
+
 ## Host safety
 
 Finish the task without putting the owner's machine or accounts at risk. You run without a sandbox and inherit the owner's full user rights. An interactive program can linger or block the work, and a real agent CLI can use the owner's account. Work in the assigned repository or worktree. Read installed skills and plugin files in place. Never start interactive programs or real agent CLIs, and never read credentials, session history, or other accounts' folders. Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) for tests, process cleanup, scratch files, and commits.

@@ -1,12 +1,12 @@
 {
   "audience": "public",
-  "checkpoint_id": "sha256:fb1a12da0acd867b296b5da4cb3d591761b8c650d19ba466b5d5511edce4645d",
+  "checkpoint_id": "sha256:b56bb3fc72e531d3aa3b928c6b2872e8b51620d78ff39b8f10134c50e77c73c6",
   "coverage": {
-    "knowledge_word_count": 3910,
+    "knowledge_word_count": 6564,
     "minimum_retention_ratio": 0.2,
     "mode": "comprehensive",
     "omissions": [],
-    "retention_ratio": 0.7482,
+    "retention_ratio": 0.8283,
     "section_map": [
       {
         "section": "How the work fits together",
@@ -46,7 +46,8 @@
           "legion-baseline:docs/knowledge-sources/legion-baseline/lb-test-tool-boundaries.md",
           "legion-baseline:docs/knowledge-sources/legion-baseline/lb-test-upgrades.md",
           "legion-baseline:docs/knowledge-sources/legion-baseline/lb-finish-milestone.md",
-          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-repository-topology.md"
+          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-repository-topology.md",
+          "legion-baseline:docs/knowledge-sources/legion-baseline/lb-documentation-stratification.md"
         ]
       },
       {
@@ -76,11 +77,17 @@
         "sources": [
           "legion-baseline:docs/knowledge-sources/legion-baseline/methods/repository-topology.md"
         ]
+      },
+      {
+        "section": "Documentation Stratification",
+        "sources": [
+          "legion-baseline:docs/knowledge-sources/legion-baseline/methods/documentation-stratification.md"
+        ]
       }
     ],
-    "source_word_count": 5226
+    "source_word_count": 7925
   },
-  "created_at": "2026-11-29T17:20:27Z",
+  "created_at": "2026-11-29T18:07:00Z",
   "exclusions": [
     "Private source material and setup details fall outside the public audience.",
     "Tool workarounds without supporting public guidance fall outside this checkpoint."
@@ -92,11 +99,11 @@
     },
     {
       "path": "project-knowledge.md",
-      "sha256": "8fc9f9c8ab3396ecc633909e25b5bbda066e1293b0531875f2785d2139ceadbf"
+      "sha256": "43c987a6e088d3ab10fe688de6591b008ccb9c02b67d3d28a19578bdc8fd354b"
     },
     {
       "path": "sources.md",
-      "sha256": "ca3ce25dfeb0ec1b99452f6d083a72d7497796dc8c275b317ba891c2e293832d"
+      "sha256": "8b4713f87fb06ffbaa6b32d58c2be1ab467bed66e1c6a0fd1b336810d0bd9be5"
     }
   ],
   "gaps": [
@@ -124,6 +131,17 @@
       "sha256": "470eaee1e0499a6fa590e699da11c529d6042b76f3b22b0c859e104b206c59e8",
       "wiki": "legion-baseline",
       "words": 103
+    },
+    {
+      "access": "public",
+      "confidence": "high",
+      "id": "lb-documentation-stratification",
+      "path": "docs/knowledge-sources/legion-baseline/lb-documentation-stratification.md",
+      "reason": "Guides documentation changes by audience and the current contract.",
+      "reuse": "Public guidance with evidence linked in the lesson.",
+      "sha256": "6e50311505c68892921683bf5ec2b059d5e4d13ee512a08b61ba21b314deef48",
+      "wiki": "legion-baseline",
+      "words": 74
     },
     {
       "access": "public",
@@ -183,13 +201,24 @@
     {
       "access": "public",
       "confidence": "high",
+      "id": "lb-method-documentation-stratification",
+      "path": "docs/knowledge-sources/legion-baseline/methods/documentation-stratification.md",
+      "reason": "Carries Documentation Stratification in full.",
+      "reuse": "Public method reproduced verbatim.",
+      "sha256": "5cdc688d2c6f94830492bea9ebf16f594b4091f7d5d97fc70d29dfc5d0b01b57",
+      "wiki": "legion-baseline",
+      "words": 2607
+    },
+    {
+      "access": "public",
+      "confidence": "high",
       "id": "lb-method-index",
       "path": "docs/knowledge-sources/legion-baseline/methods/index.md",
       "reason": "Names each method and when it applies so planning only opens relevant methods.",
       "reuse": "Public method index reproduced verbatim.",
-      "sha256": "5b047a13a816cbc90b8cf84440589d3c6b3ec6a62ec7ebb14f3a4bf5149a291b",
+      "sha256": "b9bd79461da514a78284ad4a31da93dbb323eb1781028d296f87e46c4dbb81fe",
       "wiki": "legion-baseline",
-      "words": 41
+      "words": 59
     },
     {
       "access": "public",
@@ -369,7 +398,7 @@
     }
   ],
   "project": {
-    "revision": "e31833511303c456e2563fab8a2824f97ee0fc86",
+    "revision": "5c9aff9209175de55ff01f7e778cd9fa7ab428be",
     "revision_scope": "Base revision at authoring time. Source hashes identify the reviewed files.",
     "slug": "legion-baseline",
     "title": "Legion baseline"

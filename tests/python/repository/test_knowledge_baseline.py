@@ -48,13 +48,20 @@ def test_checkpoint_carries_the_method_index_and_full_methods_verbatim() -> None
         assert source.read_bytes() in sections, source.name
 
 
-@pytest.mark.parametrize("file", ["legion-member/SKILL.md", "legion-overseer/references/reviews.md"])
-def test_every_baked_topology_rule_names_its_source(file: str) -> None:
+@pytest.mark.parametrize(
+    ("file", "section", "method", "minimum_rules"),
+    [
+        ("legion-member/SKILL.md", "Repository layout", "Repository Topology", 1),
+        ("legion-overseer/references/reviews.md", "Repository layout", "Repository Topology", 1),
+        ("legion-member/SKILL.md", "Documentation", "Documentation Stratification", 2),
+    ],
+)
+def test_every_baked_rule_names_its_source(file: str, section: str, method: str, minimum_rules: int) -> None:
     content = (SKILLS / file).read_text(encoding="utf-8")
-    _, heading, rest = content.partition("**Repository layout**\n\n")
+    _, heading, rest = content.partition(f"**{section}**\n\n")
     assert heading, file
     rules = rest.split("\n\n", 1)[0].splitlines()
-    assert rules, file
+    assert len(rules) >= minimum_rules, file
     for rule in rules:
         assert rule.startswith("- "), rule
-        assert "(Repository Topology)" in rule, rule
+        assert f"({method})" in rule, rule
