@@ -540,7 +540,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
             # Run the CLI under precisely the environment supplied to the agent.
             session.setattr(os, "environ", environment.copy())
             assert "LEGION_ROLE" not in os.environ
-            assert run(["--home", str(home), "limits", "--id", agent.id]) == 0
+            assert run(["--home", str(home), "limits", "--id", agent.id, "--ping"]) == 0
             assert probes == [agent.id]
             probes.clear()
         return 0
@@ -557,7 +557,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     assert len(calls) == (2 if mode == "new-tab" else 1)
     assert dict(os.environ) == before
     assert run(["--home", str(home), "limits"]) == 0
-    assert probes == [agent.id for agent in settings.agents]
+    assert probes == []
     assert dict(os.environ) == before
 
 

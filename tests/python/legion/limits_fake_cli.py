@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Publish readiness only after closing the PID file. Readers never need to open the marker.
@@ -35,12 +36,18 @@ def write_session(codex_home: Path) -> None:
     folder = codex_home / "sessions" / "2026" / "11" / "22"
     folder.mkdir(parents=True, exist_ok=True)
     records = [line for line in Path(own_setting("codex", "SESSION")).read_text(encoding="utf-8").splitlines() if '"session_meta"' not in line]
-    metadata = json.dumps({"type": "session_meta", "payload": {"id": "probe", "cwd": str(Path.cwd())}})
-    (folder / "rollout-new.jsonl").write_text("\n".join([metadata, *records]) + "\n", encoding="utf-8")
+    session = setting("SESSION_ID") or "new"
+    metadata = json.dumps({"type": "session_meta", "payload": {"id": session, "cwd": str(Path.cwd())}})
+    if setting("SESSION_ID"):
+        records = [json.dumps({"timestamp": datetime.now(UTC).isoformat(), **json.loads(line)}) for line in records]
+    (folder / f"rollout-2026-11-22T00-00-00-{session}.jsonl").write_text("\n".join([metadata, *records]) + "\n", encoding="utf-8")
+    if setting("SESSION_ID"):
+        print(f"session id: {session}", file=sys.stderr)
     if setting("CONCURRENT"):
-        other = json.dumps({"type": "session_meta", "payload": {"id": "other", "cwd": "/another-project"}})
-        records = Path(own_setting("codex", "SESSION")).read_text(encoding="utf-8").splitlines()
-        (folder / "rollout-concurrent.jsonl").write_text("\n".join([other, *records]) + "\n", encoding="utf-8")
+        cwd = str(Path.cwd()) if setting("SESSION_ID") else "/another-project"
+        other = json.dumps({"type": "session_meta", "payload": {"id": "other", "cwd": cwd}})
+        reading = json.dumps({"timestamp": datetime.now(UTC).isoformat(), "rate_limits": {"primary": {"used_percent": 99, "window_minutes": 300}}})
+        (folder / "rollout-2026-11-21T00-00-00-concurrent.jsonl").write_text(f"{other}\n{reading}\n", encoding="utf-8")
 
 
 def main() -> int:

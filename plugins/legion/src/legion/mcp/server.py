@@ -27,25 +27,21 @@ from pydantic import (
 
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
-from legion.core._run import DRAIN_SECONDS
 from legion.services.limits import AccountLimits
 from legion.services.status import StatusReport
 
 # Leave 5 s for serialization within Copilot's documented 30 s default.
 CALL_BUDGET = 25.0
-# Reserve time for CLI startup and output, plus both process drain waits after a timeout.
-PROBE_RESERVE = 2 * DRAIN_SECONDS + 2.0
-PROBE_BUDGET = CALL_BUDGET - PROBE_RESERVE
 # How long the server gets to end on its own after the stop event, before the process is ended.
 STOP_GRACE_SECONDS = 2.0
 
 
 # Each tool call runs the matching CLI as one child process, so cancelling a call means ending that process tree.
 # The child gets its own temporary folder; it is removed after the child ends, even when the child was killed.
-async def _run_cli(arguments: list[str], home: Optional[Path], cwd: Optional[Path] = None) -> bytes:
+async def _run_cli(arguments: list[str], home: Optional[Path], cwd: Optional[Path] = None, *, timeout: float | None = None) -> bytes:
     if os.environ.get("LEGION_ROLE") == "member" or os.environ.get("LEGION_TASK"):
         raise ValueError("Legion members do not use MCP tools")
-    deadline = anyio.current_time() + CALL_BUDGET
+    deadline = anyio.current_time() + (CALL_BUDGET if timeout is None else min(CALL_BUDGET, timeout))
     temp = Path(tempfile.mkdtemp(prefix="legion-mcp-"))
     try:
         return await _run_child(arguments, home, cwd, {**os.environ, "TEMP": str(temp), "TMP": str(temp), "TMPDIR": str(temp)}, deadline)
@@ -111,15 +107,14 @@ def build(home: Optional[Path] = None) -> FastMCP:
         return StatusReport.model_validate_json(report)
 
     @server.tool(
-        description=f"Ping each named account; consumes quota and may be billable, creates a ping folder and Codex session; Foundry checks az; capped at {CALL_BUDGET:g}s per call.",
-        annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=False, openWorldHint=True),
+        description="Read live member counts and the last saved usage reading for named accounts. Does not launch account programs.",
+        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def limits(accounts: list[str], timeout: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 120) -> list[AccountLimits]:
-        effective_timeout = min(timeout, PROBE_BUDGET)
-        arguments = ["limits", "--json", "--timeout", str(effective_timeout)]
+        arguments = ["limits", "--json"]
         for account in accounts:
             arguments += ["--id", account]
-        return TypeAdapter(list[AccountLimits]).validate_json(await _run_cli(arguments, home))
+        return TypeAdapter(list[AccountLimits]).validate_json(await _run_cli(arguments, home, timeout=timeout))
 
     return server
 

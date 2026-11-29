@@ -20,7 +20,8 @@ from settings_fakes import save_settings
 from legion.core import _stop_event
 from legion.core._lease_record import lease_path
 from legion.core._settings_models import Agent, PersonalisationSettings
-from legion.services.accounts._launch import account_command, run_account
+from legion.services.accounts._account_command import account_command
+from legion.services.accounts._launch import run_account
 from legion.services.foundry._az import AzAccessToken
 
 RUNNER = "import sys; from legion import cli as _cli; _cli.main(sys.argv[1:], prog_name='legion')"
@@ -187,9 +188,30 @@ def python_account(home: Path) -> None:
     save_agents(home, agent("codex-a", home / "config", command=getattr(sys, "_base_executable", sys.executable)))
 
 
-def start_wrapper(home: Path, code: str) -> subprocess.Popen[str]:
+def start_wrapper(home: Path, code: str, *, stdin: int | None = None) -> subprocess.Popen[str]:
     arguments = [sys.executable, "-c", RUNNER, "--home", str(home), "run", "--account", "codex-a", "--", "-c", code]
-    return subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    return subprocess.Popen(arguments, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    python_account(tmp_path)
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    with start_wrapper(tmp_path, "pass") as finished:
+        finished.communicate(timeout=30)
+    code = "import sys; print('ready', flush=True); sys.stdin.read()"
+    with start_wrapper(tmp_path, code, stdin=subprocess.PIPE) as first, start_wrapper(tmp_path, code, stdin=subprocess.PIPE) as second:
+        try:
+            for wrapper in (first, second):
+                assert wrapper.stdout is not None
+                assert wrapper.stdout.readline() == "ready\n"
+            folder = tmp_path / ".legion" / "run"
+            (folder / f"{finished.pid}.pid").write_text(f"{finished.pid}\ncodex\ncodex-a\nmember\n", encoding="utf-8")
+            assert run(["--home", str(tmp_path), "limits", "--id", "codex-a", "--json"]) == 0
+            [account] = json.loads(capsys.readouterr().out)
+            assert account["running"] == 2
+        finally:
+            for wrapper in (first, second):
+                wrapper.communicate(timeout=30)
 
 
 @pytest.mark.parametrize(

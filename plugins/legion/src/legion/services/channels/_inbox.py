@@ -21,7 +21,7 @@ from pydantic import (
 )
 
 from legion.services.accounts._accounts import AccountError
-from legion.services.accounts._launch import account_command
+from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.repository import _lease

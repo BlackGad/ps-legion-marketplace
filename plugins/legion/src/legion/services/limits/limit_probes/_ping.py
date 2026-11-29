@@ -1,5 +1,6 @@
 # What every tool's recipe shares: the limits row, its formats and the ping from a disposable folder.
 
+import math
 import re
 import shutil
 import tempfile
@@ -11,7 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, computed_field
 
 from legion.core._run import RunResult, run_command
-from legion.services.accounts._launch import AccountCommand
+from legion.services.accounts._account_command import AccountCommand
 
 
 # One row of the limits table; every field a tool does not expose stays 'unknown'.
@@ -38,12 +39,15 @@ class Ping(RunResult):
 
 
 def format_reset_time(unix_seconds: float) -> str:
-    return datetime.fromtimestamp(unix_seconds, UTC).astimezone().strftime("%Y-%m-%d %H:%M")
+    try:
+        return datetime.fromtimestamp(unix_seconds, UTC).astimezone().strftime("%Y-%m-%d %H:%M")
+    except (OSError, OverflowError, ValueError):
+        return "unknown"
 
 
 # round() rounds half to even, as PowerShell's [math]::Round does.
 def format_used_percent(percent: float) -> str:
-    return f"{round(percent)}%"
+    return f"{round(percent)}%" if math.isfinite(percent) else "unknown"
 
 
 def first_line(text: str) -> str:

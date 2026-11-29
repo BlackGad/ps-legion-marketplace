@@ -15,7 +15,7 @@ Use this tool skill for Copilot CLI operations only. Load `legion-personalisatio
 - Legion runs without a sandbox, with full user rights, so it can use the owner's installed tools; follow the legion safeguards.
 - Read-only reviewers require explicit write and shell tool denials. Never let a review modify the frozen checkout.
 - Resume only on the same account and folder. Never read credentials.
-- Ping before declaring an account out of credit. Copilot has no supported limit readout in this workflow.
+- Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing. A quota error from this account establishes exhaustion.
 - Run long work in the background, wait for completion, and capture the report and exit status; do not poll logs.
 
 ## Operations
@@ -27,7 +27,7 @@ Use this tool skill for Copilot CLI operations only. Load `legion-personalisatio
 
 ## Stop and verification
 
-Stop when the account or report path is missing, a resume would switch accounts, a paid account lacks owner approval, or reviewer tool denials cannot be applied. After a run, inspect exit status and captured report; after account changes, validate personalisation. Do not declare exhaustion without a quota error from that account's ping.
+Stop when the account or report path is missing, a resume would switch accounts, a paid account lacks owner approval, or reviewer tool denials cannot be applied. After a run, inspect exit status and captured report; after account changes, validate personalisation.
 
 ## Launcher and plugins
 

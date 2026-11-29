@@ -36,7 +36,7 @@ Install, update and uninstall use the same target discovery.
 
 ### Running sessions and the stop event
 
-Each `legion mcp` server and `legion run` wrapper registers its process id in its legion home's `.legion/run/` folder. An update stops legion processes registered under its own legion home only. A full uninstall uses the same stop event immediately after approval, before removing plugins, changing PATH or purging the knowledge hub.
+Each `legion mcp` server and `legion run` wrapper registers its process id in its legion home's `.legion/run/` folder. The wrapper includes the account and marks member runs. `legion limits` counts live member registrations by account. An update stops legion processes registered under its own legion home only. A full uninstall uses the same stop event immediately after approval, before removing plugins, changing PATH or purging the knowledge hub.
 
 On Windows, a plain update with a registered ancestor refuses before changing any plugins or starting the stop event or uv. The ancestor keeps the tool files open. Close your Legion session, run `legion update` from a terminal, then reopen Legion. Update checks and dry runs are available from the session.
 
@@ -204,7 +204,8 @@ These are the main commands; `legion help` lists all of them:
 | `legion [--no-channel]` | Start the overseer here, set up if needed; resumes the last conversation (see [launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)) |
 | `legion pick [--no-channel]` | Choose which account leads the overseer |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
-| `legion limits [--id <id>]` | Show each account's usage windows (how much is left in %, reset time, status; JSON has `used` and `left`), or one account's; `unknown` when the tool gives no readout |
+| `legion limits [--id <id>] [--json]` | Show live members and the last usage reading with its age. Repeat `--id` to select accounts. JSON requires explicit IDs |
+| `legion limits --id <id> --ping [--timeout <seconds>]` | Check one account. Sends a real prompt that can consume quota, or checks the Azure token for Foundry |
 | `legion lease take\|status\|release` | Take, check or release this repository's overseer lease; the overseer skill runs it |
 | `legion install [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Install legion in the available CLI targets and set up the legion command with uv |
 | `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update every listed target along the registered marketplace track (release or `main`). One question covers them all, and `--yes` skips it. On Windows, run from a terminal after closing the Legion session. Registered processes exit before uv replaces the command |
@@ -212,6 +213,8 @@ These are the main commands; `legion help` lists all of them:
 | `legion update --self --yes [--source <source>] [--ref release\|main] [--session-id <id>]` | Stop, update and resume the launched overseer. Supply the conversation ID for Copilot |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove legion (running sessions are stopped first); purge also removes settings, notes and legion-made logins |
 | `legion help` | Show this list |
+
+Legion saves readings under `~/.legion/temp/limits/`. Codex reads the member's own session file, and Claude reads the event stream while writing the final response as the Markdown report fallback. Claude and Codex show `unknown` until a reading is available. Foundry shows `pay per use` and the saved default deployment. Copilot shows `no readout`. JSON and the MCP limits tool include `running`, `observed_at` (Unix seconds), and the `used` and `left` values for each window.
 
 The owner command also accepts these account, channel and repository verbs:
 
