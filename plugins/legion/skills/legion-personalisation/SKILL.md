@@ -28,7 +28,7 @@ This context provider grounds every legion mode. Read both the owner's settings 
 2. Read repository workflow for repository choices. Keep repository facts there.
 3. Follow account preferences in notes. Pass a model only as [model tiers](../legion-overseer/references/task-loop.md#model-tiers) allow. Save new owner preferences using the shared memory rule above. Follow exclusions and careful-use choices. Ask before paid use. Use the selected tool skill.
 4. Set up channels only when the owner asks. Route them through their kind skill. Learn knowledge and other preferences from the owner's words after setup. Use the [launcher guide](references/launcher.md) for commands; follow its launch flow only when a launch is requested. Pass explicit choices derived from the owner's words.
-   When the owner asks about voice on any channel, use [legion-voice](../legion-voice/SKILL.md).
+   Use [legion-voice](../legion-voice/SKILL.md) for voice messages and voice requests on any channel.
 5. Re-read changed settings and notes. Check that no secret or client detail entered them.
 
 ## Stop and verification

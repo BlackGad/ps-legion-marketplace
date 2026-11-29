@@ -1,18 +1,25 @@
 ---
 name: legion-voice
-description: Use when the owner asks about hearing voice messages, getting spoken replies, or using audio on any channel, or sends a voice message that cannot be read.
+description: Use when the owner sends a voice message, asks about offline voice, or requests voice transcription or spoken replies on any channel.
 ---
 
 # Voice
 
-Offer offline hearing and speech once, in plain words, when the owner asks about voice or sends a voice message you cannot read. This skill gives recommendations. Only the overseer sets up voice, and only after the owner's yes to any install or download. Save whether the owner wants voice, the chosen voice and any tuning in their notes.
+## Identity and hard rules
 
-Use the channel's own guidance to receive an audio file or send a reply. To hear a local file, use faster-whisper and quote the words you heard back to the owner so they can correct them.
+Use this planner to recommend offline voice on any channel. Voice is for the overseer only. Get the owner's yes before any install or download. Never clone a real voice. Leave built-in OS speech such as Windows System.Speech out of the setup.
 
-Recommend Kokoro for speech that sounds close to cloud voices. Offer Piper if the owner wants something lighter and plainer. Offer a few samples and let the owner choose. Offer pitch and pace changes if they want the voice to sound a certain way. Check a new voice by transcribing a sample back.
+Quote the words you heard back to the owner. Speak only when asked or when the owner's notes say to.
 
-Speak when the owner asks or their notes say to. Write plain sentences without Markdown or symbols. Spell out numbers when they would be awkward to say.
+## Start, use and finish
 
-Leave built-in OS speech such as Windows System.Speech out of the setup. In testing it returned nonsense for recognition and sounded robotic. Never clone a real person's voice without their consent. Offer a similar original voice instead.
+1. Read the owner's notes and check the shared folder at `<home>/.legion/temp/voice`. If the requested setup is missing, offer the relevant option once in plain words. Use [setup](references/setup.md) to check what is needed on Windows, macOS or Linux.
+2. To hear a message, use the channel's audio guidance to get a local file, then [transcribe it with Whisper](references/hearing.md). If the channel cannot supply a file, ask for text or a local audio file.
+3. For speech, recommend Kokoro and offer Piper as the lighter choice. Use [speaking](references/speaking.md) for samples and pitch or pace changes. Transcribe a new voice sample and compare it with the input. Let the owner choose and save their choices in their notes. Deliver spoken replies through the channel or share the local audio file for playback.
 
-The same setup works on Windows, macOS and Linux. Every repository's overseer shares the voice folder at `<home>/.legion/temp/voice`. See [setup and use](references/audio.md) for the commands and scripts.
+## Stop and verification
+
+Stop in a member session and report to the overseer. Wait for the owner's yes before installing or downloading. Continue in text if the owner declines a missing prerequisite such as ffmpeg or uv. If the transcript is empty or the words are uncertain, ask for a clearer recording or text before acting on it.
+
+- [ ] Voice files are in the shared folder, and every install or download had the owner's yes.
+- [ ] The heard words were quoted back. Any spoken reply was requested or allowed by the notes and used a checked voice.

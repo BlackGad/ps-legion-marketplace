@@ -9,6 +9,8 @@ Read the [owner's notes](../legion-personalisation/references/fields.md) first. 
 
 Follow [sending](references/send.md) for every owner-facing Telegram update, including receipts, progress, decisions, completions, handoffs and spontaneous updates.
 
+For Telegram audio files, follow [audio in and out](references/send.md#audio-in-and-out). For transcription or spoken replies, use [legion-voice](../legion-voice/SKILL.md).
+
 Choose supported accounts. Check what is already ready. Preview missing work and wait for yes. Follow [installation](references/install.md).
 
 Guide the owner through [connection](references/connect.md). The owner handles secrets and pairing alone. Never request or inspect credentials.
@@ -27,5 +29,3 @@ Check each account and destination. Record only verified bindings. Keep unfinish
 Agree on a short test. Send the text and bundled image using [sending](references/send.md). Ask the owner to confirm both arrived.
 
 Offer to continue oversight in the chosen account. Name it before a relaunch. A session can oversee without a channel.
-
-Follow [audio in and out](references/send.md#audio-in-and-out) to receive or send audio. Use [legion-voice](../legion-voice/SKILL.md) for hearing and speech.

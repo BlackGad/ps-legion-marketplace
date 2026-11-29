@@ -26,7 +26,7 @@ Check the attachment exists first. Inspect delivery evidence for each resolved t
 
 - **Receiving in Claude.** Pass the message's `attachment_file_id` to the plugin's `download_attachment` tool as `file_id`. It returns the path to the downloaded local file. [Telegram plugin source](https://github.com/anthropics/claude-plugins-official/blob/main/external_plugins/telegram/server.ts)
 - **Receiving in Codex.** The Legion Telegram bridge forwards message text or a caption to `legion inbox read`. The inbox cannot fetch audio or pass on an attachment ID. A voice message without text or a caption does not appear in the inbox.
-- **Sending.** Put the absolute audio file path in the Claude plugin reply's `files` array or pass it to the [Legion sender](#legion-sender) with `--file`. Both send audio as a document. Neither creates a voice bubble.
+- **Sending.** Put the absolute audio file path in the Claude plugin reply's `files` array or pass it to the [Legion sender](#legion-sender) with `--file`. Both send audio as a document.
 
 ## Legion sender
 
