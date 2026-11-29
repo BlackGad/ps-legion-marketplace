@@ -421,7 +421,8 @@ def test_outlander_keeps_a_manually_installed_wiki(lifecycle: Lifecycle) -> None
     assert not upgrades  # A current local marketplace needs no upgrade.
 
 
-def test_repeat_knowledge_setup_reports_the_hub_and_pinned_wiki_already_done(lifecycle: Lifecycle) -> None:
+@pytest.fixture
+def knowledge_ready(lifecycle: Lifecycle) -> Lifecycle:
     lifecycle.enable("claude")
     lifecycle.add("claude")
     folder = lifecycle.account("claude")
@@ -436,14 +437,49 @@ def test_repeat_knowledge_setup_reports_the_hub_and_pinned_wiki_already_done(lif
     (root / "plugin.json").write_text('{"name":"wiki","version":"1.0.0"}', encoding="utf-8")
 
     lifecycle.invoke("setup", "--knowledge", "--yes")
+    return lifecycle
+
+
+def test_repeat_knowledge_setup_reports_the_hub_and_pinned_wiki_already_done(knowledge_ready: Lifecycle) -> None:
+    lifecycle = knowledge_ready
+    folder = lifecycle.account("claude")
     log = folder / "fake-cli.log"
     before = len(calls(log))
     output = lifecycle.invoke("setup", "--knowledge", "--yes").output
-    assert f"skip: {wiki} in {folder} (already done)" in output
+    assert f"skip: wiki@llm-wiki in {folder} (already done)" in output
     rows = output.split("Results:\n", 1)[1].splitlines()
     assert any(row.startswith("knowledge hub ") and row.endswith("  already done") for row in rows)
     assert any(row.startswith("claude1 knowledge ") and row.endswith("  already done") for row in rows)
     assert all("list" in args for args in calls(log)[before:])
+
+
+@pytest.mark.parametrize("missing", [None, "legion", "wiki"], ids=["ready", "legion-missing", "wiki-missing"])
+def test_status_after_version_change_reports_pending_work(knowledge_ready: Lifecycle, missing: str | None) -> None:
+    lifecycle = knowledge_ready
+    folder = lifecycle.account("claude")
+    if missing == "legion":
+        (plugin_root("claude", folder) / "plugin.json").unlink()
+    elif missing == "wiki":
+        state_file = folder / "fake-cli.json"
+        state = read_json(state_file)
+        state["plugins"].remove("wiki@llm-wiki")
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_text("0.0.1\n", encoding="utf-8")
+
+    result = lifecycle.invoke("status")
+
+    assert result.stderr == ""
+    assert "Prepare the knowledge hub" not in result.output
+    approval = "Some steps need approval. Run legion setup."
+    if missing == "legion":
+        ordered(result.output, "Finish plan:", "Install legion for claude", approval)
+    elif missing == "wiki":
+        ordered(result.output, "Ensure llm-wiki", approval)
+    else:
+        assert "Finish plan:" not in result.output
+        assert approval not in result.output
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
 
 
 @pytest.mark.parametrize("answer", ["n\n", ""], ids=["no", "eof"])
@@ -524,9 +560,33 @@ def test_setup_with_nothing_to_do(lifecycle: Lifecycle) -> None:
     files = [lifecycle.settings, folder / "fake-cli.json", lifecycle.uv]
     before = [path.read_bytes() for path in files]
     result = lifecycle.invoke("setup")
-    assert result.output.splitlines() == ["Nothing to do."]
+    assert result.output.splitlines() == [f"skip: attribution in {folder} (already done)", "Nothing to do."]
     assert [path.read_bytes() for path in files] == before
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
+
+
+@pytest.mark.parametrize("existing", [None, {"commit": "Custom attribution"}], ids=["new", "owner-value"])
+def test_setup_fills_missing_claude_attribution(lifecycle: Lifecycle, existing: dict[str, str] | None) -> None:
+    lifecycle.enable("claude")
+    lifecycle.add("claude")
+    folder = lifecycle.account("claude")
+    settings_file = folder / "settings.json"
+    expected = {"commit": "", "pr": ""}
+    if existing is not None:
+        settings = read_json(settings_file)
+        settings["attribution"] = existing
+        settings["permissions"]["allow"].append("Read")
+        settings_file.write_text(json.dumps(settings), encoding="utf-8")
+        expected.update(existing)
+        lifecycle.invoke("setup", "--yes")
+        assert "Read" in read_json(settings_file)["permissions"]["allow"]
+    assert read_json(settings_file)["attribution"] == expected
+    before = settings_file.read_bytes()
+    written = settings_file.stat().st_mtime_ns
+    result = lifecycle.invoke("setup", "--yes")
+    assert f"skip: attribution in {folder} (already done)" in result.output
+    assert settings_file.read_bytes() == before
+    assert settings_file.stat().st_mtime_ns == written
 
 
 def test_plain_install_uses_the_newest_copy_once(lifecycle: Lifecycle) -> None:
