@@ -1,6 +1,6 @@
 # Offline voice setup
 
-Use the [Legion home](../../legion-overseer/references/task-loop.md#run-command) for `<home>`. Create `<home>/.legion/temp/voice` for the local scripts, generated audio, packages and models. The shell settings below keep uv's cache in `uv-cache/`, any Python uv manages for voice in `python/`, and the Hugging Face cache in `hf/`.
+`<home>` is the Legion home: your user folder, or `LEGION_HOME` when it is set. Create `<home>/.legion/temp/voice` for the local scripts, generated audio, packages and models. The shell settings below keep uv's cache in `uv-cache/` and any Python uv manages for voice in `python/`. Whisper weights go in `models/` (the script's `download_root`); `hf/` is only the Hugging Face cache.
 
 ## Prerequisites
 
