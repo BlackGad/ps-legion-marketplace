@@ -1,6 +1,6 @@
 # Claude Code accounts
 
-Create an account with `legion add`, as [create.md](../../legion-personalisation/references/create.md) describes, and follow the [shared account rules](../../legion-personalisation/references/fields.md#account-setup). The owner logs in once by starting `claude` with `CLAUDE_CONFIG_DIR` set to the account's folder; setup's `log in:` column shows the command. Setup also adds the allow rules from `allowRules` in `tool.json` to each account's `settings.json`, so the overseer can start members without a prompt. Never handle tokens or credential files.
+Create an account with `legion add`, as [create.md](../../legion-personalisation/references/create.md) describes, and follow the [shared account rules](../../legion-personalisation/references/fields.md#account-setup). The owner logs in once by starting `claude` with `CLAUDE_CONFIG_DIR` set to the account's folder. Setup's `log in:` column shows the command. Setup adds rules to the account's `settings.json` so the overseer can start members without a prompt. It also turns off Claude's default commit and pull request attribution and keeps any values the owner has set. Never handle tokens or credential files.
 
 ## Foundry agent
 

@@ -348,6 +348,7 @@ class ToolDescriptor(ToolModel):
     foundry: Optional[Foundry]
     overseer_args: list[str]
     allow_rules: Optional[UniqueItems[list[Text]]] = None
+    account_settings: Optional[dict[str, dict[str, str]]] = None
     plugin: Plugin
     hooks: Hooks
     install: Install

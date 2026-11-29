@@ -25,6 +25,7 @@ from legion.core._home import (
     owner_path_safe,
     path_contains,
     run_folder,
+    same_path,
     settings_path,
 )
 from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
@@ -33,6 +34,7 @@ from legion.core._settings_models import (
     CatalogTool,
     PersonalisationSettings,
     PluginPin,
+    ToolDescriptor,
     ToolsCatalog,
 )
 from legion.core._validate import read_text
@@ -111,6 +113,7 @@ def plan(
     account_id: str | None = None,
     knowledge: bool | None = None,
     self_update: bool = False,
+    finishing: bool = False,
 ) -> Plan:
     home = full_path(home)
     if intent == "update" and not dry_run and sys.platform == "win32" and _stop_event.has_registered_ancestor(home):
@@ -134,7 +137,7 @@ def plan(
             line = f"Turn knowledge {'on' if knowledge else 'off'}"
             changes.steps.append(Step(line, "knowledge", file.parent, partial(_set_knowledge, home, catalog, knowledge)))
         enabled = knowledge if knowledge is not None else settings.knowledge_enabled
-        _knowledge_steps(changes, home, catalog.tools, agents, catalog.wiki, enabled)
+        _knowledge_steps(changes, home, catalog.tools, agents, catalog.wiki, enabled, only_changes=finishing)
         uv = _uv_tool.find_uv()
         existing = _uv_tool.installed_version(uv) if uv else None
         expected = _newest(roots)[0] if roots else _uv_tool.plugin_version(PLUGIN_ROOT)
@@ -409,7 +412,7 @@ def _initialize_notes(home: Path, notes: Path, say: Say) -> str:
     return "created"
 
 
-def _permission_change(folder: Path, rules: list[str]) -> dict[str, object] | None:
+def _account_settings_changes(folder: Path, tool: ToolDescriptor) -> tuple[dict[str, object], bool, list[str]]:
     file = folder / "settings.json"
     try:
         data = json.loads(read_text(file)) if file.exists() else {}
@@ -417,6 +420,23 @@ def _permission_change(folder: Path, rules: list[str]) -> dict[str, object] | No
         raise LifecycleError(f"cannot read {file}: {error}") from error
     if not isinstance(data, dict):
         raise LifecycleError(f"cannot read {file}: not a JSON object")
+
+    rules = tool.allow_rules or []
+    needs_rules = bool(rules) and _add_permission_rules(file, data, rules)
+    changed = []
+    for key, defaults in (tool.account_settings or {}).items():
+        if key not in data:
+            data[key] = defaults.copy()
+            changed.append(key)
+        elif isinstance(current := data[key], dict):
+            missing = {name: value for name, value in defaults.items() if name not in current}
+            if missing:
+                current.update(missing)
+                changed.append(key)
+    return data, needs_rules, changed
+
+
+def _add_permission_rules(file: Path, data: dict[str, object], rules: list[str]) -> bool:
     permissions = data.get("permissions")
     if permissions is None:
         permissions = data["permissions"] = {}
@@ -431,18 +451,20 @@ def _permission_change(folder: Path, rules: list[str]) -> dict[str, object] | No
         raise LifecycleError(f"cannot read {file}: permissions.allow is not a list or a rule")
     missing = [rule for rule in rules if rule not in current]
     if not missing:
-        return None
-    permissions["allow"] = [*[rule for rule in current if rule], *missing]
-    return data
-
-
-def _needs_rules(folder: Path, rules: list[str]) -> bool:
-    if not rules:
         return False
+    permissions["allow"] = [*[rule for rule in current if rule], *missing]
+    return True
+
+
+def _pending_account_settings(folder: Path, tool: ToolDescriptor) -> tuple[bool, list[str]]:
+    if not (tool.allow_rules or tool.account_settings):
+        return False, []
     try:
-        return _permission_change(folder, rules) is not None
+        _, needs_rules, missing_settings = _account_settings_changes(folder, tool)
     except (OSError, ValueError):
-        return True  # Report the error for this account when applying the plan.
+        # Report the account settings error when applying the plan.
+        return bool(tool.allow_rules), list(tool.account_settings or {})
+    return needs_rules, missing_settings
 
 
 def _install_cli(home: Path, entry: CatalogTool, say: Say) -> str:
@@ -493,11 +515,14 @@ def _setup_steps(
             copy = _plugins.registered_copy(target, folder) if command is not None else None
         except ERRORS:
             copy = None  # The account step reports the listing failure during apply.
-        rules = _accounts.get_tool(agent.tool).allow_rules or []
-        needs_rules = _needs_rules(folder, rules)
+        tool = _accounts.get_tool(agent.tool)
+        rules = tool.allow_rules or []
+        defaults = tool.account_settings or {}
+        needs_rules, missing_settings = _pending_account_settings(folder, tool)
         if copy and command is not None and not requested_here:
             roots.append(copy)
-            if not needs_rules:
+            if not needs_rules and not missing_settings:
+                changes.notices.extend(f"skip: {key} in {folder} (already done)" for key in defaults)
                 continue
         pending_plugin |= copy is None or requested_here
         actions = []
@@ -507,9 +532,11 @@ def _setup_steps(
             actions.append(f"Install legion for {entry.id} in {folder}")
         if needs_rules:
             actions.append(f"Allow {', '.join(rules)} in {folder / 'settings.json'}")
+        if missing_settings:
+            actions.append(f"Set defaults for {', '.join(missing_settings)} in {folder / 'settings.json'}")
         if not actions:
             actions.append(f"Check the command for {agent.id} in {folder}")
-        action = partial(_setup_account, home, agent, entry, requested_here, rules, source, roots)
+        action = partial(_setup_account, home, agent, entry, requested_here, tool, source, roots)
         changes.steps.append(Step(" and ".join(actions), agent.id, folder, action))
     return pending_plugin
 
@@ -519,7 +546,7 @@ def _setup_account(
     agent: Agent,
     entry: CatalogTool,
     requested: bool,
-    rules: list[str],
+    tool: ToolDescriptor,
     source: _plugins.Source,
     roots: list[Copy],
     say: Say,
@@ -536,12 +563,15 @@ def _setup_account(
             say(line)
             if line.startswith("Log in once:"):
                 guidance = " | log in:" + line.removeprefix("Log in once:")
-    if rules:
-        data = _permission_change(folder, rules)
-        if data is not None:
+    if tool.allow_rules or tool.account_settings:
+        data, needs_rules, changed = _account_settings_changes(folder, tool)
+        if needs_rules or changed:
             _generated.write_generated(folder / "settings.json", json.dumps(data, indent=2, ensure_ascii=False) + "\n", executable=False)
-        else:
+        if tool.allow_rules and not needs_rules:
             say(f"skip: permission rules in {folder} (already done)")
+        for key in tool.account_settings or {}:
+            if key not in changed:
+                say(f"skip: {key} in {folder} (already done)")
     entry = entry.model_copy(update={"command": command})
     copy = _plugins.registered_copy(entry, folder)
     if copy:
@@ -595,7 +625,7 @@ def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agen
         return _with_knowledge(home, initialize, say)
 
     folder = home / ".legion/knowledge"
-    if not changes.dry_run:
+    if not changes.dry_run and (not only_changes or _knowledge_hub.hub_status(home) != "ready"):
         changes.steps.append(Step(f"Prepare the knowledge hub in {folder}", "knowledge hub", folder, hub, needs_yes=False))
 
     def wiki(agent: Agent, entry: CatalogTool, folder: Path, say: Say) -> str:
@@ -622,10 +652,20 @@ def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agen
                 command = _targets.account_command(home, entry, agent.command)
                 if command is not None:
                     target = entry.model_copy(update={"command": command})
-                    _, steps = _plugins.installation_steps(target, folder, _plugins.Source(pin.source, pin.tag), pin=pin)
-                    if not steps:
+                    if not _wiki_needs_install(changes, target, folder, pin):
                         continue
             changes.steps.append(Step(f"Ensure llm-wiki for {agent.id} in {folder}", f"{agent.id} knowledge", folder, partial(wiki, agent, entry, folder)))
+
+
+def _wiki_needs_install(changes: Plan, entry: CatalogTool, folder: Path, pin: PluginPin) -> bool:
+    try:
+        _, steps = _plugins.installation_steps(entry, folder, _plugins.Source(pin.source, pin.tag), pin=pin)
+    except _plugins.PluginError:
+        # A broken Legion copy can also break the wiki listing.
+        if changes.name == "setup" and any(step.needs_yes and same_path(step.folder, folder) for step in changes.steps):
+            return False
+        raise
+    return bool(steps)
 
 
 def first_run(home: Path) -> None:
@@ -640,13 +680,18 @@ def first_run(home: Path) -> None:
             return
         with saved_path():
             if settings_path(home).is_file():
-                changes = plan(home, "setup")
-                approval_needed = any(step.needs_yes for step in changes.steps)
+                changes = plan(home, "setup", finishing=True)
+                pending = [step for step in changes.steps if step.needs_yes]
                 changes.steps = [step for step in changes.steps if not step.needs_yes]
+                changes.notices.clear()
                 changes.name = "finish"
                 changes.source_label = None
                 result = apply(changes, yes=True, errors=ERRORS) if changes.steps else None
-                if approval_needed:
+                if pending:
+                    if not changes.steps:
+                        click.echo("Finish plan:")
+                        for step in pending:
+                            click.echo(f"  {step.line}")
                     click.echo("Some steps need approval. Run legion setup.")
                 if result and result.failures:
                     for target, failure in result.failures:

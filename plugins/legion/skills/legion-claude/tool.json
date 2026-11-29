@@ -4,6 +4,7 @@
   "foundry": {"deploymentPrefix": "claude", "aliases": ["opus", "sonnet", "haiku", "fable"]},
   "overseerArgs": [],
   "allowRules": ["Bash(LEGION_ROLE=member *)"],
+  "accountSettings": {"attribution": {"commit": "", "pr": ""}},
   "plugin": {
     "defaultConfigDir": "~/.claude",
     "installedRoot": "plugins/cache/ps-legion-marketplace/legion",
