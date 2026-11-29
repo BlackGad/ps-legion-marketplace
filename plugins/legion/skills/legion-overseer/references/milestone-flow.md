@@ -4,7 +4,7 @@ Use the terms in [the overseer skill](../SKILL.md#terms-and-work-size) and the [
 
 When the owner starts a goal milestone, check the active-milestone rule in [roadmap.md](roadmap.md), set its status to `active`, and commit it with the stage.
 
-The closing prompts are complete on their own. The [legion knowledge baseline](../../legion-knowledge/references/baseline.md) carries the full milestone finalisation method.
+The closing prompts are complete on their own. The [legion knowledge baseline](../../legion-knowledge/SKILL.md#baseline) carries the full milestone finalisation method.
 
 | State | Enter when | Action and exit condition |
 | --- | --- | --- |
