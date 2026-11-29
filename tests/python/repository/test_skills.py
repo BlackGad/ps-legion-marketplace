@@ -229,7 +229,7 @@ def test_playground_reference_keeps_the_judge_apart_from_the_overseer() -> None:
         assert phrase in playground, phrase
 
 
-FINALISATION = read("legion-overseer/references/finalisation.md")
+FINALISATION = (REPO / "docs/knowledge-sources/legion-baseline/methods/milestone-finalisation.md").read_text(encoding="utf-8")
 
 
 def finalisation_section(name: str) -> str:
