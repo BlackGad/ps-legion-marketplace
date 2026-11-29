@@ -35,9 +35,15 @@ def log_call(path: Path, args: list[str]) -> None:
 
 
 def stall(path: Path) -> None:
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"])
-    path.write_text(str(child.pid), encoding="ascii")
-    child.wait()
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read(1)"], stdin=subprocess.PIPE) as child:
+        pending = path.with_suffix(".tmp")
+        pending.write_text(json.dumps([child.pid, psutil.Process(child.pid).create_time()]), encoding="ascii")
+        pending.replace(path)
+        try:
+            child.wait(timeout=180)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            raise
 
 
 def plugin_root(tool: str, folder: Path, plugin: str = PLUGIN) -> Path:

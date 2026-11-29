@@ -1067,8 +1067,11 @@ def assert_stall_recovered(lifecycle: Lifecycle, result: Path, failure: str) -> 
     assert "timed out" in result.read_text(encoding="utf-8")
     stage = "claude" if failure == "cli-stall" else "legion command"
     assert stage in result.read_text(encoding="utf-8")
-    stalled = int((lifecycle.home / f"{failure}-pid").read_text(encoding="ascii"))
-    assert not psutil.pid_exists(stalled) or psutil.Process(stalled).status() == psutil.STATUS_ZOMBIE
+    pid, started = json.loads((lifecycle.home / f"{failure}-pid").read_text(encoding="ascii"))
+    with suppress(psutil.NoSuchProcess):
+        child = psutil.Process(pid)
+        if child.create_time() == started and child.status() != psutil.STATUS_ZOMBIE:
+            child.wait(timeout=10)
 
 
 def await_update_result(path: Path, expected: str, deadline: float) -> str:
@@ -1121,8 +1124,48 @@ def configure_failure(repo: Path, monkeypatch: pytest.MonkeyPatch, failure: str 
         monkeypatch.setenv("FAKE_CLI_FAIL", "plugin uninstall")
     stall_settings = {"cli-stall": ("FAKE_CLI_STALL", "plugin uninstall"), "uv-stall": ("FAKE_UV_STALL", "install")}
     if failure in stall_settings:
-        monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "3")
         monkeypatch.setenv(*stall_settings[failure])
+        monkeypatch.setenv("FAKE_STALL_MARKER", f"{failure}-pid")
+        # Keep the real command budgets through preflight and relaunch. Force
+        # expiry at the subprocess boundary once the fake has started its child.
+        injection = repo / "injection"
+        injection.mkdir()
+        socket_fence = (REPO / "tests/python/socket_fence/sitecustomize.py").read_text(encoding="utf-8")
+        (injection / "sitecustomize.py").write_text(
+            socket_fence
+            + """
+
+import subprocess
+import sys
+import time
+
+if "legion.services.lifecycle._self_update" in sys.orig_argv:
+    marker = Path(os.environ["LEGION_HOME"], os.environ["FAKE_STALL_MARKER"])
+    communicate = subprocess.Popen.communicate
+    expired = False
+
+    def expire_at_stall(process, input=None, timeout=None):
+        global expired
+        if timeout is None or expired:
+            return communicate(process, input=input, timeout=timeout)
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if marker.is_file():
+                expired = True
+                return communicate(process, input=input, timeout=0)
+            if remaining <= 0:
+                return communicate(process, input=input, timeout=0)
+            try:
+                return communicate(process, input=input, timeout=min(0.1, remaining))
+            except subprocess.TimeoutExpired:
+                input = None
+
+    subprocess.Popen.communicate = expire_at_stall
+""",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join((str(injection), os.environ["PYTHONPATH"])))
     if failure == "unexpected":
         # Inject a process-start failure after the stop event through Python's public audit boundary.
         injection = repo / "injection"
@@ -1226,13 +1269,17 @@ if "LEGION_HOME" in os.environ:
                 check=False,
             )
             assert request.returncode == 0, request.stderr
-        assert launcher.wait(timeout=40) == 0, output.read_text(encoding="utf-8")
+        # The launcher, lease command and update preflight all start fresh
+        # interpreters. Under Windows parallel load this can take over 40 s.
+        assert launcher.wait(timeout=120) == 0, output.read_text(encoding="utf-8")
         launched_output = output.read_text(encoding="utf-8")
         assert "stopped for an update" in launched_output
         assert "the launch failed" not in launched_output
         starts = repo / "overseer.jsonl"
         result = repo / ".legion/temp/self-update.log"
-        deadline = time.monotonic() + 40
+        # The worker also starts a series of plugin and uv commands before it
+        # can launch the replacement, which exceeded 40 s in the stress run.
+        deadline = time.monotonic() + 120
         line = await_update_result(result, "replacement lease observed", deadline)
         resumed_config = repo / "resumed-config.json"
         while not resumed_config.exists() and time.monotonic() < deadline:
