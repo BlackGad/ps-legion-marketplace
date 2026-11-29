@@ -72,6 +72,12 @@ See the [full skill list](docs/reference.md#skills).
 
 Before pushing, run `legion check push --repo . --base <ref>` to check commit attribution. Add `--body <file>` to check the proposed pull request text too. See [push check](docs/reference.md#push-check).
 
+## Knowledge baseline
+
+Each Legion release ships a verified bundle of public lessons. With knowledge enabled, the first overseer session with the llm-wiki plugin imports it into your hub. Your notes and lessons take priority within their scope, and the baseline fills gaps.
+
+When you file a lesson that could help others, your overseer can show you a public rewrite and where it would go. One yes authorizes a pull request. See the [knowledge baseline reference](docs/reference.md#knowledge-baseline).
+
 ## Update and uninstall
 
 Say “Update legion” or “Uninstall legion,” or run `legion update` or `legion uninstall`. For a plain update on Windows, close your Legion session, run `legion update` from a terminal, then reopen Legion. A plain update started from a registered Windows session refuses before making changes.
