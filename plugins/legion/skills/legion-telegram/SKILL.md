@@ -28,4 +28,4 @@ Agree on a short test. Send the text and bundled image using [sending](reference
 
 Offer to continue oversight in the chosen account. Name it before a relaunch. A session can oversee without a channel.
 
-Owners who send voice messages, or want spoken replies, can be offered offline hearing and speech. See [voice](references/voice.md).
+Follow [audio in and out](references/send.md#audio-in-and-out) to receive or send audio. Use [legion-voice](../legion-voice/SKILL.md) for hearing and speech.
