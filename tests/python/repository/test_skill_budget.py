@@ -14,6 +14,7 @@ CAPS = {
     "legion-repository/references/setup.md": 20,
     "legion-telegram/references/connect.md": 10,
     "legion-personalisation/SKILL.md": 40,
+    "legion-voice/SKILL.md": 25,
 }
 # Personalisation SKILL.md loads before every flow, so it is excluded from flow totals.
 FLOWS = [

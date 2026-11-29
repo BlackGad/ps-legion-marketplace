@@ -11,6 +11,13 @@ def read(relative: str) -> str:
     return (SKILLS / relative).read_text(encoding="utf-8")
 
 
+def test_reference_lists_bundled_skills() -> None:
+    reference = (REPO / "docs/reference.md").read_text(encoding="utf-8")
+    section = reference.split("## Skills\n", 1)[1].split("\n## ", 1)[0]
+    listed = set(re.findall(r"`(legion-[a-z][a-z0-9-]*)`", section))
+    assert listed == {path.parent.name for path in SKILLS.glob("*/SKILL.md")}
+
+
 @pytest.mark.parametrize(
     "file",
     [*sorted(SKILLS.rglob("*.md")), REPO / "README.md", REPO / "docs/reference.md"],
