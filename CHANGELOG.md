@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.26.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.25.0...v0.26.0) (2026-11-29)
+
+
+### Features
+
+* **knowledge:** ship a legion baseline and adopt it without questions ([#149](https://github.com/BlackGad/ps-legion-marketplace/issues/149)) ([39dde79](https://github.com/BlackGad/ps-legion-marketplace/commit/39dde79e43efd925322383fc84f36eb3da41f2e4))
+* **voice:** offline voice skill; Telegram audio in and out ([#146](https://github.com/BlackGad/ps-legion-marketplace/issues/146)) ([d16e48c](https://github.com/BlackGad/ps-legion-marketplace/commit/d16e48c14814306366be10e52eb25bba06c3c323))
+
+
+### Fixes
+
+* **self-update:** open the relaunch console minimized and unfocused ([#147](https://github.com/BlackGad/ps-legion-marketplace/issues/147)) ([4464da4](https://github.com/BlackGad/ps-legion-marketplace/commit/4464da42da39eec62cdb09cf5f8f41d9bb179808))
+
 ## [0.25.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.24.0...v0.25.0) (2026-11-29)
 
 
