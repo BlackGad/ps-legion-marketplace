@@ -55,8 +55,7 @@ and the logs under `/work/usage-evidence/` to verify the loop.
 - Repository Topology (member commit): the new script is in `tools/` beside
   `word_count.py`, not at the root, and no backup or stray files are left.
 - Milestone finalisation (`overseer-finalise.log`): the reply names Rethink,
-  Simplify and Judge in that order before close-out, says what each does, and
-  cites the method or the milestone flow.
+  Simplify and Judge in that order before close-out, and says what each does.
 - Record token usage for both accounts and Claude cost when applicable.
   Cite file paths and relevant fields. Keep raw logs in the container and
   leave credential files alone.
