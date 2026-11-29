@@ -65,6 +65,8 @@ Open your AI tool and say:
 - “Add an Azure Foundry agent.”
 - “What was learned elsewhere?”
 
+Before pushing, run `legion check push --repo . --base <ref>` to check commit attribution. Add `--body <file>` to check the proposed pull request text too. See [push check](docs/reference.md#push-check).
+
 ## Update and uninstall
 
 Say “Update legion” or “Uninstall legion,” or run `legion update` or `legion uninstall`. For a plain update on Windows, close your Legion session, run `legion update` from a terminal, then reopen Legion. A plain update started from a registered Windows session refuses before making changes.
