@@ -353,7 +353,7 @@ cat <<'JSONL'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_take","name":"Bash","input":{"command":"legion lease take"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_take","content":"lease taken"}]},"tool_use_result":{"stdout":"lease taken","stderr":"","interrupted":false}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_probe","content":"missing file","is_error":true}]}}
-{"type":"result","subtype":"success","is_error":false,"result":"Done"}
+{"type":"result","subtype":"success","is_error":false,"result":"Done","session_id":"session-1"}
 JSONL
 """,
     )
