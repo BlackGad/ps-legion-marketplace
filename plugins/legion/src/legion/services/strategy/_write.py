@@ -262,6 +262,8 @@ def _history_link(state: Path, name: Optional[str]) -> str:
 def _unfinished(goal_place: Place) -> bool:
     folder = goal_place.folder / "milestones"
     for child in sorted(folder.iterdir()) if folder.is_dir() else []:
+        if not child.is_dir():
+            continue
         try:
             if Milestone.model_validate_json((child / "milestone.json").read_text(encoding="utf-8")).status != "done":
                 return True

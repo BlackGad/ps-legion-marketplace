@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -354,6 +355,40 @@ def test_close_removes_only_owned_paths(repo: Path, mode: Mode, tmp_path: Path, 
     assert shown["why"] == "not | needed"
     assert shown["outcome"] == "removed"
     assert listed(repo, capsys, "backlog", "list")["problems"] == []
+
+
+def finish(repo: Path, item: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
+    # Moves a new item planned -> active -> done through MCP and returns it as stored.
+    item = write(repo, "goals_write", action="move", item={**item, "status": "active"}, target=target)["item"]
+    return write(repo, "goals_write", action="move", item={**item, "status": "done"}, target=target)["item"]
+
+
+def test_goal_closes_once_its_milestones_are_closed(repo: Path, mode: Mode) -> None:
+    owner = owner_of(repo, mode)
+    history_file = f"goals-{datetime.now(UTC).year}.md"
+    goal = write(repo, "goals_write", action="add", item={"title": "Ship it"}, target={"kind": "goal"})["item"]
+    milestone = write(repo, "goals_write", action="add", item={"title": "First"}, target={"kind": "milestone", "goalId": goal["id"]})["item"]
+    write(repo, "goals_write", action="reorder", target={"kind": "milestone", "goalId": goal["id"], "order": [milestone["id"]]})
+    milestone = finish(repo, milestone, {"kind": "milestone"})
+    write(repo, "goals_write", action="close", item=milestone, why="shipped", target={"kind": "milestone", "historyFile": history_file})
+    goal = finish(repo, goal, {"kind": "goal"})
+    closed = write(repo, "goals_write", action="close", item=goal, why="shipped", target={"kind": "goal", "historyFile": history_file})
+    assert closed == {"id": goal["id"], "outcome": "done"}
+    assert subject(owner) == 'goals: close "Ship it"'
+    assert not (repo / ".legion/state/goals" / goal["id"]).exists()
+    rows = (repo / ".legion/state/history" / history_file).read_text(encoding="utf-8")
+    assert f"| {goal['id']} | goal | Ship it | - |" in rows
+
+
+def test_goal_with_an_open_sibling_milestone_cannot_close(repo: Path) -> None:
+    goal = write(repo, "goals_write", action="add", item={"title": "Ship it"}, target={"kind": "goal"})["item"]
+    first = write(repo, "goals_write", action="add", item={"title": "First"}, target={"kind": "milestone", "goalId": goal["id"]})["item"]
+    second = write(repo, "goals_write", action="add", item={"title": "Second"}, target={"kind": "milestone", "goalId": goal["id"]})["item"]
+    write(repo, "goals_write", action="reorder", target={"kind": "milestone", "goalId": goal["id"], "order": [first["id"], second["id"]]})
+    first = finish(repo, first, {"kind": "milestone"})
+    write(repo, "goals_write", action="close", item=first, why="shipped", target={"kind": "milestone", "historyFile": f"goals-{datetime.now(UTC).year}.md"})
+    goal = finish(repo, goal, {"kind": "goal"})
+    refuse(repo, "goals_write", "has unfinished milestones", action="close", item=goal, why="shipped", target={"kind": "goal", "historyFile": f"goals-{datetime.now(UTC).year}.md"})
 
 
 def test_failed_commit_reports_one_plain_error(repo: Path, mode: Mode) -> None:
