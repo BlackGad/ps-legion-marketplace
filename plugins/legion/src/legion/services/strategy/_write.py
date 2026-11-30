@@ -566,4 +566,6 @@ def write(
         if outcome.subject:
             _apply(outcome.change)
             _publish(state, outcome.change, outcome.subject, outcome.why)
+        if outcome.change.companions:
+            outcome.result["markdown"] = str(outcome.change.companions[0])
         return outcome.result

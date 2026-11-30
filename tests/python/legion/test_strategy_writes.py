@@ -302,6 +302,35 @@ def test_task_write_refuses_external_tag(repo: Path, mode: Mode, action: str) ->
     assert git(owner, "rev-parse", "HEAD") == head
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments", "companion"),
+    [
+        ("goals_write", {"item": {"title": "New goal"}, "target": {"kind": "goal"}}, "goals/{id}/goal.md"),
+        (
+            "goals_write",
+            {"item": {"title": "New milestone"}, "target": {"kind": "milestone", "goalId": GOAL}},
+            f"goals/{GOAL}/milestones/{{id}}/milestone.md",
+        ),
+        (
+            "goals_write",
+            {"item": {"title": "New task"}, "target": {"kind": "task", "goalId": GOAL, "milestoneId": DOCS, "number": "4"}},
+            None,
+        ),
+        ("backlog_write", {"item": {"title": "Idea", "origin": "owner", "reason": "later"}}, "backlog/{id}.md"),
+    ],
+    ids=["goal", "milestone", "task", "backlog"],
+)
+def test_add_returns_the_empty_markdown_companion(repo: Path, tool: str, arguments: dict[str, Any], companion: str | None) -> None:
+    result = write(repo, tool, action="add", **arguments)
+
+    if companion is None:
+        assert "markdown" not in result
+    else:
+        path = Path(result["markdown"])
+        assert path == repo / ".legion/state" / companion.format(id=result["item"]["id"])
+        assert path.read_bytes() == b""
+
+
 def test_add_set_and_reorder_commit_one_change_each(repo: Path, mode: Mode, capsys: pytest.CaptureFixture[str]) -> None:
     owner = owner_of(repo, mode)
     goal = write(repo, "goals_write", action="add", item={"title": "New goal"}, target={"kind": "goal"})["item"]
@@ -338,14 +367,15 @@ def test_add_set_and_reorder_commit_one_change_each(repo: Path, mode: Mode, caps
 
 
 @pytest.mark.parametrize(
-    "target",
+    ("target", "companion"),
     [
-        {"kind": "goal", "title": "Docs goal"},
-        {"kind": "milestone", "goalId": GOAL},
-        {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "5"},
+        ({"kind": "goal", "title": "Docs goal"}, "goals/{id}/goal.md"),
+        ({"kind": "milestone", "goalId": GOAL}, f"goals/{GOAL}/milestones/{{id}}/milestone.md"),
+        ({"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "5"}, None),
     ],
+    ids=["goal", "milestone", "task"],
 )
-def test_pick_up_into_each_kind(repo: Path, mode: Mode, target: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
+def test_pick_up_into_each_kind(repo: Path, mode: Mode, target: dict[str, Any], companion: str | None, capsys: pytest.CaptureFixture[str]) -> None:
     owner = owner_of(repo, mode)
     source = stored(repo, f"backlog/{ITEM_ONE}.json")
     source = write(repo, "backlog_write", action="set", item={**source, "external": {"provider": "github", "id": "142"}})["item"]
@@ -355,6 +385,12 @@ def test_pick_up_into_each_kind(repo: Path, mode: Mode, target: dict[str, Any], 
     created = result["item"]
     assert (created["status"], created["fromBacklog"], created["revision"]) == ("planned", ITEM_ONE, 1)
     assert created["title"] == target.get("title", source["title"])
+    if companion is None:
+        assert "markdown" not in result
+    else:
+        path = Path(result["markdown"])
+        assert path == repo / ".legion/state" / companion.format(id=created["id"])
+        assert path.read_bytes() == b""
     if target["kind"] == "task":
         assert "external" not in created
     else:
