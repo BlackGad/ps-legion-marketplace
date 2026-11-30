@@ -7,6 +7,16 @@ from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 
 from ._settings_models import PersonalisationSettings, ProjectSettings, ToolDescriptor
+from ._strategy_models import (
+    BacklogItem,
+    BacklogList,
+    ClosedItem,
+    Goal,
+    GoalList,
+    GoalShow,
+    Milestone,
+    Task,
+)
 
 
 class _Draft7Schema(GenerateJsonSchema):
@@ -31,6 +41,14 @@ def generated_schemas() -> dict[str, str]:
         ("personalisation", PersonalisationSettings, None),
         ("project", ProjectSettings, None),
         ("tool", ToolDescriptor, "legion tool descriptor"),
+        ("goal", Goal, "legion goal"),
+        ("milestone", Milestone, "legion milestone"),
+        ("task", Task, "legion task"),
+        ("backlog-item", BacklogItem, "legion backlog item"),
+        ("closed-item", ClosedItem, "legion closed item"),
+        ("goal-list", GoalList, "legion goals list"),
+        ("goal-show", GoalShow, "legion goals show"),
+        ("backlog-list", BacklogList, "legion backlog list"),
     ):
         schema = model.model_json_schema(schema_generator=_Draft7Schema, ref_template="#/$defs/{model}")
         if title is not None:

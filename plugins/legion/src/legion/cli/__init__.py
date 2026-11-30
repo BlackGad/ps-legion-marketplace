@@ -4,7 +4,7 @@ import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 import click
 
@@ -256,7 +256,7 @@ def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> 
     _run_lifecycle(context, "purge" if purge else "uninstall", yes, dry_run=dry_run)
 
 
-@main.command("mcp", help="Serve read-only status and saved account limits over MCP stdio")
+@main.command("mcp", help="Serve status, saved account limits, goals and backlog over MCP stdio; goals and backlog can also be changed there")
 @click.pass_context
 def mcp_command(context: click.Context) -> None:
     try:
@@ -338,6 +338,76 @@ def limits(context: click.Context, accounts: tuple[str, ...], ping: bool, timeou
         [report] = reports
         result = "reading saved" if report.observed_at is not None else ", ".join(dict.fromkeys(row.status for row in report.rows))
         click.echo(f"Limits check for {report.account}: {result.rstrip('.')}.")
+
+
+def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], as_json: bool) -> None:
+    from legion.services.strategy import StrategyError
+
+    try:
+        report = read()
+    except StrategyError as error:
+        raise click.ClickException(str(error)) from None
+    if as_json:
+        click.echo(report.model_dump_json(by_alias=True))
+        return
+    for line in lines(report):
+        click.echo(line)
+
+
+_JSON = click.option("--json", "as_json", is_flag=True, help="Print the typed result as JSON.")
+_ALL = click.option("--all", "all_items", is_flag=True, help="Also read closed items from history.")
+
+
+@main.group(help="List goals with their milestones and tasks")
+def goals() -> None:
+    pass
+
+
+@goals.command("list", help="List goals in order; the current goal and milestone are expanded")
+@_JSON
+@_ALL
+def goals_list(as_json: bool, all_items: bool) -> None:
+    from legion.services import strategy
+    from legion.services.strategy import _view
+
+    _print_strategy(lambda: strategy.goals_list(Path.cwd(), all_items), _view.goal_list_lines, as_json)
+
+
+@goals.command("show", help="Show one goal by id or by a unique part of its title")
+@click.argument("goal")
+@_JSON
+@_ALL
+def goals_show(goal: str, as_json: bool, all_items: bool) -> None:
+    from legion.services import strategy
+    from legion.services.strategy import _view
+
+    _print_strategy(lambda: strategy.goals_show(Path.cwd(), goal, all_items), _view.goal_show_lines, as_json)
+
+
+@main.group(help="List parked requests and scope that was cut")
+def backlog() -> None:
+    pass
+
+
+@backlog.command("list", help="List backlog items: ordered first, then not ordered")
+@_JSON
+@_ALL
+def backlog_list(as_json: bool, all_items: bool) -> None:
+    from legion.services import strategy
+    from legion.services.strategy import _view
+
+    _print_strategy(lambda: strategy.backlog_list(Path.cwd(), all_items), _view.backlog_lines, as_json)
+
+
+@backlog.command("show", help="Show one backlog item by id")
+@click.argument("item")
+@_JSON
+@_ALL
+def backlog_show(item: str, as_json: bool, all_items: bool) -> None:
+    from legion.services import strategy
+    from legion.services.strategy import _view
+
+    _print_strategy(lambda: strategy.backlog_show(Path.cwd(), item, all_items), _view.backlog_lines, as_json)
 
 
 @main.group(help="Send or read repository overseer messages")

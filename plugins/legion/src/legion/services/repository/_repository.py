@@ -1,4 +1,5 @@
 import os
+import shutil
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -10,10 +11,13 @@ from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
 from legion.core._text import decode_text, encode_text
 
-GENERATED_FILES = (
+REQUIRED_FILES = (
     "configuration/project.json",
     "configuration/workflow.md",
     "scripts/index.md",
+)
+GENERATED_FILES = (
+    *REQUIRED_FILES,
     "scripts/check-task.ps1",
     "state/handoff.md",
     "state/history/.gitkeep",
@@ -25,6 +29,7 @@ RULES_FILE_CHOICE = "- Rules file: "
 SHARED_IGNORE_LINES = (".legion/temp/", ".legion/docs/")
 EXCLUDE_LINE = ".legion/"
 EDITS_FILE = ".legion/configuration/repository-edits.json"
+RepositoryMode = Literal["none", "Private", "Shared"]
 
 
 class RepositoryError(RuntimeError):
@@ -300,6 +305,25 @@ def code_root(repo: Path) -> Path:
         root = git(repo.parent, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree").removesuffix("\n").removesuffix("\r")
         repo = Path(root).resolve()
     return repo
+
+
+def repository_mode(repo: Path) -> RepositoryMode:
+    legion = repo / ".legion"
+    if any(not (legion / file).is_file() for file in REQUIRED_FILES):
+        return "none"
+    private = (legion / ".git").exists()
+    root = legion if private else repo
+    paths = REQUIRED_FILES if private else [f".legion/{file}" for file in REQUIRED_FILES]
+    executable = shutil.which("git")
+    if executable is None:
+        return "none"
+    try:
+        result = run_command(executable, ["-C", str(root), "ls-files", "--error-unmatch", "--", *paths], timeout=5)
+    except OSError:
+        return "none"
+    if result.exit_code != 0:
+        return "none"
+    return "Private" if private else "Shared"
 
 
 def _setup(repo: Path, mode: Literal["private", "shared"], gate: Optional[str], rules_file: Optional[str]) -> list[str]:

@@ -1,35 +1,30 @@
-# Goals and roadmaps
+# Goals, milestones and backlog
 
-Use the terms and work sizes in [the overseer skill](../SKILL.md#terms-and-work-size). A goal or milestone starts only at the owner's request. Several goals may be open. At most one milestone across all goals and standalone work may be active. Keep one overseer lease for the repo. Parallel lanes stay inside that milestone.
+Use the [work sizes](../SKILL.md#terms-and-work-size) and [strategy tools](read-tools.md#strategy) to take a request from intake through delivery or removal. Before treating a request as ad hoc, check which milestone owns its scope and acceptance criteria. Plan now when the owner asks to proceed. Park requests the owner wants to keep for later. Name items by title when acting on the owner's choice. During Rethink and Simplify, hold intake for the next planning discussion and extract scope only.
 
-## Create a roadmap
+## Intake and planning alignment
 
-1. Start when the owner names a larger outcome or asks for a roadmap.
-2. Brainstorm only the split: milestones, their order, and observable done-criteria. Use the installed brainstorming method's decomposition when present. Leave milestone details and specs until that milestone starts.
-3. Show the proposed roadmap. Wait for the owner's yes before writing it. Use [roadmap-template.md](../../legion-repository/references/roadmap-template.md), then commit the file.
-4. Ask whether to start the first milestone now. Follow [milestone-flow.md](milestone-flow.md) only if the owner chooses to start it.
+- **Plan now.** When the owner names a larger outcome, brainstorm its milestones, their order, and observable done criteria. Show the proposal and get the owner's yes before creating and ordering those items. Ask which milestone to start. Use [milestone-flow.md](milestone-flow.md) for its spec and plan. For a milestone without a larger outcome, find the normal goal titled **Side work** by title before creating it. Order it like any goal and keep it open across milestones. To move a milestone to another goal, settle its children, drop it with `moved to <goal>` and recreate it there after owner approval.
+- **Park it.** Add an item with its origin and reason. Put the owner's words in its Markdown companion. When an item comes from the owner's tracker, set `external` on the goal, milestone or backlog item with `provider`, `id` and optional `url`. It is a reference tag. Commit companion prose in the Git repository that owns state.
+- **Point A, planning a goal or milestone.** Read the backlog and batch candidates into the planning discussion. Give one line of fit for each and ask which to take. Record the chosen and left items in the spec. Announce and record each approved scope change before updating the work items and plan.
+- **Point B, intake during work.** Propose an addition only when the milestone is planned or active and the fit is strong and small. Wait for a yes, then announce and record the change in the spec and plan. For other related items, write `relates to <title>` in the backlog Markdown using the related milestone's title, and bring them up at the next planning discussion.
 
-## File rules
+## Pick up and extract scope
 
-Store one committed file per goal at `.legion/state/roadmap/<goal-id>.md`. Use the owning Git repository from [takeover.md](takeover.md), including when reading creation history. Use lowercase hyphenated ids. The folder listing is the index; add no index file. A missing or empty folder is normal. Spec and plan paths still come from `workflow.md` and stay local.
+When the owner picks up a parked request, identify it by title in the backlog. When the owner's words leave the item or its size (goal, milestone or task) unclear, ask first. Otherwise make a single `backlog_write` pick-up, and start the reply with the title and the size it became, so a wrong match is visible at once. Check the returned target's `fromBacklog`, the source removal, and the `taken into <title>` history receipt. Confirm the result and keep the approved order. Put a milestone under its goal and give a task its fixed plan number. For a goal or milestone, read the destination Markdown companion before editing. Fill the empty stub with the pick-up note or add the note while preserving existing text.
 
-Milestone statuses are `planned`, `active`, `paused`, `done`, and `dropped`. Before making a milestone active, check all roadmaps and the handoff for another active milestone. Paused work or no current work may leave none active.
+Goals, milestones and backlog items participate in alignment. Route a task cut through its milestone. For an approved cut in flight or during closing, tell the owner what leaves and why, update the spec and plan, and park that scope with the milestone as origin and the cut reason. Link the milestone in the backlog companion and link the backlog item from the milestone record. Apply this to dropped scope still worth keeping. Preserve the task number and drop reason in the milestone's history detail at close.
 
-Only the lease holder edits roadmap files. Edit them to create an approved goal, set status as work moves, or link a closed milestone's history. Commit each edit with its stage. Adding, reordering, renaming, or dropping milestones needs the owner's yes. Close-out may propose changes; approval comes before those edits.
+At close-out, review the backlog. For duplicates, keep the survivor and record why it was kept when removing the others. For obsolete items, record what shipped and why it covers the request. Ask the owner one batched question about stale items before removing them. Keep the reason in each history receipt.
 
-## Resume or switch
+## Resume, order and switch
 
-“Continue” resumes the goal and milestone named in the handoff. Load its roadmap when it has a goal. For ad hoc work, resume only the durable work recorded there.
+Work from the owner-approved order. New goals, milestones and backlog items stay in the unordered tail until the owner orders them. Tasks are always in plan order and keep their numbers. Before activating a goal or milestone, check item statuses for another current one, including waiting work. Keep at most one current goal and one current milestone in the repository. Parallel tasks stay inside that milestone.
 
-For “work on <goal>”, park the current milestone first:
+“Continue” resumes the current items. When a blocker clears, move the waiting item back to `active`. If the ordered queue is exhausted and a goal or milestone is still current, move that item to `waiting` with `waitingOn` naming the owner's choice. Save the exact next action in the handoff. With no current work, report that you're between requests. Ask what to take next when work is waiting on a choice or there are undecided items, and recommend one if you have a reason. Wait for the owner's choice before ordering or starting another item.
 
-1. Let running legion tasks finish and review them through [takeover.md](takeover.md). Save the review outcomes before switching.
-2. Record the current stage, task, evidence, and exact next action in the handoff. Preserve these resume details in `state/history/` before replacing the current handoff. Link that history from `Postponed` in the new handoff, with the goal id or standalone milestone name. Keep earlier resume links.
-3. Set the old milestone to `paused` in its roadmap. For a standalone milestone, record the pause in handoff/history. Commit the pause and resume details.
-4. Change the handoff's current goal and milestone. Restore its saved details when resuming paused work. Set the selected milestone to `active` and commit the stage. Start a new milestone only at the owner's request.
-
-With nothing current and several open goals, ask which to work on. Recommend a goal with a paused milestone first, then the oldest goal with planned milestones. Use Git history of roadmap creation for age; add no date field. Never pick silently.
+Before switching, settle running legion rows and save the stage, task context, evidence and exact next action from the handoff in `state/history/`. Link that resume detail from the paused item's Markdown. Move active items to `paused` as needed. When leaving a waiting item, preserve its reason and follow the legal moves through `active` to `paused`. When the owner resumes an item, restore its saved stage and next action in the handoff and move it to `active`.
 
 ## Report status
 
-For “where are we” or a status request, read the roadmap folder and handoff. Show each open goal and all its milestone statuses. A goal is open while it has planned, active, or paused work. Then name the current milestone, its stage, and current task from the handoff. With no goals, report only the current standalone milestone or ad hoc work. Do not invent structure for the report.
+For “where are we,” list strategy items and show the current goal for milestone status and queue. Use item statuses for the current goal, milestone and task numbers (including parallel tasks in plan order) and `waitingOn` for the reasons. Use the handoff for stage, running-member evidence and exact next action. Report undecided work and the backlog count when relevant. If there is no current strategy item, report ad hoc work from the handoff or that you're between requests.

@@ -9,9 +9,10 @@ from typing import Optional
 
 import pytest
 from cli_runner import run
+from strategy_fixtures import GOAL, seed
 from legion.core._run import RunResult
 
-from legion.services.repository import _lease
+from legion.services.repository import _lease, _repository
 from legion.services.lifecycle import _targets
 from legion.services.status import _status
 from legion.core import _process, _validate
@@ -39,6 +40,7 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
         "channels main (telegram) -> claude-a",
         "knowledge: off (not asked)",
         "repo Shared   lease: free   handoff: yes",
+        "strategy: no current work | backlog: 0",
     ]
     assert report.repository.mode == "Shared"
     assert report.repository.lease == "free"
@@ -137,7 +139,7 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
     def refuse(*_args: object, **_kwargs: object) -> None:
         pytest.fail("status started a process without a tracked repository")
 
-    monkeypatch.setattr(status_service, "run_command", refuse)
+    monkeypatch.setattr(_repository, "run_command", refuse)
     before = snapshot(home)
     assert run(["--home", str(home), "status"]) == 0
     assert capsys.readouterr().out.splitlines() == [
@@ -205,7 +207,7 @@ def test_repository_git_probe_is_read_only(tmp_path: Path, monkeypatch: pytest.M
         assert timeout == 5
         return RunResult(exit_code=0, output="", error="", timed_out=False)
 
-    monkeypatch.setattr(status_service, "run_command", probe)
+    monkeypatch.setattr(_repository, "run_command", probe)
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Shared   lease: free   handoff: no"
 
 
@@ -373,3 +375,13 @@ def test_non_windows_does_not_inspect_processes(monkeypatch: pytest.MonkeyPatch)
 def test_status_schema_omits_legacy_launcher_fields() -> None:
     assert "on_path" not in status_service.StatusReport.model_fields
     assert "commands" not in status_service.StatusReport.model_fields
+
+
+def test_status_prints_one_strategy_line(parity_home: tuple[Path, Path]) -> None:
+    repo, home = parity_home
+    state = seed(repo)
+    lines = _status.status_lines(status(repo, home))
+    assert lines[-1] == "strategy: Build docs / Publish guide / tasks 2, 2.1, 3 | waiting: CI | backlog: 2"
+    assert sum(line.startswith("strategy:") for line in lines) == 1
+    (state / "goals" / GOAL / "goal.json").write_text("{broken", encoding="utf-8")
+    assert _status.status_lines(status(repo, home))[-1] == "strategy: no current work | backlog: 2"

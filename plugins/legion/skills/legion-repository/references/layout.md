@@ -7,8 +7,9 @@
   scripts/index.md
   scripts/<fixed-step>.ps1
   state/handoff.md
+  state/goals/
+  state/backlog/
   state/history/
-  state/roadmap/
   docs/specs/
   docs/plans/
   temp/
@@ -29,6 +30,6 @@ Preserve unrelated ignore rules. Git shares `.git/info/exclude` across worktrees
 
 `temp/` is legion scratch, cleaned at milestone close-out. `docs/` holds local specs and plans; never commit or clean them. Commit `configuration/`, `scripts/`, and `state/` in the repository named above. Keep unrelated `.agents/skills` and `.agents/plugins` intact. Git cannot track an empty directory; use a `.gitkeep` in `history/` when needed. Create `temp/` locally; it stays untracked.
 
-`state/roadmap/` is tracked and optional. Leave it missing or empty until a goal is approved. It needs no placeholder or index. See `legion-overseer/references/roadmap.md` for file rules.
+`state/goals/` and `state/backlog/` can start empty or missing. Strategy tools write their records and order files as items are added. See [strategy tools](../../legion-overseer/references/read-tools.md#strategy) and [work cycle](../../legion-overseer/references/roadmap.md).
 
 Project JSON contains only schemaVersion and optional editor schema metadata. Workflow records spec and plan paths, the rules file, gates, delivery, routing, notifications and neutral knowledge label. Only fixed repo steps belong in `scripts/`; one-off exploration does not need a script.

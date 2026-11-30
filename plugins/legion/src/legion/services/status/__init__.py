@@ -1,12 +1,13 @@
-import shutil
 from pathlib import Path
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict
 
 from legion.services.repository import _lease
+from legion.services.repository._repository import RepositoryMode, repository_mode
 from legion.services.installation import _knowledge_hub, _uv_tool
 from legion.services.status import _status
+from legion.services.strategy import StrategySummary, summary
 from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.services.lifecycle._catalog import load_catalog
@@ -14,7 +15,6 @@ from legion.core._home import (
     legion_home,
     settings_path,
 )
-from legion.core._run import run_command
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.core._validate import load_descriptors, read_text
 
@@ -54,7 +54,7 @@ class ChannelStatus(BaseModel):
 class RepositoryStatus(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    mode: Literal["none", "Private", "Shared"] = "none"
+    mode: RepositoryMode = "none"
     lease: Optional[_lease.State] = None
     handoff: Optional[bool] = None
 
@@ -77,27 +77,15 @@ class StatusReport(BaseModel):
     channels: list[ChannelStatus]
     repository: RepositoryStatus
     knowledge: KnowledgeStatus
+    strategy: Optional[StrategySummary] = None
     warnings: list[str]
 
 
 def repository_status(repo: Path) -> RepositoryStatus:
-    legion = repo / ".legion"
-    required = ["configuration/project.json", "configuration/workflow.md", "scripts/index.md"]
-    if any(not (legion / file).is_file() for file in required):
+    mode = repository_mode(repo)
+    if mode == "none":
         return RepositoryStatus()
-    private = (legion / ".git").exists()
-    root = legion if private else repo
-    paths = required if private else [f".legion/{file}" for file in required]
-    git = shutil.which("git")
-    if git is None:
-        return RepositoryStatus()
-    try:
-        result = run_command(git, ["-C", str(root), "ls-files", "--error-unmatch", "--", *paths], timeout=5)
-        if result.exit_code != 0:
-            return RepositoryStatus()
-    except OSError:
-        return RepositoryStatus()
-    return RepositoryStatus(mode="Private" if private else "Shared", lease=_lease.state(repo).state, handoff=(legion / "state/handoff.md").is_file())
+    return RepositoryStatus(mode=mode, lease=_lease.state(repo).state, handoff=(repo / ".legion/state/handoff.md").is_file())
 
 
 def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
@@ -141,17 +129,19 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     uv = _uv_tool.find_uv()
     if uv is not None and _uv_tool.installed_version(uv) is not None and _uv_tool.path_missing(uv):
         warnings.append("The uv tool folder is missing from your PATH. Run legion setup to add it.")
+    repository = repository_status(repo)
     return StatusReport(
         settings=SettingsState(state=state, path=str(file)),
         accounts=accounts,
         outlanders=outlanders,
         channels=[ChannelStatus(id=channel.id, kind=channel.kind, accounts=channel.accounts) for channel in settings.channels] if settings else [],
-        repository=repository_status(repo),
+        repository=repository,
         knowledge=KnowledgeStatus(
             state="on" if knowledge else "declined" if knowledge is False else "off",
             hub=_knowledge_hub.hub_status(home) if knowledge else None,
             hub_repository=_knowledge_hub.is_repository(home) if knowledge else None,
             missing_accounts=missing_wiki,
         ),
+        strategy=summary(repo) if repository.mode != "none" else None,
         warnings=warnings,
     )

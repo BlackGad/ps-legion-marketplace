@@ -68,6 +68,8 @@ Open your AI tool and say:
 
 See the [full skill list](docs/reference.md#skills).
 
+Say “Park better slug examples for later.” The overseer saves your words and why the request is waiting. At the next planning discussion it explains where the request fits. Say “Pick up Better slug examples as a milestone” to create linked work and save a receipt for the original request. Use `legion goals list`, `legion backlog list` or `legion status` to see where things stand. Dropped tasks stay in plan order and are labeled in goal listings. See [strategy commands and tools](docs/reference.md#strategy-commands-and-tools).
+
 `legion limits` shows live members per account and the age of the last saved Claude or Codex reading. Renaming an account carries its reading forward. Removing an account clears its reading. The usual check sends no prompt. Use `legion limits --id <id> --ping` for a fresh check of one account. A ping can consume quota and ends with a short result in text mode.
 
 Before pushing, run `legion check push --repo . --base <ref>` to check commit attribution. Add `--body <file>` to check the proposed pull request text too. See [push check](docs/reference.md#push-check).

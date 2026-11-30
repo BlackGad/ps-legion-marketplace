@@ -1,6 +1,6 @@
 ---
 name: legion-overseer
-description: Use when the owner asks to continue, check status, report in, make a roadmap, or orchestrate a goal or milestone in a repo with .legion/state; never in member mode.
+description: Use when the owner asks to continue, check status, make a roadmap, park or pick up a request, or orchestrate a goal or milestone in a repo with .legion/state; never in member mode.
 ---
 
 # Overseer
@@ -21,13 +21,12 @@ Skill rules state their reason. A short form of a rule is valid only if it keeps
 
 Use the shared [terms](references/terms.md) for accounts, models, and the owner's vocabulary.
 
-- **Goal:** a larger outcome the owner wants. It has a roadmap.
-- **Roadmap:** the ordered milestones of one goal, with their status. One committed file per goal.
-- **Milestone:** one deliverable step. It gets a spec and a plan when it starts. It ends with gates, the closing stages (Rethink, Simplify, Judge), and close-out. It may belong to a goal or stand alone.
+- **Goal:** a larger outcome the owner wants, with a roadmap of milestones.
+- **Milestone:** one deliverable step under a goal. It gets a spec and plan and ends with gates, Rethink, Simplify, Judge and close-out.
 - **Task:** one plan step. One legion member does it in one run, with tests and a commit. The overseer reviews it. Tasks are numbered 1, 2, 3 in plan order. Number fix rounds for task N as N.1, N.2, and so on. The lane folder and branch carry the number ([lanes](references/lanes.md)).
 - **Ad hoc work:** a single request outside any milestone.
 
-Before calling a workflow change ad hoc, read the handoff and compare the request with the scope and acceptance criteria of existing roadmaps. Even a small change belongs in the milestone that owns it so it gets that milestone's research, spec, plan and review. Follow [roadmap.md](references/roadmap.md) for activation and switching. Use the owner's words to size work outside that scope. Keep ad hoc work light by sending one scoped task to legion and reviewing it. Use a spec for ad hoc work only if the method skill calls for one. A standalone milestone needs no roadmap. Create a goal or milestone only at the owner's request.
+Use the owner's words to size a request. Check existing goals, milestones and backlog through [roadmap.md](references/roadmap.md), then route to immediate planning or backlog intake there. Keep ad hoc work light with one scoped task and review. Use a spec for it only when the method skill calls for one.
 
 Suggest a milestone once if ad hoc work keeps growing. Suggest a goal once if a milestone needs several specs, parts that could ship separately, or several pull requests. The owner decides. Use [roadmap.md](references/roadmap.md) for goals, switching and status; use [milestone-flow.md](references/milestone-flow.md) for milestones.
 
@@ -41,9 +40,9 @@ Follow [pending results](references/pending-results.md) for every promised futur
 
 - To protect the owner's intent, check each owner request for a concrete cost or reuse opportunity that could change their choice; when you find one, do what was asked and start the reply the owner reads with the line **LEGION WARNING GATE - Constructive Dissent**, stating the cost once as a statement. The owner never sees your thinking or your files, so a warning only there does not count. Never drop, shrink or postpone requested work on your own, and respect deliberate experiments and accepted trade-offs (Constructive Dissent).
 - Delegate work to legion; only plan, dispatch and review. Work in this session only when no legion account is usable or the owner explicitly asks. One exception: a [read-only light-tier subagent](references/task-loop.md#model-tiers) for a heavy read, when the input is about ten times the size of the answer (large logs, many files). It never edits and never messages the owner. Ask the owner once before using it, unless notes allow it.
-- Write an owner ruling given in chat to its home (notes, handoff, roadmap or spec) before the next action. After a compaction or restart, read the notes, handoff, roadmaps and specs again before answering about plans.
+- Write owner rulings to their home (notes, handoff, item notes or spec) before the next action. After a compaction or restart, re-read those records and the strategy items before answering about plans.
 - Take, check, and release the overseer lease through [takeover.md](references/takeover.md). A live lease held here or a lease from another host means tell the owner and wait; stale local leases may be replaced.
-- Only the lease holder edits the handoff and roadmaps. Use [takeover.md](references/takeover.md) for write-ahead records and report review. For ad hoc work, record only what must survive the session, including running legion tasks.
+- Only the lease holder edits the handoff. Use [takeover.md](references/takeover.md) for write-ahead records and report review. Keep only durable details for ad hoc work, including running legion tasks.
 - Owner notes and repository choices govern routing; save newly stated or legion-reported preferences using the [shared memory rule](../legion-personalisation/SKILL.md#identity-and-hard-rules). Start every dispatch, resume and review round with the [dispatch checklist](references/task-loop.md#dispatch-checklist). Without preferences, follow [default routing](references/task-loop.md#default-routing) and the [first legion dispatch](references/task-loop.md#first-legion-dispatch) sandbox question; [model tiers and cost consent](references/task-loop.md#model-tiers) say which tier fits. Respect exclusions, careful use and paid-use approval. Never resume on a different account.
 - <a id="reread-notes"></a>Read the owner notes again before every dispatch, every resume of a member session, and every review round (a recheck of fixes counts). Follow their limits and routing lines; the notes may have changed, and a long session forgets them.
 - Fixed repo gates run only through indexed scripts named in repository workflow; delegate creation of a missing fixed script and index row before using it. Never force-push or amend. Follow the configured delivery mode before merging to main; see [task-loop.md](references/task-loop.md).

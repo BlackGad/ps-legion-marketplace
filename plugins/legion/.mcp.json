@@ -4,7 +4,7 @@
       "type": "stdio",
       "command": "legion",
       "args": ["mcp"],
-      "tools": ["status", "limits"]
+      "tools": ["status", "limits", "goals", "backlog", "goals_write", "backlog_write"]
     }
   }
 }

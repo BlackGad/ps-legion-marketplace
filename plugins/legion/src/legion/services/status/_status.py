@@ -21,12 +21,22 @@ from legion.services.lifecycle import _targets
 
 if TYPE_CHECKING:
     from legion.services.status import RepositoryStatus, StatusReport
+    from legion.services.strategy import StrategySummary
 
 
 def repository_line(repository: RepositoryStatus) -> str:
     if repository.mode == "none":
         return "repo none"
     return f"repo {repository.mode}   lease: {repository.lease}   handoff: {'yes' if repository.handoff else 'no'}"
+
+
+def strategy_line(strategy: StrategySummary) -> str:
+    position = " / ".join([*(name for name in (strategy.goal, strategy.milestone) if name), *([f"task{'s' if len(strategy.tasks) > 1 else ''} {', '.join(strategy.tasks)}"] if strategy.tasks else [])])
+    parts = [position or "no current work"]
+    if strategy.waiting:
+        parts.append(f"waiting: {'; '.join(strategy.waiting)}")
+    parts.append(f"backlog: {strategy.backlog}")
+    return "strategy: " + " | ".join(parts)
 
 
 def _read_command_line(pid: int) -> str:
@@ -95,5 +105,8 @@ def status_lines(report: StatusReport) -> list[str]:
         lines.append("  knowledge hub is not a git repository: ~/.legion/knowledge")
     if knowledge.missing_accounts:
         lines.append(f"  wiki plugin missing in: {', '.join(knowledge.missing_accounts)}")
-    lines.extend([repository_line(report.repository), *report.warnings])
+    lines.append(repository_line(report.repository))
+    if report.strategy is not None:
+        lines.append(strategy_line(report.strategy))
+    lines.extend(report.warnings)
     return lines

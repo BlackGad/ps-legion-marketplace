@@ -200,7 +200,9 @@ These are the main commands; `legion help` lists all of them:
 | `legion add <tool> [--id <id>] [--yes]` | Create a subscription account and show its login command |
 | `legion add <tool> --id <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion remove --id <id>` | Remove an account; keep its folder |
-| `legion status` | Show accounts, outlanders, channels, knowledge and this repository |
+| `legion status` | Show accounts, outlanders, channels, knowledge, this repository and one strategy line (current goal, milestone and tasks, what it waits on, backlog count) |
+| `legion goals list` / `legion goals show <id-or-title-part>` | List goals with the current goal and milestone expanded, or show one goal with its milestones and queue. Both accept `--json` and `--all` |
+| `legion backlog list` / `legion backlog show <id>` | List parked requests, ordered first, or show one. Both accept `--json` and `--all` |
 | `legion [--no-channel]` | Start the overseer here, set up if needed; resumes the last conversation (see [launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)) |
 | `legion pick [--no-channel]` | Choose which account leads the overseer |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
@@ -213,6 +215,14 @@ These are the main commands; `legion help` lists all of them:
 | `legion update --self --yes [--source <source>] [--ref release\|main] [--session-id <id>]` | Stop, update and resume the launched overseer. Supply the conversation ID for Copilot |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove legion (running sessions are stopped first); purge also removes settings, notes and legion-made logins |
 | `legion help` | Show this list |
+
+#### Strategy commands and tools
+
+Lists put owner-ordered items first and undecided items after them. The overseer starts work from the approved order. On an exhausted queue, current work records what it is waiting on and the overseer asks you which item to take next. Task numbers are fixed within a milestone, including across reorders and parallel runs. Dropped tasks keep their place until the milestone closes. Both `goals list` and `goals show` label them `(dropped)` when displaying the task list. Goals, milestones and backlog items can carry a tracker reference, shown in listings as a marker such as `github#142`.
+
+The MCP read tools `goals` and `backlog` return the same JSON as the corresponding commands. Pass `action` as `list` or `show`, `id` for `show`, and optional `all` and `repo`. `--all` adds archived summaries from the history indexes. For a removed item, use `show <id> --all` to find its receipt.
+
+Strategy writes use the MCP tools `goals_write` and `backlog_write` with `action`, `item` and optional `repo`, `why` and `target`. Actions are `add`, `set`, `move`, `reorder` and `close`. `backlog_write` also offers `pick_up`. `target` carries the kind and parent IDs for creation and pick-up. An edit, move, close or pick-up checks the full item's read `revision`. If an item changed, the tool says `changed since you read it; read it again`. Reorder supplies the full new order for the collection. A close stores the outcome and reason in history and removes the open item. Closing or dropping a goal with any remaining milestone returns `goal <title> has unclosed milestones; close or drop them first`. Pick-up creates the chosen goal, milestone or task with `fromBacklog` and closes the parked request in one Git commit. For a task, any tracker reference stays with the archived backlog item in Git. Writes run inside the MCP server, need no lease and are refused in member sessions (`Legion members cannot write strategy items`). A write outside an orchestrated repository returns `this repository is not orchestrated`. Each effective write is one Git commit of its own paths in the repository that owns `.legion/state`, leaving unrelated staged work alone. See the [MCP action guide](../plugins/legion/skills/legion-overseer/references/read-tools.md#strategy).
 
 Legion saves readings under `~/.legion/temp/limits/`. Renaming an account moves its reading, and removing an account deletes its reading. Codex finds the session file by the ID reported by that run or ping. Claude reads usage events from the stream and writes the final response as the Markdown report fallback for members. Failed ping diagnostics are omitted from saved readings. Claude and Codex show `unknown` until a reading is available. Foundry shows `pay per use` and the saved default deployment. Copilot shows `no readout`. A text ping shows progress and ends with one result line. JSON and the MCP limits tool include `running`, `observed_at` (Unix seconds), and the `used` and `left` values for each window.
 
@@ -263,8 +273,8 @@ A hook at session start decides the mode:
 
 | Mode | When | What happens |
 | --- | --- | --- |
-| Member | The overseer started this process with `LEGION_ROLE=member` and `LEGION_TASK` | One task, local commits, a report; no other agents |
-| Overseer | You say continue, progress or next in a repo with `.legion/state/` | Takes the lease, reads the handoff, continues the work |
+| Member | The overseer started this process with `LEGION_ROLE=member` and `LEGION_TASK` | One task, local commits, a report, and read access to strategy |
+| Overseer | You say continue, progress or next in a repo with `.legion/state/` | Takes the lease, reads current work items and the handoff, and continues the work |
 | Setup | You ask to set up orchestration | Creates the repo layout |
 | Ad hoc | Anything else | Nothing changes; an orchestrated repo shows one hint line |
 
@@ -286,6 +296,8 @@ Legion workers run with your full user rights so they can edit, run checks, and 
 
 The overseer starts legion only inside an assigned repository worktree and only for planned tasks. Workers must stay inside that repository or worktree, never push or touch other folders, and never download or install an SDK, runtime, package manager, or tool. If a needed tool is missing or the wrong version, they stop and report it so the overseer can ask you. These safeguards are instructions, not an enforced access boundary. Reviewer runs keep their read-only restrictions.
 
+The plugin's local MCP server exposes `status`, `limits`, `goals`, `backlog`, `goals_write` and `backlog_write`. Members may call `goals` and `backlog`. Either member marker, `LEGION_ROLE=member` or `LEGION_TASK`, causes the server to refuse account status, limits and strategy writes. The handoff requires the overseer lease. Strategy writes use short locks and revision checks and run independently of that lease.
+
 To opt out, leave legion unused. To limit its use, route legion only to accounts you trust.
 
 ## Files and folders
@@ -300,11 +312,14 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 | Cross-project knowledge wiki (optional, llm-wiki) | `~/.legion/knowledge/` | no |
 | Repo workflow configuration | `<repo>/.legion/configuration/` (`project.json`, `workflow.md`) | inner for Private; code repo for Shared |
 | Repo scripts and their index | `<repo>/.legion/scripts/`, `index.md` | inner for Private; code repo for Shared |
-| Overseer state | `<repo>/.legion/state/handoff.md`, `history/` | inner for Private; code repo for Shared |
+| Overseer handoff | `<repo>/.legion/state/handoff.md` (branch and base, stage, running workers, next action, decisions and evidence) | inner for Private; code repo for Shared |
+| Strategy and history | `<repo>/.legion/state/goals/`, `backlog/`, `history/` | inner for Private; code repo for Shared |
 | Local specs and plans | `<repo>/.legion/docs/specs/`, `plans/` | no |
 | Agent scratch files | `<repo>/.legion/temp/` | no |
 
-The [repository layout](../plugins/legion/skills/legion-repository/references/layout.md) defines ignores and Git ownership. Private is identified by a `.legion/.git` folder. Its outer ignore is local to Git and shared across worktrees. Shared uses the code repo's `.gitignore` and rules file. For explicit choices use `legion repository setup` (see the commands above). Setup seeds new handoffs with LF line endings. Handoff, history, and roadmap commits use the Git repository that owns `.legion/state`. A clean `legion lease release` removes the lease and its temporary `.takeover` guard when permissions allow.
+The [repository layout](../plugins/legion/skills/legion-repository/references/layout.md) defines ignores and Git ownership. Private uses `.legion/.git`, with an outer ignore local to Git and shared across worktrees. Shared uses the code repo's `.gitignore` and rules file. Setup seeds new handoffs with LF line endings. A clean `legion lease release` removes the lease and its temporary `.takeover` guard when permissions allow.
+
+Item JSON stores statuses, waiting reasons and revisions. Each sibling collection has an `order.json`. Goals and milestones have `goal.md` and `milestone.md` companions alongside their JSON. Backlog items have `<id>.json` and `<id>.md`. The overseer writes prose in the companions, and the tools write the structured state. Closed goals, milestones and backlog items leave indexed receipts in `history/goals-<year>.md` and `history/backlog-<year>.md`. Goal and milestone receipts link to the overseer's detailed history, including the milestone's task outcomes. Each effective strategy write commits its paths to the Git repository that owns state. Scope the overseer's handoff, prose and evidence commits to that same repository.
 
 ## Knowledge baseline
 

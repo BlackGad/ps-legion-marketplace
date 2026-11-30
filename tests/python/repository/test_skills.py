@@ -1,8 +1,13 @@
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 from conftest import REPO
+
+from legion.cli import main
 
 SKILLS = REPO / "plugins/legion/skills"
 
@@ -16,6 +21,31 @@ def test_reference_lists_bundled_skills() -> None:
     section = reference.split("## Skills\n", 1)[1].split("\n## ", 1)[0]
     listed = set(re.findall(r"`(legion-[a-z][a-z0-9-]*)`", section))
     assert listed == {path.parent.name for path in SKILLS.glob("*/SKILL.md")}
+
+
+def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "init", "--quiet", str(tmp_path)], check=True)
+    for key, value in (("user.name", "Fixture Owner"), ("user.email", "fixture@example.invalid")):
+        subprocess.run([git, "-C", str(tmp_path), "config", key, value], check=True)
+    (tmp_path / "AGENTS.md").write_text("# Fixture rules\n", encoding="utf-8")
+    subprocess.run([git, "-C", str(tmp_path), "add", "AGENTS.md"], check=True)
+    subprocess.run([git, "-C", str(tmp_path), "commit", "--quiet", "-m", "Seed rules"], check=True)
+    result = CliRunner().invoke(main, ["repository", "setup", "--repo", str(tmp_path), "--mode", "shared"])
+    assert result.exit_code == 0, result.output
+
+    handoff = (tmp_path / ".legion/state/handoff.md").read_text(encoding="utf-8")
+    assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Branch", "State", "Legion running", "Next action", "Open decisions", "Recent evidence"]
+    assert "base commit" in handoff
+    takeover = read("legion-overseer/references/takeover.md")
+    assert "handoff-template.md" in takeover
+    assert "roadmap.md#report-status" in takeover
+    roadmap = read("legion-overseer/references/roadmap.md")
+    assert "item statuses" in roadmap.lower()
+    assert "waitingOn" in roadmap
+    for guidance in (takeover, roadmap, read("legion-repository/references/setup.md"), (REPO / "docs/reference.md").read_text(encoding="utf-8")):
+        assert all(stale not in guidance for stale in ("Goal and milestone;", "Current task;", "Postponed", ".legion/state/roadmap/"))
 
 
 @pytest.mark.parametrize(

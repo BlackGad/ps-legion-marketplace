@@ -1,0 +1,402 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$defs": {
+    "ClosedItem": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "goal",
+            "milestone",
+            "backlog"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "date",
+        "outcome",
+        "why"
+      ],
+      "type": "object"
+    },
+    "External": {
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "provider",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Goal": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "maxLength": 60,
+          "minLength": 1,
+          "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "external": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/External"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "planned",
+            "active",
+            "waiting",
+            "paused",
+            "done"
+          ],
+          "type": "string"
+        },
+        "waitingOn": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fromBacklog": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "milestones": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Milestone"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "milestoneOrder": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "title",
+        "revision",
+        "id",
+        "status"
+      ],
+      "type": "object"
+    },
+    "Milestone": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "maxLength": 60,
+          "minLength": 1,
+          "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "external": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/External"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "planned",
+            "active",
+            "waiting",
+            "paused",
+            "done"
+          ],
+          "type": "string"
+        },
+        "waitingOn": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fromBacklog": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "goalId": {
+          "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+          "type": "string"
+        },
+        "tasks": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Task"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "taskOrder": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^[1-9][0-9]*(\\.[1-9][0-9]*)*$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "queue": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "title",
+        "revision",
+        "id",
+        "status",
+        "goalId"
+      ],
+      "type": "object"
+    },
+    "Task": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "maxLength": 60,
+          "minLength": 1,
+          "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "id": {
+          "pattern": "^[1-9][0-9]*(\\.[1-9][0-9]*)*$",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "planned",
+            "active",
+            "waiting",
+            "done",
+            "dropped"
+          ],
+          "type": "string"
+        },
+        "waitingOn": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fromBacklog": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "goalId": {
+          "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+          "type": "string"
+        },
+        "milestoneId": {
+          "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "revision",
+        "id",
+        "status",
+        "goalId",
+        "milestoneId"
+      ],
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "goals": {
+      "items": {
+        "$ref": "#/$defs/Goal"
+      },
+      "type": "array"
+    },
+    "goalOrder": {
+      "items": {
+        "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "type": "object"
+    },
+    "closed": {
+      "items": {
+        "$ref": "#/$defs/ClosedItem"
+      },
+      "type": "array"
+    },
+    "problems": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "goals",
+    "goalOrder",
+    "counts",
+    "closed",
+    "problems"
+  ],
+  "type": "object",
+  "title": "legion goals list"
+}

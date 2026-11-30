@@ -17,6 +17,12 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import Connection
+from strategy_fixtures import (
+    ITEM_ONE,
+    history,
+    seed,
+    write_scaffold,
+)
 from test_limits import (
     ACCOUNTS,
     Bench,
@@ -25,6 +31,7 @@ from test_limits import (
 )
 
 from legion.core._process import process_started_at
+from legion.core._run import run_command
 from legion.mcp.server import build
 
 pytest_plugins = ["status_parity"]
@@ -64,10 +71,10 @@ def assert_dead(pid: int) -> None:
         time.sleep(0.01)
 
 
-def test_mcp_lists_exactly_status_and_limits(connection: Connection) -> None:
+def test_mcp_lists_exactly_status_limits_and_strategy_tools(connection: Connection) -> None:
     connection.send("tools/list", request=3)
     tools = connection.receive(3)["result"]["tools"]
-    assert {tool["name"] for tool in tools} == {"status", "limits"}
+    assert {tool["name"] for tool in tools} == {"status", "limits", "goals", "backlog", "goals_write", "backlog_write"}
     assert all(tool["description"] and "\n" not in tool["description"] for tool in tools)
     assert all(tool["outputSchema"] for tool in tools)
     limits = next(tool for tool in tools if tool["name"] == "limits")
@@ -76,12 +83,21 @@ def test_mcp_lists_exactly_status_and_limits(connection: Connection) -> None:
     assert limits["annotations"]["readOnlyHint"] is True
     assert limits["annotations"]["openWorldHint"] is False
     assert status["annotations"]["readOnlyHint"] is True
+    for name in ("goals", "backlog"):
+        reads = next(tool for tool in tools if tool["name"] == name)
+        assert reads["inputSchema"]["required"] == ["action"]
+        assert reads["annotations"]["readOnlyHint"] is True
+    for name in ("goals_write", "backlog_write"):
+        changes = next(tool for tool in tools if tool["name"] == name)
+        assert changes["inputSchema"]["required"] == ["action"]
+        assert changes["annotations"]["readOnlyHint"] is False
+        assert changes["annotations"]["openWorldHint"] is False
 
 
 def test_all_hosts_register_same_installed_command() -> None:
     root = Path(__file__).resolve().parents[3] / "plugins/legion"
     config = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))
-    assert config["mcpServers"] == {"legion": {"type": "stdio", "command": "legion", "args": ["mcp"], "tools": ["status", "limits"]}}
+    assert config["mcpServers"] == {"legion": {"type": "stdio", "command": "legion", "args": ["mcp"], "tools": ["status", "limits", "goals", "backlog", "goals_write", "backlog_write"]}}
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"
     # Codex silently drops a server that carries Copilot's tools list, so it reads its own file with the same command.
     assert json.loads((root / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.codex-plugin/mcp.json"
@@ -268,6 +284,92 @@ def test_member_connection_is_harmless(bench: Bench, monkeypatch: pytest.MonkeyP
 
     anyio.run(check)
     assert not list(bench.logs.iterdir())
+
+
+def test_member_strategy_reads_match_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = tmp_path / "repo", tmp_path / "home"
+    repo.mkdir()
+    state = seed(repo)
+    history(state)
+    monkeypatch.chdir(repo)
+    cases = [
+        ("goals", {"action": "list"}, ["goals", "list"]),
+        ("goals", {"action": "list", "all": True}, ["goals", "list", "--all"]),
+        ("goals", {"action": "show", "id": "build"}, ["goals", "show", "build"]),
+        ("backlog", {"action": "list"}, ["backlog", "list"]),
+        ("backlog", {"action": "show", "id": ITEM_ONE}, ["backlog", "show", ITEM_ONE]),
+    ]
+    expected = []
+    for _tool, _arguments, words in cases:
+        assert run(["--home", str(home), *words, "--json"]) == 0
+        expected.append(json.loads(capsys.readouterr().out))
+    before = {str(path): path.read_bytes() for path in repo.rglob("*") if path.is_file()}
+    monkeypatch.setenv("LEGION_TASK", "task.md")
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(home)) as session:
+            for (tool, arguments, _words), value in zip(cases, expected, strict=True):
+                for extra in ({}, {"repo": str(repo)}):
+                    result = await session.call_tool(tool, {**arguments, **extra})
+                    assert not result.isError, result.content
+                    assert result.structuredContent == value
+            for tool, arguments in (("goals", {"action": "show"}), ("goals", {"action": "list", "id": "x"}), ("backlog", {"action": "show", "id": "missing"}), ("goals", {"action": "write"})):
+                result = await session.call_tool(tool, arguments)
+                assert result.isError
+            result = await session.call_tool("status", {})
+            assert result.isError
+            assert "members do not use" in str(result.content)
+
+    anyio.run(check)
+    assert before == {str(path): path.read_bytes() for path in repo.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
+def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: tuple[str, str]) -> None:
+    repo, home = tmp_path / "repo", tmp_path / "home"
+    repo.mkdir()
+    write_scaffold(repo)
+    state = seed(repo)
+
+    def run_git(*args: str) -> str:
+        result = run_command("git", ["-C", str(repo), *args])
+        assert result.exit_code == 0, result.error
+        return result.output
+
+    run_git("init", "--quiet")
+    run_git("config", "user.name", "Fixture Owner")
+    run_git("config", "user.email", "fixture@example.invalid")
+    run_git("add", "-A")
+    run_git("commit", "--quiet", "-m", "Fixture")
+    head = run_git("rev-parse", "HEAD")
+    before = {str(path): path.read_bytes() for path in state.rglob("*") if path.is_file()}
+    entry = json.loads((state / f"backlog/{ITEM_ONE}.json").read_text(encoding="utf-8"))
+    write = {"action": "set", "item": {**entry, "reason": "changed"}, "repo": str(repo)}
+
+    async def check(refused: bool) -> None:
+        async with create_connected_server_and_client_session(build(home)) as session:
+            tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+            annotations = tools["goals_write"].annotations
+            assert annotations is not None
+            assert annotations.readOnlyHint is False
+            for tool in ("goals_write", "backlog_write"):
+                arguments = write if tool == "backlog_write" else {"action": "reorder", "target": {"kind": "goal", "order": []}, "repo": str(repo)}
+                result = await session.call_tool(tool, arguments)
+                if refused:
+                    assert result.isError
+                    assert "Legion members cannot write strategy items" in str(result.content)
+                else:
+                    assert not result.isError, result.content
+            assert not (await session.call_tool("backlog", {"action": "list", "repo": str(repo)})).isError
+
+    monkeypatch.setenv(*marker)
+    anyio.run(check, True)
+    assert before == {str(path): path.read_bytes() for path in state.rglob("*") if path.is_file()}
+    assert run_git("rev-parse", "HEAD") == head
+    # An overseer needs no lease.
+    monkeypatch.delenv(marker[0])
+    anyio.run(check, False)
+    assert run_git("rev-parse", "HEAD") != head
 
 
 def test_mcp_command_without_extra_says_run_setup(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

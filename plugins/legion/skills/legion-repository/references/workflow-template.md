@@ -4,7 +4,7 @@
 
 How a milestone is selected and how research, design rulings, a spec, a plan, gates, reviews, and close-out are recorded for this repo.
 
-Goal roadmaps use the fixed folder `.legion/state/roadmap/`. Follow `legion-overseer/references/roadmap.md`; do not record a roadmap path choice here.
+Work items use the fixed `.legion/state/goals/` and `.legion/state/backlog/` folders. Follow `legion-overseer/references/roadmap.md` for the work cycle.
 
 ## Task
 
