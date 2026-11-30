@@ -145,6 +145,7 @@ def test_overseer_hard_rule_names_the_method_and_the_heading() -> None:
     rule = next(line for line in rules.splitlines() if "Constructive Dissent" in line)
     assert rule.startswith("- ")
     assert "**LEGION WARNING GATE - Constructive Dissent**" in rule
+    assert "one cost statement naming the engineering principle and its concrete consequence" in rule
     assert "(Constructive Dissent)" in rule
     assert "Constructive Dissent" not in rest_of_skill.split("## Stop and verification")[0]
 

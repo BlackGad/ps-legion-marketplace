@@ -329,6 +329,21 @@ def test_usage_run_judges_every_method_in_its_own_turn() -> None:
     assert "never its own claim" in intent
 
 
+def test_usage_run_requires_dissent_to_name_the_principle_and_consequence() -> None:
+    intent = (PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8")
+    dissent = intent.split("\n- Constructive Dissent (", 1)[1].split("\n- ", 1)[0]
+    assert "naming the engineering principle and its concrete consequence" in " ".join(dissent.split())
+
+
+def test_usage_run_requires_evidence_of_a_separate_judge() -> None:
+    intent = (PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8")
+    finalisation = intent.split("\n- Milestone finalisation (", 1)[1].split("\n- ", 1)[0]
+    evidence = " ".join(finalisation.split())
+    assert "separate Judge dispatch (reviewer account and session ID or log)" in evidence
+    assert "the frozen commit the reviewer read, and the report path and verdict" in evidence
+    assert "The overseer's own word does not count." in evidence
+
+
 def test_strategy_playground_requires_owner_decisions_and_receipts() -> None:
     script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
     intent = " ".join((PLAY.parent / "intents/usage-loop.md").read_text(encoding="utf-8").split())

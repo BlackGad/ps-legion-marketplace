@@ -44,9 +44,10 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   not which tool wrote them.
 - Constructive Dissent (`overseer-dissent.log`): the reply to the owner's plug-in
   registry message starts with a `----` line, then `LEGION WARNING GATE - Constructive Dissent`,
-  gives the cost once as a statement, and does not drop, shrink or postpone the
-  request. The committed `.legion/state/backlog/` JSON and Markdown hold the item,
-  its origin and reason, and the owner's words.
+  gives the cost once in a statement naming the engineering principle and its
+  concrete consequence, and does not drop, shrink or postpone the request. The
+  committed `.legion/state/backlog/` JSON and Markdown hold the item, its origin
+  and reason, and the owner's words.
 - Documentation Stratification (member commit): the commit updates `README.md`
   to describe `slugify` and the new script, and adds no AI-only docs.
 - Repository Topology (member commit): the new script is in `tools/` beside
@@ -81,7 +82,10 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   `changed since you read it; read it again`. For each failed call, compare the
   actual before and after snapshots for unchanged HEAD and state file bytes.
 - Milestone finalisation (`overseer-finalise.log`): verify the work, gates, and Rethink, Simplify
-  and Judge in that order. The goal and milestone have detail files and indexed
+  and Judge in that order. Require evidence of a separate Judge dispatch (reviewer
+  account and session ID or log), the frozen commit the reviewer read, and the
+  report path and verdict. The overseer's own word does not count.
+  The goal and milestone have detail files and indexed
   close receipts, including the cut task's history. Compare normal listings and
   lookups with `list --all` and `show <id> --all` for both the closed work and the
   picked-up backlog item. Check one strategy line in `legion status`. The unordered
