@@ -25,6 +25,7 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._home import resolve_directory
 from legion.core._run import run_command
 from legion.core._strategy_models import (
     BacklogItem,
@@ -34,6 +35,7 @@ from legion.core._strategy_models import (
     TimestampId,
     Task,
 )
+from legion.services.repository._repository import code_root, repository_mode
 from legion.services.strategy._read import StrategyError, _task_key
 
 LOCK_SECONDS = 5
@@ -259,19 +261,6 @@ def _history_link(state: Path, name: Optional[str]) -> str:
     return path.relative_to(folder).as_posix()
 
 
-def _unfinished(goal_place: Place) -> bool:
-    folder = goal_place.folder / "milestones"
-    for child in sorted(folder.iterdir()) if folder.is_dir() else []:
-        if not child.is_dir():
-            continue
-        try:
-            if Milestone.model_validate_json((child / "milestone.json").read_text(encoding="utf-8")).status != "done":
-                return True
-        except (OSError, ValueError):
-            return True
-    return False
-
-
 def _new_id(collection: Path, suffix: str) -> str:
     while True:
         identifier = datetime.now(UTC).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
@@ -373,8 +362,9 @@ def _archive(state: Path, place: Place, old: Any, outcome: str, why: str, link: 
 
 
 def _check_children(place: Place, old: Any) -> None:
-    if place.kind == "goal" and _unfinished(place):
-        raise StrategyError(f"goal {old.title} has unfinished milestones; settle them first")
+    folder = place.folder / "milestones"
+    if place.kind == "goal" and folder.is_dir() and any(child.is_dir() for child in folder.iterdir()):
+        raise StrategyError(f"goal {old.title} has unclosed milestones; close or drop them first")
 
 
 def _move(state: Path, group: str, kind: str, raw: dict[str, object], why: Optional[str]) -> Outcome:
@@ -541,6 +531,14 @@ def write(
     why: Optional[str] = None,
     target: Optional[Target] = None,
 ) -> dict[str, object]:
+    try:
+        repo = code_root(resolve_directory(repo))
+        mode = repository_mode(repo)
+    except (OSError, RuntimeError):
+        mode = "none"
+    if mode == "none":
+        raise StrategyError("this repository is not orchestrated")
+
     target = target or Target()
     _check_arguments(group, action, item, why, target)
     state = repo / ".legion" / "state"

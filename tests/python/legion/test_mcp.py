@@ -17,7 +17,12 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import Connection
-from strategy_fixtures import ITEM_ONE, history, seed
+from strategy_fixtures import (
+    ITEM_ONE,
+    history,
+    seed,
+    write_scaffold,
+)
 from test_limits import (
     ACCOUNTS,
     Bench,
@@ -323,6 +328,7 @@ def test_member_strategy_reads_match_cli(tmp_path: Path, monkeypatch: pytest.Mon
 def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: tuple[str, str]) -> None:
     repo, home = tmp_path / "repo", tmp_path / "home"
     repo.mkdir()
+    write_scaffold(repo)
     state = seed(repo)
 
     def run_git(*args: str) -> str:

@@ -8,6 +8,7 @@ import anyio
 import pytest
 from cli_runner import run
 from mcp.shared.memory import create_connected_server_and_client_session
+from mcp.types import TextContent
 from mcp_protocol_fake import Connection
 from strategy_fixtures import (
     DOCS,
@@ -19,6 +20,7 @@ from strategy_fixtures import (
     item,
     seed,
     write_json,
+    write_scaffold,
 )
 
 from legion.core._run import run_command
@@ -33,15 +35,24 @@ def git(folder: Path, *args: str) -> str:
     return result.output.strip()
 
 
+def init_repo(folder: Path) -> None:
+    folder.mkdir()
+    git(folder, "init", "--quiet")
+    git(folder, "config", "user.name", "Fixture Owner")
+    git(folder, "config", "user.email", "fixture@example.invalid")
+
+
 def make_repo(root: Path, mode: Mode) -> Path:
     repo = root / "repo"
-    repo.mkdir()
-    owner = repo if mode == "shared" else repo / ".legion"
-    owner.mkdir(exist_ok=True)
-    git(owner, "init", "--quiet")
-    git(owner, "config", "user.name", "Fixture Owner")
-    git(owner, "config", "user.email", "fixture@example.invalid")
+    init_repo(repo)
+    owner = owner_of(repo, mode)
+    if mode == "private":
+        (repo / ".gitignore").write_text(".legion/\n", encoding="utf-8")
+        git(repo, "add", ".gitignore")
+        git(repo, "commit", "--quiet", "-m", "Fixture code repository")
+        init_repo(owner)
     (owner / ".gitignore").write_text(".legion/temp/\n" if mode == "shared" else "temp/\n", encoding="utf-8")
+    write_scaffold(repo)
     seed(repo)
     history(repo / ".legion/state")
     git(owner, "add", "-A")
@@ -63,13 +74,18 @@ def owner_of(repo: Path, mode: Mode) -> Path:
     return repo if mode == "shared" else repo / ".legion"
 
 
-def call(repo: Path, tool: str, arguments: dict[str, Any]) -> tuple[bool, Any]:
+def call(repo: Path, tool: str, arguments: dict[str, Any], *, use_cwd: bool = False) -> tuple[bool, Any]:
     result: dict[str, Any] = {}
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(repo.parent / "home")) as session:
-            reply = await session.call_tool(tool, {**arguments, "repo": str(repo)})
-            result["value"] = (reply.isError, reply.structuredContent if not reply.isError else str(reply.content))
+            reply = await session.call_tool(tool, arguments if use_cwd else {**arguments, "repo": str(repo)})
+            if reply.isError:
+                assert len(reply.content) == 1
+                assert isinstance(reply.content[0], TextContent)
+                result["value"] = (True, reply.content[0].text)
+            else:
+                result["value"] = (False, reply.structuredContent)
 
     anyio.run(check)
     return result["value"]
@@ -112,6 +128,38 @@ def commits(owner: Path) -> int:
 
 def stored(repo: Path, relative: str) -> dict[str, Any]:
     return json.loads((repo / ".legion/state" / relative).read_text(encoding="utf-8"))
+
+
+def test_write_refuses_a_repository_without_orchestration(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    init_repo(repo)
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "Fixture")
+    head = git(repo, "rev-parse", "HEAD")
+
+    failed, value = call(repo, "backlog_write", {"action": "add", "item": {"title": "Park it", "origin": "owner", "reason": "later"}})
+
+    assert failed, value
+    assert value == "Error executing tool backlog_write: this repository is not orchestrated"
+    assert not (repo / ".legion").exists()
+    assert git(repo, "rev-parse", "HEAD") == head
+
+
+@pytest.mark.parametrize("use_cwd", [False, True])
+def test_write_from_a_subfolder_uses_the_owning_repository(repo: Path, mode: Mode, monkeypatch: pytest.MonkeyPatch, use_cwd: bool) -> None:
+    owner = owner_of(repo, mode)
+    before = commits(owner)
+    sub = repo / "sub"
+    sub.mkdir()
+    if use_cwd:
+        monkeypatch.chdir(sub)
+
+    failed, value = call(sub, "backlog_write", {"action": "add", "item": {"title": "Park it", "origin": "owner", "reason": "later"}}, use_cwd=use_cwd)
+
+    assert not failed, value
+    created = value["item"]
+    assert stored(repo, f"backlog/{created['id']}.json") == created
+    assert not (sub / ".legion").exists()
+    assert commits(owner) == before + 1
 
 
 # One state for each source status: the item is written straight to disk, then moved through MCP.
@@ -364,9 +412,9 @@ def test_close_removes_only_owned_paths(repo: Path, mode: Mode, tmp_path: Path, 
     assert subject(owner) == 'goals: close "Review"'
     closed = listed(repo, capsys, "goals", "list", "--all")["closed"]
     assert any(row["id"] == REVIEW and row["outcome"] == "done" and row["why"] == "shipped" for row in closed)
-    # A goal with unfinished milestones cannot close or drop.
+    # A goal with unclosed milestones cannot close or drop.
     goal = stored(repo, f"goals/{GOAL}/goal.json")
-    refuse(repo, "goals_write", "unfinished milestones", action="move", item={**goal, "status": "dropped"}, why="gone", target={"kind": "goal"})
+    refuse(repo, "goals_write", "unclosed milestones", action="move", item={**goal, "status": "dropped"}, why="gone", target={"kind": "goal"})
     # A backlog item closes with its reason; a title with a pipe survives the history row.
     entry = stored(repo, f"backlog/{ITEM_ONE}.json")
     refuse(repo, "backlog_write", "a reason is required", action="close", item=entry)
@@ -391,14 +439,23 @@ def test_goal_closes_once_its_milestones_are_closed(repo: Path, mode: Mode) -> N
     milestone = write(repo, "goals_write", action="add", item={"title": "First"}, target={"kind": "milestone", "goalId": goal["id"]})["item"]
     write(repo, "goals_write", action="reorder", target={"kind": "milestone", "goalId": goal["id"], "order": [milestone["id"]]})
     milestone = finish(repo, milestone, {"kind": "milestone"})
-    write(repo, "goals_write", action="close", item=milestone, why="shipped", target={"kind": "milestone", "historyFile": history_file})
+    before, head = snapshot(repo), git(owner, "rev-parse", "HEAD")
+    refuse(repo, "goals_write", "has unclosed milestones", action="move", item={**goal, "status": "dropped"}, why="gone", target={"kind": "goal"})
+    assert snapshot(repo) == before
+    assert git(owner, "rev-parse", "HEAD") == head
     goal = finish(repo, goal, {"kind": "goal"})
+    before, head = snapshot(repo), git(owner, "rev-parse", "HEAD")
+    refuse(repo, "goals_write", "has unclosed milestones", action="close", item=goal, why="shipped", target={"kind": "goal", "historyFile": history_file})
+    assert snapshot(repo) == before
+    assert git(owner, "rev-parse", "HEAD") == head
+    write(repo, "goals_write", action="close", item=milestone, why="shipped", target={"kind": "milestone", "historyFile": history_file})
     closed = write(repo, "goals_write", action="close", item=goal, why="shipped", target={"kind": "goal", "historyFile": history_file})
     assert closed == {"id": goal["id"], "outcome": "done"}
     assert subject(owner) == 'goals: close "Ship it"'
     assert not (repo / ".legion/state/goals" / goal["id"]).exists()
     rows = (repo / ".legion/state/history" / history_file).read_text(encoding="utf-8")
     assert f"| {goal['id']} | goal | Ship it | - |" in rows
+    assert f"| {milestone['id']} | milestone | First | Ship it |" in rows
 
 
 def test_goal_with_an_open_sibling_milestone_cannot_close(repo: Path) -> None:
@@ -409,7 +466,7 @@ def test_goal_with_an_open_sibling_milestone_cannot_close(repo: Path) -> None:
     first = finish(repo, first, {"kind": "milestone"})
     write(repo, "goals_write", action="close", item=first, why="shipped", target={"kind": "milestone", "historyFile": f"goals-{datetime.now(UTC).year}.md"})
     goal = finish(repo, goal, {"kind": "goal"})
-    refuse(repo, "goals_write", "has unfinished milestones", action="close", item=goal, why="shipped", target={"kind": "goal", "historyFile": f"goals-{datetime.now(UTC).year}.md"})
+    refuse(repo, "goals_write", "has unclosed milestones", action="close", item=goal, why="shipped", target={"kind": "goal", "historyFile": f"goals-{datetime.now(UTC).year}.md"})
 
 
 def test_failed_commit_reports_one_plain_error(repo: Path, mode: Mode) -> None:

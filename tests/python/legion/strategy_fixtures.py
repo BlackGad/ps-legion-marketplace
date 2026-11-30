@@ -19,6 +19,14 @@ def write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
+def write_scaffold(repo: Path) -> None:
+    legion = repo / ".legion"
+    write_json(legion / "configuration/project.json", {})
+    (legion / "configuration/workflow.md").write_text("# Workflow\n", encoding="utf-8")
+    (legion / "scripts").mkdir()
+    (legion / "scripts/index.md").write_text("# Scripts\n", encoding="utf-8")
+
+
 def item(identifier: str, title: str, status: str, **more: Any) -> dict[str, Any]:
     return {"id": identifier, "title": title, "status": status, "revision": 1, **more}
 
