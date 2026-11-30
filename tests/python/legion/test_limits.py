@@ -349,6 +349,25 @@ def test_copilot_answer_has_no_readout(bench: Bench) -> None:
     assert_disposable_folder(call["folder"])
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows directory sharing violation")
+def test_ping_removes_the_working_folder_after_a_sharing_violation(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    rmdir = os.rmdir
+    blocked = False
+
+    def briefly_locked(path: str | os.PathLike[str], *, dir_fd: int | None = None) -> None:
+        nonlocal blocked
+        if not blocked and Path(path).name.startswith("legion-limits-"):
+            blocked = True
+            raise OSError(None, "sharing violation", path, 32)
+        rmdir(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "rmdir", briefly_locked)
+    assert bench.rows("copilot-a", "copilot") == [LimitRow(status="answers; no limit readout")]
+    assert blocked
+    [call] = bench.calls("copilot")
+    assert_disposable_folder(call["folder"])
+
+
 def test_copilot_quota_is_the_limit_and_other_failures_are_not(bench: Bench) -> None:
     bench.fake(STDERR=str(FIXTURES / "copilot-quota.txt"), EXIT="1")
     assert bench.rows("copilot-a", "copilot") == [LimitRow(status="limit reached")]

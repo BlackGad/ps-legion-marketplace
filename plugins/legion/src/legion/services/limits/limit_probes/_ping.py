@@ -71,7 +71,16 @@ def ping(command: AccountCommand, arguments: Sequence[str], timeout: float, *, g
         words = command.words(arguments)
         return run_command(words[0], words[1:], timeout=max(0.0, deadline - time.monotonic()), env=command.environment(), cwd=work)
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        # Windows can briefly report a sharing violation as the child releases its working folder.
+        cleanup_deadline = time.monotonic() + 1
+        while True:
+            try:
+                shutil.rmtree(work)
+                break
+            except OSError as error:
+                if getattr(error, "winerror", None) != 32 or time.monotonic() >= cleanup_deadline:
+                    break
+                time.sleep(0.05)
 
 
 # The status of a ping that gave no readout. Only the tool's own quota wording counts as 'limit reached'.
