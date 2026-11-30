@@ -15,7 +15,7 @@ The Windows and POSIX bootstraps select `legion install`, `legion update` or `le
 
 The install one-liners are in the [README](../README.md#install). The bootstrap uses the release track by default. Use `-Ref main` or `--main` to follow main. Install can skip an older enabled plugin, so run an update to refresh it.
 
-The bootstrap asks before installing missing uv or downloading Python. `-DryRun` (`--dry-run`) reports missing prerequisites without installing them. POSIX needs no sudo.
+The bootstrap asks before installing missing uv or downloading Python. It downloads uv over HTTPS and checks the archive against its published SHA-256 digest. `-DryRun` (`--dry-run`) reports missing prerequisites without installing them. POSIX needs no sudo.
 
 The plan names the marketplace source, asks `Apply? [y/N]` when there is work, and treats closed input as no. Use `-Yes` for the PowerShell bootstrap, `sh -s -- --yes` for the piped POSIX bootstrap, or `--yes` for the Legion CLI to approve the plan without the question. For a POSIX bootstrap with a directly supplied yes or no, run the script from a file so its stdin can carry the answer.
 
@@ -37,9 +37,13 @@ Install, update and uninstall cover stock CLI folders (`~/.claude`, `~/.codex`, 
 
 Updates and uninstall stop running Legion sessions in the selected home. On Windows, close your Legion session, run a plain `legion update` from a terminal, then reopen Legion. Update checks and dry runs are available from the session. If a Windows update or plain uninstall is scheduled, check `<home>/.legion/temp/uv-tool.log` for the result or run `legion status` to check for failures. If Legion reports sessions still running or locked files, close those sessions and retry from a separate terminal. Use the handoff to resume or rerun stopped work.
 
+MCP servers and `legion run` wrappers register their process IDs in `<home>/.legion/run/` and check for the stop file about once a second. Update and uninstall signal only the registrations in that home, exempt the caller and its ancestors, and wait up to 30 seconds; on a timeout they clear the stop file and change nothing. A stop file left by an interrupted run expires after ten minutes. On Windows, the helper that replaces or removes the command waits up to 60 seconds for the executable to be released.
+
 ### Overseer self-update
 
 After approval, a Legion-launched overseer with the lease and a saved handoff can run `legion update --self --yes` from its repository. Close other Legion sessions first. For Copilot, get the current conversation ID with `/session id` and pass `--session-id <id>`. A current installation leaves the overseer running. A successful update reopens the same conversation and reports the result on connected channels. If relaunch fails, check the repository's `.legion/temp/self-update.log`, reopen Legion there and read the saved handoff.
+
+The update worker gives each update command three minutes and restores the previous command if the uv replacement fails. Success means the relaunched overseer took the lease within 90 seconds. Worker start-up errors go to `<home>/.legion/temp/self-update.err`.
 
 ### Installer parameters
 
@@ -296,11 +300,11 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 
 The [repository layout](../plugins/legion/skills/legion-repository/references/layout.md) defines ignores and Git ownership. Private uses `.legion/.git`, with an outer ignore local to Git and shared across worktrees. Shared uses the code repo's `.gitignore` and rules file. Setup seeds new handoffs with LF line endings. A clean `legion lease release` removes the lease and its temporary `.takeover` guard when permissions allow.
 
-Closed work leaves a receipt in strategy history. See [strategy commands and tools](#strategy-commands-and-tools) to find it.
+Each strategy item is a JSON file with a Markdown companion; sibling order is in `order.json`. Closed work leaves a receipt in strategy history (`history/goals-<year>.md`, `history/backlog-<year>.md`). See [strategy commands and tools](#strategy-commands-and-tools) to find it.
 
 ## Knowledge baseline
 
-When knowledge is enabled, an overseer with the wiki plugin imports Legion's shipped lessons. Codex and Copilot can read the active baseline as Markdown.
+When knowledge is enabled, an overseer with the wiki plugin imports Legion's shipped lessons into a topic named `legion-baseline-<12 hex>` and records it in `<hub>/.legion-baseline.json` after the import completes. Codex and Copilot can read the active baseline as Markdown.
 
 The knowledge baseline contains a method index and the full Milestone finalisation, Repository Topology, Documentation Stratification, and Constructive Dissent methods. When planning, adding a backlog item, or naming or starting a milestone, the overseer checks the index, opens only methods that apply, and turns them into concrete task instructions. Constructive Dissent shows as one warning headed `LEGION WARNING GATE - Constructive Dissent` at the start of the overseer's reply to the owner; the work continues and the owner decides. A member reports a material discovery to the overseer in its report, with the evidence and the consequence, in ordinary prose. The skill rules and milestone closing prompts work with knowledge disabled.
 
