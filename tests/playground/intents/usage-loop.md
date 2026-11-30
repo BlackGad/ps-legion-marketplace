@@ -97,6 +97,6 @@ and the logs under `/work/usage-evidence/` to verify the loop.
 
 Give the exact container name printed at start and the saved report path to
 the host overseer, including after a failed stage. The host overseer runs
-`play.py stop <name> --report <report.md>`, which appends its safety result to
+`play.py stop <name> --report <filled-report.md>`, which appends its safety result to
 the report. Mark the run green only once stop exits successfully and the report
 contains `safety: ok`. Missing evidence or a failed safety check fails the run.

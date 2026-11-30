@@ -193,14 +193,14 @@ def test_usage_start_mounts_only_selected_credentials(tmp_path: Path, monkeypatc
     assert all(f"shims/{key}" in setup and f"! touch -c /run/secrets/{key}" in setup for key in secrets)
     output = capsys.readouterr().out
     assert "Git Bash exec prefix: MSYS_NO_PATHCONV=1 docker exec -w /work/legion legion-play-linux-1" in output.splitlines()
-    assert "overseer stop: python tests/playground/play.py stop legion-play-linux-1 --report <report.md>" in output
+    assert "overseer stop: python tests/playground/play.py stop legion-play-linux-1 --report <filled-report.md>" in output
 
 
 def test_usage_judge_hands_the_container_to_the_overseer_for_stop() -> None:
     intent = (PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8")
     assert "Give the exact container name" in intent
     assert "The host overseer runs" in intent
-    assert "play.py stop <name> --report <report.md>" in intent
+    assert "play.py stop <name> --report <filled-report.md>" in intent
 
 
 def test_overseer_option_requires_usage_intent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -342,6 +342,20 @@ def test_usage_run_requires_evidence_of_a_separate_judge() -> None:
     assert "separate Judge dispatch (reviewer account and session ID or log)" in evidence
     assert "the frozen commit the reviewer read, and the report path and verdict" in evidence
     assert "The overseer's own word does not count." in evidence
+
+
+def test_usage_finalise_turn_requires_a_fresh_judge_dispatch() -> None:
+    script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
+    ad_hoc = script.split("request=$(cat <<PROMPT\n", 1)[1].split("\nPROMPT", 1)[0]
+    assert "Review the member's commit, test and report yourself." in ad_hoc
+    finalise = next(line for line in script.splitlines() if line.startswith("    owner_turn finalise "))
+    for requirement in (
+        "a separate fresh-context Judge on member-a",
+        "frozen review route in milestone-flow.md",
+        "reviewer account, fresh session ID or log, frozen commit, report path, and verdict",
+        "If the Judge cannot run, report the blocker and leave the milestone open.",
+    ):
+        assert requirement in finalise
 
 
 def test_strategy_playground_requires_owner_decisions_and_receipts() -> None:

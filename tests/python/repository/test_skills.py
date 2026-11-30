@@ -287,3 +287,15 @@ def test_finalisation_prompts_carry_their_stage_sections_verbatim(prompt: str, s
     text = read(f"legion-overseer/references/prompts/{prompt}.md")
     for stage in stages:
         assert finalisation_section(stage) in text
+
+
+def test_finalisation_prompts_share_the_methodology_kiss_rules() -> None:
+    flow = read("legion-overseer/references/milestone-flow.md")
+    assert "Prepend these rules to each closing prompt (Rethink, Simplify and Judge)" in flow
+    for rule in (
+        "A stage may conclude no change is needed.",
+        "Never change things just to show a stage ran.",
+        "Match depth to size, complexity and risk.",
+        "Stop when the acceptance criteria are met.",
+    ):
+        assert flow.count(rule) == 1

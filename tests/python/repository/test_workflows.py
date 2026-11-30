@@ -1,6 +1,11 @@
+import os
 import re
+import runpy
+import shlex
 import subprocess
+import sys
 import textwrap
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -12,6 +17,70 @@ GATE_NAME = (
     "&& startsWith(github.head_ref, 'release-please--'))) && 'release PR tests' || 'gate' }}"
 )
 PINNED_REF = "ref: ${{ inputs.sha || github.sha }}"
+CHECK = REPO / "tools/check.py"
+type GateTools = tuple[Callable[..., int], list[list[str]], list[dict[str, str]], str]
+
+
+@pytest.fixture
+def gate_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GateTools:
+    calls: list[list[str]] = []
+    environments: list[dict[str, str]] = []
+    pwsh = str(tmp_path / "pwsh")
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+    monkeypatch.delenv("LEGION_TEST_PWSH", raising=False)
+
+    def run_gate(*args: str, fail_at: int = 0) -> int:
+        def run(command: list[str], *, cwd: Path, env: dict[str, str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            assert cwd == REPO
+            calls.append(command)
+            environments.append(env.copy())
+            return subprocess.CompletedProcess(command, 17 if len(calls) == fail_at else 0)
+
+        monkeypatch.setattr("shutil.which", lambda name: pwsh if name == "pwsh" else None)
+        monkeypatch.setattr(subprocess, "run", run)
+        monkeypatch.setattr(sys, "argv", [str(CHECK), *args])
+        with pytest.raises(SystemExit) as exit_info:
+            runpy.run_path(str(CHECK), run_name="__main__")
+        exit_code = exit_info.value.code
+        assert isinstance(exit_code, int)
+        return exit_code
+
+    return run_gate, calls, environments, pwsh
+
+
+def test_gate_runs_ci_commands_in_order(gate_tools: GateTools, capsys: pytest.CaptureFixture[str]) -> None:
+    run_gate, calls, environments, pwsh = gate_tools
+    jobs = job_blocks((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))
+    python_commands = re.findall(r"(?m)^      - run: (\S[^\n]+)$", jobs["python"])
+    bootstrap_commands = re.findall(r"(?m)^        run: (pwsh [^\n]+)$", jobs["unit"])
+    expected = [shlex.split(command) for command in [*python_commands, *bootstrap_commands]]
+    assert len(expected) == 5
+    assert run_gate() == 0
+    assert calls[-1][0] == pwsh
+    assert [*calls[:-1], ["pwsh", *calls[-1][1:]]] == expected
+    assert all(env["UV_PROJECT_ENVIRONMENT"] == str(REPO / ".legion/temp/python/env-gate") for env in environments)
+    assert all(env["LEGION_TEST_PWSH"] == pwsh for env in environments)
+    assert capsys.readouterr().out.splitlines() == [
+        "== ruff check",
+        "== ruff format check",
+        "== pyright",
+        "== pytest",
+        "== tests/run.ps1",
+        f"PASSED all checks in {REPO}",
+    ]
+
+
+def test_gate_passes_pytest_arguments_and_stops_on_failure(gate_tools: GateTools, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    run_gate, calls, environments, _ = gate_tools
+    custom_env = {"UV_PROJECT_ENVIRONMENT": str(tmp_path / "env"), "LEGION_TEST_PWSH": str(tmp_path / "custom-pwsh")}
+    for name, value in custom_env.items():
+        monkeypatch.setenv(name, value)
+    assert run_gate("-n", "4", "-k", "a or b", fail_at=4) == 17
+    assert len(calls) == 4
+    assert calls[-1][-5:] == ["pytest", "-n", "4", "-k", "a or b"]
+    assert all(all(env[name] == value for name, value in custom_env.items()) for env in environments)
+    assert all(os.environ[name] == value for name, value in custom_env.items())
+    assert capsys.readouterr().out.splitlines()[-1] == f"FAILED at pytest (exit 17) in {REPO}"
 
 
 def job_blocks(workflow: str) -> dict[str, str]:

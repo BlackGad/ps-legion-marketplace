@@ -103,7 +103,7 @@ Why: one code path for every platform, and each host keeps owning its plugin reg
 
 ## Working on legion
 
-- Rules for changes, the test commands and release policy: [AGENTS.md](AGENTS.md). In an orchestrated checkout the gate is indexed in `.legion/scripts/index.md`.
+- The local gate lives in [tools/check.py](tools/check.py). It runs the same checks as CI and stops at the first failure. See [AGENTS.md](AGENTS.md#tests) for the command and environment settings. In an orchestrated checkout the gate is indexed in `.legion/scripts/index.md`.
 - Tests: Python tests with fakes in [tests/python](tests/python), the temporary bootstrap suite run by [tests/run.ps1](tests/run.ps1), the [integration suite](tests/integration) and the opt-in [Linux playground](tests/playground/README.md) for real accounts. CI: [tests](.github/workflows/tests.yml) and [integration](.github/workflows/integration.yml) on Windows, macOS and Linux.
 - Generated files: `tools.json` and the shipped schemas come from [tools/generate.py](tools/generate.py); freshness tests fail when they are out of date.
 - Releases: the [release workflow](.github/workflows/release.yml) keeps one release pull request with versions and changelog, publishes the tag and advances `stable`. A commit pushed to the release pull request by hand needs a `workflow_dispatch` run to post its `gate` and `integration` statuses.
