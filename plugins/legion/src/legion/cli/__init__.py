@@ -256,7 +256,7 @@ def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> 
     _run_lifecycle(context, "purge" if purge else "uninstall", yes, dry_run=dry_run)
 
 
-@main.command("mcp", help="Serve read-only status, saved account limits, goals and backlog over MCP stdio")
+@main.command("mcp", help="Serve status, saved account limits, goals and backlog over MCP stdio; goals and backlog can also be changed there")
 @click.pass_context
 def mcp_command(context: click.Context) -> None:
     try:
