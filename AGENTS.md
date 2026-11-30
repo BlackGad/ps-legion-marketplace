@@ -22,7 +22,7 @@ A plugin marketplace with one plugin, `legion`: orchestration as skills for Clau
 
 ## Rules
 
-A settings field exists only if a script reads it. Everything else is a plain-words preference in the owner's `legion-notes.md`, which agents read. Do not add a property for each decision.
+A settings field exists only if a script reads it. Everything else is a plain-words preference in the owner's `notes.md`, which agents read. Do not add a property for each decision.
 
 - **Legion runs in Python.** The only PowerShell runtime script is the Windows bootstrap `install.ps1` (5.1 and 7). Its bootstrap tests and their support scripts remain temporarily.
 - **Safe to run again.** Every script checks before it acts; a repeat prints `skip: <what> (already done)` and changes nothing.
@@ -47,7 +47,7 @@ Versions and the changelog are made by the release workflow. Task branches and p
 
 ## Tests
 
-Tests never call real `az`, `claude`, `codex`, `copilot`, winget or the network. Use the fakes in `tests/` and replace download functions.
+Unit tests never call real `az`, `claude`, `codex`, `copilot`, winget or the network; the integration suite and the opt-in playground are the deliberate exceptions. Use the fakes in `tests/` and replace download functions.
 
 Python uses uv only (Python >=3.12). The root `pyproject.toml` holds the tool settings, including standard-mode Pyright. From the repository root, set `UV_PROJECT_ENVIRONMENT` to an absolute path outside the plugin cache, such as `(Join-Path $PWD '.legion/temp/python/env')`. Before pytest, set `LEGION_TEST_PWSH` to the absolute pwsh path, such as `(Get-Command pwsh).Source`.
 

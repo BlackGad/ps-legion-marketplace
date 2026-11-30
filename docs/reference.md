@@ -56,14 +56,6 @@ The worker checks the registered stable release, enabled plugin, installed comma
 
 The result records a successful restart when the replacement overseer takes the lease within 90 seconds. The resumed overseer uses `legion lease take --tool <tool> --account <id>` with the same tool and account as before the restart, then reports the result on every connected channel. The explicit identity also works with a 0.24.0 launcher registration, which records only the PID. If the relaunch exits early or misses the deadline, the worker tries the configured Telegram destinations directly and records the outcome of each send as a count in the local result. For manual recovery, open Legion in the same repository and read the saved handoff. Worker diagnostics, including import errors during startup, are in `<home>/.legion/temp/self-update.err`. The temporary uv recovery copy also lives under `<home>/.legion/temp/`.
 
-When the installed version is 0.23.1, give the running overseer this command or point it to this guide in the checkout. It starts the same update command from the newer release with uvx. Run it from the launched overseer's repository after a release with self-update is published.
-
-```text
-uvx --isolated --refresh-package legion --from "legion[mcp] @ git+https://github.com/BlackGad/ps-legion-marketplace.git@stable#subdirectory=plugins/legion" legion update --self --yes
-```
-
-For a checkout, use `uvx --isolated --from "<checkout>/plugins/legion[mcp]" legion update --self --yes --source "<checkout>"`. The 0.23.1 launcher may report the planned stop as a failure with exit code 143 on Linux or 15 on Windows. Check `.legion/temp/self-update.log` for the update result.
-
 ### Installer parameters
 
 For macOS and Linux shell options, put arguments after `sh -s --`:
@@ -89,7 +81,7 @@ For options, use the script-block form in Windows PowerShell.
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.ps1))) -Update -DryRun
 ```
 
-`-Source <source>` in PowerShell and `--source <source>` in the POSIX bootstrap select a GitHub marketplace or a local checkout for install and update. The default is `BlackGad/ps-legion-marketplace`. To test a checkout on Linux, run `sh /work/legion/install.sh --source /work/legion`. Legion applies changes to an explicitly selected checkout even when its version stays the same. A repeat with identical contents and registrations does no work. `-HomeRoot <folder>` uses that folder as the home for `~/.legion` and the files the installer writes, for a test or an alternate home; the default is your real home. `-Ref release|main` picks the track (default `release`, the `stable` branch). To follow `main`, add `-Ref main` to the install line; to switch tracks, select the desired source and ref explicitly. The catalog comes from the bundled `tools.json` for the default source on the release track, and from the remote `tools.json` of the chosen source and branch otherwise (`-Ref main` included); a local checkout as source uses its own file. Remote dry runs read it once. The shared catalog stays readable by the 0.23.1 installer.
+`-Source <source>` in PowerShell and `--source <source>` in the POSIX bootstrap select a GitHub marketplace or a local checkout for install and update. The default is `BlackGad/ps-legion-marketplace`. To test a checkout on Linux, run `sh /work/legion/install.sh --source /work/legion`. Legion applies changes to an explicitly selected checkout even when its version stays the same. A repeat with identical contents and registrations does no work. `-HomeRoot <folder>` uses that folder as the home for `~/.legion` and the files the installer writes, for a test or an alternate home; the default is your real home. `-Ref release|main` picks the track (default `release`, the `stable` branch). To follow `main`, add `-Ref main` to the install line; to switch tracks, select the desired source and ref explicitly. The catalog comes from the bundled `tools.json` for the default source on the release track, and from the remote `tools.json` of the chosen source and branch otherwise (`-Ref main` included); a local checkout as source uses its own file. Remote dry runs read it once.
 
 Run `legion add <tool> [--id <id>]` to create an account in `~/.legion/agents/<id>`. Run the login command shown in the results and sign in once. Start the overseer with `legion --account <id>` or `legion pick`. Setup installs a missing CLI and installs legion in accounts that need it under the same approval. Use `legion update` to upgrade an installed copy. The matching tool's account guide also describes configuring an existing account's CLI program.
 
