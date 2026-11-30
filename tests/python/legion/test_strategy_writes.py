@@ -468,6 +468,68 @@ def finish(repo: Path, item: dict[str, Any], target: dict[str, Any]) -> dict[str
     return write(repo, "goals_write", action="move", item={**item, "status": "done"}, target=target)["item"]
 
 
+@pytest.mark.parametrize(("number", "status"), [("1", "done"), ("2", "dropped")])
+def test_close_task_archives_only_that_task(repo: Path, mode: Mode, number: str, status: str) -> None:
+    owner = owner_of(repo, mode)
+    state = repo / ".legion/state"
+    tasks = f"goals/{GOAL}/milestones/{DOCS}/tasks"
+    task = stored(repo, f"{tasks}/{number}.json")
+    target = {"kind": "task"}
+    if status == "dropped":
+        task = write(repo, "goals_write", action="move", item={**task, "status": "dropped"}, why="out of scope", target=target)["item"]
+    now = datetime.now(UTC)
+    history_path = state / "history" / f"goals-{now.year}.md"
+    before_rows = history_path.read_text(encoding="utf-8").splitlines() if history_path.is_file() else []
+    order = stored(repo, f"{tasks}/order.json")
+    before = commits(owner)
+
+    receipt = write(repo, "goals_write", action="close", item=task, why="request settled", target=target)
+
+    assert receipt == {"id": number, "outcome": status}
+    assert commits(owner) == before + 1
+    assert subject(owner) == f'goals: close "{task["title"]}"'
+    assert not (state / tasks / f"{number}.json").exists()
+    assert stored(repo, f"{tasks}/order.json") == [entry for entry in order if entry != number]
+    assert (state / tasks / "2.1.json").is_file()
+    rows = history_path.read_text(encoding="utf-8").splitlines()
+    assert rows[:-1] == before_rows or (not before_rows and len(rows) == 3)
+    date = now.date().isoformat()
+    assert rows[-1] == f"| {number} | task | {task['title']} | Publish guide | {date} | {status} | request settled | - |"
+    goals = write(repo, "goals", action="list", all=True)
+    assert goals["problems"] == []
+    assert {"id": number, "kind": "task", "title": task["title"], "date": date, "outcome": status, "why": "request settled"} in goals["closed"]
+
+
+@pytest.mark.parametrize(("milestone", "number", "status"), [(REVIEW, "1", "planned"), (DOCS, "2", "active"), (DOCS, "3", "waiting")])
+def test_close_unfinished_task_reports_one_plain_error(repo: Path, mode: Mode, milestone: str, number: str, status: str) -> None:
+    owner = owner_of(repo, mode)
+    task = stored(repo, f"goals/{GOAL}/milestones/{milestone}/tasks/{number}.json")
+    before, head = snapshot(repo), git(owner, "rev-parse", "HEAD")
+
+    failed, message = call(repo, "goals_write", {"action": "close", "item": task, "why": "settled", "target": {"kind": "task"}})
+
+    assert failed
+    assert message == f"Error executing tool goals_write: cannot move task from {status} to closed"
+    assert snapshot(repo) == before
+    assert git(owner, "rev-parse", "HEAD") == head
+
+
+def test_close_milestone_removes_its_remaining_tasks(repo: Path, mode: Mode) -> None:
+    owner = owner_of(repo, mode)
+    path = f"goals/{GOAL}/milestones/{REVIEW}"
+    milestone = finish(repo, stored(repo, f"{path}/milestone.json"), {"kind": "milestone"})
+    history_file = f"goals-{datetime.now(UTC).year}.md"
+    target = {"kind": "milestone", "historyFile": history_file}
+    before = commits(owner)
+    assert (repo / ".legion/state" / path / "tasks/1.json").is_file()
+
+    receipt = write(repo, "goals_write", action="close", item=milestone, why="shipped", target=target)
+
+    assert receipt == {"id": REVIEW, "outcome": "done"}
+    assert not (repo / ".legion/state" / path).exists()
+    assert commits(owner) == before + 1
+
+
 def test_goal_closes_once_its_milestones_are_closed(repo: Path, mode: Mode) -> None:
     owner = owner_of(repo, mode)
     history_file = f"goals-{datetime.now(UTC).year}.md"

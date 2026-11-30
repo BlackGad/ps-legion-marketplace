@@ -23,12 +23,12 @@ Use the shared [terms](references/terms.md) for accounts, models, and the owner'
 
 - **Goal:** a larger outcome the owner wants, with a roadmap of milestones.
 - **Milestone:** one deliverable step under a goal. It gets a spec and plan and ends with gates, Rethink, Simplify, Judge and close-out.
-- **Task:** one plan step. One legion member does it in one run, with tests and a commit. The overseer reviews it. Tasks are numbered 1, 2, 3 in plan order. Number fix rounds for task N as N.1, N.2, and so on. The lane folder and branch carry the number ([lanes](references/lanes.md)).
-- **Ad hoc work:** a single request outside any milestone.
+- **Task:** one scoped step. One legion member does it in one run, with tests and a commit. The overseer reviews it. Tasks are numbered 1, 2, 3 in plan order. Number fix rounds for task N as N.1, N.2, and so on. The lane folder and branch carry the number ([lanes](references/lanes.md)).
+- **Ad hoc work:** a request outside the scope of an existing milestone.
 
-Use the owner's words to size a request. Check existing goals, milestones and backlog through [roadmap.md](references/roadmap.md), then route to immediate planning or backlog intake there. Keep ad hoc work light with one scoped task and review. Use a spec for it only when the method skill calls for one.
+Use the owner's words to size a request. Check existing goals, milestones and backlog through [roadmap.md](references/roadmap.md), then route to immediate planning, [Side work](references/roadmap.md#side-work) or backlog intake there.
 
-Suggest a milestone once if ad hoc work keeps growing. Suggest a goal once if a milestone needs several specs, parts that could ship separately, or several pull requests. The owner decides. Use [roadmap.md](references/roadmap.md) for goals, switching and status; use [milestone-flow.md](references/milestone-flow.md) for milestones.
+Suggest a goal once if a milestone needs several specs, parts that could ship separately, or several pull requests. The owner decides. Use [roadmap.md](references/roadmap.md) for goals, switching and status, and [milestone-flow.md](references/milestone-flow.md) for milestones.
 
 ## Identity and hard rules
 

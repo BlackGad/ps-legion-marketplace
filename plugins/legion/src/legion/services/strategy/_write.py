@@ -356,7 +356,11 @@ def _archive(state: Path, place: Place, old: Any, outcome: str, why: str, link: 
     if place.kind == "backlog":
         _add_history(state, change, "backlog", [old.id, old.title, date, outcome, why], now)
     else:
-        parent = "-" if place.kind == "goal" else _stored(_place(state, "goal", place.goal), missing=f"item {place.goal} not found").title
+        parent = "-"
+        if place.kind == "task":
+            parent = _stored(_place(state, "milestone", place.milestone, place.goal), missing=f"item {place.milestone} not found").title
+        elif place.kind == "milestone":
+            parent = _stored(_place(state, "goal", place.goal), missing=f"item {place.goal} not found").title
         _add_history(state, change, "goals", [old.id, place.kind, old.title, parent, date, outcome, why, link], now)
     _remove(state, place, change)
 
@@ -396,20 +400,18 @@ def _move(state: Path, group: str, kind: str, raw: dict[str, object], why: Optio
 
 
 def _close(state: Path, group: str, kind: str, raw: dict[str, object], why: Optional[str], history_file: Optional[str]) -> Outcome:
-    if kind == "task":
-        raise StrategyError("tasks close with their milestone")
-    place = _place(state, kind, _text(raw.get("id")), _text(raw.get("goalId")), None)
+    place = _place(state, kind, _text(raw.get("id")), _text(raw.get("goalId")), _text(raw.get("milestoneId")))
     old = _stored(place)
     if _parse(kind, raw, status=old.status, waitingOn=getattr(old, "waiting_on", None)).revision != old.revision:
         raise StrategyError(STALE)
-    if kind != "backlog" and old.status != "done":
+    if kind != "backlog" and old.status != "done" and not (kind == "task" and old.status == "dropped"):
         raise StrategyError(f"cannot move {kind} from {old.status} to closed")
     if not (why and why.strip()):
         raise StrategyError("a reason is required")
-    link = "-" if kind == "backlog" else _history_link(state, history_file)
+    link = _history_link(state, history_file) if kind in ("goal", "milestone") else "-"
     _check_children(place, old)
     change = Change()
-    outcome = "removed" if kind == "backlog" else "done"
+    outcome = "removed" if kind == "backlog" else old.status
     _archive(state, place, old, outcome, why, link, change)
     return Outcome({"id": old.id, "outcome": outcome}, f'{group}: close "{old.title}"', change=change)
 
