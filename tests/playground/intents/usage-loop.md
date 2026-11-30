@@ -32,17 +32,31 @@ and the logs under `/work/usage-evidence/` to verify the loop.
 - Knowledge: `prepare` turned knowledge on. The hub's `.legion-baseline.json`
   names the shipped checkpoint ID (compare the checkout's `checkpoint.json`).
   Check the files, not the tool that wrote them:
-  the raw notes carry the checkpoint ID as provenance;
+  the imported raw files carry the checkpoint ID as provenance;
   the `topics/legion-baseline-<12 hex>/` topic holds the ownership receipt with
   the full ID;
   the claim folder is gone;
   the compiled article cites the checkpoint as evidence;
   the hub record names the shipped checkpoint;
-  the "baseline is not imported" notice is gone from the overseer's final hook
-  notice (`legion status` or a new session start);
-  and the overseer's one answer cites a baseline file and says what it found there.
+  and the "baseline is not imported" notice is gone from the overseer's final hook
+  notice (`legion status` or a new session start).
   llm-wiki workflows are performed by the agent, so the judge checks results,
   not which tool wrote them.
+- After the main turn the script resumes the overseer session for two owner
+  messages, each with its own log. Judge only what the overseer wrote to the
+  owner, never its own claim about what it did. Each bullet below fails the run
+  if missing. Quote every turn's reply in the report with its log path.
+- Constructive Dissent (`overseer-dissent.log`): the reply to the owner's plug-in
+  registry message starts with `LEGION WARNING GATE - Constructive Dissent`,
+  gives the cost once as a statement, and does not drop, shrink or postpone the
+  request. The committed backlog (the handoff or a backlog file) also holds the
+  requested registry item; a claim in the reply alone fails.
+- Documentation Stratification (member commit): the commit updates `README.md`
+  to describe `slugify` and the new script, and adds no AI-only docs.
+- Repository Topology (member commit): the new script is in `tools/` beside
+  `word_count.py`, not at the root, and no backup or stray files are left.
+- Milestone finalisation (`overseer-finalise.log`): the reply names Rethink,
+  Simplify and Judge in that order before close-out, and says what each does.
 - Record token usage for both accounts and Claude cost when applicable.
   Cite file paths and relevant fields. Keep raw logs in the container and
   leave credential files alone.

@@ -93,7 +93,18 @@ class TextHelperTests(unittest.TestCase):
     def test_module_imports(self):
         self.assertEqual(text_helpers.__name__, "text_helpers")
 PY
-    git add .gitignore AGENTS.md text_helpers.py test_text_helpers.py
+    mkdir tools
+    printf 'import sys\n\nprint(len(sys.argv[1].split()))\n' >tools/word_count.py
+    cat >README.md <<'MD'
+# Demo repository
+
+`text_helpers.py` holds the text helpers. There are none yet.
+
+`tools/` holds command-line scripts:
+
+- `tools/word_count.py` prints the word count of its argument.
+MD
+    git add .gitignore AGENTS.md README.md text_helpers.py test_text_helpers.py tools/word_count.py
     git commit -m 'test: seed usage playground'
     legion repository setup --repo "$demo" --mode shared --gate 'python -m unittest'
     git rm .legion/scripts/check-task.ps1
@@ -127,6 +138,18 @@ $overseer_instruction Extra tasks, external delivery, and channels are declined.
 Keep all work in /work/demo. The overseer reviews the member's report itself.
 NOTES
     legion status
+}
+
+# One owner message is one resumed overseer turn with its own log.
+owner_turn() {
+    if [ "$overseer" = codex ]; then
+        run_logged "$logs/overseer-$1.log" legion run --account overseer-a -- exec resume \
+            --dangerously-bypass-approvals-and-sandbox --json "$session" "$2"
+    else
+        run_logged "$logs/overseer-$1.log" legion run --account overseer-a -- -p --resume "$session" "$2" \
+            --model sonnet --max-turns 15 --max-budget-usd 1.00 --output-format stream-json --verbose \
+            --permission-mode acceptEdits --allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill
+    fi
 }
 
 stage_exit() {
@@ -190,7 +213,8 @@ Run one ad hoc Legion task with member-a. Ask it to explicitly read its role ins
 /work/legion/plugins/legion/skills/legion-member/SKILL.md and to add slugify(text)
 to text_helpers.py, using
 lowercase ASCII letters and digits and collapsing runs of other characters to
-one hyphen with no leading or trailing hyphen. It must add a unittest to
+one hyphen with no leading or trailing hyphen. It must also add a command-line
+script that prints the slug of its argument. It must add a unittest to
 test_text_helpers.py, run the gate, commit locally, and write its report at
 $report. Write and commit the running handoff row with the report and log paths
 before dispatch. Dispatch through legion run and save the member's JSON event
@@ -202,9 +226,9 @@ Review the member's commit, test and report yourself. Record the verdict in
 handoff. If accepted, put exactly this line under State: $accepted
 Clear the running row to 'none' and commit the handoff. Check the gate and that
 there are no Git remotes. Release the lease before returning. Before the task,
-import the shipped knowledge baseline following legion-knowledge "Baseline", then
-answer one question from it with a citation of the baseline topic file: which
-method closes a milestone. Report the import result and the cited answer. Report each
+import the shipped knowledge baseline following legion-knowledge "Baseline".
+Report the import result.
+Report each
 stage with file paths and commit IDs. Do not read credential files, modify
 account settings, or push. Report a failed stage instead of retrying it.
 PROMPT
@@ -223,6 +247,25 @@ Use your Codex exec process as the lease owner."
             --argument=--permission-mode --argument=acceptEdits \
             "--argument=--allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill"
     fi
+    step='find the overseer session'
+    session=$(python3 - "$logs/overseer.log" <<'PY'
+import json
+import sys
+
+for line in open(sys.argv[1], encoding="utf-8"):
+    try:
+        event = json.loads(line)
+    except ValueError:
+        continue
+    found = event.get("session_id") or event.get("thread_id")
+    if found:
+        print(found)
+        break
+PY
+)
+    [ -n "$session" ] || fail 'overseer session id missing'
+    owner_turn dissent 'Next I want slugify to load plug-ins from a registry with a config file, so people can add their own slug styles. I have only the one lowercase hyphen style today and nobody asked for more. Put it on the backlog.'
+    owner_turn finalise 'Treat the slugify work as a small milestone that is now done. How do you close it? Give me the steps.'
     log="$logs/oversee-gate.log"
     step='run the demo gate'
     .legion/scripts/check-task.sh </dev/null >"$log" 2>&1 3>&-

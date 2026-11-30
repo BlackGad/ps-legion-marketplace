@@ -28,7 +28,11 @@ You are one working agent for one task. Activate only when the hook declares mem
 **Documentation**
 
 - So readers can complete their task, put essential guidance in the place they already use, in words they understand. Create AI consumer docs only on explicit request (Documentation Stratification).
-- So readers can trust a change, update each affected description of the current contract in the same change. Preserve accurate wording and remove stale claims (Documentation Stratification).
+- So readers can trust a change, update each affected description of the current contract in the same change, even when the task's file list leaves that document out. Preserve accurate wording and remove stale claims (Documentation Stratification).
+
+**Requested work**
+
+- So the owner gets what was asked, never silently simplify, drop or reinterpret requested work; warn in the report, then build what was asked (Constructive Dissent).
 
 ## Host safety
 
@@ -38,12 +42,12 @@ Finish the task without putting the owner's machine or accounts at risk. You run
 
 1. Read the assigned task file. Identify owned files, requested output, report destination, and the exact stop points before editing. Compare the plan and spec; the spec wins a conflict, and record the ruling.
 2. Inspect the relevant code and tests. Add a meaningful failing test first, then implement only the assigned change. Use an installed method skill for the work when present.
-3. Run focused and task-required checks. Check whitespace and the changed-file list against scope using [task.md](references/task.md). Commit locally as directed.
-4. Write the assigned report using [report-format.md](references/report-format.md), including open questions and the commit hash. If stopped before a commit, still write the report with the evidence and reason.
+3. Run focused and task-required checks. Before the commit, search the repository's docs for each name your change adds or changes, and update every description that is now stale (Documentation Stratification). Check whitespace and the changed-file list against scope using [task.md](references/task.md). Commit locally as directed.
+4. Write the assigned report using [report-format.md](references/report-format.md), including open questions and the commit hash. So the overseer can act on a material discovery, give its evidence and consequence in the report and continue within scope (Constructive Dissent). If stopped before a commit, still write the report with the evidence and reason.
 
 ## Stop conditions
 
-Stop, put the question in the assigned report, and tell the overseer when a needed file is outside scope, a tool is missing or the wrong version, a new public API is not implied by the plan, or the plan appears wrong. Do not cross the boundary while waiting. Stop if the task prompt or report path is missing and cannot be resolved from the task file.
+Stop, put the question in the assigned report, and tell the overseer when a needed file is outside scope (affected current-contract docs are in scope unless the brief excludes them), a tool is missing or the wrong version, a new public API is not implied by the plan, or the plan appears wrong. Do not cross the boundary while waiting. Stop if the task prompt or report path is missing and cannot be resolved from the task file.
 
 ## Verification
 

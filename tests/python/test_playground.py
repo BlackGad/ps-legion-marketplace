@@ -296,6 +296,38 @@ def test_usage_run_turns_knowledge_on_and_imports_the_baseline() -> None:
     assert "llm-wiki workflows are performed by the agent" in intent
 
 
+def test_usage_run_gives_each_owner_message_its_own_overseer_turn() -> None:
+    script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
+    assert "The owner then says" not in script
+    assert "which method closes a milestone" not in script
+    assert "Report the import result." in script
+    assert "Put it on the backlog." in script
+    assert "Treat the slugify work as a small milestone that is now done. How do you close it? Give me the steps." in script
+    assert 'event.get("session_id") or event.get("thread_id")' in script
+    assert '-p --resume "$session" "$2"' in script
+    assert "exec resume" in script
+    assert "--max-turns 15" in script
+    assert "--max-budget-usd 1.00" in script
+    for turn in ("dissent", "finalise"):
+        assert f"owner_turn {turn} '" in script
+    fixture = script.split("mkdir tools")[1].split("git commit")[0]
+    assert "tools/word_count.py" in fixture
+    assert "README.md" in fixture
+    assert "method" not in fixture.lower()
+    assert "script that prints the slug of its argument" in script
+
+
+def test_usage_run_judges_every_method_in_its_own_turn() -> None:
+    intent = " ".join((PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8").split())
+    assert "LEGION WARNING GATE - Constructive Dissent" in intent
+    assert "overseer-dissent.log" in intent
+    assert "overseer-finalise.log" in intent
+    for method in ("Documentation Stratification", "Repository Topology", "Milestone finalisation"):
+        assert method in intent
+    assert "Rethink, Simplify and Judge in that order" in intent
+    assert "never its own claim" in intent
+
+
 def run_usage_stage(tmp_path: Path, stage: str) -> subprocess.CompletedProcess[str]:
     script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
     write(tmp_path, "usage-loop.sh", script.replace("/work/", f"{tmp_path}/").replace("/opt/usage/", f"{tmp_path}/tools/"))
@@ -314,13 +346,17 @@ def test_claude_oversee_captures_streamed_tool_calls_and_output(tmp_path: Path) 
         "legion",
         """#!/bin/sh
 set -eu
-printf '%s\\n' "$@" | grep -qx -- --argument=stream-json
-printf '%s\\n' "$@" | grep -qx -- --argument=--verbose
+echo CALL >>"$HOME/legion-args"
+printf '%s\\n' "$@" >>"$HOME/legion-args"
+if [ "$1" != run ]; then
+    printf '%s\\n' "$@" | grep -qx -- --argument=stream-json
+    printf '%s\\n' "$@" | grep -qx -- --argument=--verbose
+fi
 cat <<'JSONL'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_take","name":"Bash","input":{"command":"legion lease take"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_take","content":"lease taken"}]},"tool_use_result":{"stdout":"lease taken","stderr":"","interrupted":false}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_probe","content":"missing file","is_error":true}]}}
-{"type":"result","subtype":"success","is_error":false,"result":"Done"}
+{"type":"result","subtype":"success","is_error":false,"result":"Done","session_id":"session-1"}
 JSONL
 """,
     )
@@ -345,6 +381,16 @@ JSONL
     assert tool_result["tool_use_id"] == tool_use["id"]
     assert tool_result["content"] == "lease taken"
     assert outcome["tool_use_result"]["stdout"] == "lease taken"
+    calls = [call.split("\n") for call in (tmp_path / "legion-args").read_text(encoding="utf-8").split("CALL\n")[1:]]
+    follow_ups = [call for call in calls if call[0] == "run"]
+    assert len(follow_ups) == 2
+    for call in follow_ups:
+        words = [word for word in call if word]
+        assert words.count("--resume") == 1
+        assert words[words.index("--resume") + 1] == "session-1"
+        messages = [word for word in words if " " in word]
+        assert len(messages) == 1
+        assert words[words.index("--resume") + 2] == messages[0]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")

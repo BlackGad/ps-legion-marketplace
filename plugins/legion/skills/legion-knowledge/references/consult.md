@@ -8,4 +8,4 @@ For tool operations, read `skills/legion-<agent.tool>/SKILL.md` using the select
 
 Query the selected topic with `--wiki <topic>` and use only evidence from it. Read Markdown directly if the plugin resolves a different path or the topic is unregistered. In Codex or Copilot without the wiki plugin, follow [no-plugin.md](no-plugin.md).
 
-When planning, the overseer reads the Method index in the completed baseline's imported `project-knowledge.md` to choose methods. Open a full method only when the task falls within its scope. Turn what applies into concrete instructions in the member's prompt. Members never open methods. The baked skill rules apply even without knowledge.
+When planning, when an item is added to the backlog, or when a milestone is named or started, the overseer reads the Method index in the completed baseline's imported `project-knowledge.md` to choose methods. Open a full method only when the task falls within its scope. Turn what applies into concrete instructions in the member's prompt. Members never open methods. The baked skill rules apply even without knowledge.
