@@ -12,7 +12,7 @@ Follow the [dispatch checklist](task-loop.md#dispatch-checklist) before using `l
 
 Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` with `list` or `show`. Supply `id` for `show`. The JSON matches `legion goals list|show` and `legion backlog list|show` with `--json` and optional `--all`. Use a goal ID or a unique title fragment for `goals show`, and the item ID for `backlog show`. `list` gives IDs and order; `show` supplies the item detail. Child lists may be `null` when not loaded or `[]` when empty. Read `problems` before acting. `all=true` includes the history index, which holds archived summaries.
 
-For changes, use `goals_write(action, item, repo?, why?, target?)` and `backlog_write(action, item, repo?, why?, target?)`. `repo` selects the checkout. `target` carries `kind` and its parent IDs for add or pick-up where needed. A milestone needs `goalId`; a task needs `goalId` and `milestoneId`. The caller supplies the task's plan number. Use the [strategy schemas](../../../schemas/) for item fields. With MCP unavailable, report that writes are blocked.
+For changes, use `goals_write(action, item, repo?, why?, target?)` and `backlog_write(action, item, repo?, why?, target?)`. `repo` selects the checkout. `target` carries `kind` and its parent IDs for add or pick-up where needed. A milestone needs `goalId`. A task needs `goalId`, `milestoneId` and its plan number in `target.number`. Use the [strategy schemas](../../../schemas/) for item fields. With MCP unavailable, report that writes are blocked.
 
 | Action | What to send and check |
 | --- | --- |
@@ -21,6 +21,10 @@ For changes, use `goals_write(action, item, repo?, why?, target?)` and `backlog_
 | `reorder` | Send the collection scope in `target` (`kind` and parent IDs) and the full replacement order as `target.order`. Use open sibling IDs and include every resident task when ordering tasks. |
 | `close` | Send the full stored item at its read revision. For a done goal or milestone name the existing history file inside `state/history/` as `target.historyFile`. For backlog removal supply `why`. Check the returned closure receipt. Tasks have no close: drop one with `move` to `dropped` and a `why`; tasks leave with their milestone. |
 | `pick_up` | Use `backlog_write` with the full source item at its read revision, `target` for kind and parents, and the target creation fields. Check `fromBacklog`, source removal and the history receipt. |
+
+To create task 2.2, call `goals_write` with `action: "add"`, `item: {"title": "Fix links"}` and `target: {"kind": "task", "goalId": "20261101-100000-a001", "milestoneId": "20261101-100200-b001", "number": "2.2"}`.
+
+To drop task 2.2, call `goals_write` with `action: "move"`, the full item from the last read with `status` changed to `"dropped"`, `target: {"kind": "task"}` and `why: "The existing links already cover this"`. Use `item.reason` for why a request is parked in the backlog and top-level `why` for the reason for an operation such as this drop.
 
 The tools validate and lock changes, commit each effective call in the Git repository that owns `.legion/state`, and skip an identical edit. Use the file tools for Markdown companions and milestone evidence. Keep JSON, order and history indexes under the write tools. Strategy writes require an overseer session, independent of the handoff lease.
 

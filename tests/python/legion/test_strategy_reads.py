@@ -112,6 +112,18 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
     assert tree(repo) == before
 
 
+@pytest.mark.parametrize("words", [("list",), ("show", GOAL)])
+def test_dropped_task_keeps_its_number_and_plan_order_in_text(repo: Path, capsys: pytest.CaptureFixture[str], words: tuple[str, ...]) -> None:
+    state = seed(repo)
+    write_json(state / f"goals/{GOAL}/milestones/{DOCS}/tasks/1.json", item("1", "Write intro", "dropped", goalId=GOAL, milestoneId=DOCS))
+
+    code, out, _ = command(capsys, "goals", *words)
+
+    assert code == 0
+    tasks = [line.strip() for line in out.splitlines() if "task " in line]
+    assert tasks[:2] == ["task 1 Write intro (dropped)", "▶ task 2 Edit"]
+
+
 def test_empty_and_damaged_state_reports_problems(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     legacy = repo / ".legion/state/roadmap/old.md"
     legacy.parent.mkdir(parents=True)

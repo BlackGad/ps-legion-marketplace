@@ -21,12 +21,12 @@ def _status(item: Union[Goal, Milestone, Task]) -> str:
 def _label(item: Union[Goal, Milestone, Task], name: str) -> str:
     marker = {"active": "▶ ", "done": "✓ ", "waiting": "⏸ "}.get(item.status, "")
     text = marker + name
-    if item.external is not None:
+    if isinstance(item, (Goal, Milestone)) and item.external is not None:
         text += f" [{item.external.provider}#{item.external.id}]"
     if item.status == "waiting":
         text += f" (waiting: {item.waiting_on})"
-    elif item.status == "paused":
-        text += " (paused)"
+    elif item.status in ("paused", "dropped"):
+        text += f" ({item.status})"
     return text
 
 

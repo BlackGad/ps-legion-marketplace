@@ -51,7 +51,6 @@ class External(_Model):
 class _Item(_Model):
     title: Title
     revision: Revision
-    external: Optional[External] = None
 
     # Position is kept in the status; the reason exists exactly while the item waits.
     @model_validator(mode="after")
@@ -74,7 +73,11 @@ class Task(_Item):
     milestone_id: TimestampId
 
 
-class Milestone(_Item):
+class _ItemWithExternal(_Item):
+    external: Optional[External] = None
+
+
+class Milestone(_ItemWithExternal):
     id: TimestampId
     status: WorkStatus
     waiting_on: Optional[Words] = None
@@ -87,7 +90,7 @@ class Milestone(_Item):
     queue: Optional[str] = None
 
 
-class Goal(_Item):
+class Goal(_ItemWithExternal):
     id: TimestampId
     status: WorkStatus
     waiting_on: Optional[Words] = None
@@ -96,7 +99,7 @@ class Goal(_Item):
     milestone_order: Optional[list[TimestampId]] = None
 
 
-class BacklogItem(_Item):
+class BacklogItem(_ItemWithExternal):
     id: TimestampId
     status: BacklogStatus
     origin: Words

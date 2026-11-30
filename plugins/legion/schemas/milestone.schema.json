@@ -44,17 +44,6 @@
           "minimum": 1,
           "type": "integer"
         },
-        "external": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/External"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
         "id": {
           "pattern": "^[1-9][0-9]*(\\.[1-9][0-9]*)*$",
           "type": "string"

@@ -450,7 +450,7 @@ def _pick_up(state: Path, raw: dict[str, object], why: Optional[str], target: Ta
         raise StrategyError(STALE)
     assert target.kind is not None
     fields: dict[str, object] = {"title": target.title or old.title}
-    if old.external is not None:
+    if target.kind != "task" and old.external is not None:
         fields["external"] = _dict(old)["external"]
     change = Change()
     _, created = _create(state, target.kind, fields, target, change, from_backlog=old.id)

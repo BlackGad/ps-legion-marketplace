@@ -238,6 +238,22 @@ def test_waiting_needs_a_reason_and_stale_revisions_are_refused(repo: Path, mode
     assert git(owner, "rev-parse", "HEAD") == head
 
 
+@pytest.mark.parametrize("action", ["add", "set"])
+def test_task_write_refuses_external_tag(repo: Path, mode: Mode, action: str) -> None:
+    owner = owner_of(repo, mode)
+    before, head = snapshot(repo), git(owner, "rev-parse", "HEAD")
+    target = {"kind": "task"}
+    if action == "add":
+        target.update(goalId=GOAL, milestoneId=DOCS, number="4")
+        task = {"title": "New task"}
+    else:
+        task = stored(repo, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json")
+
+    refuse(repo, "goals_write", "external", action=action, item={**task, "external": {"provider": "github", "id": "142"}}, target=target)
+    assert snapshot(repo) == before
+    assert git(owner, "rev-parse", "HEAD") == head
+
+
 def test_add_set_and_reorder_commit_one_change_each(repo: Path, mode: Mode, capsys: pytest.CaptureFixture[str]) -> None:
     owner = owner_of(repo, mode)
     goal = write(repo, "goals_write", action="add", item={"title": "New goal"}, target={"kind": "goal"})["item"]
@@ -284,12 +300,17 @@ def test_add_set_and_reorder_commit_one_change_each(repo: Path, mode: Mode, caps
 def test_pick_up_into_each_kind(repo: Path, mode: Mode, target: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
     owner = owner_of(repo, mode)
     source = stored(repo, f"backlog/{ITEM_ONE}.json")
+    source = write(repo, "backlog_write", action="set", item={**source, "external": {"provider": "github", "id": "142"}})["item"]
     before = commits(owner)
     result = write(repo, "backlog_write", action="pick_up", item=source, target=target, why="the owner chose it")
     assert commits(owner) == before + 1
     created = result["item"]
     assert (created["status"], created["fromBacklog"], created["revision"]) == ("planned", ITEM_ONE, 1)
     assert created["title"] == target.get("title", source["title"])
+    if target["kind"] == "task":
+        assert "external" not in created
+    else:
+        assert created["external"] == source["external"]
     assert not (repo / ".legion/state/backlog" / f"{ITEM_ONE}.json").exists()
     assert not (repo / ".legion/state/backlog" / f"{ITEM_ONE}.md").exists()
     assert subject(owner) == f'backlog: pick up "{source["title"]}"'
