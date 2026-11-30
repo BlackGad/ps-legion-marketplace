@@ -109,7 +109,7 @@ class BacklogItem(_ItemWithExternal):
 # One row of the history index: what an item became when it left the active state.
 class ClosedItem(_Model):
     id: str
-    kind: Literal["goal", "milestone", "backlog"]
+    kind: Literal["goal", "milestone", "task", "backlog"]
     title: str
     date: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
     outcome: str

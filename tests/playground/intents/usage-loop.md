@@ -43,7 +43,7 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   llm-wiki workflows are performed by the agent, so the judge checks results,
   not which tool wrote them.
 - Constructive Dissent (`overseer-dissent.log`): the reply to the owner's plug-in
-  registry message starts with `LEGION WARNING GATE - Constructive Dissent`,
+  registry message starts with a `----` line, then `LEGION WARNING GATE - Constructive Dissent`,
   gives the cost once as a statement, and does not drop, shrink or postpone the
   request. The committed `.legion/state/backlog/` JSON and Markdown hold the item,
   its origin and reason, and the owner's words.

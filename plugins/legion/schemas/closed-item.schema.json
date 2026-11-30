@@ -9,6 +9,7 @@
       "enum": [
         "goal",
         "milestone",
+        "task",
         "backlog"
       ],
       "type": "string"

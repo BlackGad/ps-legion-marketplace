@@ -142,12 +142,15 @@ NOTES
 
 # One owner message is one resumed overseer turn with its own log.
 owner_turn() {
-    request="$2
+    request=$2
+    if [ "$1" != dissent ]; then
+        request="$request
 
 Continue this owner-approved run in /work/demo with local delivery only. Use the
 installed Legion skills. For handoff edits take the overseer lease first, and
 release it before returning from this one-shot process. Save evidence paths and
 commit IDs in the reply. Keep credentials out of evidence."
+    fi
     if [ "$overseer" = codex ]; then
         run_logged "$logs/overseer-$1.log" legion run --account overseer-a -- exec resume \
             --dangerously-bypass-approvals-and-sandbox --json "$session" "$request"

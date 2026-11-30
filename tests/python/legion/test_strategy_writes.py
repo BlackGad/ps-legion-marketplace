@@ -302,6 +302,35 @@ def test_task_write_refuses_external_tag(repo: Path, mode: Mode, action: str) ->
     assert git(owner, "rev-parse", "HEAD") == head
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments", "companion"),
+    [
+        ("goals_write", {"item": {"title": "New goal"}, "target": {"kind": "goal"}}, "goals/{id}/goal.md"),
+        (
+            "goals_write",
+            {"item": {"title": "New milestone"}, "target": {"kind": "milestone", "goalId": GOAL}},
+            f"goals/{GOAL}/milestones/{{id}}/milestone.md",
+        ),
+        (
+            "goals_write",
+            {"item": {"title": "New task"}, "target": {"kind": "task", "goalId": GOAL, "milestoneId": DOCS, "number": "4"}},
+            None,
+        ),
+        ("backlog_write", {"item": {"title": "Idea", "origin": "owner", "reason": "later"}}, "backlog/{id}.md"),
+    ],
+    ids=["goal", "milestone", "task", "backlog"],
+)
+def test_add_returns_the_empty_markdown_companion(repo: Path, tool: str, arguments: dict[str, Any], companion: str | None) -> None:
+    result = write(repo, tool, action="add", **arguments)
+
+    if companion is None:
+        assert "markdown" not in result
+    else:
+        path = Path(result["markdown"])
+        assert path == repo / ".legion/state" / companion.format(id=result["item"]["id"])
+        assert path.read_bytes() == b""
+
+
 def test_add_set_and_reorder_commit_one_change_each(repo: Path, mode: Mode, capsys: pytest.CaptureFixture[str]) -> None:
     owner = owner_of(repo, mode)
     goal = write(repo, "goals_write", action="add", item={"title": "New goal"}, target={"kind": "goal"})["item"]
@@ -338,14 +367,15 @@ def test_add_set_and_reorder_commit_one_change_each(repo: Path, mode: Mode, caps
 
 
 @pytest.mark.parametrize(
-    "target",
+    ("target", "companion"),
     [
-        {"kind": "goal", "title": "Docs goal"},
-        {"kind": "milestone", "goalId": GOAL},
-        {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "5"},
+        ({"kind": "goal", "title": "Docs goal"}, "goals/{id}/goal.md"),
+        ({"kind": "milestone", "goalId": GOAL}, f"goals/{GOAL}/milestones/{{id}}/milestone.md"),
+        ({"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "5"}, None),
     ],
+    ids=["goal", "milestone", "task"],
 )
-def test_pick_up_into_each_kind(repo: Path, mode: Mode, target: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
+def test_pick_up_into_each_kind(repo: Path, mode: Mode, target: dict[str, Any], companion: str | None, capsys: pytest.CaptureFixture[str]) -> None:
     owner = owner_of(repo, mode)
     source = stored(repo, f"backlog/{ITEM_ONE}.json")
     source = write(repo, "backlog_write", action="set", item={**source, "external": {"provider": "github", "id": "142"}})["item"]
@@ -355,6 +385,12 @@ def test_pick_up_into_each_kind(repo: Path, mode: Mode, target: dict[str, Any], 
     created = result["item"]
     assert (created["status"], created["fromBacklog"], created["revision"]) == ("planned", ITEM_ONE, 1)
     assert created["title"] == target.get("title", source["title"])
+    if companion is None:
+        assert "markdown" not in result
+    else:
+        path = Path(result["markdown"])
+        assert path == repo / ".legion/state" / companion.format(id=created["id"])
+        assert path.read_bytes() == b""
     if target["kind"] == "task":
         assert "external" not in created
     else:
@@ -430,6 +466,68 @@ def finish(repo: Path, item: dict[str, Any], target: dict[str, Any]) -> dict[str
     # Moves a new item planned -> active -> done through MCP and returns it as stored.
     item = write(repo, "goals_write", action="move", item={**item, "status": "active"}, target=target)["item"]
     return write(repo, "goals_write", action="move", item={**item, "status": "done"}, target=target)["item"]
+
+
+@pytest.mark.parametrize(("number", "status"), [("1", "done"), ("2", "dropped")])
+def test_close_task_archives_only_that_task(repo: Path, mode: Mode, number: str, status: str) -> None:
+    owner = owner_of(repo, mode)
+    state = repo / ".legion/state"
+    tasks = f"goals/{GOAL}/milestones/{DOCS}/tasks"
+    task = stored(repo, f"{tasks}/{number}.json")
+    target = {"kind": "task"}
+    if status == "dropped":
+        task = write(repo, "goals_write", action="move", item={**task, "status": "dropped"}, why="out of scope", target=target)["item"]
+    now = datetime.now(UTC)
+    history_path = state / "history" / f"goals-{now.year}.md"
+    before_rows = history_path.read_text(encoding="utf-8").splitlines() if history_path.is_file() else []
+    order = stored(repo, f"{tasks}/order.json")
+    before = commits(owner)
+
+    receipt = write(repo, "goals_write", action="close", item=task, why="request settled", target=target)
+
+    assert receipt == {"id": number, "outcome": status}
+    assert commits(owner) == before + 1
+    assert subject(owner) == f'goals: close "{task["title"]}"'
+    assert not (state / tasks / f"{number}.json").exists()
+    assert stored(repo, f"{tasks}/order.json") == [entry for entry in order if entry != number]
+    assert (state / tasks / "2.1.json").is_file()
+    rows = history_path.read_text(encoding="utf-8").splitlines()
+    assert rows[:-1] == before_rows or (not before_rows and len(rows) == 3)
+    date = now.date().isoformat()
+    assert rows[-1] == f"| {number} | task | {task['title']} | Publish guide | {date} | {status} | request settled | - |"
+    goals = write(repo, "goals", action="list", all=True)
+    assert goals["problems"] == []
+    assert {"id": number, "kind": "task", "title": task["title"], "date": date, "outcome": status, "why": "request settled"} in goals["closed"]
+
+
+@pytest.mark.parametrize(("milestone", "number", "status"), [(REVIEW, "1", "planned"), (DOCS, "2", "active"), (DOCS, "3", "waiting")])
+def test_close_unfinished_task_reports_one_plain_error(repo: Path, mode: Mode, milestone: str, number: str, status: str) -> None:
+    owner = owner_of(repo, mode)
+    task = stored(repo, f"goals/{GOAL}/milestones/{milestone}/tasks/{number}.json")
+    before, head = snapshot(repo), git(owner, "rev-parse", "HEAD")
+
+    failed, message = call(repo, "goals_write", {"action": "close", "item": task, "why": "settled", "target": {"kind": "task"}})
+
+    assert failed
+    assert message == f"Error executing tool goals_write: cannot move task from {status} to closed"
+    assert snapshot(repo) == before
+    assert git(owner, "rev-parse", "HEAD") == head
+
+
+def test_close_milestone_removes_its_remaining_tasks(repo: Path, mode: Mode) -> None:
+    owner = owner_of(repo, mode)
+    path = f"goals/{GOAL}/milestones/{REVIEW}"
+    milestone = finish(repo, stored(repo, f"{path}/milestone.json"), {"kind": "milestone"})
+    history_file = f"goals-{datetime.now(UTC).year}.md"
+    target = {"kind": "milestone", "historyFile": history_file}
+    before = commits(owner)
+    assert (repo / ".legion/state" / path / "tasks/1.json").is_file()
+
+    receipt = write(repo, "goals_write", action="close", item=milestone, why="shipped", target=target)
+
+    assert receipt == {"id": REVIEW, "outcome": "done"}
+    assert not (repo / ".legion/state" / path).exists()
+    assert commits(owner) == before + 1
 
 
 def test_goal_closes_once_its_milestones_are_closed(repo: Path, mode: Mode) -> None:

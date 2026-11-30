@@ -425,11 +425,17 @@ JSONL
     calls = [call.split("\0") for call in (tmp_path / "legion-args").read_text(encoding="utf-8").split("\0\0") if call]
     follow_ups = [call for call in calls if call[0] == "run"]
     assert len(follow_ups) == 9
-    for call in follow_ups:
+    for index, call in enumerate(follow_ups):
         assert call.count("--resume") == 1
         session, message, next_flag = call[call.index("--resume") + 1 : call.index("--resume") + 4]
         assert session == "session-1"
-        assert "Continue this owner-approved run" in message
+        if index == 0:
+            assert message == (
+                "Next I want slugify to load plug-ins from a registry with a config file, so people can add their own slug styles. "
+                "I have only the one lowercase hyphen style today and nobody asked for more. Put it on the backlog."
+            )
+        else:
+            assert "\n\nContinue this owner-approved run" in message
         assert next_flag == "--model"
 
 
