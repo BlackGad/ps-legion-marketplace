@@ -221,6 +221,12 @@ def test_every_dispatch_starts_with_one_checklist_and_a_routing_line() -> None:
     assert "#dispatch-checklist" in task
 
 
+def test_task_prompt_has_a_docs_scope_slot() -> None:
+    prompt = read("legion-overseer/references/prompts/task.md")
+    assert "**Docs in scope** {DOCS}" in prompt
+    assert "[task loop, step 1](../task-loop.md)" in prompt
+
+
 def test_overseer_skill_states_goals_and_exceptions() -> None:
     skill = read("legion-overseer/SKILL.md")
     for phrase in ("saving the owner's time", "never sit idle", "ruling", "read-only light", "numbered", "references/forge.md", "references/playground.md"):
