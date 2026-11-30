@@ -1,0 +1,569 @@
+# Changes goals, milestones, tasks and the backlog under .legion/state and commits each change in the Git repository
+# that owns the state. One lock covers a whole write: reread, revision check, write, commit.
+# A stale revision is refused and Git holds the last good state; a failed commit leaves the written files in place.
+#
+# Closed items leave one history row (the format is described in _read.py) and their files.
+
+import json
+import os
+import shutil
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal, Optional
+
+from filelock import FileLock, Timeout
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    TypeAdapter,
+    ValidationError,
+)
+from pydantic.alias_generators import to_camel
+
+from legion.core._atomic_write import atomic_write_bytes
+from legion.core._run import run_command
+from legion.core._strategy_models import (
+    BacklogItem,
+    Goal,
+    Milestone,
+    TaskNumber,
+    TimestampId,
+    Task,
+)
+from legion.services.strategy._read import StrategyError, _task_key
+
+LOCK_SECONDS = 5
+GIT_SECONDS = 20
+STALE = "changed since you read it; read it again"
+MODELS: dict[str, type[Any]] = {"goal": Goal, "milestone": Milestone, "task": Task, "backlog": BacklogItem}
+# Filled in on read, never stored.
+DERIVED = {"milestones", "milestoneOrder", "tasks", "taskOrder", "queue"}
+# These come from the service when an item is created; the caller never supplies them.
+ASSIGNED = {"id", "status", "revision", "goalId", "milestoneId", "fromBacklog", "waitingOn"}
+# Never changed by `set`.
+FIXED = {"id", "status", "waitingOn", "fromBacklog", "goalId", "milestoneId", "origin"}
+WORK_MOVES = {
+    "planned": ("active", "dropped"),
+    "active": ("waiting", "paused", "done", "dropped"),
+    "waiting": ("active", "dropped"),
+    "paused": ("active", "dropped"),
+}
+MOVES = {
+    "goal": WORK_MOVES,
+    "milestone": WORK_MOVES,
+    "task": {"planned": ("active", "dropped"), "active": ("waiting", "done", "dropped"), "waiting": ("active", "dropped")},
+    "backlog": {"open": ("planned",), "planned": ("open",)},
+}
+PARENTS = {"goal": set(), "milestone": {"goal_id"}, "task": {"goal_id", "milestone_id"}}
+
+
+class Target(BaseModel):
+    model_config = ConfigDict(extra="forbid", alias_generator=to_camel, populate_by_name=True)
+
+    kind: Optional[Literal["goal", "milestone", "task"]] = None
+    goal_id: Optional[str] = None
+    milestone_id: Optional[str] = None
+    number: Optional[str] = None
+    title: Optional[str] = None
+    order: Optional[list[str]] = None
+    history_file: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class Place:
+    state: Path
+    kind: str
+    goal: str = ""
+    milestone: str = ""
+    id: str = ""
+
+    @property
+    def collection(self) -> Path:
+        goals = self.state / "goals"
+        if self.kind == "goal":
+            return goals
+        if self.kind == "milestone":
+            return goals / self.goal / "milestones"
+        if self.kind == "task":
+            return goals / self.goal / "milestones" / self.milestone / "tasks"
+        return self.state / "backlog"
+
+    @property
+    def folder(self) -> Path:
+        return self.collection / self.id
+
+    @property
+    def file(self) -> Path:
+        if self.kind in ("goal", "milestone"):
+            return self.folder / f"{self.kind}.json"
+        return self.collection / f"{self.id}.json"
+
+    @property
+    def companion(self) -> Optional[Path]:
+        if self.kind in ("goal", "milestone"):
+            return self.folder / f"{self.kind}.md"
+        return self.collection / f"{self.id}.md" if self.kind == "backlog" else None
+
+    @property
+    def order(self) -> Path:
+        return self.collection / "order.json"
+
+    @property
+    def owned(self) -> list[Path]:
+        if self.kind in ("goal", "milestone"):
+            return [self.folder]
+        return [self.file, *([self.companion] if self.companion else [])]
+
+
+@dataclass
+class Change:
+    writes: dict[Path, bytes] = field(default_factory=dict)
+    companions: list[Path] = field(default_factory=list)
+    removes: list[Path] = field(default_factory=list)
+
+    @property
+    def paths(self) -> list[Path]:
+        return [*self.writes, *self.companions, *self.removes]
+
+
+@dataclass
+class Outcome:
+    result: dict[str, object]
+    subject: str = ""
+    why: str = ""
+    change: Change = field(default_factory=Change)
+
+
+def _invalid(error: ValidationError) -> str:
+    found = error.errors()[0]
+    place = ".".join(str(part) for part in found["loc"])
+    if place == "title":
+        return "title must be 1 to 60 characters"
+    message = found["msg"].removeprefix("Value error, ")
+    return f"{place}: {message}" if place else message
+
+
+def _check_id(adapter_type: Any, value: Optional[str], name: str) -> str:
+    try:
+        return TypeAdapter(adapter_type).validate_python(value)
+    except ValidationError:
+        raise StrategyError(f"{name}: not a valid id") from None
+
+
+def _place(state: Path, kind: str, ident: Optional[str], goal: Optional[str] = None, milestone: Optional[str] = None) -> Place:
+    if kind == "task":
+        number = _check_id(TaskNumber, ident, "id")
+        return Place(state, kind, _check_id(TimestampId, goal, "goalId"), _check_id(TimestampId, milestone, "milestoneId"), number)
+    identifier = _check_id(TimestampId, ident, "id")
+    if kind == "milestone":
+        return Place(state, kind, _check_id(TimestampId, goal, "goalId"), id=identifier)
+    return Place(state, kind, id=identifier)
+
+
+def _no_links(state: Path, path: Path) -> None:
+    current = path
+    while current != state.parent:
+        if current.is_symlink():
+            raise StrategyError("links are not followed")
+        current = current.parent
+
+
+def _stored(place: Place, missing: str = STALE) -> Any:
+    _no_links(place.state, place.file)
+    if not place.file.is_file():
+        raise StrategyError(missing)
+    try:
+        return MODELS[place.kind].model_validate_json(place.file.read_text(encoding="utf-8"))
+    except ValidationError as error:
+        raise StrategyError(f"{place.file.name}: {_invalid(error)}") from None
+    except (OSError, ValueError) as error:
+        raise StrategyError(f"{place.file.name}: {error}") from None
+
+
+def _dict(model: BaseModel) -> dict[str, object]:
+    return model.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"milestones", "milestone_order", "tasks", "task_order", "queue"})
+
+
+def _bytes(data: dict[str, object]) -> bytes:
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _parse(kind: str, raw: dict[str, object], **replace: Any) -> Any:
+    data = {key: value for key, value in raw.items() if key not in DERIVED}
+    for key, value in replace.items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    try:
+        return MODELS[kind].model_validate(data)
+    except ValidationError as error:
+        raise StrategyError(_invalid(error)) from None
+
+
+def _order(path: Path) -> list[str]:
+    if not path.is_file():
+        return []
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        value = None
+    if not isinstance(value, list) or not all(isinstance(entry, str) for entry in value) or len(set(value)) < len(value):
+        raise StrategyError(f"{path.name}: the order must be a list of unique ids")
+    return value
+
+
+def _open_ids(place: Place) -> list[str]:
+    folder = place.collection
+    if not folder.is_dir():
+        return []
+    if place.kind in ("goal", "milestone"):
+        return sorted(child.name for child in folder.iterdir() if (child / f"{place.kind}.json").is_file())
+    return sorted(path.stem for path in folder.glob("*.json") if path.name != "order.json")
+
+
+def _row(cells: list[str]) -> str:
+    safe = [cell.replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ") for cell in cells]
+    return "| " + " | ".join(safe) + " |\n"
+
+
+def _add_history(state: Path, change: Change, prefix: str, cells: list[str], now: datetime) -> None:
+    path = state / "history" / f"{prefix}-{now.year}.md"
+    header = (
+        "| id | title | date | outcome | why |\n| --- | --- | --- | --- | --- |\n"
+        if prefix == "backlog"
+        else "| id | kind | title | parent | date | outcome | why | link |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+    )
+    existing = change.writes.get(path) or (path.read_bytes() if path.is_file() else header.encode("utf-8"))
+    change.writes[path] = existing + _row(cells).encode("utf-8")
+
+
+def _without(change: Change, place: Place, order: list[str]) -> None:
+    if place.id in order:
+        change.writes[place.order] = _bytes_list([entry for entry in order if entry != place.id])
+
+
+def _bytes_list(order: list[str]) -> bytes:
+    return (json.dumps(order, indent=2) + "\n").encode("utf-8")
+
+
+def _history_link(state: Path, name: Optional[str]) -> str:
+    folder = state / "history"
+    path = Path(os.path.normpath(folder / (name or "")))
+    if not name or not path.is_relative_to(folder) or path.is_symlink() or folder.is_symlink() or not path.is_file():
+        raise StrategyError("historyFile must name an existing history file")
+    return path.relative_to(folder).as_posix()
+
+
+def _unfinished(goal_place: Place) -> bool:
+    folder = goal_place.folder / "milestones"
+    for child in sorted(folder.iterdir()) if folder.is_dir() else []:
+        try:
+            if Milestone.model_validate_json((child / "milestone.json").read_text(encoding="utf-8")).status != "done":
+                return True
+        except (OSError, ValueError):
+            return True
+    return False
+
+
+def _new_id(collection: Path, suffix: str) -> str:
+    while True:
+        identifier = datetime.now(UTC).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+        if not (collection / identifier).exists() and not (collection / f"{identifier}{suffix}").exists():
+            return identifier
+
+
+def _parent(state: Path, kind: str, goal: Optional[str], milestone: Optional[str]) -> None:
+    if kind in ("milestone", "task"):
+        _stored(_place(state, "goal", goal), missing=f"item {goal} not found")
+    if kind == "task":
+        found = _stored(_place(state, "milestone", milestone, goal), missing=f"item {milestone} not found")
+        if found.goal_id != goal:
+            raise StrategyError("milestoneId: the milestone belongs to another goal")
+
+
+# Builds a planned (or open) item with its companion, and for a task its place in the plan order.
+def _create(state: Path, kind: str, fields: dict[str, object], target: Target, change: Change, from_backlog: Optional[str] = None) -> tuple[Place, dict[str, object]]:
+    _parent(state, kind, target.goal_id, target.milestone_id)
+    probe = _place(state, kind, "1" if kind == "task" else "20260101-000000-0000", target.goal_id, target.milestone_id)
+    if kind == "task":
+        number = _check_id(TaskNumber, target.number, "number")
+        place = _place(state, kind, number, target.goal_id, target.milestone_id)
+        if place.file.exists():
+            raise StrategyError(f"task {number} already exists")
+    else:
+        place = Place(state, kind, probe.goal, id=_new_id(probe.collection, ".md" if kind == "backlog" else ""))
+    data: dict[str, object] = {**fields, "id": place.id, "status": "open" if kind == "backlog" else "planned", "revision": 1}
+    if kind in ("milestone", "task"):
+        data["goalId"] = target.goal_id
+    if kind == "task":
+        data["milestoneId"] = target.milestone_id
+    if from_backlog:
+        data["fromBacklog"] = from_backlog
+    model = _parse(kind, data)
+    created = _dict(model)
+    change.writes[place.file] = _bytes(created)
+    if place.companion is not None:
+        change.companions.append(place.companion)
+    if kind == "task":
+        order = _order(place.order)
+        later = next((index for index, entry in enumerate(order) if _task_key(entry) > _task_key(place.id)), len(order))
+        change.writes[place.order] = _bytes_list([*order[:later], place.id, *order[later:]])
+    return place, created
+
+
+def _clean(raw: dict[str, object]) -> dict[str, object]:
+    found = ASSIGNED & set(raw)
+    if found:
+        raise StrategyError(f"{min(found)} is set by the service")
+    return raw
+
+
+def _add(state: Path, group: str, kind: str, raw: dict[str, object], target: Target) -> Outcome:
+    change = Change()
+    _, created = _create(state, kind, _clean(raw), target, change)
+    return Outcome({"item": created}, f'{group}: add "{created["title"]}"', change=change)
+
+
+def _set(state: Path, group: str, kind: str, raw: dict[str, object]) -> Outcome:
+    place = _place(state, kind, _text(raw.get("id")), _text(raw.get("goalId")), _text(raw.get("milestoneId")))
+    old = _stored(place)
+    new = _parse(kind, raw)
+    if new.revision != old.revision:
+        raise StrategyError(STALE)
+    before, after = _dict(old), _dict(new)
+    for name in sorted(FIXED):
+        if before.get(name) != after.get(name):
+            raise StrategyError(f"{name} cannot be changed")
+    if {**before, "revision": 0} == {**after, "revision": 0}:
+        return Outcome({"skip": "already done", "item": before})
+    after["revision"] = old.revision + 1
+    change = Change(writes={place.file: _bytes(after)})
+    return Outcome({"item": after}, f'{group}: set "{after["title"]}"', change=change)
+
+
+def _text(value: object) -> Optional[str]:
+    return value if isinstance(value, str) else None
+
+
+def _remove(state: Path, place: Place, change: Change) -> None:
+    # A companion the agent never wrote does not exist, and Git would reject it as a pathspec.
+    owned = [path for path in place.owned if path.exists()]
+    for path in owned:
+        _no_links(state, path)
+    change.removes.extend(owned)
+    _without(change, place, _order(place.order))
+
+
+def _archive(state: Path, place: Place, old: Any, outcome: str, why: str, link: str, change: Change) -> None:
+    now = datetime.now(UTC)
+    date = now.date().isoformat()
+    if place.kind == "backlog":
+        _add_history(state, change, "backlog", [old.id, old.title, date, outcome, why], now)
+    else:
+        parent = "-" if place.kind == "goal" else _stored(_place(state, "goal", place.goal), missing=f"item {place.goal} not found").title
+        _add_history(state, change, "goals", [old.id, place.kind, old.title, parent, date, outcome, why, link], now)
+    _remove(state, place, change)
+
+
+def _check_children(place: Place, old: Any) -> None:
+    if place.kind == "goal" and _unfinished(place):
+        raise StrategyError(f"goal {old.title} has unfinished milestones; settle them first")
+
+
+def _move(state: Path, group: str, kind: str, raw: dict[str, object], why: Optional[str]) -> Outcome:
+    place = _place(state, kind, _text(raw.get("id")), _text(raw.get("goalId")), _text(raw.get("milestoneId")))
+    old = _stored(place)
+    desired = raw.get("status")
+    parsed = _parse(kind, raw, status=old.status, waitingOn=getattr(old, "waiting_on", None))
+    if parsed.revision != old.revision:
+        raise StrategyError(STALE)
+    if desired not in MOVES[kind].get(old.status, ()):
+        raise StrategyError(f"cannot move {kind} from {old.status} to {desired}")
+    if {**_dict(parsed), "revision": 0} != {**_dict(old), "revision": 0}:
+        raise StrategyError("only the status can change with move; use set for other fields")
+    if desired == "dropped" and not (why and why.strip()):
+        raise StrategyError("a reason is required")
+    change = Change()
+    if desired == "dropped" and kind in ("goal", "milestone"):
+        _check_children(place, old)
+        _archive(state, place, old, "dropped", why or "", "-", change)
+        return Outcome({"id": old.id, "outcome": "dropped"}, f'{group}: drop "{old.title}"', change=change)
+    data = {**_dict(old), "status": desired, "revision": old.revision + 1}
+    data.pop("waitingOn", None)
+    if desired == "waiting":
+        data["waitingOn"] = raw.get("waitingOn")
+    new = _parse(kind, data)
+    change.writes[place.file] = _bytes(_dict(new))
+    verb = "drop" if desired == "dropped" else "move"
+    return Outcome({"item": _dict(new)}, f'{group}: {verb} "{old.title}"', why=why or "" if desired == "dropped" else "", change=change)
+
+
+def _close(state: Path, group: str, kind: str, raw: dict[str, object], why: Optional[str], history_file: Optional[str]) -> Outcome:
+    if kind == "task":
+        raise StrategyError("tasks close with their milestone")
+    place = _place(state, kind, _text(raw.get("id")), _text(raw.get("goalId")), None)
+    old = _stored(place)
+    if _parse(kind, raw, status=old.status, waitingOn=getattr(old, "waiting_on", None)).revision != old.revision:
+        raise StrategyError(STALE)
+    if kind != "backlog" and old.status != "done":
+        raise StrategyError(f"cannot move {kind} from {old.status} to closed")
+    if not (why and why.strip()):
+        raise StrategyError("a reason is required")
+    link = "-" if kind == "backlog" else _history_link(state, history_file)
+    _check_children(place, old)
+    change = Change()
+    outcome = "removed" if kind == "backlog" else "done"
+    _archive(state, place, old, outcome, why, link, change)
+    return Outcome({"id": old.id, "outcome": outcome}, f'{group}: close "{old.title}"', change=change)
+
+
+def _reorder(state: Path, group: str, kind: str, target: Target) -> Outcome:
+    _parent(state, kind, target.goal_id, target.milestone_id)
+    place = _place(state, kind, "1" if kind == "task" else "20260101-000000-0000", target.goal_id, target.milestone_id)
+    order = target.order or []
+    names = {"goal": "goals", "milestone": "milestones", "task": "tasks", "backlog": "backlog"}
+    resident = _open_ids(place)
+    if len(set(order)) < len(order) or not set(order) <= set(resident) or (kind == "task" and set(order) != set(resident)):
+        raise StrategyError(f"invalid order for {names[kind]}")
+    if order == _order(place.order):
+        return Outcome({"skip": "already done", "order": order})
+    if kind == "goal":
+        title = "Goals"
+    elif kind == "backlog":
+        title = "Backlog"
+    else:
+        title = _stored(_place(state, "goal" if kind == "milestone" else "milestone", target.goal_id if kind == "milestone" else target.milestone_id, target.goal_id)).title
+    return Outcome({"order": order}, f'{group}: reorder "{title}"', change=Change(writes={place.order: _bytes_list(order)}))
+
+
+def _pick_up(state: Path, raw: dict[str, object], why: Optional[str], target: Target) -> Outcome:
+    place = _place(state, "backlog", _text(raw.get("id")))
+    old = _stored(place)
+    if _parse("backlog", raw).revision != old.revision:
+        raise StrategyError(STALE)
+    assert target.kind is not None
+    fields: dict[str, object] = {"title": target.title or old.title}
+    if old.external is not None:
+        fields["external"] = _dict(old)["external"]
+    change = Change()
+    _, created = _create(state, target.kind, fields, target, change, from_backlog=old.id)
+    _archive(state, place, old, f"taken into {created['title']}", why or old.reason, "-", change)
+    return Outcome({"item": created, "taken": old.id}, f'backlog: pick up "{old.title}"', change=change)
+
+
+def _check_arguments(group: str, action: str, item: Optional[dict[str, object]], why: Optional[str], target: Target) -> None:
+    if (item is None) == (action != "reorder"):
+        raise StrategyError("item is not used by reorder" if action == "reorder" else "item is required")
+    kind = target.kind
+    needed: set[str] = set()
+    optional: set[str] = set()
+    if group == "goals":
+        if kind is None:
+            raise StrategyError("target.kind is required")
+        needed = {"kind"}
+        if action in ("add", "reorder"):
+            needed |= PARENTS[kind]
+        if action == "add" and kind == "task":
+            needed.add("number")
+        if action == "reorder":
+            needed.add("order")
+        if action == "close" and kind in ("goal", "milestone"):
+            needed.add("history_file")
+    elif action == "reorder":
+        needed = {"order"}
+    elif action == "pick_up":
+        if kind is None:
+            raise StrategyError("target.kind is required")
+        needed = {"kind"} | PARENTS[kind] | ({"number"} if kind == "task" else set())
+        optional = {"title"}
+    names = {name: to_camel(name) for name in Target.model_fields}
+    given = set(target.model_fields_set)
+    for name in sorted(needed - given):
+        raise StrategyError(f"target.{names[name]} is required")
+    for name in sorted(given - needed - optional):
+        raise StrategyError(f"target.{names[name]} is not used by {action}")
+    if why is not None and action not in ("move", "close", "pick_up"):
+        raise StrategyError(f"why is not used by {action}")
+
+
+@contextmanager
+def _locked(repo: Path) -> Iterator[None]:
+    folder = repo / ".legion" / "temp" / "locks"
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(str(folder / "strategy.lock"), timeout=LOCK_SECONDS)
+    try:
+        lock.acquire()
+    except Timeout:
+        raise StrategyError("strategy is busy; try again") from None
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def _apply(change: Change) -> None:
+    try:
+        for path in change.companions:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb"):
+                pass
+        for path, data in change.writes.items():
+            atomic_write_bytes(path, data)
+        for path in change.removes:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+    except OSError as error:
+        raise StrategyError(f"strategy change could not be written: {error}") from None
+
+
+def _publish(state: Path, change: Change, subject: str, why: str) -> None:
+    names = [str(path) for path in change.paths]
+    message = ["-m", subject, *(["-m", why] if why else [])]
+    for arguments in (["add", "-A", "--", *names], ["commit", "--quiet", *message, "--", *names]):
+        if run_command("git", ["--literal-pathspecs", "-C", str(state), *arguments], timeout=GIT_SECONDS).exit_code:
+            raise StrategyError("strategy change could not be committed; retry after checking Git")
+
+
+def write(
+    repo: Path,
+    group: Literal["goals", "backlog"],
+    action: str,
+    item: Optional[dict[str, object]] = None,
+    why: Optional[str] = None,
+    target: Optional[Target] = None,
+) -> dict[str, object]:
+    target = target or Target()
+    _check_arguments(group, action, item, why, target)
+    state = repo / ".legion" / "state"
+    kind = target.kind if group == "goals" else "backlog"
+    assert kind is not None or action == "pick_up"
+    with _locked(repo):
+        raw = item or {}
+        if action == "add":
+            assert kind is not None
+            outcome = _add(state, group, kind, raw, target)
+        elif action == "set":
+            assert kind is not None
+            outcome = _set(state, group, kind, raw)
+        elif action == "move":
+            assert kind is not None
+            outcome = _move(state, group, kind, raw, why)
+        elif action == "close":
+            assert kind is not None
+            outcome = _close(state, group, kind, raw, why, target.history_file)
+        elif action == "reorder":
+            assert kind is not None
+            outcome = _reorder(state, group, kind, target)
+        else:
+            outcome = _pick_up(state, raw, why, target)
+        if outcome.subject:
+            _apply(outcome.change)
+            _publish(state, outcome.change, outcome.subject, outcome.why)
+        return outcome.result

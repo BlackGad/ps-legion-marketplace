@@ -24,6 +24,8 @@ from legion.core import _process, _stop_event
 from legion.core._home import legion_home
 from legion.services.limits import AccountLimits
 from legion.services.status import StatusReport
+from legion.services.strategy import StrategyError, Target
+from legion.services.strategy import write as write_strategy
 
 # Leave 5 s for serialization within Copilot's documented 30 s default.
 CALL_BUDGET = 25.0
@@ -31,10 +33,10 @@ CALL_BUDGET = 25.0
 STOP_GRACE_SECONDS = 2.0
 
 
-# Members never use status or limits; they may read goals and the backlog.
-def _refuse_member() -> None:
+# Members never use status, limits or the strategy writes; they may read goals and the backlog.
+def _refuse_member(message: str = "Legion members do not use MCP tools") -> None:
     if os.environ.get("LEGION_ROLE") == "member" or os.environ.get("LEGION_TASK"):
-        raise ValueError("Legion members do not use MCP tools")
+        raise ValueError(message)
 
 
 # Each tool call runs the matching CLI as one child process, so cancelling a call means ending that process tree.
@@ -136,6 +138,45 @@ def build(home: Optional[Path] = None) -> FastMCP:
     )
     async def backlog(action: Literal["list", "show"], id: Optional[str] = None, all: bool = False, repo: Optional[str] = None) -> dict[str, object]:
         return await read_strategy("backlog", action, id, all, repo)
+
+    # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
+    async def change_strategy(
+        group: Literal["goals", "backlog"], action: str, item: Optional[dict[str, object]], why: Optional[str], target: Optional[Target], repo: Optional[str]
+    ) -> dict[str, object]:
+        _refuse_member("Legion members cannot write strategy items")
+        root = Path(repo) if repo is not None else Path.cwd()
+        try:
+            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target))
+        except StrategyError as error:
+            raise ValueError(str(error)) from None
+
+    writes = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
+
+    @server.tool(
+        description="Change goals, milestones and tasks and commit it: add, set, move, reorder or close. Send the item as read; target holds kind, parent ids, number, order and historyFile.",
+        annotations=writes,
+    )
+    async def goals_write(
+        action: Literal["add", "set", "move", "reorder", "close"],
+        item: Optional[dict[str, object]] = None,
+        repo: Optional[str] = None,
+        why: Optional[str] = None,
+        target: Optional[Target] = None,
+    ) -> dict[str, object]:
+        return await change_strategy("goals", action, item, why, target, repo)
+
+    @server.tool(
+        description="Change the backlog and commit it: add, set, move, reorder, close or pick_up. Send the item as read; for pick_up target holds kind, parent ids, number and title.",
+        annotations=writes,
+    )
+    async def backlog_write(
+        action: Literal["add", "set", "move", "reorder", "close", "pick_up"],
+        item: Optional[dict[str, object]] = None,
+        repo: Optional[str] = None,
+        why: Optional[str] = None,
+        target: Optional[Target] = None,
+    ) -> dict[str, object]:
+        return await change_strategy("backlog", action, item, why, target, repo)
 
     return server
 
