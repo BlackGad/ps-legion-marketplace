@@ -11,6 +11,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from mcp_protocol_fake import Connection
 from strategy_fixtures import (
+    CLOSED_GOAL,
     DOCS,
     GOAL,
     ITEM_ONE,
@@ -273,6 +274,58 @@ def test_illegal_moves_change_nothing(repo: Path, mode: Mode, kind: str, source:
     assert git(owner, "rev-parse", "HEAD") == head
 
 
+def test_move_milestone_to_a_new_goal_with_its_tasks(repo: Path, mode: Mode) -> None:
+    owner = owner_of(repo, mode)
+    source = f"goals/{GOAL}/milestones"
+    relative = f"{source}/{DOCS}"
+    folder = repo / ".legion/state" / relative
+    milestone = stored(repo, f"{relative}/milestone.json")
+    numbers = stored(repo, f"{relative}/tasks/order.json")
+    tasks = {number: stored(repo, f"{relative}/tasks/{number}.json") for number in numbers}
+    (folder / "milestone.md").write_text("Keep the plan.\n", encoding="utf-8")
+    git(owner, "add", "-A")
+    git(owner, "commit", "--quiet", "-m", "Save the plan")
+    goal = write(repo, "goals_write", action="add", item={"title": "Extracted goal"}, target={"kind": "goal"})["item"]
+    sibling = write(repo, "goals_write", action="add", item={"title": "First"}, target={"kind": "milestone", "goalId": goal["id"]})["item"]
+    write(repo, "goals_write", action="reorder", target={"kind": "milestone", "goalId": goal["id"], "order": [sibling["id"]]})
+    target = {"kind": "milestone", "goalId": goal["id"]}
+    before = commits(owner)
+
+    refuse(repo, "goals_write", "changed since you read it; read it again", action="move", item={**milestone, "revision": 7}, target=target)
+    moved = write(repo, "goals_write", action="move", item=milestone, target=target)["item"]
+
+    destination = f"goals/{goal['id']}/milestones"
+    moved_path = f"{destination}/{DOCS}"
+    assert moved == {**milestone, "goalId": goal["id"], "revision": milestone["revision"] + 1}
+    assert stored(repo, f"{moved_path}/milestone.json") == moved
+    assert not folder.exists()
+    assert (repo / ".legion/state" / moved_path / "milestone.md").read_text(encoding="utf-8") == "Keep the plan.\n"
+    assert stored(repo, f"{source}/order.json") == [REVIEW]
+    assert stored(repo, f"{destination}/order.json") == [sibling["id"]]
+    assert stored(repo, f"{moved_path}/tasks/order.json") == numbers
+    for number, task in tasks.items():
+        assert stored(repo, f"{moved_path}/tasks/{number}.json") == {**task, "goalId": goal["id"], "revision": task["revision"] + 1}
+    assert write(repo, "goals", action="show", id=goal["id"])["problems"] == []
+    refuse(repo, "goals_write", "changed since you read it; read it again", action="move", item=milestone, target=target)
+    assert commits(owner) == before + 1
+    assert git(owner, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("destination", [NEW_GOAL, CLOSED_GOAL], ids=["missing", "closed"])
+def test_move_milestone_refuses_a_goal_that_is_no_longer_open(repo: Path, mode: Mode, destination: str) -> None:
+    owner = owner_of(repo, mode)
+    milestone = stored(repo, f"goals/{GOAL}/milestones/{DOCS}/milestone.json")
+    before, head = snapshot(repo), git(owner, "rev-parse", "HEAD")
+    target = {"kind": "milestone", "goalId": destination}
+
+    failed, message = call(repo, "goals_write", {"action": "move", "item": milestone, "target": target})
+
+    assert failed
+    assert message == f"Error executing tool goals_write: item {destination} not found"
+    assert snapshot(repo) == before
+    assert git(owner, "rev-parse", "HEAD") == head
+
+
 def test_waiting_needs_a_reason_and_stale_revisions_are_refused(repo: Path, mode: Mode) -> None:
     owner = owner_of(repo, mode)
     head = git(owner, "rev-parse", "HEAD")
@@ -528,6 +581,79 @@ def test_close_milestone_removes_its_remaining_tasks(repo: Path, mode: Mode) -> 
     assert receipt == {"id": REVIEW, "outcome": "done"}
     assert not (repo / ".legion/state" / path).exists()
     assert commits(owner) == before + 1
+
+
+@pytest.mark.parametrize("kind", ["goal", "milestone"])
+def test_close_dropped_goal_or_milestone_archives_its_reason(repo: Path, mode: Mode, kind: str) -> None:
+    owner = owner_of(repo, mode)
+    _, dropped, _ = prepare(repo, owner, kind, "dropped")
+    history_file = f"goals-{datetime.now(UTC).year}.md"
+    target = {"kind": kind, "historyFile": history_file}
+    before = commits(owner)
+    relative = dropped["id"] if kind == "goal" else f"{GOAL}/milestones/{dropped['id']}"
+
+    receipt = write(repo, "goals_write", action="close", item=dropped, why="scope changed", target=target)
+
+    assert receipt == {"id": dropped["id"], "outcome": "dropped"}
+    rows = [row for row in write(repo, "goals", action="list", all=True)["closed"] if row["id"] == dropped["id"]]
+    assert [(row["kind"], row["outcome"], row["why"]) for row in rows] == [(kind, "dropped", "scope changed")]
+    assert not (repo / ".legion/state/goals" / relative).exists()
+    assert commits(owner) == before + 1
+
+
+def test_close_dropped_goal_with_a_milestone_changes_nothing(repo: Path, mode: Mode) -> None:
+    owner = owner_of(repo, mode)
+    goal = {**stored(repo, f"goals/{GOAL}/goal.json"), "status": "dropped"}
+    write_json(repo / ".legion/state/goals" / GOAL / "goal.json", goal)
+    before, head = snapshot(repo), git(owner, "rev-parse", "HEAD")
+    target = {"kind": "goal", "historyFile": f"goals-{datetime.now(UTC).year}.md"}
+
+    failed, message = call(repo, "goals_write", {"action": "close", "item": goal, "why": "scope changed", "target": target})
+
+    assert failed
+    assert message == "Error executing tool goals_write: goal Build docs has unclosed milestones; close or drop them first"
+    assert snapshot(repo) == before
+    assert git(owner, "rev-parse", "HEAD") == head
+
+
+@pytest.mark.parametrize("status", ["done", "dropped"])
+def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: Mode, status: str) -> None:
+    owner = owner_of(repo, mode)
+    path = f"goals/{GOAL}/milestones/{DOCS}"
+    milestone = stored(repo, f"{path}/milestone.json")
+    task = stored(repo, f"{path}/tasks/2.json")
+    dropped = write(repo, "goals_write", action="move", item={**task, "status": "dropped"}, why="covered elsewhere", target={"kind": "task"})["item"]
+    write(repo, "goals_write", action="set", item={**dropped, "title": "Cut from the plan"}, target={"kind": "task"})
+    without_reason = {**stored(repo, f"{path}/tasks/2.1.json"), "status": "dropped"}
+    write_json(repo / ".legion/state" / path / "tasks/2.1.json", without_reason)
+    git(owner, "add", "-A")
+    git(owner, "commit", "--quiet", "-m", "Record a cut without a reason")
+    if status == "done":
+        goal = write(repo, "goals_write", action="add", item={"title": "Extracted goal"}, target={"kind": "goal"})["item"]
+        milestone = write(repo, "goals_write", action="move", item=milestone, target={"kind": "milestone", "goalId": goal["id"]})["item"]
+        path = f"goals/{goal['id']}/milestones/{DOCS}"
+        milestone = write(repo, "goals_write", action="move", item={**milestone, "status": "done"}, target={"kind": "milestone"})["item"]
+    else:
+        milestone["status"] = "dropped"
+        write_json(repo / ".legion/state" / path / "milestone.json", milestone)
+    history_file = f"goals-{datetime.now(UTC).year}.md"
+    target = {"kind": "milestone", "historyFile": history_file}
+    before = commits(owner)
+
+    receipt = write(repo, "goals_write", action="close", item=milestone, why="milestone settled", target=target)
+    refuse(repo, "goals_write", "changed since you read it; read it again", action="close", item=milestone, why="milestone settled", target=target)
+
+    assert receipt == {"id": DOCS, "outcome": status}
+    assert not (repo / ".legion/state" / path).exists()
+    assert commits(owner) == before + 1
+    closed = write(repo, "goals", action="list", all=True)["closed"]
+    assert sorted((row["id"], row["title"], row["outcome"], row["why"]) for row in closed if row["kind"] == "task") == [
+        ("2", "Cut from the plan", "dropped", "covered elsewhere"),
+        ("2.1", "Fix links", "dropped", "milestone settled"),
+    ]
+    rows = (repo / ".legion/state/history" / history_file).read_text(encoding="utf-8").splitlines()
+    assert all("| task |" in row for row in rows[-3:-1])
+    assert f"| {DOCS} | milestone |" in rows[-1]
 
 
 def test_goal_closes_once_its_milestones_are_closed(repo: Path, mode: Mode) -> None:

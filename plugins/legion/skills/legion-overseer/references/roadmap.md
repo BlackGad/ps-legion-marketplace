@@ -14,7 +14,7 @@ Use the [work sizes](../SKILL.md#terms-and-work-size) and [strategy tools](read-
 For a question or status request answered in the session, answer directly and leave it untracked. For ad hoc work, look up the goal **Side work** by title and create it on first use. Order it like any goal and keep it open.
 
 - For a small request, look up **Small requests** by title under **Side work** and create it on first use. Keep this standing milestone open. Add one numbered `planned` task with a scoped brief and review. Write a spec only when the method skill calls for one. Move the task to `active` when work starts and `done` after acceptance. After delivery, close the task with `why` and check its history receipt. If the owner drops the task, record why when moving it to `dropped` and when closing it. Closing removes the task and its order entry so the standing list stays short.
-- Give a request that needs several tasks its own milestone under **Side work** and follow [milestone flow](milestone-flow.md). To move a milestone to another goal, settle its children, drop it with `moved to <goal>` and recreate it there after owner approval.
+- Give a request that needs several tasks its own milestone under **Side work** and follow [milestone flow](milestone-flow.md). After owner approval, use [move](read-tools.md#strategy) to move it and its tasks into the chosen goal. To extract the milestone into its own goal, add the goal first, then move the milestone into it.
 
 ## Pick up and extract scope
 
@@ -22,7 +22,7 @@ When the owner picks up a parked request, identify it by title in the backlog. W
 
 Goals, milestones and backlog items participate in alignment. Route a task cut through its milestone. For an approved cut in flight or during closing, tell the owner what leaves and why, update the spec and plan, and park that scope with the milestone as origin and the cut reason. Link the milestone in the backlog companion and link the backlog item from the milestone record. Apply this to dropped scope still worth keeping. Preserve the task number and drop reason in the milestone's history detail at close.
 
-At close-out, review the backlog. For duplicates, keep the survivor and record why it was kept when removing the others. For obsolete items, record what shipped and why it covers the request. Ask the owner one batched question about stale items before removing them. Keep the reason in each history receipt.
+At close-out, use [close](read-tools.md#strategy) for items already marked `dropped`. Check each dropped task's receipt after closing its milestone. Review the backlog. For duplicates, keep the survivor and record why it was kept when removing the others. For obsolete items, record what shipped and why it covers the request. Ask the owner one batched question about stale items before removing them. Keep the reason in each history receipt.
 
 ## Resume, order and switch
 

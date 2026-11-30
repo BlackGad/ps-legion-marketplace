@@ -126,10 +126,11 @@ class Change:
     writes: dict[Path, bytes] = field(default_factory=dict)
     companions: list[Path] = field(default_factory=list)
     removes: list[Path] = field(default_factory=list)
+    move: Optional[tuple[Path, Path]] = None
 
     @property
     def paths(self) -> list[Path]:
-        return [*self.writes, *self.companions, *self.removes]
+        return [*self.writes, *self.companions, *self.removes, *(self.move or ())]
 
 
 @dataclass
@@ -350,6 +351,27 @@ def _remove(state: Path, place: Place, change: Change) -> None:
     _without(change, place, _order(place.order))
 
 
+def _tasks(milestone: Place) -> Iterator[tuple[Place, Task]]:
+    tasks = Place(milestone.state, "task", milestone.goal, milestone.id)
+    _no_links(milestone.state, tasks.collection)
+    for number in sorted(_open_ids(tasks), key=_task_key):
+        place = _place(milestone.state, "task", number, milestone.goal, milestone.id)
+        task = _stored(place)
+        yield place, task
+
+
+def _task_drop_reason(place: Place) -> str:
+    # The task number and milestone ID survive a change of goal. An add or close
+    # marks the boundary if the same task number has been used before.
+    pattern = f":(glob)goals/*/milestones/{place.milestone}/tasks/{place.id}.json"
+    args = ["-C", str(place.state), "log", "-1", "--format=%s%n%b", "--extended-regexp", '--grep=^goals: (add|drop|close) "', "--", pattern]
+    result = run_command("git", args, timeout=GIT_SECONDS)
+    if result.exit_code:
+        raise StrategyError("task drop reason could not be read from Git")
+    subject, _, body = result.output.partition("\n")
+    return body.strip() if subject.startswith('goals: drop "') else ""
+
+
 def _archive(state: Path, place: Place, old: Any, outcome: str, why: str, link: str, change: Change) -> None:
     now = datetime.now(UTC)
     date = now.date().isoformat()
@@ -361,6 +383,10 @@ def _archive(state: Path, place: Place, old: Any, outcome: str, why: str, link: 
             parent = _stored(_place(state, "milestone", place.milestone, place.goal), missing=f"item {place.milestone} not found").title
         elif place.kind == "milestone":
             parent = _stored(_place(state, "goal", place.goal), missing=f"item {place.goal} not found").title
+            for task_place, task in _tasks(place):
+                if task.status == "dropped":
+                    reason = _task_drop_reason(task_place) or why
+                    _add_history(state, change, "goals", [task.id, "task", task.title, old.title, date, "dropped", reason, "-"], now)
         _add_history(state, change, "goals", [old.id, place.kind, old.title, parent, date, outcome, why, link], now)
     _remove(state, place, change)
 
@@ -371,32 +397,57 @@ def _check_children(place: Place, old: Any) -> None:
         raise StrategyError(f"goal {old.title} has unclosed milestones; close or drop them first")
 
 
-def _move(state: Path, group: str, kind: str, raw: dict[str, object], why: Optional[str]) -> Outcome:
+def _move_milestone(place: Place, goal_id: str, change: Change) -> Place:
+    state = place.state
+    _parent(state, "milestone", goal_id, None)
+    destination = _place(state, "milestone", place.id, goal_id)
+    _no_links(state, destination.folder)
+    if destination.folder.exists():
+        raise StrategyError(f"milestone {place.id} already exists in goal {goal_id}")
+    for task_place, task in _tasks(place):
+        updated = {**_dict(task), "goalId": goal_id, "revision": task.revision + 1}
+        change.writes[destination.folder / task_place.file.relative_to(place.folder)] = _bytes(updated)
+    _without(change, place, _order(place.order))
+    change.move = (place.folder, destination.folder)
+    return destination
+
+
+def _move(state: Path, group: str, kind: str, raw: dict[str, object], why: Optional[str], target: Target) -> Outcome:
     place = _place(state, kind, _text(raw.get("id")), _text(raw.get("goalId")), _text(raw.get("milestoneId")))
     old = _stored(place)
     desired = raw.get("status")
     parsed = _parse(kind, raw, status=old.status, waitingOn=getattr(old, "waiting_on", None))
     if parsed.revision != old.revision:
         raise StrategyError(STALE)
-    if desired not in MOVES[kind].get(old.status, ()):
+    goal_id = _check_id(TimestampId, target.goal_id, "target.goalId") if "goal_id" in target.model_fields_set else None
+    if (goal_id is None or desired != old.status) and desired not in MOVES[kind].get(old.status, ()):
         raise StrategyError(f"cannot move {kind} from {old.status} to {desired}")
     if {**_dict(parsed), "revision": 0} != {**_dict(old), "revision": 0}:
         raise StrategyError("only the status can change with move; use set for other fields")
     if desired == "dropped" and not (why and why.strip()):
         raise StrategyError("a reason is required")
     change = Change()
+    if goal_id == place.goal and desired == old.status:
+        return Outcome({"skip": "already done", "item": _dict(old)})
     if desired == "dropped" and kind in ("goal", "milestone"):
+        if goal_id is not None:
+            raise StrategyError("a milestone cannot move to another goal and drop in the same write")
         _check_children(place, old)
         _archive(state, place, old, "dropped", why or "", "-", change)
         return Outcome({"id": old.id, "outcome": "dropped"}, f'{group}: drop "{old.title}"', change=change)
     data = {**_dict(old), "status": desired, "revision": old.revision + 1}
-    data.pop("waitingOn", None)
-    if desired == "waiting":
-        data["waitingOn"] = raw.get("waitingOn")
+    if desired != old.status:
+        data.pop("waitingOn", None)
+        if desired == "waiting":
+            data["waitingOn"] = raw.get("waitingOn")
     new = _parse(kind, data)
-    change.writes[place.file] = _bytes(_dict(new))
+    updated = _dict(new)
+    if goal_id is not None and goal_id != place.goal:
+        place = _move_milestone(place, goal_id, change)
+        updated["goalId"] = goal_id
+    change.writes[place.file] = _bytes(updated)
     verb = "drop" if desired == "dropped" else "move"
-    return Outcome({"item": _dict(new)}, f'{group}: {verb} "{old.title}"', why=why or "" if desired == "dropped" else "", change=change)
+    return Outcome({"item": updated}, f'{group}: {verb} "{old.title}"', why=why or "" if desired == "dropped" else "", change=change)
 
 
 def _close(state: Path, group: str, kind: str, raw: dict[str, object], why: Optional[str], history_file: Optional[str]) -> Outcome:
@@ -404,7 +455,7 @@ def _close(state: Path, group: str, kind: str, raw: dict[str, object], why: Opti
     old = _stored(place)
     if _parse(kind, raw, status=old.status, waitingOn=getattr(old, "waiting_on", None)).revision != old.revision:
         raise StrategyError(STALE)
-    if kind != "backlog" and old.status != "done" and not (kind == "task" and old.status == "dropped"):
+    if kind != "backlog" and old.status not in ("done", "dropped"):
         raise StrategyError(f"cannot move {kind} from {old.status} to closed")
     if not (why and why.strip()):
         raise StrategyError("a reason is required")
@@ -468,6 +519,8 @@ def _check_arguments(group: str, action: str, item: Optional[dict[str, object]],
             needed.add("order")
         if action == "close" and kind in ("goal", "milestone"):
             needed.add("history_file")
+        if action == "move" and kind == "milestone":
+            optional.add("goal_id")
     elif action == "reorder":
         needed = {"order"}
     elif action == "pick_up":
@@ -502,6 +555,25 @@ def _locked(repo: Path) -> Iterator[None]:
 
 def _apply(change: Change) -> None:
     try:
+        if change.move is not None:
+            source, destination = change.move
+            original: dict[Path, bytes] = {}
+            for path in change.writes:
+                old_path = source / path.relative_to(destination) if path.is_relative_to(destination) else path
+                original[path] = old_path.read_bytes()
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(destination)
+            written: list[Path] = []
+            try:
+                for path, data in change.writes.items():
+                    atomic_write_bytes(path, data)
+                    written.append(path)
+            except OSError:
+                for path in reversed(written):
+                    atomic_write_bytes(path, original[path])
+                destination.rename(source)
+                raise
+            return
         for path in change.companions:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb"):
@@ -556,7 +628,7 @@ def write(
             outcome = _set(state, group, kind, raw)
         elif action == "move":
             assert kind is not None
-            outcome = _move(state, group, kind, raw, why)
+            outcome = _move(state, group, kind, raw, why, target)
         elif action == "close":
             assert kind is not None
             outcome = _close(state, group, kind, raw, why, target.history_file)

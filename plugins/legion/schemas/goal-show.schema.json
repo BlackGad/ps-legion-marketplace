@@ -104,7 +104,8 @@
             "active",
             "waiting",
             "paused",
-            "done"
+            "done",
+            "dropped"
           ],
           "type": "string"
         },
@@ -204,7 +205,8 @@
             "active",
             "waiting",
             "paused",
-            "done"
+            "done",
+            "dropped"
           ],
           "type": "string"
         },
