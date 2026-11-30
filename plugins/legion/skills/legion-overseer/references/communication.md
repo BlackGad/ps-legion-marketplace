@@ -6,6 +6,8 @@ Follow [owner notes](../../legion-personalisation/references/fields.md) and repo
 
 A Constructive Dissent warning (see the overseer hard rules) rides in the normal update, quoted in chat channels. Raise an accepted trade-off again only on new facts.
 
+A channel message that is exactly one menu command maps to its action: `/where` the "where are we" report, `/goals` the goals listing, `/backlog` the backlog listing, `/limits` the limits readout, `/continue` continue the next action.
+
 Any owner-started repository session may take the lease on request, including one with no channel. Declining a relaunch permits current channel-free oversight. No preset overseer account exists.
 
 For requested destinations, resolve each ID and its bindings. Clarify ambiguous targets. Route setup and sending through `skills/legion-<kind>/SKILL.md`; stop if missing. Finish missing setup before channel handoff. Notes override kind defaults.
