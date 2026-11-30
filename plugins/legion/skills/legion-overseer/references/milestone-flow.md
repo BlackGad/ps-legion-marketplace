@@ -2,7 +2,7 @@
 
 Use the terms in [the overseer skill](../SKILL.md#terms-and-work-size) and the [model tiers](task-loop.md#model-tiers) to route the closing stages. Use `State` in the handoff for the current stage; write each transition to disk at once and commit it with its stage. Save state and close-out history in the owning Git repository using [takeover.md](takeover.md). For a fixed repo step, resolve its script name from the gates named in `workflow.md` and `scripts/index.md`; create/index a missing fixed script before invoking it. Plans and specs live at the paths recorded in `workflow.md`. Give those paths to installed method skills in place of their defaults.
 
-When the owner starts a goal milestone, check the active-milestone rule in [roadmap.md](roadmap.md), set its status to `active`, and commit it with the stage.
+When the owner starts a milestone, check the [current item and order rules](roadmap.md#resume-order-and-switch), move the ordered goal and milestone to `active` as needed, and record the stage in the handoff. During planning, bring [backlog candidates](roadmap.md#intake-and-planning-alignment) to the owner and record the choices in the spec.
 
 The closing prompts are complete on their own. The [legion knowledge baseline](../../legion-knowledge/references/consult.md) carries the full milestone finalisation method.
 
@@ -14,7 +14,7 @@ The closing prompts are complete on their own. The [legion knowledge baseline](.
 | Plan draft | Owner approved the spec | Use the installed planning method when present and [prompts/plan-skeleton.md](prompts/plan-skeleton.md); include contracts, tests, commit messages, review focus. Use the plan path in `workflow.md` (local, never committed). Answer the method's execution choice with legion through [task-loop.md](task-loop.md), or offer the fallback below when no legion account is usable. Exit with the plan saved. |
 | Plan dry-run | Plan saved | One independent dry-run via the [frozen review route](reviews.md#frozen-review-route) with [prompts/dry-run.md](prompts/dry-run.md). Exit with a verified report. |
 | Rulings | Dry-run report exists | Decide bookkeeping; bring design changes to owner. Rewrite and review plan. Exit with the rulings written into the local plan. |
-| Tasks | Plan ready | Run [task-loop.md](task-loop.md), or the owner's chosen fallback below. Exit when all task results, reviews, and required task gates are recorded. |
+| Tasks | Plan ready | Use the [strategy tools](read-tools.md#strategy) to create missing numbered tasks and order the complete plan, including tasks created by pick-up. Run [task-loop.md](task-loop.md) or the owner's chosen fallback below. Route in-flight cuts through the [milestone's scope record](roadmap.md#pick-up-and-extract-scope). Exit when all task results, reviews, and required task gates are recorded. |
 | Milestone gate | Tasks complete | Run indexed milestone scripts once from base. Exit with read results. |
 | Gate fixes | Gate fails | Scope a fix using installed debugging/TDD methods; rerun affected gates. Exit when clean. |
 | Performance check | Gate clean | Compare named paired runs for time and allocation when the repo has a budget; profile suspicious results. Exit within budget or with explained gap sent to owner. |
@@ -22,7 +22,9 @@ The closing prompts are complete on their own. The [legion knowledge baseline](.
 | Rethink | Gate and playground clean | One run via the [frozen review route](reviews.md#frozen-review-route) with [prompts/rethink.md](prompts/rethink.md): Inquisition, then Synthesis. Decisions that change product scope or contracts go to the owner. Exit with decisions recorded. |
 | Simplify | Rethink decisions settled | One run with [prompts/simplify.md](prompts/simplify.md): apply the Synthesis decisions, then Purification. Exit with cheap checks green and the changes committed. |
 | Judge | Simplify done | One fresh-context run via the [frozen review route](reviews.md#frozen-review-route) with [prompts/judge.md](prompts/judge.md). This is the only end review. Record the Judge's [correction trace](#correction-trace) and acceptance decision. Send each finding back to its owning stage and repeat only the affected checks. |
-| Close-out | Tasks, gates and the Judge complete | Archive milestone evidence in `state/history/`. For a goal milestone, set its roadmap status to `done` and link that history. Propose roadmap changes learned during the milestone; wait for the owner's yes before changing its structure. Standalone milestones skip roadmap edits. Consult/file `legion-knowledge`, clean temp after needed reports are archived, and commit handoff and roadmap edits with the stage. Exit when milestone is closed. |
+| Close-out | Tasks, gates and the Judge complete | Write milestone evidence in `state/history/`, including the number, outcome and reason for each dropped task and the results for done tasks. Move the milestone to `done`, then close it with the history file. Review the [backlog](roadmap.md#pick-up-and-extract-scope) and ask before changing future scope or order. Consult `legion-knowledge`, clean temp after archiving needed reports, and commit the handoff stage. When the owner-approved goal outcome is done, settle its milestones, archive goal evidence and move it to `done` before closing it with its history file. Keep **Side work** open. |
+
+Rethink and Simplify only extract scope. For every proposed cut, record the milestone and reason. Bring scope changes to the owner, then announce each accepted cut and [park retained work](roadmap.md#pick-up-and-extract-scope). Intake resumes after those stages.
 
 ## Correction trace
 
@@ -30,6 +32,6 @@ Keep the reason for each owner correction available across handoffs and account 
 
 ## Execution choice
 
-Legion runs plan tasks. Check owner routing, exclusions, paid-use approval, and the dispatch checklist in [task-loop.md](task-loop.md) before deciding no legion account is usable. If none is usable, tell the owner and offer the installed planning method's own execution. Proceed with that method only if the owner chooses it. Keep the milestone's gates, closing stages (Rethink, Simplify, Judge), and close-out. If the owner declines, or no method execution is available, record the pause and exact next action in the handoff and wait. This also applies when legion becomes unavailable during task execution.
+Legion runs plan tasks. Check owner routing, exclusions, paid-use approval, and the dispatch checklist in [task-loop.md](task-loop.md) before deciding no legion account is usable. If none is usable, tell the owner and offer the installed planning method's own execution. Proceed with that method only if the owner chooses it. Keep the milestone's gates, closing stages (Rethink, Simplify, Judge), and close-out. If the owner declines, or no method execution is available, move the milestone to `waiting` with the blocker and save the exact next action in the handoff. This also applies when legion becomes unavailable during task execution.
 
 Open an investigation with [prompts/investigation.md](prompts/investigation.md) for intermittent failures; do not mark them green by rerunning alone. Report close-out only after every task and gate passed.

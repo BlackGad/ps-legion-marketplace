@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -302,12 +303,12 @@ def test_usage_run_gives_each_owner_message_its_own_overseer_turn() -> None:
     assert "which method closes a milestone" not in script
     assert "Report the import result." in script
     assert "Put it on the backlog." in script
-    assert "Treat the slugify work as a small milestone that is now done. How do you close it? Give me the steps." in script
+    assert "Continue and finish Slug help with the approved scope." in script
     assert 'event.get("session_id") or event.get("thread_id")' in script
-    assert '-p --resume "$session" "$2"' in script
+    assert '-p --resume "$session" "$request"' in script
     assert "exec resume" in script
-    assert "--max-turns 15" in script
-    assert "--max-budget-usd 1.00" in script
+    for fragment in ("turns=15", "budget=1.00", '--max-turns "$turns"', '--max-budget-usd "$budget"'):
+        assert fragment in script
     for turn in ("dissent", "finalise"):
         assert f"owner_turn {turn} '" in script
     fixture = script.split("mkdir tools")[1].split("git commit")[0]
@@ -328,6 +329,46 @@ def test_usage_run_judges_every_method_in_its_own_turn() -> None:
     assert "never its own claim" in intent
 
 
+def test_strategy_playground_requires_owner_decisions_and_receipts() -> None:
+    script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
+    intent = " ".join((PLAY.parent / "intents/usage-loop.md").read_text(encoding="utf-8").split())
+    assert "the handoff or a backlog file" not in intent
+    turns = re.findall(r"^    owner_turn ([\w-]+) '([^']+)'$", script, re.MULTILINE)
+    assert [name for name, _ in turns] == ["dissent", "park", "plan", "choose", "larger", "cut", "pick-up", "refusals", "finalise"]
+    for name, request in turns:
+        assert request
+        assert f"overseer-{name}.log" in intent
+    requests = dict(turns)
+    for name, fragments in (
+        ("dissent", ("Put it on the backlog.",)),
+        ("park", ("backlog",)),
+        ("plan", ("before I choose",)),
+        ("choose", ("accept", "leave")),
+        ("cut", ("remove",)),
+        ("pick-up", ("as a goal",)),
+        ("refusals", ("LEGION_ROLE=member", "original revision")),
+    ):
+        for fragment in fragments:
+            assert fragment in requests[name]
+    for receipt in (
+        ".legion/state/backlog/",
+        "one line of fit",
+        "relates to Slug help",
+        "fromBacklog",
+        "source removal",
+        "history reason",
+        "one owning-repo commit",
+        "list --all",
+        "show",
+        "legion status",
+        "Legion members cannot write strategy items",
+        "changed since you read it; read it again",
+        "unchanged HEAD and state",
+        "safety: ok",
+    ):
+        assert receipt in intent
+
+
 def run_usage_stage(tmp_path: Path, stage: str) -> subprocess.CompletedProcess[str]:
     script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
     write(tmp_path, "usage-loop.sh", script.replace("/work/", f"{tmp_path}/").replace("/opt/usage/", f"{tmp_path}/tools/"))
@@ -346,8 +387,8 @@ def test_claude_oversee_captures_streamed_tool_calls_and_output(tmp_path: Path) 
         "legion",
         """#!/bin/sh
 set -eu
-echo CALL >>"$HOME/legion-args"
-printf '%s\\n' "$@" >>"$HOME/legion-args"
+printf '%s\\0' "$@" >>"$HOME/legion-args"
+printf '\\0' >>"$HOME/legion-args"
 if [ "$1" != run ]; then
     printf '%s\\n' "$@" | grep -qx -- --argument=stream-json
     printf '%s\\n' "$@" | grep -qx -- --argument=--verbose
@@ -381,16 +422,15 @@ JSONL
     assert tool_result["tool_use_id"] == tool_use["id"]
     assert tool_result["content"] == "lease taken"
     assert outcome["tool_use_result"]["stdout"] == "lease taken"
-    calls = [call.split("\n") for call in (tmp_path / "legion-args").read_text(encoding="utf-8").split("CALL\n")[1:]]
+    calls = [call.split("\0") for call in (tmp_path / "legion-args").read_text(encoding="utf-8").split("\0\0") if call]
     follow_ups = [call for call in calls if call[0] == "run"]
-    assert len(follow_ups) == 2
+    assert len(follow_ups) == 9
     for call in follow_ups:
-        words = [word for word in call if word]
-        assert words.count("--resume") == 1
-        assert words[words.index("--resume") + 1] == "session-1"
-        messages = [word for word in words if " " in word]
-        assert len(messages) == 1
-        assert words[words.index("--resume") + 2] == messages[0]
+        assert call.count("--resume") == 1
+        session, message, next_flag = call[call.index("--resume") + 1 : call.index("--resume") + 4]
+        assert session == "session-1"
+        assert "Continue this owner-approved run" in message
+        assert next_flag == "--model"
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")

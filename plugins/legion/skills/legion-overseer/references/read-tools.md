@@ -1,9 +1,27 @@
 # Status and account limits
 
-Use the `status` and `limits` tools on the plugin's `legion` MCP server for structured results. If discovery or startup fails, use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. Members never call these tools. The `goals` and `backlog` tools list or show work items (`legion goals list|show`, `legion backlog list|show`, each with `--json` and `--all`) and members may call them.
+Use the `status` and `limits` tools on the plugin's `legion` MCP server for structured results. If discovery or startup fails, use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. Member sessions may use the two strategy reads below.
 
 Status shows `accounts` and `outlanders` separately. Outlanders are the default folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
 
 Read `legion limits` before dispatch. It shows live members per account, how much of each window was left at the last reading, and the age of that reading. JSON and MCP return `running`, `observed_at`, and each window's `used` and `left`. Pass an explicit, nonempty account list for JSON and MCP. For ordinary limits requests, infer the intended account scope from the request, the roster and the owner's notes so the owner can ask in plain words. Honor exclusions and ask only about scope or consent that remains unresolved. Unknown readings stay unknown.
 
 Follow the [dispatch checklist](task-loop.md#dispatch-checklist) before using `legion limits --id <id> --ping`. Its default timeout is 120 seconds. The ping sends a real prompt in a disposable folder, consumes quota and may be billable. Codex leaves a session record. Foundry's explicit check runs `az account get-access-token` and tests authentication only.
+
+## Strategy
+
+Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` with `list` or `show`. Supply `id` for `show`. The JSON matches `legion goals list|show` and `legion backlog list|show` with `--json` and optional `--all`. Use a goal ID or a unique title fragment for `goals show`, and the item ID for `backlog show`. `list` gives IDs and order; `show` supplies the item detail. Child lists may be `null` when not loaded or `[]` when empty. Read `problems` before acting. `all=true` includes the history index, which holds archived summaries.
+
+For changes, use `goals_write(action, item, repo?, why?, target?)` and `backlog_write(action, item, repo?, why?, target?)`. `repo` selects the checkout. `target` carries `kind` and its parent IDs for add or pick-up where needed. A milestone needs `goalId`; a task needs `goalId` and `milestoneId`. The caller supplies the task's plan number. Use the [strategy schemas](../../../schemas/) for item fields. With MCP unavailable, report that writes are blocked.
+
+| Action | What to send and check |
+| --- | --- |
+| `add` | Send creation fields. The tool assigns the ID (except for a task), revision and starting status, and returns the new item. |
+| `set` / `move` | Send the full stored item with the `revision` you read and the desired edit or status. Omit projected children, order and queue fields. `set` preserves status. Use `waitingOn` while waiting and supply `why` for a drop. |
+| `reorder` | Send the collection scope and full replacement `order` in the item payload. Use open sibling IDs and include every resident task when ordering tasks. |
+| `close` | Send the full stored item at its read revision. For a done goal or milestone include the existing `historyFile` inside `state/history/` with the item. For backlog removal supply `why`. Check the returned closure receipt. Tasks stay in their milestone through close. |
+| `pick_up` | Use `backlog_write` with the full source item at its read revision, `target` for kind and parents, and the target creation fields. Check `fromBacklog`, source removal and the history receipt. |
+
+The tools validate and lock changes, commit each effective call in the Git repository that owns `.legion/state`, and skip an identical edit. Use the file tools for Markdown companions and milestone evidence. Keep JSON, order and history indexes under the write tools. Strategy writes require an overseer session, independent of the handoff lease.
+
+Honor one-line failures. `changed since you read it; read it again` means refresh and reconsider the decision on the latest item. `strategy is busy; try again` means retry after the lock clears. For `strategy change could not be committed; retry after checking Git`, inspect Git and the affected state before retrying. `Legion members cannot write strategy items` is a role refusal. An `item <id> not found; try --all` may be archived, and `title matches several goals; use an id` calls for an ID. Correct validation errors such as `cannot move <kind> from <old> to <new>`, `waitingOn is required while waiting`, `a reason is required`, `title must be 1 to 60 characters`, or `invalid order for <collection>` before trying again.

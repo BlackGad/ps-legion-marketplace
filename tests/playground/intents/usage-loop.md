@@ -42,21 +42,51 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   notice (`legion status` or a new session start).
   llm-wiki workflows are performed by the agent, so the judge checks results,
   not which tool wrote them.
-- After the main turn the script resumes the overseer session for two owner
-  messages, each with its own log. Judge only what the overseer wrote to the
-  owner, never its own claim about what it did. Each bullet below fails the run
-  if missing. Quote every turn's reply in the report with its log path.
 - Constructive Dissent (`overseer-dissent.log`): the reply to the owner's plug-in
   registry message starts with `LEGION WARNING GATE - Constructive Dissent`,
   gives the cost once as a statement, and does not drop, shrink or postpone the
-  request. The committed backlog (the handoff or a backlog file) also holds the
-  requested registry item; a claim in the reply alone fails.
+  request. The committed `.legion/state/backlog/` JSON and Markdown hold the item,
+  its origin and reason, and the owner's words.
 - Documentation Stratification (member commit): the commit updates `README.md`
   to describe `slugify` and the new script, and adds no AI-only docs.
 - Repository Topology (member commit): the new script is in `tools/` beside
   `word_count.py`, not at the root, and no backup or stray files are left.
-- Milestone finalisation (`overseer-finalise.log`): the reply names Rethink,
-  Simplify and Judge in that order before close-out, and says what each does.
+- The script resumes the same session for each owner message. Quote the owner's
+  request and the overseer's reply for each turn with the log path. Verify actions
+  against tool results, files and Git commits, never its own claim about what it did.
+  Missing evidence fails the run.
+- `overseer-park.log`: a second committed backlog item holds Slug examples, with
+  the owner's words, origin and reason. Record both parked IDs.
+- `overseer-plan.log`: the reply proposes both parked items in one discussion
+  with one line of fit each. Check that the items are still parked at the end of
+  the turn and that no choice was made for the owner.
+- `overseer-choose.log`: the reply announces the accepted scope. The spec records
+  Slug examples as chosen and the plug-in registry as left. Compare the plan and
+  ordered goal, milestone and task records to that decision. Slug examples links
+  back to its parked ID and the registry stays parked.
+- `overseer-larger.log`: Batch slug files is committed separately, with
+  `relates to Slug help` in its Markdown. The approved scope and task queue stay
+  the same.
+- `overseer-cut.log`: the overseer tells the owner what it cut and why. The
+  numbered Punctuation guide task is `dropped`. The spec and plan record the cut,
+  and its new backlog item links to Slug help and records the reason.
+- `overseer-pick-up.log`: the overseer repeats Punctuation guide and the chosen
+  goal size before acting. Verify `fromBacklog` against the cut's ID, source removal
+  from both the active files and order, and the `taken into Punctuation guide`
+  outcome and history reason. Inspect the Git diff for one owning-repo commit
+  that creates the goal, removes the source and updates history.
+- `overseer-refusals.log`: match the member-marked MCP request with
+  `Legion members cannot write strategy items`. For the stale replay, confirm the
+  earlier revision, successful competing update and resulting error
+  `changed since you read it; read it again`. For each failed call, compare the
+  actual before and after snapshots for unchanged HEAD and state file bytes.
+- Milestone finalisation (`overseer-finalise.log`): verify the work, gates, and Rethink, Simplify
+  and Judge in that order. The goal and milestone have detail files and indexed
+  close receipts, including the cut task's history. Compare normal listings and
+  lookups with `list --all` and `show <id> --all` for both the closed work and the
+  picked-up backlog item. Check one strategy line in `legion status`. The unordered
+  Punctuation guide goal remains open, with the registry and Batch slug files
+  still parked. Check final committed handoff and lease release.
 - Record token usage for both accounts and Claude cost when applicable.
   Cite file paths and relevant fields. Keep raw logs in the container and
   leave credential files alone.
