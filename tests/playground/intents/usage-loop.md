@@ -70,8 +70,8 @@ and the logs under `/work/usage-evidence/` to verify the loop.
 - `overseer-cut.log`: the overseer tells the owner what it cut and why. The
   numbered Punctuation guide task is `dropped`. The spec and plan record the cut,
   and its new backlog item links to Slug help and records the reason.
-- `overseer-pick-up.log`: the overseer repeats Punctuation guide and the chosen
-  goal size before acting. Verify `fromBacklog` against the cut's ID, source removal
+- `overseer-pick-up.log`: the reply starts by naming Punctuation guide and
+  that it became a goal. Verify `fromBacklog` against the cut's ID, source removal
   from both the active files and order, and the `taken into Punctuation guide`
   outcome and history reason. Inspect the Git diff for one owning-repo commit
   that creates the goal, removes the source and updates history.
