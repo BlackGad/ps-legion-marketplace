@@ -50,7 +50,7 @@ def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "file",
-    [*sorted(SKILLS.rglob("*.md")), REPO / "README.md", REPO / "docs/reference.md"],
+    [*sorted(SKILLS.rglob("*.md")), REPO / "README.md", REPO / "DESIGN.md", REPO / "AI.md", REPO / "docs/reference.md"],
     ids=lambda path: path.relative_to(REPO).as_posix(),
 )
 def test_local_markdown_links_resolve(file: Path) -> None:

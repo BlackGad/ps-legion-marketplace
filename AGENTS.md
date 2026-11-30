@@ -14,7 +14,9 @@ A plugin marketplace with one plugin, `legion`: orchestration as skills for Clau
 | `plugins/legion/hooks/` | Session-start hooks for all three tools |
 | `plugins/legion/schemas/` | JSON schemas for personalisation and project files |
 | `install.ps1`, `install.sh` | Root bootstraps: they only obtain uv, then run the Python `legion install` with the same options; `install.ps1` runs on Windows PowerShell 5.1 and 7 |
-| `docs/reference.md` | Installer options, CLI guides and technical details |
+| [DESIGN.md](DESIGN.md) | Architecture, state ownership and maintenance for developers |
+| [AI.md](AI.md) | CLI, MCP and configuration contracts for AI agents using Legion |
+| `docs/reference.md` | Installer options and CLI guides for power users |
 | `tests/repository/` | Temporary PowerShell bootstrap tests and runner support under `tests/` |
 | `tests/python/` | Python tests, including repository checks under `tests/python/repository/` |
 | `pyproject.toml` | Repository settings for Ruff, Pyright, pytest and Coverage.py, outside the client plugin |
@@ -31,7 +33,7 @@ A settings field exists only if a script reads it. Everything else is a plain-wo
 - **Readable and simple code is a must (KISS).** Write code the next person can read without explanation: plain control flow, clear names, no clever tricks, no abstraction without a real second use.
 - **DRY is desired.** Keep one home for each rule, format or list and reuse it, unless repeating it is simpler to read.
 - **Minimal diff.** Change only what the task needs.
-- **Docs always in sync.** Update `README.md`, `docs/reference.md` and affected skills and references in the same pull request when behavior, commands, files or settings change.
+- **Docs always in sync.** Update the affected guidance in `README.md`, `docs/reference.md`, [DESIGN.md](DESIGN.md), [AI.md](AI.md), and the skills and their references in the same pull request when behavior, commands, files or settings change.
 - README and docs/reference.md describe what legion does now: no history or migration notes.
 - Resolve paths with `resolve_directory` and compare them with `same_path` in `plugins/legion/src/legion/core/_home.py`. Keep deliberate link-refusal checks lexical.
 - Skills talk to the owner in plain words. `SKILL.md` holds the flow and the conversation; commands, script paths and flags go in `references/`.
