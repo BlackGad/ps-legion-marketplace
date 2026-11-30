@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.28.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.27.0...v0.28.0) (2026-11-30)
+
+
+### Features
+
+* **strategy:** goals, milestones and backlog as work items ([#154](https://github.com/BlackGad/ps-legion-marketplace/issues/154)) ([a12814b](https://github.com/BlackGad/ps-legion-marketplace/commit/a12814b24f16f03a8c8b0f257b3e4d234cfbdfb0))
+
+
+### Documentation
+
+* **skills:** read the lease from status ([#152](https://github.com/BlackGad/ps-legion-marketplace/issues/152)) ([6ae58f9](https://github.com/BlackGad/ps-legion-marketplace/commit/6ae58f9ab06ad9309ff5b7603177799311d14bdd))
+
 ## [0.27.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.26.0...v0.27.0) (2026-11-30)
 
 
