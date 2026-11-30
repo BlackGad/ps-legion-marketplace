@@ -440,9 +440,25 @@ def inbox_read(home: Optional[Path], repo: Optional[Path]) -> None:
     _inbox.read(repo or Path.cwd(), home)
 
 
-@main.group(help="Send to Telegram or bridge its messages into the inbox")
+@main.group(help="Manage the Telegram bot, send messages or bridge them into the inbox")
 def telegram() -> None:
     pass
+
+
+@telegram.command("menu", help="Set the bot's command menu")
+@click.option("--account", help="Use this account's Telegram bot folder.")
+@click.pass_context
+def telegram_menu(context: click.Context, account: str | None) -> None:
+    from legion.core._settings_io import SettingsError
+    from legion.services.channels import _telegram
+    from legion.services.channels._channel import ChannelError
+
+    try:
+        result = _telegram.menu(account, _home.legion_home(context.meta["session_home"]))
+    except (_telegram.TelegramError, ChannelError, SettingsError, OSError, RuntimeError) as error:
+        click.echo(f"telegram: {' '.join(str(error).split())}", err=True)
+        context.exit(1)
+    click.echo(result)
 
 
 @telegram.command("send", help="Send a message or files through a channel's bot")

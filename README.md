@@ -76,6 +76,10 @@ Say “Park better slug examples for later.” The overseer saves your words and
 
 Before pushing, run `legion check push --repo . --base <ref>` to check commit attribution. Add `--body <file>` to check the proposed pull request text too. See [push check](docs/reference.md#push-check).
 
+## Telegram
+
+After pairing the bot, run `legion telegram menu` from the connected session to set up Legion's five one-tap commands. Run it again after allowing a new chat. See the [Telegram command menu guide](docs/reference.md#telegram-command-menu) to select a specific account.
+
 ## Knowledge
 
 Knowledge is Legion's shared memory: lessons that carry from one project to the next. It is optional and uses the llm-wiki plugin.

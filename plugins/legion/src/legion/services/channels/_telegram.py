@@ -1,13 +1,12 @@
+import json
 import logging
+import os
 import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import (
-    Literal,
-    Optional,
-)
+from typing import Literal, Optional
 
 import httpx
 from pydantic import (
@@ -19,12 +18,27 @@ from pydantic import (
     ValidationError,
 )
 
-from legion.core._home import channel_folder, legion_home
+from legion.core import _settings_io
+from legion.core._home import (
+    channel_folder,
+    home_path,
+    legion_home,
+    resolve_directory,
+)
 from legion.core._http import https_client
 from legion.core._settings_models import NAME_PATTERN
+from legion.services.channels._channel import require_agent
 
 MESSAGE_LIMIT = 4096
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
+_BOT_TOKEN = re.compile(r"\d+:[A-Za-z0-9_-]+")
+_MENU_COMMANDS = [
+    {"command": "where", "description": "Where we are"},
+    {"command": "goals", "description": "Goals and tasks"},
+    {"command": "backlog", "description": "Backlog"},
+    {"command": "limits", "description": "Limits left"},
+    {"command": "continue", "description": "Continue"},
+]
 
 # post(token, method, fields, files) returns the Bot API "result" or raises TelegramError.
 Post = Callable[[str, str, dict[str, str], list[tuple[str, Path]]], JsonValue]
@@ -36,6 +50,10 @@ class Access(BaseModel):
     model_config = ConfigDict(extra="allow")
     dm_policy: Literal["pairing", "allowlist", "disabled"] = Field("pairing", alias="dmPolicy")
     allow_from: list[str] = Field(default_factory=list, alias="allowFrom")
+
+
+class _MenuAccess(BaseModel):
+    allow_from: list[str | int] = Field(default_factory=list, alias="allowFrom")
 
 
 # Bot API objects: only the fields legion reads; Telegram adds fields over time.
@@ -96,16 +114,22 @@ def bot_folder(channel: str, home: Optional[Path] = None) -> Path:
     return channel_folder("telegram", channel, legion_home(home))
 
 
-def read_token(channel: str, home: Optional[Path] = None) -> str:
-    env_file = bot_folder(channel, home) / ".env"
+def _token_from_file(env_file: Path) -> str | None:
     if env_file.is_file():
         for line in env_file.read_text(encoding="utf-8").splitlines():
             name, _, value = line.partition("=")
-            if name.strip() == "TELEGRAM_BOT_TOKEN" and value.strip().strip("\"'"):
-                token = value.strip().strip("\"'")
-                if not re.fullmatch(r"\d+:[A-Za-z0-9_-]+", token):
-                    raise TelegramError(f"the bot token for channel '{channel}' has a wrong format")
+            token = value.strip().strip("\"'")
+            if name.strip() == "TELEGRAM_BOT_TOKEN" and token:
                 return token
+    return None
+
+
+def read_token(channel: str, home: Optional[Path] = None) -> str:
+    token = _token_from_file(bot_folder(channel, home) / ".env")
+    if token is not None:
+        if not _BOT_TOKEN.fullmatch(token):
+            raise TelegramError(f"the bot token for channel '{channel}' has a wrong format")
+        return token
     raise TelegramError(f"no bot token for channel '{channel}'; pair the bot on Claude first")
 
 
@@ -113,7 +137,8 @@ def read_token(channel: str, home: Optional[Path] = None) -> str:
 # Telegram call their loggers (and every child logger) are silent and cut off from the handlers above them.
 @contextmanager
 def _http_logging_silenced() -> Iterator[None]:
-    names = [name for name in logging.Logger.manager.loggerDict if name in ("httpx", "httpcore") or name.startswith(("httpx.", "httpcore."))]
+    names = {"httpx", "httpcore"}
+    names.update(name for name in logging.Logger.manager.loggerDict if name.startswith(("httpx.", "httpcore.")))
     saved = [(logger, logger.level, logger.propagate) for logger in map(logging.getLogger, names)]
     try:
         for logger, _level, _propagate in saved:
@@ -164,6 +189,66 @@ def call_bot(token: str, method: str, fields: dict[str, str], files: list[tuple[
     if not reply.ok:
         raise TelegramError(_explanation(reply, token) or "request failed", reply.error_code)
     return reply.result
+
+
+def _menu_folder(account: str | None, home: Path) -> Path:
+    if account is not None:
+        agent = require_agent(_settings_io.load(home), account)
+        return resolve_directory(home_path(agent.config_dir, home) / "channels" / "telegram")
+    if state := os.environ.get("TELEGRAM_STATE_DIR"):
+        return resolve_directory(home_path(state, home))
+    config = home_path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude", home)
+    return resolve_directory(config / "channels" / "telegram")
+
+
+def _menu_scopes(folder: Path) -> list[dict[str, str | int]]:
+    path = folder / "access.json"
+    try:
+        access = _MenuAccess.model_validate_json(path.read_text(encoding="utf-8"), strict=True)
+        chat_ids = dict.fromkeys(map(int, access.allow_from))
+    except FileNotFoundError:
+        chat_ids = {}
+    except (OSError, ValueError):
+        raise TelegramError(f"cannot read allowed chat IDs from {path}") from None
+    scopes: list[dict[str, str | int]] = [{"type": "default"}]
+    scopes.extend({"type": "chat", "chat_id": chat_id} for chat_id in chat_ids)
+    return scopes
+
+
+def _menu_call(token: str, method: str, fields: dict[str, str]) -> JsonValue:
+    try:
+        return call_bot(token, method, fields, [])
+    except TelegramError as error:
+        reason = f"HTTP {error.code}" if error.code else "network error"
+        raise TelegramError(f"{method} failed ({reason})") from None
+
+
+def menu(account: str | None, home: Path) -> str:
+    folder = _menu_folder(account, home)
+    env_file = folder / ".env"
+    try:
+        token = _token_from_file(env_file)
+    except (OSError, UnicodeError):
+        raise TelegramError(f"cannot read the bot token from {env_file}") from None
+    if not token:
+        raise TelegramError(f"no bot token in {env_file}")
+    if not _BOT_TOKEN.fullmatch(token):
+        raise TelegramError(f"the bot token in {env_file} has a wrong format")
+    scopes = _menu_scopes(folder)
+    commands = json.dumps(_MENU_COMMANDS)
+    changed = False
+    print("checking: telegram menu", flush=True)
+    for scope in scopes:
+        fields = {"scope": json.dumps(scope)}
+        current = _menu_call(token, "getMyCommands", fields)
+        if not isinstance(current, list):
+            raise TelegramError("Telegram sent an unexpected reply to getMyCommands")
+        if current == _MENU_COMMANDS:
+            continue
+        if _menu_call(token, "setMyCommands", fields | {"commands": commands}) is not True:
+            raise TelegramError("Telegram sent an unexpected reply to setMyCommands")
+        changed = True
+    return "set: telegram menu" if changed else "skip: telegram menu (already done)"
 
 
 # A malformed result can hold the token, and pydantic's error quotes it: the fixed-message error is raised after the handler.
