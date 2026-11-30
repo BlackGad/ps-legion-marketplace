@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.26.0...v0.27.0) (2026-11-30)
+
+
+### Features
+
+* **knowledge:** adopt Constructive Dissent and prove every method ([#150](https://github.com/BlackGad/ps-legion-marketplace/issues/150)) ([00c6f91](https://github.com/BlackGad/ps-legion-marketplace/commit/00c6f91064bf9a6b95be6299f0f3d4bdadc529cf))
+
 ## [0.26.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.25.0...v0.26.0) (2026-11-29)
 
 
