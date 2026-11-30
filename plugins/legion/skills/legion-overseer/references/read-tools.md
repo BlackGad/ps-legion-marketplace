@@ -16,7 +16,7 @@ For changes, use `goals_write(action, item, repo?, why?, target?)` and `backlog_
 
 | Action | What to send and check |
 | --- | --- |
-| `add` | Send creation fields. The tool assigns the ID (except for a task), revision and starting status, and returns the new item. After `add` or `pick_up`, use file tools to write the owner's words, reason and links into the returned `markdown` file. Tasks have no companion. Verify the text and commit the file before saying it was recorded. |
+| `add` | Send creation fields. The tool assigns the ID (except for a task), revision and starting status, and returns the new item. After `add` or `pick_up`, use file tools to write the owner's words exactly as a Markdown quote, then the reason and links, into the returned `markdown` file. Tasks have no companion. Verify the text and commit the file before saying it was recorded. |
 | `set` / `move` | Send the full stored item with the `revision` you read and the desired edit or status. Omit projected children, order and queue fields. `set` preserves status. Use `waitingOn` while waiting and supply `why` for a drop. |
 | `reorder` | Send the collection scope in `target` (`kind` and parent IDs) and the full replacement order as `target.order`. Use open sibling IDs and include every resident task when ordering tasks. |
 | `close` | Send the full stored item at its read revision. For a done goal or milestone name the existing history file inside `state/history/` as `target.historyFile`. For backlog removal supply `why`. Check the returned closure receipt. Tasks have no close: drop one with `move` to `dropped` and a `why`; tasks leave with their milestone. |

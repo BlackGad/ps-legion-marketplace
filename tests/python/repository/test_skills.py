@@ -227,6 +227,11 @@ def test_task_prompt_has_a_docs_scope_slot() -> None:
     assert "[task loop, step 1](../task-loop.md)" in prompt
 
 
+def test_backlog_companions_quote_the_owner_words_exactly() -> None:
+    for relative in ("legion-overseer/references/read-tools.md", "legion-overseer/references/roadmap.md"):
+        assert "the owner's words exactly as a Markdown quote" in read(relative), relative
+
+
 def test_overseer_skill_states_goals_and_exceptions() -> None:
     skill = read("legion-overseer/SKILL.md")
     for phrase in ("saving the owner's time", "never sit idle", "ruling", "read-only light", "numbered", "references/forge.md", "references/playground.md"):
