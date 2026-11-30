@@ -30,6 +30,6 @@ Codex gets no completion notice, so ending the turn ends the watch. Before waiti
 
 ## Taking the overseer lease
 
-In a Legion-launched session, start with `legion lease take`. After a self-update or whenever launcher identity is unavailable, use `legion lease take --tool codex --account <id>`.
+Take and release the lease as in [takeover](../../legion-overseer/references/takeover.md), with `--tool codex` for the explicit identity.
 
 Shell commands under the Codex app-server run below a long-lived `codex app-server` daemon, not below your session, so `legion lease take` refuses to guess. Pass `--process-id` with the interactive Codex session's process id: on Windows run `Get-CimInstance Win32_Process -Filter "Name='codex.exe'" | Select ProcessId,CommandLine` and pick the `codex.exe` whose command line has no `app-server`; on Linux and macOS run `ps -eo pid,command | grep '[c]odex'` and pick the one without `app-server`. If several Codex sessions run, pick the one started from this terminal or whose command line resumes this thread id; if it is still unclear, ask the owner for the pid. Reuse the same pid for `legion lease release --process-id`.
