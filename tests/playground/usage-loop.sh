@@ -157,6 +157,10 @@ commit IDs in the reply. Keep credentials out of evidence."
         if [ "$1" = finalise ]; then
             turns=60
             budget=4.75
+        elif [ "$1" = choose ]; then
+            # Planning creates the goal, milestone and tasks with one write each.
+            turns=40
+            budget=2.50
         fi
         run_logged "$logs/overseer-$1.log" legion run --account overseer-a -- -p --resume "$session" "$request" \
             --model sonnet --max-turns "$turns" --max-budget-usd "$budget" --output-format stream-json --verbose \
