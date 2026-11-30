@@ -5,6 +5,7 @@ Activate only when the hook declares member mode or `LEGION_ROLE=member` and `LE
 ## Machine and folder safeguards
 
 - Never start an interactive program such as a REPL, editor, or pager. Never start a real agent CLI, including `claude`, `codex`, `copilot`, and `legion`.
+- Use the MCP `goals` and `backlog` tools to list or show strategy items when needed for the task. Leave strategy writes, account status and limits to the overseer.
 - Read installed skills and plugin files in place, including those under the current account. Never read session history or other accounts' folders. Never read, print, or log credential files.
 - Replace external tools in tests with the repository's fakes. Point every tool configuration environment variable at a temporary home.
 - End a process only by the PID your own test started. Never stop processes by name.

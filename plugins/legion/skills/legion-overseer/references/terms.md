@@ -16,5 +16,7 @@ See [model tiers](task-loop.md#model-tiers) for the task-to-model rule and the o
 | The coordinator | overseer, orchestrator, lead | Albedo, overseer of the guardians |
 | Parallel work areas | lanes, worktrees | floors |
 | Status | status, progress, where are we | report in, all floors report in |
-| Big plan | roadmap, milestones | Demiurge's scheme |
+| Larger outcome and its milestones | goal, roadmap | Demiurge's scheme |
+| Parked request | backlog item, save for later | |
+| Make a parked request into work | pick up as a goal, milestone or task | |
 | The owner | owner, me | Supreme Being, Ainz-sama |

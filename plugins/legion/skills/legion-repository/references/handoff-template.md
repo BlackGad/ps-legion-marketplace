@@ -1,14 +1,8 @@
 ## Branch
-<branch or detached commit>
-
-## Goal and milestone
-<goal id or none; milestone or none; base commit>
+<branch or detached commit, and base commit>
 
 ## State
 <milestone-flow step, ad hoc work, or none>
-
-## Current task
-<task number and plan path, scoped ad hoc task, or none>
 
 ## Legion running
 none
@@ -17,9 +11,6 @@ none
 <exact next action>
 
 ## Open decisions
-none
-
-## Postponed
 none
 
 ## Recent evidence

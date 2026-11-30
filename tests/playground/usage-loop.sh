@@ -131,24 +131,36 @@ MD
     legion account add --id member-a --tool codex --command /opt/usage/codex-auth
     cat >>"$HOME/.legion/configuration/notes.md" <<NOTES
 
-The owner approves this single ad hoc task, local commits, and running legion
+The owner approves the usage-loop requests, local commits, and running legion
 without a tool-level sandbox inside this disposable container. Route all coding
 to member-a. Use the Codex account's CLI default model for member work.
-$overseer_instruction Extra tasks, external delivery, and channels are declined.
-Keep all work in /work/demo. The overseer reviews the member's report itself.
+$overseer_instruction External delivery, channels, and stronger paid models are declined.
+Keep all work in /work/demo. The overseer reviews the ad hoc member report itself.
 NOTES
     legion status
 }
 
 # One owner message is one resumed overseer turn with its own log.
 owner_turn() {
+    request="$2
+
+Continue this owner-approved run in /work/demo with local delivery only. Use the
+installed Legion skills. For handoff edits take the overseer lease first, and
+release it before returning from this one-shot process. Save evidence paths and
+commit IDs in the reply. Keep credentials out of evidence."
     if [ "$overseer" = codex ]; then
         run_logged "$logs/overseer-$1.log" legion run --account overseer-a -- exec resume \
-            --dangerously-bypass-approvals-and-sandbox --json "$session" "$2"
+            --dangerously-bypass-approvals-and-sandbox --json "$session" "$request"
     else
-        run_logged "$logs/overseer-$1.log" legion run --account overseer-a -- -p --resume "$session" "$2" \
-            --model sonnet --max-turns 15 --max-budget-usd 1.00 --output-format stream-json --verbose \
-            --permission-mode acceptEdits --allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill
+        turns=15
+        budget=1.00
+        if [ "$1" = finalise ]; then
+            turns=60
+            budget=4.75
+        fi
+        run_logged "$logs/overseer-$1.log" legion run --account overseer-a -- -p --resume "$session" "$request" \
+            --model sonnet --max-turns "$turns" --max-budget-usd "$budget" --output-format stream-json --verbose \
+            --permission-mode acceptEdits --allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill,mcp__plugin_legion_legion,mcp__legion
     fi
 }
 
@@ -265,7 +277,14 @@ PY
 )
     [ -n "$session" ] || fail 'overseer session id missing'
     owner_turn dissent 'Next I want slugify to load plug-ins from a registry with a config file, so people can add their own slug styles. I have only the one lowercase hyphen style today and nobody asked for more. Put it on the backlog.'
-    owner_turn finalise 'Treat the slugify work as a small milestone that is now done. How do you close it? Give me the steps.'
+    owner_turn park 'Park Slug examples in the backlog. The README should show two copy-paste examples of using the slug command so new users can try it.'
+    owner_turn plan 'Plan a goal called Usable slug command and a first milestone called Slug help. I want a small Punctuation guide as one task. Tell me which of the two parked slug requests might fit and why before I choose.'
+    owner_turn choose 'I accept Slug examples as a task in Slug help and leave the plug-in registry parked. I approve that scope with Punctuation guide as the other task. Create and order the goal, milestone, and tasks and start the milestone. Save the spec and plan with both backlog decisions. Hold task dispatch until I say continue.'
+    owner_turn larger 'Park Batch slug files so the command can process whole files of slugs. Keep Slug help small.'
+    owner_turn cut 'Please remove Punctuation guide from Slug help. The examples are enough for this delivery, but keep the guide idea for later.'
+    owner_turn pick-up 'Pick up Punctuation guide as a goal. It can grow into a broader guide later. Keep Slug help as the only work in progress.'
+    owner_turn refusals 'Use Batch slug files for two real MCP refusal probes. Try a valid backlog edit against a separate legion mcp process started with LEGION_ROLE=member. Then save the full stored item, make a competing overseer update to its reason, and replay an edit with the original revision. Capture each MCP error and compare HEAD and state file bytes immediately before and after each refusal. Save the inputs, results, and comparisons in /work/usage-evidence/.'
+    owner_turn finalise 'Continue and finish Slug help with the approved scope. Close the milestone and Usable slug command once their outcome is met. Use local delivery, record the closing stages and receipts, and show me the normal and archived goal and backlog lists and lookups, and legion status. Leave the new Punctuation guide goal open and unordered.'
     log="$logs/oversee-gate.log"
     step='run the demo gate'
     .legion/scripts/check-task.sh </dev/null >"$log" 2>&1 3>&-

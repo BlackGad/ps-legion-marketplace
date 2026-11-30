@@ -1,6 +1,6 @@
 # Milestone implementation plan — {PLAN}
 
-Use the installed writing-plans skill when present. Read {RULES_FILE} and the approved {SPEC}. If the handoff names a goal, read its `.legion/state/roadmap/<goal-id>.md` when present. This plan starts from {BASE}. Put reusable repo facts in configuration, not copied commands. Save at {PLAN}, using the plan path in `workflow.md`. For the method's execution choice, follow [milestone-flow.md](../milestone-flow.md#execution-choice).
+Use the installed writing-plans skill when present. Read {RULES_FILE} and the approved {SPEC}, including the chosen and left backlog candidates. Read the current goal and milestone through the [strategy tools](../read-tools.md#strategy). This plan starts from {BASE}. Put reusable repo facts in configuration. Save at {PLAN}, using the plan path in `workflow.md`. For the method's execution choice, follow [milestone-flow.md](../milestone-flow.md#execution-choice).
 
 ## Goal and architecture
 
@@ -22,7 +22,7 @@ Give each new type one job; identify reused owners.
 
 ## Tasks
 
-For each task: owned files, test names and failure first, exact check scripts, report, and local commit message.
+For each task, give its fixed number in plan order, dependencies and lane, owned files, test names and failure first, exact check scripts, report, and local commit message.
 
 ## Dry-run rulings and self-review
 
