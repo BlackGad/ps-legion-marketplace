@@ -26,7 +26,7 @@ Use the shared [terms](references/terms.md) for accounts, models, and the owner'
 - **Task:** one scoped step. One legion member does it in one run, with tests and a commit. The overseer reviews it. Tasks are numbered 1, 2, 3 in plan order. Number fix rounds for task N as N.1, N.2, and so on. The lane folder and branch carry the number ([lanes](references/lanes.md)).
 - **Ad hoc work:** a request outside the scope of an existing milestone.
 
-Use the owner's words to size a request. Check existing goals, milestones and backlog through [roadmap.md](references/roadmap.md), then route to immediate planning, [Side work](references/roadmap.md#side-work) or backlog intake there.
+Use the owner's words to size a request. Check existing goals, milestones and backlog through [roadmap.md](references/roadmap.md), then route to immediate planning, [Side work](references/roadmap.md#side-work) or [backlog intake](references/roadmap.md#intake-and-planning-alignment). Save the [owner's intent](references/read-tools.md#owner-intent) when adding work with a companion.
 
 Suggest a goal once if a milestone needs several specs, parts that could ship separately, or several pull requests. The owner decides. Use [roadmap.md](references/roadmap.md) for goals, switching and status, and [milestone-flow.md](references/milestone-flow.md) for milestones.
 

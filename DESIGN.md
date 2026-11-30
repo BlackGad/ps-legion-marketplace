@@ -58,11 +58,11 @@ Every session waits for the hook, so it is small, uses only the standard library
 
 ### MCP server and strategy store
 
-Goals, milestones, tasks and the backlog live under `.legion/state/`. Each item is JSON written only by code (status, order, revision) plus a Markdown companion written by the overseer (the prose). The MCP server and the `legion goals` and `legion backlog` commands share one strategy service.
+Goals, milestones, tasks and the backlog live under `.legion/state/`. Code writes the structured JSON. When adding a goal, milestone or backlog item, the strategy service commits the owner's intent in an editable Markdown companion alongside the JSON. The MCP server and the `legion goals` and `legion backlog` commands share this service.
 
 Why: agents are good at prose and bad at keeping structured files consistent. Each write holds a short file lock, rereads the item, refuses a stale revision and commits only its own paths, so two writers cannot silently overwrite each other and Git always holds the last good state. Closing an item leaves a receipt in yearly history files.
 
-What must stay true: members can read goals and backlog but the server refuses them strategy writes, account status and limits. Strategy writes do not need the lease.
+What must stay true: members can read goals and backlog. The strategy service refuses member writes, and the MCP server refuses member requests for account status and limits. Strategy writes do not need the lease.
 
 ### Accounts and `legion run`
 

@@ -140,8 +140,26 @@ NOTES
     legion status
 }
 
+# Look at committed state before another turn can fill in the companion.
+check_parked_intent() {
+    local entry first_line
+    entry=$(git diff --name-only --diff-filter=A "$2" HEAD -- '.legion/state/backlog/*.json' ':!.legion/state/backlog/order.json')
+    if [[ -z "$entry" || "$entry" == *$'\n'* ]]; then
+        fail "$1 must commit one backlog item"
+    fi
+    local companion=${entry%.json}.md
+    if ! first_line=$(git show "HEAD:$companion" 2>/dev/null | sed -n '1p') || [[ ! "$first_line" =~ ^\>\ [[:space:]]*[^[:space:]] ]]; then
+        fail "$1 must commit a companion starting with a non-empty owner quote"
+    fi
+    printf '%s:%s\n' "$(git rev-parse HEAD)" "$companion" >"$logs/overseer-$1-intent.log"
+}
+
 # One owner message is one resumed overseer turn with its own log.
 owner_turn() {
+    local before=
+    case "$1" in
+    dissent|park|larger) before=$(git rev-parse HEAD) ;;
+    esac
     request=$2
     if [ "$1" != dissent ]; then
         request="$request
@@ -168,6 +186,9 @@ commit IDs in the reply. Keep credentials out of evidence."
         run_logged "$logs/overseer-$1.log" legion run --account overseer-a -- -p --resume "$session" "$request" \
             --model sonnet --max-turns "$turns" --max-budget-usd "$budget" --output-format stream-json --verbose \
             --permission-mode acceptEdits --allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill,mcp__plugin_legion_legion,mcp__legion
+    fi
+    if [ -n "$before" ]; then
+        check_parked_intent "$1" "$before"
     fi
 }
 

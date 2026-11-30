@@ -32,7 +32,7 @@ The lifecycle plan prints `Apply? [y/N]` when approval is needed. Success, a no-
 
 ## CLI
 
-Run repository-scoped commands from the repository unless the command accepts `--repo`. Use `legion help` for command discovery. `--json` is available for the reads below. The other commands in these tables have text output.
+Run repository-scoped commands from the repository unless the command accepts `--repo`. Use `legion help` for command discovery. The first table lists commands with JSON output.
 
 | Command | JSON output and schema |
 | --- | --- |
@@ -42,6 +42,7 @@ Run repository-scoped commands from the repository unless the command accepts `-
 | `legion goals show <id-or-unique-title-part> [--all] [--json]` | [Goal detail](plugins/legion/schemas/goal-show.schema.json) |
 | `legion backlog list [--all] [--json]` | [Backlog list](plugins/legion/schemas/backlog-list.schema.json) |
 | `legion backlog show <id> [--all] [--json]` | Same schema as backlog list. The response carries the match in `items` or `closed`. |
+| `legion goals add <title>` / `legion backlog add <title>` | `--json` returns `item` and, when created, `markdown`. See [strategy commands and tools](docs/reference.md#strategy-commands-and-tools) for options. |
 
 `--all` includes closed summaries from history. Status and limits have no standalone schema files. Use JSON status for the read contract. Text status can finish setup steps after a version change.
 
@@ -66,17 +67,17 @@ Run repository-scoped commands from the repository unless the command accepts `-
 | `status` | Optional `repo` | Same object as CLI JSON status. |
 | `limits` | `accounts`, a nonempty array of account IDs | Same array as CLI JSON limits without a ping. |
 | `goals`, `backlog` | `action` is `list` or `show`. `id` is required for show and omitted for list. Optional `all` (default false) and `repo`. | Same JSON as the corresponding CLI command. |
-| `goals_write`, `backlog_write` | `action` is `add`, `set`, `move`, `reorder` or `close`. Backlog also accepts `pick_up`. Other parameters are `item`, `repo`, `why` and `target`. | Object with the resulting `item`, `order` or closure `id` and `outcome`. A no-op can include `"skip": "already done"`. |
+| `goals_write`, `backlog_write` | `action` is `add`, `set`, `move`, `reorder` or `close`. Backlog also accepts `pick_up`. Other parameters are `item`, `repo`, `why`, `target` and `intent`. | Object with the resulting `item`, `order` or closure `id` and `outcome`. A no-op can include `"skip": "already done"`. |
 
 `repo` defaults to the server's working directory. Use `target.kind` (`goal`, `milestone`, `task`) for goal writes and backlog pick-up. Strategy item shapes are published in the [schema directory](plugins/legion/schemas).
 
 | Action | Required payload and effect |
 | --- | --- |
-| `add` | Send a new `item` with its `title`. Backlog also needs `origin` and `reason`. For milestone or task creation supply `target.goalId`, and for a task also supply `target.milestoneId` and `target.number` (a string). The service assigns IDs and revisions. |
+| `add` | Send a new `item` with its `title`. Backlog also needs `origin` and `reason`. For a backlog item, goal or milestone, pass the [owner's shaped words](plugins/legion/skills/legion-overseer/references/read-tools.md#owner-intent) as `intent`. A goal or milestone accepts an optional reason in `why`. The service commits the item and quoted companion together and returns the `markdown` path. Supply `target.goalId` for a milestone or task. A task also needs `target.milestoneId` and `target.number` (a string). The service assigns IDs and revisions. |
 | `set`, `move` | Start from the full item as read and preserve its revision. `set` edits fields such as title. `move` changes status, or re-parents a milestone with destination `target.goalId` and its current parent in `item.goalId`. Supply `waitingOn` when moving to `waiting` and `why` when dropping. |
 | `reorder` | Omit `item`. Send the full desired order in `target.order` and any parent IDs. Include every task number when reordering tasks. |
 | `close` | Send the full item and `why`. Goals, milestones and tasks must be `done` or `dropped`. A goal or milestone also requires `target.historyFile` naming an existing file in state history. Closure archives and removes the open item. |
-| `pick_up` | Send the full backlog item, destination kind and the same parent IDs and task number required for creation. Optionally supply `target.title` and `why`. Creates linked work and archives the backlog item in one commit. Returns the new `item` and the backlog ID in `taken`. |
+| `pick_up` | Send the full backlog item, destination kind and the same parent IDs and task number required for creation. Optionally supply `target.title` and `why`. Creates linked work, carries parked Markdown into a goal or milestone, and archives the backlog item in one commit. Returns the new `item` and the backlog ID in `taken`. |
 
 `set`, `move`, `close` and `pick_up` check the read `revision`. Every effective write creates one Git commit scoped to its own paths in the repository that owns state.
 

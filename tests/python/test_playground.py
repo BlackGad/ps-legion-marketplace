@@ -381,6 +381,8 @@ def test_strategy_playground_requires_owner_decisions_and_receipts() -> None:
             assert fragment in requests[name]
     for receipt in (
         ".legion/state/backlog/",
+        "use `git show <commit>:<path>` with each turn's `overseer-<turn>-intent.log` receipt",
+        "the committed companion must start with `> ` followed by a non-empty statement",
         "one line of fit",
         "relates to Slug help",
         "fromBacklog",
@@ -406,7 +408,8 @@ def run_usage_stage(tmp_path: Path, stage: str) -> subprocess.CompletedProcess[s
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
-def test_claude_oversee_captures_streamed_tool_calls_and_output(tmp_path: Path) -> None:
+@pytest.mark.parametrize("bad_turn", ["", "dissent", "park", "larger"])
+def test_claude_oversee_captures_streamed_tool_calls_and_output(tmp_path: Path, bad_turn: str) -> None:
     (tmp_path / "tools").mkdir()
     (tmp_path / "tools" / "claude-token").touch(mode=0o700)
     local_bin = tmp_path / ".local" / "bin"
@@ -422,13 +425,34 @@ if [ "$1" != run ]; then
     printf '%s\\n' "$@" | grep -qx -- --argument=stream-json
     printf '%s\\n' "$@" | grep -qx -- --argument=--verbose
 fi
+turn=
+for arg do
+    case "$arg" in
+        'Next I want slugify'*) turn=dissent ;;
+        'Park Slug examples'*) turn=park ;;
+        'Park Batch slug files'*) turn=larger ;;
+    esac
+done
+if [ -n "$turn" ]; then
+    mkdir -p .legion/state/backlog
+    entry=.legion/state/backlog/$turn
+    printf '{}\\n' >"$entry.json"
+    case "$turn:BAD_TURN" in
+        dissent:dissent) : >"$entry.md" ;;
+        park:park) printf '> \\n' >"$entry.md" ;;
+        larger:larger) printf 'Missing quote\\n' >"$entry.md" ;;
+        *) printf '> Park the request.\\n\\nLater.\\n' >"$entry.md" ;;
+    esac
+    git add "$entry.json" "$entry.md"
+    git commit -qm "Park $turn"
+fi
 cat <<'JSONL'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_take","name":"Bash","input":{"command":"legion lease take"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_take","content":"lease taken"}]},"tool_use_result":{"stdout":"lease taken","stderr":"","interrupted":false}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_probe","content":"missing file","is_error":true}]}}
 {"type":"result","subtype":"success","is_error":false,"result":"Done","session_id":"session-1"}
 JSONL
-""",
+""".replace("BAD_TURN", bad_turn),
     )
     (local_bin / "legion").chmod(0o700)
     demo = tmp_path / "demo"
@@ -439,11 +463,25 @@ JSONL
     git = shutil.which("git")
     assert git is not None
     subprocess.run([git, "init", "-q", str(demo)], check=True)
+    subprocess.run([git, "-C", str(demo), "config", "user.name", "Fixture Owner"], check=True)
+    subprocess.run([git, "-C", str(demo), "config", "user.email", "fixture@example.invalid"], check=True)
+    subprocess.run([git, "-C", str(demo), "commit", "-qm", "Initial state", "--allow-empty"], check=True)
 
     result = run_usage_stage(tmp_path, "oversee")
+    evidence_dir = tmp_path / "usage-evidence"
+    if bad_turn:
+        assert result.returncode == 1
+        assert f"{bad_turn} must commit a companion starting with a non-empty owner quote" in result.stderr
+        assert not (evidence_dir / f"overseer-{bad_turn}-intent.log").exists()
+        return
     assert result.returncode == 0, result.stderr
     assert result.stdout == "oversee: done (exit 0)\n"
-    evidence = (tmp_path / "usage-evidence" / "overseer.log").read_text(encoding="utf-8")
+    for turn in ("dissent", "park", "larger"):
+        receipt = (evidence_dir / f"overseer-{turn}-intent.log").read_text(encoding="utf-8").strip()
+        assert receipt.endswith(f":.legion/state/backlog/{turn}.md")
+        companion = subprocess.check_output([git, "-C", str(demo), "show", receipt], text=True)
+        assert companion.startswith("> Park the request.")
+    evidence = (evidence_dir / "overseer.log").read_text(encoding="utf-8")
     call, outcome, *_ = [json.loads(line) for line in evidence.splitlines()]
     tool_use = call["message"]["content"][0]
     tool_result = outcome["message"]["content"][0]

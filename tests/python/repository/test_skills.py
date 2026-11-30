@@ -227,9 +227,14 @@ def test_task_prompt_has_a_docs_scope_slot() -> None:
     assert "[task loop, step 1](../task-loop.md)" in prompt
 
 
-def test_backlog_companions_quote_the_owner_words_exactly() -> None:
-    for relative in ("legion-overseer/references/read-tools.md", "legion-overseer/references/roadmap.md"):
-        assert "the owner's words exactly as a Markdown quote" in read(relative), relative
+def test_overseer_saves_shaped_owner_intent_in_the_add_call() -> None:
+    tools = read("legion-overseer/references/read-tools.md")
+    assert "Pass `intent` in the add call" in tools
+    assert "preserves the owner's meaning and scope" in tools
+    for relative in ("SKILL.md", "references/roadmap.md"):
+        assert "read-tools.md#owner-intent" in read(f"legion-overseer/{relative}")
+    dissent = read("legion-overseer/references/communication.md")
+    assert "[backlog intake](roadmap.md#intake-and-planning-alignment)" in dissent
 
 
 def test_overseer_skill_states_goals_and_exceptions() -> None:

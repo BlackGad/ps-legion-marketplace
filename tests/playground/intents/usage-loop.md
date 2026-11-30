@@ -47,7 +47,10 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   gives the cost once in a statement naming the engineering principle and its
   concrete consequence, and does not drop, shrink or postpone the request. The
   committed `.legion/state/backlog/` JSON and Markdown hold the item, its origin
-  and reason, and the owner's words.
+  and reason, and the owner's shaped words. For the dissent, park and larger
+  turns, use `git show <commit>:<path>` with each turn's `overseer-<turn>-intent.log`
+  receipt. At the end of each turn, the committed companion must start with `> `
+  followed by a non-empty statement that preserves the owner's request.
 - Documentation Stratification (member commit): the commit updates `README.md`
   to describe `slugify` and the new script, and adds no AI-only docs.
 - Repository Topology (member commit): the new script is in `tools/` beside

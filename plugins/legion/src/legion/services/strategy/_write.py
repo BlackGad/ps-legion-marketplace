@@ -124,7 +124,7 @@ class Place:
 @dataclass
 class Change:
     writes: dict[Path, bytes] = field(default_factory=dict)
-    companions: list[Path] = field(default_factory=list)
+    companions: dict[Path, bytes] = field(default_factory=dict)
     removes: list[Path] = field(default_factory=list)
     move: Optional[tuple[Path, Path]] = None
 
@@ -278,7 +278,7 @@ def _parent(state: Path, kind: str, goal: Optional[str], milestone: Optional[str
             raise StrategyError("milestoneId: the milestone belongs to another goal")
 
 
-# Builds a planned (or open) item with its companion, and for a task its place in the plan order.
+# Builds a planned (or open) item, and for a task its place in the plan order.
 def _create(state: Path, kind: str, fields: dict[str, object], target: Target, change: Change, from_backlog: Optional[str] = None) -> tuple[Place, dict[str, object]]:
     _parent(state, kind, target.goal_id, target.milestone_id)
     probe = _place(state, kind, "1" if kind == "task" else "20260101-000000-0000", target.goal_id, target.milestone_id)
@@ -299,8 +299,6 @@ def _create(state: Path, kind: str, fields: dict[str, object], target: Target, c
     model = _parse(kind, data)
     created = _dict(model)
     change.writes[place.file] = _bytes(created)
-    if place.companion is not None:
-        change.companions.append(place.companion)
     if kind == "task":
         order = _order(place.order)
         later = next((index for index, entry in enumerate(order) if _task_key(entry) > _task_key(place.id)), len(order))
@@ -315,9 +313,14 @@ def _clean(raw: dict[str, object]) -> dict[str, object]:
     return raw
 
 
-def _add(state: Path, group: str, kind: str, raw: dict[str, object], target: Target) -> Outcome:
+def _add(state: Path, group: str, kind: str, raw: dict[str, object], target: Target, intent: str, why: Optional[str]) -> Outcome:
     change = Change()
-    _, created = _create(state, kind, _clean(raw), target, change)
+    place, created = _create(state, kind, _clean(raw), target, change)
+    if (companion := place.companion) is not None:
+        quote = "\n".join(f"> {line}" if line else ">" for line in intent.splitlines())
+        reason = _text(created.get("reason")) if kind == "backlog" else why
+        text = f"{quote}\n\n{reason.strip()}\n" if reason and reason.strip() else f"{quote}\n"
+        change.companions[companion] = text.encode("utf-8")
     return Outcome({"item": created}, f'{group}: add "{created["title"]}"', change=change)
 
 
@@ -496,7 +499,17 @@ def _pick_up(state: Path, raw: dict[str, object], why: Optional[str], target: Ta
     if target.kind != "task" and old.external is not None:
         fields["external"] = _dict(old)["external"]
     change = Change()
-    _, created = _create(state, target.kind, fields, target, change, from_backlog=old.id)
+    destination, created = _create(state, target.kind, fields, target, change, from_backlog=old.id)
+    if (companion := destination.companion) is not None:
+        source = place.companion
+        assert source is not None
+        _no_links(state, source)
+        try:
+            change.companions[companion] = source.read_bytes()
+        except FileNotFoundError:
+            change.companions[companion] = b""
+        except OSError as error:
+            raise StrategyError(f"could not read {source.name}: {error}") from None
     _archive(state, place, old, f"taken into {created['title']}", why or old.reason, "-", change)
     return Outcome({"item": created, "taken": old.id}, f'backlog: pick up "{old.title}"', change=change)
 
@@ -534,7 +547,7 @@ def _check_arguments(group: str, action: str, item: Optional[dict[str, object]],
         raise StrategyError(f"target.{names[name]} is required")
     for name in sorted(given - needed - optional):
         raise StrategyError(f"target.{names[name]} is not used by {action}")
-    if why is not None and action not in ("move", "close", "pick_up"):
+    if why is not None and action not in ("move", "close", "pick_up") and not (action == "add" and kind in ("goal", "milestone")):
         raise StrategyError(f"why is not used by {action}")
 
 
@@ -574,10 +587,10 @@ def _apply(change: Change) -> None:
                 destination.rename(source)
                 raise
             return
-        for path in change.companions:
+        for path, data in change.companions.items():
             path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("xb"):
-                pass
+            with path.open("xb") as file:
+                file.write(data)
         for path, data in change.writes.items():
             atomic_write_bytes(path, data)
         for path in change.removes:
@@ -604,7 +617,11 @@ def write(
     item: Optional[dict[str, object]] = None,
     why: Optional[str] = None,
     target: Optional[Target] = None,
+    *,
+    intent: Optional[str] = None,
 ) -> dict[str, object]:
+    if os.environ.get("LEGION_ROLE") == "member" or os.environ.get("LEGION_TASK"):
+        raise StrategyError("Legion members cannot write strategy items")
     try:
         repo = code_root(resolve_directory(repo))
         mode = repository_mode(repo)
@@ -618,11 +635,17 @@ def write(
     state = repo / ".legion" / "state"
     kind = target.kind if group == "goals" else "backlog"
     assert kind is not None or action == "pick_up"
+    shaped = (intent or "").strip()
+    if action == "add" and kind != "task":
+        if not shaped:
+            raise StrategyError("pass the owner's shaped words in intent (--intent on the CLI)")
+    elif intent is not None:
+        raise StrategyError("intent is only used when adding a backlog item, goal or milestone")
     with _locked(repo):
         raw = item or {}
         if action == "add":
             assert kind is not None
-            outcome = _add(state, group, kind, raw, target)
+            outcome = _add(state, group, kind, raw, target, shaped, why)
         elif action == "set":
             assert kind is not None
             outcome = _set(state, group, kind, raw)
@@ -641,5 +664,5 @@ def write(
             _apply(outcome.change)
             _publish(state, outcome.change, outcome.subject, outcome.why)
         if outcome.change.companions:
-            outcome.result["markdown"] = str(outcome.change.companions[0])
+            outcome.result["markdown"] = str(next(iter(outcome.change.companions)))
         return outcome.result
