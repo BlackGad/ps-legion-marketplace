@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict
 from legion.services.repository import _lease
 from legion.services.installation import _knowledge_hub, _uv_tool
 from legion.services.status import _status
+from legion.services.strategy import StrategySummary, summary
 from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.services.lifecycle._catalog import load_catalog
@@ -77,6 +78,7 @@ class StatusReport(BaseModel):
     channels: list[ChannelStatus]
     repository: RepositoryStatus
     knowledge: KnowledgeStatus
+    strategy: Optional[StrategySummary] = None
     warnings: list[str]
 
 
@@ -141,17 +143,19 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     uv = _uv_tool.find_uv()
     if uv is not None and _uv_tool.installed_version(uv) is not None and _uv_tool.path_missing(uv):
         warnings.append("The uv tool folder is missing from your PATH. Run legion setup to add it.")
+    repository = repository_status(repo)
     return StatusReport(
         settings=SettingsState(state=state, path=str(file)),
         accounts=accounts,
         outlanders=outlanders,
         channels=[ChannelStatus(id=channel.id, kind=channel.kind, accounts=channel.accounts) for channel in settings.channels] if settings else [],
-        repository=repository_status(repo),
+        repository=repository,
         knowledge=KnowledgeStatus(
             state="on" if knowledge else "declined" if knowledge is False else "off",
             hub=_knowledge_hub.hub_status(home) if knowledge else None,
             hub_repository=_knowledge_hub.is_repository(home) if knowledge else None,
             missing_accounts=missing_wiki,
         ),
+        strategy=summary(repo) if repository.mode != "none" else None,
         warnings=warnings,
     )

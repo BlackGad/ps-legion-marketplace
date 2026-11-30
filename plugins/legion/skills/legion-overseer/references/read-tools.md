@@ -1,6 +1,6 @@
 # Status and account limits
 
-Use the `status` and `limits` tools on the plugin's `legion` MCP server for structured results. If discovery or startup fails, use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. Members never call these tools.
+Use the `status` and `limits` tools on the plugin's `legion` MCP server for structured results. If discovery or startup fails, use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. Members never call these tools. The `goals` and `backlog` tools list or show work items (`legion goals list|show`, `legion backlog list|show`, each with `--json` and `--all`) and members may call them.
 
 Status shows `accounts` and `outlanders` separately. Outlanders are the default folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
 

@@ -17,6 +17,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import Connection
+from strategy_fixtures import ITEM_ONE, history, seed
 from test_limits import (
     ACCOUNTS,
     Bench,
@@ -64,10 +65,10 @@ def assert_dead(pid: int) -> None:
         time.sleep(0.01)
 
 
-def test_mcp_lists_exactly_status_and_limits(connection: Connection) -> None:
+def test_mcp_lists_exactly_status_limits_and_strategy_reads(connection: Connection) -> None:
     connection.send("tools/list", request=3)
     tools = connection.receive(3)["result"]["tools"]
-    assert {tool["name"] for tool in tools} == {"status", "limits"}
+    assert {tool["name"] for tool in tools} == {"status", "limits", "goals", "backlog"}
     assert all(tool["description"] and "\n" not in tool["description"] for tool in tools)
     assert all(tool["outputSchema"] for tool in tools)
     limits = next(tool for tool in tools if tool["name"] == "limits")
@@ -76,12 +77,16 @@ def test_mcp_lists_exactly_status_and_limits(connection: Connection) -> None:
     assert limits["annotations"]["readOnlyHint"] is True
     assert limits["annotations"]["openWorldHint"] is False
     assert status["annotations"]["readOnlyHint"] is True
+    for name in ("goals", "backlog"):
+        reads = next(tool for tool in tools if tool["name"] == name)
+        assert reads["inputSchema"]["required"] == ["action"]
+        assert reads["annotations"]["readOnlyHint"] is True
 
 
 def test_all_hosts_register_same_installed_command() -> None:
     root = Path(__file__).resolve().parents[3] / "plugins/legion"
     config = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))
-    assert config["mcpServers"] == {"legion": {"type": "stdio", "command": "legion", "args": ["mcp"], "tools": ["status", "limits"]}}
+    assert config["mcpServers"] == {"legion": {"type": "stdio", "command": "legion", "args": ["mcp"], "tools": ["status", "limits", "goals", "backlog"]}}
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"
     # Codex silently drops a server that carries Copilot's tools list, so it reads its own file with the same command.
     assert json.loads((root / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.codex-plugin/mcp.json"
@@ -268,6 +273,44 @@ def test_member_connection_is_harmless(bench: Bench, monkeypatch: pytest.MonkeyP
 
     anyio.run(check)
     assert not list(bench.logs.iterdir())
+
+
+def test_member_strategy_reads_match_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = tmp_path / "repo", tmp_path / "home"
+    repo.mkdir()
+    state = seed(repo)
+    history(state)
+    monkeypatch.chdir(repo)
+    cases = [
+        ("goals", {"action": "list"}, ["goals", "list"]),
+        ("goals", {"action": "list", "all": True}, ["goals", "list", "--all"]),
+        ("goals", {"action": "show", "id": "build"}, ["goals", "show", "build"]),
+        ("backlog", {"action": "list"}, ["backlog", "list"]),
+        ("backlog", {"action": "show", "id": ITEM_ONE}, ["backlog", "show", ITEM_ONE]),
+    ]
+    expected = []
+    for _tool, _arguments, words in cases:
+        assert run(["--home", str(home), *words, "--json"]) == 0
+        expected.append(json.loads(capsys.readouterr().out))
+    before = {str(path): path.read_bytes() for path in repo.rglob("*") if path.is_file()}
+    monkeypatch.setenv("LEGION_TASK", "task.md")
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(home)) as session:
+            for (tool, arguments, _words), value in zip(cases, expected, strict=True):
+                for extra in ({}, {"repo": str(repo)}):
+                    result = await session.call_tool(tool, {**arguments, **extra})
+                    assert not result.isError, result.content
+                    assert result.structuredContent == value
+            for tool, arguments in (("goals", {"action": "show"}), ("goals", {"action": "list", "id": "x"}), ("backlog", {"action": "show", "id": "missing"}), ("goals", {"action": "write"})):
+                result = await session.call_tool(tool, arguments)
+                assert result.isError
+            result = await session.call_tool("status", {})
+            assert result.isError
+            assert "members do not use" in str(result.content)
+
+    anyio.run(check)
+    assert before == {str(path): path.read_bytes() for path in repo.rglob("*") if path.is_file()}
 
 
 def test_mcp_command_without_extra_says_run_setup(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

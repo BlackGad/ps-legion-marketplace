@@ -1,0 +1,115 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$defs": {
+    "External": {
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "provider",
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "maxLength": 60,
+      "minLength": 1,
+      "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$",
+      "type": "string"
+    },
+    "revision": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "external": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/External"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "id": {
+      "pattern": "^[1-9][0-9]*(\\.[1-9][0-9]*)*$",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "planned",
+        "active",
+        "waiting",
+        "done",
+        "dropped"
+      ],
+      "type": "string"
+    },
+    "waitingOn": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "fromBacklog": {
+      "anyOf": [
+        {
+          "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "goalId": {
+      "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+      "type": "string"
+    },
+    "milestoneId": {
+      "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "title",
+    "revision",
+    "id",
+    "status",
+    "goalId",
+    "milestoneId"
+  ],
+  "type": "object",
+  "title": "legion task"
+}

@@ -168,6 +168,8 @@ def test_committed_schemas_match_generated_output() -> None:
     schema_dir = REPO / "plugins" / "legion" / "schemas"
     committed = {path.name: path.read_text(encoding="utf-8") for path in schema_dir.glob("*.schema.json")}
     assert committed == generated_schemas()
+    strategy = {"goal", "milestone", "task", "backlog-item", "closed-item", "goal-list", "goal-show", "backlog-list"}
+    assert {f"{name}.schema.json" for name in strategy} <= set(committed)
 
 
 def test_agent_command_is_a_non_empty_text_and_stays_in_field_order() -> None:

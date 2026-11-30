@@ -1,5 +1,6 @@
 import _thread
 import contextlib
+import json
 import os
 import shutil
 import subprocess
@@ -7,7 +8,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import anyio
 import psutil
@@ -30,11 +31,15 @@ CALL_BUDGET = 25.0
 STOP_GRACE_SECONDS = 2.0
 
 
+# Members never use status or limits; they may read goals and the backlog.
+def _refuse_member() -> None:
+    if os.environ.get("LEGION_ROLE") == "member" or os.environ.get("LEGION_TASK"):
+        raise ValueError("Legion members do not use MCP tools")
+
+
 # Each tool call runs the matching CLI as one child process, so cancelling a call means ending that process tree.
 # The child gets its own temporary folder; it is removed after the child ends, even when the child was killed.
 async def _run_cli(arguments: list[str], home: Optional[Path], cwd: Optional[Path] = None) -> bytes:
-    if os.environ.get("LEGION_ROLE") == "member" or os.environ.get("LEGION_TASK"):
-        raise ValueError("Legion members do not use MCP tools")
     deadline = anyio.current_time() + CALL_BUDGET
     temp = Path(tempfile.mkdtemp(prefix="legion-mcp-"))
     try:
@@ -97,6 +102,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
 
     @server.tool(description="Read Legion status for a repository, with local version and process checks.", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def status(repo: Optional[str] = None) -> StatusReport:
+        _refuse_member()
         report = await _run_cli(["status", "--json"], home, Path(repo) if repo is not None else None)
         return StatusReport.model_validate_json(report)
 
@@ -105,10 +111,31 @@ def build(home: Optional[Path] = None) -> FastMCP:
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def limits(accounts: list[str]) -> list[AccountLimits]:
+        _refuse_member()
         arguments = ["limits", "--json"]
         for account in accounts:
             arguments += ["--id", account]
         return TypeAdapter(list[AccountLimits]).validate_json(await _run_cli(arguments, home))
+
+    async def read_strategy(group: str, action: str, identifier: Optional[str], all_items: bool, repo: Optional[str]) -> dict[str, object]:
+        if (action == "show") != (identifier is not None):
+            raise ValueError("id is required for show and not allowed for list")
+        arguments = [group, action, *([identifier] if identifier is not None else []), "--json", *(["--all"] if all_items else [])]
+        return json.loads(await _run_cli(arguments, home, Path(repo) if repo is not None else None))
+
+    @server.tool(
+        description="List goals, or show one by id or unique title part, in the same JSON as legion goals. all=true adds closed items from history.",
+        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+    )
+    async def goals(action: Literal["list", "show"], id: Optional[str] = None, all: bool = False, repo: Optional[str] = None) -> dict[str, object]:
+        return await read_strategy("goals", action, id, all, repo)
+
+    @server.tool(
+        description="List the backlog, or show one item by id, in the same JSON as legion backlog. all=true adds closed items from history.",
+        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+    )
+    async def backlog(action: Literal["list", "show"], id: Optional[str] = None, all: bool = False, repo: Optional[str] = None) -> dict[str, object]:
+        return await read_strategy("backlog", action, id, all, repo)
 
     return server
 

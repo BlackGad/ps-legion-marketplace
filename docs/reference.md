@@ -179,7 +179,7 @@ For every Claude account, setup adds the permission rule `Bash(LEGION_ROLE=membe
 
 Setup also installs the `legion` command as a uv tool (`uv tool install`, from the plugin copy, pinned to the plugin's `uv.lock`). Inside the same yes, setup and the installer run `uv tool update-shell`, which edits your shell profile or, on Windows, your user PATH so the tool folder is on PATH; the plan shows that line before consent and a dry run lists it. If the tool is already installed and its folder is missing from PATH, `legion status` reports it and setup offers to run just `uv tool update-shell` for the command. On Windows this checks the saved user and machine PATH. On macOS and Linux it checks the shell's current PATH. Without a yes nothing is installed or edited. Legion records only what it adds itself: a permission rule you already had stays yours. Open a new terminal if needed.
 
-Run `legion status` before making changes. It has separate `accounts` and `outlanders` headings and reads plugin versions from disk without launching the coding CLIs. The outlanders heading appears when a stock command is available. `legion status --json` and the MCP `status` tool include an `outlanders` list. Before setup, with no stock CLI on PATH and outside an orchestrated repository, status prints:
+Run `legion status` before making changes. It has separate `accounts` and `outlanders` headings and reads plugin versions from disk without launching the coding CLIs. The outlanders heading appears when a stock command is available. `legion status --json` and the MCP `status` tool include an `outlanders` list. The goals, backlog and status reads, and the MCP `goals` and `backlog` tools (`action` list or show, `id`, `all`, `repo`), return the same JSON; `goals` and `backlog` are open to member sessions, `status` and `limits` are not. Before setup, with no stock CLI on PATH and outside an orchestrated repository, status prints:
 
 ```text
 no legion settings yet at "<home>/.legion/configuration/personalisation.json". Run legion add <tool> to add an account.
@@ -200,7 +200,9 @@ These are the main commands; `legion help` lists all of them:
 | `legion add <tool> [--id <id>] [--yes]` | Create a subscription account and show its login command |
 | `legion add <tool> --id <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion remove --id <id>` | Remove an account; keep its folder |
-| `legion status` | Show accounts, outlanders, channels, knowledge and this repository |
+| `legion status` | Show accounts, outlanders, channels, knowledge, this repository and one strategy line (current goal, milestone and tasks, what it waits on, backlog count) |
+| `legion goals list\|show <id-or-title-part> [--json] [--all]` | List goals with the current goal and milestone expanded, or show one goal with its milestones and queue. `--all` adds closed items from the history index |
+| `legion backlog list\|show <id> [--json] [--all]` | List parked requests, ordered first, or show one. `--all` adds closed items from the history index |
 | `legion [--no-channel]` | Start the overseer here, set up if needed; resumes the last conversation (see [launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)) |
 | `legion pick [--no-channel]` | Choose which account leads the overseer |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
