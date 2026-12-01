@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.29.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.28.0...v0.29.0) (2026-12-01)
+
+
+### Features
+
+* **method:** Reflect, the fourth closing stage ([#159](https://github.com/BlackGad/ps-legion-marketplace/issues/159)) ([18916a0](https://github.com/BlackGad/ps-legion-marketplace/commit/18916a0e160b650579e148c8de23bd25ef2ca5ca))
+* **strategy:** harden methods and track small requests as tasks ([#155](https://github.com/BlackGad/ps-legion-marketplace/issues/155)) ([be211ee](https://github.com/BlackGad/ps-legion-marketplace/commit/be211eeb4ae1dfb0d13ffe1d872af7172d72f4b4))
+* **telegram:** set the bot command menu ([#157](https://github.com/BlackGad/ps-legion-marketplace/issues/157)) ([50dd3ce](https://github.com/BlackGad/ps-legion-marketplace/commit/50dd3cef770460eb9f411075cd25154d503c3721))
+
+
+### Fixes
+
+* align the repository with the legion methods ([#158](https://github.com/BlackGad/ps-legion-marketplace/issues/158)) ([febad83](https://github.com/BlackGad/ps-legion-marketplace/commit/febad83c9f351704564351358434bdac8eac9b8a))
+* **lease:** the launched session proves it owns the lease ([#161](https://github.com/BlackGad/ps-legion-marketplace/issues/161)) ([e41ca43](https://github.com/BlackGad/ps-legion-marketplace/commit/e41ca43134c493a6d312e916a011359693ba779b))
+
 ## [0.28.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.27.0...v0.28.0) (2026-11-30)
 
 
