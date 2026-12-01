@@ -10,11 +10,11 @@ Follow the [dispatch checklist](task-loop.md#dispatch-checklist) before using `l
 
 ## Overseer account warnings
 
-Confirm the lease is yours with `legion lease status`, then use the `account` in the repository's `.legion/temp/overseer.lock`. Read just that ID with the limits tool or its JSON CLI fallback. A saved reading describes usage at `observed_at`. If a reset time is known and has passed, that reading no longer describes the current window.
+Confirm the lease is yours with `legion lease status`, then use the `account` in the repository's `.legion/temp/overseer.lock`. Read just that ID with the limits tool or its JSON CLI fallback. A saved reading describes usage at `observed_at`. If a reset time is known and has passed, that reading no longer describes the current window. An interactive Claude session saves no readings of its own, so when the reading is missing or more than an hour old and the owner's notes allow pinging your own account, ping just that ID (at most once an hour); otherwise ask the owner once.
 
-For each current window under 20% left, or under the owner's threshold in notes if one is set, warn in the console and on every connected channel. Name the window, last percentage left, reading age and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. Drop records for windows that have reset.
+For each current window under 30% left, or under the owner's threshold in notes if one is set (the margin is wide because these are samples, not a live feed), warn in the console and on every connected channel. Name the window, last percentage left, reading age and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. Drop records for windows that have reset.
 
-If no current usage is available, say so in the takeover report. An interactive Claude session does not save its own usage readings. The same account's completed Claude member runs can save readings, and the owner can authorize a named `--ping` to collect a fresh one if Claude returns limit data. Between readings, Legion has no live usage to warn on.
+If no current usage is available, say so in the takeover report. Between readings Legion has no live usage, so a window can still drain inside one long task; the check after that task catches it.
 
 ## Strategy
 
