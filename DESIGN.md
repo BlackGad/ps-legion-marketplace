@@ -70,7 +70,7 @@ Each account is its own config folder under `~/.legion/agents/<id>`, selected th
 
 `legion run --account <id>` starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. For members it also saves usage readings from the output.
 
-Claude usage readings come from rate-limit events in member streams or explicit pings. The interactive overseer does not write usage. Limits reads return the saved snapshot for the selected account, and the overseer skill uses the handoff to remember which low windows it has already reported.
+The overseer's own Claude usage is read by `hook/_limits_watch.py`, run after each tool call: it pings the lease account at most once an hour, ignores readings over an hour old, and keeps once-per-window warning state beside the reading. See [Account limits](docs/reference.md#account-limits).
 
 ### Lease and handoff
 

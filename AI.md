@@ -45,7 +45,7 @@ Run repository-scoped commands from the repository unless the command accepts `-
 
 `--all` includes closed summaries from history. Status and limits have no standalone schema files. Use JSON status for the read contract. Text status can finish setup steps after a version change.
 
-An ordinary limits read uses the last saved reading for each account. Interactive Claude sessions don't save usage. A completed Claude member run with limit data or an explicit named ping can supply a reading for the same account. The overseer checks its account with these readings at takeover and task completion. [Overseer warning workflow](plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
+Interactive Claude sessions save no usage of their own. While a Claude overseer works, the plugin's post-tool hook refreshes its own account's reading with a detached `legion limits --id <id> --ping` when the reading is missing or over an hour old (at most one an hour), and prints one warning per window into the session when a fresh reading shows under 20% left or a pace that empties the window within an hour. The overseer relays each warning on the console and every channel. Members and other tools are never pinged. Details: [Account limits](docs/reference.md#account-limits).
 
 | Command | Contract |
 | --- | --- |
