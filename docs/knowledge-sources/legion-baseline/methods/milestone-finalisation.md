@@ -210,7 +210,7 @@ Kept knowledge must change how work goes in an unrelated project. Tell it withou
 
 ### Strictness
 
-Most milestones teach nothing new worth keeping. Nothing worth keeping is a valid and common result, recorded plainly. A proposal must pass the transfer test, change future behavior, and hold up against what is already recorded. When in doubt, leave it out.
+Most milestones teach nothing new worth keeping. Nothing worth keeping is a valid and common result, recorded plainly. A proposal must pass the transfer test, change future behavior, and hold up against what is already recorded. When in doubt, leave it out. With knowledge off, Reflection is a brief look-back with no hub access, proposal or filing; record "knowledge off; no lesson proposed".
 
 ### Against existing knowledge
 
