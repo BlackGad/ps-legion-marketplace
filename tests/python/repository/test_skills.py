@@ -325,6 +325,8 @@ def test_overseer_closes_a_milestone_with_reflect_after_the_judge() -> None:
     reflect = next(line for line in flow.splitlines() if line.startswith("| Reflect |"))
     for phrase in ("communication.md#knowledge-gate", "llm-wiki", "owner's yes", "nothing worth keeping"):
         assert phrase in reflect, phrase
+    assert "knowledge off; no lesson proposed" in reflect
+    assert "consult.md" not in reflect and "no-plugin.md" not in reflect
     assert "closing stages (Rethink, Simplify, Judge, Reflect)" in flow
     assert "Rethink, Simplify, Judge, Reflect and close-out" in read("legion-overseer/SKILL.md")
 
