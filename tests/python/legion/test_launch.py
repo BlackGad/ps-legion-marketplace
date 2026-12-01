@@ -1,9 +1,12 @@
 # One account launch for every caller: the program, its config folder and arguments, against fake CLIs only.
 import json
+import os
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -22,6 +25,7 @@ from legion.core._lease_record import lease_path
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launch import run_account
+from legion.services.channels._overseer import Launch, start_launch
 from legion.services.foundry._az import AzAccessToken
 
 RUNNER = "import sys; from legion import cli as _cli; _cli.main(sys.argv[1:], prog_name='legion')"
@@ -129,6 +133,33 @@ def test_run_account_passes_its_home_to_the_host(tmp_path: Path, monkeypatch: py
     save_agents(home, agent("codex-a", home / "config", command=sys.executable))
     assert run_account("codex-a", [str(script)], home) == 0
     assert Path(capfd.readouterr().out.strip()) == home
+
+
+def test_codex_overseer_launch_supplies_live_registration_in_shell_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "owner home"
+    command = tmp_path / "codex.exe"
+    command.touch()
+    save_agents(home, agent("codex-a", home / "config", command=str(command)))
+    launcher_pid = os.getpid()
+    registration = home / ".legion" / "run" / f"{launcher_pid}.pid"
+    monkeypatch.setenv("LEGION_CODEX_LAUNCH", "another launch")
+
+    def child(words: list[str], *, env: dict[str, str], **_kwargs: object) -> SimpleNamespace:
+        assert words[0] == str(command)
+        assert words[1:4:2] == ["-c", "-c"]
+        assert words[5:] == ["resume", "--last", "continue as the overseer"]
+        shell_env = tomllib.loads("\n".join(words[2:5:2]))["shell_environment_policy"]["set"]
+        assert shell_env["LEGION_HOME"] == str(home)
+        assert "LEGION_CODEX_LAUNCH" not in env
+        launch_id = shell_env["LEGION_CODEX_LAUNCH"]
+        assert launch_id.startswith(f"{launcher_pid}:")
+        assert registration.read_text(encoding="utf-8").splitlines() == [str(launcher_pid), "codex", "codex-a", launch_id]
+        return SimpleNamespace(pid=launcher_pid, stdout=None, stderr=None, wait=lambda: 0)
+
+    monkeypatch.setattr(subprocess, "Popen", child)
+    launch = Launch(account="codex-a", home=str(home), arguments=["resume", "--last", "continue as the overseer"])
+    assert start_launch(tmp_path, launch, in_place=True) == 0
+    assert not registration.exists()
 
 
 @pytest.mark.skipif(not WINDOWS, reason="cmd.exe syntax in a .cmd program's path")

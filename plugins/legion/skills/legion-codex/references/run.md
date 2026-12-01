@@ -30,4 +30,4 @@ Codex gets no completion notice, so ending the turn ends the watch. Before waiti
 
 ## Taking the overseer lease
 
-Use `--tool codex` when supplying the identity explicitly. Follow [takeover](../../legion-overseer/references/takeover.md) to take and release the lease, including how to find the terminal process ID if Legion cannot identify it under the shared app server.
+In a Codex overseer started by the Legion launcher, `legion lease take` identifies the interactive client, including when a shared app server runs the command. Use `--tool codex` when supplying the identity explicitly. The takeover steps explain how to find the process ID if Legion asks for it and how to release the lease. [Takeover](../../legion-overseer/references/takeover.md)

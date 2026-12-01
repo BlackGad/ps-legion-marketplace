@@ -83,6 +83,8 @@ def request_update(command: list[str], output_path: Path, *, repeat_if_current: 
 
 def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
     repo = Path.cwd()
+    if tool == "codex" and len(args) >= 4 and args[0] == "-c" and args[1].startswith("shell_environment_policy.set.LEGION_CODEX_LAUNCH="):
+        args = args[4:]
     log_call(repo / "overseer.jsonl", args)
     mode = os.environ.get("FAKE_OVERSEER_UVX")
     legion = ["legion"] if mode else [sys.executable, "-m", "legion.cli"]

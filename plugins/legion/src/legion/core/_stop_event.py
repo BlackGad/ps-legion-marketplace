@@ -20,6 +20,7 @@ from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe, run_folder
 
 STOP_FILE = "stop"
+CODEX_LAUNCH_ENV = "LEGION_CODEX_LAUNCH"
 CHECK_SECONDS = 1.0
 WAIT_SECONDS = 30.0
 # A stop file this old is the leftover of an update that died; it no longer stops anything.
@@ -42,12 +43,21 @@ def stop_raised(home: Path, *, pid: int | None = None) -> bool:
 
 # Registers this process until the block ends and calls `on_stop` once from a helper thread when the stop file appears.
 @contextlib.contextmanager
-def registered(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool = False, account: tuple[str, str] | tuple[str, str, Literal["member"]] | None = None) -> Iterator[None]:
+def registered(
+    home: Path,
+    on_stop: Callable[[], None],
+    *,
+    wait_for_stop: bool = False,
+    account: tuple[str, str] | tuple[str, str, Literal["member"]] | None = None,
+    codex_launch_id: str | None = None,
+) -> Iterator[None]:
     pid = os.getpid()
     registration = run_folder(home) / f"{pid}.pid"
+    contents = [str(pid), *(account or ())]
+    if codex_launch_id is not None:
+        contents.append(codex_launch_id)
     # Written whole, so a reader never sees an empty file.
-    contents = "\n".join((str(pid), *(account or ())))
-    atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
+    atomic_write_bytes(registration, "\n".join(contents).encode("utf-8"), keep_mode=False)
     finished = threading.Event()
 
     def watch() -> None:
@@ -76,6 +86,23 @@ def ancestor_account(home: Path) -> tuple[str, str] | None:
             _, lines = entry
             if len(lines) >= 3 and all(lines[1:3]):
                 return lines[1], lines[2]
+    return None
+
+
+def codex_launch_override(launch_id: str) -> str:
+    return f"shell_environment_policy.set.{CODEX_LAUNCH_ENV}='{launch_id}'"
+
+
+def codex_launch(home: Path) -> tuple[psutil.Process, str, str] | None:
+    launch_id = os.environ.get(CODEX_LAUNCH_ENV, "")
+    pid, separator, nonce = launch_id.partition(":")
+    if not (pid.isascii() and pid.isdecimal() and separator and nonce):
+        return None
+    registration = run_folder(home) / f"{pid}.pid"
+    if owner_path_safe(registration, home) and (entry := _read_registration(registration)):
+        process, lines = entry
+        if len(lines) == 4 and lines[1] == "codex" and lines[2] and lines[3] == launch_id:
+            return process, lines[2], launch_id
     return None
 
 

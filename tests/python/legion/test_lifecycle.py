@@ -1361,7 +1361,7 @@ if "LEGION_HOME" in os.environ:
     register = _stop_event.registered
     relaunch = _overseer.relaunch
 
-    def pid_only(home, on_stop, *, wait_for_stop=False, account=None):
+    def pid_only(home, on_stop, *, wait_for_stop=False, account=None, codex_launch_id=None):
         return register(home, on_stop, wait_for_stop=wait_for_stop)
 
     def legacy_prompt(repo, launch, line, prompt, observe, runtime):

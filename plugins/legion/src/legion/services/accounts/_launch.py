@@ -1,10 +1,12 @@
 # Start an overseer or member in its own account's config folder and track the run.
 
+import json
 import os
 import signal
 import subprocess
 import sys
 import threading
+import uuid
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -102,14 +104,21 @@ def _wait(child: "subprocess.Popen[bytes]") -> int:
 # Runs the account in this terminal and returns its exit code; Ctrl+C goes to the account's program, not to legion.
 # While it runs, this process is registered for the stop event. When the program prints a session id, it is repeated
 # on stderr at the end, so the overseer can record it and resume the session later.
-def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional[Path] = None, environment: Optional[Mapping[str, str]] = None) -> int:
+def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional[Path] = None, environment: Optional[Mapping[str, str]] = None, overseer: bool = False) -> int:
     agent = next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
     command = account_command(agent, home)
     child_env = command.environment(environment)
+    child_env.pop(_stop_event.CODEX_LAUNCH_ENV, None)
     member = child_env.get("LEGION_ROLE", "").lower() == "member"
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
+    codex_launch_id = None
+    if agent.tool == "codex" and overseer and not member:
+        codex_launch_id = f"{os.getpid()}:{uuid.uuid4().hex}"
+        # A shared app server can inherit another client's environment. Set these in the thread's shell configuration.
+        home_value = json.dumps(child_env["LEGION_HOME"], ensure_ascii=False)
+        arguments = ["-c", _stop_event.codex_launch_override(codex_launch_id), "-c", f"shell_environment_policy.set.LEGION_HOME={home_value}", *arguments]
     stream_json = "--output-format=stream-json" in arguments or ("--output-format", "stream-json") in pairwise(arguments)
     claude_stream = claude.ClaudeStream() if member and agent.tool == "claude" and stream_json else None
     read_codex_usage = member and agent.tool == "codex" and agent.provider is None
@@ -125,7 +134,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
         _end_child(identity)
 
     try:
-        with _stop_event.registered(home, stop, wait_for_stop=True, account=registration):
+        with _stop_event.registered(home, stop, wait_for_stop=True, account=registration, codex_launch_id=codex_launch_id):
             try:
                 if command.provider_file:
                     write_provider(*command.provider_file)

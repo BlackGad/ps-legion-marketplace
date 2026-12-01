@@ -1,7 +1,6 @@
 # Taking the lease from a command: the chosen process must be a session, never the Codex app-server daemon.
 # Release does not use this module, so a lease the daemon already holds can still be released.
 
-import os
 from pathlib import Path
 from typing import Optional
 
@@ -13,7 +12,11 @@ from legion.core._process import (
     owner_process,
     process_info,
 )
-from legion.core._stop_event import ancestor_account
+from legion.core._stop_event import (
+    ancestor_account,
+    codex_launch,
+    codex_launch_override,
+)
 from legion.services.repository._lease import LeaseError, take
 
 WINDOWS_PROCESS_LIST = """Get-CimInstance Win32_Process -Filter "Name LIKE 'codex%'" | Select-Object ProcessId,ParentProcessId,CreationDate,CommandLine"""
@@ -22,31 +25,36 @@ UNREADABLE_REFUSAL = "cannot read the command line of Codex process {pid}; pass 
 
 
 def take_for_session(repo: Path, tool: Optional[str], account: Optional[str], process_id: Optional[int] = None, *, home: Path | None = None) -> str:
+    lookup_error = None
+    try:
+        process = owner_process() if process_id is None else process_info(process_id)
+    except LookupError as error:
+        process = None
+        lookup_error = error
+    launch = None
+    if home is not None and (process is None or _is_codex(process.name)):
+        launch = codex_launch(home)
     if tool is None or account is None:
-        identity = ancestor_account(home) if home is not None else None
+        identity = ("codex", launch[1]) if launch is not None else None
+        if identity is None and home is not None:
+            identity = ancestor_account(home)
         if identity is None:
             raise LeaseError("Pass --tool and --account, or start the session with the Legion launcher.")
         launched_tool, launched_account = identity
         tool = launched_tool if tool is None else tool
         account = launched_account if account is None else account
-    if process_id is None:
-        try:
-            process = owner_process()
-        except LookupError as error:
-            raise LeaseError(str(error)) from error
-    else:
-        process = process_info(process_id)
-        if process is None:
-            raise LeaseError("lease owner process is not running")
+    if process_id is None and launch is not None:
+        process = _launched_client(launch[0], launch[2])
+    if process is None:
+        if lookup_error is not None:
+            raise LeaseError(str(lookup_error)) from lookup_error
+        raise LeaseError("lease owner process is not running")
     if _is_codex(process.name):
         command_line = _command_line(process.pid)
         if not command_line:
             raise LeaseError(UNREADABLE_REFUSAL.format(pid=process.pid))
-        if command_line[1:2] == ["app-server"]:
-            session = _resumed_session() if process_id is None and tool == "codex" else None
-            if session is None:
-                raise LeaseError(_app_server_refusal(process.pid))
-            process = session
+        if _is_app_server(command_line):
+            raise LeaseError(_app_server_refusal(process.pid))
     return take(repo, tool, account, owner=process)
 
 
@@ -61,25 +69,38 @@ def _command_line(pid: int) -> list[str]:
         return []
 
 
-def _resumed_session() -> ProcessInfo | None:
-    thread = os.environ.get("CODEX_THREAD_ID")
-    if not thread:
-        return None
-    # A shared server's parent can be another client. Match the exact resume argument instead.
-    match = None
-    for candidate in psutil.process_iter():
+def _is_app_server(command_line: list[str]) -> bool:
+    # Codex accepts global overrides before the subcommand.
+    args = iter(command_line[1:])
+    for arg in args:
+        if arg in ("-c", "--config", "--enable", "--disable"):
+            next(args, None)
+        elif not arg.startswith(("-c", "--config=", "--enable=", "--disable=")):
+            return arg == "app-server"
+    return False
+
+
+def _launched_client(launcher: psutil.Process, launch_id: str) -> ProcessInfo:
+    # The launcher can have cmd, PowerShell or Node shims between it and the interactive client.
+    override = codex_launch_override(launch_id)
+    matches: list[ProcessInfo] = []
+    try:
+        children = launcher.children(recursive=True)
+    except psutil.Error:
+        children = []
+    for child in children:
         try:
-            if not _is_codex(candidate.name()):
+            process = process_info(child.pid)
+            if process is None or not _is_codex(process.name):
                 continue
-            process = process_info(candidate.pid)
-            if process is None or candidate.cmdline()[1:3] != ["resume", thread] or not candidate.is_running():
-                continue
+            command_line = child.cmdline()
+            if override in command_line[1:] and not _is_app_server(command_line) and child.is_running():
+                matches.append(process)
         except psutil.Error:
             continue
-        if match is not None:
-            return None
-        match = process
-    return match
+    if len(matches) == 1:
+        return matches[0]
+    raise LeaseError("cannot identify the Codex client started by Legion; pass --process-id explicitly")
 
 
 def _app_server_refusal(pid: int) -> str:

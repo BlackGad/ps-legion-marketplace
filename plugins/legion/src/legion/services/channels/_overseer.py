@@ -238,7 +238,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
         return subprocess.run([terminal, "new-tab", "-d", str(repo), sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload], check=False).returncode
     process = start_bridge(launch, repo)
     try:
-        return run_account(launch.account, launch.arguments, Path(launch.home), cwd=repo, environment=_environment(launch))
+        return run_account(launch.account, launch.arguments, Path(launch.home), cwd=repo, environment=_environment(launch), overseer=True)
     finally:
         if launch.bot_folder is not None:
             stop_bridge(process, Path(launch.bot_folder))
