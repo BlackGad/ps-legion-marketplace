@@ -57,12 +57,9 @@ def state(repo: Path) -> LeaseState:
 
 
 def _is_holder(lease: Lease) -> bool:
-    return bool(
-        lease.launch_id
-        and same_host(lease.host)
-        and lease.launch_id == requesting_launch_id()
-        and (lease.tool != "codex" or (lease.session and lease.session == os.environ.get("CODEX_THREAD_ID")))
-    )
+    if not lease.launch_id or not same_host(lease.host) or lease.launch_id != requesting_launch_id():
+        return False
+    return lease.tool != "codex" or bool(lease.session and lease.session == os.environ.get("CODEX_THREAD_ID"))
 
 
 def require_holder(repo: Path) -> Lease:
