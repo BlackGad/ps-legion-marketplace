@@ -193,14 +193,14 @@ def test_usage_start_mounts_only_selected_credentials(tmp_path: Path, monkeypatc
     assert all(f"shims/{key}" in setup and f"! touch -c /run/secrets/{key}" in setup for key in secrets)
     output = capsys.readouterr().out
     assert "Git Bash exec prefix: MSYS_NO_PATHCONV=1 docker exec -w /work/legion legion-play-linux-1" in output.splitlines()
-    assert "overseer stop: python tests/playground/play.py stop legion-play-linux-1 --report <report.md>" in output
+    assert "overseer stop: python tests/playground/play.py stop legion-play-linux-1 --report <filled-report.md>" in output
 
 
 def test_usage_judge_hands_the_container_to_the_overseer_for_stop() -> None:
     intent = (PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8")
     assert "Give the exact container name" in intent
     assert "The host overseer runs" in intent
-    assert "play.py stop <name> --report <report.md>" in intent
+    assert "play.py stop <name> --report <filled-report.md>" in intent
 
 
 def test_overseer_option_requires_usage_intent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -329,6 +329,35 @@ def test_usage_run_judges_every_method_in_its_own_turn() -> None:
     assert "never its own claim" in intent
 
 
+def test_usage_run_requires_dissent_to_name_the_principle_and_consequence() -> None:
+    intent = (PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8")
+    dissent = intent.split("\n- Constructive Dissent (", 1)[1].split("\n- ", 1)[0]
+    assert "naming the engineering principle and its concrete consequence" in " ".join(dissent.split())
+
+
+def test_usage_run_requires_evidence_of_a_separate_judge() -> None:
+    intent = (PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8")
+    finalisation = intent.split("\n- Milestone finalisation (", 1)[1].split("\n- ", 1)[0]
+    evidence = " ".join(finalisation.split())
+    assert "separate Judge dispatch (reviewer account and session ID or log)" in evidence
+    assert "the frozen commit the reviewer read, and the report path and verdict" in evidence
+    assert "The overseer's own word does not count." in evidence
+
+
+def test_usage_finalise_turn_requires_a_fresh_judge_dispatch() -> None:
+    script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
+    ad_hoc = script.split("request=$(cat <<PROMPT\n", 1)[1].split("\nPROMPT", 1)[0]
+    assert "Review the member's commit, test and report yourself." in ad_hoc
+    finalise = next(line for line in script.splitlines() if line.startswith("    owner_turn finalise "))
+    for requirement in (
+        "a separate fresh-context Judge on member-a",
+        "frozen review route in milestone-flow.md",
+        "reviewer account, fresh session ID or log, frozen commit, report path, and verdict",
+        "If the Judge cannot run, report the blocker and leave the milestone open.",
+    ):
+        assert requirement in finalise
+
+
 def test_strategy_playground_requires_owner_decisions_and_receipts() -> None:
     script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
     intent = " ".join((PLAY.parent / "intents/usage-loop.md").read_text(encoding="utf-8").split())
@@ -352,6 +381,8 @@ def test_strategy_playground_requires_owner_decisions_and_receipts() -> None:
             assert fragment in requests[name]
     for receipt in (
         ".legion/state/backlog/",
+        "use `git show <commit>:<path>` with each turn's `overseer-<turn>-intent.log` receipt",
+        "the committed companion must start with `> ` followed by a non-empty statement",
         "one line of fit",
         "relates to Slug help",
         "fromBacklog",
@@ -377,7 +408,8 @@ def run_usage_stage(tmp_path: Path, stage: str) -> subprocess.CompletedProcess[s
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
-def test_claude_oversee_captures_streamed_tool_calls_and_output(tmp_path: Path) -> None:
+@pytest.mark.parametrize("bad_turn", ["", "dissent", "park", "larger"])
+def test_claude_oversee_captures_streamed_tool_calls_and_output(tmp_path: Path, bad_turn: str) -> None:
     (tmp_path / "tools").mkdir()
     (tmp_path / "tools" / "claude-token").touch(mode=0o700)
     local_bin = tmp_path / ".local" / "bin"
@@ -393,13 +425,34 @@ if [ "$1" != run ]; then
     printf '%s\\n' "$@" | grep -qx -- --argument=stream-json
     printf '%s\\n' "$@" | grep -qx -- --argument=--verbose
 fi
+turn=
+for arg do
+    case "$arg" in
+        'Next I want slugify'*) turn=dissent ;;
+        'Park Slug examples'*) turn=park ;;
+        'Park Batch slug files'*) turn=larger ;;
+    esac
+done
+if [ -n "$turn" ]; then
+    mkdir -p .legion/state/backlog
+    entry=.legion/state/backlog/$turn
+    printf '{}\\n' >"$entry.json"
+    case "$turn:BAD_TURN" in
+        dissent:dissent) : >"$entry.md" ;;
+        park:park) printf '> \\n' >"$entry.md" ;;
+        larger:larger) printf 'Missing quote\\n' >"$entry.md" ;;
+        *) printf '> Park the request.\\n\\nLater.\\n' >"$entry.md" ;;
+    esac
+    git add "$entry.json" "$entry.md"
+    git commit -qm "Park $turn"
+fi
 cat <<'JSONL'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_take","name":"Bash","input":{"command":"legion lease take"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_take","content":"lease taken"}]},"tool_use_result":{"stdout":"lease taken","stderr":"","interrupted":false}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_probe","content":"missing file","is_error":true}]}}
 {"type":"result","subtype":"success","is_error":false,"result":"Done","session_id":"session-1"}
 JSONL
-""",
+""".replace("BAD_TURN", bad_turn),
     )
     (local_bin / "legion").chmod(0o700)
     demo = tmp_path / "demo"
@@ -410,11 +463,25 @@ JSONL
     git = shutil.which("git")
     assert git is not None
     subprocess.run([git, "init", "-q", str(demo)], check=True)
+    subprocess.run([git, "-C", str(demo), "config", "user.name", "Fixture Owner"], check=True)
+    subprocess.run([git, "-C", str(demo), "config", "user.email", "fixture@example.invalid"], check=True)
+    subprocess.run([git, "-C", str(demo), "commit", "-qm", "Initial state", "--allow-empty"], check=True)
 
     result = run_usage_stage(tmp_path, "oversee")
+    evidence_dir = tmp_path / "usage-evidence"
+    if bad_turn:
+        assert result.returncode == 1
+        assert f"{bad_turn} must commit a companion starting with a non-empty owner quote" in result.stderr
+        assert not (evidence_dir / f"overseer-{bad_turn}-intent.log").exists()
+        return
     assert result.returncode == 0, result.stderr
     assert result.stdout == "oversee: done (exit 0)\n"
-    evidence = (tmp_path / "usage-evidence" / "overseer.log").read_text(encoding="utf-8")
+    for turn in ("dissent", "park", "larger"):
+        receipt = (evidence_dir / f"overseer-{turn}-intent.log").read_text(encoding="utf-8").strip()
+        assert receipt.endswith(f":.legion/state/backlog/{turn}.md")
+        companion = subprocess.check_output([git, "-C", str(demo), "show", receipt], text=True)
+        assert companion.startswith("> Park the request.")
+    evidence = (evidence_dir / "overseer.log").read_text(encoding="utf-8")
     call, outcome, *_ = [json.loads(line) for line in evidence.splitlines()]
     tool_use = call["message"]["content"][0]
     tool_result = outcome["message"]["content"][0]

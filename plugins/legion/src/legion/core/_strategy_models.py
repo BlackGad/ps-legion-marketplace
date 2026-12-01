@@ -33,7 +33,7 @@ Title = Annotated[str, Field(min_length=1, max_length=TITLE_LIMIT, pattern=r"^[^
 Revision = Annotated[int, Field(ge=1)]
 Words = Annotated[str, Field(min_length=1)]
 
-WorkStatus = Literal["planned", "active", "waiting", "paused", "done"]
+WorkStatus = Literal["planned", "active", "waiting", "paused", "done", "dropped"]
 TaskStatus = Literal["planned", "active", "waiting", "done", "dropped"]
 BacklogStatus = Literal["open", "planned"]
 

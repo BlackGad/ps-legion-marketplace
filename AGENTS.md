@@ -14,7 +14,9 @@ A plugin marketplace with one plugin, `legion`: orchestration as skills for Clau
 | `plugins/legion/hooks/` | Session-start hooks for all three tools |
 | `plugins/legion/schemas/` | JSON schemas for personalisation and project files |
 | `install.ps1`, `install.sh` | Root bootstraps: they only obtain uv, then run the Python `legion install` with the same options; `install.ps1` runs on Windows PowerShell 5.1 and 7 |
-| `docs/reference.md` | Installer options, CLI guides and technical details |
+| [DESIGN.md](DESIGN.md) | Architecture, state ownership and maintenance for developers |
+| [AI.md](AI.md) | CLI, MCP and configuration contracts for AI agents using Legion |
+| `docs/reference.md` | Installer options and CLI guides for power users |
 | `tests/repository/` | Temporary PowerShell bootstrap tests and runner support under `tests/` |
 | `tests/python/` | Python tests, including repository checks under `tests/python/repository/` |
 | `pyproject.toml` | Repository settings for Ruff, Pyright, pytest and Coverage.py, outside the client plugin |
@@ -22,7 +24,7 @@ A plugin marketplace with one plugin, `legion`: orchestration as skills for Clau
 
 ## Rules
 
-A settings field exists only if a script reads it. Everything else is a plain-words preference in the owner's `legion-notes.md`, which agents read. Do not add a property for each decision.
+A settings field exists only if a script reads it, so every field has a runtime purpose. Everything else is a plain-words preference in the owner's `notes.md`, which agents read. Do not add a property for each decision.
 
 - **Legion runs in Python.** The only PowerShell runtime script is the Windows bootstrap `install.ps1` (5.1 and 7). Its bootstrap tests and their support scripts remain temporarily.
 - **Safe to run again.** Every script checks before it acts; a repeat prints `skip: <what> (already done)` and changes nothing.
@@ -31,15 +33,15 @@ A settings field exists only if a script reads it. Everything else is a plain-wo
 - **Readable and simple code is a must (KISS).** Write code the next person can read without explanation: plain control flow, clear names, no clever tricks, no abstraction without a real second use.
 - **DRY is desired.** Keep one home for each rule, format or list and reuse it, unless repeating it is simpler to read.
 - **Minimal diff.** Change only what the task needs.
-- **Docs always in sync.** Update `README.md`, `docs/reference.md` and affected skills and references in the same pull request when behavior, commands, files or settings change.
+- **Docs always in sync.** Update the affected guidance in `README.md`, `docs/reference.md`, [DESIGN.md](DESIGN.md), [AI.md](AI.md), and the skills and their references in the same pull request when behavior, commands, files or settings change.
 - README and docs/reference.md describe what legion does now: no history or migration notes.
-- Resolve paths with `resolve_directory` and compare them with `same_path` in `plugins/legion/src/legion/core/_home.py`. Keep deliberate link-refusal checks lexical.
+- Resolve paths with `resolve_directory` and compare them with `same_path` in `plugins/legion/src/legion/core/_home.py` so aliases for one folder compare equal. Keep deliberate link-refusal checks lexical so resolving a link cannot hide it.
 - Skills talk to the owner in plain words. `SKILL.md` holds the flow and the conversation; commands, script paths and flags go in `references/`.
 - For a new owner method, follow the [maintainer procedure](docs/knowledge-sources/legion-baseline/README.md#add-a-method).
 - **Small app:** the Python app holds only what must be deterministic (setup, install, update, lifetime, status, legion's own MCP); workflows stay in skills and notes; prefer deleting code to adding it.
 - **Progress and result:** a command that can take more than a few seconds shows what it is doing and ends with one plain result line.
 - **Test at the boundary:** tests replace only external tools and check what the owner sees; never patch private helpers.
-- No shims or migration.
+- No shims or migration, so Legion maintains one current path through the code.
 
 ## Release
 
@@ -47,22 +49,15 @@ Versions and the changelog are made by the release workflow. Task branches and p
 
 ## Tests
 
-Tests never call real `az`, `claude`, `codex`, `copilot`, winget or the network. Use the fakes in `tests/` and replace download functions.
+Unit tests never call real `az`, `claude`, `codex`, `copilot`, winget or the network; the integration suite and the opt-in playground are the deliberate exceptions. Use the fakes in `tests/` and replace download functions.
 
-Python uses uv only (Python >=3.12). The root `pyproject.toml` holds the tool settings, including standard-mode Pyright. From the repository root, set `UV_PROJECT_ENVIRONMENT` to an absolute path outside the plugin cache, such as `(Join-Path $PWD '.legion/temp/python/env')`. Before pytest, set `LEGION_TEST_PWSH` to the absolute pwsh path, such as `(Get-Command pwsh).Source`.
-
-```powershell
-uv run --project plugins/legion --frozen --extra mcp --group dev ruff check plugins/legion/src tests/python tests/integration tools tests/playground
-uv run --project plugins/legion --frozen --extra mcp --group dev ruff format --check plugins/legion/src tests/python tests/integration tools tests/playground
-uv run --project plugins/legion --frozen --extra mcp --group dev pyright --project pyproject.toml
-uv run --project plugins/legion --frozen --extra mcp --group dev pytest
-```
-
-Run the remaining bootstrap tests through their PowerShell runner. The last line must be `<n> passed, 0 failed`.
+Python uses uv only (Python >=3.12). The root `pyproject.toml` holds the tool settings, including standard-mode Pyright. Run the gate from the repository root. Extra arguments go to pytest.
 
 ```powershell
-pwsh -NoProfile -File tests/run.ps1
+uv run --no-project python tools/check.py
 ```
+
+The gate defaults `UV_PROJECT_ENVIRONMENT` to an absolute path under `.legion/temp/python/` outside the plugin cache and `LEGION_TEST_PWSH` to the absolute pwsh path. To override them, use absolute paths such as `(Join-Path $PWD '.legion/temp/python/env')` and `(Get-Command pwsh).Source`.
 
 CI runs the test gates on Windows, macOS and Linux and parses `install.ps1` with Windows PowerShell 5.1. The test gate and the integration suite (`tests/integration/run.py`) are required checks.
 

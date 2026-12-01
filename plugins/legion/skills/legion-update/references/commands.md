@@ -18,15 +18,7 @@ From the repository, after saving the handoff and notifying the owner, run:
 legion update --self --yes
 ```
 
-On Copilot, add `--session-id <id>` using the current conversation ID from `/session id`. The worker uses the requesting command's Legion code, keeps the launcher settings and starts the same conversation after the update. Leave the lease in place and let Legion stop the session.
-
-When the installed command is still 0.23.1, use the new release's copy of the same command:
-
-```text
-uvx --isolated --refresh-package legion --from "legion[mcp] @ git+https://github.com/BlackGad/ps-legion-marketplace.git@stable#subdirectory=plugins/legion" legion update --self --yes
-```
-
-The 0.23.1 launcher may report its planned stop as a failure with exit code 143 on Linux or 15 on Windows. Current launchers exit successfully for the planned stop. Check `.legion/temp/self-update.log` for the update result.
+On Copilot, add `--session-id <id>` using the current conversation ID from `/session id`. The worker uses the requesting command's Legion code, keeps the launcher settings and starts the same conversation after the update. Leave the lease in place and let Legion stop the session. The launcher exits successfully for the planned stop.
 
 Take the lease on return with the same tool and account as before the restart, as in [takeover](../../legion-overseer/references/takeover.md). Then read `.legion/temp/self-update.log` and report the result line on every connected channel. A command failure names the command in that line, and the local log also holds its exit code and the last output lines. The worker ends stalled child commands. An update failure still leads to a relaunch when the old session has stopped. The worker records whether the replacement takes the lease within 90 seconds and exits after checking it. On a relaunch failure it tries Telegram directly and records the delivery result. Worker diagnostics, including import errors during startup, are in `<home>/.legion/temp/self-update.err`. If the command prints `skip: self-update (already current)`, report it and continue in the current session. If the request is refused, report the reason and any listed process IDs in the current session. For manual recovery, open Legion in the same repository and read the handoff and result.
 

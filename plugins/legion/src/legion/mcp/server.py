@@ -141,19 +141,28 @@ def build(home: Optional[Path] = None) -> FastMCP:
 
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
     async def change_strategy(
-        group: Literal["goals", "backlog"], action: str, item: Optional[dict[str, object]], why: Optional[str], target: Optional[Target], repo: Optional[str]
+        group: Literal["goals", "backlog"],
+        action: str,
+        item: Optional[dict[str, object]],
+        why: Optional[str],
+        target: Optional[Target],
+        repo: Optional[str],
+        intent: Optional[str],
     ) -> dict[str, object]:
-        _refuse_member("Legion members cannot write strategy items")
         root = Path(repo) if repo is not None else Path.cwd()
         try:
-            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target))
+            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent))
         except StrategyError as error:
             raise ValueError(str(error)) from None
 
     writes = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
 
     @server.tool(
-        description="Change goals, milestones and tasks and commit it: add, set, move, reorder or close. Send the item as read; target holds kind, parent ids, number, order and historyFile.",
+        description=(
+            "Change goals, milestones and tasks and commit it: add, set, move, reorder or close. "
+            "Adding a goal or milestone requires intent (the owner's shaped words) and accepts why for the reason. "
+            "For existing work send the item as read; target holds kind, parent ids, number, order and historyFile."
+        ),
         annotations=writes,
     )
     async def goals_write(
@@ -162,11 +171,16 @@ def build(home: Optional[Path] = None) -> FastMCP:
         repo: Optional[str] = None,
         why: Optional[str] = None,
         target: Optional[Target] = None,
+        intent: Optional[str] = None,
     ) -> dict[str, object]:
-        return await change_strategy("goals", action, item, why, target, repo)
+        return await change_strategy("goals", action, item, why, target, repo, intent)
 
     @server.tool(
-        description="Change the backlog and commit it: add, set, move, reorder, close or pick_up. Send the item as read; for pick_up target holds kind, parent ids, number and title.",
+        description=(
+            "Change the backlog and commit it: add, set, move, reorder, close or pick_up. "
+            "Adding an item requires intent (the owner's shaped words) along with item.reason. "
+            "For existing work send the item as read; for pick_up target holds kind, parent ids, number and title."
+        ),
         annotations=writes,
     )
     async def backlog_write(
@@ -175,8 +189,9 @@ def build(home: Optional[Path] = None) -> FastMCP:
         repo: Optional[str] = None,
         why: Optional[str] = None,
         target: Optional[Target] = None,
+        intent: Optional[str] = None,
     ) -> dict[str, object]:
-        return await change_strategy("backlog", action, item, why, target, repo)
+        return await change_strategy("backlog", action, item, why, target, repo, intent)
 
     return server
 

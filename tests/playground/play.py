@@ -291,7 +291,7 @@ def start(os_name: str, switch: bool, intent_name: str | None = None, overseer: 
     if os_name == "linux":
         print(f"Git Bash exec prefix: MSYS_NO_PATHCONV=1 {prefix}")
     print(f'example: {prefix} {shell} "uv --version"')
-    report = " --report <report.md>" if usage else ""
+    report = " --report <filled-report.md>" if usage else ""
     stop_label = "overseer stop" if usage else "stop"
     print(f"{stop_label}: python tests/playground/play.py stop {name}{report}")
 
@@ -484,7 +484,7 @@ def stop(name: str, switch: bool, *, report: Path | None = None, force: bool = F
     info = inspect_container(name)
     if (info["Config"].get("Labels") or {}).get(USAGE_LABEL) == "1" and not force:
         if report is None:
-            raise SystemExit("Supply --report <report.md> for the usage leak scan, or --force to discard the container.")
+            raise SystemExit("Supply --report <filled-report.md> for the usage leak scan, or --force to discard the container.")
         was_running = info["State"]["Running"]
         if was_running:
             docker("stop", "--time", "0", name)

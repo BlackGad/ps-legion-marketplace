@@ -4,7 +4,7 @@ Use the terms in [the overseer skill](../SKILL.md#terms-and-work-size) and the [
 
 When the owner starts a milestone, check the [current item and order rules](roadmap.md#resume-order-and-switch), move the ordered goal and milestone to `active` as needed, and record the stage in the handoff. During planning, bring [backlog candidates](roadmap.md#intake-and-planning-alignment) to the owner and record the choices in the spec.
 
-The closing prompts are complete on their own. The [legion knowledge baseline](../../legion-knowledge/references/consult.md) carries the full milestone finalisation method.
+Prepend these rules to each closing prompt (Rethink, Simplify and Judge). A stage may conclude no change is needed. Never change things just to show a stage ran. Match depth to size, complexity and risk. Stop when the acceptance criteria are met. The [legion knowledge baseline](../../legion-knowledge/references/consult.md) carries the full method.
 
 | State | Enter when | Action and exit condition |
 | --- | --- | --- |
@@ -20,9 +20,9 @@ The closing prompts are complete on their own. The [legion knowledge baseline](.
 | Performance check | Gate clean | Compare named paired runs for time and allocation when the repo has a budget; profile suspicious results. Exit within budget or with explained gap sent to owner. |
 | Playground | Gate clean | When the repository's scripts index lists a playground, run it at this stop point with [playground.md](playground.md). Otherwise skip. Exit with the faults found turned into deterministic tests. |
 | Rethink | Gate and playground clean | One run via the [frozen review route](reviews.md#frozen-review-route) with [prompts/rethink.md](prompts/rethink.md): Inquisition, then Synthesis. Decisions that change product scope or contracts go to the owner. Exit with decisions recorded. |
-| Simplify | Rethink decisions settled | One run with [prompts/simplify.md](prompts/simplify.md): apply the Synthesis decisions, then Purification. Exit with cheap checks green and the changes committed. |
+| Simplify | Rethink decisions settled | One run with [prompts/simplify.md](prompts/simplify.md): apply the Synthesis decisions, then Purification. Exit with cheap checks green and any changes committed. |
 | Judge | Simplify done | One fresh-context run via the [frozen review route](reviews.md#frozen-review-route) with [prompts/judge.md](prompts/judge.md). This is the only end review. Record the Judge's [correction trace](#correction-trace) and acceptance decision. Send each finding back to its owning stage and repeat only the affected checks. |
-| Close-out | Tasks, gates and the Judge complete | Write milestone evidence in `state/history/`, including the number, outcome and reason for each dropped task and the results for done tasks. Move the milestone to `done`, then close it with the history file. Review the [backlog](roadmap.md#pick-up-and-extract-scope) and ask before changing future scope or order. Consult `legion-knowledge`, clean temp after archiving needed reports, and commit the handoff stage. When the owner-approved goal outcome is done, settle its milestones, archive goal evidence and move it to `done` before closing it with its history file. Keep **Side work** open. |
+| Close-out | Tasks, gates and the Judge complete | Write milestone evidence in `state/history/`, including dropped task numbers and reasons and done task results. Move completed work to `done`. Close the `done` or `dropped` milestone with its history file and reason, then check its receipt and each dropped task's receipt. Review the [backlog](roadmap.md#pick-up-and-extract-scope) and ask before changing future scope or order. Consult `legion-knowledge`, clean temp after archiving needed reports, and commit the handoff stage. Settle all milestones before closing a `done` or `dropped` goal with its history file and reason. Keep **Side work** open. |
 
 Rethink and Simplify only extract scope. For every proposed cut, record the milestone and reason. Bring scope changes to the owner, then announce each accepted cut and [park retained work](roadmap.md#pick-up-and-extract-scope). Intake resumes after those stages.
 

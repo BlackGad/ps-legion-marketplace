@@ -1,0 +1,103 @@
+# Legion AI consumer contract
+
+## Capabilities
+
+- Overseer sessions coordinate work and hold the repository lease. Member sessions run one assigned task.
+- Register accounts for Claude Code (`claude`), Codex CLI (`codex`) and Copilot CLI (`copilot`).
+- Track goals, milestones, tasks and backlog items with revision checks and Git history.
+- Read live member counts and saved account limits. An explicit ping can consume quota.
+- Bind Telegram channels to accounts and optionally enable the llm-wiki knowledge hub.
+
+## Install and initialise
+
+Use the approved form after the owner consents. To preview instead, replace `-Yes` with `-DryRun` or `--yes` with `--dry-run`. A bootstrap preview can stop early if uv or Python is missing.
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.ps1))) -Yes
+```
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.sh | sh -s -- --yes
+```
+
+| Setting | Windows bootstrap | POSIX bootstrap |
+| --- | --- | --- |
+| Marketplace repository or checkout | `-Source <source>` | `--source <source>` |
+| Track | `-Ref <release-or-main>` | `--main` selects main |
+| Home folder | `-HomeRoot <home>` | Uses shell `HOME` |
+
+The release track uses `stable`. For an installed CLI, put `--home <home>` before the verb. Use `legion add <tool> [--id <id>] [--yes]` to create an account, then have the owner sign in using the printed login command. Use `legion setup [--knowledge/--no-knowledge] [--yes]` to finish setup and optionally set the knowledge choice. [Installer options](docs/reference.md)
+
+The lifecycle plan prints `Apply? [y/N]` when approval is needed. Success, a no-work plan, a successful preview and a declined plan exit 0. A failed lifecycle step exits 1. A plan with no work reports `Nothing to do.` or a more specific line beginning with that text. A completed preview reports `Nothing changed (dry run).` Skipped work can print `skip: <what> (already done)`.
+
+## CLI
+
+Run repository-scoped commands from the repository unless the command accepts `--repo`. Use `legion help` for command discovery. The first table lists commands with JSON output.
+
+| Command | JSON output and schema |
+| --- | --- |
+| `legion status [--json]` | Object with `settings`, `accounts`, `outlanders`, `channels`, `repository`, `knowledge`, `strategy` and `warnings`. Defined by the [status model](plugins/legion/src/legion/services/status/__init__.py). |
+| `legion limits [--id <id>]... [--json] [--ping [--timeout <seconds>]]` | Array of `{account, tool, running, observed_at, rows}` objects. `observed_at` is Unix seconds or null. Each row has `window`, `used`, `left`, `resets`, `status`. JSON requires explicit IDs. Ping requires exactly one ID and defaults to 120 seconds. Defined by the [limits model](plugins/legion/src/legion/services/limits/__init__.py). |
+| `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
+| `legion goals show <id-or-unique-title-part> [--all] [--json]` | [Goal detail](plugins/legion/schemas/goal-show.schema.json) |
+| `legion backlog list [--all] [--json]` | [Backlog list](plugins/legion/schemas/backlog-list.schema.json) |
+| `legion backlog show <id> [--all] [--json]` | Same schema as backlog list. The response carries the match in `items` or `closed`. |
+
+`--all` includes closed summaries from history. Status and limits have no standalone schema files. Use JSON status for the read contract. Text status can finish setup steps after a version change.
+
+| Command | Contract |
+| --- | --- |
+| `legion lease status [--repo <path>]` | Prints `free`, `held`, `stale` or `foreign`. |
+| `legion lease take [--repo <path>] [--tool <tool>] [--account <id>] [--process-id <pid>]` | Takes a free or stale lease. Supply tool and account explicitly if launch identity is unavailable. |
+| `legion lease release [--repo <path>] [--process-id <pid>]` | Releases a lease held by the calling session or the specified owner process. |
+| `legion check push --repo <path> --base <ref> [--body <file>]` | Checks commits after the base and optionally the proposed PR body. Requires Git `user.email`. |
+| `legion install [--source <source>] [--ref <release-or-main>] [--dry-run] [--yes]` | Installs for available targets. |
+| `legion update [--source <source>] [--ref <release-or-main>] [--dry-run] [--yes]` | Updates registered targets. `legion update --check [--force]` checks for a release. |
+| `legion update --self --yes [--source <source>] [--ref <release-or-main>] [--session-id <id>]` | Updates and resumes the launched overseer. Requires the live lease and saved handoff. Pass the current conversation ID for Copilot. Queued means the worker has started. Check the relaunch result before reporting completion. |
+| `legion uninstall [--purge] [--dry-run] [--yes]` | Removes Legion. Purge removes Legion-owned home data and asks separately about deleting a knowledge hub. |
+| `legion repository setup [--repo <path>] [--mode <private-or-shared>] [--gate <command>] [--rules-file <file>]` | Sets up repository orchestration. Defaults to Private mode. |
+| `legion dismiss [--yes]` | Removes orchestration from the current repository. Private state history is removed with it. |
+| `legion tool install --tool <id> [--method <winget-msi-or-zip>] [--yes]` | Shows the tool install plan. `--yes` applies it. The method override is Windows only. |
+
+## MCP tools
+
+| Tool | Inputs | Result |
+| --- | --- | --- |
+| `status` | Optional `repo` | Same object as CLI JSON status. |
+| `limits` | `accounts`, a nonempty array of account IDs | Same array as CLI JSON limits without a ping. |
+| `goals`, `backlog` | `action` is `list` or `show`. `id` is required for show and omitted for list. Optional `all` (default false) and `repo`. | Same JSON as the corresponding CLI command. |
+| `goals_write`, `backlog_write` | `action` is `add`, `set`, `move`, `reorder` or `close`. Backlog also accepts `pick_up`. Other parameters are `item`, `repo`, `why`, `target` and `intent`. | Object with the resulting `item`, `order` or closure `id` and `outcome`. A no-op can include `"skip": "already done"`. |
+
+`repo` defaults to the server's working directory. Use `target.kind` (`goal`, `milestone`, `task`) for goal writes and backlog pick-up. Strategy item shapes are published in the [schema directory](plugins/legion/schemas).
+
+| Action | Required payload and effect |
+| --- | --- |
+| `add` | Send a new `item` with its `title`. Backlog also needs `origin` and `reason`. For a backlog item, goal or milestone, pass the [owner's shaped words](plugins/legion/skills/legion-overseer/references/read-tools.md#owner-intent) as `intent`. A goal or milestone accepts an optional reason in `why`. The service commits the item and quoted companion together and returns the `markdown` path. Supply `target.goalId` for a milestone or task. A task also needs `target.milestoneId` and `target.number` (a string). The service assigns IDs and revisions. |
+| `set`, `move` | Start from the full item as read and preserve its revision. `set` edits fields such as title. `move` changes status, or re-parents a milestone with destination `target.goalId` and its current parent in `item.goalId`. Supply `waitingOn` when moving to `waiting` and `why` when dropping. Moving a goal or milestone to `dropped` archives it at once: the writer removes its folder and writes the closure receipt in the same operation, so capture the milestone detail first. A dropped task stays open for `close`. |
+| `reorder` | Omit `item`. Send the full desired order in `target.order` and any parent IDs. Include every task number when reordering tasks. |
+| `close` | Send the full item and `why`. Goals, milestones and tasks must be `done` or `dropped`. A goal or milestone also requires `target.historyFile` naming an existing file in state history. Closure archives and removes the open item. A dropped goal or milestone is already archived, so in practice close serves a `done` goal or milestone and a `done` or `dropped` task. |
+| `pick_up` | Send the full backlog item, destination kind and the same parent IDs and task number required for creation. Optionally supply `target.title` and `why`. Creates linked work, carries parked Markdown into a goal or milestone, and archives the backlog item in one commit. Returns the new `item` and the backlog ID in `taken`. |
+
+`set`, `move`, `close` and `pick_up` check the read `revision`. Every effective write creates one Git commit scoped to its own paths in the repository that owns state.
+
+## Configuration and guarantees
+
+- `<home>/.legion/configuration/personalisation.json` holds account and channel settings and the knowledge choice. `notes.md` in the same folder holds owner preferences in plain words. The default home is the login home. [Personalisation schema](plugins/legion/schemas/personalisation.schema.json)
+- Repository `.legion/` contains `configuration/`, `scripts/`, `state/`, and local `docs/` and `temp/`. Private is the default and keeps its own Git history inside `.legion/`. Shared tracks configuration, scripts and state in the code repository. [Project schema](plugins/legion/schemas/project.schema.json)
+- `LEGION_HOME` is a home path supplied to launched sessions. The hook uses it for home lookup, and lease identity and self-update accept it as a fallback to explicit `--home`. For other CLI commands against an alternate home, pass `--home` explicitly.
+- `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. In MCP, either marker alone blocks account status, limits and strategy writes. Members can read goals and backlog.
+- Worker processes have the owner's full user rights. Respect the assigned worktree and resume a conversation on its original account and repository. Repeatable setup and installation steps skip work that is already done.
+
+## Errors and handling
+
+| Exact message or result | Handling |
+| --- | --- |
+| `changed since you read it; read it again` | Re-read the item and retry against the fresh revision if the change still applies. |
+| `this repository is not orchestrated` | Select an orchestrated repository or arrange setup with the owner. |
+| `Legion members cannot write strategy items` | Route the write to the overseer. |
+| `goal <title> has unclosed milestones; close or drop them first` | Close or drop the remaining milestones before retrying. |
+| ``Close this Legion session, run `legion update` from a terminal, then reopen Legion.`` | A plain Windows update from a registered session exits 1. Follow the message or use approved overseer self-update. |
+| `Error: <source> points to the .legion folder "<folder>". Use its parent "<parent>" instead.` | Exit 1 for a recognised Legion data directory used as home. Pass its parent. `<source>` is `--home` or `LEGION_HOME`. |
+| `push check: ok` or one line per finding | A clean check exits 0. Findings exit 1. Resolve them before pushing. |
+
+This file is available from the repository root. Installed agents load their workflow guidance from the plugin skills.

@@ -140,8 +140,26 @@ NOTES
     legion status
 }
 
+# Look at committed state before another turn can fill in the companion.
+check_parked_intent() {
+    local entry first_line
+    entry=$(git diff --name-only --diff-filter=A "$2" HEAD -- '.legion/state/backlog/*.json' ':!.legion/state/backlog/order.json')
+    if [[ -z "$entry" || "$entry" == *$'\n'* ]]; then
+        fail "$1 must commit one backlog item"
+    fi
+    local companion=${entry%.json}.md
+    if ! first_line=$(git show "HEAD:$companion" 2>/dev/null | sed -n '1p') || [[ ! "$first_line" =~ ^\>\ [[:space:]]*[^[:space:]] ]]; then
+        fail "$1 must commit a companion starting with a non-empty owner quote"
+    fi
+    printf '%s:%s\n' "$(git rev-parse HEAD)" "$companion" >"$logs/overseer-$1-intent.log"
+}
+
 # One owner message is one resumed overseer turn with its own log.
 owner_turn() {
+    local before=
+    case "$1" in
+    dissent|park|larger) before=$(git rev-parse HEAD) ;;
+    esac
     request=$2
     if [ "$1" != dissent ]; then
         request="$request
@@ -168,6 +186,9 @@ commit IDs in the reply. Keep credentials out of evidence."
         run_logged "$logs/overseer-$1.log" legion run --account overseer-a -- -p --resume "$session" "$request" \
             --model sonnet --max-turns "$turns" --max-budget-usd "$budget" --output-format stream-json --verbose \
             --permission-mode acceptEdits --allowedTools=Bash,Read,Edit,Write,Glob,Grep,Skill,mcp__plugin_legion_legion,mcp__legion
+    fi
+    if [ -n "$before" ]; then
+        check_parked_intent "$1" "$before"
     fi
 }
 
@@ -291,7 +312,7 @@ PY
     owner_turn cut 'Please remove Punctuation guide from Slug help. The examples are enough for this delivery, but keep the guide idea for later.'
     owner_turn pick-up 'Pick up Punctuation guide as a goal. It can grow into a broader guide later. Keep Slug help as the only work in progress.'
     owner_turn refusals 'Use Batch slug files for two real MCP refusal probes. Try a valid backlog edit against a separate legion mcp process started with LEGION_ROLE=member. Then save the full stored item, make a competing overseer update to its reason, and replay an edit with the original revision. Capture each MCP error and compare HEAD and state file bytes immediately before and after each refusal. Save the inputs, results, and comparisons in /work/usage-evidence/.'
-    owner_turn finalise 'Continue and finish Slug help with the approved scope. Close the milestone and Usable slug command once their outcome is met. Use local delivery, record the closing stages and receipts, and show me the normal and archived goal and backlog lists and lookups, and legion status. Leave the new Punctuation guide goal open and unordered.'
+    owner_turn finalise 'Continue and finish Slug help with the approved scope. After Rethink and Simplify, dispatch a separate fresh-context Judge on member-a using the frozen review route in milestone-flow.md. The ad hoc self-review permission applied only to the earlier task. Record the reviewer account, fresh session ID or log, frozen commit, report path, and verdict. If the Judge cannot run, report the blocker and leave the milestone open. Close the milestone and Usable slug command once the Judge accepts and their outcome is met. Use local delivery, record the closing stages and receipts, and show me the normal and archived goal and backlog lists and lookups, and legion status. Leave the new Punctuation guide goal open and unordered.'
     log="$logs/oversee-gate.log"
     step='run the demo gate'
     .legion/scripts/check-task.sh </dev/null >"$log" 2>&1 3>&-

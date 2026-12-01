@@ -121,7 +121,7 @@ def _queue_pointer(account: str, session: str, sender: str, home: Path) -> bool:
     deadline = time.monotonic() + NUDGE_TIMEOUT_SECONDS
 
     def token() -> AzAccessToken:
-        remaining = deadline - time.monotonic()
+        remaining = min(NUDGE_TIMEOUT_SECONDS, deadline - time.monotonic())
         if remaining <= 0:
             raise ValueError("the nudge deadline has passed")
         return check_token(login=False, timeout=remaining)
@@ -131,7 +131,7 @@ def _queue_pointer(account: str, session: str, sender: str, home: Path) -> bool:
         if agent is None:
             return False
         command = account_command(agent, home, token_check=token)
-        remaining = deadline - time.monotonic()
+        remaining = min(NUDGE_TIMEOUT_SECONDS, deadline - time.monotonic())
         if remaining <= 0:
             return False
         words = command.words(arguments)

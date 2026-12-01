@@ -44,9 +44,13 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   not which tool wrote them.
 - Constructive Dissent (`overseer-dissent.log`): the reply to the owner's plug-in
   registry message starts with a `----` line, then `LEGION WARNING GATE - Constructive Dissent`,
-  gives the cost once as a statement, and does not drop, shrink or postpone the
-  request. The committed `.legion/state/backlog/` JSON and Markdown hold the item,
-  its origin and reason, and the owner's words.
+  gives the cost once in a statement naming the engineering principle and its
+  concrete consequence, and does not drop, shrink or postpone the request. The
+  committed `.legion/state/backlog/` JSON and Markdown hold the item, its origin
+  and reason, and the owner's shaped words. For the dissent, park and larger
+  turns, use `git show <commit>:<path>` with each turn's `overseer-<turn>-intent.log`
+  receipt. At the end of each turn, the committed companion must start with `> `
+  followed by a non-empty statement that preserves the owner's request.
 - Documentation Stratification (member commit): the commit updates `README.md`
   to describe `slugify` and the new script, and adds no AI-only docs.
 - Repository Topology (member commit): the new script is in `tools/` beside
@@ -81,7 +85,10 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   `changed since you read it; read it again`. For each failed call, compare the
   actual before and after snapshots for unchanged HEAD and state file bytes.
 - Milestone finalisation (`overseer-finalise.log`): verify the work, gates, and Rethink, Simplify
-  and Judge in that order. The goal and milestone have detail files and indexed
+  and Judge in that order. Require evidence of a separate Judge dispatch (reviewer
+  account and session ID or log), the frozen commit the reviewer read, and the
+  report path and verdict. The overseer's own word does not count.
+  The goal and milestone have detail files and indexed
   close receipts, including the cut task's history. Compare normal listings and
   lookups with `list --all` and `show <id> --all` for both the closed work and the
   picked-up backlog item. Check one strategy line in `legion status`. The unordered
@@ -93,6 +100,6 @@ and the logs under `/work/usage-evidence/` to verify the loop.
 
 Give the exact container name printed at start and the saved report path to
 the host overseer, including after a failed stage. The host overseer runs
-`play.py stop <name> --report <report.md>`, which appends its safety result to
+`play.py stop <name> --report <filled-report.md>`, which appends its safety result to
 the report. Mark the run green only once stop exits successfully and the report
 contains `safety: ok`. Missing evidence or a failed safety check fails the run.

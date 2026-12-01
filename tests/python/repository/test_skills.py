@@ -50,7 +50,7 @@ def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "file",
-    [*sorted(SKILLS.rglob("*.md")), REPO / "README.md", REPO / "docs/reference.md"],
+    [*sorted(SKILLS.rglob("*.md")), REPO / "README.md", REPO / "DESIGN.md", REPO / "AI.md", REPO / "docs/reference.md"],
     ids=lambda path: path.relative_to(REPO).as_posix(),
 )
 def test_local_markdown_links_resolve(file: Path) -> None:
@@ -227,9 +227,14 @@ def test_task_prompt_has_a_docs_scope_slot() -> None:
     assert "[task loop, step 1](../task-loop.md)" in prompt
 
 
-def test_backlog_companions_quote_the_owner_words_exactly() -> None:
-    for relative in ("legion-overseer/references/read-tools.md", "legion-overseer/references/roadmap.md"):
-        assert "the owner's words exactly as a Markdown quote" in read(relative), relative
+def test_overseer_saves_shaped_owner_intent_in_the_add_call() -> None:
+    tools = read("legion-overseer/references/read-tools.md")
+    assert "Pass `intent` in the add call" in tools
+    assert "preserves the owner's meaning and scope" in tools
+    for relative in ("SKILL.md", "references/roadmap.md"):
+        assert "read-tools.md#owner-intent" in read(f"legion-overseer/{relative}")
+    dissent = read("legion-overseer/references/communication.md")
+    assert "[backlog intake](roadmap.md#intake-and-planning-alignment)" in dissent
 
 
 def test_overseer_skill_states_goals_and_exceptions() -> None:
@@ -287,3 +292,15 @@ def test_finalisation_prompts_carry_their_stage_sections_verbatim(prompt: str, s
     text = read(f"legion-overseer/references/prompts/{prompt}.md")
     for stage in stages:
         assert finalisation_section(stage) in text
+
+
+def test_finalisation_prompts_share_the_methodology_kiss_rules() -> None:
+    flow = read("legion-overseer/references/milestone-flow.md")
+    assert "Prepend these rules to each closing prompt (Rethink, Simplify and Judge)" in flow
+    for rule in (
+        "A stage may conclude no change is needed.",
+        "Never change things just to show a stage ran.",
+        "Match depth to size, complexity and risk.",
+        "Stop when the acceptance criteria are met.",
+    ):
+        assert flow.count(rule) == 1

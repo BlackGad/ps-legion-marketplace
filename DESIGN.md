@@ -1,0 +1,110 @@
+# Legion design
+
+For developers who change legion. The [README](README.md) explains how to use it, and the [technical reference](docs/reference.md) lists exact commands, files and options.
+
+## The idea
+
+Legion turns several agent CLIs (Claude Code, Codex CLI, Copilot CLI) and several accounts into one team. One session, the **overseer**, talks to the owner, plans the work, hands each task to a **member** session on another account, reviews what comes back and keeps a handoff so the next session can continue. Members do one task each, commit locally and write a report.
+
+The shape follows one principle: **workflows live in skills; a small Python app holds only what must be deterministic.** How to plan, dispatch, review and talk to the owner is written as Markdown that every agent CLI can read and that can change without a release of code. Installing, starting processes, holding the lease, editing strategy state and reporting status are done in Python, because they must behave the same way every time.
+
+## How a request flows
+
+```mermaid
+flowchart LR
+    Owner(["Owner"]) <-->|console| Overseer
+    Owner <-->|Telegram| Channel["Channel plugin or bridge"]
+    Channel <--> Overseer
+
+    subgraph Session["Overseer session (one per repository)"]
+        Hook["Session-start hook"] -.->|mode and context| Overseer["Overseer agent<br/>follows skills"]
+    end
+
+    Overseer -->|legion run --account| Members["Member sessions<br/>other accounts and CLIs"]
+    Members -->|commits in a worktree| Repo[("Code repository")]
+    Members -->|report file| Overseer
+    Overseer -->|review, then pull request| Repo
+
+    Overseer <-->|strategy tools| MCP["Legion MCP server"]
+    Members -.->|read goals and backlog| MCP
+    MCP <--> State[(".legion/state<br/>strategy, history")]
+    Overseer -->|handoff, while holding the lease| State
+    CLI["legion CLI"] -->|install, setup, launch, lease, status| Session
+```
+
+The owner starts `legion` in a repository. The CLI picks an account, prepares the repository and starts the overseer, with a channel if one is bound. The hook tells the session which mode it is in. The overseer splits the request into tasks, starts each member through `legion run`, waits in the background, reads the report, reviews the diff with a different agent and delivers through a pull request.
+
+## The parts
+
+### Skills
+
+Skills in `plugins/legion/skills/` hold every workflow: the overseer's loop, the member contract, setup conversations, reviews, channels and one skill per agent CLI. `SKILL.md` holds the flow and the conversation in plain words; commands and flags go in `references/`.
+
+Why: all three CLIs load the same skills, so one text serves every host, and an agent can follow a changed rule as soon as it is installed. The cost is that skills are instructions, not enforcement, so anything that must never go wrong is checked in code as well.
+
+What must stay true: one home for each rule, and every rule says why it exists. The repository tests check links, required phrases and that skills stop when a skill they need is missing.
+
+### Python app and CLI
+
+The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`) on top of `services/` (installation, accounts, repository, strategy, channels, limits, status) on top of `core/` (home and path rules, settings models, schemas, atomic writes, process helpers). Dependencies point downwards only.
+
+Why: one tested place for each deterministic job, and entry points that stay thin. Keep the app small: before adding code, ask whether a skill or a note would do.
+
+What must stay true: scripts are safe to run again and report `skip: <what> (already done)`; installs wait for the owner's yes; no secrets in records or output; paths are resolved and compared through `resolve_directory` and `same_path` so aliases and Windows case variants mean one folder, while checks that refuse links stay lexical so resolving cannot hide a junction before a write.
+
+### Session-start hook
+
+Every session waits for the hook, so it is small, uses only the standard library and runs offline through uv with an existing Python. It decides the mode: member (when `LEGION_ROLE=member` and `LEGION_TASK` are set), overseer on request in an orchestrated repository, or ad hoc. It adds the lease, update and knowledge notices. If uv or Python is missing it prints an installer hint and the session still starts.
+
+### MCP server and strategy store
+
+Goals, milestones, tasks and the backlog live under `.legion/state/`. Code writes the structured JSON. When adding a goal, milestone or backlog item, the strategy service commits the owner's intent in an editable Markdown companion alongside the JSON. The MCP server and the `legion goals` and `legion backlog` commands share this service.
+
+Why: agents are good at prose and bad at keeping structured files consistent. Each write holds a short file lock, rereads the item, refuses a stale revision and commits only its own paths, so two writers cannot silently overwrite each other and Git always holds the last good state. Closing an item leaves a receipt in yearly history files.
+
+What must stay true: members can read goals and backlog. The strategy service refuses member writes, and the MCP server refuses member requests for account status and limits. Strategy writes do not need the lease.
+
+### Accounts and `legion run`
+
+Each account is its own config folder under `~/.legion/agents/<id>`, selected through the CLI's config variable, so several logins of one CLI live side by side. Each CLI is described by a `tool.json` next to its skill (command, config variable, plugin commands, install hints), which is how the Python code stays the same for every host.
+
+`legion run --account <id>` starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. For members it also saves usage readings from the output.
+
+### Lease and handoff
+
+One overseer works in a repository at a time. The lease records host, process ID and process start time, so a crashed session leaves a stale lease that the next one may take, while a live one or one from another machine means asking the owner. Only the lease holder edits `.legion/state/handoff.md`, the record that lets any CLI continue the work.
+
+### Channels
+
+Only the overseer connects to a channel. A member run must never start a channel plugin, or two programs would poll one bot and the member would swallow the owner's messages; Claude members therefore run with no MCP servers. A channel kind is a `channel.json` descriptor in its skill. For Telegram, Claude uses the official channel plugin; for Codex, the launcher starts a small bridge that polls the bot, writes messages to the repository inbox and nudges the overseer's thread. The console and every channel are equal places to answer the owner.
+
+### Knowledge baseline
+
+Public methods and lessons are written under `docs/knowledge-sources/legion-baseline/` and shipped as a sealed wiki checkpoint. With knowledge on, the overseer imports it into the owner's hub as its own topic and switches to it only after the import is complete, so a half-imported baseline is never used. The owner's own lessons win wherever they apply.
+
+### Install and update
+
+The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legion install`, `update` or `uninstall`; everything else is Python. Legion installs the plugin into each CLI through that CLI's own plugin commands, and installs the `legion` command as a uv tool pinned to the plugin's lockfile.
+
+Why: one code path for every platform, and each host keeps owning its plugin registry. The cost is process care: before replacing the command, update and uninstall stop the sessions registered in the home, and on Windows the command hands its own replacement to a helper so the executable can be released. A launched overseer can update itself and come back in the same conversation. Timeouts, logs and recovery are in the reference under [running sessions](docs/reference.md#running-sessions-and-the-stop-event) and [overseer self-update](docs/reference.md#overseer-self-update).
+
+## Key decisions and trade-offs
+
+| Decision | Why | What it costs |
+| --- | --- | --- |
+| Workflows in skills, not code | One text for three CLIs; rules change without code | Skills guide, they do not enforce; critical rules need a code check too |
+| Small Python app through uv | Same behavior everywhere; uv brings Python | uv is required on every machine |
+| One lease per repository | One planner, one handoff, no conflicting edits | No parallel overseers in one repository |
+| JSON by code, Markdown by agents | Structured state stays valid; prose stays free | Two files per item to keep together |
+| Each strategy write is its own Git commit | Concurrent writers cannot lose work; history is in Git | Many small commits in the state repository |
+| Private `.legion` Git repository by default | Notes and history stay out of the code repository | A second history; dismissing removes it |
+| Members run without a sandbox | They use the owner's real tools, so checks match the machine | Safety rests on instructions and trusted accounts |
+| One config folder per account | Many logins of one CLI side by side | Each folder is logged in and updated separately |
+
+## Working on legion
+
+- The local gate lives in [tools/check.py](tools/check.py). It runs the same checks as CI and stops at the first failure. See [AGENTS.md](AGENTS.md#tests) for the command and environment settings. In an orchestrated checkout the gate is indexed in `.legion/scripts/index.md`.
+- Tests: Python tests with fakes in [tests/python](tests/python), the temporary bootstrap suite run by [tests/run.ps1](tests/run.ps1), the [integration suite](tests/integration) and the opt-in [Linux playground](tests/playground/README.md) for real accounts. CI: [tests](.github/workflows/tests.yml) and [integration](.github/workflows/integration.yml) on Windows, macOS and Linux.
+- Generated files: `tools.json` and the shipped schemas come from [tools/generate.py](tools/generate.py); freshness tests fail when they are out of date.
+- Releases: the [release workflow](.github/workflows/release.yml) keeps one release pull request with versions and changelog, publishes the tag and advances `stable`. A commit pushed to the release pull request by hand needs a `workflow_dispatch` run to post its `gate` and `integration` statuses.
+- New CLI: add `skills/legion-<tool>/tool.json` (see the [tool schema](plugins/legion/schemas/tool.schema.json)) with install, limits and run references, regenerate and cover it in integration. New channel kind: add `channel.json` and test with the [fixture channel](tests/fixtures/channels/legion-fixture-channel/channel.json). New method or lesson: follow the [baseline sources](docs/knowledge-sources/legion-baseline/README.md). New strategy action: agree its input and effect first, then change MCP validation and the strategy service together.
