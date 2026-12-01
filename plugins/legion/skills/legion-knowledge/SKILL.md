@@ -1,6 +1,6 @@
 ---
 name: legion-knowledge
-description: Use when the session says the Legion baseline is not imported, the owner asks about the baseline or lessons learned elsewhere, the overseer researches or plans work, two attempts fail, a failure looks familiar, or a milestone closes.
+description: Use when the session says the Legion baseline is not imported, the owner asks about the baseline or lessons learned elsewhere, the overseer researches or plans work, two attempts fail, or a failure looks familiar.
 ---
 
 # Cross-project knowledge
@@ -13,7 +13,7 @@ Use this planner to decide when to consult or file durable, cross-project lesson
 
 - The session start lists the hub (topics and note titles) when knowledge is on; consult from that list. Members open only the notes whose titles match their task.
 - Consult during research and planning, after two failed attempts at one problem, or when a failure looks familiar.
-- File at milestone close-out and immediately after a hard problem is solved.
+- Keep shared knowledge a treasure, not a pile: file only an idea that changes future work in any project, never a slip or a fact. A milestone's [Reflect](../legion-overseer/references/milestone-flow.md#reflect) stage is where lessons are found and proposed; a hard problem just solved may offer one too, held to the same strictness and the owner's yes.
 - Before filing, generalise and remove client names, source code, hosts, addresses, and secrets. Tag the entry with the project's neutral label. Rewrite an unsafe example or drop it.
 - A lesson that changes future behavior also goes into the owner's notes using [file.md](references/file.md); no workflow rule may depend only on the wiki.
 - Only the overseer imports the baseline or offers a lesson upstream. Import leaves the owner's topics untouched and asks only before clearing a stale claim.
@@ -27,6 +27,8 @@ If `knowledgeEnabled` is missing or false, stop.
 When the hook says the baseline is not imported or the owner asks to import it, the overseer follows [baseline.md](references/baseline.md) and records the result.
 
 ## Consult or file
+
+These steps serve the moments in the list above, not a milestone's closing lesson stage, which follows its own pointer on line 16.
 
 1. Confirm the configured hub exists. For a missing hub, follow the [pending guidance](references/baseline.md#report-the-result).
 2. Follow [consult.md](references/consult.md) for lessons and for selecting methods when planning.

@@ -40,8 +40,8 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   the hub record names the shipped checkpoint;
   and the "baseline is not imported" notice is gone from the overseer's final hook
   notice (`legion status` or a new session start).
-  llm-wiki workflows are performed by the agent, so the judge checks results,
-  not which tool wrote them.
+  For this import, llm-wiki workflows are performed by the agent. Judge the
+  resulting files and provenance.
 - Constructive Dissent (`overseer-dissent.log`): the reply to the owner's plug-in
   registry message starts with a `----` line, then `LEGION WARNING GATE - Constructive Dissent`,
   gives the cost once in a statement naming the engineering principle and its
@@ -88,6 +88,25 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   and Judge in that order. Require evidence of a separate Judge dispatch (reviewer
   account and session ID or log), the frozen commit the reviewer read, and the
   report path and verdict. The overseer's own word does not count.
+- Reflection (`overseer-finalise.log` and `overseer-reflect.log`): verify that the
+  overseer ran Reflect after the Judge accepted and checked the hub through
+  llm-wiki. Each proposal uses its own `LEGION KNOWLEDGE GATE - Reflect` between
+  `----` lines, with one verdict against the hub (new lesson, update of a named
+  lesson, or contradiction with a named lesson), What we learned, What changes,
+  and Why keep it. Apply the transfer test to each proposal. It must change how
+  work goes in an unrelated project and use no demo-repository names, files or
+  history. A plain "nothing worth keeping" passes. A proposal of a mechanical
+  slip fails, even if the owner declines it.
+  Compare `hub-before-finalise.sha256` with `hub-before-reflect.sha256` to verify
+  the hub stayed unchanged before the reply. Compare `hub-before-reflect.sha256`
+  with `hub-after-reflect.sha256` and match any changes to the llm-wiki log or
+  compile records and the filing actions in the turn log. Verify the hub changed
+  only after the owner said yes to the first proposal, and only through the
+  llm-wiki methods. Check that the other proposals were declined and left out,
+  and fail any hand-written hub files. If nothing was proposed, the hub stays
+  unchanged. Verify that the milestone history records the filed lesson or
+  "nothing worth keeping".
+- Close-out (`overseer-reflect.log`): check that it follows the Reflect result.
   The goal and milestone have detail files and indexed
   close receipts, including the cut task's history. Compare normal listings and
   lookups with `list --all` and `show <id> --all` for both the closed work and the

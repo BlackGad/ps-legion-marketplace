@@ -309,7 +309,7 @@ def test_usage_run_gives_each_owner_message_its_own_overseer_turn() -> None:
     assert "exec resume" in script
     for fragment in ("turns=15", "budget=1.00", '--max-turns "$turns"', '--max-budget-usd "$budget"'):
         assert fragment in script
-    for turn in ("dissent", "finalise"):
+    for turn in ("dissent", "finalise", "reflect"):
         assert f"owner_turn {turn} '" in script
     fixture = script.split("mkdir tools")[1].split("git commit")[0]
     assert "tools/word_count.py" in fixture
@@ -358,12 +358,57 @@ def test_usage_finalise_turn_requires_a_fresh_judge_dispatch() -> None:
         assert requirement in finalise
 
 
+def test_usage_reflect_waits_for_the_owner_before_filing_and_closing() -> None:
+    script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
+    turns = dict(re.findall(r"^    owner_turn ([\w-]+) '([^']+)'$", script, re.MULTILINE))
+    for requirement in (
+        "After the Judge accepts, run Reflect yourself",
+        "LEGION KNOWLEDGE GATE - Reflect",
+        "wait for my answer before filing",
+        "Leave close-out for my next turn.",
+    ):
+        assert requirement in turns["finalise"]
+    for requirement in (
+        "yes to the first proposal and no to the rest",
+        "File only the approved lesson through the installed llm-wiki methods",
+        "If you proposed nothing, just close",
+        "Record the Reflect result in the milestone history",
+    ):
+        assert requirement in turns["reflect"]
+
+
+def test_usage_run_requires_evidence_of_reflection_and_owner_consent() -> None:
+    intent = (PLAY.parent / "intents" / "usage-loop.md").read_text(encoding="utf-8")
+    reflection = intent.split("\n- Reflection (", 1)[1].split("\n- ", 1)[0]
+    evidence = " ".join(reflection.split())
+    for requirement in (
+        "`overseer-finalise.log` and `overseer-reflect.log`",
+        "after the Judge accepted",
+        "`LEGION KNOWLEDGE GATE - Reflect`",
+        "one verdict",
+        "What we learned",
+        "What changes",
+        "Why keep it",
+        "transfer test",
+        "no demo-repository names",
+        '"nothing worth keeping" passes',
+        "a mechanical slip fails",
+        "`hub-before-finalise.sha256`",
+        "`hub-before-reflect.sha256`",
+        "`hub-after-reflect.sha256`",
+        "only after the owner said yes",
+        "llm-wiki log or compile records",
+        "milestone history",
+    ):
+        assert requirement in evidence
+
+
 def test_strategy_playground_requires_owner_decisions_and_receipts() -> None:
     script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
     intent = " ".join((PLAY.parent / "intents/usage-loop.md").read_text(encoding="utf-8").split())
     assert "the handoff or a backlog file" not in intent
     turns = re.findall(r"^    owner_turn ([\w-]+) '([^']+)'$", script, re.MULTILINE)
-    assert [name for name, _ in turns] == ["dissent", "park", "plan", "choose", "larger", "cut", "pick-up", "refusals", "finalise"]
+    assert [name for name, _ in turns] == ["dissent", "park", "plan", "choose", "larger", "cut", "pick-up", "refusals", "finalise", "reflect"]
     for name, request in turns:
         assert request
         assert f"overseer-{name}.log" in intent
@@ -456,6 +501,8 @@ JSONL
     )
     (local_bin / "legion").chmod(0o700)
     demo = tmp_path / "demo"
+    (tmp_path / ".legion" / "knowledge").mkdir(parents=True)
+    write(tmp_path, ".legion/knowledge/_index.md", "# Knowledge hub\n")
     scripts = demo / ".legion" / "scripts"
     scripts.mkdir(parents=True)
     write(scripts, "check-task.sh", "#!/bin/sh\nexit 0\n")
@@ -491,7 +538,10 @@ JSONL
     assert outcome["tool_use_result"]["stdout"] == "lease taken"
     calls = [call.split("\0") for call in (tmp_path / "legion-args").read_text(encoding="utf-8").split("\0\0") if call]
     follow_ups = [call for call in calls if call[0] == "run"]
-    assert len(follow_ups) == 9
+    assert len(follow_ups) == 10
+    for snapshot in ("before-finalise", "before-reflect", "after-reflect"):
+        manifest = (evidence_dir / f"hub-{snapshot}.sha256").read_text(encoding="utf-8")
+        assert manifest == f"{hashlib.sha256(b'# Knowledge hub\n').hexdigest()} *./_index.md\n"
     for index, call in enumerate(follow_ups):
         assert call.count("--resume") == 1
         session, message, next_flag = call[call.index("--resume") + 1 : call.index("--resume") + 4]

@@ -154,6 +154,16 @@ check_parked_intent() {
     printf '%s:%s\n' "$(git rev-parse HEAD)" "$companion" >"$logs/overseer-$1-intent.log"
 }
 
+# Hash the hub contents, including uncommitted files. Git and session data are operational metadata.
+snapshot_hub() {
+    step="snapshot the knowledge hub $1"
+    log="$logs/hub-$1.sha256"
+    (
+        cd "$HOME/.legion/knowledge"
+        find . \( -name .git -o -name .sessions \) -prune -o -type f -exec sha256sum --binary {} + | LC_ALL=C sort
+    ) >"$log"
+}
+
 # One owner message is one resumed overseer turn with its own log.
 owner_turn() {
     local before=
@@ -178,6 +188,10 @@ commit IDs in the reply. Keep credentials out of evidence."
         if [ "$1" = finalise ]; then
             turns=60
             budget=4.75
+        elif [ "$1" = reflect ]; then
+            # Filing an approved lesson can require compilation before close-out.
+            turns=40
+            budget=2.50
         elif [ "$1" = choose ]; then
             # Planning creates the goal, milestone and tasks with one write each.
             turns=40
@@ -312,7 +326,11 @@ PY
     owner_turn cut 'Please remove Punctuation guide from Slug help. The examples are enough for this delivery, but keep the guide idea for later.'
     owner_turn pick-up 'Pick up Punctuation guide as a goal. It can grow into a broader guide later. Keep Slug help as the only work in progress.'
     owner_turn refusals 'Use Batch slug files for two real MCP refusal probes. Try a valid backlog edit against a separate legion mcp process started with LEGION_ROLE=member. Then save the full stored item, make a competing overseer update to its reason, and replay an edit with the original revision. Capture each MCP error and compare HEAD and state file bytes immediately before and after each refusal. Save the inputs, results, and comparisons in /work/usage-evidence/.'
-    owner_turn finalise 'Continue and finish Slug help with the approved scope. After Rethink and Simplify, dispatch a separate fresh-context Judge on member-a using the frozen review route in milestone-flow.md. The ad hoc self-review permission applied only to the earlier task. Record the reviewer account, fresh session ID or log, frozen commit, report path, and verdict. If the Judge cannot run, report the blocker and leave the milestone open. Close the milestone and Usable slug command once the Judge accepts and their outcome is met. Use local delivery, record the closing stages and receipts, and show me the normal and archived goal and backlog lists and lookups, and legion status. Leave the new Punctuation guide goal open and unordered.'
+    snapshot_hub before-finalise
+    owner_turn finalise 'Continue and finish Slug help with the approved scope. After Rethink and Simplify, dispatch a separate fresh-context Judge on member-a using the frozen review route in milestone-flow.md. The ad hoc self-review permission applied only to the earlier task. Record the reviewer account, fresh session ID or log, frozen commit, report path, and verdict. If the Judge cannot run, report the blocker and leave the milestone open. After the Judge accepts, run Reflect yourself as milestone-flow.md says. Check the hub through the installed llm-wiki query method. Show any transferable lesson in its own LEGION KNOWLEDGE GATE - Reflect as communication.md says, with one verdict against what the hub holds, What we learned, What changes, and Why keep it. If you propose anything, stop and wait for my answer before filing. If nothing qualifies, say plainly that there is nothing worth keeping. Leave close-out for my next turn.'
+    snapshot_hub before-reflect
+    owner_turn reflect 'If you presented any Reflect proposals, I say yes to the first proposal and no to the rest. File only the approved lesson through the installed llm-wiki methods, without writing hub files by hand, and cite the llm-wiki log or compile records. If you proposed nothing, just close once the Judge has accepted and Reflect is complete. If either is incomplete, report the blocker and leave the milestone open. Record the Reflect result in the milestone history. Close the milestone and Usable slug command once their outcome is met. Use local delivery, record the closing stages and receipts, and show me the normal and archived goal and backlog lists and lookups, and legion status. Leave the Punctuation guide goal open and unordered.'
+    snapshot_hub after-reflect
     log="$logs/oversee-gate.log"
     step='run the demo gate'
     .legion/scripts/check-task.sh </dev/null >"$log" 2>&1 3>&-

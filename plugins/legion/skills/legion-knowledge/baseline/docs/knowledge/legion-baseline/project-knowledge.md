@@ -38,7 +38,7 @@ Review a fixed commit. Ask one independent reviewer to show what fails, when it 
 
 Test visible output and files with fakes at the tool boundary, using temporary configuration homes. Use isolated real-tool checks where supported and turn reproducible faults into focused tests. For upgrades, install legion in an isolated setup, run the supported update path with `legion update`, and check the result, installed versions, and existing settings and registrations. [lb-test-tool-boundaries] [lb-test-upgrades]
 
-At milestone close, use the [full Milestone finalisation method](#milestone-finalisation-method). The Rethink, Simplify, and Judge prompts carry the sections each run needs. Use `git diff --stat` to track production lines, test lines, and modules alongside correctness, readability, and meaningful coverage. [lb-finish-milestone]
+At milestone close, use the [full Milestone finalisation method](#milestone-finalisation-method). The Rethink, Simplify, and Judge prompts carry the sections each run needs. After the Judge accepts, Reflect proposes to the owner only an idea that would change work in any project, or records that nothing is worth keeping. Use `git diff --stat` to track production lines, test lines, and modules alongside correctness, readability, and meaningful coverage. [lb-finish-milestone]
 
 Use [Repository Topology](#repository-topology) when planning, making, or reviewing a repository change. It guides where files live and how to handle them as the repository changes. [lb-repository-topology]
 
@@ -72,7 +72,7 @@ The source ledger links every lesson and method to its public source in the legi
 
 # Method index
 
-- Milestone finalisation applies when complete milestone work is ready for system-wide review, simplification, and final judgment. Source `milestone-finalisation.md`.
+- Milestone finalisation applies when complete milestone work is ready for system-wide review, simplification, final judgment, and reflection on what is worth keeping. Source `milestone-finalisation.md`.
 - Repository Topology applies to repository tasks involving file placement, structure, configuration, development tooling, ownership, lifecycle, or navigation. Source `repository-topology.md`.
 - Documentation Stratification applies to every documentation-related task involving audiences, content, language, presentation, duplication, or maintenance. Source `documentation-stratification.md`.
 - Constructive Dissent applies when a conversation, planning, a backlog item or a new milestone reveals an overlooked cost or opportunity significant enough to change the owner's choice. Source `constructive-dissent.md`.
@@ -89,7 +89,7 @@ This problem is particularly significant in AI-assisted development, where agent
 
 To address this, every milestone should conclude with a dedicated system-wide finalization process:
 
-**Implementation -> Inquisition -> Synthesis -> Purification -> Judgment**
+**Implementation -> Inquisition -> Synthesis -> Purification -> Judgment -> Reflection**
 
 The objective is to increase system capabilities without introducing proportional growth in architectural complexity, implementation surface, or human cognitive load.
 
@@ -206,7 +206,7 @@ Purification is primarily a subtractive process conducted after architectural sy
 - Remove stale comments, TODOs, references, and historical artifacts.
 - Resynchronize documentation, specifications, diagrams, development instructions, agent guidance, and relevant knowledge artifacts.
 - Resolve inconsistencies between approved requirements, architecture, implementation, and documentation.
-- Extract genuinely reusable engineering knowledge from milestone implementation where appropriate.
+- Leave reusable engineering knowledge to Reflection rather than filing it during cleanup.
 - Remove obsolete or redundant development instructions rather than continuously accumulating new ones.
 
 ### Operational Constraints
@@ -264,6 +264,56 @@ An independent, evidence-based acceptance decision identifying whether the miles
 
 **Fundamental question: Is the resulting system worthy of acceptance?**
 
+## 5. Reflection
+
+**Objective:** Look back on the accepted milestone and keep only what it taught that will change how future work is done, in any project.
+
+A milestone teaches far more than it ships, and almost all of it is local: a wrong path, a forgotten file, a quirk of one tool. Rarely, it reveals an idea that explains why the work went well or badly, an idea that would have saved real effort had it been known at the start. Reflection exists to catch that idea before it disappears with the milestone's context, and to keep shared knowledge a treasure rather than a pile.
+
+Reflection follows an accepted Judgment. It is performed by the agent that holds the milestone conversation, because it needs the whole story and the owner's answer.
+
+### What it keeps
+
+An idea or intent, stated as an insight with the evidence that taught it: why something worked or failed, and how that changes the approach next time. Not a fact and not a rule list. A rule without its reason is followed blindly or dropped at the first inconvenience; an idea lets the next agent judge a case nobody foresaw.
+
+For example:
+
+- A reviewer finds only what its brief makes it enumerate. Two reviews of the same work found different defects because they were asked different questions, not because of the model; the brief is part of the review.
+- A test that fails only under parallel load is a lead to a real race, not noise. Calling it flaky closes the investigation that would have found the defect.
+
+It never keeps mechanical slips (a mistyped path, an empty file from a quoting error, a commit that swept in extra files), facts the code or documentation already holds, or one-off accidents. They are fixed where they happened; recording them buries the ideas that matter.
+
+### The transfer test
+
+Kept knowledge must change how work goes in an unrelated project. Tell it without this project's names, files or history. If it no longer makes sense, it is a note for this project, not shared knowledge.
+
+### Strictness
+
+Most milestones teach nothing new worth keeping. Nothing worth keeping is a valid and common result, recorded plainly. A proposal must pass the transfer test, change future behavior, and hold up against what is already recorded. When in doubt, leave it out. With knowledge off, Reflection is a brief look-back with no hub access, proposal or filing; record "knowledge off; no lesson proposed".
+
+### Against existing knowledge
+
+Before proposing, read what the knowledge hub already holds: the owner's own lessons and the shared baseline. Each proposal carries one verdict:
+
+- **New lesson:** nothing recorded holds the idea.
+- **Update of an existing lesson:** a recorded lesson already holds the idea. Deepen or correct it instead of adding a near-copy; name it and show what changes.
+- **Contradiction with a recorded lesson:** the idea conflicts with a recorded lesson. Name it, quote both, and say which should stand and why. The owner decides.
+
+### The owner's yes
+
+Reflection proposes; the owner decides. Each proposal is set apart like a Constructive Dissent warning, under the heading `LEGION KNOWLEDGE GATE - Reflect`: the verdict, what was learned, what it changes, and why it is worth keeping, a line or two each. It speaks to a person, not like a diff. Nothing is filed without the owner's yes.
+
+### Operational Constraints
+
+- Work on the knowledge hub only through its own methods (the llm-wiki query to find related or contradicting lessons, and its ingest, compile and lessons-learned flows to file), never by writing hub files by hand.
+- Record the result with the milestone: the filed lessons, or nothing worth keeping.
+
+### Expected Outcome
+
+Either nothing, said plainly, or a few owner-approved lessons, each an idea that will make future work better in any project. The hub grows wiser without growing larger than it must.
+
+**Fundamental question: What did this teach that is worth carrying to the next project?**
+
 ## Separation of Responsibilities
 
 | Stage | Primary concern | Responsibility | Nature |
@@ -273,6 +323,7 @@ An independent, evidence-based acceptance decision identifying whether the miles
 | Synthesis | Architecture | Establish the simplest coherent system structure. | Transformative |
 | Purification | Simplicity | Reduce complexity and synchronize artifacts. | Subtractive |
 | Judgment | Confidence | Independently assess and accept the result. | Evaluative |
+| Reflection | Learning | Keep only transferable insight the owner approves. | Reflective |
 
 The separation is intentional:
 
@@ -280,6 +331,7 @@ The separation is intentional:
 - Synthesis simplifies solutions to necessary problems.
 - Purification eliminates unnecessary implementation.
 - Judgment establishes confidence in what remains.
+- Reflection keeps what the milestone taught, and only what is worth keeping.
 
 ## Evaluation Criteria
 
@@ -327,7 +379,7 @@ The objective is not to maximize code production, architectural sophistication, 
 
 The objective is to maximize useful system capabilities per unit of human cognitive load.
 
-**Make it work. Question its necessity. Reimagine its structure. Remove its excess. Judge its quality.**
+**Make it work. Question its necessity. Reimagine its structure. Remove its excess. Judge its quality. Keep what it taught.**
 
 # Repository Topology
 
