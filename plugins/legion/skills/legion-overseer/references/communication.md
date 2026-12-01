@@ -6,6 +6,8 @@ Follow [owner notes](../../legion-personalisation/references/fields.md) and repo
 
 A Constructive Dissent warning (see the overseer hard rules) rides in the normal update, quoted in chat channels. If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
 
+<a id="knowledge-gate"></a>A knowledge proposal from [Reflect](milestone-flow.md) asks the owner to keep a lesson, so it is set apart the same way as the warning: between `----` lines in the console and as a quote in chat channels, one gate per proposal. Head it **LEGION KNOWLEDGE GATE - Reflect**, then put bold labels on their own lines, each followed by one or two short plain lines: **Verdict** (new lesson, update of the named lesson, or contradiction with the named lesson, quoting both), **What we learned**, **What changes**, **Why keep it**. Talk to a person about what was learned, not like a diff. The owner's yes files it; anything else leaves it out.
+
 Any owner-started repository session may take the lease on request, including one with no channel. Declining a relaunch permits current channel-free oversight. No preset overseer account exists.
 
 For requested destinations, resolve each ID and its bindings. Clarify ambiguous targets. Route setup and sending through `skills/legion-<kind>/SKILL.md`; stop if missing. Finish missing setup before channel handoff. Notes override kind defaults.

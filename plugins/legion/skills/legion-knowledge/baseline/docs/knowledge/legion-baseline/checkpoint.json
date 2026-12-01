@@ -1,12 +1,12 @@
 {
   "audience": "public",
-  "checkpoint_id": "sha256:4ed4704c260551eef5ad6ed9a7de995826dbcb3826bf83f92c9bc055ddcd1c9e",
+  "checkpoint_id": "sha256:47fcf03e5c39575fffa56bc30091195c0de9b8f7523ab1641dc1ba8362f240a5",
   "coverage": {
-    "knowledge_word_count": 8002,
+    "knowledge_word_count": 8694,
     "minimum_retention_ratio": 0.2,
     "mode": "comprehensive",
     "omissions": [],
-    "retention_ratio": 0.8506,
+    "retention_ratio": 0.8598,
     "section_map": [
       {
         "section": "How the work fits together",
@@ -92,7 +92,7 @@
         ]
       }
     ],
-    "source_word_count": 9408
+    "source_word_count": 10112
   },
   "created_at": "2026-11-29T18:07:00Z",
   "exclusions": [
@@ -106,7 +106,7 @@
     },
     {
       "path": "project-knowledge.md",
-      "sha256": "328d9e0bdd0d3dba4d0386b24d1f077d68987e87a8b430ebfbf5e0c94a5529dc"
+      "sha256": "d81be38c7550dcd8adf11b7550a2e4b5193f43eacf9546de9deb4359281db6c1"
     },
     {
       "path": "sources.md",
@@ -168,9 +168,9 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-finish-milestone.md",
       "reason": "Points to the full milestone finalisation method and the closing runs.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "0a96a5151a9d084ae78629e5f4f4c982a2ed2470ce02706baf400efabaad1eaf",
+      "sha256": "13946faee92afd8eff59f3dceb36d96641a38363b0edc330a84af493a48bc199",
       "wiki": "legion-baseline",
-      "words": 132
+      "words": 170
     },
     {
       "access": "public",
@@ -245,9 +245,9 @@
       "path": "docs/knowledge-sources/legion-baseline/methods/index.md",
       "reason": "Names each method and when it applies so planning only opens relevant methods.",
       "reuse": "Public method index reproduced verbatim.",
-      "sha256": "69972d4661ffd4d22fd7f17f3b918129f6a5b0c151cf43618cbc4a6284c4f938",
+      "sha256": "6f4b512e1ddb75381c9208977e53b815d63bbc8d89c8d3476cb1d5403c77c79a",
       "wiki": "legion-baseline",
-      "words": 89
+      "words": 95
     },
     {
       "access": "public",
@@ -256,9 +256,9 @@
       "path": "docs/knowledge-sources/legion-baseline/methods/milestone-finalisation.md",
       "reason": "Carries Milestone finalisation method in full.",
       "reuse": "Public method reproduced verbatim.",
-      "sha256": "84e11d96cbf0947e24508977afd52acd3dae163d5b22c41656b699a58a4be963",
+      "sha256": "6a5761ce0b3b0ea11812ebecfba9c0979633d2c6b2e5ecfb095cd3511e759b7d",
       "wiki": "legion-baseline",
-      "words": 1603
+      "words": 2263
     },
     {
       "access": "public",
@@ -427,7 +427,7 @@
     }
   ],
   "project": {
-    "revision": "5c9aff9209175de55ff01f7e778cd9fa7ab428be",
+    "revision": "cd3266012b5c0064b557caa5d98f8bb6a2f0f01f",
     "revision_scope": "Base revision at authoring time. Source hashes identify the reviewed files.",
     "slug": "legion-baseline",
     "title": "Legion baseline"

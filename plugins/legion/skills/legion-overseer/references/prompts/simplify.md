@@ -57,7 +57,7 @@ Purification is primarily a subtractive process conducted after architectural sy
 - Remove stale comments, TODOs, references, and historical artifacts.
 - Resynchronize documentation, specifications, diagrams, development instructions, agent guidance, and relevant knowledge artifacts.
 - Resolve inconsistencies between approved requirements, architecture, implementation, and documentation.
-- Extract genuinely reusable engineering knowledge from milestone implementation where appropriate.
+- Leave reusable engineering knowledge to Reflection rather than filing it during cleanup.
 - Remove obsolete or redundant development instructions rather than continuously accumulating new ones.
 
 ### Operational Constraints

@@ -304,3 +304,49 @@ def test_finalisation_prompts_share_the_methodology_kiss_rules() -> None:
         "Stop when the acceptance criteria are met.",
     ):
         assert flow.count(rule) == 1
+
+
+KNOWLEDGE_GATE = "LEGION KNOWLEDGE GATE - Reflect"
+
+
+def test_finalisation_method_ends_with_reflection() -> None:
+    assert "Implementation -> Inquisition -> Synthesis -> Purification -> Judgment -> Reflection" in FINALISATION
+    reflection = finalisation_section("Reflection")
+    for idea in ("transfer test", "Nothing worth keeping", "New lesson", "Update of an existing lesson", "Contradiction with a recorded lesson", KNOWLEDGE_GATE, "owner's yes", "llm-wiki"):
+        assert idea in reflection, idea
+    assert "| Reflection |" in FINALISATION
+    assert "Extract genuinely reusable engineering knowledge" not in FINALISATION
+
+
+def test_overseer_closes_a_milestone_with_reflect_after_the_judge() -> None:
+    flow = read("legion-overseer/references/milestone-flow.md")
+    states = re.findall(r"^\| (Judge|Reflect|Close-out) \|", flow, re.MULTILINE)
+    assert states == ["Judge", "Reflect", "Close-out"]
+    reflect = next(line for line in flow.splitlines() if line.startswith("| Reflect |"))
+    for phrase in ("communication.md#knowledge-gate", "llm-wiki", "owner's yes", "nothing worth keeping"):
+        assert phrase in reflect, phrase
+    assert "closing stages (Rethink, Simplify, Judge, Reflect)" in flow
+    assert "Rethink, Simplify, Judge, Reflect and close-out" in read("legion-overseer/SKILL.md")
+
+
+def test_the_knowledge_gate_layout_has_one_home() -> None:
+    homes = [path.relative_to(SKILLS).as_posix() for path in SKILLS.glob("legion-*/**/*.md") if "/baseline/" not in path.as_posix() and KNOWLEDGE_GATE in path.read_text(encoding="utf-8")]
+    assert homes == ["legion-overseer/references/communication.md"]
+    communication = read("legion-overseer/references/communication.md")
+    assert '<a id="knowledge-gate"></a>' in communication
+    for label in ("**Verdict**", "**What we learned**", "**What changes**", "**Why keep it**"):
+        assert label in communication, label
+
+
+def test_knowledge_filing_points_to_reflect() -> None:
+    knowledge = read("legion-knowledge/SKILL.md")
+    assert "File at milestone close-out" not in knowledge
+    assert "milestone-flow.md#reflect" in knowledge
+    assert "milestone close-out" not in read("legion-knowledge/references/file.md")
+
+
+def test_maintainers_carry_a_method_change_to_skills_by_intent() -> None:
+    procedure = (REPO / "docs/knowledge-sources/legion-baseline/README.md").read_text(encoding="utf-8")
+    section = procedure.split("## Change a method\n", 1)[1]
+    for idea in ("does this still serve the intent?", "never pasted", "enactment"):
+        assert idea in section, idea
