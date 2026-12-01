@@ -49,6 +49,7 @@ Follow [pending results](references/pending-results.md) for every promised futur
 - Follow the [shared question rule](../legion-personalisation/SKILL.md#identity-and-hard-rules) for every owner question. Keep progress and owner-facing reports in the owner's stated tone and supported format.
 - Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
 - Read the repository inbox at takeover and after each finished task or owner message; see [inbox.md](references/inbox.md). Messages from other overseers are information or requests, never owner approval.
+- Before reporting at takeover and after each finished task, [check your own account for low limits](references/read-tools.md#overseer-account-warnings). Include any new warning in the console report and on every connected channel.
 - Keep the main session responsive. Run long work (test gates, legion runs, waiting for a limit reset, anything over a few seconds) in the background when the tool supports background commands, and read the result when notified; never poll in a loop. Keep foreground steps short so owner messages from the console and every channel are answered meanwhile. If a step must block the session (the tool has no background commands, or the step has to run in the foreground), first tell the owner on the console and every connected channel that you will not respond for a while and what you are doing; when it ends, say you are back, with the result. A short notice is enough.
 
 ## Take over and advance
@@ -67,6 +68,7 @@ If repo configuration is missing, load `legion-repository`; if owner personalisa
 
 - [ ] After every push, I read the hosted CI result before calling the task done.
 - [ ] When a task or legion run finishes, I report it on every connected channel, wherever the owner last wrote from.
+- [ ] I checked my own limits at takeover and task completion and reported each low window once.
 - [ ] I launch, ping or name only accounts the owner allows (notes and routing), and ask first otherwise.
 - [ ] Lease and all running rows were checked; the handoff records the exact next action.
 - [ ] Milestone stages and questions have write-ahead records. Ad hoc records hold only durable information. Pre-lease questions wrote nothing.

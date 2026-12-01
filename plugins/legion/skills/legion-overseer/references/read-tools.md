@@ -8,6 +8,14 @@ Read `legion limits` before dispatch. It shows live members per account, how muc
 
 Follow the [dispatch checklist](task-loop.md#dispatch-checklist) before using `legion limits --id <id> --ping`. Its default timeout is 120 seconds. The ping sends a real prompt in a disposable folder, consumes quota and may be billable. Legion cleans up the working folder when the probe ends. Codex leaves a session record. Foundry's explicit check runs `az account get-access-token` and tests authentication only.
 
+## Overseer account warnings
+
+Confirm the lease is yours with `legion lease status`, then use the `account` in the repository's `.legion/temp/overseer.lock`. Read just that ID with the limits tool or its JSON CLI fallback. A saved reading describes usage at `observed_at`. If a reset time is known and has passed, that reading no longer describes the current window.
+
+For each current window under 20% left, or under the owner's threshold in notes if one is set, warn in the console and on every connected channel. Name the window, last percentage left, reading age and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. Drop records for windows that have reset.
+
+If no current usage is available, say so in the takeover report. An interactive Claude session does not save its own usage readings. The same account's completed Claude member runs can save readings, and the owner can authorize a named `--ping` to collect a fresh one if Claude returns limit data. Between readings, Legion has no live usage to warn on.
+
 ## Strategy
 
 Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` with `list` or `show`. Supply `id` for `show`. The JSON matches `legion goals list|show` and `legion backlog list|show` with `--json` and optional `--all`. Use a goal ID or a unique title fragment for `goals show`, and the item ID for `backlog show`. `list` gives IDs and order; `show` supplies the item detail. Child lists may be `null` when not loaded or `[]` when empty. Read `problems` before acting. `all=true` includes the history index, which holds archived summaries.

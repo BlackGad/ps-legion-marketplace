@@ -70,6 +70,8 @@ Each account is its own config folder under `~/.legion/agents/<id>`, selected th
 
 `legion run --account <id>` starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. For members it also saves usage readings from the output.
 
+Claude usage readings come from rate-limit events in member streams or explicit pings. The interactive overseer does not write usage. Limits reads return the saved snapshot for the selected account, and the overseer skill uses the handoff to remember which low windows it has already reported.
+
 ### Lease and handoff
 
 The last overseer started wins. Before starting the client, the account launcher publishes a receipt with the launch ID, tool and account. Codex receives the ID and Legion home in the conversation's shell settings, so a shared app server can run commands with the requesting client's identity. `legion lease take` atomically replaces the previous holder and records the Codex conversation ID when applicable. Repeated take, release, dismiss and self-update use one holder check under the repository guard. When two Codex conversations share a launch ID, an explicit take from the second conversation transfers the lease to it. Release, dismiss and self-update require the current holder's conversation.

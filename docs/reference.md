@@ -195,6 +195,10 @@ These are the main commands; `legion help` lists all of them:
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove legion (running sessions are stopped first); purge also removes settings, notes and legion-made logins |
 | `legion help` | Show this list |
 
+#### Account limits
+
+Interactive Claude sessions leave no saved usage of their own. If the account shows unknown usage, a completed Claude member run with limit data or a named ping can supply a reading for that account. At takeover and after each finished task, the overseer checks its own account and warns on the console and every connected channel once per low window, with the reset time if available. The default threshold is under 20% left. Your notes can set a different threshold. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
+
 #### Strategy commands and tools
 
 Lists put owner-ordered items first and undecided items after them. The overseer starts work from the approved order. On an exhausted queue, current work records what it is waiting on and the overseer asks you which item to take next. Task numbers are fixed within a milestone, including across reorders and parallel runs. Both `goals list` and `goals show` label open dropped tasks `(dropped)` when displaying the task list. Goals, milestones and backlog items can carry a tracker reference, shown in listings as a marker such as `github#142`.
