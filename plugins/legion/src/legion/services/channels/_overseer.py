@@ -3,6 +3,8 @@
 
 import base64
 import fnmatch
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -61,6 +63,7 @@ class Launch(BaseModel):
     remove: list[str] = Field(default_factory=list)
     bridge: list[str] = Field(default_factory=list)
     bot_folder: Optional[str] = None
+    resume_key: str = ""
 
 
 _HISTORY = TypeAdapter(dict[str, LastLaunch])
@@ -191,9 +194,22 @@ def _launch(settings: PersonalisationSettings, agent: Agent, channels: tuple[str
         launch.arguments.extend(_resume_arguments(agent.tool, session))
     elif agent.tool == "claude" and session:
         launch.arguments.extend(["--session-id", session])
+    prefix = len(launch.arguments)
     launch.arguments.extend([*arguments, *channel_args, *tool.overseer_args])
     if agent.tool == "claude" and "--channels" in launch.arguments:
         launch.arguments.append("--")
+    # Bind the saved launch to the waiting process. The startup prompt and Codex or Copilot resume arguments can change.
+    identity = [
+        repo_key(repo),
+        agent.tool,
+        agent.id,
+        repo_key(_home.home_path(agent.config_dir, home)),
+        {name: repo_key(Path(value)) for name, value in launch.environment.items()},
+        channels,
+        launch.arguments[prefix:],
+        session if agent.tool == "claude" else "",
+    ]
+    launch.resume_key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     launch.arguments.append("continue as the overseer")
     return launch
 
@@ -238,7 +254,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
         return subprocess.run([terminal, "new-tab", "-d", str(repo), sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload], check=False).returncode
     process = start_bridge(launch, repo)
     try:
-        return run_account(launch.account, launch.arguments, Path(launch.home), cwd=repo, environment=_environment(launch), overseer=True)
+        return run_account(launch.account, launch.arguments, Path(launch.home), cwd=repo, environment=_environment(launch), overseer=True, resume_key=launch.resume_key)
     finally:
         if launch.bot_folder is not None:
             stop_bridge(process, Path(launch.bot_folder))
@@ -323,45 +339,18 @@ def run(
     return code
 
 
-def _check_live_launch(pid: int, repo: Path, launch: Launch, tool: str, session: str, config: tuple[str, Path]) -> None:
-    # The legacy launcher keeps one history entry per repository. Verify that entry against the lease owner.
-    try:
-        process = psutil.Process(pid)
-        actual = process.cmdline()[:-1]  # the startup prompt
-        environment = process.environ()
-        cwd = _home.resolve_directory(Path(process.cwd()))
-    except (psutil.Error, NotImplementedError) as error:
-        raise ValueError("Could not verify the live overseer launch") from error
-    prefix = _resume_arguments(tool, session)
-    arguments = launch.arguments[len(prefix) : -1]
-    if tool == "claude":
-        # The active conversation started either with --session-id or --resume.
-        arguments = [session, *arguments]
-        if len(actual) <= len(arguments) or actual[-len(arguments) - 1] not in ("--session-id", "--resume"):
-            raise ValueError("The live Claude conversation does not match the saved launch")
-    if not _home.same_path(cwd, repo) or (arguments and actual[-len(arguments) :] != arguments):
-        raise ValueError("The live overseer repository or arguments do not match the saved launch")
-    variable, folder = config
-    expected = launch.environment | {variable: str(folder)}
-    for name, value in expected.items():
-        actual_path = environment.get(name)
-        if not actual_path or not _home.same_path(_home.resolve_directory(Path(actual_path)), _home.resolve_directory(Path(value))):
-            raise ValueError("The live overseer account or channel folder does not match the saved launch")
-    if "TELEGRAM_STATE_DIR" not in expected and environment.get("TELEGRAM_STATE_DIR"):
-        raise ValueError("The live Telegram channel does not match the saved launch")
-
-
 def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> tuple[LastLaunch, Launch, str]:
     current = _lease.state(repo)
     lease = current.lease
-    if current.state != "held" or lease is None or lease.pid != pid or not _stop_event.has_registered_ancestor(home, pid=pid):
-        raise ValueError("Self-update requires the live overseer lease under its Legion launcher")
+    registered = _stop_event.account_launch(home, pid)
+    if current.state != "held" or lease is None or registered is None or not _lease.matches_launch(lease, registered) or not registered.resume_key:
+        raise ValueError("Self-update requires the live overseer lease held by its Legion launcher")
     saved = load_last(repo, home)
-    if saved is None or saved.account != lease.account:
+    if saved is None or saved.account != lease.account or registered.account != lease.account:
         raise ValueError("The saved launch does not match this overseer lease")
     settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
-    if agent.tool != lease.tool:
+    if agent.tool != lease.tool or registered.tool != lease.tool:
         raise ValueError("The saved account tool does not match this overseer lease")
     if session_id is not None and agent.tool != "copilot":
         raise ValueError("--session-id is only used for Copilot self-update")
@@ -380,7 +369,8 @@ def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> 
     if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
         raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
     launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home)
-    _check_live_launch(pid, repo, launch, agent.tool, session, (tool.config_env, _home.home_path(agent.config_dir, home)))
+    if registered.resume_key != launch.resume_key:
+        raise ValueError("The saved repository, arguments, or account configuration do not match the live overseer launch")
     return saved.model_copy(update={"session": session}), launch, lease.tool
 
 

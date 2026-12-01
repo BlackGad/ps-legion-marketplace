@@ -9,6 +9,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -25,6 +26,19 @@ CHECK_SECONDS = 1.0
 WAIT_SECONDS = 30.0
 # A stop file this old is the leftover of an update that died; it no longer stops anything.
 STOP_VALID_SECONDS = 600.0
+
+
+@dataclass(frozen=True)
+class AccountLaunch:
+    process: psutil.Process
+    tool: str
+    account: str
+    codex_id: str | None
+    resume_key: str | None
+
+    @property
+    def started_at(self) -> datetime:
+        return datetime.fromtimestamp(self.process.create_time(), UTC)
 
 
 def stop_path(home: Path) -> Path:
@@ -50,12 +64,15 @@ def registered(
     wait_for_stop: bool = False,
     account: tuple[str, str] | tuple[str, str, Literal["member"]] | None = None,
     codex_launch_id: str | None = None,
+    resume_key: str = "",
 ) -> Iterator[None]:
     pid = os.getpid()
     registration = run_folder(home) / f"{pid}.pid"
     contents = [str(pid), *(account or ())]
     if codex_launch_id is not None:
         contents.append(codex_launch_id)
+    if resume_key:
+        contents.append(f"resume:{resume_key}")
     # Written whole, so a reader never sees an empty file.
     atomic_write_bytes(registration, "\n".join(contents).encode("utf-8"), keep_mode=False)
     finished = threading.Event()
@@ -77,15 +94,14 @@ def registered(
         registration.unlink(missing_ok=True)
 
 
-def ancestor_account(home: Path) -> tuple[str, str] | None:
-    for ancestor in _process.ancestors(os.getpid()):
-        registration = run_folder(home) / f"{ancestor.pid}.pid"
-        if not owner_path_safe(registration, home):
-            continue
-        if entry := _read_registration(registration):
-            _, lines = entry
-            if len(lines) >= 3 and all(lines[1:3]):
-                return lines[1], lines[2]
+def account_launch(home: Path, pid: int) -> AccountLaunch | None:
+    registration = run_folder(home) / f"{pid}.pid"
+    if owner_path_safe(registration, home) and (entry := _read_registration(registration)):
+        process, lines = entry
+        if len(lines) >= 3 and all(lines[1:3]):
+            codex_id = next((line for line in lines[3:] if line.startswith(f"{pid}:")), None)
+            resume_key = next((line.removeprefix("resume:") for line in lines[3:] if line.startswith("resume:")), None)
+            return AccountLaunch(process, lines[1], lines[2], codex_id, resume_key)
     return None
 
 
@@ -93,16 +109,19 @@ def codex_launch_override(launch_id: str) -> str:
     return f"shell_environment_policy.set.{CODEX_LAUNCH_ENV}='{launch_id}'"
 
 
-def codex_launch(home: Path) -> tuple[psutil.Process, str, str] | None:
+def session_launch(home: Path) -> AccountLaunch | None:
     launch_id = os.environ.get(CODEX_LAUNCH_ENV, "")
     pid, separator, nonce = launch_id.partition(":")
-    if not (pid.isascii() and pid.isdecimal() and separator and nonce):
-        return None
-    registration = run_folder(home) / f"{pid}.pid"
-    if owner_path_safe(registration, home) and (entry := _read_registration(registration)):
-        process, lines = entry
-        if len(lines) == 4 and lines[1] == "codex" and lines[2] and lines[3] == launch_id:
-            return process, lines[2], launch_id
+    if pid.isascii() and pid.isdecimal() and len(pid) <= 10 and separator and nonce:
+        launch = account_launch(home, int(pid))
+        if launch is not None and launch.tool == "codex" and launch.codex_id == launch_id:
+            return launch
+    # In a Codex shell, ancestry can point to the shared server's original client.
+    # A nested Legion launcher clears both Codex variables for its own child.
+    if not launch_id and not os.environ.get("CODEX_THREAD_ID"):
+        for ancestor in _process.ancestors(os.getpid()):
+            if (launch := account_launch(home, ancestor.pid)) and _process.same_start_time(launch.started_at, ancestor.started_at):
+                return launch if launch.tool != "codex" else None
     return None
 
 

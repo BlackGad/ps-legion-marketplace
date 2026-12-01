@@ -164,7 +164,7 @@ def _steps(repo: Path) -> list[Step]:
     return steps
 
 
-def dismiss(repo: Path, yes: bool) -> int:
+def dismiss(repo: Path, yes: bool, home: Path) -> int:
     if os.environ.get("LEGION_ROLE", "").lower() == "member":
         raise RepositoryError("a member session cannot dismiss the repository; ask the overseer")
     repo = code_root(repo)
@@ -174,7 +174,7 @@ def dismiss(repo: Path, yes: bool) -> int:
         return 0
     if legion.is_symlink() or legion.is_junction() or not legion.is_dir():
         raise RepositoryError(".legion is a link or not a folder; remove it by hand")
-    holder = other_holder(repo)
+    holder = other_holder(repo, home)
     if holder:
         raise RepositoryError(f"the overseer lease is held by {holder}; end that session first")
 

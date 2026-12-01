@@ -65,7 +65,7 @@ def test_fake_resume_takes_and_records_the_lease(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(subprocess, "run", lambda command, **_options: commands.append(command))
 
     assert fake_cli.main("claude", args) == 0
-    assert commands == [[sys.executable, "-m", "legion.cli", "--home", str(home), "lease", "take", "--process-id", str(os.getpid()), "--tool", "claude", "--account", account]]
+    assert commands == [[sys.executable, "-m", "legion.cli", "--home", str(home), "lease", "take", "--tool", "claude", "--account", account]]
     assert calls(tmp_path / "overseer.jsonl") == [args]
 
 
@@ -1354,6 +1354,8 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
             socket_fence
             + """
 
+import sys
+
 if "LEGION_HOME" in os.environ:
     from legion.core import _stop_event
     from legion.services.channels import _overseer
@@ -1361,7 +1363,9 @@ if "LEGION_HOME" in os.environ:
     register = _stop_event.registered
     relaunch = _overseer.relaunch
 
-    def pid_only(home, on_stop, *, wait_for_stop=False, account=None, codex_launch_id=None):
+    def pid_only(home, on_stop, *, wait_for_stop=False, account=None, codex_launch_id=None, resume_key=""):
+        if "legion.services.channels._overseer" not in sys.orig_argv:
+            return register(home, on_stop, wait_for_stop=wait_for_stop, account=account, codex_launch_id=codex_launch_id, resume_key=resume_key)
         return register(home, on_stop, wait_for_stop=wait_for_stop)
 
     def legacy_prompt(repo, launch, line, prompt, observe, runtime):
@@ -1393,10 +1397,13 @@ if "LEGION_HOME" in os.environ:
             while not ready.exists() and launcher.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.05)
             assert ready.exists(), output.read_text(encoding="utf-8")
+            shell_env = read_json(ready)
+            lease = read_json(repo / ".legion/temp/overseer.lock")
+            assert str(lease["pid"]) == shell_env["LEGION_CODEX_LAUNCH"].split(":", 1)[0]
             request = subprocess.run(
-                [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home), "update", "--self", "--yes", "--source", str(lifecycle.source)],
+                [sys.executable, "-m", "legion.cli", "update", "--self", "--yes", "--source", str(lifecycle.source)],
                 cwd=repo,
-                env=os.environ | {"CODEX_THREAD_ID": FAKE_SESSION},
+                env=os.environ | shell_env,
                 capture_output=True,
                 text=True,
                 timeout=20,

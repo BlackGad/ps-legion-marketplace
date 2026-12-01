@@ -530,7 +530,7 @@ def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
 def lease_take(context: click.Context, repo: Optional[Path], tool: Optional[str], account: Optional[str], process_id: Optional[int]) -> None:
     from legion.services.repository import _lease_take
 
-    _report_lease(context, lambda: _lease_take.take_for_session(repo or Path.cwd(), tool, account, process_id, home=context.meta["session_home"]))
+    _report_lease(context, lambda: _lease_take.take_for_session(repo or Path.cwd(), tool, account, process_id, home=_home.legion_home(context.meta["session_home"])))
 
 
 @lease.command("status", help="Print free, held, stale or foreign")
@@ -548,7 +548,7 @@ def lease_status(repo: Optional[Path]) -> None:
 def lease_release(context: click.Context, repo: Optional[Path], process_id: Optional[int]) -> None:
     from legion.services.repository import _lease
 
-    _report_lease(context, lambda: _lease.release(repo or Path.cwd(), process_id))
+    _report_lease(context, lambda: _lease.release(repo or Path.cwd(), process_id, home=_home.legion_home(context.meta["session_home"])))
 
 
 @main.command("dismiss", help="Release this repository from the legion: remove what setup added, then .legion/")
@@ -559,7 +559,7 @@ def dismiss(context: click.Context, yes: bool) -> None:
     from legion.services.repository._repository import RepositoryError
 
     try:
-        context.exit(_dismiss.dismiss(Path.cwd(), yes))
+        context.exit(_dismiss.dismiss(Path.cwd(), yes, _home.legion_home(context.meta["session_home"])))
     except (RepositoryError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)

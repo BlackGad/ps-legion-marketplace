@@ -104,13 +104,14 @@ def _wait(child: "subprocess.Popen[bytes]") -> int:
 # Runs the account in this terminal and returns its exit code; Ctrl+C goes to the account's program, not to legion.
 # While it runs, this process is registered for the stop event. When the program prints a session id, it is repeated
 # on stderr at the end, so the overseer can record it and resume the session later.
-def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional[Path] = None, environment: Optional[Mapping[str, str]] = None, overseer: bool = False) -> int:
+def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional[Path] = None, environment: Optional[Mapping[str, str]] = None, overseer: bool = False, resume_key: str = "") -> int:
     agent = next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
     command = account_command(agent, home)
     child_env = command.environment(environment)
     child_env.pop(_stop_event.CODEX_LAUNCH_ENV, None)
+    child_env.pop("CODEX_THREAD_ID", None)
     member = child_env.get("LEGION_ROLE", "").lower() == "member"
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     codex_launch_id = None
@@ -134,7 +135,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
         _end_child(identity)
 
     try:
-        with _stop_event.registered(home, stop, wait_for_stop=True, account=registration, codex_launch_id=codex_launch_id):
+        with _stop_event.registered(home, stop, wait_for_stop=True, account=registration, codex_launch_id=codex_launch_id, resume_key=resume_key):
             try:
                 if command.provider_file:
                     write_provider(*command.provider_file)

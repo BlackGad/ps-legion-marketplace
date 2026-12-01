@@ -12,6 +12,7 @@ from typing import Literal, Optional
 
 from filelock import FileLock, Timeout
 
+from legion.core import _stop_event
 from legion.core._lease_record import (
     Lease,
     lease_path,
@@ -19,7 +20,6 @@ from legion.core._lease_record import (
     same_host,
 )
 from legion.core._process import (
-    ProcessInfo,
     owner_process,
     process_started_at,
     same_start_time,
@@ -65,8 +65,8 @@ def state(repo: Path) -> LeaseState:
 
 
 # Take the owner's lock; replace only a stale lease. The guard is held from the check until the new lease is written.
-def take(repo: Path, tool: str, account: str, process_id: Optional[int] = None, *, owner: ProcessInfo | None = None) -> str:
-    pid, started = (owner.pid, owner.started_at) if owner is not None else _owner(process_id)
+def take(repo: Path, tool: str, account: str, process_id: Optional[int] = None, *, owner: tuple[int, datetime] | None = None) -> str:
+    pid, started = owner if owner is not None else _owner(process_id)
     if started is None:
         raise LeaseError("lease owner process is not running")
     path = lease_path(repo)
@@ -84,7 +84,7 @@ def take(repo: Path, tool: str, account: str, process_id: Optional[int] = None, 
     with _guard(path):
         current = state(repo)
         found = current.lease
-        if current.state == "held" and found is not None and same_host(found.host) and found.pid == pid:
+        if current.state == "held" and found is not None and _matches_process(found, pid, started):
             return "skip: lease take (already done)"
         if current.state == "foreign" and found is not None:
             raise LeaseError(f"lease from host {found.host}; ask the owner")
@@ -102,8 +102,8 @@ def take(repo: Path, tool: str, account: str, process_id: Optional[int] = None, 
         return "lease taken"
 
 
-# Release only this owner's lock, using the live Codex thread or the process identity.
-def release(repo: Path, process_id: Optional[int] = None) -> str:
+# Release only this owner's lock, using the live launch or an explicit owner PID.
+def release(repo: Path, process_id: Optional[int] = None, *, home: Path | None = None) -> str:
     path = lease_path(repo)
     if not path.exists():
         return "skip: lease release (already done)"
@@ -112,11 +112,8 @@ def release(repo: Path, process_id: Optional[int] = None) -> str:
         if current.state == "free":
             return "skip: lease release (already done)"
         found = current.lease
-        same_thread = current.state == "held" and found is not None and process_id is None and found.matches_codex_thread(os.environ.get("CODEX_THREAD_ID"))
-        if not same_thread:
-            pid, started = _owner(process_id)
-            if found is None or started is None or found.process_started_at is None or not same_host(found.host) or found.pid != pid or not same_start_time(found.process_started_at, started):
-                raise LeaseError("lease belongs to another session; cannot release it")
+        if current.state != "held" or found is None or not _matches_owner(found, process_id, home or Path.home()):
+            raise LeaseError("lease belongs to another session; cannot release it")
         if not _remove(path):
             raise LeaseError("lease change in progress in another session; retry")
         if os.name == "posix":
@@ -135,6 +132,26 @@ def _owner(process_id: Optional[int]) -> tuple[int, Optional[datetime]]:
     except LookupError as error:
         raise LeaseError(str(error)) from error
     return owner.pid, owner.started_at
+
+
+def _matches_owner(lease: Lease, process_id: int | None, home: Path) -> bool:
+    if process_id is None and (launch := _stop_event.session_launch(home)):
+        return matches_launch(lease, launch)
+    if process_id is None and lease.tool == "codex":
+        return False
+    try:
+        pid, started = _owner(process_id)
+    except LeaseError:
+        return False
+    return _matches_process(lease, pid, started)
+
+
+def matches_launch(lease: Lease, launch: _stop_event.AccountLaunch) -> bool:
+    return _matches_process(lease, launch.process.pid, launch.started_at)
+
+
+def _matches_process(lease: Lease, pid: int, started: datetime | None) -> bool:
+    return pid == lease.pid and started is not None and lease.process_started_at is not None and same_start_time(lease.process_started_at, started)
 
 
 # A paused holder keeps the OS lock until it exits.
@@ -178,17 +195,13 @@ def _age_seconds(path: Path) -> float:
 
 
 # The live session that holds the lease, unless it is the caller; None when the lease is free, stale or the caller's own.
-def other_holder(repo: Path) -> Optional[str]:
+def other_holder(repo: Path, home: Path) -> Optional[str]:
     current = state(repo)
     if current.state != "held":
         return None
     found = current.lease
     if found is None:
         return "an unreadable lease"
-    try:
-        pid, started = _owner(None)
-    except LeaseError:
-        pid, started = None, None
-    if started is not None and found.process_started_at is not None and found.pid == pid and same_start_time(found.process_started_at, started):
+    if _matches_owner(found, None, home):
         return None
     return f"{found.tool} {found.account} since {found.started_at}"

@@ -54,7 +54,7 @@ Repository setup offers [Private (default) or Shared](plugins/legion/skills/legi
 
 In a Legion-launched session, `legion lease take` uses the session's account and tool. For an explicit home override, run `legion --home <home> lease take`. After a self-update, or whenever launcher identity is unavailable, use `legion lease take --tool <tool> --account <id>`.
 
-A Codex session started by the Legion launcher uses its interactive client even when commands run under a shared app server. If Legion asks for a process ID, follow the command's process lookup instructions. [Overseer lease reference](docs/reference.md#modes)
+The launcher holds the lease while it waits for the session, including when Codex runs commands through a shared app server. For a hand-started Codex session, follow the process lookup instructions to supply the interactive client’s PID. [Overseer lease reference](docs/reference.md#modes)
 
 ## What you can do
 

@@ -59,7 +59,7 @@ def make_old(path: Path) -> None:
 
 
 def test_helper_takes_for_its_long_lived_owner_and_releases(tmp_path: Path) -> None:
-    assert take(tmp_path, "codex", "session") == "lease taken"
+    assert take(tmp_path, "claude", "session") == "lease taken"
     current = state(tmp_path)
     assert current.state == "held"
     assert current.lease is not None

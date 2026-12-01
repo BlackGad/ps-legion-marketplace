@@ -278,7 +278,7 @@ Legion passes the configured home when it starts an account for the overseer or 
 
 From a Legion-launched session, run `legion lease take`. After self-update or if launcher identity is unavailable, run `legion lease take --tool <tool> --account <id>`. Add `--repo <repo>` for a different repository, or put `--home <home>` before `lease` to override the session's home.
 
-When Codex runs commands under an app server, `legion lease take` uses the interactive client started by the Legion launcher, even if another client started the server. If Legion cannot identify the client, follow the refusal to find it and retry with `--process-id <pid>`. The daemon is ineligible. Release the live lease with `legion lease release` from the same Codex thread or pass the owner's PID with `--process-id`. See [takeover](../plugins/legion/skills/legion-overseer/references/takeover.md) for the process lookup steps.
+The launcher holds the lease for the lifetime of the client. Run `legion lease release` from the same launch, including when Codex runs commands under a shared app server. For a hand-started Codex session or an unavailable launch identity, follow the refusal to find the interactive client and pass `--process-id <pid>` to take or release the lease. The daemon is ineligible. See [takeover](../plugins/legion/skills/legion-overseer/references/takeover.md) for the process lookup steps.
 
 On Windows, `legion status` also warns when a bound channel's launch flag is absent from a recognized native CLI session, including outside an orchestrated repo. Members, unknown or ambiguous accounts, and unsupported or unreadable sessions stay silent.
 

@@ -255,22 +255,19 @@ def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.Mon
         (["--tool", "codex", "--account", "other-a"], "codex", "other-a", False),
     ],
 )
-def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, options: list[str], tool: str, account: str, explicit_home: bool) -> None:
+def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], tool: str, account: str, explicit_home: bool) -> None:
     save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
-    # The fake can give itself an agent process name on Linux. Elsewhere, pass its PID explicitly.
+    monkeypatch.setenv("LEGION_CODEX_LAUNCH", "10:outer-launch")
+    monkeypatch.setenv("CODEX_THREAD_ID", "outer-thread")
     home_option = ["--home", str(tmp_path)] if explicit_home else []
     code = f"""
 import os, subprocess, sys
-from pathlib import Path
+assert 'LEGION_CODEX_LAUNCH' not in os.environ
+assert 'CODEX_THREAD_ID' not in os.environ
 if {explicit_home!r}:
     os.environ['LEGION_HOME'] = {str(tmp_path / "other-home")!r}
-if sys.platform == 'linux':
-    Path('/proc/self/comm').write_text('fake-agent')
-    owner = []
-else:
-    owner = ['--process-id', str(os.getpid())]
 raise SystemExit(subprocess.call([
-    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'lease', 'take', *owner, *{options!r},
+    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'lease', 'take', *{options!r},
 ], cwd={str(tmp_path)!r}, timeout=20))
 """
     with start_wrapper(tmp_path, code) as wrapper:
@@ -292,7 +289,8 @@ def test_lease_take_without_launcher_requires_both_options(tmp_path: Path, monke
         check=False,
         timeout=30,
     )
-    assert (result.returncode, result.stdout, result.stderr) == (1, "", "Pass --tool and --account, or start the session with the Legion launcher.\n")
+    assert (result.returncode, result.stdout) == (1, "")
+    assert result.stderr.startswith("Pass --tool and --account, or start the session with the Legion launcher.")
     assert not lease_path(tmp_path).exists()
 
 

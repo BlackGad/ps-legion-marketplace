@@ -44,14 +44,6 @@ def test_take_status_release_round_trip(tmp_path: Path, capsys: pytest.CaptureFi
     assert capsys.readouterr().out == "free\n"
 
 
-def test_take_without_process_id_uses_the_owner_session(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(["lease", "take", "--repo", str(tmp_path), "--tool", "claude", "--account", "claude-a"]) == 0
-    assert capsys.readouterr().out == "lease taken\n"
-    assert lease_file(tmp_path)["pid"] != os.getpid()
-    assert run(["lease", "release", "--repo", str(tmp_path)]) == 0
-    assert capsys.readouterr().out == "lease released\n"
-
-
 def test_release_without_a_lock_skips_even_without_an_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     def no_owner() -> None:
         raise LookupError("cannot find the agent session process; pass --process-id explicitly")

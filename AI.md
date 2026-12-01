@@ -59,7 +59,7 @@ Run repository-scoped commands from the repository unless the command accepts `-
 | `legion dismiss [--yes]` | Removes orchestration from the current repository. Private state history is removed with it. |
 | `legion tool install --tool <id> [--method <winget-msi-or-zip>] [--yes]` | Shows the tool install plan. `--yes` applies it. The method override is Windows only. |
 
-For a Codex overseer started by the Legion launcher, implicit take uses that launch's interactive client even if the command runs under a shared app server. The daemon is ineligible, including with an explicit PID. Follow the takeover steps to supply the interactive PID if automatic selection fails. Implicit release also accepts the matching thread ID on a live local lease. [Takeover steps](plugins/legion/skills/legion-overseer/references/takeover.md)
+For a Legion-launched overseer, implicit take records the verified launcher's PID and start time. Implicit release and dismissal verify that same live launch. Codex carries its launch identity through the session's shell configuration, including on a shared app server. The recorded thread ID is used to resume the conversation in self-update. Hand-started Codex sessions use the interactive client's PID explicitly to take or release the lease. The app server is ineligible. [Takeover steps](plugins/legion/skills/legion-overseer/references/takeover.md)
 
 ## MCP tools
 

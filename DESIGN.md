@@ -74,7 +74,9 @@ Each account is its own config folder under `~/.legion/agents/<id>`, selected th
 
 One overseer works in a repository at a time. The lease records host, process ID and process start time, so a crashed session leaves a stale lease that the next one may take, while a live one or one from another machine means asking the owner. Only the lease holder edits `.legion/state/handoff.md`, the record that lets any CLI continue the work.
 
-The Codex app server can run as a child of the interactive client or be shared with another client. The Legion launcher adds a per-launch ID to its live run registration and passes it to Codex through the session's shell configuration. Lease take matches that registration and identifies the interactive Codex process carrying the same launch ID under the launcher, including when a command shim sits between them. The lease stays tied to the interactive process for liveness. The recorded `CODEX_THREAD_ID` lets the same thread release the live lease and lets a Legion-launched session request self-update.
+The Legion launcher registers before starting Claude, Codex or Copilot and waits for the client before removing its registration. A launched overseer's lease records that wrapper's PID and start time. Claude and Copilot resolve their launch by ancestry. Codex passes a per-launch ID through the session's shell configuration and matches it against the live registration, so commands under a shared app server resolve to the requesting launch. The same verified identity is used for release, dismissal and self-update.
+
+Self-update compares the saved launch with a fingerprint in the waiting launcher's registration, then waits for that launcher to stop. It observes lease acquisition under the replacement supervisor before reporting success. `CODEX_THREAD_ID` identifies the conversation to resume. Manual Codex recovery checks that the supplied interactive PID can be distinguished from the app server.
 
 ### Channels
 

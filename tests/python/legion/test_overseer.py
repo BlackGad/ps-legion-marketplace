@@ -80,7 +80,7 @@ AccountCall = tuple[str, list[str], Path, Path, dict[str, str]]
 def fake_account(monkeypatch: pytest.MonkeyPatch, code: int, fails: bool = False) -> list[AccountCall]:
     calls: list[AccountCall] = []
 
-    def account(account: str, arguments: list[str], home: Path, *, cwd: Path, environment: dict[str, str], overseer: bool) -> int:
+    def account(account: str, arguments: list[str], home: Path, *, cwd: Path, environment: dict[str, str], overseer: bool, **_metadata: str) -> int:
         assert overseer
         calls.append((account, arguments, home, cwd, environment))
         if fails:
@@ -534,7 +534,8 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
             return SimpleNamespace(returncode=0)
         raise AssertionError(f"unexpected child {command}")
 
-    def account(account: str, arguments: list[str], home_folder: Path, *, cwd: Path, environment: dict[str, str], overseer: bool) -> int:
+    def account(account: str, arguments: list[str], home_folder: Path, *, cwd: Path, environment: dict[str, str], overseer: bool, resume_key: str) -> int:
+        assert resume_key == launch.resume_key
         assert overseer
         calls.append(account)
         assert (account, arguments, home_folder, cwd) == (agent.id, launch.arguments, _home.full_path(home), repo)

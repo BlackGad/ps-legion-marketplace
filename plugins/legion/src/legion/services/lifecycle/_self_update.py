@@ -84,11 +84,9 @@ def _source(source: str) -> str:
 
 
 def _check_other_sessions(home: Path, pid: int) -> None:
-    registered = _stop_event.running(home)
-    launcher = next((process.pid for process in _process.ancestors(pid) if process.pid in registered), None)
     others = []
-    for process_id in registered:
-        if process_id == launcher:
+    for process_id in _stop_event.running(home):
+        if process_id == pid:
             continue
         if pid in {process.pid for process in _process.ancestors(process_id)}:
             # The plugin starts its MCP server with the single argument "mcp".
@@ -110,14 +108,14 @@ def _check_other_sessions(home: Path, pid: int) -> None:
 
 def request(home: Path, source: str, ref: str, session_id: str | None, *, source_explicit: bool) -> int:
     repo = _repository.code_root(Path.cwd())
-    current = _lease.state(repo).lease
+    lease_state = _lease.state(repo)
+    current = lease_state.lease
     caller = _process.process_info(os.getpid())
-    if caller is None or current is None:
+    launch = _stop_event.session_launch(home)
+    if lease_state.state != "held" or current is None or caller is None or launch is None or not _lease.matches_launch(current, launch):
         raise ValueError("Run self-update from the session holding the overseer lease")
-    # Codex can run shell commands under its app server, outside the interactive CLI's process tree.
-    codex_thread = current.matches_codex_thread(os.environ.get("CODEX_THREAD_ID"))
-    if not codex_thread and current.pid not in {process.pid for process in _process.ancestors(caller.pid)}:
-        raise ValueError("Run self-update from the session holding the overseer lease")
+    if current.tool == "codex" and current.session != os.environ.get("CODEX_THREAD_ID"):
+        raise ValueError("Run self-update from the Codex conversation that took the overseer lease")
     if not _home.owner_path_safe(repo / HANDOFF, repo) or not (repo / HANDOFF).is_file():
         raise ValueError("Save the overseer handoff before self-update")
     lock = _home.run_folder(home) / "self-update.lock"
@@ -370,7 +368,12 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overse
         while time.monotonic() < deadline:
             current = _lease.state(repo)
             lease = current.lease
-            if current.state == "held" and lease and (lease.tool, lease.account) == (tool, saved.account) and launcher in {parent.pid for parent in _process.ancestors(lease.pid)}:
+            if (
+                current.state == "held"
+                and lease
+                and (lease.tool, lease.account) == (tool, saved.account)
+                and (lease.pid == launcher or launcher in {parent.pid for parent in _process.ancestors(lease.pid)})
+            ):
                 observed = True
                 outcome = "Legion self-update completed." if updated else line
                 try:
