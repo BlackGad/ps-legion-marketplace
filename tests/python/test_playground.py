@@ -501,6 +501,7 @@ JSONL
     )
     (local_bin / "legion").chmod(0o700)
     demo = tmp_path / "demo"
+    (tmp_path / ".legion" / "knowledge").mkdir(parents=True)
     write(tmp_path, ".legion/knowledge/_index.md", "# Knowledge hub\n")
     scripts = demo / ".legion" / "scripts"
     scripts.mkdir(parents=True)
