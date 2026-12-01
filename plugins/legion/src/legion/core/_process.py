@@ -39,6 +39,16 @@ def process_started_at(pid: int) -> Optional[datetime]:
     return process.started_at if process else None
 
 
+def process_matches(pid: int, started: datetime) -> bool | None:
+    try:
+        process = psutil.Process(pid)
+        return same_start_time(datetime.fromtimestamp(process.create_time(), UTC), started) and process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+    except (psutil.Error, OSError, OverflowError):
+        return None
+
+
 # Return live parents, nearest first.
 def ancestors(pid: int, lookup: Optional[Lookup] = None) -> list[ProcessInfo]:
     lookup = lookup or process_info

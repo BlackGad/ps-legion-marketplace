@@ -175,6 +175,29 @@ def test_cli_run_reports_an_unknown_account(tmp_path: Path, capsys: pytest.Captu
     assert capsys.readouterr().err.strip() == "unknown account 'nobody'"
 
 
+def test_empty_account_run_registers_fresh_launches_and_clears_members(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
+    monkeypatch.setenv("LEGION_LAUNCH_ID", "inherited")
+    command = [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "run", "--account", "claude-a", "--"]
+    script = f"""
+import json, os, subprocess, sys
+from pathlib import Path
+launch_id = os.environ.get('LEGION_LAUNCH_ID', 'missing')
+print(launch_id, flush=True)
+if launch_id not in ('missing', 'inherited'):
+    code = subprocess.call([{sys.executable!r}, '-c', {RUNNER!r}, 'lease', 'take', '--repo', {str(tmp_path)!r}])
+    assert code == 0
+    record = json.loads(Path({str(lease_path(tmp_path))!r}).read_text())
+    assert (record['launchId'], record['tool'], record['account'], record['pid']) == (launch_id, 'claude', 'claude-a', os.getpid())
+    assert record['processStartedAt']
+"""
+    first, second = [subprocess.check_output(command, input=script, text=True, timeout=20).splitlines()[0] for _ in range(2)]
+    assert first not in ("inherited", "missing", "")
+    assert second not in ("inherited", "missing", "", first)
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    assert subprocess.check_output(command, input=script, text=True, timeout=20).strip() == "missing"
+
+
 def test_hidden_run_absent_from_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--help"]) == 0
     verbs = [line.split()[0] for line in capsys.readouterr().out.split("Commands:")[1].splitlines() if line.strip()]
@@ -215,16 +238,16 @@ def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 @pytest.mark.parametrize(
-    ("options", "tool", "account", "explicit_home"),
+    ("options", "explicit_home", "matches"),
     [
-        ([], "claude", "codex-a", False),
-        ([], "claude", "codex-a", True),
-        (["--tool", "codex"], "codex", "codex-a", False),
-        (["--account", "other-a"], "claude", "other-a", False),
-        (["--tool", "codex", "--account", "other-a"], "codex", "other-a", False),
+        ([], False, True),
+        ([], True, True),
+        (["--tool", "claude", "--account", "codex-a"], False, True),
+        (["--tool", "codex"], False, False),
+        (["--account", "other-a"], False, False),
     ],
 )
-def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, options: list[str], tool: str, account: str, explicit_home: bool) -> None:
+def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, options: list[str], explicit_home: bool, matches: bool) -> None:
     save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     # The fake can give itself an agent process name on Linux. Elsewhere, pass its PID explicitly.
     home_option = ["--home", str(tmp_path)] if explicit_home else []
@@ -244,10 +267,15 @@ raise SystemExit(subprocess.call([
 """
     with start_wrapper(tmp_path, code) as wrapper:
         output, errors = wrapper.communicate(timeout=30)
-    assert wrapper.returncode == 0, errors
-    assert output == "lease taken\n"
-    lease = json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))
-    assert (lease["tool"], lease["account"]) == (tool, account)
+    if matches:
+        assert wrapper.returncode == 0, errors
+        assert output == "lease taken\n"
+        lease = json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))
+        assert (lease["tool"], lease["account"]) == ("claude", "codex-a")
+    else:
+        assert wrapper.returncode == 1
+        assert "does not match this launch" in errors
+        assert not lease_path(tmp_path).exists()
 
 
 @pytest.mark.parametrize("options", [[], ["--tool", "codex"], ["--account", "codex-a"]])

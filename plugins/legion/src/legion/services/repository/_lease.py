@@ -5,7 +5,7 @@ import socket
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Optional
@@ -18,7 +18,7 @@ from legion.core._lease_record import (
     round_trip,
     same_host,
 )
-from legion.core._process import owner_process, process_started_at, same_start_time
+from legion.core._process import owner_process, process_matches, process_started_at, same_start_time
 
 State = Literal["free", "held", "stale", "foreign"]
 # A lock that is not a lease yet was most likely just created by a session that is still writing it.
@@ -53,33 +53,27 @@ def state(repo: Path) -> LeaseState:
         return LeaseState("stale", lease)
     if not same_host(lease.host):
         return LeaseState("foreign", lease)
-    started = process_started_at(lease.pid)
-    if started is not None and same_start_time(started, lease.process_started_at):
-        return LeaseState("held", lease)
-    return LeaseState("stale", lease)
+    ended = not lease.shim and process_matches(lease.pid, lease.process_started_at) is False
+    return LeaseState("stale" if ended else "held", lease)
 
 
 # Take the owner's lock; replace only a stale lease. The guard is held from the check until the new lease is written.
-def take(repo: Path, tool: str, account: str, process_id: Optional[int] = None) -> str:
-    pid, started = _owner(process_id)
-    if started is None:
-        raise LeaseError("lease owner process is not running")
+def take(repo: Path, tool: str, account: str, process_id: Optional[int] = None, *, launch: Lease | None = None) -> str:
     path = lease_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     thread = os.environ.get("CODEX_THREAD_ID")
-    lease = Lease(
-        tool=tool,
-        account=account,
-        pid=pid,
-        process_started_at=started,
-        host=socket.gethostname(),
-        started_at=round_trip(datetime.now(UTC)) + "+00:00",
-        session=thread if tool == "codex" and thread else None,
-    )
+    session = thread if tool == "codex" and thread else None
+    if launch is None:
+        pid, started = _owner(process_id)
+        if started is None:
+            raise LeaseError("lease owner process is not running")
+        lease = Lease(tool, account, pid, started, socket.gethostname(), round_trip(datetime.now(UTC)) + "+00:00", session)
+    else:
+        lease = replace(launch, session=session)
     with _guard(path):
         current = state(repo)
         found = current.lease
-        if current.state == "held" and found is not None and same_host(found.host) and found.pid == pid:
+        if current.state == "held" and found is not None and same_host(found.host) and found.pid == lease.pid:
             return "skip: lease take (already done)"
         if current.state == "foreign" and found is not None:
             raise LeaseError(f"lease from host {found.host}; ask the owner")

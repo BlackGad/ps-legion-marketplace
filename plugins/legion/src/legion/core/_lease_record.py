@@ -21,6 +21,8 @@ class Lease:
     host: str = ""
     started_at: str = ""
     session: Optional[str] = None
+    launch_id: str = ""
+    shim: bool = False
 
     # Hand-built, reason: the lease record is also read by the standard-library-only hook.
     # Reject records that are not leases with ValueError or TypeError.
@@ -42,6 +44,8 @@ class Lease:
             host=_text(data, "host"),
             started_at=_text(data, "startedAt"),
             session=_text(data, "session") if session else None,
+            launch_id=_text(data, "launchId"),
+            shim=data.get("shim") is True,
         )
 
     def to_json(self) -> str:
@@ -56,6 +60,10 @@ class Lease:
         }
         if self.session:
             data["session"] = self.session
+        if self.launch_id:
+            data["launchId"] = self.launch_id
+        if self.shim:
+            data["shim"] = True
         return json.dumps(data, separators=(",", ":")) + "\n"
 
 

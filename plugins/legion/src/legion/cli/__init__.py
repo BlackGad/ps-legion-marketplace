@@ -530,7 +530,7 @@ def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
 def lease_take(context: click.Context, repo: Optional[Path], tool: Optional[str], account: Optional[str], process_id: Optional[int]) -> None:
     from legion.services.repository import _lease_take
 
-    _report_lease(context, lambda: _lease_take.take_for_session(repo or Path.cwd(), tool, account, process_id, home=context.meta["session_home"]))
+    _report_lease(context, lambda: _lease_take.take_for_session(repo or Path.cwd(), tool, account, process_id, home=_home.legion_home(context.meta["session_home"])))
 
 
 @lease.command("status", help="Print free, held, stale or foreign")

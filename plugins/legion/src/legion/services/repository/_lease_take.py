@@ -1,12 +1,14 @@
 # Taking the lease from a command: the chosen process must be a session, never the Codex app-server daemon.
 # Release does not use this module, so a lease the daemon already holds can still be released.
 
+import os
 from pathlib import Path
 from typing import Optional
 
 import psutil
 
 from legion.core._process import ProcessInfo, owner_process, process_info
+from legion.core._launch_record import LAUNCH_ID, requesting_launch
 from legion.core._stop_event import ancestor_account
 from legion.services.repository._lease import LeaseError, take
 
@@ -15,6 +17,13 @@ UNREADABLE_REFUSAL = "cannot read the command line of Codex process {pid}; pass 
 
 
 def take_for_session(repo: Path, tool: Optional[str], account: Optional[str], process_id: Optional[int] = None, *, home: Path | None = None) -> str:
+    if LAUNCH_ID in os.environ:
+        launch = requesting_launch(home) if home is not None else None
+        if launch is None:
+            raise LeaseError("Start or resume this session through Legion to take the lease.")
+        if (tool is not None and tool != launch.tool) or (account is not None and account != launch.account):
+            raise LeaseError("the tool or account does not match this launch")
+        return take(repo, launch.tool, launch.account, launch=launch)
     if tool is None or account is None:
         identity = ancestor_account(home) if home is not None else None
         if identity is None:
