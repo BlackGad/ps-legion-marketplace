@@ -74,6 +74,8 @@ Say “Park better slug examples for later.” The overseer saves a clear statem
 
 `legion limits` shows live members per account and the age of the last saved Claude or Codex reading. Renaming an account carries its reading forward. Removing an account clears its reading. The usual check sends no prompt. Use `legion limits --id <id> --ping` for a fresh check of one account. A subscription ping uses a disposable working folder and can consume quota. Text mode ends with a short result.
 
+The overseer checks its own limits at takeover and after each finished task. It reports a low window once on the console and every connected channel. [Account limits reference](docs/reference.md#account-limits)
+
 Before pushing, run `legion check push --repo . --base <ref>` to check commit attribution. Add `--body <file>` to check the proposed pull request text too. See [push check](docs/reference.md#push-check).
 
 ## Telegram
