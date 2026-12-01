@@ -332,6 +332,16 @@ def test_overseer_closes_a_milestone_with_reflect_after_the_judge() -> None:
     assert "Rethink, Simplify, Judge, Reflect and close-out" in read("legion-overseer/SKILL.md")
 
 
+def test_reflect_has_one_entry_point_into_the_hub() -> None:
+    overseer = read("legion-overseer/SKILL.md")
+    consult_line = next(line for line in overseer.splitlines() if line.startswith("4. Consult `legion-knowledge`"))
+    assert "and at Reflect" not in consult_line
+    assert "Reflect uses only its own row in [milestone-flow.md]" in consult_line
+    knowledge = read("legion-knowledge/SKILL.md")
+    assert knowledge.count("Reflect") == 1
+    assert "milestone closes" not in knowledge
+
+
 def test_the_knowledge_gate_layout_has_one_home() -> None:
     homes = [path.relative_to(SKILLS).as_posix() for path in SKILLS.glob("legion-*/**/*.md") if "/baseline/" not in path.as_posix() and KNOWLEDGE_GATE in path.read_text(encoding="utf-8")]
     assert homes == ["legion-overseer/references/communication.md"]

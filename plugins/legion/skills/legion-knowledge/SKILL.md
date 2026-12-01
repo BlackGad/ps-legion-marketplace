@@ -1,6 +1,6 @@
 ---
 name: legion-knowledge
-description: Use when the session says the Legion baseline is not imported, the owner asks about the baseline or lessons learned elsewhere, the overseer researches or plans work, two attempts fail, a failure looks familiar, or a milestone closes.
+description: Use when the session says the Legion baseline is not imported, the owner asks about the baseline or lessons learned elsewhere, the overseer researches or plans work, two attempts fail, or a failure looks familiar.
 ---
 
 # Cross-project knowledge
@@ -27,6 +27,8 @@ If `knowledgeEnabled` is missing or false, stop.
 When the hook says the baseline is not imported or the owner asks to import it, the overseer follows [baseline.md](references/baseline.md) and records the result.
 
 ## Consult or file
+
+These steps serve the moments in the list above, not a milestone's closing lesson stage, which follows its own pointer on line 16.
 
 1. Confirm the configured hub exists. For a missing hub, follow the [pending guidance](references/baseline.md#report-the-result).
 2. Follow [consult.md](references/consult.md) for lessons and for selecting methods when planning.
