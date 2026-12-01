@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-import sysconfig
 import time
 from contextlib import suppress
 from dataclasses import dataclass
@@ -135,20 +134,6 @@ class Lifecycle:
 
     def add(self, tool: str) -> Result:
         return self.invoke("add", tool, "--source", str(self.source), "--yes")
-
-    def add_direct(self, tool: str, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.add(tool)
-        if sys.platform != "win32":
-            return
-        # Model an executable account through the subprocess boundary. Batch shims
-        # deliberately provide no evidence that their foreground client has exited.
-        command = self.bin_dir / f"{tool}-direct.exe"
-        command.touch()
-        settings = read_json(self.settings)
-        settings["agents"][-1]["command"] = str(command)
-        self.settings.write_text(json.dumps(settings), encoding="utf-8")
-        pythonpath = os.pathsep.join((str(REPO / "plugins/legion/src"), sysconfig.get_path("purelib")))
-        monkeypatch.setenv("FAKE_DIRECT_ACCOUNT", json.dumps([str(command), str(Path(fake_cli.__file__)), tool, pythonpath]))
 
     def outlander(self, tool: str) -> Path:
         return self.home / f".{tool}"
@@ -1189,7 +1174,7 @@ def await_update_result(path: Path, expected: str, deadline: float, *, worker_er
 def test_self_update_reports_when_a_live_relaunch_never_takes_the_lease(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, telegram_fails: bool) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
-    lifecycle.add_direct("claude", monkeypatch)
+    lifecycle.add("claude")
     settings = read_json(lifecycle.settings)
     settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}]
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
@@ -1337,7 +1322,7 @@ def request_codex_self_update(lifecycle: Lifecycle, repo: Path, launch_id: str) 
         assert "holding the overseer lease" in refusal.stderr
     history = lifecycle.home / ".legion/state/overseer-launches.json"
     saved = history.read_text(encoding="utf-8")
-    history.write_text(saved.replace("codex1", "fixture-other"), encoding="utf-8")
+    history.write_text(saved.replace(launch_id, "0" * 32), encoding="utf-8")
     try:
         refusal = request(launch_id)
         assert refusal.returncode == 1
@@ -1376,7 +1361,7 @@ def request_codex_self_update(lifecycle: Lifecycle, repo: Path, launch_id: str) 
 def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, failure: str | None) -> None:
     lifecycle.enable(tool_id)
     lifecycle.install()
-    lifecycle.add_direct(tool_id, monkeypatch)
+    lifecycle.add(tool_id)
     repo = self_update_repo
     settings = read_json(lifecycle.settings)
     if tool_id == "claude":
@@ -1490,7 +1475,7 @@ def assert_console_minimized(repo: Path, scenario: str | None) -> None:
 def test_failed_self_update_worker_exits_while_the_replacement_holds_the_lease(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
-    lifecycle.add_direct("claude", monkeypatch)
+    lifecycle.add("claude")
     repo = self_update_repo
     configure_failure(repo, monkeypatch, "worker-exits")
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
@@ -1518,7 +1503,7 @@ def test_failed_self_update_worker_exits_while_the_replacement_holds_the_lease(l
 def test_bare_installed_self_update_uses_its_own_runtime(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, worker_import_fails: bool) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
-    lifecycle.add_direct("claude", monkeypatch)
+    lifecycle.add("claude")
     lifecycle.publish_update()
     tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
     shutil.copytree(sys.prefix, tool, symlinks=sys.platform != "win32")
@@ -1587,7 +1572,7 @@ def test_self_update_keeps_live_sessions_when_no_restart_is_safe(lifecycle: Life
     other_session = scenario == "other-session"
     lifecycle.enable("claude")
     lifecycle.install()
-    lifecycle.add_direct("claude", monkeypatch)
+    lifecycle.add("claude")
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
     if scenario == "stable-with-knowledge":
         fake_update_http(lifecycle, monkeypatch)

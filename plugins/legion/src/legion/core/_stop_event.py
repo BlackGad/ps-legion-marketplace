@@ -42,11 +42,15 @@ def stop_raised(home: Path, *, pid: int | None = None) -> bool:
 
 # Registers this process until the block ends and calls `on_stop` once from a helper thread when the stop file appears.
 @contextlib.contextmanager
-def registered(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool = False, account: tuple[str, str] | tuple[str, str, Literal["member"]] | None = None) -> Iterator[None]:
+def registered(
+    home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool = False, account: tuple[str, str] | tuple[str, str, Literal["member"]] | None = None, launch_id: str = ""
+) -> Iterator[None]:
     pid = os.getpid()
     registration = run_folder(home) / f"{pid}.pid"
     # Written whole, so a reader never sees an empty file.
     contents = "\n".join((str(pid), *(account or ())))
+    if launch_id:
+        contents += f"\n{launch_id}"
     atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
     finished = threading.Event()
 
@@ -119,10 +123,20 @@ def running(home: Path) -> list[int]:
     return [process.pid for process in _registered_processes(home)]
 
 
-def has_registered_ancestor(home: Path, *, pid: int | None = None) -> bool:
+def launch_process(home: Path, launch_id: str) -> psutil.Process | None:
+    if owner_path_safe(run_folder(home), home):
+        for registration in run_folder(home).glob("*.pid"):
+            if owner_path_safe(registration, home) and (entry := _read_registration(registration)):
+                process, lines = entry
+                if len(lines) == 4 and lines[3] == launch_id:
+                    return process
+    return None
+
+
+def has_registered_ancestor(home: Path) -> bool:
     if not owner_path_safe(run_folder(home), home):
         return False
-    ancestors = {process.pid for process in _process.ancestors(os.getpid() if pid is None else pid)}
+    ancestors = {process.pid for process in _process.ancestors(os.getpid())}
     return any(process.pid in ancestors for process in _registered_processes(home, discard_stale=False))
 
 

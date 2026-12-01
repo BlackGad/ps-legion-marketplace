@@ -150,7 +150,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
         _end_child(identity)
 
     try:
-        with _stop_event.registered(home, stop, wait_for_stop=True, account=registration):
+        with _stop_event.registered(home, stop, wait_for_stop=True, account=registration, launch_id=launch.stem if launch is not None else ""):
             try:
                 if command.provider_file:
                     write_provider(*command.provider_file)
@@ -159,17 +159,14 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
                 words = command.words(arguments)
                 batch = sys.platform == "win32" and command.program.suffix.lower() in (".cmd", ".bat")
                 line = _cmd_line(words) if batch else words
-                shim = batch or bool(command.prefix) or command.program.stem.lower() in {"cmd", "pwsh", "powershell", "sh", "bash", "zsh"}
                 stdout = None if sys.stdout.isatty() and claude_stream is None else subprocess.PIPE
                 stderr = None if sys.stderr.isatty() and not read_codex_usage else subprocess.PIPE
                 started = datetime.now(UTC)
                 if launch is not None:
-                    launch.with_suffix(".pending").touch()
+                    publish_launch(launch, agent.tool, agent.id)
                 child = subprocess.Popen(line, cwd=cwd, env=child_env, stdout=stdout, stderr=stderr)
                 with suppress(psutil.Error, OSError):
                     identity = psutil.Process(child.pid)
-                    if launch is not None:
-                        publish_launch(launch, identity, agent.tool, agent.id, started, shim=shim)
             finally:
                 ready.set()
             session: list[str] = []
@@ -197,6 +194,5 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
     finally:
         if launch is not None:
             launch.unlink(missing_ok=True)
-            launch.with_suffix(".pending").unlink(missing_ok=True)
         if path is not None:
             path.unlink(missing_ok=True)

@@ -520,7 +520,7 @@ def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
         context.exit(1)
 
 
-@lease.command("take", help="Take the lease for this session; a stale lease is replaced")
+@lease.command("take", help="Take the lease for this session, replacing the previous holder")
 @_repo_option
 @click.pass_context
 def lease_take(context: click.Context, repo: Optional[Path]) -> None:
@@ -529,12 +529,16 @@ def lease_take(context: click.Context, repo: Optional[Path]) -> None:
     _report_lease(context, lambda: _lease.take(repo or Path.cwd(), _home.legion_home(context.meta["session_home"])))
 
 
-@lease.command("status", help="Print free, held, stale or foreign")
+@lease.command("status", help="Check whether this session holds the lease")
 @_repo_option
 def lease_status(repo: Optional[Path]) -> None:
     from legion.services.repository import _lease
 
-    click.echo(_lease.state(repo or Path.cwd()).state)
+    current = _lease.state(repo or Path.cwd())
+    if current.state == "other" and current.lease is not None:
+        click.echo(f"lease belongs to another session: {current.lease.tool} {current.lease.account}")
+    else:
+        click.echo(current.state)
 
 
 @lease.command("release", help="Release the lease if this session holds it")

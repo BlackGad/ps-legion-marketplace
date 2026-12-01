@@ -189,8 +189,7 @@ if launch_id not in ('missing', 'inherited'):
     code = subprocess.call([{sys.executable!r}, '-c', {RUNNER!r}, 'lease', 'take', '--repo', {str(tmp_path)!r}])
     assert code == 0
     record = json.loads(Path({str(lease_path(tmp_path))!r}).read_text())
-    assert (record['launchId'], record['tool'], record['account'], record['pid']) == (launch_id, 'claude', 'claude-a', os.getpid())
-    assert record['processStartedAt']
+    assert record == {{'launchId': launch_id, 'tool': 'claude', 'account': 'claude-a'}}
 """
     first, second = [subprocess.check_output(command, input=script, text=True, timeout=20).splitlines()[0] for _ in range(2)]
     assert first not in ("inherited", "missing", "")
@@ -209,7 +208,7 @@ def test_noninteractive_codex_account_run_clears_launch_id(tmp_path: Path, monke
     assert readout(result.stdout) == ["var=", *(f"arg={word}" for word in arguments)]
 
 
-def test_exited_powershell_shim_cannot_free_its_lease(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], pwsh_path: Path) -> None:
+def test_lease_persists_after_the_launcher_exits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], pwsh_path: Path) -> None:
     script = tmp_path / "fake-client.ps1"
     runner = RUNNER.replace("'", "''")
     script.write_text(
@@ -219,7 +218,7 @@ def test_exited_powershell_shim_cannot_free_its_lease(tmp_path: Path, monkeypatc
     only_on_path(monkeypatch, pwsh_path.parent)
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=str(script)))
     assert run_account("claude-a", [], tmp_path) == 0
-    assert _lease.state(tmp_path).state == "held"
+    assert _lease.state(tmp_path).state == "other"
     output = capfd.readouterr().out.splitlines()
     assert output[0] == "lease taken"
     monkeypatch.setenv("LEGION_LAUNCH_ID", output[1])

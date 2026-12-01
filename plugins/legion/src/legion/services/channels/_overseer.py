@@ -47,6 +47,7 @@ class OverseerError(Exception):
 
 class LastLaunch(BaseModel):
     account: str
+    launch_id: str = ""
     channels: list[str] = Field(default_factory=list)
     arguments: list[str] = Field(default_factory=list)
     session: str = ""
@@ -62,7 +63,7 @@ class Launch(BaseModel):
     remove: list[str] = Field(default_factory=list)
     bridge: list[str] = Field(default_factory=list)
     bot_folder: Optional[str] = None
-    launch_id: str = Field(default="", pattern=r"^(?:[0-9a-f]{32})?$")
+    launch_id: str = Field(default_factory=lambda: uuid.uuid4().hex, pattern=r"^[0-9a-f]{32}$")
 
 
 _HISTORY = TypeAdapter(dict[str, LastLaunch])
@@ -311,7 +312,7 @@ def run(
     launch = _launch(settings, selected, channels, arguments, session, resume, repo, home)
     for folder in launch.environment.values():
         Path(folder).mkdir(parents=True, exist_ok=True)
-    saved = LastLaunch(account=selected.id, channels=list(channels), arguments=list(arguments), session=session, previous_sessions=sessions)
+    saved = LastLaunch(account=selected.id, launch_id=launch.launch_id, channels=list(channels), arguments=list(arguments), session=session, previous_sessions=sessions)
     save_last(repo, home, saved)
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {selected.id}, channel {', '.join(channels) or 'none'}")
     code = start_launch(repo, launch, in_place=owner_launch)
@@ -325,39 +326,9 @@ def run(
     return code
 
 
-def _check_live_launch(pid: int, repo: Path, launch: Launch, tool: str, session: str, config: tuple[str, Path]) -> None:
-    # The legacy launcher keeps one history entry per repository. Verify that entry against the lease owner.
-    try:
-        process = psutil.Process(pid)
-        actual = process.cmdline()[:-1]  # the startup prompt
-        environment = process.environ()
-        cwd = _home.resolve_directory(Path(process.cwd()))
-    except (psutil.Error, NotImplementedError) as error:
-        raise ValueError("Could not verify the live overseer launch") from error
-    prefix = _resume_arguments(tool, session)
-    arguments = launch.arguments[len(prefix) : -1]
-    if tool == "claude":
-        # The active conversation started either with --session-id or --resume.
-        arguments = [session, *arguments]
-        if len(actual) <= len(arguments) or actual[-len(arguments) - 1] not in ("--session-id", "--resume"):
-            raise ValueError("The live Claude conversation does not match the saved launch")
-    if not _home.same_path(cwd, repo) or (arguments and actual[-len(arguments) :] != arguments):
-        raise ValueError("The live overseer repository or arguments do not match the saved launch")
-    variable, folder = config
-    expected = launch.environment | {variable: str(folder)}
-    for name, value in expected.items():
-        actual_path = environment.get(name)
-        if not actual_path or not _home.same_path(_home.resolve_directory(Path(actual_path)), _home.resolve_directory(Path(value))):
-            raise ValueError("The live overseer account or channel folder does not match the saved launch")
-    if "TELEGRAM_STATE_DIR" not in expected and environment.get("TELEGRAM_STATE_DIR"):
-        raise ValueError("The live Telegram channel does not match the saved launch")
-
-
 def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None) -> tuple[LastLaunch, Launch, str]:
-    if lease.shim or lease.process_started_at is None or _process.process_matches(lease.pid, lease.process_started_at) is not True or not _stop_event.has_registered_ancestor(home, pid=lease.pid):
-        raise ValueError("Self-update requires the live overseer lease under its Legion launcher")
     saved = load_last(repo, home)
-    if saved is None or saved.account != lease.account:
+    if saved is None or saved.account != lease.account or saved.launch_id != lease.launch_id:
         raise ValueError("The saved launch does not match this overseer lease")
     settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
@@ -380,13 +351,11 @@ def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None)
     if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
         raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
     launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home)
-    _check_live_launch(lease.pid, repo, launch, agent.tool, session, (tool.config_env, _home.home_path(agent.config_dir, home)))
-    return saved.model_copy(update={"session": session}), launch, lease.tool
+    return saved.model_copy(update={"session": session, "launch_id": launch.launch_id}), launch, lease.tool
 
 
 def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callable[[str, Callable[[], int | None]], None], runtime: Path) -> None:
     launch.arguments[-1] = prompt
-    launch.launch_id = uuid.uuid4().hex
     if WINDOWS:
         print(line, flush=True)
     payload = base64.urlsafe_b64encode(launch.model_dump_json().encode("utf-8")).decode("ascii")

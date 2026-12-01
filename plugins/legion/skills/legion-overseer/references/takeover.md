@@ -12,9 +12,9 @@ Commit handoff, history detail and item notes in the Git repository that owns `.
 
 Only the lease holder edits the handoff. Keep the handoff short and archive finished milestone details in `state/history/`. Ad hoc work records only what must survive the session, such as a running legion task, its review, or a blocked next action.
 
-Start or resume through Legion, then run `legion lease take`. Do the same after self-update. Legion supplies the tool and account. If it cannot identify your launch, reopen the conversation through Legion. Check `repository.lease` in a fresh status result. If it is null or MCP is unavailable, use `legion lease status`. Add `--repo <repo>` from a different directory. Use `legion --home <home> lease take` for an explicit home.
+Start or resume through Legion, then run `legion lease take`. Do the same after self-update. The last overseer started wins. Legion supplies the tool and account and names the previous holder when replacing it. If it cannot identify your launch, reopen the conversation through Legion. Add `--repo <repo>` from a different directory. Use `legion --home <home> lease take` for an explicit home.
 
-The lease is `.legion/temp/overseer.lock`. Take over a stale local lease when the owner asks to continue. If another session holds it or it is foreign, tell the owner and wait. If Legion cannot verify that the client ended, the session can still release the lease. If that session is gone, ask the owner to confirm the client ended before recovering the lock. Keep the lease while waiting for the owner. Run `legion lease release` from the same session when the owner ends overseer work or hands over.
+Use `legion lease status` for the ownership check. Continue only if it prints `yours`. Otherwise stop overseer work and tell the owner in one message on the console and every connected channel. If another session took over, name it and direct the owner there. Keep the lease while waiting for the owner. Run `legion lease release` from the same session when the owner ends overseer work or hands over.
 
 For each `Legion running` row, check in this order:
 

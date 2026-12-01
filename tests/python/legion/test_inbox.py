@@ -345,22 +345,6 @@ def test_nudge_runs_the_account_program_and_never_looks_for_powershell(repo: Pat
     assert not marker.exists()
 
 
-@pytest.mark.parametrize("state", ["stale", "foreign"])
-def test_send_does_not_nudge_unheld_lease(inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], state: str) -> None:
-    assert inbox_home.is_dir()
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
-    path = repo / ".legion/temp/overseer.lock"
-    lease = json.loads(path.read_text(encoding="utf-8"))
-    if state == "stale":
-        lease["pid"] = 99999999
-    else:
-        lease["host"] = "fixture-other-host"
-    path.write_text(json.dumps(lease), encoding="utf-8")
-    assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
-    assert not fake_wrapper.exists()
-    assert capsys.readouterr().err == ""
-
-
 def test_missing_settings_warn_without_losing_message(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
     assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0

@@ -83,12 +83,16 @@ def _source(source: str) -> str:
     return source
 
 
+def _require_launcher(home: Path, launch_id: str) -> psutil.Process:
+    if process := _stop_event.launch_process(home, launch_id):
+        return process
+    raise ValueError("Self-update requires the overseer session to be running under its Legion launcher")
+
+
 def _check_other_sessions(home: Path, pid: int) -> None:
-    registered = _stop_event.running(home)
-    launcher = next((process.pid for process in _process.ancestors(pid) if process.pid in registered), None)
     others = []
-    for process_id in registered:
-        if process_id == launcher:
+    for process_id in _stop_event.running(home):
+        if process_id == pid:
             continue
         if pid in {process.pid for process in _process.ancestors(process_id)}:
             # The plugin starts its MCP server with the single argument "mcp".
@@ -116,6 +120,7 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
     with _lease.guard(repo):
         current = _lease.require_holder(repo)
         _overseer.prepare_resume(repo, home, current, session_id)
+        owner = _require_launcher(home, current.launch_id)
     if not _home.owner_path_safe(repo / HANDOFF, repo) or not (repo / HANDOFF).is_file():
         raise ValueError("Save the overseer handoff before self-update")
     lock = _home.run_folder(home) / "self-update.lock"
@@ -140,7 +145,7 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
     if not preview.steps:
         click.echo("skip: self-update (already current)")
         return 0
-    _check_other_sessions(home, current.pid)
+    _check_other_sessions(home, owner.pid)
 
     arguments = [str(home), str(repo), source, str(int(source_explicit)), ref, str(caller.pid), caller.started_at.isoformat(), session_id or ""]
     try:
@@ -274,7 +279,7 @@ def _update(home: Path, repo: Path, owner: psutil.Process, changes: Plan) -> tup
 
     try:
         _uv_tool.stop_running(home)
-        if _stop_event.still_running(owner) or _lease.state(repo).state in ("held", "foreign"):
+        if _stop_event.still_running(owner):
             return False, "Legion self-update failed because the repository still has a live overseer.", ""
         with _run.bound_commands(_timeout(COMMAND_SECONDS), report):
             applied = apply(changes, yes=True, say=lambda _line: None, errors=_lifecycle.ERRORS, on_step=record, on_failure=report_failure)
@@ -310,8 +315,8 @@ def _worker(home: Path, repo: Path, source: str, ref: str, requester: int, start
             with _lease.guard(repo):
                 lease = _lease.require_holder(repo)
                 saved, launch, tool = _overseer.prepare_resume(repo, home, lease, session_id)
-            pid = lease.pid
-            owner = psutil.Process(pid)
+                owner = _require_launcher(home, lease.launch_id)
+            pid = owner.pid
             _write_result(repo, "Legion self-update is waiting for the requesting command to exit.")
             _wait_for_request(requester, started)
             if ready.exists():
@@ -324,7 +329,7 @@ def _worker(home: Path, repo: Path, source: str, ref: str, requester: int, start
                     _write_result(repo, "Legion self-update skipped. Legion is already current.")
                     return 0
                 with _lease.guard(repo):
-                    if _lease.require_holder(repo) != lease or not _stop_event.has_registered_ancestor(home, pid=pid):
+                    if _lease.require_holder(repo) != lease or _require_launcher(home, lease.launch_id) != owner:
                         raise ValueError("The overseer launch changed before self-update")
                     _write_result(repo, "Legion self-update is stopping registered sessions.")
                     updated, line, details = _update(home, repo, owner, changes)
@@ -371,9 +376,8 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overse
         nonlocal observed
         deadline = time.monotonic() + _timeout(LEASE_SECONDS)
         while time.monotonic() < deadline:
-            current = _lease.state(repo)
-            lease = current.lease
-            if current.state == "held" and lease and lease.launch_id == launch_id and (lease.tool, lease.account) == (tool, saved.account):
+            lease = _lease.state(repo).lease
+            if lease and lease.launch_id == launch_id and (lease.tool, lease.account) == (tool, saved.account):
                 observed = True
                 outcome = "Legion self-update completed." if updated else line
                 try:

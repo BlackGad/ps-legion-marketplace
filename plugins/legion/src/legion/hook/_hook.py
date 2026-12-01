@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Optional, TextIO
 
 from legion.core._home import home_path, settings_path
-from legion.core._lease_record import LeaseUnreadableError, read_lease, same_host
+from legion.core._lease_record import LeaseUnreadableError, read_lease
 from legion.core._plugin import PLUGIN_ROOT
 from legion.services.installation import _update
 
@@ -23,9 +23,8 @@ MEMBER = (
 MEMBER_WITHOUT_TASK = "legion: LEGION_ROLE=member without LEGION_TASK; ignored."
 ORCHESTRATED = "legion: this repo is orchestrated. Say continue to act as the overseer."
 LEASE_NOTES = {
-    "local": " An overseer lease exists (`{tool}/{account}`); the takeover checks whether it is live.",
+    "holder": " An overseer lease names `{tool}/{account}`.",
     "unreadable": " Overseer lease file unreadable.",
-    "foreign": " An overseer lease from another host exists; ask the owner before taking over.",
 }
 MAX_TOPIC_LINES = 40
 MAX_BLOCK_CHARS = 4000
@@ -101,12 +100,10 @@ def lease_note(repo: Path) -> str:
         return LEASE_NOTES["unreadable"]
     if lease is None:
         return ""
-    if not same_host(lease.host):
-        return LEASE_NOTES["foreign"]
     # Only render identifiers in session context, where arbitrary lease text could act as instructions.
     if not all(re.fullmatch(r"[a-z][a-z0-9-]*", value) for value in (lease.tool, lease.account)):
         return LEASE_NOTES["unreadable"]
-    return LEASE_NOTES["local"].format(tool=lease.tool, account=lease.account)
+    return LEASE_NOTES["holder"].format(tool=lease.tool, account=lease.account)
 
 
 # The session folder may be below the repository root; the nearest .legion/state or .git marks the root.

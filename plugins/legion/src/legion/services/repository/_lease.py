@@ -1,4 +1,4 @@
-# The overseer lease: one lock file per repository that names the session allowed to orchestrate.
+# The overseer lease names the session allowed to orchestrate a repository.
 
 import os
 import time
@@ -6,24 +6,21 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal
 
 from filelock import FileLock, Timeout
 
+from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import resolve_directory
 from legion.core._launch_record import read_launch, requesting_launch_id
 from legion.core._lease_record import (
     Lease,
+    LeaseUnreadableError,
     lease_path,
-    same_host,
+    read_lease,
 )
-from legion.core._process import process_matches
 
-State = Literal["free", "held", "stale", "foreign"]
-# A lock that is not a lease yet was most likely just created by a session that is still writing it.
-WRITE_GRACE_SECONDS = 10
-# On Windows another process may have the lock open for a moment; wait this long between the few tries.
-RETRY_PAUSE_SECONDS = 0.025
+State = Literal["free", "yours", "other", "unreadable"]
 
 
 class LeaseError(Exception):
@@ -33,80 +30,53 @@ class LeaseError(Exception):
 @dataclass(frozen=True)
 class LeaseState:
     state: State
-    lease: Optional[Lease]
-
-
-def state(repo: Path) -> LeaseState:
-    path = lease_path(repo)
-    try:
-        lease = Lease.from_json(_retry_sharing(lambda: path.read_text(encoding="utf-8-sig")))
-    except FileNotFoundError:
-        return LeaseState("free", None)
-    except OSError:
-        return LeaseState("held", None)  # Unreadable is not stale: the owner may be alive behind a sharing or permission error.
-    except (ValueError, TypeError):  # Not a lease, including bytes that are not UTF-8.
-        if _age_seconds(path) < WRITE_GRACE_SECONDS:
-            return LeaseState("held", None)
-        return LeaseState("stale", None)
-    if lease.host and not same_host(lease.host):
-        return LeaseState("foreign", lease)
-    if not lease.host or lease.pid <= 0 or lease.process_started_at is None:
-        return LeaseState("stale", lease)
-    ended = not lease.shim and process_matches(lease.pid, lease.process_started_at) is False
-    return LeaseState("stale" if ended else "held", lease)
+    lease: Lease | None = None
 
 
 def _is_holder(lease: Lease) -> bool:
-    if not lease.launch_id or not same_host(lease.host) or lease.launch_id != requesting_launch_id():
+    if lease.launch_id != requesting_launch_id():
         return False
     return lease.tool != "codex" or bool(lease.session and lease.session == os.environ.get("CODEX_THREAD_ID"))
 
 
+def state(repo: Path) -> LeaseState:
+    try:
+        lease = read_lease(repo)
+    except LeaseUnreadableError:
+        return LeaseState("unreadable")
+    if lease is None:
+        return LeaseState("free")
+    return LeaseState("yours" if _is_holder(lease) else "other", lease)
+
+
 def require_holder(repo: Path) -> Lease:
     current = state(repo)
-    if current.state == "held" and current.lease is not None and _is_holder(current.lease):
+    if current.state == "yours" and current.lease is not None:
         return current.lease
     raise LeaseError("Run self-update from the session holding the overseer lease")
 
 
-# Take the owner's lock; replace only a stale lease.
 def take(repo: Path, home: Path) -> str:
+    launch = read_launch(home, requesting_launch_id())
+    if launch is None:
+        raise LeaseError("Start or resume this session through Legion to take the lease.")
+    thread = os.environ.get("CODEX_THREAD_ID") if launch.tool == "codex" else None
+    if launch.tool == "codex" and not thread:
+        raise LeaseError("Start or resume this Codex conversation through Legion to take the lease.")
     path = lease_path(repo)
-    with guard(repo):
+    with guard(repo, timeout=-1):
         current = state(repo)
-        found = current.lease
-        if current.state == "held" and found is not None and _is_holder(found):
+        if current.state == "yours":
             return "skip: lease take (already done)"
-        if current.state == "foreign" and found is not None:
-            raise LeaseError(f"lease from host {found.host}; ask the owner")
-        launch = read_launch(home, requesting_launch_id())
-        if (
-            launch is None
-            or not same_host(launch.host)
-            or launch.pid <= 0
-            or launch.process_started_at is None
-            or (not launch.shim and process_matches(launch.pid, launch.process_started_at) is False)
-        ):
-            raise LeaseError("Start or resume this session through Legion to take the lease.")
-        thread = os.environ.get("CODEX_THREAD_ID") if launch.tool == "codex" else None
-        if launch.tool == "codex" and not thread:
-            raise LeaseError("Start or resume this Codex conversation through Legion to take the lease.")
-        if current.state == "held" and found is None:
-            raise LeaseError("lease is being written or cannot be read; retry, or check its permissions")
-        if current.state == "held" and found is not None:
-            raise LeaseError(f"lease held by {found.tool} {found.account} since {found.started_at}")
-        if current.state == "stale" and not _remove(path):
-            raise LeaseError("lease takeover in progress in another session; retry")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with open(path, "x", encoding="utf-8", newline="") as file:
-                file.write(replace(launch, session=thread).to_json())
-        except (FileExistsError, PermissionError):
-            raise LeaseError("lease unavailable; retry takeover") from None
+        data = replace(launch, session=thread).to_json().encode("utf-8")
+        _write_change(lambda: atomic_write_bytes(path, data, keep_mode=False))
+        if current.lease is not None:
+            return f"lease taken, replacing {current.lease.tool} {current.lease.account}"
+        if current.state == "unreadable":
+            return "lease taken, replacing an unreadable lease"
         return "lease taken"
 
 
-# Release only this session's lease, including when its client's lifetime is uncertain.
 def release(repo: Path) -> str:
     path = lease_path(repo)
     if not path.exists():
@@ -115,22 +85,18 @@ def release(repo: Path) -> str:
         current = state(repo)
         if current.state == "free":
             return "skip: lease release (already done)"
-        found = current.lease
-        if found is not None and _is_holder(found):
-            if not _remove(path):
-                raise LeaseError("lease change in progress in another session; retry")
-            if os.name == "posix":
-                # Unlink after removing the lease, while still holding the guard. FileLock
-                # rejects the unlinked inode if a contender already had it open.
-                with suppress(OSError):
-                    guard_path.unlink(missing_ok=True)
-            return "lease released"
-        raise LeaseError("lease belongs to another session; cannot release it")
+        if current.state != "yours":
+            raise LeaseError("lease belongs to another session; cannot release it")
+        _write_change(lambda: path.unlink(missing_ok=True))
+        if os.name == "posix":
+            # FileLock rejects the unlinked inode if a contender already had it open.
+            with suppress(OSError):
+                guard_path.unlink(missing_ok=True)
+        return "lease released"
 
 
-# A paused holder keeps the OS lock until it exits.
 @contextmanager
-def guard(repo: Path) -> Iterator[Path]:
+def guard(repo: Path, *, timeout: float = 0) -> Iterator[Path]:
     # Git keeps the guard available while dismiss removes .legion, including in a linked worktree.
     git_dir = repo / ".git"
     if git_dir.is_file():
@@ -138,7 +104,7 @@ def guard(repo: Path) -> Iterator[Path]:
         if marker.startswith("gitdir: "):
             git_dir = resolve_directory(repo / marker.removeprefix("gitdir: "))
     guard_path = (git_dir if git_dir.is_dir() else lease_path(repo).parent) / "overseer.lock.takeover"
-    lock = FileLock(guard_path, timeout=0)
+    lock = FileLock(guard_path, timeout=timeout)
     try:
         guard_path.parent.mkdir(parents=True, exist_ok=True)
         lock.acquire()
@@ -150,41 +116,24 @@ def guard(repo: Path) -> Iterator[Path]:
         lock.release()
 
 
-# Windows may deny access while another session has the lease open.
-def _retry_sharing[T](operation: Callable[[], T]) -> T:
+# A Windows reader can briefly prevent replacement or removal.
+def _write_change(operation: Callable[[], None]) -> None:
     for _ in range(4):
         try:
-            return operation()
-        except PermissionError:
-            time.sleep(RETRY_PAUSE_SECONDS)
-    return operation()
-
-
-def _remove(path: Path) -> bool:
+            operation()
+            return
+        except OSError:
+            time.sleep(0.025)
     try:
-        _retry_sharing(lambda: path.unlink(missing_ok=True))
-    except PermissionError:
-        return False
-    return True
+        operation()
+    except OSError as error:
+        raise LeaseError(f"could not change the overseer lease: {error}") from None
 
 
-def _age_seconds(path: Path) -> float:
-    try:
-        return time.time() - path.stat().st_mtime
-    except OSError:
-        return float("inf")
-
-
-# The live session that holds the lease, unless it is the caller; None when the lease is free, stale or the caller's own.
-def other_holder(repo: Path) -> Optional[str]:
+def other_holder(repo: Path) -> str | None:
     current = state(repo)
-    if current.state not in ("held", "foreign"):
-        return None
-    found = current.lease
-    if found is None:
+    if current.state == "unreadable":
         return "an unreadable lease"
-    if _is_holder(found):
-        return None
-    if current.state == "foreign":
-        return f"host {found.host}"
-    return f"{found.tool} {found.account} since {found.started_at}"
+    if current.state == "other" and current.lease is not None:
+        return f"{current.lease.tool} {current.lease.account}"
+    return None

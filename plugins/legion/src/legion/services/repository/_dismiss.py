@@ -176,7 +176,7 @@ def dismiss(repo: Path, yes: bool) -> int:
         raise RepositoryError(".legion is a link or not a folder; remove it by hand")
     with guard(repo):
         if holder := other_holder(repo):
-            raise RepositoryError(f"the overseer lease is held by {holder}; end that session first")
+            raise RepositoryError(f"dismiss requires the overseer lease (found {holder})")
         private = (legion / ".git").exists()
         notice = "Warning: this repository's legion history in .legion/ is deleted with it." if private else "The file changes stay uncommitted for you to review."
         changes = Plan("dismiss", _steps(repo), [notice], summary="Dismissed: legion is released from this repository.")

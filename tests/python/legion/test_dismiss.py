@@ -1,11 +1,9 @@
-import subprocess
-import sys
 from pathlib import Path
 from typing import Literal
 
 import pytest
 from click.testing import CliRunner, Result
-from lease_fakes import register_launch, write_lease
+from lease_fakes import register_launch
 
 from legion.cli import main
 from legion.core._run import run_command
@@ -186,18 +184,12 @@ def test_member_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert (repo / ".legion").exists()
 
 
-def test_live_lease_of_another_session_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_lease_of_another_session_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
-    # A separate process: the test's parent can be the caller's own session, which dismiss may release.
-    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    try:
-        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(repo, pid=other.pid))
-        _lease.take(repo, repo)
-        monkeypatch.delenv("LEGION_LAUNCH_ID")
-        result = legion("dismiss", "--yes")
-    finally:
-        other.kill()
-        other.wait()
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(repo))
+    _lease.take(repo, repo)
+    monkeypatch.delenv("LEGION_LAUNCH_ID")
+    result = legion("dismiss", "--yes")
     assert result.exit_code == 1
     assert (repo / ".legion").exists()
 
@@ -214,23 +206,21 @@ def test_only_original_codex_launch_and_conversation_can_dismiss(repo: Path, mon
     assert legion("dismiss", "--yes").exit_code == 1
     monkeypatch.setenv("LEGION_LAUNCH_ID", holder)
     monkeypatch.setenv("CODEX_THREAD_ID", "another")
-    for command in (("lease", "take"), ("lease", "release"), ("dismiss", "--yes"), ("update", "--self", "--yes")):
+    for command in (("lease", "release"), ("dismiss", "--yes"), ("update", "--self", "--yes")):
         result = legion(*command)
         assert result.exit_code == 1, result.output
         assert "lease" in result.output
     monkeypatch.setenv("CODEX_THREAD_ID", "holder")
     assert "already done" in legion("lease", "take").output
+    monkeypatch.setenv("LEGION_LAUNCH_ID", other)
+    assert "replacing codex codex-a" in legion("lease", "take").output
+    monkeypatch.setenv("LEGION_LAUNCH_ID", holder)
+    assert "another session" in legion("lease", "status").output
+    assert "dismiss requires the overseer lease" in legion("dismiss", "--yes").output
+    assert "holding the overseer lease" in legion("update", "--self", "--yes").output
+    monkeypatch.setenv("LEGION_LAUNCH_ID", other)
     assert legion("dismiss", "--yes").exit_code == 0
     assert not (repo / ".legion").exists()
-
-
-def test_dismiss_protects_foreign_lease(repo: Path) -> None:
-    set_up("private")
-    write_lease(repo, host="fixture-foreign-host")
-    result = legion("dismiss", "--yes")
-    assert result.exit_code == 1, result.output
-    assert "fixture-foreign-host" in result.output
-    assert (repo / ".legion").is_dir()
 
 
 def test_lane_worktrees_are_removed(repo: Path) -> None:
