@@ -8,7 +8,7 @@ A Constructive Dissent warning (see the overseer hard rules) rides in the normal
 
 A channel message that is exactly one menu command maps to its action: `/where` the "where are we" report, `/goals` the goals listing, `/backlog` the backlog listing, `/limits` the limits readout, `/continue` continue the next action.
 
-Any owner-started repository session may take the lease on request, including one with no channel. Declining a relaunch permits current channel-free oversight. No preset overseer account exists.
+Any Legion-launched repository session may take the lease on request, including one with no channel. If the owner declines a channel relaunch, the current holder can continue without a channel. No preset overseer account exists.
 
 For requested destinations, resolve each ID and its bindings. Clarify ambiguous targets. Route setup and sending through `skills/legion-<kind>/SKILL.md`; stop if missing. Finish missing setup before channel handoff. Notes override kind defaults.
 

@@ -137,7 +137,9 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
         return 0
     if tool == "codex":
         # The test requests from outside this process tree, as an app-server command does.
-        (repo / "codex-ready").write_text(shell["LEGION_LAUNCH_ID"], encoding="ascii")
+        receipt = repo / "codex-ready.tmp"
+        receipt.write_text(shell["LEGION_LAUNCH_ID"], encoding="ascii")
+        receipt.replace(repo / "codex-ready")
         time.sleep(60)
         return 0
     request_again.unlink(missing_ok=True)

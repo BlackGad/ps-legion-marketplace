@@ -5,7 +5,7 @@ from typing import Literal
 
 import pytest
 from click.testing import CliRunner, Result
-from lease_fakes import register_launch
+from lease_fakes import register_launch, write_lease
 
 from legion.cli import main
 from legion.core._run import run_command
@@ -200,6 +200,37 @@ def test_live_lease_of_another_session_is_refused(repo: Path, monkeypatch: pytes
         other.wait()
     assert result.exit_code == 1
     assert (repo / ".legion").exists()
+
+
+def test_only_original_codex_launch_and_conversation_can_dismiss(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    set_up("private")
+    holder, other = [register_launch(repo, "codex", "codex-a") for _ in range(2)]
+    monkeypatch.setenv("LEGION_HOME", str(repo))
+    monkeypatch.setenv("LEGION_LAUNCH_ID", holder)
+    assert legion("lease", "take").exit_code == 1  # Codex must supply a conversation.
+    monkeypatch.setenv("CODEX_THREAD_ID", "holder")
+    assert legion("lease", "take").exit_code == 0
+    monkeypatch.setenv("LEGION_LAUNCH_ID", other)
+    assert legion("dismiss", "--yes").exit_code == 1
+    monkeypatch.setenv("LEGION_LAUNCH_ID", holder)
+    monkeypatch.setenv("CODEX_THREAD_ID", "another")
+    for command in (("lease", "take"), ("lease", "release"), ("dismiss", "--yes"), ("update", "--self", "--yes")):
+        result = legion(*command)
+        assert result.exit_code == 1, result.output
+        assert "lease" in result.output
+    monkeypatch.setenv("CODEX_THREAD_ID", "holder")
+    assert "already done" in legion("lease", "take").output
+    assert legion("dismiss", "--yes").exit_code == 0
+    assert not (repo / ".legion").exists()
+
+
+def test_dismiss_protects_foreign_lease(repo: Path) -> None:
+    set_up("private")
+    write_lease(repo, host="fixture-foreign-host")
+    result = legion("dismiss", "--yes")
+    assert result.exit_code == 1, result.output
+    assert "fixture-foreign-host" in result.output
+    assert (repo / ".legion").is_dir()
 
 
 def test_lane_worktrees_are_removed(repo: Path) -> None:

@@ -1324,6 +1324,44 @@ if "LEGION_HOME" in os.environ:
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, (str(injection), os.environ.get("PYTHONPATH")))))
 
 
+def request_codex_self_update(lifecycle: Lifecycle, repo: Path, launch_id: str) -> None:
+    def request(identity: str, conversation: str = FAKE_SESSION) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home), "update", "--self", "--yes", "--source", str(lifecycle.source)],
+            cwd=repo,
+            env=os.environ | {"CODEX_THREAD_ID": conversation, "LEGION_LAUNCH_ID": identity},
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+
+    for refusal in (request("0" * 32), request(launch_id, "another-thread")):
+        assert refusal.returncode == 1
+        assert "holding the overseer lease" in refusal.stderr
+    history = lifecycle.home / ".legion/state/overseer-launches.json"
+    saved = history.read_text(encoding="utf-8")
+    history.write_text(saved.replace("codex1", "fixture-other"), encoding="utf-8")
+    try:
+        refusal = request(launch_id)
+        assert refusal.returncode == 1
+        assert "saved launch" in refusal.stderr
+    finally:
+        history.write_text(saved, encoding="utf-8")
+    [stop_target] = (lifecycle.home / ".legion/run").glob("*.pid")
+    paused = stop_target.with_suffix(".paused")
+    stop_target.rename(paused)
+    try:
+        refusal = request(launch_id)
+        assert refusal.returncode == 1
+        assert "under its Legion launcher" in refusal.stderr
+    finally:
+        paused.rename(stop_target)
+    assert not (repo / ".legion/temp/self-update.log").exists()
+    accepted = request(launch_id)
+    assert accepted.returncode == 0, accepted.stderr
+
+
 @pytest.mark.parametrize(
     ("tool_id", "failure"),
     [
@@ -1375,16 +1413,8 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
             while not ready.exists() and launcher.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.05)
             assert ready.exists(), output.read_text(encoding="utf-8")
-            request = subprocess.run(
-                [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home), "update", "--self", "--yes", "--source", str(lifecycle.source)],
-                cwd=repo,
-                env=os.environ | {"CODEX_THREAD_ID": FAKE_SESSION, "LEGION_LAUNCH_ID": ready.read_text(encoding="ascii")},
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-            )
-            assert request.returncode == 0, request.stderr
+
+            request_codex_self_update(lifecycle, repo, ready.read_text(encoding="ascii"))
         # The launcher, lease command and update preflight all start fresh
         # interpreters. Under Windows parallel load this can take over 40 s.
         assert launcher.wait(timeout=120) == 0, output.read_text(encoding="utf-8")
@@ -1412,6 +1442,9 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
             channel = str(lifecycle.home / ".legion/channels/telegram/main")
         elif tool_id == "codex":
             assert resumed[:-1] == ["resume", FAKE_SESSION, *extra]
+            replacement = read_json(repo / ".legion/temp/overseer.lock")
+            assert replacement["launchId"] != (repo / "codex-ready").read_text(encoding="ascii")
+            assert replacement["session"] == FAKE_SESSION
         else:
             assert resumed[:-1] == [f"--resume={FAKE_SESSION}", *extra, "-i"]
         assert "handoff" in resumed[-1]

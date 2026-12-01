@@ -10,7 +10,7 @@ import threading
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from pathlib import Path
 from typing import IO, Optional
 from uuid import uuid4
@@ -107,16 +107,16 @@ def _wait(child: "subprocess.Popen[bytes]") -> int:
 
 def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str], home: Path, *, overseer: bool, member: bool, launch_id: str) -> tuple[list[str], Path | None]:
     child_env.pop(LAUNCH_ID, None)
-    interactive = (
-        not arguments
-        or arguments[0]
-        in {
-            "claude": ("--resume", "-r", "--continue", "-c"),
-            "codex": ("resume", "--"),
-            "copilot": ("--resume", "--continue", "-i", "--interactive"),
-        }[tool]
-    )
-    if member or not (overseer or interactive):
+    mode = arguments[0].partition("=")[0] if arguments else ""
+    interactive_modes = {
+        "claude": ("--resume", "-r", "--continue", "-c"),
+        "codex": ("resume", "--"),
+        "copilot": ("--resume", "--continue", "-i", "--interactive"),
+    }[tool]
+    noninteractive = {"--help", "-h", "--version", "-V"}
+    noninteractive.update(("app-server", "mcp-server", "exec", "review") if tool == "codex" else ("--print", "-p"))
+    options = takewhile(lambda word: word != "--", arguments)
+    if member or not (overseer or not mode or mode in interactive_modes) or noninteractive.intersection(options):
         return arguments, None
     child_env[LAUNCH_ID] = launch_id or uuid4().hex
     if tool == "codex":
@@ -149,7 +149,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
         raise LauncherError(f"unknown account '{account}'")
     command = account_command(agent, home)
     child_env = command.environment(environment)
-    member = child_env.get("LEGION_ROLE", "").lower() == "member"
+    member = child_env.get("LEGION_ROLE", "").lower() == "member" or bool(child_env.get("LEGION_TASK"))
     arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=overseer, member=member, launch_id=launch_id)
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     stream_json = "--output-format=stream-json" in arguments or ("--output-format", "stream-json") in pairwise(arguments)

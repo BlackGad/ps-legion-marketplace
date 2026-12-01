@@ -50,7 +50,7 @@ def state(repo: Path) -> LeaseState:
         return LeaseState("stale", None)
     if lease.host and not same_host(lease.host):
         return LeaseState("foreign", lease)
-    if not lease.host or not lease.pid or lease.process_started_at is None:
+    if not lease.host or lease.pid <= 0 or lease.process_started_at is None:
         return LeaseState("held" if lease.launch_id else "stale", lease)
     ended = not lease.shim and process_matches(lease.pid, lease.process_started_at) is False
     return LeaseState("stale" if ended else "held", lease)
@@ -92,7 +92,7 @@ def take(repo: Path, home: Path, tool: str | None = None, account: str | None = 
         if current.state == "foreign" and found is not None:
             raise LeaseError(f"lease from host {found.host}; ask the owner")
         launch = read_launch(home, requesting_launch_id())
-        if launch is None or not same_host(launch.host) or launch.process_started_at is None:
+        if launch is None or not same_host(launch.host) or launch.pid <= 0 or launch.process_started_at is None:
             raise LeaseError("Start or resume this session through Legion to take the lease.")
         if not launch.shim and process_matches(launch.pid, launch.process_started_at) is False:
             raise LeaseError("Start or resume this session through Legion to take the lease.")

@@ -1,4 +1,4 @@
-"""Launch receipts for tests that exercise a shell independently of its client."""
+# Launch receipts for tests that exercise a shell independently of its client.
 
 import json
 import os

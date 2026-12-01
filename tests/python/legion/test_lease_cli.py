@@ -17,10 +17,47 @@ def lease_file(repo: Path) -> dict[str, object]:
     return json.loads(lease_path(repo).read_text(encoding="utf-8"))
 
 
-def test_unlaunched_session_cannot_take_using_a_live_pid(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("launch_id", [None, "a" * 32])
+def test_unlaunched_session_cannot_take_using_a_live_pid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], launch_id: str | None) -> None:
+    if launch_id is not None:
+        monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
     assert run(["lease", "take", "--repo", str(tmp_path), "--tool", "claude", "--account", "claude-a", "--process-id", str(os.getpid())]) == 1
     assert "through Legion" in capsys.readouterr().err
     assert not lease_path(tmp_path).exists()
+
+
+def test_other_launch_with_same_codex_thread_cannot_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path))
+    monkeypatch.setenv("CODEX_THREAD_ID", "thread")
+    repo = ["--repo", str(tmp_path)]
+    launch = register_launch(tmp_path, "codex", "codex-a")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
+    assert run(["lease", "take", *repo]) == 0
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path, "codex", "codex-a"))
+    assert run(["lease", "release", *repo]) == 1
+    assert "another session" in capsys.readouterr().err
+    assert lease_file(tmp_path)["launchId"] == launch
+
+
+@pytest.mark.parametrize("tool", ["claude", "copilot"])
+@pytest.mark.parametrize("shim", [False, True])
+def test_explicit_client_pid_is_only_an_assertion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, shim: bool) -> None:
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path))
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path, tool, shim=shim))
+    repo = ["--repo", str(tmp_path)]
+    assertion = ["--process-id", str(os.getpid())]
+    if shim:
+        assert run(["lease", "take", *repo, *assertion]) == 1
+        assert "omit it" in capsys.readouterr().err
+        assert run(["lease", "take", *repo]) == 0
+    else:
+        assert run(["lease", "take", *repo, *assertion]) == 0
+        assert run(["lease", "take", *repo, *assertion]) == 0
+        assert "skip: lease take" in capsys.readouterr().out
+        assert run(["lease", "take", *repo, "--process-id", str(os.getppid())]) == 1
+    assert run(["lease", "release", *repo, "--process-id", str(os.getppid())]) == 1
+    assert "omit it" in capsys.readouterr().err
+    assert run(["lease", "release", *repo, *([] if shim else assertion)]) == 0
 
 
 @pytest.fixture

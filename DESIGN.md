@@ -72,7 +72,9 @@ Each account is its own config folder under `~/.legion/agents/<id>`, selected th
 
 ### Lease and handoff
 
-One overseer works in a repository at a time. The lease records host, process ID and process start time, so a crashed session leaves a stale lease that the next one may take, while a live one or one from another machine means asking the owner. Only the lease holder edits `.legion/state/handoff.md`, the record that lets any CLI continue the work.
+One overseer works in a repository at a time. The account launcher publishes a fresh launch ID, tool, account, spawned PID and process creation time before a take can succeed. Codex receives the ID and Legion home in the conversation's shell settings, so a shared app server can run commands with the requesting client's identity. A take copies the process evidence into the lease alongside the host and the Codex conversation ID. A single check under the repository guard verifies the holder for take, release, dismiss and self-update.
+
+A verified client's exit or PID reuse makes a local lease stale. A shell shim's exit or an unavailable process query leaves the lease held. Foreign leases remain protected. Self-update also verifies the stop target and saved launch, then waits for the replacement's fresh launch ID in the lease. Only the lease holder edits `.legion/state/handoff.md`, the record that lets any CLI continue the work.
 
 ### Channels
 

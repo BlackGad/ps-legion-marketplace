@@ -1,4 +1,4 @@
-"""The launcher's receipt for the client it spawned."""
+# The launcher's receipt for the client it spawned.
 
 import os
 import re
@@ -16,7 +16,9 @@ def launch_path(home: Path, launch_id: str) -> Path:
 
 
 def requesting_launch_id() -> str:
-    return "" if os.environ.get("LEGION_ROLE", "").lower() == "member" else os.environ.get(LAUNCH_ID, "")
+    if os.environ.get("LEGION_ROLE", "").lower() == "member" or os.environ.get("LEGION_TASK"):
+        return ""
+    return os.environ.get(LAUNCH_ID, "")
 
 
 def read_launch(home: Path, launch_id: str) -> Lease | None:

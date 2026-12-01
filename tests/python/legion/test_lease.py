@@ -10,6 +10,7 @@ from multiprocessing.synchronize import Barrier, Event
 from pathlib import Path
 from typing import Optional
 
+import psutil
 import pytest
 from filelock import FileLock, Timeout
 from lease_fakes import register_launch, write_lease
@@ -55,6 +56,37 @@ def test_take_uses_the_launched_client(tmp_path: Path, launched: str) -> None:
     assert current.lease.host == socket.gethostname()
     assert release(tmp_path) == "lease released"
     assert not lease_path(tmp_path).exists()
+
+
+def test_client_survives_lost_wrapper_registration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+    try:
+        launch = register_launch(tmp_path, pid=client.pid)
+        monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
+        assert take(tmp_path, tmp_path) == "lease taken"
+        (tmp_path / ".legion/run" / f"{launch}.launch").unlink()
+        assert state(tmp_path).state == "held"
+        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path))
+        with pytest.raises(LeaseError, match="lease held"):
+            take(tmp_path, tmp_path)
+    finally:
+        client.communicate(timeout=10)
+    assert state(tmp_path).state == "stale"
+    assert take(tmp_path, tmp_path) == "lease taken"
+
+
+def test_denied_client_query_keeps_lease_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launched: str) -> None:
+    assert take(tmp_path, tmp_path) == "lease taken"
+
+    def denied(process: psutil.Process) -> float:
+        raise psutil.AccessDenied(process.pid)
+
+    monkeypatch.setattr(psutil.Process, "create_time", denied)
+    current = state(tmp_path)
+    assert current.state == "held"
+    assert current.lease is not None
+    assert current.lease.launch_id == launched
+    assert release(tmp_path) == "lease released"
 
 
 @pytest.mark.parametrize("host", [socket.gethostname(), "fixture-foreign-host"])
