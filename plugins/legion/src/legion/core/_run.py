@@ -30,6 +30,10 @@ def display_command(words: Sequence[str]) -> str:
     return subprocess.list2cmdline(words) if sys.platform == "win32" else shlex.join(words)
 
 
+def is_member(environment: Mapping[str, str]) -> bool:
+    return environment.get("LEGION_ROLE", "").lower() == "member" or bool(environment.get("LEGION_TASK"))
+
+
 def launch_environment() -> dict[str, str]:
     environment = os.environ.copy()
     environment.pop("VIRTUAL_ENV", None)

@@ -3,7 +3,6 @@
 import json
 import os
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -18,11 +17,9 @@ from uuid import uuid4
 import psutil
 
 from legion.core import _process, _settings_io, _stop_event
-from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import home_path
-from legion.core._launch_record import LAUNCH_ID, launch_path
-from legion.core._lease_record import Lease, round_trip
-from legion.core._run import _cmd_line
+from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
+from legion.core._run import _cmd_line, is_member
 from legion.services.accounts._account_command import account_command, reported_session_id
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry.copilot import write_provider
@@ -126,20 +123,6 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     return arguments, launch_path(home, child_env[LAUNCH_ID])
 
 
-def _publish_launch(launch: Path, identity: psutil.Process, tool: str, account: str, started: datetime, *, shim: bool) -> None:
-    receipt = Lease(
-        tool=tool,
-        account=account,
-        pid=identity.pid,
-        process_started_at=datetime.fromtimestamp(identity.create_time(), UTC),
-        host=socket.gethostname(),
-        started_at=round_trip(started) + "+00:00",
-        launch_id=launch.stem,
-        shim=shim,
-    )
-    atomic_write_bytes(launch, receipt.to_json().encode(), keep_mode=False)
-
-
 # Runs the account in this terminal and returns its exit code; Ctrl+C goes to the account's program, not to legion.
 # While it runs, this process is registered for the stop event. When the program prints a session id, it is repeated
 # on stderr at the end, so the overseer can record it and resume the session later.
@@ -149,7 +132,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
         raise LauncherError(f"unknown account '{account}'")
     command = account_command(agent, home)
     child_env = command.environment(environment)
-    member = child_env.get("LEGION_ROLE", "").lower() == "member" or bool(child_env.get("LEGION_TASK"))
+    member = is_member(child_env)
     arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=overseer, member=member, launch_id=launch_id)
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     stream_json = "--output-format=stream-json" in arguments or ("--output-format", "stream-json") in pairwise(arguments)
@@ -186,7 +169,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
                 with suppress(psutil.Error, OSError):
                     identity = psutil.Process(child.pid)
                     if launch is not None:
-                        _publish_launch(launch, identity, agent.tool, agent.id, started, shim=shim)
+                        publish_launch(launch, identity, agent.tool, agent.id, started, shim=shim)
             finally:
                 ready.set()
             session: list[str] = []

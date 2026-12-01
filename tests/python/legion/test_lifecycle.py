@@ -47,12 +47,8 @@ def calls(path: Path) -> list[list[str]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-@pytest.mark.parametrize(
-    ("prompt", "account"),
-    [("continue as the overseer", "claude1"), ("Run `legion lease take --tool claude --account chosen-account`.", "chosen-account")],
-)
-def test_fake_resume_takes_and_records_the_lease(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prompt: str, account: str) -> None:
-    args = ["--resume", FAKE_SESSION, "--", prompt]
+def test_fake_resume_takes_and_records_the_lease(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    args = ["--resume", FAKE_SESSION, "--", "Run `legion lease take`."]
     home = tmp_path / "home"
     handoff = tmp_path / ".legion/state/handoff.md"
     handoff.parent.mkdir(parents=True)
@@ -66,7 +62,7 @@ def test_fake_resume_takes_and_records_the_lease(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(subprocess, "run", lambda command, **_options: commands.append(command))
 
     assert fake_cli.main("claude", args) == 0
-    assert commands == [[sys.executable, "-m", "legion.cli", "--home", str(home), "lease", "take", "--tool", "claude", "--account", account]]
+    assert commands == [[sys.executable, "-m", "legion.cli", "--home", str(home), "lease", "take"]]
     assert calls(tmp_path / "overseer.jsonl") == [args]
 
 
@@ -99,7 +95,7 @@ def test_playground_fake_resume_has_time_to_request_another_update(tmp_path: Pat
     monkeypatch.setattr(fake_cli, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep))
     monkeypatch.setattr(subprocess, "run", run)
 
-    assert fake_cli.main("claude", ["--resume", FAKE_SESSION, "Run `legion lease take --tool claude --account claude1`."]) == 0
+    assert fake_cli.main("claude", ["--resume", FAKE_SESSION, "Run `legion lease take`."]) == 0
     assert elapsed == 15 * 60
     assert requests == ([["legion", "update", "--self", "--yes", "--source", str(tmp_path / "checkout")]] if request_while_running else [])
     assert not marker.exists()
@@ -1447,6 +1443,7 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
             assert replacement["session"] == FAKE_SESSION
         else:
             assert resumed[:-1] == [f"--resume={FAKE_SESSION}", *extra, "-i"]
+        assert "Run `legion lease take`" in resumed[-1]
         assert "handoff" in resumed[-1]
         assert_console_minimized(repo, scenario)
         assert json.loads(resumed_config.read_text(encoding="utf-8")) == [str(lifecycle.account(tool_id)), channel]

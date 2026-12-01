@@ -388,8 +388,7 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overse
         raise RelaunchError("timed out waiting for the replacement lease")
 
     try:
-        take = f"legion lease take --tool {tool} --account {saved.account}"
-        prompt = f"{line} Continue as the overseer. Run `{take}` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
+        prompt = f"{line} Continue as the overseer. Run `legion lease take` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
         _overseer.relaunch(repo, launch, line, prompt, observe, runtime)
     except Exception as error:
         _log_error(error)

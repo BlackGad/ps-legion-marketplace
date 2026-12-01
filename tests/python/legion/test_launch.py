@@ -265,17 +265,8 @@ def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.Mon
                 wrapper.communicate(timeout=30)
 
 
-@pytest.mark.parametrize(
-    ("options", "explicit_home", "matches"),
-    [
-        ([], False, True),
-        ([], True, True),
-        (["--tool", "claude", "--account", "codex-a"], False, True),
-        (["--tool", "codex"], False, False),
-        (["--account", "other-a"], False, False),
-    ],
-)
-def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, options: list[str], explicit_home: bool, matches: bool) -> None:
+@pytest.mark.parametrize("explicit_home", [False, True])
+def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, explicit_home: bool) -> None:
     save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     home_option = ["--home", str(tmp_path)] if explicit_home else []
     code = f"""
@@ -283,29 +274,23 @@ import os, shlex, subprocess, sys
 if {explicit_home!r}:
     os.environ['LEGION_HOME'] = {str(tmp_path / "other-home")!r}
 command = [
-    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'lease', 'take', *{options!r},
+    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'lease', 'take',
 ]
 words = subprocess.list2cmdline(command) if sys.platform == 'win32' else shlex.join(command)
 raise SystemExit(subprocess.call(words, shell=True, cwd={str(tmp_path)!r}, timeout=20))
 """
     with start_wrapper(tmp_path, code) as wrapper:
         output, errors = wrapper.communicate(timeout=30)
-    if matches:
-        assert wrapper.returncode == 0, errors
-        assert output == "lease taken\n"
-        lease = json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))
-        assert (lease["tool"], lease["account"]) == ("claude", "codex-a")
-    else:
-        assert wrapper.returncode == 1
-        assert "does not match this launch" in errors
-        assert not lease_path(tmp_path).exists()
+    assert wrapper.returncode == 0, errors
+    assert output == "lease taken\n"
+    lease = json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))
+    assert (lease["tool"], lease["account"]) == ("claude", "codex-a")
 
 
-@pytest.mark.parametrize("options", [[], ["--tool", "codex"], ["--account", "codex-a"]])
-def test_lease_take_without_launcher_requires_new_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str]) -> None:
+def test_lease_take_without_launcher_requires_new_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LEGION_HOME", str(tmp_path))
     result = subprocess.run(
-        [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "lease", "take", *options],
+        [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "lease", "take"],
         cwd=tmp_path,
         capture_output=True,
         text=True,

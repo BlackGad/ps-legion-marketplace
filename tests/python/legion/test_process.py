@@ -57,7 +57,7 @@ def test_own_owner_is_an_ancestor_or_refused() -> None:
     # In a container the chain can hold only shells and launchers; then the refusal is the right answer.
     chain = ancestors(os.getpid())
     if not any(not _process.is_skipped(item.name) for item in chain):
-        with pytest.raises(LookupError, match="pass --process-id"):
+        with pytest.raises(LookupError, match="cannot find the agent session process"):
             owner_process()
         return
     assert owner_process().pid in {item.pid for item in chain}
@@ -95,7 +95,7 @@ def test_legion_launcher_chain_finds_the_agent() -> None:
 
 def test_shell_only_chain_is_refused() -> None:
     lookup = table((10, 9, "python", 30), (9, 8, "bash", 20), (8, 7, "zsh", 10))
-    with pytest.raises(LookupError, match="pass --process-id"):
+    with pytest.raises(LookupError, match="cannot find the agent session process"):
         owner_process(10, lookup)
 
 
@@ -103,7 +103,7 @@ def test_reused_parent_pid_ends_the_chain() -> None:
     # Pid 9 now belongs to a process started after its "child", so it is not the real parent.
     lookup = table((10, 9, "python", 30), (9, 8, "claude", 40), (8, 1, "codex", 5))
     assert ancestors(10, lookup) == []
-    with pytest.raises(LookupError, match="pass --process-id"):
+    with pytest.raises(LookupError, match="cannot find the agent session process"):
         owner_process(10, lookup)
 
 
@@ -128,7 +128,7 @@ def test_windows_parent_started_after_its_child_ends_the_chain(monkeypatch: pyte
 
 def test_reused_pid_behind_a_shell_is_refused() -> None:
     lookup = table((10, 9, "python", 30), (9, 8, "bash", 20), (8, 1, "claude", 25))
-    with pytest.raises(LookupError, match="pass --process-id"):
+    with pytest.raises(LookupError, match="cannot find the agent session process"):
         owner_process(10, lookup)
 
 

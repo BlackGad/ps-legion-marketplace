@@ -507,7 +507,6 @@ def lease() -> None:
 
 
 _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=None, help="the repository (default: current folder)")
-_process_option = click.option("--process-id", type=int, help="optional assertion of the launched Claude or Copilot client's PID")
 
 
 # Prints the lease message, or its refusal on stderr with exit code 1.
@@ -523,14 +522,11 @@ def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
 
 @lease.command("take", help="Take the lease for this session; a stale lease is replaced")
 @_repo_option
-@click.option("--tool", help="the owner tool (defaults to the launched session's tool)")
-@click.option("--account", help="the owner account (defaults to the launched session's account)")
-@_process_option
 @click.pass_context
-def lease_take(context: click.Context, repo: Optional[Path], tool: Optional[str], account: Optional[str], process_id: Optional[int]) -> None:
+def lease_take(context: click.Context, repo: Optional[Path]) -> None:
     from legion.services.repository import _lease
 
-    _report_lease(context, lambda: _lease.take(repo or Path.cwd(), _home.legion_home(context.meta["session_home"]), tool, account, process_id))
+    _report_lease(context, lambda: _lease.take(repo or Path.cwd(), _home.legion_home(context.meta["session_home"])))
 
 
 @lease.command("status", help="Print free, held, stale or foreign")
@@ -543,12 +539,11 @@ def lease_status(repo: Optional[Path]) -> None:
 
 @lease.command("release", help="Release the lease if this session holds it")
 @_repo_option
-@_process_option
 @click.pass_context
-def lease_release(context: click.Context, repo: Optional[Path], process_id: Optional[int]) -> None:
+def lease_release(context: click.Context, repo: Optional[Path]) -> None:
     from legion.services.repository import _lease
 
-    _report_lease(context, lambda: _lease.release(repo or Path.cwd(), process_id))
+    _report_lease(context, lambda: _lease.release(repo or Path.cwd()))
 
 
 @main.command("dismiss", help="Release this repository from the legion: remove what setup added, then .legion/")

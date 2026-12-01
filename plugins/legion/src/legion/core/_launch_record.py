@@ -2,11 +2,17 @@
 
 import os
 import re
+import socket
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
+from psutil import Process
+
+from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import run_folder
-from legion.core._lease_record import Lease
+from legion.core._lease_record import Lease, round_trip
+from legion.core._run import is_member
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
 
@@ -16,9 +22,23 @@ def launch_path(home: Path, launch_id: str) -> Path:
 
 
 def requesting_launch_id() -> str:
-    if os.environ.get("LEGION_ROLE", "").lower() == "member" or os.environ.get("LEGION_TASK"):
+    if is_member(os.environ):
         return ""
     return os.environ.get(LAUNCH_ID, "")
+
+
+def publish_launch(launch: Path, identity: Process, tool: str, account: str, started: datetime, *, shim: bool) -> None:
+    receipt = Lease(
+        tool=tool,
+        account=account,
+        pid=identity.pid,
+        process_started_at=datetime.fromtimestamp(identity.create_time(), UTC),
+        host=socket.gethostname(),
+        started_at=round_trip(started) + "+00:00",
+        launch_id=launch.stem,
+        shim=shim,
+    )
+    atomic_write_bytes(launch, receipt.to_json().encode(), keep_mode=False)
 
 
 def read_launch(home: Path, launch_id: str) -> Lease | None:

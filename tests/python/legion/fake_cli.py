@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -103,15 +102,8 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
         project.mkdir(parents=True, exist_ok=True)
         (project / f"{args[1]}.jsonl").touch()
     home = Path(shell["LEGION_HOME"])
-    lease_command = [*legion, "--home", str(home), "lease", "take"]
-    identity = ["--tool", tool, "--account", f"{tool}1"]
-    if resumed:
-        instructions = args[-1]
-        command = re.search(r"`(legion lease take[^`]*)`", instructions)
-        if command:
-            identity = shlex.split(command[1].replace("<tool>", tool).replace("<id>", f"{tool}1"))[3:]
     subprocess.run(
-        [*lease_command, *identity],
+        [*legion, "--home", str(home), "lease", "take"],
         check=True,
         env=shell,
     )

@@ -51,7 +51,7 @@ def state(repo: Path) -> LeaseState:
     if lease.host and not same_host(lease.host):
         return LeaseState("foreign", lease)
     if not lease.host or lease.pid <= 0 or lease.process_started_at is None:
-        return LeaseState("held" if lease.launch_id else "stale", lease)
+        return LeaseState("stale", lease)
     ended = not lease.shim and process_matches(lease.pid, lease.process_started_at) is False
     return LeaseState("stale" if ended else "held", lease)
 
@@ -73,33 +73,28 @@ def require_holder(repo: Path) -> Lease:
     raise LeaseError("Run self-update from the session holding the overseer lease")
 
 
-def _check_options(lease: Lease, tool: str | None, account: str | None, pid: int | None) -> None:
-    if (tool is not None and tool != lease.tool) or (account is not None and account != lease.account):
-        raise LeaseError("the tool or account does not match this launch")
-    if pid is not None and (lease.tool == "codex" or lease.shim or lease.pid != pid or lease.process_started_at is None or process_matches(pid, lease.process_started_at) is not True):
-        raise LeaseError("cannot verify --process-id as this launch's client; omit it")
-
-
 # Take the owner's lock; replace only a stale lease.
-def take(repo: Path, home: Path, tool: str | None = None, account: str | None = None, process_id: int | None = None) -> str:
+def take(repo: Path, home: Path) -> str:
     path = lease_path(repo)
     with guard(repo):
         current = state(repo)
         found = current.lease
         if current.state == "held" and found is not None and _is_holder(found):
-            _check_options(found, tool, account, process_id)
             return "skip: lease take (already done)"
         if current.state == "foreign" and found is not None:
             raise LeaseError(f"lease from host {found.host}; ask the owner")
         launch = read_launch(home, requesting_launch_id())
-        if launch is None or not same_host(launch.host) or launch.pid <= 0 or launch.process_started_at is None:
-            raise LeaseError("Start or resume this session through Legion to take the lease.")
-        if not launch.shim and process_matches(launch.pid, launch.process_started_at) is False:
+        if (
+            launch is None
+            or not same_host(launch.host)
+            or launch.pid <= 0
+            or launch.process_started_at is None
+            or (not launch.shim and process_matches(launch.pid, launch.process_started_at) is False)
+        ):
             raise LeaseError("Start or resume this session through Legion to take the lease.")
         thread = os.environ.get("CODEX_THREAD_ID") if launch.tool == "codex" else None
         if launch.tool == "codex" and not thread:
             raise LeaseError("Start or resume this Codex conversation through Legion to take the lease.")
-        _check_options(launch, tool, account, process_id)
         if current.state == "held" and found is None:
             raise LeaseError("lease is being written or cannot be read; retry, or check its permissions")
         if current.state == "held" and found is not None:
@@ -116,7 +111,7 @@ def take(repo: Path, home: Path, tool: str | None = None, account: str | None = 
 
 
 # Release only this session's lease, including when its client's lifetime is uncertain.
-def release(repo: Path, process_id: Optional[int] = None) -> str:
+def release(repo: Path) -> str:
     path = lease_path(repo)
     if not path.exists():
         return "skip: lease release (already done)"
@@ -126,7 +121,6 @@ def release(repo: Path, process_id: Optional[int] = None) -> str:
             return "skip: lease release (already done)"
         found = current.lease
         if found is not None and _is_holder(found):
-            _check_options(found, None, None, process_id)
             if not _remove(path):
                 raise LeaseError("lease change in progress in another session; retry")
             if os.name == "posix":

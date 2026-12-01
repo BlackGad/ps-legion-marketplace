@@ -48,8 +48,8 @@ Run repository-scoped commands from the repository unless the command accepts `-
 | Command | Contract |
 | --- | --- |
 | `legion lease status [--repo <path>]` | Prints `free`, `held`, `stale` or `foreign`. |
-| `legion lease take [--repo <path>] [--tool <tool>] [--account <id>] [--process-id <pid>]` | Takes a free or stale lease from a Legion-launched session. Optional tool and account must match the launch. |
-| `legion lease release [--repo <path>] [--process-id <pid>]` | Releases the calling session's lease. For Claude and Copilot, `--process-id` is an optional assertion of the verified client on take or release. |
+| `legion lease take [--repo <path>]` | Takes a free or stale lease using the calling session's launch receipt. |
+| `legion lease release [--repo <path>]` | Releases the calling session's lease. |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Checks commits after the base and optionally the proposed PR body. Requires Git `user.email`. |
 | `legion install [--source <source>] [--ref <release-or-main>] [--dry-run] [--yes]` | Installs for available targets. |
 | `legion update [--source <source>] [--ref <release-or-main>] [--dry-run] [--yes]` | Updates registered targets. `legion update --check [--force]` checks for a release. |
@@ -86,7 +86,7 @@ Run repository-scoped commands from the repository unless the command accepts `-
 - Repository `.legion/` contains `configuration/`, `scripts/`, `state/`, and local `docs/` and `temp/`. Private is the default and keeps its own Git history inside `.legion/`. Shared tracks configuration, scripts and state in the code repository. [Project schema](plugins/legion/schemas/project.schema.json)
 - `LEGION_LAUNCH_ID` is issued for each interactive launch and cleared for member and arbitrary account runs. The lease checks this ID and, for Codex, `CODEX_THREAD_ID` from the original conversation on repeated take, release, dismiss and self-update. A missing launch requires starting or resuming through Legion.
 - `LEGION_HOME` is a home path supplied to launched sessions. The hook uses it for home lookup, and lease identity and self-update accept it as a fallback to explicit `--home`. For other CLI commands against an alternate home, pass `--home` explicitly.
-- `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. In MCP, either marker alone blocks account status, limits and strategy writes. Members can read goals and backlog.
+- `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. Either marker alone blocks launch ID issuance and use, suppresses channel warnings in CLI status, and blocks MCP account status, limits and strategy writes. Members can read goals and backlog.
 - Worker processes have the owner's full user rights. Respect the assigned worktree and resume a conversation on its original account and repository. Repeatable setup and installation steps skip work that is already done.
 
 ## Errors and handling

@@ -22,6 +22,7 @@ from pydantic import TypeAdapter
 
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
+from legion.core._run import is_member
 from legion.services.limits import AccountLimits
 from legion.services.status import StatusReport
 from legion.services.strategy import StrategyError, Target
@@ -35,7 +36,7 @@ STOP_GRACE_SECONDS = 2.0
 
 # Members never use status, limits or the strategy writes; they may read goals and the backlog.
 def _refuse_member(message: str = "Legion members do not use MCP tools") -> None:
-    if os.environ.get("LEGION_ROLE") == "member" or os.environ.get("LEGION_TASK"):
+    if is_member(os.environ):
         raise ValueError(message)
 
 

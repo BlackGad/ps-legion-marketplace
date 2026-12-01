@@ -195,7 +195,7 @@ def test_repository_requires_complete_tracked_scaffold_and_inner_private_history
     before = snapshot(legion)
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   lease: held   handoff: yes"
     assert snapshot(legion) == before
-    assert _lease.release(tmp_path, os.getpid()) == "lease released"
+    assert _lease.release(tmp_path) == "lease released"
 
 
 def test_repository_git_probe_is_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -288,7 +288,9 @@ def test_channel_account_path_matching(channel_session: tuple[PersonalisationSet
 
 
 # Moved assertions 9-16: connected, unknown, unreadable and ambiguous sessions are silent.
-@pytest.mark.parametrize("reason", ["connected", "runtime", "case-sensitive-tool", "other-account", "member", "unmatched", "unsupported", "empty", "ambiguous", "no-config", "no-launch", "bad-launch"])
+@pytest.mark.parametrize(
+    "reason", ["connected", "runtime", "case-sensitive-tool", "other-account", "member-role", "member-task", "unmatched", "unsupported", "empty", "ambiguous", "no-config", "no-launch", "bad-launch"]
+)
 def test_uncertain_or_connected_sessions_are_silent(channel_session: tuple[PersonalisationSettings, Path, list[ToolDescriptor]], monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
     owner, home, tools = channel_session
     if reason == "connected":
@@ -297,8 +299,9 @@ def test_uncertain_or_connected_sessions_are_silent(channel_session: tuple[Perso
         monkeypatch.setattr(_status, "_session", lambda: ("node" if reason == "runtime" else "Claude", "--resume"))
     elif reason == "other-account":
         owner.channels[0].accounts = ["codex-a"]
-    elif reason == "member":
+    elif reason == "member-role":
         monkeypatch.setenv("LEGION_ROLE", "member")
+    elif reason == "member-task":
         monkeypatch.setenv("LEGION_TASK", "task.md")
     elif reason == "unmatched":
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "unknown"))
