@@ -40,6 +40,8 @@ WINDOWS = sys.platform == "win32"
 SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
 PARENT_VARIABLES = ("NO_COLOR", "TERM", "CLAUDECODE", "CLAUDE_CODE_*", "LEGION_ROLE", "LEGION_TASK", "TELEGRAM_STATE_DIR", "TELEGRAM_BOT_TOKEN")
 CONVERSATION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+HANDOFF = Path(".legion/state/handoff.md")
+RESULT = Path(".legion/temp/self-update.log")
 
 
 class OverseerError(Exception):
@@ -332,7 +334,7 @@ def run(
     return code
 
 
-def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None) -> tuple[LastLaunch, Launch, str]:
+def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None) -> LastLaunch:
     saved = load_last(repo, home)
     if saved is None or saved.account != lease.account or saved.launch_id != lease.launch_id:
         raise ValueError("The saved launch does not match this overseer lease")
@@ -357,23 +359,21 @@ def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None)
     if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
         raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
     launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home)
-    return saved.model_copy(update={"session": session, "launch_id": launch.launch_id}), launch, lease.tool
+    return saved.model_copy(update={"session": session, "launch_id": launch.launch_id})
 
 
-def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callable[[str, Callable[[], int | None]], None], runtime: Path) -> None:
-    launch.arguments[-1] = prompt
+def relaunch(repo: Path, launch_id: str, line: str, launcher: list[str], observe: Callable[[str, Callable[[], int | None]], None], runtime: Path) -> None:
     if WINDOWS:
         print(line, flush=True)
-    payload = base64.urlsafe_b64encode(launch.model_dump_json().encode("utf-8")).decode("ascii")
     marker = runtime / "overseer.runtime"
-    command = _run.supervise_runtime(marker, [sys.executable, "-m", __name__, str(repo), payload], terminal=not WINDOWS)
+    command = _run.supervise_runtime(marker, [*launcher, "_resume-overseer"], terminal=not WINDOWS)
     try:
         child = subprocess.Popen(command, cwd=repo)
     except BaseException:
         marker.unlink(missing_ok=True)
         raise
     try:
-        observe(launch.launch_id, child.poll)
+        observe(launch_id, child.poll)
     except BaseException:
         with suppress(psutil.Error, OSError):
             _process.end_tree(psutil.Process(child.pid))
@@ -383,6 +383,27 @@ def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callab
         raise
 
 
-# The new terminal runs this already prepared launch; selection and saving happen only in its parent.
+def resume_saved(repo: Path, home: Path) -> int:
+    saved = load_last(repo, home)
+    if saved is None or not saved.launch_id or not saved.session:
+        raise OverseerError("No saved overseer launch to resume after self-update")
+    result = repo / RESULT
+    if not _home.owner_path_safe(result, repo):
+        raise OverseerError("The self-update log path contains a link")
+    with result.open(encoding="utf-8") as stream:
+        line = stream.readline().strip()
+    if not line:
+        raise OverseerError("The self-update log has no result line")
+    settings = _settings_io.load(home)
+    agent = _channel.require_agent(settings, saved.account)
+    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), saved.session, True, repo, home)
+    launch.launch_id = saved.launch_id
+    launch.arguments[-1] = (
+        f"{line} Continue as the overseer. Run `legion lease take` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
+    )
+    return start_launch(repo, launch, in_place=True)
+
+
+# A regular Windows Terminal tab runs the launch prepared by its parent.
 if __name__ == "__main__":
     raise SystemExit(start_launch(Path(sys.argv[1]), Launch.model_validate_json(base64.urlsafe_b64decode(sys.argv[2])), in_place=True))
