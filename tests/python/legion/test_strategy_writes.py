@@ -356,51 +356,24 @@ def test_task_write_refuses_external_tag(repo: Path, mode: Mode, action: str) ->
 
 
 @pytest.mark.parametrize(
-    ("tool", "arguments", "cli", "companion"),
+    ("tool", "arguments", "companion"),
     [
-        (
-            "goals_write",
-            {"item": {"title": "New goal"}, "target": {"kind": "goal"}},
-            ("goals", "add", "New goal"),
-            "goals/{id}/goal.md",
-        ),
+        ("goals_write", {"item": {"title": "New goal"}, "target": {"kind": "goal"}}, "goals/{id}/goal.md"),
         (
             "goals_write",
             {"item": {"title": "New milestone"}, "target": {"kind": "milestone", "goalId": GOAL}},
-            ("goals", "add", "New milestone", "--kind", "milestone", "--goal-id", GOAL),
             f"goals/{GOAL}/milestones/{{id}}/milestone.md",
         ),
-        (
-            "backlog_write",
-            {"item": {"title": "Idea", "origin": "owner", "reason": "later"}},
-            ("backlog", "add", "Idea", "--origin", "owner", "--reason", "later"),
-            "backlog/{id}.md",
-        ),
+        ("backlog_write", {"item": {"title": "Idea", "origin": "owner", "reason": "later"}}, "backlog/{id}.md"),
     ],
     ids=["goal", "milestone", "backlog"],
 )
-@pytest.mark.parametrize("boundary", ["mcp", "cli"])
-def test_add_saves_owner_intent(
-    repo: Path,
-    mode: Mode,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    tool: str,
-    arguments: dict[str, Any],
-    cli: tuple[str, ...],
-    companion: str,
-    boundary: str,
-) -> None:
+def test_add_saves_owner_intent(repo: Path, mode: Mode, tool: str, arguments: dict[str, Any], companion: str) -> None:
     owner = owner_of(repo, mode)
     before, head = snapshot(repo), git(owner, "rev-parse", "HEAD")
-    monkeypatch.chdir(repo)
     reason = "later" if tool == "backlog_write" else "It helps new users."
-    for mcp_intent, cli_intent in (({}, ()), ({"intent": " \t\n "}, ("--intent", " \t\n "))):
-        if boundary == "mcp":
-            refuse(repo, tool, "pass the owner's shaped words in intent", action="add", **arguments, **mcp_intent)
-        else:
-            assert run(["--home", str(repo.parent / "home"), *cli, *cli_intent]) == 1
-            assert capsys.readouterr().err == "Error: pass the owner's shaped words in intent (--intent on the CLI)\n"
+    for mcp_intent in ({}, {"intent": " \t\n "}):
+        refuse(repo, tool, "pass the owner's shaped words in intent", action="add", **arguments, **mcp_intent)
         assert snapshot(repo) == before
         assert git(owner, "rev-parse", "HEAD") == head
         assert git(owner, "status", "--porcelain") == ""
@@ -408,8 +381,7 @@ def test_add_saves_owner_intent(
     intent = "Give users an example.\nKeep it short."
     if tool == "goals_write":
         arguments = {**arguments, "why": reason}
-        cli = (*cli, "--why", reason)
-    result = write(repo, tool, action="add", **arguments, intent=intent) if boundary == "mcp" else listed(repo, capsys, *cli, "--intent", intent)
+    result = write(repo, tool, action="add", **arguments, intent=intent)
     assert git(owner, "rev-parse", "HEAD^") == head
     path = Path(result["markdown"])
     assert path == repo / ".legion/state" / companion.format(id=result["item"]["id"])

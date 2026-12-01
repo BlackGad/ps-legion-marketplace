@@ -42,7 +42,6 @@ Run repository-scoped commands from the repository unless the command accepts `-
 | `legion goals show <id-or-unique-title-part> [--all] [--json]` | [Goal detail](plugins/legion/schemas/goal-show.schema.json) |
 | `legion backlog list [--all] [--json]` | [Backlog list](plugins/legion/schemas/backlog-list.schema.json) |
 | `legion backlog show <id> [--all] [--json]` | Same schema as backlog list. The response carries the match in `items` or `closed`. |
-| `legion goals add <title>` / `legion backlog add <title>` | `--json` returns `item` and, when created, `markdown`. See [strategy commands and tools](docs/reference.md#strategy-commands-and-tools) for options. |
 
 `--all` includes closed summaries from history. Status and limits have no standalone schema files. Use JSON status for the read contract. Text status can finish setup steps after a version change.
 

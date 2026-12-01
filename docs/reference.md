@@ -182,7 +182,6 @@ These are the main commands; `legion help` lists all of them:
 | `legion status` | Show accounts, outlanders, channels, knowledge, this repository and one strategy line (current goal, milestone and tasks, what it waits on, backlog count) |
 | `legion goals list` / `legion goals show <id-or-title-part>` | List goals with the current goal and milestone expanded, or show one goal with its milestones and queue. Both accept `--json` and `--all` |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests, ordered first, or show one. Both accept `--json` and `--all` |
-| `legion goals add <title>` / `legion backlog add <title>` | Add strategy items from the repository. See [strategy commands and tools](#strategy-commands-and-tools) for the options |
 | `legion [--no-channel]` | Start the overseer here, set up if needed; resumes the last conversation (see [launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)) |
 | `legion pick [--no-channel]` | Choose which account leads the overseer |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
@@ -204,13 +203,7 @@ The MCP read tools `goals` and `backlog` return the same JSON as the correspondi
 
 Strategy writes create, edit, move, reorder or close work. Picking up a backlog item creates linked work and closes the parked request in the same commit. If a tool says `changed since you read it; read it again`, refresh the item before retrying. See the [MCP action guide](../plugins/legion/skills/legion-overseer/references/read-tools.md#strategy).
 
-When adding a backlog item, goal or milestone, pass the owner's shaped words as `intent` in MCP or `--intent` on the command line. The tool commits the item and its editable Markdown companion together. The companion starts with the quoted intent, followed by the backlog's `item.reason` or the goal or milestone's `why` when supplied. Tasks have no companion.
-
-- `legion backlog add <title> --origin <origin> --reason <reason> --intent <words>` parks a request.
-- `legion goals add <title> --intent <words> [--why <reason>]` creates a goal. Add `--kind milestone --goal-id <id>` for a milestone.
-- `legion goals add <title> --kind task --goal-id <id> --milestone-id <id> --number <number>` adds a numbered task.
-
-Both add commands accept `--json`. With JSON output, the result includes `item` and, when created, the `markdown` path.
+When adding a backlog item, goal or milestone, pass the owner's shaped words as `intent`. The tool commits the item and its editable Markdown companion together. The companion starts with the quoted intent, followed by the backlog's `item.reason` or the goal or milestone's `why` when supplied. Tasks have no companion.
 
 `goals_write move` takes a destination `target.goalId` for a milestone. Keep its current parent in `item.goalId`. The milestone and its tasks keep their IDs and update parent IDs and revisions. The milestone leaves the old goal's order, enters the new goal unordered, and keeps its task order. To extract a milestone, add its new goal first.
 

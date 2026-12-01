@@ -638,7 +638,7 @@ def write(
     shaped = (intent or "").strip()
     if action == "add" and kind != "task":
         if not shaped:
-            raise StrategyError("pass the owner's shaped words in intent (--intent on the CLI)")
+            raise StrategyError("pass the owner's shaped words in intent")
     elif intent is not None:
         raise StrategyError("intent is only used when adding a backlog item, goal or milestone")
     with _locked(repo):

@@ -5,7 +5,6 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import (
-    TYPE_CHECKING,
     Any,
     Literal,
     Optional,
@@ -15,9 +14,6 @@ import click
 
 from legion.core import _home, _plugin
 from legion.core._plugin import DEFAULT_SOURCE
-
-if TYPE_CHECKING:
-    from legion.services.strategy import Target
 
 
 def _show_version(context: click.Context, _parameter: click.Parameter, value: bool) -> None:
@@ -364,53 +360,11 @@ def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], 
 
 _JSON = click.option("--json", "as_json", is_flag=True, help="Print the typed result as JSON.")
 _ALL = click.option("--all", "all_items", is_flag=True, help="Also read closed items from history.")
-_INTENT = click.option("--intent", help="The owner's shaped words for a backlog item, goal or milestone.")
 
 
-def _strategy_add(group: Literal["goals", "backlog"], item: dict[str, object], intent: Optional[str], as_json: bool, *, target: Optional["Target"] = None, why: Optional[str] = None) -> None:
-    import json
-
-    from legion.services import strategy
-
-    try:
-        result = strategy.write(Path.cwd(), group, "add", item, why, target, intent=intent)
-    except strategy.StrategyError as error:
-        raise click.ClickException(str(error)) from None
-    if as_json:
-        click.echo(json.dumps(result, ensure_ascii=False))
-    else:
-        click.echo(f'Added "{item["title"]}".')
-
-
-@main.group(help="Read and add goals, milestones and tasks")
+@main.group(help="Read goals, milestones and tasks")
 def goals() -> None:
     pass
-
-
-@goals.command("add", help="Add a goal, milestone or numbered task")
-@click.argument("title")
-@click.option("--kind", type=click.Choice(["goal", "milestone", "task"]), default="goal", show_default=True)
-@click.option("--goal-id", help="Parent goal for a milestone or task.")
-@click.option("--milestone-id", help="Parent milestone for a task.")
-@click.option("--number", help="Fixed plan number for a task.")
-@click.option("--why", help="Reason for creating the goal or milestone.")
-@_INTENT
-@_JSON
-def goals_add(
-    title: str,
-    kind: Literal["goal", "milestone", "task"],
-    goal_id: Optional[str],
-    milestone_id: Optional[str],
-    number: Optional[str],
-    why: Optional[str],
-    intent: Optional[str],
-    as_json: bool,
-) -> None:
-    from legion.services.strategy import Target
-
-    fields = {key: value for key, value in {"goalId": goal_id, "milestoneId": milestone_id, "number": number}.items() if value is not None}
-    target = Target.model_validate({"kind": kind, **fields})
-    _strategy_add("goals", {"title": title}, intent, as_json, target=target, why=why)
 
 
 @goals.command("list", help="List goals in order; the current goal and milestone are expanded")
@@ -434,19 +388,9 @@ def goals_show(goal: str, as_json: bool, all_items: bool) -> None:
     _print_strategy(lambda: strategy.goals_show(Path.cwd(), goal, all_items), _view.goal_show_lines, as_json)
 
 
-@main.group(help="Read and add parked requests and scope that was cut")
+@main.group(help="Read parked requests and scope that was cut")
 def backlog() -> None:
     pass
-
-
-@backlog.command("add", help="Park a request in the backlog")
-@click.argument("title")
-@click.option("--origin", required=True, help="Where the request came from.")
-@click.option("--reason", required=True, help="Why the request is parked.")
-@_INTENT
-@_JSON
-def backlog_add(title: str, origin: str, reason: str, intent: Optional[str], as_json: bool) -> None:
-    _strategy_add("backlog", {"title": title, "origin": origin, "reason": reason}, intent, as_json)
 
 
 @backlog.command("list", help="List backlog items: ordered first, then not ordered")
