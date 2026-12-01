@@ -207,7 +207,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion pick [--no-channel]` | Choose which account leads the overseer |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
 | `legion limits [--id <id>] [--json]` | Show live members and the last usage reading with its age. Repeat `--id` to select accounts. JSON requires explicit IDs |
-| `legion limits --id <id> --ping [--timeout <seconds>]` | Check one account. Sends a real prompt that can consume quota, or checks the Azure token for Foundry |
+| `legion limits --id <id> --ping [--timeout <seconds>]` | Check one account. Sends a real prompt in a disposable working folder that Legion cleans up when the probe ends, or checks the Azure token for Foundry. The prompt can consume quota |
 | `legion lease take\|status\|release` | Take, check or release this repository's overseer lease; the overseer skill runs it |
 | `legion install [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Install legion in the available CLI targets and set up the legion command with uv |
 | `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update every listed target along the registered marketplace track (release or `main`). One question covers them all, and `--yes` skips it. On Windows, run from a terminal after closing the Legion session. Registered processes exit before uv replaces the command |
@@ -238,6 +238,7 @@ The owner command also accepts these account, channel and repository verbs:
 | `legion channel add --id <id> --kind telegram --target <chat> --account <account>` | Bind a Telegram destination to an account |
 | `legion channel check --kind telegram --account <account>` | Show channel prerequisites without launching a tool |
 | `legion channel remove --id <id>` | Remove a channel binding |
+| `legion telegram menu [--account <id>]` | Set the bot's command menu |
 | `legion repository setup --repo <path> [--mode shared] [--gate <command>] [--rules-file <file>]` | Set up repository orchestration |
 | `legion dismiss [--yes]` | Release this repository from the legion and report the results |
 
@@ -266,6 +267,12 @@ Manage accounts through the account's tool skill. See the shared [terms](../plug
 Run `legion check push --repo . --base <ref>` before pushing. Use a ref or commit that refers to the last commit you want to exclude. The command checks each commit in `<ref>..HEAD` for `Co-Authored-By:` trailers, `Generated with` footers, and an author email different from the repository's effective `git config user.email`. Add `--body <file>` to check the proposed pull request body for the same footer before publishing it.
 
 The check is read-only. It prints one line per finding and exits 1 if it finds any. A clean check prints `push check: ok` and exits 0. Set `user.email` before running the check.
+
+### Telegram command menu
+
+Run `legion telegram menu` after pairing the bot or after allowing a new chat. The command uses the active `TELEGRAM_STATE_DIR` when set. Otherwise, it uses `channels/telegram` under `CLAUDE_CONFIG_DIR` or under `~/.claude` by default. Pass `--account <id>` to use `channels/telegram` under that account's configured directory.
+
+Legion reads the bot token from the selected folder's `.env` in-process and keeps it out of the output. It compares the five fixed commands against the bot's default menu and the menu for each chat in `access.json` under `allowFrom`. A chat-specific menu takes precedence over the private-chat menu the Telegram plugin sets on startup. Legion updates only scopes that differ and ends with `set: telegram menu` or `skip: telegram menu (already done)`.
 
 ## Modes
 

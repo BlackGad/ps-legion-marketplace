@@ -3,6 +3,7 @@ import re
 import struct
 
 from conftest import REPO
+from legion.services.channels._telegram import _MENU_COMMANDS
 
 SKILL = REPO / "plugins/legion/skills/legion-telegram"
 
@@ -27,3 +28,12 @@ def test_send_examples_keep_distinct_targets_and_explicit_formats() -> None:
     formats = (SKILL / "references/formats.md").read_text(encoding="utf-8").lower()
     assert "default each independently" in formats
     assert "format the notes name stays" in formats
+
+
+def test_menu_commands_in_communication_and_the_skill_match_the_code() -> None:
+    communication = (REPO / "plugins/legion/skills/legion-overseer/references/communication.md").read_text(encoding="utf-8")
+    line = re.search(r"(?m)^A channel message that is exactly one menu command.*$", communication)
+    assert line
+    assert re.findall(r"`/(\w+)`", line[0]) == [item["command"] for item in _MENU_COMMANDS]
+    assert "legion telegram menu" in (SKILL / "references/connect.md").read_text(encoding="utf-8")
+    assert "command menu" in (SKILL / "SKILL.md").read_text(encoding="utf-8")

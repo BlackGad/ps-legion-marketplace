@@ -72,9 +72,13 @@ The overseer tracks a small request as one task in **Side work → Small request
 
 Say “Park better slug examples for later.” The overseer saves your words and why the request is waiting. At the next planning discussion it explains where the request fits. Say “Pick up Better slug examples as a milestone” to create linked work and save a receipt for the original request. Use `legion goals list`, `legion backlog list` or `legion status` to see where things stand. Open dropped tasks are labeled in goal listings. See [strategy commands and tools](docs/reference.md#strategy-commands-and-tools).
 
-`legion limits` shows live members per account and the age of the last saved Claude or Codex reading. Renaming an account carries its reading forward. Removing an account clears its reading. The usual check sends no prompt. Use `legion limits --id <id> --ping` for a fresh check of one account. A ping can consume quota and ends with a short result in text mode.
+`legion limits` shows live members per account and the age of the last saved Claude or Codex reading. Renaming an account carries its reading forward. Removing an account clears its reading. The usual check sends no prompt. Use `legion limits --id <id> --ping` for a fresh check of one account. A subscription ping uses a disposable working folder and can consume quota. Text mode ends with a short result.
 
 Before pushing, run `legion check push --repo . --base <ref>` to check commit attribution. Add `--body <file>` to check the proposed pull request text too. See [push check](docs/reference.md#push-check).
+
+## Telegram
+
+After pairing the bot, run `legion telegram menu` from the connected session to set up Legion's five one-tap commands. Run it again after allowing a new chat. See the [Telegram command menu guide](docs/reference.md#telegram-command-menu) to select a specific account.
 
 ## Knowledge
 

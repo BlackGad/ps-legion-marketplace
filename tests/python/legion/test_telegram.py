@@ -3,6 +3,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
@@ -119,6 +120,121 @@ def test_bad_channel_id_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
 
 def use_transport(monkeypatch: pytest.MonkeyPatch, handler: Callable[[httpx.Request], httpx.Response]) -> None:
     monkeypatch.setattr(_telegram, "https_client", lambda timeout: https_client(timeout, httpx.MockTransport(handler)))
+
+
+@pytest.fixture
+def menu_account(tmp_path: Path) -> Path:
+    settings = tmp_path / ".legion" / "configuration" / "personalisation.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(
+        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-a", "tool": "claude", "configDir": "~/my-claude"}], "channels": []}),
+        encoding="utf-8",
+    )
+    folder = tmp_path / "my-claude" / "channels" / "telegram"
+    folder.mkdir(parents=True)
+    (folder / ".env").write_text(f'TELEGRAM_BOT_TOKEN="{BOT_KEY}"\n', encoding="utf-8")
+    (folder / "access.json").write_text(json.dumps({"allowFrom": ["42", -100]}), encoding="utf-8")
+    return folder
+
+
+@pytest.mark.usefixtures("menu_account")
+def test_cli_menu_sets_default_and_each_allowed_chat_and_skips_matching_scopes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[tuple[str, dict[str, str | int]]] = []
+    menus: dict[int | str, list[dict[str, str]]] = {}
+    commands = [
+        {"command": "where", "description": "Where we are"},
+        {"command": "goals", "description": "Goals and tasks"},
+        {"command": "backlog", "description": "Backlog"},
+        {"command": "limits", "description": "Limits left"},
+        {"command": "continue", "description": "Continue"},
+    ]
+
+    def bot(request: httpx.Request) -> httpx.Response:
+        prefix, method = request.url.path.rsplit("/", 1)
+        assert request.method == "POST"
+        assert prefix == f"/bot{BOT_KEY}"
+        fields = parse_qs(request.content.decode())
+        scope = json.loads(fields["scope"][0])
+        key = scope.get("chat_id", scope["type"])
+        calls.append((method, scope))
+        if method == "getMyCommands":
+            return httpx.Response(200, json={"ok": True, "result": menus.get(key, [])})
+        assert method == "setMyCommands"
+        menus[key] = json.loads(fields["commands"][0])
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    use_transport(monkeypatch, bot)
+    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "another-bot"))
+    args = ["--home", str(tmp_path), "telegram", "menu", "--account", "claude-a"]
+    scopes = [{"type": "default"}, {"type": "chat", "chat_id": 42}, {"type": "chat", "chat_id": -100}]
+
+    assert run(args) == 0
+    assert calls == [(method, scope) for scope in scopes for method in ("getMyCommands", "setMyCommands")]
+    assert menus == {"default": commands, 42: commands, -100: commands}
+    captured = capsys.readouterr()
+    assert captured.out.splitlines()[-1] == "set: telegram menu"
+    assert captured.err == ""
+    assert BOT_KEY not in captured.out
+
+    calls.clear()
+    assert run(args) == 0
+    assert calls == [("getMyCommands", scope) for scope in scopes]
+    captured = capsys.readouterr()
+    assert captured.out.splitlines()[-1] == "skip: telegram menu (already done)"
+    assert captured.err == ""
+    assert BOT_KEY not in captured.out
+
+    calls.clear()
+    menus[42] = []
+    assert run(args) == 0
+    assert [scope for method, scope in calls if method == "setMyCommands"] == [scopes[1]]
+    assert capsys.readouterr().out.splitlines()[-1] == "set: telegram menu"
+
+
+@pytest.mark.parametrize("source", ["session", "claude-config", "default"])
+@pytest.mark.parametrize("env_contents", [None, 'OTHER=value\nTELEGRAM_BOT_TOKEN=""\n'])
+def test_cli_menu_missing_token_is_one_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], source: str, env_contents: str | None) -> None:
+    def unexpected(_request: httpx.Request) -> httpx.Response:
+        pytest.fail("the command contacted Telegram without a token")
+
+    use_transport(monkeypatch, unexpected)
+    monkeypatch.delenv("TELEGRAM_STATE_DIR", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    if source == "session":
+        folder = tmp_path / "channel-bot"
+        monkeypatch.setenv("TELEGRAM_STATE_DIR", str(folder))
+    elif source == "claude-config":
+        config = tmp_path / "my-claude"
+        folder = config / "channels" / "telegram"
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    else:
+        folder = tmp_path / ".claude" / "channels" / "telegram"
+    folder.mkdir(parents=True)
+    if env_contents is not None:
+        (folder / ".env").write_text(env_contents, encoding="utf-8")
+
+    assert run(["--home", str(tmp_path), "telegram", "menu"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"telegram: no bot token in {folder / '.env'}\n"
+
+
+@pytest.mark.parametrize("failure", ["transport", "response"])
+def test_cli_menu_http_failure_hides_the_token(menu_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture, failure: str) -> None:
+    def bot(request: httpx.Request) -> httpx.Response:
+        logging.getLogger("httpcore.connection").debug("request failed: %s", request.url)
+        if failure == "transport":
+            raise httpx.ConnectError(f"could not reach {request.url}", request=request)
+        return httpx.Response(401, json={"ok": False, "description": f"invalid token in {request.url}"})
+
+    use_transport(monkeypatch, bot)
+    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(menu_account))
+    with caplog.at_level(logging.DEBUG):
+        assert run(["telegram", "menu"]) == 1
+    captured = capsys.readouterr()
+    expected = "network error" if failure == "transport" else "HTTP 401"
+    assert captured.err == f"telegram: getMyCommands failed ({expected})\n"
+    assert BOT_KEY not in captured.out + captured.err + caplog.text
 
 
 def test_real_post_hides_token_in_errors(monkeypatch: pytest.MonkeyPatch) -> None:
