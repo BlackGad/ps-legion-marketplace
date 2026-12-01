@@ -5,7 +5,6 @@ import json
 import os
 import re
 import sys
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +13,6 @@ from typing import Optional, TextIO
 from legion.core._home import home_path, settings_path
 from legion.core._lease_record import LeaseUnreadableError, read_lease
 from legion.core._plugin import PLUGIN_ROOT
-from legion.hook._limits_watch import watch_limits
 from legion.services.installation import _update
 
 MEMBER = (
@@ -55,8 +53,6 @@ class HookInput:
 
 
 def main(argv: list[str]) -> int:
-    if argv == ["--limits-watch"]:
-        return limits_watch_main()
     as_json = argv[-2:] == ["--format", "context-json"]
     try:
         text = mode_text(session_folder(sys.stdin), os.environ)
@@ -66,19 +62,6 @@ def main(argv: list[str]) -> int:
         write_line(json.dumps({"additionalContext": text}, separators=(",", ":")) if text else "{}")
     elif text:
         write_line(text)
-    return 0
-
-
-# Runs after each tool call of a Claude session; it prints nothing unless the overseer's account needs a warning.
-def limits_watch_main() -> int:
-    try:
-        folder = session_folder(sys.stdin)
-        home = Path(os.environ.get("LEGION_HOME") or Path.home())
-        text = watch_limits(find_repo_root(folder), home, os.environ, time.time())
-    except Exception:
-        return 0
-    if text:
-        write_line(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}, separators=(",", ":")))
     return 0
 
 

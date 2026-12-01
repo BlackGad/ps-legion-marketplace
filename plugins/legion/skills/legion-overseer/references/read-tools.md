@@ -10,7 +10,11 @@ Follow the [dispatch checklist](task-loop.md#dispatch-checklist) before using `l
 
 ## Overseer account warnings
 
-A hook warns about your own Claude account while you work: under 20% left in a window, or on pace to run out within an hour. It sends each warning once per window with the reset time. Relay it as it appears, and do not run your own `--ping` for it.
+Confirm the lease is yours with `legion lease status`, then use the `account` in the repository's `.legion/temp/overseer.lock`. Read just that ID with the limits tool or its JSON CLI fallback. A saved reading describes usage at `observed_at`. If a reset time is known and has passed, that reading no longer describes the current window.
+
+For each current window under 20% left, or under the owner's threshold in notes if one is set, warn in the console and on every connected channel. Name the window, last percentage left, reading age and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. Drop records for windows that have reset.
+
+If no current usage is available, say so in the takeover report. An interactive Claude session does not save its own usage readings. The same account's completed Claude member runs can save readings, and the owner can authorize a named `--ping` to collect a fresh one if Claude returns limit data. Between readings, Legion has no live usage to warn on.
 
 ## Strategy
 

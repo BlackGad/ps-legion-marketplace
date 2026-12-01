@@ -633,16 +633,42 @@ def test_ping_saves_last_reading(bench: Bench, tmp_path: Path, capsys: pytest.Ca
     assert len(bench.calls("claude")) == 2
 
 
-def test_account_without_a_reading_is_unknown_until_pinged(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
-    write_settings(bench.home, ACCOUNTS)
+def test_interactive_claude_needs_its_own_saved_reading(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(bench.home, [ACCOUNTS[0], {"id": "claude-b", "tool": "claude", "configDir": "~/.legion/agents/claude-b"}])
     bench.fake(CLAUDE_STDOUT=str(FIXTURES / "claude-stream.jsonl"))
-    selection = ["--home", str(bench.home), "limits", "--id", "claude-a", "--json"]
+    command = ["--home", str(bench.home)]
+    assert run([*command, "limits", "--id", "claude-b", "--ping"]) == 0
+    capsys.readouterr()
+    launch = subprocess.run(
+        [sys.executable, "-m", "legion.cli", *command, "run", "--account", "claude-a"],
+        cwd=bench.home,
+        input="",
+        capture_output=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert launch.returncode == 0, launch.stderr
+    selection = [*command, "limits", "--id", "claude-a", "--id", "claude-b", "--json"]
     assert run(selection) == 0
-    assert json.loads(capsys.readouterr().out)[0]["rows"] == [LimitRow().model_dump()]
-    assert run([*selection[:-1], "--ping"]) == 0
+    overseer, other = json.loads(capsys.readouterr().out)
+    assert overseer["observed_at"] is None
+    assert overseer["rows"] == [LimitRow().model_dump()]
+    assert [(row["window"], row["left"]) for row in other["rows"]] == [("five_hour", "31%"), ("seven_day", "45%")]
+    assert len(bench.calls("claude")) == 2
+
+    assert run([*command, "limits", "--id", "claude-a", "--ping"]) == 0
     capsys.readouterr()
     assert run(selection) == 0
-    assert json.loads(capsys.readouterr().out)[0]["rows"][0]["window"] == "five_hour"
+    overseer, same_other = json.loads(capsys.readouterr().out)
+    assert overseer["observed_at"] is not None
+    assert overseer["rows"] == other["rows"]
+    assert same_other == other
+    assert [Path(call["config"]["CLAUDE_CONFIG_DIR"]) for call in bench.calls("claude")] == [
+        bench.config("claude-b"),
+        bench.config("claude-a"),
+        bench.config("claude-a"),
+    ]
 
 
 def test_account_rename_moves_its_saved_limits_reading(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:

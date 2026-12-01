@@ -197,7 +197,7 @@ These are the main commands; `legion help` lists all of them:
 
 #### Account limits
 
-Claude Code gives its hooks no rate-limit data, so while a Claude overseer works, a hook that runs after each tool call refreshes its own account's reading with a background `legion limits --id <id> --ping` when the saved reading is missing or over an hour old. That is at most one ping an hour, and it can use a little quota. Members, Codex, Copilot and pay-per-use accounts are not pinged. A reading over an hour old is never used for a warning. From a fresh reading the hook warns once per window (account, window and reset time) when under 20% is left, or when the pace so far would empty a five-hour or weekly window within an hour and before it resets. The warning names the reset time; the overseer repeats it on the console and every connected channel. The thresholds are fixed.
+Interactive Claude sessions leave no saved usage of their own. If the account shows unknown usage, a completed Claude member run with limit data or a named ping can supply a reading for that account. At takeover and after each finished task, the overseer checks its own account and warns on the console and every connected channel once per low window, with the reset time if available. The default threshold is under 20% left. Your notes can set a different threshold. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
 
 #### Strategy commands and tools
 

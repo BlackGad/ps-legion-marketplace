@@ -69,7 +69,7 @@ def test_fixed_entry_points_exist() -> None:
     for name in ("hooks.json", "copilot-hooks.json"):
         text = (PLUGIN / "hooks" / name).read_text(encoding="utf-8")
         scripts += re.findall(r'PLUGIN_ROOT\}?[/\\]+(hooks[/\\]+session_start\.py)\\?"', text)
-    assert len(scripts) == 6
+    assert len(scripts) == 4
     for relative in scripts:
         assert (PLUGIN / relative.replace("\\", "/")).is_file(), relative
     console_command()
