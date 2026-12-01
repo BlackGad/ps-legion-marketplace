@@ -26,7 +26,7 @@ from pydantic.alias_generators import to_camel
 
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import resolve_directory
-from legion.core._run import run_command
+from legion.core._run import is_member, run_command
 from legion.core._strategy_models import (
     BacklogItem,
     Goal,
@@ -620,7 +620,7 @@ def write(
     *,
     intent: Optional[str] = None,
 ) -> dict[str, object]:
-    if os.environ.get("LEGION_ROLE") == "member" or os.environ.get("LEGION_TASK"):
+    if is_member(os.environ):
         raise StrategyError("Legion members cannot write strategy items")
     try:
         repo = code_root(resolve_directory(repo))

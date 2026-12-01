@@ -17,7 +17,7 @@ import pytest
 from cli_runner import run
 from settings_fakes import save_settings
 
-from legion.services.channels import _bridge, _channel, _overseer
+from legion.services.channels import _channel, _overseer
 from legion.services.accounts import _launch
 from legion.services.repository import _lease, _repository
 from legion import cli as _cli
@@ -80,7 +80,9 @@ AccountCall = tuple[str, list[str], Path, Path, dict[str, str]]
 def fake_account(monkeypatch: pytest.MonkeyPatch, code: int, fails: bool = False) -> list[AccountCall]:
     calls: list[AccountCall] = []
 
-    def account(account: str, arguments: list[str], home: Path, *, cwd: Path, environment: dict[str, str]) -> int:
+    def account(account: str, arguments: list[str], home: Path, *, cwd: Path, environment: dict[str, str], overseer: bool, launch_id: str) -> int:
+        assert overseer
+        assert len(launch_id) == 32
         calls.append((account, arguments, home, cwd, environment))
         if fails:
             raise OSError("fixture failed")
@@ -250,21 +252,11 @@ def test_saved_launch_roundtrip_and_resolved_keys(home: Path, repo: Path, tmp_pa
     assert (_overseer.repo_key(variant) == _overseer.repo_key(repo)) == (sys.platform == "win32")
 
 
-@pytest.mark.parametrize("lease_text", ['{"account":"codex-a"}', '{"account":"codex-a","host":"other-host","pid":1,"processStartedAt":"2026-01-01T00:00:00Z"}'])
-def test_lease_fallback_uses_lease_module(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, lease_text: str) -> None:
+def test_falls_back_to_the_account_named_in_the_lease(home: Path, repo: Path, launched: list) -> None:
     path = _lease.lease_path(repo)
     path.parent.mkdir(parents=True)
-    path.write_text(lease_text, encoding="utf-8")
-    original = _lease.state
-    seen = []
-
-    def read(repo: Path) -> _lease.LeaseState:
-        seen.append(repo)
-        return original(repo)
-
-    monkeypatch.setattr(_lease, "state", read)
+    path.write_text(json.dumps({"tool": "codex", "account": "codex-a", "launchId": "a" * 32, "session": "thread"}), encoding="utf-8")
     assert _overseer.run(repo, home) == 0
-    assert seen == [repo.resolve()]
     assert launched[0][1].account == "codex-a"
 
 
@@ -533,7 +525,9 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
             return SimpleNamespace(returncode=0)
         raise AssertionError(f"unexpected child {command}")
 
-    def account(account: str, arguments: list[str], home_folder: Path, *, cwd: Path, environment: dict[str, str]) -> int:
+    def account(account: str, arguments: list[str], home_folder: Path, *, cwd: Path, environment: dict[str, str], overseer: bool, launch_id: str) -> int:
+        assert overseer
+        assert len(launch_id) == 32
         calls.append(account)
         assert (account, arguments, home_folder, cwd) == (agent.id, launch.arguments, _home.full_path(home), repo)
         with monkeypatch.context() as session:
@@ -618,17 +612,16 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
     assert events == ["start", "session", "stop"]
 
 
-@pytest.mark.parametrize("live", [False, True])
-def test_bridge_stops_only_owned_process_and_preserves_other_pid(home: Path, monkeypatch: pytest.MonkeyPatch, live: bool) -> None:
+@pytest.mark.parametrize("pid", [123, 456])
+def test_bridge_stops_only_owned_process_and_clears_only_its_pid(home: Path, pid: int) -> None:
     home.mkdir(exist_ok=True)
     pid_file = home / "bridge.pid"
-    pid_file.write_text("456", encoding="utf-8")
+    pid_file.write_text(str(pid), encoding="utf-8")
     events = []
-    process = SimpleNamespace(kill=lambda: events.append("kill"), wait=lambda **_kwargs: events.append("wait"))
-    monkeypatch.setattr(_bridge, "process_alive", lambda _pid: live)
+    process = SimpleNamespace(pid=123, kill=lambda: events.append("kill"), wait=lambda **_kwargs: events.append("wait"))
     _overseer.stop_bridge(cast(subprocess.Popen[bytes], process), home)
     assert events == ["kill", "wait"]
-    assert pid_file.exists() == live
+    assert pid_file.exists() == (pid != process.pid)
 
 
 def test_bridge_start_uses_direct_python_logs_and_repo(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

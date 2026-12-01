@@ -22,6 +22,7 @@ from legion.core._lease_record import lease_path
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launch import run_account
+from legion.services.repository import _lease
 from legion.services.foundry._az import AzAccessToken
 
 RUNNER = "import sys; from legion import cli as _cli; _cli.main(sys.argv[1:], prog_name='legion')"
@@ -175,6 +176,55 @@ def test_cli_run_reports_an_unknown_account(tmp_path: Path, capsys: pytest.Captu
     assert capsys.readouterr().err.strip() == "unknown account 'nobody'"
 
 
+def test_empty_account_run_registers_fresh_launches_and_clears_members(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
+    monkeypatch.setenv("LEGION_LAUNCH_ID", "inherited")
+    command = [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "run", "--account", "claude-a", "--"]
+    script = f"""
+import json, os, subprocess, sys
+from pathlib import Path
+launch_id = os.environ.get('LEGION_LAUNCH_ID', 'missing')
+print(launch_id, flush=True)
+if launch_id not in ('missing', 'inherited'):
+    code = subprocess.call([{sys.executable!r}, '-c', {RUNNER!r}, 'lease', 'take', '--repo', {str(tmp_path)!r}])
+    assert code == 0
+    record = json.loads(Path({str(lease_path(tmp_path))!r}).read_text())
+    assert record == {{'launchId': launch_id, 'tool': 'claude', 'account': 'claude-a'}}
+"""
+    first, second = [subprocess.check_output(command, input=script, text=True, timeout=20).splitlines()[0] for _ in range(2)]
+    assert first not in ("inherited", "missing", "")
+    assert second not in ("inherited", "missing", "", first)
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    assert subprocess.check_output(command, input=script, text=True, timeout=20).strip() == "missing"
+
+
+@pytest.mark.parametrize("arguments", [["--config", "test=true", "app-server"], ["exec", "task"], ["resume", "--help"]])
+def test_noninteractive_codex_account_run_clears_launch_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]) -> None:
+    command = fake_cli(tmp_path / "bin", "renamed-daemon", "LEGION_LAUNCH_ID")
+    save_agents(tmp_path, agent("codex-a", tmp_path / "config", command=str(command)))
+    monkeypatch.setenv("LEGION_LAUNCH_ID", "inherited")
+    result = subprocess.run([sys.executable, "-c", RUNNER, "--home", str(tmp_path), "run", "--account", "codex-a", "--", *arguments], capture_output=True, text=True, timeout=20, check=False)
+    assert result.returncode == 3, result.stderr
+    assert readout(result.stdout) == ["var=", *(f"arg={word}" for word in arguments)]
+
+
+def test_lease_persists_after_the_launcher_exits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], pwsh_path: Path) -> None:
+    script = tmp_path / "fake-client.ps1"
+    runner = RUNNER.replace("'", "''")
+    script.write_text(
+        f"& '{sys.executable}' -c '{runner}' lease take --repo '{tmp_path}'\nif ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\n$env:LEGION_LAUNCH_ID\n",
+        encoding="utf-8",
+    )
+    only_on_path(monkeypatch, pwsh_path.parent)
+    save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=str(script)))
+    assert run_account("claude-a", [], tmp_path) == 0
+    assert _lease.state(tmp_path).state == "other"
+    output = capfd.readouterr().out.splitlines()
+    assert output[0] == "lease taken"
+    monkeypatch.setenv("LEGION_LAUNCH_ID", output[1])
+    assert _lease.release(tmp_path) == "lease released"
+
+
 def test_hidden_run_absent_from_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--help"]) == 0
     verbs = [line.split()[0] for line in capsys.readouterr().out.split("Commands:")[1].splitlines() if line.strip()]
@@ -214,54 +264,39 @@ def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.Mon
                 wrapper.communicate(timeout=30)
 
 
-@pytest.mark.parametrize(
-    ("options", "tool", "account", "explicit_home"),
-    [
-        ([], "claude", "codex-a", False),
-        ([], "claude", "codex-a", True),
-        (["--tool", "codex"], "codex", "codex-a", False),
-        (["--account", "other-a"], "claude", "other-a", False),
-        (["--tool", "codex", "--account", "other-a"], "codex", "other-a", False),
-    ],
-)
-def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, options: list[str], tool: str, account: str, explicit_home: bool) -> None:
+@pytest.mark.parametrize("explicit_home", [False, True])
+def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, explicit_home: bool) -> None:
     save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
-    # The fake can give itself an agent process name on Linux. Elsewhere, pass its PID explicitly.
     home_option = ["--home", str(tmp_path)] if explicit_home else []
     code = f"""
-import os, subprocess, sys
-from pathlib import Path
+import os, shlex, subprocess, sys
 if {explicit_home!r}:
     os.environ['LEGION_HOME'] = {str(tmp_path / "other-home")!r}
-if sys.platform == 'linux':
-    Path('/proc/self/comm').write_text('fake-agent')
-    owner = []
-else:
-    owner = ['--process-id', str(os.getpid())]
-raise SystemExit(subprocess.call([
-    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'lease', 'take', *owner, *{options!r},
-], cwd={str(tmp_path)!r}, timeout=20))
+command = [
+    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'lease', 'take',
+]
+words = subprocess.list2cmdline(command) if sys.platform == 'win32' else shlex.join(command)
+raise SystemExit(subprocess.call(words, shell=True, cwd={str(tmp_path)!r}, timeout=20))
 """
     with start_wrapper(tmp_path, code) as wrapper:
         output, errors = wrapper.communicate(timeout=30)
     assert wrapper.returncode == 0, errors
     assert output == "lease taken\n"
     lease = json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))
-    assert (lease["tool"], lease["account"]) == (tool, account)
+    assert (lease["tool"], lease["account"]) == ("claude", "codex-a")
 
 
-@pytest.mark.parametrize("options", [[], ["--tool", "codex"], ["--account", "codex-a"]])
-def test_lease_take_without_launcher_requires_both_options(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str]) -> None:
+def test_lease_take_without_launcher_requires_new_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LEGION_HOME", str(tmp_path))
     result = subprocess.run(
-        [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "lease", "take", *options],
+        [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "lease", "take"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,
         timeout=30,
     )
-    assert (result.returncode, result.stdout, result.stderr) == (1, "", "Pass --tool and --account, or start the session with the Legion launcher.\n")
+    assert (result.returncode, result.stdout, result.stderr) == (1, "", "Start or resume this session through Legion to take the lease.\n")
     assert not lease_path(tmp_path).exists()
 
 

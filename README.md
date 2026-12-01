@@ -52,7 +52,7 @@ For an alternate user folder, see [what to pass to `legion --home`](plugins/legi
 
 Repository setup offers [Private (default) or Shared](plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage for notes and history.
 
-In a Legion-launched session, `legion lease take` uses the session's account and tool. For an explicit home override, run `legion --home <home> lease take`. After a self-update, or whenever launcher identity is unavailable, use `legion lease take --tool <tool> --account <id>`.
+Start or resume the overseer through Legion. Run `legion lease take` from that session, including after self-update. The last overseer started wins. An overseer that loses the lease stops overseeing and tells you where to continue.
 
 ## What you can do
 
@@ -80,6 +80,8 @@ Before pushing, run `legion check push --repo . --base <ref>` to check commit at
 
 After pairing the bot, run `legion telegram menu` from the connected session to set up Legion's five one-tap commands. Run it again after allowing a new chat. See the [Telegram command menu guide](docs/reference.md#telegram-command-menu) to select a specific account.
 
+When you switch to a Codex overseer on the same bot, close the previous overseer so the new session can start receiving Telegram messages.
+
 ## Knowledge
 
 Knowledge is Legion's shared memory: lessons that carry from one project to the next. It is optional and uses the llm-wiki plugin.
@@ -104,7 +106,7 @@ Say “Update legion” or “Uninstall legion,” or run `legion update` or `le
 
 One update covers registered accounts and outlanders. Before replacing the command, Legion waits for the MCP servers and `legion run` wrappers registered in its home to exit, with the updater and its ancestors exempt. The bootstrap and macOS/Linux updates show plugin steps, uv's progress, and the result in the terminal. On Windows, the installed `legion` command schedules its own replacement after it exits and gives you the log path. Check `~/.legion/temp/uv-tool.log` for a scheduled update or plain uninstall result. `legion status` flags failures recorded in the log. Restart your sessions after a successful update and use the handoff to recover stopped members. See [running sessions and recovery](docs/reference.md#running-sessions-and-the-stop-event). If `legion` is unavailable, run the matching one-liner in PowerShell.
 
-A launched overseer can update itself with your approval. It saves the handoff, waits for other Legion sessions to close, runs `legion update --self --yes`, and comes back in the same conversation, account, repository and channels. A current installation keeps its running overseer. The worker records each update stage in `.legion/temp/self-update.log`. For a command failure, the log includes the command, exit code and last output lines. Worker import errors are recorded in `<home>/.legion/temp/self-update.err`. The worker exits after confirming the replacement lease or reporting a startup failure and its Telegram delivery result. See the [self-update guide](docs/reference.md#overseer-self-update) for the first update from 0.23.1.
+A launched overseer can update itself with your approval. It saves the handoff, waits for other Legion sessions to close, runs `legion update --self --yes`, and comes back in the same conversation, account, repository and channels. A current installation keeps its running overseer. The worker records each update stage in `.legion/temp/self-update.log`. For a command failure, the log includes the command, exit code and last output lines. Worker import errors are recorded in `<home>/.legion/temp/self-update.err`. The worker exits after confirming the replacement lease or reporting a startup failure and its Telegram delivery result. See the [self-update guide](docs/reference.md#overseer-self-update) for the restart and recovery steps.
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.ps1))) -Update

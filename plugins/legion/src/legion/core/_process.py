@@ -62,7 +62,7 @@ def owner_process(pid: Optional[int] = None, lookup: Optional[Lookup] = None) ->
     chain = ancestors(os.getpid() if pid is None else pid, lookup)
     owner = next((process for process in chain if not is_skipped(process.name)), None)
     if owner is None:
-        raise LookupError("cannot find the agent session process; pass --process-id explicitly")
+        raise LookupError("cannot find the agent session process")
     return owner
 
 

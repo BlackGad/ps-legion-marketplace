@@ -16,6 +16,7 @@ from typing import Optional
 
 import click
 import psutil
+from filelock import FileLock
 from pydantic import BaseModel, Field, TypeAdapter
 
 from legion.services.channels import _bridge, _channel
@@ -29,6 +30,7 @@ from legion.core import (
     _validate,
 )
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._lease_record import Lease
 from legion.services.accounts import _launchers
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launch import run_account
@@ -46,6 +48,7 @@ class OverseerError(Exception):
 
 class LastLaunch(BaseModel):
     account: str
+    launch_id: str = ""
     channels: list[str] = Field(default_factory=list)
     arguments: list[str] = Field(default_factory=list)
     session: str = ""
@@ -61,6 +64,7 @@ class Launch(BaseModel):
     remove: list[str] = Field(default_factory=list)
     bridge: list[str] = Field(default_factory=list)
     bot_folder: Optional[str] = None
+    launch_id: str = Field(default_factory=lambda: uuid.uuid4().hex, pattern=r"^[0-9a-f]{32}$")
 
 
 _HISTORY = TypeAdapter(dict[str, LastLaunch])
@@ -87,10 +91,17 @@ def load_last(repo: Path, home: Path) -> Optional[LastLaunch]:
     return _history(home).get(repo_key(repo))
 
 
-def save_last(repo: Path, home: Path, last: LastLaunch) -> None:
-    saved = _history(home)
-    saved[repo_key(repo)] = last
-    atomic_write_bytes(_history_file(home), _HISTORY.dump_json(saved, indent=2) + b"\n", keep_mode=False)
+def save_last(repo: Path, home: Path, last: LastLaunch, *, only_if_current: bool = False) -> None:
+    path = _history_file(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = repo_key(repo)
+    with FileLock(path.with_suffix(".lock")):
+        saved = _history(home)
+        current = saved.get(key)
+        if only_if_current and (current is None or current.launch_id != last.launch_id):
+            return
+        saved[key] = last
+        atomic_write_bytes(path, _HISTORY.dump_json(saved, indent=2) + b"\n", keep_mode=False)
 
 
 def _select(settings: PersonalisationSettings, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], last: Optional[str]) -> Agent:
@@ -222,9 +233,7 @@ def stop_bridge(process: Optional[subprocess.Popen[bytes]], folder: Path) -> Non
         process.wait(timeout=5)
     except ProcessLookupError:
         pass
-    pid_file = folder / "bridge.pid"
-    if not _bridge._live_pid(pid_file, _bridge.process_alive):
-        pid_file.unlink(missing_ok=True)
+    _bridge.release_pid_file(folder / "bridge.pid", process.pid)
 
 
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
@@ -238,7 +247,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
         return subprocess.run([terminal, "new-tab", "-d", str(repo), sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload], check=False).returncode
     process = start_bridge(launch, repo)
     try:
-        return run_account(launch.account, launch.arguments, Path(launch.home), cwd=repo, environment=_environment(launch))
+        return run_account(launch.account, launch.arguments, Path(launch.home), cwd=repo, environment=_environment(launch), overseer=True, launch_id=launch.launch_id)
     finally:
         if launch.bot_folder is not None:
             stop_bridge(process, Path(launch.bot_folder))
@@ -309,55 +318,23 @@ def run(
     launch = _launch(settings, selected, channels, arguments, session, resume, repo, home)
     for folder in launch.environment.values():
         Path(folder).mkdir(parents=True, exist_ok=True)
-    saved = LastLaunch(account=selected.id, channels=list(channels), arguments=list(arguments), session=session, previous_sessions=sessions)
+    saved = LastLaunch(account=selected.id, launch_id=launch.launch_id, channels=list(channels), arguments=list(arguments), session=session, previous_sessions=sessions)
     save_last(repo, home, saved)
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {selected.id}, channel {', '.join(channels) or 'none'}")
     code = start_launch(repo, launch, in_place=owner_launch)
     if _stop_event.stop_raised(home):
         return code
     if code:
-        save_last(repo, home, saved.model_copy(update={"session": ""}))
+        save_last(repo, home, saved.model_copy(update={"session": ""}), only_if_current=True)
         click.echo(f"the launch failed with exit code {code}", err=True)
     else:
         click.echo(f"launched {selected.id} ({selected.tool}) in {repo}" + "".join(f" channel {channel}" for channel in channels))
     return code
 
 
-def _check_live_launch(pid: int, repo: Path, launch: Launch, tool: str, session: str, config: tuple[str, Path]) -> None:
-    # The legacy launcher keeps one history entry per repository. Verify that entry against the lease owner.
-    try:
-        process = psutil.Process(pid)
-        actual = process.cmdline()[:-1]  # the startup prompt
-        environment = process.environ()
-        cwd = _home.resolve_directory(Path(process.cwd()))
-    except (psutil.Error, NotImplementedError) as error:
-        raise ValueError("Could not verify the live overseer launch") from error
-    prefix = _resume_arguments(tool, session)
-    arguments = launch.arguments[len(prefix) : -1]
-    if tool == "claude":
-        # The active conversation started either with --session-id or --resume.
-        arguments = [session, *arguments]
-        if len(actual) <= len(arguments) or actual[-len(arguments) - 1] not in ("--session-id", "--resume"):
-            raise ValueError("The live Claude conversation does not match the saved launch")
-    if not _home.same_path(cwd, repo) or (arguments and actual[-len(arguments) :] != arguments):
-        raise ValueError("The live overseer repository or arguments do not match the saved launch")
-    variable, folder = config
-    expected = launch.environment | {variable: str(folder)}
-    for name, value in expected.items():
-        actual_path = environment.get(name)
-        if not actual_path or not _home.same_path(_home.resolve_directory(Path(actual_path)), _home.resolve_directory(Path(value))):
-            raise ValueError("The live overseer account or channel folder does not match the saved launch")
-    if "TELEGRAM_STATE_DIR" not in expected and environment.get("TELEGRAM_STATE_DIR"):
-        raise ValueError("The live Telegram channel does not match the saved launch")
-
-
-def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> tuple[LastLaunch, Launch, str]:
-    current = _lease.state(repo)
-    lease = current.lease
-    if current.state != "held" or lease is None or lease.pid != pid or not _stop_event.has_registered_ancestor(home, pid=pid):
-        raise ValueError("Self-update requires the live overseer lease under its Legion launcher")
+def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None) -> tuple[LastLaunch, Launch, str]:
     saved = load_last(repo, home)
-    if saved is None or saved.account != lease.account:
+    if saved is None or saved.account != lease.account or saved.launch_id != lease.launch_id:
         raise ValueError("The saved launch does not match this overseer lease")
     settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
@@ -380,11 +357,10 @@ def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> 
     if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
         raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
     launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home)
-    _check_live_launch(pid, repo, launch, agent.tool, session, (tool.config_env, _home.home_path(agent.config_dir, home)))
-    return saved.model_copy(update={"session": session}), launch, lease.tool
+    return saved.model_copy(update={"session": session, "launch_id": launch.launch_id}), launch, lease.tool
 
 
-def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callable[[int, Callable[[], int | None]], None], runtime: Path) -> None:
+def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callable[[str, Callable[[], int | None]], None], runtime: Path) -> None:
     launch.arguments[-1] = prompt
     if WINDOWS:
         print(line, flush=True)
@@ -397,7 +373,7 @@ def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callab
         marker.unlink(missing_ok=True)
         raise
     try:
-        observe(child.pid, child.poll)
+        observe(launch.launch_id, child.poll)
     except BaseException:
         with suppress(psutil.Error, OSError):
             _process.end_tree(psutil.Process(child.pid))

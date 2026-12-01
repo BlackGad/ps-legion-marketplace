@@ -10,6 +10,7 @@ import psutil
 
 from legion.core import _process
 from legion.core._home import home_path
+from legion.core._run import is_member
 from legion.core._settings_io import missing_settings_message
 from legion.core._settings_models import (
     ChannelDescriptor,
@@ -54,7 +55,7 @@ def _session() -> Optional[tuple[str, str]]:
 
 
 def channel_warnings(settings: PersonalisationSettings, home: Path, tools: list[ToolDescriptor]) -> list[str]:
-    if os.environ.get("LEGION_ROLE", "").lower() == "member" and os.environ.get("LEGION_TASK"):
+    if is_member(os.environ):
         return []
     try:
         if not any(os.environ.get(tool.config_env) for tool in tools):

@@ -507,7 +507,6 @@ def lease() -> None:
 
 
 _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=None, help="the repository (default: current folder)")
-_process_option = click.option("--process-id", type=int, help="the owner session's process id (default: the agent session that runs legion)")
 
 
 # Prints the lease message, or its refusal on stderr with exit code 1.
@@ -521,34 +520,34 @@ def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
         context.exit(1)
 
 
-@lease.command("take", help="Take the lease for this session; a stale lease is replaced")
+@lease.command("take", help="Take the lease for this session, replacing the previous holder")
 @_repo_option
-@click.option("--tool", help="the owner tool (defaults to the launched session's tool)")
-@click.option("--account", help="the owner account (defaults to the launched session's account)")
-@_process_option
 @click.pass_context
-def lease_take(context: click.Context, repo: Optional[Path], tool: Optional[str], account: Optional[str], process_id: Optional[int]) -> None:
-    from legion.services.repository import _lease_take
+def lease_take(context: click.Context, repo: Optional[Path]) -> None:
+    from legion.services.repository import _lease
 
-    _report_lease(context, lambda: _lease_take.take_for_session(repo or Path.cwd(), tool, account, process_id, home=context.meta["session_home"]))
+    _report_lease(context, lambda: _lease.take(repo or Path.cwd(), _home.legion_home(context.meta["session_home"])))
 
 
-@lease.command("status", help="Print free, held, stale or foreign")
+@lease.command("status", help="Check whether this session holds the lease")
 @_repo_option
 def lease_status(repo: Optional[Path]) -> None:
     from legion.services.repository import _lease
 
-    click.echo(_lease.state(repo or Path.cwd()).state)
+    current = _lease.state(repo or Path.cwd())
+    if current.state == "other" and current.lease is not None:
+        click.echo(f"lease belongs to another session: {current.lease.tool} {current.lease.account}")
+    else:
+        click.echo(current.state)
 
 
 @lease.command("release", help="Release the lease if this session holds it")
 @_repo_option
-@_process_option
 @click.pass_context
-def lease_release(context: click.Context, repo: Optional[Path], process_id: Optional[int]) -> None:
+def lease_release(context: click.Context, repo: Optional[Path]) -> None:
     from legion.services.repository import _lease
 
-    _report_lease(context, lambda: _lease.release(repo or Path.cwd(), process_id))
+    _report_lease(context, lambda: _lease.release(repo or Path.cwd()))
 
 
 @main.command("dismiss", help="Release this repository from the legion: remove what setup added, then .legion/")
@@ -556,11 +555,12 @@ def lease_release(context: click.Context, repo: Optional[Path], process_id: Opti
 @click.pass_context
 def dismiss(context: click.Context, yes: bool) -> None:
     from legion.services.repository import _dismiss
+    from legion.services.repository._lease import LeaseError
     from legion.services.repository._repository import RepositoryError
 
     try:
         context.exit(_dismiss.dismiss(Path.cwd(), yes))
-    except (RepositoryError, OSError) as error:
+    except (RepositoryError, LeaseError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
 

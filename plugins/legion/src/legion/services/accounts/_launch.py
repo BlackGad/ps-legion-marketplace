@@ -1,5 +1,6 @@
 # Start an overseer or member in its own account's config folder and track the run.
 
+import json
 import os
 import signal
 import subprocess
@@ -8,15 +9,17 @@ import threading
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from pathlib import Path
 from typing import IO, Optional
+from uuid import uuid4
 
 import psutil
 
 from legion.core import _process, _settings_io, _stop_event
-from legion.core._home import home_path
-from legion.core._run import _cmd_line
+from legion.core._home import full_path, home_path
+from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
+from legion.core._run import _cmd_line, is_member
 from legion.services.accounts._account_command import account_command, reported_session_id
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry.copilot import write_provider
@@ -99,16 +102,39 @@ def _wait(child: "subprocess.Popen[bytes]") -> int:
             signal.signal(number, handler)
 
 
+def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str], home: Path, *, overseer: bool, member: bool, launch_id: str) -> tuple[list[str], Path | None]:
+    child_env.pop(LAUNCH_ID, None)
+    mode = arguments[0].partition("=")[0] if arguments else ""
+    interactive_modes = {
+        "claude": ("--resume", "-r", "--continue", "-c"),
+        "codex": ("resume", "--"),
+        "copilot": ("--resume", "--continue", "-i", "--interactive"),
+    }[tool]
+    noninteractive = {"--help", "-h", "--version", "-V"}
+    noninteractive.update(("app-server", "mcp-server", "exec", "review") if tool == "codex" else ("--print", "-p"))
+    options = takewhile(lambda word: word != "--", arguments)
+    if member or not (overseer or not mode or mode in interactive_modes) or noninteractive.intersection(options):
+        return arguments, None
+    child_env[LAUNCH_ID] = launch_id or uuid4().hex
+    if tool == "codex":
+        # The app server may have been started by a different client.
+        child_env["LEGION_HOME"] = str(full_path(home))
+        settings = [word for name in (LAUNCH_ID, "LEGION_HOME") for word in ("-c", f"shell_environment_policy.set.{name}={json.dumps(child_env[name], ensure_ascii=False)}")]
+        arguments = [*settings, *arguments]
+    return arguments, launch_path(home, child_env[LAUNCH_ID])
+
+
 # Runs the account in this terminal and returns its exit code; Ctrl+C goes to the account's program, not to legion.
 # While it runs, this process is registered for the stop event. When the program prints a session id, it is repeated
 # on stderr at the end, so the overseer can record it and resume the session later.
-def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional[Path] = None, environment: Optional[Mapping[str, str]] = None) -> int:
+def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional[Path] = None, environment: Optional[Mapping[str, str]] = None, overseer: bool = False, launch_id: str = "") -> int:
     agent = next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
     command = account_command(agent, home)
     child_env = command.environment(environment)
-    member = child_env.get("LEGION_ROLE", "").lower() == "member"
+    member = is_member(child_env)
+    arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=overseer, member=member, launch_id=launch_id)
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     stream_json = "--output-format=stream-json" in arguments or ("--output-format", "stream-json") in pairwise(arguments)
     claude_stream = claude.ClaudeStream() if member and agent.tool == "claude" and stream_json else None
@@ -125,20 +151,22 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
         _end_child(identity)
 
     try:
-        with _stop_event.registered(home, stop, wait_for_stop=True, account=registration):
+        with _stop_event.registered(home, stop, wait_for_stop=True, account=registration, launch_id=launch.stem if launch is not None else ""):
             try:
                 if command.provider_file:
                     write_provider(*command.provider_file)
                 if command.notice:
                     print(command.notice, flush=True)
-                line: str | list[str] = command.words(arguments)
-                if sys.platform == "win32" and Path(line[0]).suffix.lower() in (".cmd", ".bat"):
-                    line = _cmd_line(line)
+                words = command.words(arguments)
+                batch = sys.platform == "win32" and command.program.suffix.lower() in (".cmd", ".bat")
+                line = _cmd_line(words) if batch else words
                 stdout = None if sys.stdout.isatty() and claude_stream is None else subprocess.PIPE
                 stderr = None if sys.stderr.isatty() and not read_codex_usage else subprocess.PIPE
                 started = datetime.now(UTC)
+                if launch is not None:
+                    publish_launch(launch, agent.tool, agent.id)
                 child = subprocess.Popen(line, cwd=cwd, env=child_env, stdout=stdout, stderr=stderr)
-                with suppress(psutil.NoSuchProcess):
+                with suppress(psutil.Error, OSError):
                     identity = psutil.Process(child.pid)
             finally:
                 ready.set()
@@ -165,5 +193,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
                 print(f"legion: session id {session_id}", file=sys.stderr, flush=True)
         return 0 if stopped else code
     finally:
+        if launch is not None:
+            launch.unlink(missing_ok=True)
         if path is not None:
             path.unlink(missing_ok=True)

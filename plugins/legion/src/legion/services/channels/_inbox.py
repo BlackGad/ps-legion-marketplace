@@ -101,9 +101,8 @@ def read(repo: Path, home: Optional[Path] = None) -> None:
 
 
 def _nudge(repo: Path, sender: str, home: Path) -> None:
-    current = _lease.state(repo)
-    lease = current.lease
-    if current.state != "held" or lease is None or lease.tool != "codex" or not lease.session:
+    lease = _lease.state(repo).lease
+    if lease is None or lease.tool != "codex" or not lease.session:
         return
     if _queue_pointer(lease.account, lease.session, sender, home):
         return

@@ -46,12 +46,8 @@ def calls(path: Path) -> list[list[str]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-@pytest.mark.parametrize(
-    ("prompt", "account"),
-    [("continue as the overseer", "claude1"), ("Run `legion lease take --tool claude --account chosen-account`.", "chosen-account")],
-)
-def test_fake_resume_takes_and_records_the_lease(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prompt: str, account: str) -> None:
-    args = ["--resume", FAKE_SESSION, "--", prompt]
+def test_fake_resume_takes_and_records_the_lease(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    args = ["--resume", FAKE_SESSION, "--", "Run `legion lease take`."]
     home = tmp_path / "home"
     handoff = tmp_path / ".legion/state/handoff.md"
     handoff.parent.mkdir(parents=True)
@@ -65,7 +61,7 @@ def test_fake_resume_takes_and_records_the_lease(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(subprocess, "run", lambda command, **_options: commands.append(command))
 
     assert fake_cli.main("claude", args) == 0
-    assert commands == [[sys.executable, "-m", "legion.cli", "--home", str(home), "lease", "take", "--process-id", str(os.getpid()), "--tool", "claude", "--account", account]]
+    assert commands == [[sys.executable, "-m", "legion.cli", "--home", str(home), "lease", "take"]]
     assert calls(tmp_path / "overseer.jsonl") == [args]
 
 
@@ -98,7 +94,7 @@ def test_playground_fake_resume_has_time_to_request_another_update(tmp_path: Pat
     monkeypatch.setattr(fake_cli, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep))
     monkeypatch.setattr(subprocess, "run", run)
 
-    assert fake_cli.main("claude", ["--resume", FAKE_SESSION, "Run `legion lease take --tool claude --account claude1`."]) == 0
+    assert fake_cli.main("claude", ["--resume", FAKE_SESSION, "Run `legion lease take`."]) == 0
     assert elapsed == 15 * 60
     assert requests == ([["legion", "update", "--self", "--yes", "--source", str(tmp_path / "checkout")]] if request_while_running else [])
     assert not marker.exists()
@@ -1309,11 +1305,57 @@ if "LEGION_HOME" in os.environ:
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, (str(injection), os.environ.get("PYTHONPATH")))))
 
 
+def request_codex_self_update(lifecycle: Lifecycle, repo: Path, displaced: subprocess.Popen[bytes]) -> None:
+    assert displaced.poll() is None
+    launch_id = await_update_result(repo / "codex-ready", "", time.monotonic() + 30)
+    (repo / "request-again").unlink()
+    (repo / "fail-displaced").touch()
+    assert displaced.wait(timeout=30) == 5
+    history = read_json(lifecycle.home / ".legion/state/overseer-launches.json")
+    [saved] = history.values()
+    assert saved["launch_id"] == read_json(repo / ".legion/temp/overseer.lock")["launchId"] == launch_id
+
+    def request(identity: str, conversation: str = FAKE_SESSION) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home), "update", "--self", "--yes", "--source", str(lifecycle.source)],
+            cwd=repo,
+            env=os.environ | {"CODEX_THREAD_ID": conversation, "LEGION_LAUNCH_ID": identity},
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+
+    for refusal in (request("0" * 32), request(launch_id, "another-thread")):
+        assert refusal.returncode == 1
+        assert "holding the overseer lease" in refusal.stderr
+    history = lifecycle.home / ".legion/state/overseer-launches.json"
+    saved = history.read_text(encoding="utf-8")
+    history.write_text(saved.replace(launch_id, "0" * 32), encoding="utf-8")
+    try:
+        refusal = request(launch_id)
+        assert refusal.returncode == 1
+        assert "saved launch" in refusal.stderr
+    finally:
+        history.write_text(saved, encoding="utf-8")
+    [stop_target] = (lifecycle.home / ".legion/run").glob("*.pid")
+    paused = stop_target.with_suffix(".paused")
+    stop_target.rename(paused)
+    try:
+        refusal = request(launch_id)
+        assert refusal.returncode == 1
+        assert "under its Legion launcher" in refusal.stderr
+    finally:
+        paused.rename(stop_target)
+    assert not (repo / ".legion/temp/self-update.log").exists()
+    accepted = request(launch_id)
+    assert accepted.returncode == 0, accepted.stderr
+
+
 @pytest.mark.parametrize(
     ("tool_id", "failure"),
     [
         ("claude", None),
-        ("claude", "legacy"),
         ("claude", "uv"),
         ("claude", "target"),
         ("claude", "listing"),
@@ -1344,65 +1386,20 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     scenario = failure
     configure_failure(repo, monkeypatch, failure)
     failure = None if scenario == "window" else failure
-    if failure == "legacy":
-        # Reproduce the two v0.24.0 relaunch boundaries while both CLIs and the installer stay fake.
-        # The replacement's lease command still runs the current CLI against that PID-only registration.
-        injection = repo / "injection"
-        injection.mkdir()
-        socket_fence = (REPO / "tests/python/socket_fence/sitecustomize.py").read_text(encoding="utf-8")
-        (injection / "sitecustomize.py").write_text(
-            socket_fence
-            + """
-
-if "LEGION_HOME" in os.environ:
-    from legion.core import _stop_event
-    from legion.services.channels import _overseer
-
-    register = _stop_event.registered
-    relaunch = _overseer.relaunch
-
-    def pid_only(home, on_stop, *, wait_for_stop=False, account=None):
-        return register(home, on_stop, wait_for_stop=wait_for_stop)
-
-    def legacy_prompt(repo, launch, line, prompt, observe, runtime):
-        legacy = f"{line} Continue as the overseer. Take the lease, read .legion/state/handoff.md and .legion/temp/self-update.log, then report the result on every connected channel."
-        return relaunch(repo, launch, line, legacy, observe, runtime)
-
-    _stop_event.registered = pid_only
-    _overseer.relaunch = legacy_prompt
-""",
-            encoding="utf-8",
-        )
-        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, (str(injection), os.environ.get("PYTHONPATH")))))
-        monkeypatch.setenv("FAKE_LEGACY_TAKEOVER", str(REPO / "plugins/legion/skills/legion-overseer/references/takeover.md"))
-        failure = None
     lifecycle.publish_update()
     output = repo / "launcher.log"
-    with output.open("wb") as stream:
-        launcher = subprocess.Popen(
-            [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home), "--argument=--model", "--argument=fake model"],
-            cwd=repo,
-            stdin=subprocess.DEVNULL,
-            stdout=stream,
-            stderr=stream,
-        )
+    command = [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)]
+    displaced = launcher = None
     try:
         if tool_id == "codex":
-            ready = repo / "codex-ready"
-            deadline = time.monotonic() + 30
-            while not ready.exists() and launcher.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.05)
-            assert ready.exists(), output.read_text(encoding="utf-8")
-            request = subprocess.run(
-                [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home), "update", "--self", "--yes", "--source", str(lifecycle.source)],
-                cwd=repo,
-                env=os.environ | {"CODEX_THREAD_ID": FAKE_SESSION},
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-            )
-            assert request.returncode == 0, request.stderr
+            displaced = subprocess.Popen([*command, "--argument=displaced"], cwd=repo, stdin=subprocess.DEVNULL, env=os.environ | {"FAKE_OVERSEER_DISPLACED": "1"})
+            await_update_result(repo / "codex-displaced-ready", "lease taken", time.monotonic() + 30)
+            # B resumes the saved account. Tell the fake to stay open for the update request.
+            (repo / "request-again").touch()
+        with output.open("wb") as stream:
+            launcher = subprocess.Popen([*command, "--argument=--model", "--argument=fake model"], cwd=repo, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
+        if displaced is not None:
+            request_codex_self_update(lifecycle, repo, displaced)
         # The launcher, lease command and update preflight all start fresh
         # interpreters. Under Windows parallel load this can take over 40 s.
         assert launcher.wait(timeout=120) == 0, output.read_text(encoding="utf-8")
@@ -1430,8 +1427,12 @@ if "LEGION_HOME" in os.environ:
             channel = str(lifecycle.home / ".legion/channels/telegram/main")
         elif tool_id == "codex":
             assert resumed[:-1] == ["resume", FAKE_SESSION, *extra]
+            replacement = read_json(repo / ".legion/temp/overseer.lock")
+            assert replacement["launchId"] != (repo / "codex-ready").read_text(encoding="ascii")
+            assert replacement["session"] == FAKE_SESSION
         else:
             assert resumed[:-1] == [f"--resume={FAKE_SESSION}", *extra, "-i"]
+        assert "Run `legion lease take`" in resumed[-1]
         assert "handoff" in resumed[-1]
         assert_console_minimized(repo, scenario)
         assert json.loads(resumed_config.read_text(encoding="utf-8")) == [str(lifecycle.account(tool_id)), channel]
@@ -1464,7 +1465,10 @@ if "LEGION_HOME" in os.environ:
         assert (repo / ".legion/state/handoff.md").read_text(encoding="utf-8") == "Continue the fake task.\n"
         assert not (lifecycle.home / ".legion/run/stop").exists()
     finally:
-        if launcher.poll() is None:
+        if displaced is not None and displaced.poll() is None:
+            (repo / "fail-displaced").touch()
+            displaced.wait(timeout=30)
+        if launcher is not None and launcher.poll() is None:
             launcher.kill()
             launcher.wait()
 

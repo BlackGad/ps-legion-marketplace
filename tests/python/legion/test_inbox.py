@@ -15,6 +15,7 @@ from unittest.mock import ANY, MagicMock
 import pytest
 
 from cli_runner import run
+from lease_fakes import register_launch, write_lease
 from legion.services.channels import _inbox
 from legion.services.foundry import _az
 from legion.services.foundry._az import AzAccessToken
@@ -167,7 +168,8 @@ def fake_command(home: Path) -> Path:
 
 def take_lease(repo: Path, tool: str, monkeypatch: pytest.MonkeyPatch, session: str, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setenv("CODEX_THREAD_ID", session)
-    assert run(["lease", "take", "--repo", str(repo), "--tool", tool, "--account", "codex-a", "--process-id", str(os.getpid())]) == 0
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(repo, tool, "codex-a"))
+    assert run(["--home", str(repo), "lease", "take", "--repo", str(repo)]) == 0
     assert capsys.readouterr().out == "lease taken\n"
 
 
@@ -260,7 +262,9 @@ def test_send_without_eligible_lease_does_not_nudge(
     inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, session: str
 ) -> None:
     assert inbox_home.is_dir()
-    if tool:
+    if tool == "codex":
+        write_lease(repo, account="codex-a")
+    elif tool:
         take_lease(repo, tool, monkeypatch, session, capsys)
     assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
     assert not fake_wrapper.exists()
@@ -339,22 +343,6 @@ def test_nudge_runs_the_account_program_and_never_looks_for_powershell(repo: Pat
     assert started[0] == (_cmd_line(arguments) if os.name == "nt" else arguments)
     assert fake_wrapper.is_file()
     assert not marker.exists()
-
-
-@pytest.mark.parametrize("state", ["stale", "foreign"])
-def test_send_does_not_nudge_unheld_lease(inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], state: str) -> None:
-    assert inbox_home.is_dir()
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
-    path = repo / ".legion/temp/overseer.lock"
-    lease = json.loads(path.read_text(encoding="utf-8"))
-    if state == "stale":
-        lease["pid"] = 99999999
-    else:
-        lease["host"] = "fixture-other-host"
-    path.write_text(json.dumps(lease), encoding="utf-8")
-    assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
-    assert not fake_wrapper.exists()
-    assert capsys.readouterr().err == ""
 
 
 def test_missing_settings_warn_without_losing_message(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

@@ -36,7 +36,7 @@ Run repository-scoped commands from the repository unless the command accepts `-
 
 | Command | JSON output and schema |
 | --- | --- |
-| `legion status [--json]` | Object with `settings`, `accounts`, `outlanders`, `channels`, `repository`, `knowledge`, `strategy` and `warnings`. Defined by the [status model](plugins/legion/src/legion/services/status/__init__.py). |
+| `legion status [--json]` | Object with `settings`, `accounts`, `outlanders`, `channels`, `repository`, `knowledge`, `strategy` and `warnings`. `repository.lease` is `free`, `yours`, `other`, `unreadable` or null. Defined by the [status model](plugins/legion/src/legion/services/status/__init__.py). |
 | `legion limits [--id <id>]... [--json] [--ping [--timeout <seconds>]]` | Array of `{account, tool, running, observed_at, rows}` objects. `observed_at` is Unix seconds or null. Each row has `window`, `used`, `left`, `resets`, `status`. JSON requires explicit IDs. Ping requires exactly one ID and defaults to 120 seconds. Defined by the [limits model](plugins/legion/src/legion/services/limits/__init__.py). |
 | `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
 | `legion goals show <id-or-unique-title-part> [--all] [--json]` | [Goal detail](plugins/legion/schemas/goal-show.schema.json) |
@@ -47,16 +47,16 @@ Run repository-scoped commands from the repository unless the command accepts `-
 
 | Command | Contract |
 | --- | --- |
-| `legion lease status [--repo <path>]` | Prints `free`, `held`, `stale` or `foreign`. |
-| `legion lease take [--repo <path>] [--tool <tool>] [--account <id>] [--process-id <pid>]` | Takes a free or stale lease. Supply tool and account explicitly if launch identity is unavailable. |
-| `legion lease release [--repo <path>] [--process-id <pid>]` | Releases a lease held by the calling session or the specified owner process. |
+| `legion lease status [--repo <path>]` | Prints `yours`, `free`, `unreadable`, or a message naming the other holder. Check for `yours` before each dispatch or state write. |
+| `legion lease take [--repo <path>]` | Uses the calling session's launch receipt to replace the previous holder. Repeating from the holder skips. |
+| `legion lease release [--repo <path>]` | Releases the calling session's lease. |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Checks commits after the base and optionally the proposed PR body. Requires Git `user.email`. |
 | `legion install [--source <source>] [--ref <release-or-main>] [--dry-run] [--yes]` | Installs for available targets. |
 | `legion update [--source <source>] [--ref <release-or-main>] [--dry-run] [--yes]` | Updates registered targets. `legion update --check [--force]` checks for a release. |
-| `legion update --self --yes [--source <source>] [--ref <release-or-main>] [--session-id <id>]` | Updates and resumes the launched overseer. Requires the live lease and saved handoff. Pass the current conversation ID for Copilot. Queued means the worker has started. Check the relaunch result before reporting completion. |
+| `legion update --self --yes [--source <source>] [--ref <release-or-main>] [--session-id <id>]` | Updates and resumes the launched overseer. Requires the current lease holder, registered launcher and saved handoff. Pass the current conversation ID for Copilot. Queued means the worker has started. Check the relaunch result before reporting completion. |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Removes Legion. Purge removes Legion-owned home data and asks separately about deleting a knowledge hub. |
 | `legion repository setup [--repo <path>] [--mode <private-or-shared>] [--gate <command>] [--rules-file <file>]` | Sets up repository orchestration. Defaults to Private mode. |
-| `legion dismiss [--yes]` | Removes orchestration from the current repository. Private state history is removed with it. |
+| `legion dismiss [--yes]` | Removes orchestration from the current repository. If a lease exists, dismissal requires its holder. Private state history is removed with the repository's orchestration files. |
 | `legion tool install --tool <id> [--method <winget-msi-or-zip>] [--yes]` | Shows the tool install plan. `--yes` applies it. The method override is Windows only. |
 
 ## MCP tools
@@ -84,8 +84,9 @@ Run repository-scoped commands from the repository unless the command accepts `-
 
 - `<home>/.legion/configuration/personalisation.json` holds account and channel settings and the knowledge choice. `notes.md` in the same folder holds owner preferences in plain words. The default home is the login home. [Personalisation schema](plugins/legion/schemas/personalisation.schema.json)
 - Repository `.legion/` contains `configuration/`, `scripts/`, `state/`, and local `docs/` and `temp/`. Private is the default and keeps its own Git history inside `.legion/`. Shared tracks configuration, scripts and state in the code repository. [Project schema](plugins/legion/schemas/project.schema.json)
+- `LEGION_LAUNCH_ID` is issued for overseer launches and supported [interactive account runs](docs/reference.md#modes). The lease checks this ID and, for Codex, `CODEX_THREAD_ID` on status, repeated take, release, dismiss and self-update. An explicit take from a different Codex thread in the same launch transfers the lease to that thread. Start or resume through Legion to obtain a launch ID.
 - `LEGION_HOME` is a home path supplied to launched sessions. The hook uses it for home lookup, and lease identity and self-update accept it as a fallback to explicit `--home`. For other CLI commands against an alternate home, pass `--home` explicitly.
-- `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. In MCP, either marker alone blocks account status, limits and strategy writes. Members can read goals and backlog.
+- `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. Either marker alone blocks launch ID issuance and use, suppresses channel warnings in CLI status, and blocks MCP account status, limits and strategy writes. Members can read goals and backlog.
 - Worker processes have the owner's full user rights. Respect the assigned worktree and resume a conversation on its original account and repository. Repeatable setup and installation steps skip work that is already done.
 
 ## Errors and handling

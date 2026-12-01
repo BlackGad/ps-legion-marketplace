@@ -21,9 +21,9 @@ and the logs under `/work/usage-evidence/` to verify the loop.
 - Installation, repository setup, both accounts and both pings succeeded.
 - In `overseer.log`, match Claude Bash calls and outputs by tool-use ID, or
   read Codex command execution events. Confirm a free lease was taken. Cite the
-  `legion lease status` result showing `held` before the `legion run --account
+  `legion lease status` result showing `yours` before the `legion run --account
   member-a` dispatch, with the log lines or event IDs for both commands. Mark
-  the pre-dispatch observation missing if the first recorded `held` follows
+  the pre-dispatch observation missing if the first recorded `yours` follows
   dispatch. Confirm the lease returned to free after release.
 - The running handoff row was committed before dispatch. The member's commit,
   report and JSON event log exist. Use the `.last.md` report fallback if needed.

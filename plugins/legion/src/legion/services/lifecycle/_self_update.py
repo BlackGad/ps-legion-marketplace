@@ -36,7 +36,7 @@ RESULT = Path(".legion/temp/self-update.log")
 WORKER_ERROR = Path(".legion/temp/self-update.err")
 HANDOFF = Path(".legion/state/handoff.md")
 START_FAILURE = "Legion self-update failed before stopping the overseer. Read the saved handoff and check the update log."
-ERRORS = (*_lifecycle.ERRORS, _channel.ChannelError, _overseer.OverseerError, _repository.RepositoryError, psutil.Error, ValueError)
+ERRORS = (*_lifecycle.ERRORS, _channel.ChannelError, _overseer.OverseerError, _repository.RepositoryError, _lease.LeaseError, psutil.Error, ValueError)
 SW_SHOWMINNOACTIVE = 7  # Windows: show minimized, keep the active window
 COMMAND_SECONDS = 180.0
 LEASE_SECONDS = 90.0
@@ -83,12 +83,16 @@ def _source(source: str) -> str:
     return source
 
 
+def _require_launcher(home: Path, launch_id: str) -> psutil.Process:
+    if process := _stop_event.launch_process(home, launch_id):
+        return process
+    raise ValueError("Self-update requires the overseer session to be running under its Legion launcher")
+
+
 def _check_other_sessions(home: Path, pid: int) -> None:
-    registered = _stop_event.running(home)
-    launcher = next((process.pid for process in _process.ancestors(pid) if process.pid in registered), None)
     others = []
-    for process_id in registered:
-        if process_id == launcher:
+    for process_id in _stop_event.running(home):
+        if process_id == pid:
             continue
         if pid in {process.pid for process in _process.ancestors(process_id)}:
             # The plugin starts its MCP server with the single argument "mcp".
@@ -110,14 +114,13 @@ def _check_other_sessions(home: Path, pid: int) -> None:
 
 def request(home: Path, source: str, ref: str, session_id: str | None, *, source_explicit: bool) -> int:
     repo = _repository.code_root(Path.cwd())
-    current = _lease.state(repo).lease
     caller = _process.process_info(os.getpid())
-    if caller is None or current is None:
-        raise ValueError("Run self-update from the session holding the overseer lease")
-    # Codex can run shell commands under its app server, outside the interactive CLI's process tree.
-    codex_thread = current.tool == "codex" and current.session and current.session == os.environ.get("CODEX_THREAD_ID")
-    if not codex_thread and current.pid not in {process.pid for process in _process.ancestors(caller.pid)}:
-        raise ValueError("Run self-update from the session holding the overseer lease")
+    if caller is None:
+        raise ValueError("Could not verify the requesting self-update command")
+    with _lease.guard(repo):
+        current = _lease.require_holder(repo)
+        _overseer.prepare_resume(repo, home, current, session_id)
+        owner = _require_launcher(home, current.launch_id)
     if not _home.owner_path_safe(repo / HANDOFF, repo) or not (repo / HANDOFF).is_file():
         raise ValueError("Save the overseer handoff before self-update")
     lock = _home.run_folder(home) / "self-update.lock"
@@ -129,7 +132,6 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
             pass
     except Timeout:
         raise ValueError("A Legion self-update is already running in this home") from None
-    _overseer.prepare_resume(repo, home, current.pid, session_id)
     source = _source(source)
     uv = _uv_tool.find_uv()
     if uv is None:
@@ -143,9 +145,9 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
     if not preview.steps:
         click.echo("skip: self-update (already current)")
         return 0
-    _check_other_sessions(home, current.pid)
+    _check_other_sessions(home, owner.pid)
 
-    arguments = [str(home), str(repo), source, str(int(source_explicit)), ref, str(current.pid), str(caller.pid), caller.started_at.isoformat(), session_id or ""]
+    arguments = [str(home), str(repo), source, str(int(source_explicit)), ref, str(caller.pid), caller.started_at.isoformat(), session_id or ""]
     try:
         _start_worker(home, repo, error_log, arguments, installed=installed)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -277,7 +279,7 @@ def _update(home: Path, repo: Path, owner: psutil.Process, changes: Plan) -> tup
 
     try:
         _uv_tool.stop_running(home)
-        if _stop_event.still_running(owner) or _lease.state(repo).state in ("held", "foreign"):
+        if _stop_event.still_running(owner):
             return False, "Legion self-update failed because the repository still has a live overseer.", ""
         with _run.bound_commands(_timeout(COMMAND_SECONDS), report):
             applied = apply(changes, yes=True, say=lambda _line: None, errors=_lifecycle.ERRORS, on_step=record, on_failure=report_failure)
@@ -301,7 +303,7 @@ def _wait_for_request(requester: int, started: datetime) -> None:
         time.sleep(0.1)
 
 
-def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: int, started: datetime, session_id: str | None, ready: Path, *, source_explicit: bool) -> int:
+def _worker(home: Path, repo: Path, source: str, ref: str, requester: int, started: datetime, session_id: str | None, ready: Path, *, source_explicit: bool) -> int:
     lock = FileLock(_home.run_folder(home) / "self-update.lock", timeout=0)
     try:
         lock.acquire()
@@ -310,8 +312,11 @@ def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: 
     try:
         saved = None
         try:
-            saved, launch, tool = _overseer.prepare_resume(repo, home, pid, session_id)
-            owner = psutil.Process(pid)
+            with _lease.guard(repo):
+                lease = _lease.require_holder(repo)
+                saved, launch, tool = _overseer.prepare_resume(repo, home, lease, session_id)
+                owner = _require_launcher(home, lease.launch_id)
+            pid = owner.pid
             _write_result(repo, "Legion self-update is waiting for the requesting command to exit.")
             _wait_for_request(requester, started)
             if ready.exists():
@@ -323,8 +328,11 @@ def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: 
                 if not changes.steps:
                     _write_result(repo, "Legion self-update skipped. Legion is already current.")
                     return 0
-                _write_result(repo, "Legion self-update is stopping registered sessions.")
-                updated, line, details = _update(home, repo, owner, changes)
+                with _lease.guard(repo):
+                    if _lease.require_holder(repo) != lease or _require_launcher(home, lease.launch_id) != owner:
+                        raise ValueError("The overseer launch changed before self-update")
+                    _write_result(repo, "Legion self-update is stopping registered sessions.")
+                    updated, line, details = _update(home, repo, owner, changes)
         except Exception as error:
             _log_error(error)
             line = START_FAILURE
@@ -364,13 +372,12 @@ def _worker(home: Path, repo: Path, source: str, ref: str, pid: int, requester: 
 def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overseer.Launch, updated: bool, line: str, starting: str, tool: str, details: str, runtime: Path) -> int:
     observed = False
 
-    def observe(launcher: int, poll: Callable[[], int | None]) -> None:
+    def observe(launch_id: str, poll: Callable[[], int | None]) -> None:
         nonlocal observed
         deadline = time.monotonic() + _timeout(LEASE_SECONDS)
         while time.monotonic() < deadline:
-            current = _lease.state(repo)
-            lease = current.lease
-            if current.state == "held" and lease and (lease.tool, lease.account) == (tool, saved.account) and launcher in {parent.pid for parent in _process.ancestors(lease.pid)}:
+            lease = _lease.state(repo).lease
+            if lease and lease.launch_id == launch_id and (lease.tool, lease.account) == (tool, saved.account):
                 observed = True
                 outcome = "Legion self-update completed." if updated else line
                 try:
@@ -385,8 +392,7 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overse
         raise RelaunchError("timed out waiting for the replacement lease")
 
     try:
-        take = f"legion lease take --tool {tool} --account {saved.account}"
-        prompt = f"{line} Continue as the overseer. Run `{take}` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
+        prompt = f"{line} Continue as the overseer. Run `legion lease take` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
         _overseer.relaunch(repo, launch, line, prompt, observe, runtime)
     except Exception as error:
         _log_error(error)
@@ -399,11 +405,11 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, launch: _overse
 
 
 if __name__ == "__main__":
-    ready, home, repo, source, explicit, ref, pid, requester, started, session = sys.argv[1:]
+    ready, home, repo, source, explicit, ref, requester, started, session = sys.argv[1:]
     with (Path(home) / WORKER_ERROR).open("a", encoding="utf-8") as errors, redirect_stderr(errors):
         try:
             Path(ready).touch()
-            code = _worker(Path(home), Path(repo), source, ref, int(pid), int(requester), datetime.fromisoformat(started), session or None, Path(ready), source_explicit=explicit == "1")
+            code = _worker(Path(home), Path(repo), source, ref, int(requester), datetime.fromisoformat(started), session or None, Path(ready), source_explicit=explicit == "1")
         except Exception as error:
             _log_error(error)
             with suppress(OSError, ValueError):
