@@ -5,6 +5,7 @@ from typing import Literal
 
 import pytest
 from click.testing import CliRunner, Result
+from lease_fakes import register_launch
 
 from legion.cli import main
 from legion.core._run import run_command
@@ -185,12 +186,14 @@ def test_member_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert (repo / ".legion").exists()
 
 
-def test_live_lease_of_another_session_is_refused(repo: Path) -> None:
+def test_live_lease_of_another_session_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
     # A separate process: the test's parent can be the caller's own session, which dismiss may release.
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
-        _lease.take(repo, "codex", "codex-a", process_id=other.pid)
+        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(repo, pid=other.pid))
+        _lease.take(repo, repo)
+        monkeypatch.delenv("LEGION_LAUNCH_ID")
         result = legion("dismiss", "--yes")
     finally:
         other.kill()

@@ -507,7 +507,7 @@ def lease() -> None:
 
 
 _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=None, help="the repository (default: current folder)")
-_process_option = click.option("--process-id", type=int, help="the owner session's process id (default: the agent session that runs legion)")
+_process_option = click.option("--process-id", type=int, help="optional assertion of the launched Claude or Copilot client's PID")
 
 
 # Prints the lease message, or its refusal on stderr with exit code 1.
@@ -528,9 +528,9 @@ def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
 @_process_option
 @click.pass_context
 def lease_take(context: click.Context, repo: Optional[Path], tool: Optional[str], account: Optional[str], process_id: Optional[int]) -> None:
-    from legion.services.repository import _lease_take
+    from legion.services.repository import _lease
 
-    _report_lease(context, lambda: _lease_take.take_for_session(repo or Path.cwd(), tool, account, process_id, home=_home.legion_home(context.meta["session_home"])))
+    _report_lease(context, lambda: _lease.take(repo or Path.cwd(), _home.legion_home(context.meta["session_home"]), tool, account, process_id))
 
 
 @lease.command("status", help="Print free, held, stale or foreign")
@@ -556,11 +556,12 @@ def lease_release(context: click.Context, repo: Optional[Path], process_id: Opti
 @click.pass_context
 def dismiss(context: click.Context, yes: bool) -> None:
     from legion.services.repository import _dismiss
+    from legion.services.repository._lease import LeaseError
     from legion.services.repository._repository import RepositoryError
 
     try:
         context.exit(_dismiss.dismiss(Path.cwd(), yes))
-    except (RepositoryError, OSError) as error:
+    except (RepositoryError, LeaseError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
 

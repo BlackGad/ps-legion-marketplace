@@ -249,20 +249,13 @@ def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.Mon
 )
 def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, options: list[str], explicit_home: bool, matches: bool) -> None:
     save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
-    # The fake can give itself an agent process name on Linux. Elsewhere, pass its PID explicitly.
     home_option = ["--home", str(tmp_path)] if explicit_home else []
     code = f"""
 import os, subprocess, sys
-from pathlib import Path
 if {explicit_home!r}:
     os.environ['LEGION_HOME'] = {str(tmp_path / "other-home")!r}
-if sys.platform == 'linux':
-    Path('/proc/self/comm').write_text('fake-agent')
-    owner = []
-else:
-    owner = ['--process-id', str(os.getpid())]
 raise SystemExit(subprocess.call([
-    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'lease', 'take', *owner, *{options!r},
+    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'lease', 'take', *{options!r},
 ], cwd={str(tmp_path)!r}, timeout=20))
 """
     with start_wrapper(tmp_path, code) as wrapper:
@@ -279,7 +272,7 @@ raise SystemExit(subprocess.call([
 
 
 @pytest.mark.parametrize("options", [[], ["--tool", "codex"], ["--account", "codex-a"]])
-def test_lease_take_without_launcher_requires_both_options(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str]) -> None:
+def test_lease_take_without_launcher_requires_new_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str]) -> None:
     monkeypatch.setenv("LEGION_HOME", str(tmp_path))
     result = subprocess.run(
         [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "lease", "take", *options],
@@ -289,7 +282,7 @@ def test_lease_take_without_launcher_requires_both_options(tmp_path: Path, monke
         check=False,
         timeout=30,
     )
-    assert (result.returncode, result.stdout, result.stderr) == (1, "", "Pass --tool and --account, or start the session with the Legion launcher.\n")
+    assert (result.returncode, result.stdout, result.stderr) == (1, "", "Start or resume this session through Legion to take the lease.\n")
     assert not lease_path(tmp_path).exists()
 
 

@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import time
 from contextlib import suppress
 from dataclasses import dataclass
@@ -65,7 +66,7 @@ def test_fake_resume_takes_and_records_the_lease(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(subprocess, "run", lambda command, **_options: commands.append(command))
 
     assert fake_cli.main("claude", args) == 0
-    assert commands == [[sys.executable, "-m", "legion.cli", "--home", str(home), "lease", "take", "--process-id", str(os.getpid()), "--tool", "claude", "--account", account]]
+    assert commands == [[sys.executable, "-m", "legion.cli", "--home", str(home), "lease", "take", "--tool", "claude", "--account", account]]
     assert calls(tmp_path / "overseer.jsonl") == [args]
 
 
@@ -138,6 +139,20 @@ class Lifecycle:
 
     def add(self, tool: str) -> Result:
         return self.invoke("add", tool, "--source", str(self.source), "--yes")
+
+    def add_direct(self, tool: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.add(tool)
+        if sys.platform != "win32":
+            return
+        # Model an executable account through the subprocess boundary. Batch shims
+        # deliberately provide no evidence that their foreground client has exited.
+        command = self.bin_dir / f"{tool}-direct.exe"
+        command.touch()
+        settings = read_json(self.settings)
+        settings["agents"][-1]["command"] = str(command)
+        self.settings.write_text(json.dumps(settings), encoding="utf-8")
+        pythonpath = os.pathsep.join((str(REPO / "plugins/legion/src"), sysconfig.get_path("purelib")))
+        monkeypatch.setenv("FAKE_DIRECT_ACCOUNT", json.dumps([str(command), str(Path(fake_cli.__file__)), tool, pythonpath]))
 
     def outlander(self, tool: str) -> Path:
         return self.home / f".{tool}"
@@ -1178,7 +1193,7 @@ def await_update_result(path: Path, expected: str, deadline: float, *, worker_er
 def test_self_update_reports_when_a_live_relaunch_never_takes_the_lease(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, telegram_fails: bool) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
-    lifecycle.add("claude")
+    lifecycle.add_direct("claude", monkeypatch)
     settings = read_json(lifecycle.settings)
     settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}]
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
@@ -1313,7 +1328,6 @@ if "LEGION_HOME" in os.environ:
     ("tool_id", "failure"),
     [
         ("claude", None),
-        ("claude", "legacy"),
         ("claude", "uv"),
         ("claude", "target"),
         ("claude", "listing"),
@@ -1328,7 +1342,7 @@ if "LEGION_HOME" in os.environ:
 def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, failure: str | None) -> None:
     lifecycle.enable(tool_id)
     lifecycle.install()
-    lifecycle.add(tool_id)
+    lifecycle.add_direct(tool_id, monkeypatch)
     repo = self_update_repo
     settings = read_json(lifecycle.settings)
     if tool_id == "claude":
@@ -1344,38 +1358,6 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     scenario = failure
     configure_failure(repo, monkeypatch, failure)
     failure = None if scenario == "window" else failure
-    if failure == "legacy":
-        # Reproduce the two v0.24.0 relaunch boundaries while both CLIs and the installer stay fake.
-        # The replacement's lease command still runs the current CLI against that PID-only registration.
-        injection = repo / "injection"
-        injection.mkdir()
-        socket_fence = (REPO / "tests/python/socket_fence/sitecustomize.py").read_text(encoding="utf-8")
-        (injection / "sitecustomize.py").write_text(
-            socket_fence
-            + """
-
-if "LEGION_HOME" in os.environ:
-    from legion.core import _stop_event
-    from legion.services.channels import _overseer
-
-    register = _stop_event.registered
-    relaunch = _overseer.relaunch
-
-    def pid_only(home, on_stop, *, wait_for_stop=False, account=None):
-        return register(home, on_stop, wait_for_stop=wait_for_stop)
-
-    def legacy_prompt(repo, launch, line, prompt, observe, runtime):
-        legacy = f"{line} Continue as the overseer. Take the lease, read .legion/state/handoff.md and .legion/temp/self-update.log, then report the result on every connected channel."
-        return relaunch(repo, launch, line, legacy, observe, runtime)
-
-    _stop_event.registered = pid_only
-    _overseer.relaunch = legacy_prompt
-""",
-            encoding="utf-8",
-        )
-        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, (str(injection), os.environ.get("PYTHONPATH")))))
-        monkeypatch.setenv("FAKE_LEGACY_TAKEOVER", str(REPO / "plugins/legion/skills/legion-overseer/references/takeover.md"))
-        failure = None
     lifecycle.publish_update()
     output = repo / "launcher.log"
     with output.open("wb") as stream:
@@ -1396,7 +1378,7 @@ if "LEGION_HOME" in os.environ:
             request = subprocess.run(
                 [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home), "update", "--self", "--yes", "--source", str(lifecycle.source)],
                 cwd=repo,
-                env=os.environ | {"CODEX_THREAD_ID": FAKE_SESSION},
+                env=os.environ | {"CODEX_THREAD_ID": FAKE_SESSION, "LEGION_LAUNCH_ID": ready.read_text(encoding="ascii")},
                 capture_output=True,
                 text=True,
                 timeout=20,
@@ -1478,7 +1460,7 @@ def assert_console_minimized(repo: Path, scenario: str | None) -> None:
 def test_failed_self_update_worker_exits_while_the_replacement_holds_the_lease(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
-    lifecycle.add("claude")
+    lifecycle.add_direct("claude", monkeypatch)
     repo = self_update_repo
     configure_failure(repo, monkeypatch, "worker-exits")
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
@@ -1506,7 +1488,7 @@ def test_failed_self_update_worker_exits_while_the_replacement_holds_the_lease(l
 def test_bare_installed_self_update_uses_its_own_runtime(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, worker_import_fails: bool) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
-    lifecycle.add("claude")
+    lifecycle.add_direct("claude", monkeypatch)
     lifecycle.publish_update()
     tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
     shutil.copytree(sys.prefix, tool, symlinks=sys.platform != "win32")
@@ -1575,7 +1557,7 @@ def test_self_update_keeps_live_sessions_when_no_restart_is_safe(lifecycle: Life
     other_session = scenario == "other-session"
     lifecycle.enable("claude")
     lifecycle.install()
-    lifecycle.add("claude")
+    lifecycle.add_direct("claude", monkeypatch)
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
     if scenario == "stable-with-knowledge":
         fake_update_http(lifecycle, monkeypatch)

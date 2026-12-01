@@ -105,7 +105,7 @@ def _wait(child: "subprocess.Popen[bytes]") -> int:
             signal.signal(number, handler)
 
 
-def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str], home: Path, *, overseer: bool, member: bool) -> tuple[list[str], Path | None]:
+def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str], home: Path, *, overseer: bool, member: bool, launch_id: str) -> tuple[list[str], Path | None]:
     child_env.pop(LAUNCH_ID, None)
     interactive = (
         not arguments
@@ -118,7 +118,7 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     )
     if member or not (overseer or interactive):
         return arguments, None
-    child_env[LAUNCH_ID] = uuid4().hex
+    child_env[LAUNCH_ID] = launch_id or uuid4().hex
     if tool == "codex":
         # The app server may have been started by a different client.
         settings = [word for name in (LAUNCH_ID, "LEGION_HOME") for word in ("-c", f"shell_environment_policy.set.{name}={json.dumps(child_env[name], ensure_ascii=False)}")]
@@ -143,14 +143,14 @@ def _publish_launch(launch: Path, identity: psutil.Process, tool: str, account: 
 # Runs the account in this terminal and returns its exit code; Ctrl+C goes to the account's program, not to legion.
 # While it runs, this process is registered for the stop event. When the program prints a session id, it is repeated
 # on stderr at the end, so the overseer can record it and resume the session later.
-def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional[Path] = None, environment: Optional[Mapping[str, str]] = None, overseer: bool = False) -> int:
+def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional[Path] = None, environment: Optional[Mapping[str, str]] = None, overseer: bool = False, launch_id: str = "") -> int:
     agent = next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
     command = account_command(agent, home)
     child_env = command.environment(environment)
     member = child_env.get("LEGION_ROLE", "").lower() == "member"
-    arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=overseer, member=member)
+    arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=overseer, member=member, launch_id=launch_id)
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     stream_json = "--output-format=stream-json" in arguments or ("--output-format", "stream-json") in pairwise(arguments)
     claude_stream = claude.ClaudeStream() if member and agent.tool == "claude" and stream_json else None

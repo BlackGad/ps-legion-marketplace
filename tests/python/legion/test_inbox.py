@@ -15,6 +15,7 @@ from unittest.mock import ANY, MagicMock
 import pytest
 
 from cli_runner import run
+from lease_fakes import register_launch, write_lease
 from legion.services.channels import _inbox
 from legion.services.foundry import _az
 from legion.services.foundry._az import AzAccessToken
@@ -167,7 +168,8 @@ def fake_command(home: Path) -> Path:
 
 def take_lease(repo: Path, tool: str, monkeypatch: pytest.MonkeyPatch, session: str, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setenv("CODEX_THREAD_ID", session)
-    assert run(["lease", "take", "--repo", str(repo), "--tool", tool, "--account", "codex-a", "--process-id", str(os.getpid())]) == 0
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(repo, tool, "codex-a"))
+    assert run(["--home", str(repo), "lease", "take", "--repo", str(repo)]) == 0
     assert capsys.readouterr().out == "lease taken\n"
 
 
@@ -260,7 +262,9 @@ def test_send_without_eligible_lease_does_not_nudge(
     inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, session: str
 ) -> None:
     assert inbox_home.is_dir()
-    if tool:
+    if tool == "codex":
+        write_lease(repo, account="codex-a")
+    elif tool:
         take_lease(repo, tool, monkeypatch, session, capsys)
     assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
     assert not fake_wrapper.exists()

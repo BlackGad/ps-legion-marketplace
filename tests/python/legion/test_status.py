@@ -9,6 +9,7 @@ from typing import Optional
 
 import pytest
 from cli_runner import run
+from lease_fakes import register_launch
 from strategy_fixtures import GOAL, seed
 from legion.core._run import RunResult
 
@@ -167,7 +168,7 @@ def test_status_defaults_to_fenced_home(tmp_path: Path, monkeypatch: pytest.Monk
     assert _status.status_lines(status(tmp_path))[0] == "accounts"
 
 
-def test_repository_requires_complete_tracked_scaffold_and_inner_private_history(tmp_path: Path) -> None:
+def test_repository_requires_complete_tracked_scaffold_and_inner_private_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write(tmp_path / ".legion/temp/scratch", "fixture")
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
     legion = scaffold(tmp_path)
@@ -189,7 +190,8 @@ def test_repository_requires_complete_tracked_scaffold_and_inner_private_history
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   lease: free   handoff: no"
     write(legion / "state/handoff.md", "handoff")
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   lease: free   handoff: yes"
-    assert _lease.take(tmp_path, "codex", "codex-a", os.getpid()) == "lease taken"
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path))
+    assert _lease.take(tmp_path, tmp_path) == "lease taken"
     before = snapshot(legion)
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   lease: held   handoff: yes"
     assert snapshot(legion) == before

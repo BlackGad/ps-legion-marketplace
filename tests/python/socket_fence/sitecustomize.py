@@ -42,3 +42,21 @@ class Socket(socket.socket):
 socket.socket = Socket
 socket.socketpair = socketpair
 socket.getaddrinfo = deny
+
+if direct_account := os.environ.get("FAKE_DIRECT_ACCOUNT"):
+    import json
+    import subprocess
+    import sys
+
+    command, script, tool, pythonpath = json.loads(direct_account)
+    original_direct_start = subprocess.Popen.__init__
+
+    def direct_start(self: subprocess.Popen[Any], args: Any, *options: Any, **kwargs: Any) -> None:
+        if isinstance(args, list) and args and args[0] == command:
+            args = [getattr(sys, "_base_executable", sys.executable), script, tool, *args[1:]]
+            env = dict(kwargs.get("env") or os.environ)
+            env["PYTHONPATH"] = os.pathsep.join(filter(None, (env.get("PYTHONPATH"), pythonpath)))
+            kwargs["env"] = env
+        original_direct_start(self, args, *options, **kwargs)
+
+    subprocess.Popen.__init__ = direct_start

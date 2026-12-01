@@ -83,6 +83,13 @@ def request_update(command: list[str], output_path: Path, *, repeat_if_current: 
 
 def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
     repo = Path.cwd()
+    shell = os.environ | {"CODEX_THREAD_ID": FAKE_SESSION}
+    if tool == "codex":
+        # Emulate the requesting conversation supplying its shell settings.
+        for option in args[1:4:2]:
+            name, value = option.removeprefix("shell_environment_policy.set.").split("=", 1)
+            shell[name] = json.loads(value)
+        args = args[4:]
     log_call(repo / "overseer.jsonl", args)
     mode = os.environ.get("FAKE_OVERSEER_UVX")
     legion = ["legion"] if mode else [sys.executable, "-m", "legion.cli"]
@@ -95,29 +102,18 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
         project = folder / "projects/fake"
         project.mkdir(parents=True, exist_ok=True)
         (project / f"{args[1]}.jsonl").touch()
-    home = Path(os.environ["LEGION_HOME"])
-    lease_command = [*legion, "--home", str(home), "lease", "take", "--process-id", str(os.getpid())]
+    home = Path(shell["LEGION_HOME"])
+    lease_command = [*legion, "--home", str(home), "lease", "take"]
     identity = ["--tool", tool, "--account", f"{tool}1"]
     if resumed:
         instructions = args[-1]
-        if takeover := os.environ.get("FAKE_LEGACY_TAKEOVER"):
-            parents = [parent.pid for parent in psutil.Process().parents()]
-            registrations = [(home / ".legion/run" / f"{pid}.pid", str(pid)) for pid in parents]
-            assert any(path.is_file() and path.read_text(encoding="utf-8").splitlines() == [pid] for path, pid in registrations)
-            assert "Take the lease," in instructions
-            bare = subprocess.run(lease_command, capture_output=True, text=True, check=False)
-            assert bare.returncode != 0
-            assert "Pass --tool and --account" in bare.stderr
-            instructions = Path(takeover).read_text(encoding="utf-8").split("The lease is ", 1)[1]
         command = re.search(r"`(legion lease take[^`]*)`", instructions)
-        if takeover:
-            assert command
         if command:
             identity = shlex.split(command[1].replace("<tool>", tool).replace("<id>", f"{tool}1"))[3:]
     subprocess.run(
         [*lease_command, *identity],
         check=True,
-        env=os.environ | {"CODEX_THREAD_ID": FAKE_SESSION},
+        env=shell,
     )
     request_again = repo / "request-again"
     output_path = repo / "self-update-request.txt"
@@ -141,7 +137,7 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
         return 0
     if tool == "codex":
         # The test requests from outside this process tree, as an app-server command does.
-        (repo / "codex-ready").touch()
+        (repo / "codex-ready").write_text(shell["LEGION_LAUNCH_ID"], encoding="ascii")
         time.sleep(60)
         return 0
     request_again.unlink(missing_ok=True)

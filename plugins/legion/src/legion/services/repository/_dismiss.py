@@ -19,7 +19,7 @@ from legion.core._apply import (
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._run import run_command
 from legion.core._text import decode_text, encode_text
-from legion.services.repository._lease import other_holder
+from legion.services.repository._lease import guard, other_holder
 from legion.services.repository._repository import (
     DEFAULT_RULES_FILES,
     EXCLUDE_LINE,
@@ -174,11 +174,10 @@ def dismiss(repo: Path, yes: bool) -> int:
         return 0
     if legion.is_symlink() or legion.is_junction() or not legion.is_dir():
         raise RepositoryError(".legion is a link or not a folder; remove it by hand")
-    holder = other_holder(repo)
-    if holder:
-        raise RepositoryError(f"the overseer lease is held by {holder}; end that session first")
-
-    private = (legion / ".git").exists()
-    notice = "Warning: this repository's legion history in .legion/ is deleted with it." if private else "The file changes stay uncommitted for you to review."
-    changes = Plan("dismiss", _steps(repo), [notice], summary="Dismissed: legion is released from this repository.")
-    return apply(changes, yes=yes, errors=(RepositoryError, OSError)).exit_code
+    with guard(repo):
+        if holder := other_holder(repo):
+            raise RepositoryError(f"the overseer lease is held by {holder}; end that session first")
+        private = (legion / ".git").exists()
+        notice = "Warning: this repository's legion history in .legion/ is deleted with it." if private else "The file changes stay uncommitted for you to review."
+        changes = Plan("dismiss", _steps(repo), [notice], summary="Dismissed: legion is released from this repository.")
+        return apply(changes, yes=yes, errors=(RepositoryError, OSError)).exit_code

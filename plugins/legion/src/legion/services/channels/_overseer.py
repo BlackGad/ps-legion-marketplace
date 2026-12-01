@@ -29,6 +29,7 @@ from legion.core import (
     _validate,
 )
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._lease_record import Lease
 from legion.services.accounts import _launchers
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launch import run_account
@@ -61,6 +62,7 @@ class Launch(BaseModel):
     remove: list[str] = Field(default_factory=list)
     bridge: list[str] = Field(default_factory=list)
     bot_folder: Optional[str] = None
+    launch_id: str = Field(default="", pattern=r"^(?:[0-9a-f]{32})?$")
 
 
 _HISTORY = TypeAdapter(dict[str, LastLaunch])
@@ -238,7 +240,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
         return subprocess.run([terminal, "new-tab", "-d", str(repo), sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload], check=False).returncode
     process = start_bridge(launch, repo)
     try:
-        return run_account(launch.account, launch.arguments, Path(launch.home), cwd=repo, environment=_environment(launch), overseer=True)
+        return run_account(launch.account, launch.arguments, Path(launch.home), cwd=repo, environment=_environment(launch), overseer=True, launch_id=launch.launch_id)
     finally:
         if launch.bot_folder is not None:
             stop_bridge(process, Path(launch.bot_folder))
@@ -351,10 +353,8 @@ def _check_live_launch(pid: int, repo: Path, launch: Launch, tool: str, session:
         raise ValueError("The live Telegram channel does not match the saved launch")
 
 
-def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> tuple[LastLaunch, Launch, str]:
-    current = _lease.state(repo)
-    lease = current.lease
-    if current.state != "held" or lease is None or lease.pid != pid or not _stop_event.has_registered_ancestor(home, pid=pid):
+def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None) -> tuple[LastLaunch, Launch, str]:
+    if lease.shim or lease.process_started_at is None or _process.process_matches(lease.pid, lease.process_started_at) is not True or not _stop_event.has_registered_ancestor(home, pid=lease.pid):
         raise ValueError("Self-update requires the live overseer lease under its Legion launcher")
     saved = load_last(repo, home)
     if saved is None or saved.account != lease.account:
@@ -380,12 +380,13 @@ def prepare_resume(repo: Path, home: Path, pid: int, session_id: str | None) -> 
     if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
         raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
     launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home)
-    _check_live_launch(pid, repo, launch, agent.tool, session, (tool.config_env, _home.home_path(agent.config_dir, home)))
+    _check_live_launch(lease.pid, repo, launch, agent.tool, session, (tool.config_env, _home.home_path(agent.config_dir, home)))
     return saved.model_copy(update={"session": session}), launch, lease.tool
 
 
-def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callable[[int, Callable[[], int | None]], None], runtime: Path) -> None:
+def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callable[[str, Callable[[], int | None]], None], runtime: Path) -> None:
     launch.arguments[-1] = prompt
+    launch.launch_id = uuid.uuid4().hex
     if WINDOWS:
         print(line, flush=True)
     payload = base64.urlsafe_b64encode(launch.model_dump_json().encode("utf-8")).decode("ascii")
@@ -397,7 +398,7 @@ def relaunch(repo: Path, launch: Launch, line: str, prompt: str, observe: Callab
         marker.unlink(missing_ok=True)
         raise
     try:
-        observe(child.pid, child.poll)
+        observe(launch.launch_id, child.poll)
     except BaseException:
         with suppress(psutil.Error, OSError):
             _process.end_tree(psutil.Process(child.pid))

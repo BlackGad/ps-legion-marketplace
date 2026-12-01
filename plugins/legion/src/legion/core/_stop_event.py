@@ -67,18 +67,6 @@ def registered(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool =
         registration.unlink(missing_ok=True)
 
 
-def ancestor_account(home: Path) -> tuple[str, str] | None:
-    for ancestor in _process.ancestors(os.getpid()):
-        registration = run_folder(home) / f"{ancestor.pid}.pid"
-        if not owner_path_safe(registration, home):
-            continue
-        if entry := _read_registration(registration):
-            _, lines = entry
-            if len(lines) >= 3 and all(lines[1:3]):
-                return lines[1], lines[2]
-    return None
-
-
 def running_members(home: Path) -> Counter[tuple[str, str]]:
     counts: Counter[tuple[str, str]] = Counter()
     for registration in run_folder(home).glob("*.pid"):

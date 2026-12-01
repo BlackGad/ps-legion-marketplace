@@ -15,9 +15,12 @@ def launch_path(home: Path, launch_id: str) -> Path:
     return run_folder(home) / f"{launch_id}.launch"
 
 
-def requesting_launch(home: Path) -> Lease | None:
-    launch_id = os.environ.get(LAUNCH_ID, "")
-    if os.environ.get("LEGION_ROLE", "").lower() == "member" or not re.fullmatch(r"[0-9a-f]{32}", launch_id):
+def requesting_launch_id() -> str:
+    return "" if os.environ.get("LEGION_ROLE", "").lower() == "member" else os.environ.get(LAUNCH_ID, "")
+
+
+def read_launch(home: Path, launch_id: str) -> Lease | None:
+    if not re.fullmatch(r"[0-9a-f]{32}", launch_id):
         return None
     path = launch_path(home, launch_id)
     deadline = time.monotonic() + 3

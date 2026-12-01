@@ -12,6 +12,7 @@ from typing import Optional
 
 import pytest
 from filelock import FileLock, Timeout
+from lease_fakes import register_launch, write_lease
 
 from legion.services.repository import _lease
 from legion.services.repository._lease import (
@@ -22,32 +23,11 @@ from legion.services.repository._lease import (
     state,
     take,
 )
+from legion.core._lease_record import round_trip
 from legion.core._process import process_started_at
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEAD_PID = 99_999_999
-
-
-def own_started_at() -> str:
-    started = process_started_at(os.getpid())
-    assert started is not None
-    return _lease.round_trip(started) + "Z"
-
-
-def write_lease(repo: Path, **fields: object) -> Path:
-    data: dict[str, object] = {
-        "tool": "codex",
-        "account": "owner",
-        "pid": os.getpid(),
-        "processStartedAt": own_started_at(),
-        "host": socket.gethostname(),
-        "startedAt": "2026-11-18T10:00:00Z",
-    }
-    data.update(fields)
-    path = lease_path(repo)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({key: value for key, value in data.items() if value is not None}), encoding="utf-8")
-    return path
 
 
 def make_old(path: Path) -> None:
@@ -55,15 +35,22 @@ def make_old(path: Path) -> None:
     os.utime(path, (old, old))
 
 
+@pytest.fixture
+def launched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    launch_id = register_launch(tmp_path)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
+    return launch_id
+
+
 # Lease ownership and state
 
 
-def test_helper_takes_for_its_long_lived_owner_and_releases(tmp_path: Path) -> None:
-    assert take(tmp_path, "codex", "session") == "lease taken"
+def test_take_uses_the_launched_client(tmp_path: Path, launched: str) -> None:
+    assert take(tmp_path, tmp_path) == "lease taken"
     current = state(tmp_path)
     assert current.state == "held"
     assert current.lease is not None
-    assert current.lease.pid != os.getpid()
+    assert (current.lease.pid, current.lease.launch_id) == (os.getpid(), launched)
     assert current.lease.process_started_at is not None
     assert current.lease.host == socket.gethostname()
     assert release(tmp_path) == "lease released"
@@ -72,10 +59,10 @@ def test_helper_takes_for_its_long_lived_owner_and_releases(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("host", [socket.gethostname(), "fixture-foreign-host"])
 @pytest.mark.parametrize("missing", ["processStartedAt", "pid", "host"])
-def test_lease_without_process_identity_is_stale_on_any_host(tmp_path: Path, host: str, missing: str) -> None:
+def test_incomplete_older_lease_keeps_foreign_host_protection(tmp_path: Path, host: str, missing: str) -> None:
     fields: dict[str, object] = {"host": host, missing: None}
     write_lease(tmp_path, **fields)
-    assert state(tmp_path).state == "stale"
+    assert state(tmp_path).state == ("foreign" if host == "fixture-foreign-host" and missing != "host" else "stale")
 
 
 def test_foreign_host_and_host_case(tmp_path: Path) -> None:
@@ -88,19 +75,20 @@ def test_foreign_host_and_host_case(tmp_path: Path) -> None:
 def test_reused_pid_with_another_start_time_is_stale_and_cannot_be_released(tmp_path: Path) -> None:
     started = process_started_at(os.getpid())
     assert started is not None
-    path = write_lease(tmp_path, processStartedAt=_lease.round_trip(started - timedelta(seconds=1)) + "Z")
+    path = write_lease(tmp_path, processStartedAt=round_trip(started - timedelta(seconds=1)) + "Z")
     assert state(tmp_path).state == "stale"
     with pytest.raises(LeaseError, match="belongs to another session"):
         release(tmp_path, process_id=os.getpid())
     assert path.exists()
 
 
+@pytest.mark.usefixtures("launched")
 def test_take_twice_skips_and_others_cannot_release(tmp_path: Path) -> None:
     write_lease(tmp_path, pid=DEAD_PID)
     assert state(tmp_path).state == "stale"
-    assert take(tmp_path, "codex", "owner", process_id=os.getpid()) == "lease taken"
+    assert take(tmp_path, tmp_path, process_id=os.getpid()) == "lease taken"
     assert state(tmp_path).state == "held"
-    assert take(tmp_path, "codex", "owner", process_id=os.getpid()).startswith("skip:")
+    assert take(tmp_path, tmp_path, process_id=os.getpid()).startswith("skip:")
     with pytest.raises(LeaseError):
         release(tmp_path, process_id=DEAD_PID)
     assert lease_path(tmp_path).exists()
@@ -109,12 +97,13 @@ def test_take_twice_skips_and_others_cannot_release(tmp_path: Path) -> None:
     assert release(tmp_path, process_id=os.getpid()).startswith("skip:")
 
 
+@pytest.mark.usefixtures("launched")
 def test_written_lock_uses_powershell_field_names_and_formats(tmp_path: Path) -> None:
-    take(tmp_path, "codex", "owner", process_id=os.getpid())
+    take(tmp_path, tmp_path, process_id=os.getpid())
     text = lease_path(tmp_path).read_text(encoding="utf-8")
     assert text.endswith("\n")
     data = json.loads(text)
-    assert set(data) == {"tool", "account", "pid", "processStartedAt", "host", "startedAt"}
+    assert set(data) == {"tool", "account", "pid", "processStartedAt", "host", "startedAt", "launchId"}
     assert data["pid"] == os.getpid()
     # .NET round-trip format: seven fraction digits; a UTC DateTime ends in Z, a DateTimeOffset in +00:00.
     assert len(data["processStartedAt"]) == len("2026-11-18T10:00:00.0000000Z")
@@ -129,7 +118,7 @@ def test_zombie_owner_is_stale(tmp_path: Path) -> None:
     try:
         started = process_started_at(child.pid)
         assert started is not None
-        write_lease(tmp_path, pid=child.pid, processStartedAt=_lease.round_trip(started) + "Z")
+        write_lease(tmp_path, pid=child.pid, processStartedAt=round_trip(started) + "Z")
         assert child.stdin is not None
         child.stdin.close()
         deadline = time.monotonic() + 60
@@ -145,6 +134,7 @@ def test_zombie_owner_is_stale(tmp_path: Path) -> None:
 # Concurrent lease acquisition and takeover
 
 
+@pytest.mark.usefixtures("launched")
 def test_lock_being_written_is_held_then_stale_when_old(tmp_path: Path) -> None:
     path = lease_path(tmp_path)
     path.parent.mkdir(parents=True)
@@ -153,15 +143,16 @@ def test_lock_being_written_is_held_then_stale_when_old(tmp_path: Path) -> None:
         current = state(tmp_path)
         assert (current.state, current.lease) == ("held", None)
         with pytest.raises(LeaseError, match="being written or cannot be read; retry"):
-            take(tmp_path, "codex", "other", process_id=os.getpid())
+            take(tmp_path, tmp_path)
         make_old(path)
         assert state(tmp_path).state == "stale"
 
 
 def racer(repo: str, account: str, start: Barrier, done: Event, results: "multiprocessing.Queue[str]") -> None:
+    os.environ["LEGION_LAUNCH_ID"] = register_launch(Path(repo), account=account)
     start.wait()
     try:
-        take(Path(repo), "codex", account, process_id=os.getpid())
+        take(Path(repo), Path(repo))
         results.put("won")
     except LeaseError as error:
         results.put(f"lost: {error}")
@@ -204,6 +195,7 @@ def hold_guard(repo: str, held: Event) -> None:
 
 
 # A paused holder keeps the guard however old the file is; the OS frees it when the holder exits.
+@pytest.mark.usefixtures("launched")
 def test_paused_guard_holder_blocks_takeover_and_release_until_it_exits(tmp_path: Path) -> None:
     write_lease(tmp_path, pid=DEAD_PID)
     context = multiprocessing.get_context("spawn")
@@ -216,18 +208,19 @@ def test_paused_guard_holder_blocks_takeover_and_release_until_it_exits(tmp_path
         old = time.time() - 600
         os.utime(guard, (old, old))
         with pytest.raises(LeaseError, match="change in progress"):
-            take(tmp_path, "codex", "owner", process_id=os.getpid())
+            take(tmp_path, tmp_path, process_id=os.getpid())
         assert json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))["pid"] == DEAD_PID
         with pytest.raises(LeaseError, match="change in progress"):
             release(tmp_path, process_id=DEAD_PID)
     finally:
         holder.kill()
         holder.join(30)
-    assert take(tmp_path, "codex", "owner", process_id=os.getpid()) == "lease taken"
+    assert take(tmp_path, tmp_path, process_id=os.getpid()) == "lease taken"
     assert release(tmp_path, process_id=os.getpid()) == "lease released"
 
 
 def paused_taker(repo: str, created: Event, resume: Event, results: "multiprocessing.Queue[str]") -> None:
+    os.environ["LEGION_LAUNCH_ID"] = register_launch(Path(repo), account="first")
     real_to_json = Lease.to_json
 
     # The lock file exists now; its record is not written yet.
@@ -239,7 +232,7 @@ def paused_taker(repo: str, created: Event, resume: Event, results: "multiproces
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Lease, "to_json", paused_to_json)
         try:
-            results.put(take(Path(repo), "codex", "first", process_id=os.getpid()))
+            results.put(take(Path(repo), Path(repo)))
         except LeaseError as error:
             results.put(f"lost: {error}")
 
@@ -254,7 +247,7 @@ def test_taker_paused_between_create_and_write_keeps_the_lease(tmp_path: Path) -
         assert created.wait(60)
         make_old(lease_path(tmp_path))
         with pytest.raises(LeaseError, match="change in progress in another session; retry"):
-            take(tmp_path, "codex", "second", process_id=os.getpid())
+            take(tmp_path, tmp_path)
         resume.set()
         assert results.get(timeout=60) == "lease taken"
     finally:
@@ -264,6 +257,7 @@ def test_taker_paused_between_create_and_write_keeps_the_lease(tmp_path: Path) -
 
 
 # Only a lock that was read and is not a lease can age into stale; one that cannot be read is never taken over.
+@pytest.mark.usefixtures("launched")
 def test_old_lock_that_cannot_be_read_is_not_taken(tmp_path: Path) -> None:
     path = write_lease(tmp_path, pid=DEAD_PID)
     make_old(path)
@@ -279,7 +273,7 @@ def test_old_lock_that_cannot_be_read_is_not_taken(tmp_path: Path) -> None:
         patch.setattr(_lease, "RETRY_PAUSE_SECONDS", 0)
         assert (state(tmp_path).state, state(tmp_path).lease) == ("held", None)
         with pytest.raises(LeaseError, match="cannot be read; retry, or check its permissions"):
-            take(tmp_path, "codex", "owner", process_id=os.getpid())
+            take(tmp_path, tmp_path, process_id=os.getpid())
     assert json.loads(path.read_text(encoding="utf-8"))["pid"] == DEAD_PID
 
 
@@ -311,22 +305,24 @@ def lease_in_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+@pytest.mark.usefixtures("launched")
 def test_takeover_of_a_lock_in_use_asks_to_retry(tmp_path: Path, lease_in_use: Path) -> None:
     write_lease(tmp_path, pid=DEAD_PID)
     with pytest.raises(LeaseError, match="takeover in progress in another session; retry"):
-        take(tmp_path, "codex", "owner", process_id=os.getpid())
+        take(tmp_path, tmp_path, process_id=os.getpid())
     assert json.loads(lease_in_use.read_text(encoding="utf-8"))["pid"] == DEAD_PID
     with FileLock(f"{lease_in_use}.takeover", timeout=0):
         pass
 
 
-def test_release_of_a_lock_in_use_asks_to_retry(tmp_path: Path, lease_in_use: Path) -> None:
-    write_lease(tmp_path)
+def test_release_of_a_lock_in_use_asks_to_retry(tmp_path: Path, lease_in_use: Path, launched: str) -> None:
+    write_lease(tmp_path, tool="claude", launchId=launched)
     with pytest.raises(LeaseError, match="change in progress in another session; retry"):
         release(tmp_path, process_id=os.getpid())
     assert lease_in_use.exists()
 
 
+@pytest.mark.usefixtures("launched")
 def test_take_keeps_an_os_error_from_inside_the_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def fail(_repo: Path) -> _lease.LeaseState:
         raise OSError("fixture read failure")
@@ -334,8 +330,8 @@ def test_take_keeps_an_os_error_from_inside_the_guard(tmp_path: Path, monkeypatc
     with monkeypatch.context() as patch:
         patch.setattr(_lease, "state", fail)
         with pytest.raises(OSError, match="fixture read failure"):
-            take(tmp_path, "codex", "owner", process_id=os.getpid())
-    assert take(tmp_path, "codex", "owner", process_id=os.getpid()) == "lease taken"
+            take(tmp_path, tmp_path, process_id=os.getpid())
+    assert take(tmp_path, tmp_path, process_id=os.getpid()) == "lease taken"
 
 
 # Release boundary races
@@ -377,8 +373,8 @@ def contender(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Contender:
     return watcher
 
 
-def test_release_guards_its_read_and_removal(tmp_path: Path, contender: Contender) -> None:
-    write_lease(tmp_path)
+def test_release_guards_its_read_and_removal(tmp_path: Path, contender: Contender, launched: str) -> None:
+    write_lease(tmp_path, tool="claude", launchId=launched)
     assert release(tmp_path, process_id=os.getpid()) == "lease released"
     assert contender.events == ["read:blocked", "remove:blocked"]
     assert not contender.path.exists()
@@ -404,11 +400,12 @@ def test_release_rejects_ownership_changed_before_its_read(tmp_path: Path, conte
 
 @pytest.mark.parametrize(
     ("tool", "thread", "expected"),
-    [("codex", "fixture-thread", "fixture-thread"), ("codex", "", None), ("claude", "fixture-thread", None)],
+    [("codex", "fixture-thread", "fixture-thread"), ("claude", "fixture-thread", None)],
 )
 def test_codex_lease_records_its_thread(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, thread: str, expected: Optional[str]) -> None:
     monkeypatch.setenv("CODEX_THREAD_ID", thread)
-    take(tmp_path, tool, "codex-a", process_id=os.getpid())
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path, tool, "codex-a"))
+    take(tmp_path, tmp_path)
     data = json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))
     assert data.get("session") == expected
     assert ("session" in data) == (expected is not None)
