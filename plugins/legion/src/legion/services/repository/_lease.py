@@ -18,7 +18,12 @@ from legion.core._lease_record import (
     round_trip,
     same_host,
 )
-from legion.core._process import owner_process, process_started_at, same_start_time
+from legion.core._process import (
+    ProcessInfo,
+    owner_process,
+    process_started_at,
+    same_start_time,
+)
 
 State = Literal["free", "held", "stale", "foreign"]
 # A lock that is not a lease yet was most likely just created by a session that is still writing it.
@@ -60,8 +65,8 @@ def state(repo: Path) -> LeaseState:
 
 
 # Take the owner's lock; replace only a stale lease. The guard is held from the check until the new lease is written.
-def take(repo: Path, tool: str, account: str, process_id: Optional[int] = None) -> str:
-    pid, started = _owner(process_id)
+def take(repo: Path, tool: str, account: str, process_id: Optional[int] = None, *, owner: ProcessInfo | None = None) -> str:
+    pid, started = (owner.pid, owner.started_at) if owner is not None else _owner(process_id)
     if started is None:
         raise LeaseError("lease owner process is not running")
     path = lease_path(repo)
@@ -97,27 +102,29 @@ def take(repo: Path, tool: str, account: str, process_id: Optional[int] = None) 
         return "lease taken"
 
 
-# Release only this owner's lock, checked by pid, host and start time.
+# Release only this owner's lock, using the live Codex thread or the process identity.
 def release(repo: Path, process_id: Optional[int] = None) -> str:
     path = lease_path(repo)
     if not path.exists():
         return "skip: lease release (already done)"
-    pid, started = _owner(process_id)
     with _guard(path) as guard_path:
         current = state(repo)
         if current.state == "free":
             return "skip: lease release (already done)"
         found = current.lease
-        if found is not None and started is not None and found.process_started_at is not None and same_host(found.host) and found.pid == pid and same_start_time(found.process_started_at, started):
-            if not _remove(path):
-                raise LeaseError("lease change in progress in another session; retry")
-            if os.name == "posix":
-                # Unlink after removing the lease, while still holding the guard. FileLock
-                # rejects the unlinked inode if a contender already had it open.
-                with suppress(OSError):
-                    guard_path.unlink(missing_ok=True)
-            return "lease released"
-        raise LeaseError("lease belongs to another session; cannot release it")
+        same_thread = current.state == "held" and found is not None and process_id is None and found.matches_codex_thread(os.environ.get("CODEX_THREAD_ID"))
+        if not same_thread:
+            pid, started = _owner(process_id)
+            if found is None or started is None or found.process_started_at is None or not same_host(found.host) or found.pid != pid or not same_start_time(found.process_started_at, started):
+                raise LeaseError("lease belongs to another session; cannot release it")
+        if not _remove(path):
+            raise LeaseError("lease change in progress in another session; retry")
+        if os.name == "posix":
+            # Unlink after removing the lease, while still holding the guard. FileLock
+            # rejects the unlinked inode if a contender already had it open.
+            with suppress(OSError):
+                guard_path.unlink(missing_ok=True)
+        return "lease released"
 
 
 def _owner(process_id: Optional[int]) -> tuple[int, Optional[datetime]]:

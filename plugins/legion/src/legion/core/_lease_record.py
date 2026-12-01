@@ -22,6 +22,9 @@ class Lease:
     started_at: str = ""
     session: Optional[str] = None
 
+    def matches_codex_thread(self, thread: str | None) -> bool:
+        return self.tool == "codex" and bool(thread) and self.session == thread
+
     # Hand-built, reason: the lease record is also read by the standard-library-only hook.
     # Reject records that are not leases with ValueError or TypeError.
     @classmethod

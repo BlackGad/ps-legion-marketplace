@@ -115,7 +115,7 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
     if caller is None or current is None:
         raise ValueError("Run self-update from the session holding the overseer lease")
     # Codex can run shell commands under its app server, outside the interactive CLI's process tree.
-    codex_thread = current.tool == "codex" and current.session and current.session == os.environ.get("CODEX_THREAD_ID")
+    codex_thread = current.matches_codex_thread(os.environ.get("CODEX_THREAD_ID"))
     if not codex_thread and current.pid not in {process.pid for process in _process.ancestors(caller.pid)}:
         raise ValueError("Run self-update from the session holding the overseer lease")
     if not _home.owner_path_safe(repo / HANDOFF, repo) or not (repo / HANDOFF).is_file():

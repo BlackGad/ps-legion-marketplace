@@ -74,6 +74,8 @@ Each account is its own config folder under `~/.legion/agents/<id>`, selected th
 
 One overseer works in a repository at a time. The lease records host, process ID and process start time, so a crashed session leaves a stale lease that the next one may take, while a live one or one from another machine means asking the owner. Only the lease holder edits `.legion/state/handoff.md`, the record that lets any CLI continue the work.
 
+The shared Codex app server can sit outside the interactive CLI's process tree. Legion uses the shell's `CODEX_THREAD_ID` to match a unique live resume process when automatic ancestry reaches the daemon. The lease stays tied to the interactive process for liveness. The recorded thread ID lets the same thread release the live lease and lets a Legion-launched session request self-update.
+
 ### Channels
 
 Only the overseer connects to a channel. A member run must never start a channel plugin, or two programs would poll one bot and the member would swallow the owner's messages; Claude members therefore run with no MCP servers. A channel kind is a `channel.json` descriptor in its skill. For Telegram, Claude uses the official channel plugin; for Codex, the launcher starts a small bridge that polls the bot, writes messages to the repository inbox and nudges the overseer's thread. The console and every channel are equal places to answer the owner.
