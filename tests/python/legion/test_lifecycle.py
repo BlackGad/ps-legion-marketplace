@@ -1170,8 +1170,8 @@ def await_update_result(path: Path, expected: str, deadline: float, *, worker_er
     pytest.fail(message)
 
 
-@pytest.mark.parametrize("telegram_fails", [False, True])
-def test_self_update_reports_when_a_live_relaunch_never_takes_the_lease(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, telegram_fails: bool) -> None:
+@pytest.mark.parametrize("scenario", ["timeout", "telegram-fails", "missing-command"])
+def test_self_update_reports_relaunch_failure(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
     lifecycle.add("claude")
@@ -1184,8 +1184,10 @@ def test_self_update_reports_when_a_live_relaunch_never_takes_the_lease(lifecycl
     fake_update_http(lifecycle, monkeypatch)
     message = self_update_repo / "telegram.json"
     monkeypatch.setenv("FAKE_TELEGRAM_LOG", str(message))
-    if telegram_fails:
+    if scenario == "telegram-fails":
         monkeypatch.setenv("FAKE_TELEGRAM_FAIL", "1")
+    if scenario == "missing-command":
+        monkeypatch.setenv("FAKE_UV_MISSING_ENTRY", "1")
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
     monkeypatch.setenv("FAKE_RELAUNCH_PROMPT", "1")
     monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "10")
@@ -1194,12 +1196,13 @@ def test_self_update_reports_when_a_live_relaunch_never_takes_the_lease(lifecycl
         assert launcher.wait(timeout=45) == 0, (self_update_repo / "self-update-request.txt").read_text(encoding="utf-8")
     result = self_update_repo / ".legion/temp/self-update.log"
     deadline = time.monotonic() + 55
-    outcome = "Telegram fallback failed" if telegram_fails else "Telegram fallback sent"
+    outcome = "Telegram fallback failed" if scenario == "telegram-fails" else "Telegram fallback sent"
     line = await_update_result(result, outcome, deadline)
     prompt = self_update_repo / "prompt-pid"
-    assert prompt.is_file()
-    assert "timed out waiting for the replacement lease" in line
-    assert "timed out waiting for the replacement lease" in read_json(message)["text"][0]
+    reason = "could not find the updated Legion command" if scenario == "missing-command" else "timed out waiting for the replacement lease"
+    assert reason in line
+    assert reason in read_json(message)["text"][0]
+    assert prompt.is_file() == (scenario != "missing-command")
 
 
 def configure_failure(repo: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None) -> None:
@@ -1560,6 +1563,8 @@ def test_bare_installed_self_update_uses_its_own_runtime(lifecycle: Lifecycle, s
                 time.sleep(0.05)
             assert resumed.exists()
             assert read_json(lifecycle.uv)["version"] == UPDATED
+            assert (repo / "installed-launch-version").read_text(encoding="ascii") == UPDATED
+            assert read_json(repo / ".legion/temp/overseer.lock")["launchId"]
             assert not tool.exists()
             first, second = calls(repo / "overseer.jsonl")
             assert second[:2] == ["--resume", first[1]]

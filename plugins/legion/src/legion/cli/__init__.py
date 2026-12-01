@@ -809,6 +809,15 @@ def remove(context: click.Context, account_id: str) -> None:
 main.add_command(_launch_command("pick"))
 
 
+@main.command("_resume-overseer", hidden=True)
+@click.argument("payload")
+@click.pass_context
+def resume_overseer(context: click.Context, payload: str) -> None:
+    from legion.services.channels import _overseer
+
+    context.exit(_overseer.resume_saved(Path.cwd(), _home.legion_home(context.meta["session_home"]), payload))
+
+
 @main.command("help", help="Show the legion commands")
 @click.pass_context
 def help_command(context: click.Context) -> None:

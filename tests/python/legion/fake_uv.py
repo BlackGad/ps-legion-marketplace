@@ -2,6 +2,7 @@
 
 import json
 import os
+import runpy
 import shutil
 import sys
 from pathlib import Path
@@ -69,9 +70,18 @@ def install(state_file: Path, operands: list[str]) -> None:
     if os.environ.get("FAKE_OVERSEER_BARE_PYTHON"):
         shutil.rmtree(Path(os.environ["UV_TOOL_DIR"]) / "legion")
     state_file.write_text(json.dumps({"version": version, "source": str(root)}), encoding="utf-8")
-    write_shim(Path(os.environ["UV_TOOL_BIN_DIR"]), "legion", Path(__file__))
+    bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
+    if os.environ.get("FAKE_UV_MISSING_ENTRY"):
+        (bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")).unlink()
+    else:
+        write_shim(bin_dir, "legion", Path(__file__))
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "legion":
+        state = json.loads(Path(os.environ["FAKE_UV_STATE"]).read_text(encoding="utf-8"))
+        Path("installed-launch-version").write_text(state["version"], encoding="ascii")
+        del sys.argv[1]
+        runpy.run_module("legion.cli", run_name="__main__")
     assert sys.argv[1] == "uv"
     raise SystemExit(main(sys.argv[2:]))
