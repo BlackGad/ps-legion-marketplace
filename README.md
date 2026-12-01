@@ -80,6 +80,8 @@ Before pushing, run `legion check push --repo . --base <ref>` to check commit at
 
 After pairing the bot, run `legion telegram menu` from the connected session to set up Legion's five one-tap commands. Run it again after allowing a new chat. See the [Telegram command menu guide](docs/reference.md#telegram-command-menu) to select a specific account.
 
+When you switch to a Codex overseer on the same bot, close the previous overseer so the new session can start receiving Telegram messages.
+
 ## Knowledge
 
 Knowledge is Legion's shared memory: lessons that carry from one project to the next. It is optional and uses the llm-wiki plugin.

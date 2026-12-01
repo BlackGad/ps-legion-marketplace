@@ -17,7 +17,7 @@ from uuid import uuid4
 import psutil
 
 from legion.core import _process, _settings_io, _stop_event
-from legion.core._home import home_path
+from legion.core._home import full_path, home_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
 from legion.core._run import _cmd_line, is_member
 from legion.services.accounts._account_command import account_command, reported_session_id
@@ -118,6 +118,7 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     child_env[LAUNCH_ID] = launch_id or uuid4().hex
     if tool == "codex":
         # The app server may have been started by a different client.
+        child_env["LEGION_HOME"] = str(full_path(home))
         settings = [word for name in (LAUNCH_ID, "LEGION_HOME") for word in ("-c", f"shell_environment_policy.set.{name}={json.dumps(child_env[name], ensure_ascii=False)}")]
         arguments = [*settings, *arguments]
     return arguments, launch_path(home, child_env[LAUNCH_ID])

@@ -4,9 +4,11 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
+from lease_fakes import register_launch
 
 from legion.services.channels import _bridge
 from legion.services.channels._telegram import TelegramError, parse_updates
+from legion.services.repository import _lease
 
 BOT_KEY = "123456:secret-token"
 
@@ -113,13 +115,29 @@ def test_a_malformed_result_backs_off_without_showing_the_token(tmp_path: Path, 
 
 
 @pytest.mark.parametrize("name", ["bridge.pid", "bot.pid"])
-def test_refuses_when_another_poller_is_alive(bot_folder: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str) -> None:
+def test_waits_for_previous_poller_then_delivers_to_the_new_receiver(bot_folder: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path))
+    assert _lease.take(tmp_path, tmp_path) == "lease taken"
     (bot_folder / name).write_text("4242", encoding="utf-8")
-    script = Script()
-    assert run(tmp_path, script, [], alive=lambda pid: pid == 4242) == 1
-    assert "already polling" in capsys.readouterr().err
-    assert script.calls == []
-    assert (bot_folder / name).exists()
+    winner = register_launch(tmp_path, "codex", "winner")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", winner)
+    monkeypatch.setenv("CODEX_THREAD_ID", "winning-thread")
+    assert _lease.take(tmp_path, tmp_path).startswith("lease taken, replacing")
+    script = Script([update(1)], KeyboardInterrupt())
+    delivered: list[tuple[str, str]] = []
+    previous_open = True
+
+    def close_previous(_seconds: float) -> None:
+        nonlocal previous_open
+        assert previous_open
+        assert script.calls == []
+        assert _lease.require_holder(tmp_path).launch_id == winner
+        assert (bot_folder / name).read_text(encoding="utf-8") == "4242"
+        previous_open = False
+
+    assert _bridge.run("main", tmp_path, post=script, alive=lambda pid: previous_open and pid == 4242, deliver=lambda _repo, sender, text: delivered.append((sender, text)), sleep=close_previous) == 0
+    assert "waiting" in capsys.readouterr().err
+    assert delivered == [("telegram", "telegram chat_id=42 message_id=10 user=ann\nhello")]
 
 
 def test_stale_pid_files_do_not_block_and_pid_file_is_removed(bot_folder: Path, tmp_path: Path) -> None:

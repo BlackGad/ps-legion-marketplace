@@ -16,6 +16,7 @@ from typing import Optional
 
 import click
 import psutil
+from filelock import FileLock
 from pydantic import BaseModel, Field, TypeAdapter
 
 from legion.services.channels import _bridge, _channel
@@ -90,10 +91,17 @@ def load_last(repo: Path, home: Path) -> Optional[LastLaunch]:
     return _history(home).get(repo_key(repo))
 
 
-def save_last(repo: Path, home: Path, last: LastLaunch) -> None:
-    saved = _history(home)
-    saved[repo_key(repo)] = last
-    atomic_write_bytes(_history_file(home), _HISTORY.dump_json(saved, indent=2) + b"\n", keep_mode=False)
+def save_last(repo: Path, home: Path, last: LastLaunch, *, only_if_current: bool = False) -> None:
+    path = _history_file(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = repo_key(repo)
+    with FileLock(path.with_suffix(".lock")):
+        saved = _history(home)
+        current = saved.get(key)
+        if only_if_current and (current is None or current.launch_id != last.launch_id):
+            return
+        saved[key] = last
+        atomic_write_bytes(path, _HISTORY.dump_json(saved, indent=2) + b"\n", keep_mode=False)
 
 
 def _select(settings: PersonalisationSettings, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], last: Optional[str]) -> Agent:
@@ -225,9 +233,7 @@ def stop_bridge(process: Optional[subprocess.Popen[bytes]], folder: Path) -> Non
         process.wait(timeout=5)
     except ProcessLookupError:
         pass
-    pid_file = folder / "bridge.pid"
-    if not _bridge._live_pid(pid_file, _bridge.process_alive):
-        pid_file.unlink(missing_ok=True)
+    _bridge.release_pid_file(folder / "bridge.pid", process.pid)
 
 
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
@@ -319,7 +325,7 @@ def run(
     if _stop_event.stop_raised(home):
         return code
     if code:
-        save_last(repo, home, saved.model_copy(update={"session": ""}))
+        save_last(repo, home, saved.model_copy(update={"session": ""}), only_if_current=True)
         click.echo(f"the launch failed with exit code {code}", err=True)
     else:
         click.echo(f"launched {selected.id} ({selected.tool}) in {repo}" + "".join(f" channel {channel}" for channel in channels))

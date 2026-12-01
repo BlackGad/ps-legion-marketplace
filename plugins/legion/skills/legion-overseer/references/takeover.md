@@ -14,6 +14,8 @@ Only the lease holder edits the handoff. Keep the handoff short and archive fini
 
 Start or resume through Legion, then run `legion lease take`. Do the same after self-update. The last overseer started wins. Legion supplies the tool and account and names the previous holder when replacing it. If it cannot identify your launch, reopen the conversation through Legion. Add `--repo <repo>` from a different directory. Use `legion --home <home> lease take` for an explicit home.
 
+If two Codex conversations share a launch, explicitly taking the lease moves it to the calling conversation. Release, dismiss and self-update require the conversation that currently owns it. If the previous overseer is still polling the same Telegram bot, the new Codex launch starts receiving Telegram messages after the previous poller stops.
+
 Use `legion lease status` for the ownership check. Continue only if it prints `yours`. Otherwise stop overseer work and tell the owner in one message on the console and every connected channel. If another session took over, name it and direct the owner there. Keep the lease while waiting for the owner. Run `legion lease release` from the same session when the owner ends overseer work or hands over.
 
 For each `Legion running` row, check in this order:

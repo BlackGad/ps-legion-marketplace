@@ -231,7 +231,7 @@ After the installed version changes, Legion checks for pending setup work when y
 
 A bare `legion` creates Private orchestration by default; ask the tool for [Private or Shared](../plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage and a repository check command when needed. Each repository's overseer has its own Telegram bot folder, `~/.legion/channels/telegram/<channel id>`; the launcher points the session at it.
 
-On Telegram, Claude sessions can download incoming audio to a local file. The Codex inbox receives text or captions and cannot fetch audio. Both the Claude plugin and Legion sender send audio as a document. See [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out).
+On Telegram, Claude sessions can download incoming audio to a local file. The Codex inbox receives text or captions and cannot fetch audio. When a Codex launch uses the same bot as an open overseer, its Telegram bridge waits for the old poller to stop. Both the Claude plugin and Legion sender send audio as a document. See [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out).
 
 For offline voice recognition and spoken replies on any channel, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md). The overseer sets it up with the owner's approval in `<home>/.legion/temp/voice`, shared across repositories. uv and ffmpeg are host prerequisites.
 
@@ -278,7 +278,7 @@ Legion passes the configured home when it starts an account for the overseer or 
 
 Start or resume through Legion, then run `legion lease take`, including after self-update. Legion reads the tool and account from the session's launch receipt. `legion run --account <id>` carries a launch ID with no tool arguments or when the first tool argument selects a supported interactive resume or continue form, Codex's tool-level `--` prompt form, or Copilot's `-i` or `--interactive` form. Member runs and noninteractive modes clear the launch ID. Add `--repo <repo>` for a different repository, or put `--home <home>` before `lease` to specify the launch's home.
 
-Taking the lease replaces the previous holder. For Codex, the holder is identified by both the launch and the conversation. Run `legion lease status` before each dispatch or state write and continue only if it prints `yours`. If the lease moves, stop overseer work and tell the owner once on every connected channel. The holder can run `legion lease release` when ending overseer work or handing over.
+Taking the lease replaces the previous holder. For Codex, the holder is identified by both the launch and the conversation. If two conversations share a launch, an explicit `legion lease take` transfers the lease to the calling conversation. Only the current holder can release, dismiss or self-update. Run `legion lease status` before each dispatch or state write and continue only if it prints `yours`. If the lease moves, stop overseer work and tell the owner once on every connected channel. The holder can run `legion lease release` when ending overseer work or handing over.
 
 On Windows, `legion status` also warns when a bound channel's launch flag is absent from a recognized native CLI session, including outside an orchestrated repo. Members, unknown or ambiguous accounts, and unsupported or unreadable sessions stay silent.
 

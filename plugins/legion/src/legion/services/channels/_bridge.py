@@ -2,11 +2,14 @@ import os
 import sys
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import Optional
 
 import psutil
+from filelock import FileLock
+from legion.core._atomic_write import atomic_write_bytes
 from legion.services.channels import _inbox
 from legion.services.channels._telegram import (
     Access,
@@ -45,18 +48,17 @@ def _live_pid(path: Path, alive: Callable[[int], bool]) -> bool:
 
 
 def _claim_pid_file(path: Path, alive: Callable[[int], bool]) -> bool:
-    # Exclusive create is the claim; a file whose process is dead is replaced once.
-    for _ in range(2):
-        try:
-            with path.open("x", encoding="utf-8") as stream:
-                stream.write(str(os.getpid()))
-        except FileExistsError:
-            if _live_pid(path, alive):
-                return False
-            path.unlink(missing_ok=True)
-        else:
-            return True
-    return False
+    with FileLock(path.with_suffix(".lock")):
+        if _live_pid(path, alive):
+            return False
+        atomic_write_bytes(path, str(os.getpid()).encode("ascii"), keep_mode=False)
+        return True
+
+
+def release_pid_file(path: Path, pid: int) -> None:
+    with FileLock(path.with_suffix(".lock")), suppress(FileNotFoundError):
+        if path.read_text(encoding="utf-8").strip() == str(pid):
+            path.unlink()
 
 
 def _allow_from(folder: Path) -> list[str]:
@@ -104,17 +106,18 @@ def run(
         print(f"telegram: {error}", file=sys.stderr)
         return 1
     folder = bot_folder(channel, home)
-    for name in ("bridge.pid", "bot.pid"):
-        if _live_pid(folder / name, alive):
-            print(f"telegram: another program is already polling this bot ({name} in the bot folder)", file=sys.stderr)
-            return 1
     pid_file = folder / "bridge.pid"
-    if not _claim_pid_file(pid_file, alive):
-        print("telegram: another program is already polling this bot (bridge.pid in the bot folder)", file=sys.stderr)
-        return 1
+    bot_pid = folder / "bot.pid"
+    waiting = claimed = False
     offset: Optional[int] = None
     backoff = 1
     try:
+        while _live_pid(bot_pid, alive) or not _claim_pid_file(pid_file, alive):
+            if not waiting:
+                print("telegram: waiting for the current poller to stop", file=sys.stderr)
+                waiting = True
+            sleep(1)
+        claimed = True
         while True:
             fields = {"timeout": "30", "allowed_updates": '["message"]'}
             if offset is not None:
@@ -138,4 +141,5 @@ def run(
     except KeyboardInterrupt:
         return 0
     finally:
-        pid_file.unlink(missing_ok=True)
+        if claimed:
+            release_pid_file(pid_file, os.getpid())

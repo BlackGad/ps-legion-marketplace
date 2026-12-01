@@ -1305,7 +1305,16 @@ if "LEGION_HOME" in os.environ:
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, (str(injection), os.environ.get("PYTHONPATH")))))
 
 
-def request_codex_self_update(lifecycle: Lifecycle, repo: Path, launch_id: str) -> None:
+def request_codex_self_update(lifecycle: Lifecycle, repo: Path, displaced: subprocess.Popen[bytes]) -> None:
+    assert displaced.poll() is None
+    launch_id = await_update_result(repo / "codex-ready", "", time.monotonic() + 30)
+    (repo / "request-again").unlink()
+    (repo / "fail-displaced").touch()
+    assert displaced.wait(timeout=30) == 5
+    history = read_json(lifecycle.home / ".legion/state/overseer-launches.json")
+    [saved] = history.values()
+    assert saved["launch_id"] == read_json(repo / ".legion/temp/overseer.lock")["launchId"] == launch_id
+
     def request(identity: str, conversation: str = FAKE_SESSION) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home), "update", "--self", "--yes", "--source", str(lifecycle.source)],
@@ -1379,23 +1388,18 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     failure = None if scenario == "window" else failure
     lifecycle.publish_update()
     output = repo / "launcher.log"
-    with output.open("wb") as stream:
-        launcher = subprocess.Popen(
-            [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home), "--argument=--model", "--argument=fake model"],
-            cwd=repo,
-            stdin=subprocess.DEVNULL,
-            stdout=stream,
-            stderr=stream,
-        )
+    command = [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)]
+    displaced = launcher = None
     try:
         if tool_id == "codex":
-            ready = repo / "codex-ready"
-            deadline = time.monotonic() + 30
-            while not ready.exists() and launcher.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.05)
-            assert ready.exists(), output.read_text(encoding="utf-8")
-
-            request_codex_self_update(lifecycle, repo, ready.read_text(encoding="ascii"))
+            displaced = subprocess.Popen([*command, "--argument=displaced"], cwd=repo, stdin=subprocess.DEVNULL, env=os.environ | {"FAKE_OVERSEER_DISPLACED": "1"})
+            await_update_result(repo / "codex-displaced-ready", "lease taken", time.monotonic() + 30)
+            # B resumes the saved account. Tell the fake to stay open for the update request.
+            (repo / "request-again").touch()
+        with output.open("wb") as stream:
+            launcher = subprocess.Popen([*command, "--argument=--model", "--argument=fake model"], cwd=repo, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
+        if displaced is not None:
+            request_codex_self_update(lifecycle, repo, displaced)
         # The launcher, lease command and update preflight all start fresh
         # interpreters. Under Windows parallel load this can take over 40 s.
         assert launcher.wait(timeout=120) == 0, output.read_text(encoding="utf-8")
@@ -1461,7 +1465,10 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
         assert (repo / ".legion/state/handoff.md").read_text(encoding="utf-8") == "Continue the fake task.\n"
         assert not (lifecycle.home / ".legion/run/stop").exists()
     finally:
-        if launcher.poll() is None:
+        if displaced is not None and displaced.poll() is None:
+            (repo / "fail-displaced").touch()
+            displaced.wait(timeout=30)
+        if launcher is not None and launcher.poll() is None:
             launcher.kill()
             launcher.wait()
 

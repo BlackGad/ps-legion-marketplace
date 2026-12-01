@@ -89,7 +89,8 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
             name, value = option.removeprefix("shell_environment_policy.set.").split("=", 1)
             shell[name] = json.loads(value)
         args = args[4:]
-    log_call(repo / "overseer.jsonl", args)
+    displaced = bool(os.environ.get("FAKE_OVERSEER_DISPLACED"))
+    log_call(repo / ("displaced-overseer.jsonl" if displaced else "overseer.jsonl"), args)
     mode = os.environ.get("FAKE_OVERSEER_UVX")
     legion = ["legion"] if mode else [sys.executable, "-m", "legion.cli"]
     resumed = args[0] in ("--resume", "resume") or args[0].startswith("--resume=")
@@ -129,6 +130,12 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
         return 0
     if tool == "codex":
         # The test requests from outside this process tree, as an app-server command does.
+        if displaced:
+            (repo / "codex-displaced-ready").write_text("lease taken", encoding="ascii")
+            deadline = time.monotonic() + 30
+            while not (repo / "fail-displaced").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            return 5
         receipt = repo / "codex-ready.tmp"
         receipt.write_text(shell["LEGION_LAUNCH_ID"], encoding="ascii")
         receipt.replace(repo / "codex-ready")

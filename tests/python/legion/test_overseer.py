@@ -17,7 +17,7 @@ import pytest
 from cli_runner import run
 from settings_fakes import save_settings
 
-from legion.services.channels import _bridge, _channel, _overseer
+from legion.services.channels import _channel, _overseer
 from legion.services.accounts import _launch
 from legion.services.repository import _lease, _repository
 from legion import cli as _cli
@@ -612,17 +612,16 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
     assert events == ["start", "session", "stop"]
 
 
-@pytest.mark.parametrize("live", [False, True])
-def test_bridge_stops_only_owned_process_and_preserves_other_pid(home: Path, monkeypatch: pytest.MonkeyPatch, live: bool) -> None:
+@pytest.mark.parametrize("pid", [123, 456])
+def test_bridge_stops_only_owned_process_and_clears_only_its_pid(home: Path, pid: int) -> None:
     home.mkdir(exist_ok=True)
     pid_file = home / "bridge.pid"
-    pid_file.write_text("456", encoding="utf-8")
+    pid_file.write_text(str(pid), encoding="utf-8")
     events = []
-    process = SimpleNamespace(kill=lambda: events.append("kill"), wait=lambda **_kwargs: events.append("wait"))
-    monkeypatch.setattr(_bridge, "process_alive", lambda _pid: live)
+    process = SimpleNamespace(pid=123, kill=lambda: events.append("kill"), wait=lambda **_kwargs: events.append("wait"))
     _overseer.stop_bridge(cast(subprocess.Popen[bytes], process), home)
     assert events == ["kill", "wait"]
-    assert pid_file.exists() == live
+    assert pid_file.exists() == (pid != process.pid)
 
 
 def test_bridge_start_uses_direct_python_logs_and_repo(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

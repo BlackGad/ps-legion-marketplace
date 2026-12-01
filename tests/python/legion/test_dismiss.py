@@ -212,6 +212,11 @@ def test_only_original_codex_launch_and_conversation_can_dismiss(repo: Path, mon
         assert "lease" in result.output
     monkeypatch.setenv("CODEX_THREAD_ID", "holder")
     assert "already done" in legion("lease", "take").output
+    monkeypatch.setenv("CODEX_THREAD_ID", "another")
+    assert "replacing codex codex-a" in legion("lease", "take").output
+    assert legion("lease", "status").output.strip() == "yours"
+    monkeypatch.setenv("CODEX_THREAD_ID", "holder")
+    assert "another session" in legion("lease", "status").output
     monkeypatch.setenv("LEGION_LAUNCH_ID", other)
     assert "replacing codex codex-a" in legion("lease", "take").output
     monkeypatch.setenv("LEGION_LAUNCH_ID", holder)
