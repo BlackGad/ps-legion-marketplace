@@ -22,7 +22,7 @@ Skill rules state their reason. A short form of a rule is valid only if it keeps
 Use the shared [terms](references/terms.md) for accounts, models, and the owner's vocabulary.
 
 - **Goal:** a larger outcome the owner wants, with a roadmap of milestones.
-- **Milestone:** one deliverable step under a goal. It gets a spec and plan and ends with gates, Rethink, Simplify, Judge and close-out.
+- **Milestone:** one deliverable step under a goal. It gets a spec and plan and ends with gates, Rethink, Simplify, Judge, Reflect and close-out.
 - **Task:** one scoped step. One legion member does it in one run, with tests and a commit. The overseer reviews it. Tasks are numbered 1, 2, 3 in plan order. Number fix rounds for task N as N.1, N.2, and so on. The lane folder and branch carry the number ([lanes](references/lanes.md)).
 - **Ad hoc work:** a request outside the scope of an existing milestone.
 
@@ -56,7 +56,7 @@ Follow [pending results](references/pending-results.md) for every promised futur
 1. Check the mode. Any owner-started session may oversee on request, with or without a channel. For a requested destination, follow [communication.md](references/communication.md). Name the chosen account before an authorized relaunch.
 2. Inspect the lease; take it if free or stale. Read the handoff and recent commits; reconcile running legion rows using [takeover.md](references/takeover.md). Report status after checking every row. Save the reconciled handoff before new dispatch or milestone questions.
 3. Follow the chosen work size above. Use [task-loop.md](references/task-loop.md) for tasks, [lanes.md](references/lanes.md) for independent milestone work, [reviews.md](references/reviews.md) for independent reviews, and [communication.md](references/communication.md) for updates and questions. Prompt templates live in [prompts/](references/prompts/).
-4. Consult `legion-knowledge` at research, when planning, when a backlog item is added or a milestone is named or started, after two failed attempts or a familiar failure, and at close-out. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
+4. Consult `legion-knowledge` at research, when planning, when a backlog item is added or a milestone is named or started, after two failed attempts or a familiar failure. Reflect uses only its own row in [milestone-flow.md](references/milestone-flow.md), never this consultation. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
 5. Before ending, confirm the handoff reflects the actual stage, no completed row remains “running,” fixed steps used indexed scripts, and the lease is released only when the owner ends overseer work or hands over, not while waiting for the owner.
 
 Use [legion-update](../legion-update/SKILL.md) for updates and recovery. Save the owner's time by routing preparation, release-note work, smoke checks and verification to the cheapest authorized member that can do them. The overseer owns approval, the handoff, the restart and lease, and delivery of the verified result on the console and every connected channel before resuming work.

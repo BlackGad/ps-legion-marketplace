@@ -49,3 +49,13 @@ Use this procedure when the owner gives the repository maintainer a new method.
 4. Bake at most a handful of rules into the skills. Keep each to one or two plain lines with its intent, action, and source method name.
 5. Add a repository test that checks each baked rule names its source method. Use word-for-word tests only where the owner requires the full text, as with the closing prompts' stage sections.
 6. Reseal and verify the public checkpoint, ship it in the release, and import it into the maintainer's own hub after updating.
+
+## Change a method
+
+Use this procedure when the owner changes a method that skills already enact.
+
+1. Update the method in `methods/` with the owner's approved text. The method holds the intent.
+2. Find every skill step that serves the changed intent: baked rules, flows, prompts and references. Re-examine each with one question: does this still serve the intent? Rewrite what no longer does in that skill's own flow and words, and remove wording that now contradicts the method. Method text is never pasted into skills; the closing prompts' stage sections are the one word-for-word exception the owner requires.
+3. Update the repository tests that hold the changed rules, and the baseline lessons that point to the method.
+4. Rebuild, seal and verify the checkpoint as above.
+5. The Judge of that work checks enactment: each affected skill step still serves the method's intent. It does not check text equality.
