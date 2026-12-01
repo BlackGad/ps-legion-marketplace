@@ -221,6 +221,7 @@ The owner command also accepts these account, channel and repository verbs:
 | `legion channel add --id <id> --kind telegram --target <chat> --account <account>` | Bind a Telegram destination to an account |
 | `legion channel check --kind telegram --account <account>` | Show channel prerequisites without launching a tool |
 | `legion channel remove --id <id>` | Remove a channel binding |
+| `legion telegram menu [--account <id>]` | Set the bot's command menu |
 | `legion repository setup --repo <path> [--mode shared] [--gate <command>] [--rules-file <file>]` | Set up repository orchestration |
 | `legion dismiss [--yes]` | Release this repository from the legion and report the results |
 
@@ -249,6 +250,12 @@ Manage accounts through the account's tool skill. See the shared [terms](../plug
 Run `legion check push --repo . --base <ref>` before pushing. Use a ref or commit that refers to the last commit you want to exclude. The command checks each commit in `<ref>..HEAD` for `Co-Authored-By:` trailers, `Generated with` footers, and an author email different from the repository's effective `git config user.email`. Add `--body <file>` to check the proposed pull request body for the same footer before publishing it.
 
 The check is read-only. It prints one line per finding and exits 1 if it finds any. A clean check prints `push check: ok` and exits 0. Set `user.email` before running the check.
+
+### Telegram command menu
+
+Run `legion telegram menu` after pairing the bot or after allowing a new chat. The command uses the active `TELEGRAM_STATE_DIR` when set. Otherwise, it uses `channels/telegram` under `CLAUDE_CONFIG_DIR` or under `~/.claude` by default. Pass `--account <id>` to use `channels/telegram` under that account's configured directory.
+
+Legion reads the bot token from the selected folder's `.env` in-process and keeps it out of the output. It compares the five fixed commands against the bot's default menu and the menu for each chat in `access.json` under `allowFrom`. A chat-specific menu takes precedence over the private-chat menu the Telegram plugin sets on startup. Legion updates only scopes that differ and ends with `set: telegram menu` or `skip: telegram menu (already done)`.
 
 ## Modes
 

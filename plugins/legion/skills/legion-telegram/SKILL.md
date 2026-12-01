@@ -24,6 +24,8 @@ Each repository's overseer has its own bot. For a second bot, tell the owner in 
 
 Launch details are in [bot folder](references/bot-folder.md). One session uses one Telegram channel, and accounts on third-party providers (Foundry) cannot use channels.
 
+Once a destination is connected, when the owner asks, and when a new chat is allowed, set the bot's command menu and tell the owner the one result line. The plugin answers `/start`, `/help` and `/status` itself.
+
 Check each account and destination. Record only verified bindings. Keep unfinished work in the notes. Do not claim a failed connection is ready.
 
 Agree on a short test. Send the text and bundled image using [sending](references/send.md). Ask the owner to confirm both arrived.
