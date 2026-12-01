@@ -45,6 +45,8 @@ After approval, a Legion-launched overseer with the lease and a saved handoff ca
 
 The update worker gives each update command three minutes and restores the previous command if the uv replacement fails. Success means the relaunched overseer took the lease within 90 seconds. Worker start-up errors go to `<home>/.legion/temp/self-update.err`.
 
+After updating from 0.28.0, close the session and run `legion` in the repository.
+
 ### Installer parameters
 
 For macOS and Linux shell options, put arguments after `sh -s --`:
