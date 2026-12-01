@@ -351,24 +351,20 @@ def _worker(home: Path, repo: Path, source: str, ref: str, requester: int, start
         if owner_running:
             _report_failure(home, repo, saved.channels, f"{line} The overseer is still running.", details)
             return 1
-        # History supports manual recovery. The in-memory launch can still resume if saving fails.
         try:
             _overseer.save_last(repo, home, saved)
+            _write_result(repo, line, f"Waiting for the replacement overseer to take the lease.\n{details}")
         except Exception as error:
             _log_error(error)
-        starting = f"{line} Waiting for the replacement overseer to take the lease."
-        try:
-            _write_result(repo, starting, details)
-        except Exception as error:
-            _log_error(error)
-            line = f"{line} The result file could not be written."
+            _report_failure(home, repo, saved.channels, f"{line} Overseer relaunch could not save the launch or update result. Open Legion in this repository and read the saved handoff.", details)
+            return 1
     finally:
         lock.release()
 
-    return _resume(home, repo, saved, updated, line, starting, lease.tool, details, ready.parent)
+    return _resume(home, repo, saved, updated, line, lease.tool, details, ready.parent)
 
 
-def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, updated: bool, line: str, starting: str, tool: str, details: str, runtime: Path) -> int:
+def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, updated: bool, line: str, tool: str, details: str, runtime: Path) -> int:
     observed = False
 
     def observe(launch_id: str, poll: Callable[[], int | None]) -> None:
@@ -380,7 +376,7 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, updated: bool, 
                 observed = True
                 outcome = "Legion self-update completed." if updated else line
                 try:
-                    if (repo / RESULT).read_text(encoding="utf-8").partition("\n")[0] == starting:
+                    if (repo / RESULT).read_text(encoding="utf-8").partition("\n")[0] == line:
                         _write_result(repo, f"{outcome} Overseer replacement lease observed.", details)
                 except (OSError, ValueError) as error:
                     _log_error(error)
@@ -393,7 +389,7 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, updated: bool, 
     try:
         # After a failed update the worker's runtime can still reopen the session.
         launcher = [_updated_command()] if updated else [sys.executable, "-m", "legion.cli"]
-        _overseer.relaunch(repo, saved, line, launcher, observe, runtime)
+        _overseer.relaunch(repo, saved.launch_id, line, launcher, observe, runtime)
     except Exception as error:
         _log_error(error)
         if not observed:

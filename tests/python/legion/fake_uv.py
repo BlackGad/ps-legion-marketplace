@@ -81,6 +81,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "legion":
         state = json.loads(Path(os.environ["FAKE_UV_STATE"]).read_text(encoding="utf-8"))
         Path("installed-launch-version").write_text(state["version"], encoding="ascii")
+        log_call(Path("installed-launch.jsonl"), sys.argv[2:])
         del sys.argv[1]
         runpy.run_module("legion.cli", run_name="__main__")
     assert sys.argv[1] == "uv"

@@ -810,12 +810,14 @@ main.add_command(_launch_command("pick"))
 
 
 @main.command("_resume-overseer", hidden=True)
-@click.argument("payload")
 @click.pass_context
-def resume_overseer(context: click.Context, payload: str) -> None:
+def resume_overseer(context: click.Context) -> None:
     from legion.services.channels import _overseer
 
-    context.exit(_overseer.resume_saved(Path.cwd(), _home.legion_home(context.meta["session_home"]), payload))
+    try:
+        context.exit(_overseer.resume_saved(Path.cwd(), _home.legion_home(context.meta["session_home"])))
+    except (_overseer.OverseerError, OSError, ValueError) as error:
+        raise click.ClickException(str(error)) from error
 
 
 @main.command("help", help="Show the legion commands")

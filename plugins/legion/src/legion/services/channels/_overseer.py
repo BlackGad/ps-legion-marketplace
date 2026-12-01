@@ -3,7 +3,6 @@
 
 import base64
 import fnmatch
-import json
 import os
 import re
 import shutil
@@ -363,19 +362,18 @@ def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None)
     return saved.model_copy(update={"session": session, "launch_id": launch.launch_id})
 
 
-def relaunch(repo: Path, saved: LastLaunch, line: str, launcher: list[str], observe: Callable[[str, Callable[[], int | None]], None], runtime: Path) -> None:
+def relaunch(repo: Path, launch_id: str, line: str, launcher: list[str], observe: Callable[[str, Callable[[], int | None]], None], runtime: Path) -> None:
     if WINDOWS:
         print(line, flush=True)
-    payload = base64.urlsafe_b64encode(json.dumps([saved.model_dump(), line]).encode("utf-8")).decode("ascii")
     marker = runtime / "overseer.runtime"
-    command = _run.supervise_runtime(marker, [*launcher, "_resume-overseer", payload], terminal=not WINDOWS)
+    command = _run.supervise_runtime(marker, [*launcher, "_resume-overseer"], terminal=not WINDOWS)
     try:
         child = subprocess.Popen(command, cwd=repo)
     except BaseException:
         marker.unlink(missing_ok=True)
         raise
     try:
-        observe(saved.launch_id, child.poll)
+        observe(launch_id, child.poll)
     except BaseException:
         with suppress(psutil.Error, OSError):
             _process.end_tree(psutil.Process(child.pid))
@@ -385,9 +383,17 @@ def relaunch(repo: Path, saved: LastLaunch, line: str, launcher: list[str], obse
         raise
 
 
-def resume_saved(repo: Path, home: Path, payload: str) -> int:
-    data, line = json.loads(base64.urlsafe_b64decode(payload))
-    saved = LastLaunch.model_validate(data)
+def resume_saved(repo: Path, home: Path) -> int:
+    saved = load_last(repo, home)
+    if saved is None or not saved.launch_id or not saved.session:
+        raise OverseerError("No saved overseer launch to resume after self-update")
+    result = repo / RESULT
+    if not _home.owner_path_safe(result, repo):
+        raise OverseerError("The self-update log path contains a link")
+    with result.open(encoding="utf-8") as stream:
+        line = stream.readline().strip()
+    if not line:
+        raise OverseerError("The self-update log has no result line")
     settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
     launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), saved.session, True, repo, home)

@@ -1564,10 +1564,15 @@ def test_bare_installed_self_update_uses_its_own_runtime(lifecycle: Lifecycle, s
             assert resumed.exists()
             assert read_json(lifecycle.uv)["version"] == UPDATED
             assert (repo / "installed-launch-version").read_text(encoding="ascii") == UPDATED
-            assert read_json(repo / ".legion/temp/overseer.lock")["launchId"]
+            assert calls(repo / "installed-launch.jsonl") == [["_resume-overseer"]]
+            replacement = read_json(repo / ".legion/temp/overseer.lock")
+            history = read_json(lifecycle.home / ".legion/state/overseer-launches.json")
+            (saved,) = history.values()
+            assert replacement["launchId"] == saved["launch_id"]
             assert not tool.exists()
             first, second = calls(repo / "overseer.jsonl")
-            assert second[:2] == ["--resume", first[1]]
+            assert second[:2] == ["--resume", saved["session"]] == ["--resume", first[1]]
+            assert second[-1].startswith("Legion update applied. Continue as the overseer.")
     finally:
         if launcher.poll() is None:
             children = psutil.Process(launcher.pid).children(recursive=True)
