@@ -6,7 +6,7 @@ Keep authorized notices and follow-ups reaching the owner through a receiver out
 
 The supported session contract is `reply(chat_id, text, format, reply_to?, files?)`. Inspect the actual tool definition before use. Always supply `chat_id`, `text`, and explicit `format`. `reply_to` is an optional message ID; `files` is an array of absolute paths. Images appear inline; other files are documents. The plugin returns sent message IDs. It supports files up to 50 MB each.
 
-For a receipt sent as a reaction, choose a supported emoji that fits the owner's tone. The Telegram plugin's `react` tool sets a reaction on a message. Telegram accepts only its fixed reaction set (for example 👍 👌 🫡 🔥 👀 ✍️); any other emoji fails.
+For a receipt sent as a reaction, choose a supported emoji that fits the profile's tone. The Telegram plugin's `react` tool sets a reaction on a message. Telegram accepts only its fixed reaction set (for example 👍 👌 🫡 🔥 👀 ✍️); any other emoji fails.
 
 After agreeing the test text, call the connected tool with these fields (substitute the resolved target and absolute bundled path):
 
@@ -14,7 +14,7 @@ After agreeing the test text, call the connected tool with these fields (substit
 {"chat_id":"123","text":"Connection test\\.","format":"markdownv2","files":["<skill-root>/assets/test.png"]}
 ```
 
-When the owner's notes select plain text, use `text` explicitly:
+When the profile selects plain text, use `text` explicitly:
 
 ```json
 {"chat_id":"456","text":"Connection test.","format":"text","files":["<skill-root>/assets/test.png"]}
@@ -30,7 +30,7 @@ Check the attachment exists first. Inspect delivery evidence for each resolved t
 
 ## Legion sender
 
-Use the configured channel ID and its `target`. An incoming inbox message can supply an optional reply or reaction message ID when it belongs to that same target. Pass `--format` on every send using the owner's chosen format. Check stdout, stderr and the exit code.
+Use the configured channel ID and its `target`. An incoming inbox message can supply an optional reply or reaction message ID when it belongs to that same target. Pass `--format` on every send using the profile's format. Check stdout, stderr and the exit code.
 
 ```text
 legion telegram send --channel <id> --chat <chat id> --text <text> --format <text|markdownv2> [--reply-to <message id>] [--file <path>]...

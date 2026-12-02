@@ -74,7 +74,7 @@ Claude usage readings come from rate-limit events in member streams or explicit 
 
 ### Guardians
 
-Guardian profiles live in `~/.legion/guardians/<id>/profile.md`. Each directory is one record and uses the same ID pattern as accounts. Creation claims the directory exclusively. Skills read the Markdown profile for the display name and communication preferences. Accounts and routing stay shared, and repository state stays in its existing repositories.
+Guardian profiles live in `~/.legion/guardians/<id>/profile.md`. Each directory is one record and uses the same ID pattern as accounts. Creation claims the directory exclusively. Skills read the Markdown profile for the display name and communication preferences; scripts only write it. Every owner-facing message, on the console and every channel, follows the awake Guardian's profile for persona and tone, question and acknowledgement style, message length, format per medium and voice. For those topics the profile wins over the shared notes, and Legion's fixed texts keep their wording. The hook names the profile at session start; a session it marks "No Guardian" follows the notes. Accounts and routing stay shared, and repository state stays in its existing repositories.
 
 The repository assignment is one ID line in the local `.legion/guardian` file. Assignment writes verify that Git ignores the file. The exclude belongs to the inner Git repository in Private mode or the common code repository in Shared mode. Legion refuses assignments tracked by either Git repository, linked assignment files and malformed IDs.
 

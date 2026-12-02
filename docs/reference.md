@@ -185,7 +185,7 @@ Most work starts by talking to your AI tool. Things to say:
 - "Add an Azure Foundry agent."
 - "What was learned elsewhere?"
 
-Add preferences later in your own words; the overseer saves them in notes.
+Add preferences later in your own words. The overseer saves how it talks to you (tone, format, question style, voice) in its Guardian's profile, `~/.legion/guardians/<id>/profile.md`, and everything else in notes. A session not started by `legion` in the repository has no Guardian and follows the notes.
 
 Open the repository with `legion` and run `legion lease take` from the resulting Guardian session, including after self-update. Taking the lease replaces the previous holder. While a lease is held, only its holder can change goals or the backlog. An overseer that loses the lease stops overseeing and tells you where to continue.
 
