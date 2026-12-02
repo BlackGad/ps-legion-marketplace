@@ -51,7 +51,7 @@ An ordinary limits read uses the last saved reading for each account. `running` 
 | --- | --- |
 | `legion [--guardian <id>] [--repo <path>]` | Starts an overseer for the repository's assigned Guardian. `--guardian` can assign an existing Guardian to an unassigned repository and must match an existing assignment. Close the live session before starting the same Guardian again or another Guardian in that repository. |
 | `legion lease status [--repo <path>]` | Prints `yours`, `free`, `unreadable`, or a message naming the other holder. Follow the [overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks). |
-| `legion lease take [--repo <path>]` | Uses the calling session's launch receipt to replace the previous holder. Repeating from the holder skips. |
+| `legion lease take [--repo <path>]` | Repeating from the holder skips. A new take requires a Guardian launch receipt for the target repository. |
 | `legion lease release [--repo <path>]` | Releases the calling session's lease. |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Checks commits after the base and optionally the proposed PR body. Requires Git `user.email`. |
 | `legion install [--source <source>] [--ref <release-or-main>] [--dry-run] [--yes]` | Installs for available targets. |
@@ -93,6 +93,7 @@ An ordinary limits read uses the last saved reading for each account. `running` 
 - `LEGION_LAUNCH_ID` is issued for overseer launches and supported [interactive account runs](docs/reference.md#modes). Start or resume through Legion to obtain a launch ID. The lease checks this ID. For Codex strategy writes, it checks the call's `threadId` or falls back to `CODEX_THREAD_ID` when available. With neither, a matching launch ID suffices for the write. An explicit take from a different Codex thread in the same launch transfers the lease to that thread.
 - Goals and backlog writes allow a free lease. They refuse an unreadable lease or a caller other than its holder. [Overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)
 - `LEGION_HOME` is a home path supplied to launched sessions. The hook uses it for home lookup. Lease identity, self-update and `validate` without `--path` accept it as a fallback to explicit `--home`. For other CLI commands against an alternate home, pass `--home` explicitly.
+- The session hook reads the Guardian and repository from the receipt named by `LEGION_LAUNCH_ID`. In an orchestrated repository it reports the Guardian and profile path when the receipt matches the repository, or `No Guardian: this session was not started by legion here.` otherwise.
 - `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. Either marker alone blocks launch ID issuance and use, suppresses channel warnings in CLI status, and blocks MCP account status, limits and strategy writes. Members can read goals and backlog.
 - Worker processes have the owner's full user rights. Respect the assigned worktree and resume a conversation on its original account and repository. Repeatable setup and installation steps skip work that is already done.
 

@@ -20,7 +20,7 @@ def test_unlaunched_session_cannot_take(tmp_path: Path, monkeypatch: pytest.Monk
     if launch_id is not None:
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
     assert run(["lease", "take", "--repo", str(tmp_path)]) == 1
-    assert "through Legion" in capsys.readouterr().err
+    assert capsys.readouterr().err == "open this repository with legion\n"
     assert not lease_path(tmp_path).exists()
 
 

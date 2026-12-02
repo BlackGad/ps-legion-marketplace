@@ -185,7 +185,7 @@ Most work starts by talking to your AI tool. Things to say:
 
 Add preferences later in your own words; the overseer saves them in notes.
 
-Start or resume the overseer through Legion. Run `legion lease take` from that session, including after self-update. Taking the lease replaces the previous holder. While a lease is held, only its holder can change goals or the backlog. An overseer that loses the lease stops overseeing and tells you where to continue.
+Open the repository with `legion` and run `legion lease take` from the resulting Guardian session, including after self-update. Taking the lease replaces the previous holder. While a lease is held, only its holder can change goals or the backlog. An overseer that loses the lease stops overseeing and tells you where to continue.
 
 Run `legion status` before making changes. It has separate `accounts` and `outlanders` headings and reads plugin versions from disk without launching the coding CLIs. The outlanders heading appears when a stock command is available. `legion status --json` and the MCP `status` tool include an `outlanders` list. Before setup, with no stock CLI on PATH and outside an orchestrated repository, status prints:
 
@@ -315,7 +315,7 @@ If startup asks you to run the Legion installer, install the missing prerequisit
 
 Legion passes the configured home when it starts an account for the overseer or a member run. The hook uses the login home by default. When starting a host directly for an alternate `legion --home` installation, set `LEGION_HOME` to the same absolute path. See the [definition of `<home>`](../plugins/legion/skills/legion-overseer/references/task-loop.md#run-command). If the CLI receives Legion's `.legion` data folder as the home, it exits with code 1 and names its parent.
 
-Start or resume through Legion, then run `legion lease take`, including after self-update. Legion reads the tool and account from the session's launch receipt. `legion run --account <id>` carries a launch ID with no tool arguments or when the first tool argument selects a supported interactive resume or continue form, Codex's tool-level `--` prompt form, or Copilot's `-i` or `--interactive` form. Member runs and noninteractive modes clear the launch ID. Add `--repo <repo>` for a different repository, or put `--home <home>` before `lease` to specify the launch's home.
+Open the repository with `legion`, then run `legion lease take` from that Guardian session. Repeating from the current holder skips. A new take requires a launch receipt for that repository. A receipt for another repository yields `this session was started for <repo>`. Sessions without a Guardian receipt, including direct `legion run` sessions, get `open this repository with legion`. If your working directory has changed, use `--repo <repo>` to name the repository the session was started for. Put `--home <home>` before `lease` to specify the launch's home.
 
 Taking the lease replaces the previous holder. For Codex, the holder is identified by both the launch and the conversation. If two conversations share a launch, an explicit `legion lease take` transfers the lease to the calling conversation. Only the current holder can release, dismiss or self-update while a lease is held. See the [overseer's lease checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks).
 

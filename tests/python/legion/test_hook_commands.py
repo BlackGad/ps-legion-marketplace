@@ -12,6 +12,7 @@ import pytest
 PLUGIN = Path(__file__).resolve().parents[3] / "plugins" / "legion"
 FALLBACK = "legion: uv or Python 3.12 is missing, so mode detection did not run; run the legion installer. If LEGION_ROLE=member is set, load the legion-member skill."
 MEMBER = "legion: you are a legion member. Load the legion-member skill"
+NO_GUARDIAN = "No Guardian: this session was not started by legion here."
 CASES = ["ok", "uv missing", "no python"]
 
 
@@ -149,8 +150,9 @@ sys.stderr.write(",".join(loaded))
     result = subprocess.run([sys.executable, "-c", script, str(plugin / "hooks" / "session_start.py")], input=stdin, capture_output=True, text=True, env=env, check=False)
     assert result.returncode == 0
     assert result.stderr == ""
-    assert len(result.stdout.splitlines()) == 1
-    assert "legion 999.0.0 is available" in result.stdout
+    notice, identity = result.stdout.splitlines()
+    assert "legion 999.0.0 is available" in notice
+    assert identity == NO_GUARDIAN
 
 
 @pytest.mark.parametrize("key", ["command", "bash", "commandWindows", "powershell"])
@@ -176,5 +178,9 @@ def test_manifest_update_notice_is_one_line(plugin: Path, tmp_path: Path, key: s
         result = run(shell, flag, COMMANDS[key], plugin.as_posix(), "ok", root_name=root_name, folder=repo, member=False)
         assert result.returncode == 0, result.stderr
         assert result.stderr == ""
-        assert result.stdout.splitlines() == [json.dumps({"additionalContext": expected}, separators=(",", ":")) if key in ("bash", "powershell") else expected]
+        if key in ("bash", "powershell"):
+            context = f"{expected}\n{NO_GUARDIAN}"
+            assert result.stdout.splitlines() == [json.dumps({"additionalContext": context}, separators=(",", ":"))]
+        else:
+            assert result.stdout.splitlines() == [expected, NO_GUARDIAN]
         assert cache.read_bytes() == before

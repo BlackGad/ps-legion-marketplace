@@ -1,37 +1,51 @@
 # The launcher's receipt for the client it spawned.
 
-import os
+import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import run_folder
+from legion.core._home import check_guardian_id, resolve_directory, run_folder
 from legion.core._lease_record import Lease
-from legion.core._run import is_member
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
+
+
+@dataclass(frozen=True)
+class GuardianLaunch:
+    lease: Lease
+    guardian: str
+    repo: Path
 
 
 def launch_path(home: Path, launch_id: str) -> Path:
     return run_folder(home) / f"{launch_id}.launch"
 
 
-def requesting_launch_id() -> str:
-    if is_member(os.environ):
-        return ""
-    return os.environ.get(LAUNCH_ID, "")
+def publish_launch(launch: Path, tool: str, account: str, *, guardian: str, repo: Path | None) -> None:
+    receipt = {"tool": tool, "account": account, "launchId": launch.stem}
+    if guardian and repo is not None:
+        receipt.update(guardian=guardian, repo=str(resolve_directory(repo)))
+    atomic_write_bytes(launch, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
 
 
-def publish_launch(launch: Path, tool: str, account: str) -> None:
-    receipt = Lease(tool, account, launch.stem)
-    atomic_write_bytes(launch, receipt.to_json().encode(), keep_mode=False)
-
-
-def read_launch(home: Path, launch_id: str) -> Lease | None:
+def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
     if not re.fullmatch(r"[0-9a-f]{32}", launch_id):
         return None
     try:
-        launch = Lease.from_json(launch_path(home, launch_id).read_text(encoding="utf-8"))
-        return launch if launch.launch_id == launch_id else None
+        data = json.loads(launch_path(home, launch_id).read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("launchId") != launch_id:
+            return None
+        tool, account, guardian, repo = (data.get(key) for key in ("tool", "account", "guardian", "repo"))
+        if not (isinstance(tool, str) and isinstance(account, str) and isinstance(guardian, str) and isinstance(repo, str)):
+            return None
+        if not (tool and account):
+            return None
+        check_guardian_id(guardian)
+        repo = Path(repo)
+        if repo.is_absolute():
+            return GuardianLaunch(Lease(tool, account, launch_id), guardian, resolve_directory(repo))
     except (OSError, ValueError, TypeError):
-        return None
+        pass
+    return None

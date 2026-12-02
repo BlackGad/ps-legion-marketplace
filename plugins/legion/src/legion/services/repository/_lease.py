@@ -11,14 +11,15 @@ from typing import Literal
 from filelock import FileLock, Timeout
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import resolve_directory
-from legion.core._launch_record import read_launch, requesting_launch_id
+from legion.core._home import resolve_directory, same_path
+from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
 from legion.core._lease_record import (
     Lease,
     LeaseUnreadableError,
     lease_path,
     read_lease,
 )
+from legion.core._run import is_member
 
 State = Literal["free", "yours", "other", "unreadable"]
 
@@ -33,8 +34,12 @@ class LeaseState:
     lease: Lease | None = None
 
 
+def _requesting_launch_id() -> str:
+    return "" if is_member(os.environ) else os.environ.get(LAUNCH_ID, "")
+
+
 def _is_holder(lease: Lease, codex_thread: str | None, *, require_codex_thread: bool) -> bool:
-    if lease.launch_id != requesting_launch_id():
+    if lease.launch_id != _requesting_launch_id():
         return False
     if lease.tool != "codex":
         return True
@@ -75,18 +80,23 @@ def require_holder(repo: Path) -> Lease:
 
 
 def take(repo: Path, home: Path) -> str:
-    launch = read_launch(home, requesting_launch_id())
-    if launch is None:
-        raise LeaseError("Start or resume this session through Legion to take the lease.")
-    thread = os.environ.get("CODEX_THREAD_ID") if launch.tool == "codex" else None
-    if launch.tool == "codex" and not thread:
-        raise LeaseError("Start or resume this Codex conversation through Legion to take the lease.")
+    launch_id = _requesting_launch_id()
+    if not launch_id:
+        raise LeaseError("open this repository with legion")
     path = lease_path(repo)
     with guard(repo, timeout=-1):
         current = state(repo)
         if current.state == "yours":
             return "skip: lease take (already done)"
-        data = replace(launch, session=thread).to_json().encode("utf-8")
+        launch = read_guardian_launch(home, launch_id)
+        if launch is None:
+            raise LeaseError("open this repository with legion")
+        if not same_path(launch.repo, resolve_directory(repo)):
+            raise LeaseError(f"this session was started for {launch.repo}")
+        thread = os.environ.get("CODEX_THREAD_ID") if launch.lease.tool == "codex" else None
+        if launch.lease.tool == "codex" and not thread:
+            raise LeaseError("Start or resume this Codex conversation through Legion to take the lease.")
+        data = replace(launch.lease, session=thread).to_json().encode("utf-8")
         _write_change(lambda: atomic_write_bytes(path, data, keep_mode=False))
         if current.lease is not None:
             return f"lease taken, replacing {current.lease.tool} {current.lease.account}"

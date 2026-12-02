@@ -1400,7 +1400,7 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     try:
         if tool_id == "codex":
             # The earlier session has a lease receipt but no live Legion overseer registration.
-            displaced_id = register_launch(lifecycle.home, tool="codex", account="codex1")
+            displaced_id = register_launch(lifecycle.home, tool="codex", account="codex1", repo=repo)
             displaced_env = os.environ | {
                 CONFIG["codex"]: str(lifecycle.account("codex")),
                 "FAKE_OVERSEER_DISPLACED": "1",

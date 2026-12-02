@@ -12,7 +12,7 @@ Commit handoff, history detail and item notes in the Git repository that owns `.
 
 Only the lease holder edits the handoff. Keep the handoff short and archive finished milestone details in `state/history/`. Ad hoc work records only what must survive the session, such as a running legion task, its review, or a blocked next action.
 
-Start or resume through Legion, then run `legion lease take`. Do the same after self-update. The last overseer started wins. Legion supplies the tool and account and names the previous holder when replacing it. If it cannot identify your launch, reopen the conversation through Legion. Add `--repo <repo>` from a different directory. Use `legion --home <home> lease take` for an explicit home.
+Open the repository with `legion`, then run `legion lease take` in its Guardian session. Do the same after self-update. Repeating from the current holder skips. A new take checks that the launch receipt names this repository and reports the previous holder when replacing it. If you see `open this repository with legion`, ask the owner to open it with `legion`. Add `--repo <repo>` to name the session's repository from a different directory. Use `legion --home <home> lease take` for an explicit home.
 
 If two Codex conversations share a launch, explicitly taking the lease moves it to the calling conversation. Release, dismiss and self-update require the conversation that currently owns it. If the previous overseer is still polling the same Telegram bot, the new Codex launch starts receiving Telegram messages after the previous poller stops.
 
