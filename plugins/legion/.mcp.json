@@ -4,6 +4,11 @@
       "type": "stdio",
       "command": "legion",
       "args": ["mcp"],
+      "env": {
+        "LEGION_LAUNCH_ID": "${LEGION_LAUNCH_ID:-}",
+        "LEGION_ROLE": "${LEGION_ROLE:-}",
+        "LEGION_TASK": "${LEGION_TASK:-}"
+      },
       "tools": ["status", "limits", "goals", "backlog", "goals_write", "backlog_write"]
     }
   }

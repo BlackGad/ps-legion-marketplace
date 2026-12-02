@@ -119,7 +119,14 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     if tool == "codex":
         # The app server may have been started by a different client.
         child_env["LEGION_HOME"] = str(full_path(home))
-        settings = [word for name in (LAUNCH_ID, "LEGION_HOME") for word in ("-c", f"shell_environment_policy.set.{name}={json.dumps(child_env[name], ensure_ascii=False)}")]
+        # The shell policy does not apply to MCP. The per-launch config takes precedence over the plugin declaration.
+        overrides = {
+            **{f"shell_environment_policy.set.{name}": child_env[name] for name in (LAUNCH_ID, "LEGION_HOME")},
+            "mcp_servers.legion.command": "legion",
+            "mcp_servers.legion.args": ["mcp"],
+            **{f"mcp_servers.legion.env.{name}": child_env[name] for name in (LAUNCH_ID, "LEGION_HOME")},
+        }
+        settings = [word for key, value in overrides.items() for word in ("-c", f"{key}={json.dumps(value, ensure_ascii=False)}")]
         arguments = [*settings, *arguments]
     return arguments, launch_path(home, child_env[LAUNCH_ID])
 

@@ -132,6 +132,18 @@ def test_run_account_passes_its_home_to_the_host(tmp_path: Path, monkeypatch: py
     assert Path(capfd.readouterr().out.strip()) == home
 
 
+@pytest.mark.usefixtures("stock")
+def test_codex_launch_passes_the_launch_id_to_its_mcp_server(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    launch_id = "a" * 32
+    command = fake_cli(tmp_path / "bin", "fake-codex", "LEGION_LAUNCH_ID")
+    save_agents(tmp_path, agent("codex-a", tmp_path / "config", command=str(command)))
+    assert run_account("codex-a", [], tmp_path, launch_id=launch_id) == 3
+    output = capfd.readouterr().out.replace('"', "").splitlines()
+    assert f"arg=mcp_servers.legion.env.LEGION_LAUNCH_ID={launch_id}" in output
+    assert "arg=mcp_servers.legion.command=legion" in output
+    assert "arg=mcp_servers.legion.args=[mcp]" in output
+
+
 @pytest.mark.skipif(not WINDOWS, reason="cmd.exe syntax in a .cmd program's path")
 @pytest.mark.usefixtures("stock")
 def test_batch_program_keeps_percent_and_bang_paths(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:

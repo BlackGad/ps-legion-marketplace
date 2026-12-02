@@ -16,7 +16,7 @@ from anyio.abc import (
     ByteReceiveStream,
     Process,
 )
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import TypeAdapter
 
@@ -27,6 +27,7 @@ from legion.services.limits import AccountLimits
 from legion.services.status import StatusReport
 from legion.services.strategy import StrategyError, Target
 from legion.services.strategy import write as write_strategy
+from legion.services.strategy._write import BacklogAction, GoalAction
 
 # Leave 5 s for serialization within Copilot's documented 30 s default.
 CALL_BUDGET = 25.0
@@ -143,16 +144,20 @@ def build(home: Optional[Path] = None) -> FastMCP:
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
     async def change_strategy(
         group: Literal["goals", "backlog"],
-        action: str,
+        action: BacklogAction,
         item: Optional[dict[str, object]],
         why: Optional[str],
         target: Optional[Target],
         repo: Optional[str],
         intent: Optional[str],
+        ctx: Context,
     ) -> dict[str, object]:
         root = Path(repo) if repo is not None else Path.cwd()
+        meta = ctx.request_context.meta
+        thread = (meta.model_extra or {}).get("threadId") if meta is not None else None
+        codex_thread = thread if isinstance(thread, str) and thread else None
         try:
-            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent))
+            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent, codex_thread=codex_thread))
         except StrategyError as error:
             raise ValueError(str(error)) from None
 
@@ -167,14 +172,15 @@ def build(home: Optional[Path] = None) -> FastMCP:
         annotations=writes,
     )
     async def goals_write(
-        action: Literal["add", "set", "move", "reorder", "close"],
+        action: GoalAction,
+        ctx: Context,
         item: Optional[dict[str, object]] = None,
         repo: Optional[str] = None,
         why: Optional[str] = None,
         target: Optional[Target] = None,
         intent: Optional[str] = None,
     ) -> dict[str, object]:
-        return await change_strategy("goals", action, item, why, target, repo, intent)
+        return await change_strategy("goals", action, item, why, target, repo, intent, ctx)
 
     @server.tool(
         description=(
@@ -185,14 +191,15 @@ def build(home: Optional[Path] = None) -> FastMCP:
         annotations=writes,
     )
     async def backlog_write(
-        action: Literal["add", "set", "move", "reorder", "close", "pick_up"],
+        action: BacklogAction,
+        ctx: Context,
         item: Optional[dict[str, object]] = None,
         repo: Optional[str] = None,
         why: Optional[str] = None,
         target: Optional[Target] = None,
         intent: Optional[str] = None,
     ) -> dict[str, object]:
-        return await change_strategy("backlog", action, item, why, target, repo, intent)
+        return await change_strategy("backlog", action, item, why, target, repo, intent, ctx)
 
     return server
 
