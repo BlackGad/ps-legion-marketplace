@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -24,6 +25,7 @@ from legion import cli as _cli
 from legion.core import (
     _home,
     _settings_io,
+    _stop_event,
     _validate,
 )
 from legion.core._settings_models import Agent, PersonalisationSettings
@@ -48,7 +50,7 @@ def home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
+def repo(tmp_path: Path, home: Path) -> Path:
     repo = tmp_path / "my project"
     repo.mkdir()
     git = shutil.which("git")
@@ -57,6 +59,14 @@ def repo(tmp_path: Path) -> Path:
     project = repo / ".legion/configuration/project.json"
     project.parent.mkdir(parents=True)
     project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    _home.create_guardian(home, "fixture", "# Fixture\n")
+    _repository.write_guardian(repo, "fixture")
+    return repo
+
+
+@pytest.fixture
+def unassigned_repo(repo: Path) -> Path:
+    (repo / ".legion/guardian").unlink()
     return repo
 
 
@@ -102,6 +112,143 @@ def saved_launch(repo: Path, home: Path) -> _overseer.LastLaunch:
     saved = _overseer.load_last(repo, home)
     assert saved is not None
     return saved
+
+
+def use_python_account(home: Path) -> None:
+    save_settings(
+        home,
+        PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": [{"id": "copilot-a", "tool": "copilot", "configDir": "~/copilot", "command": sys.executable}]}),
+    )
+
+
+def test_explicit_guardian_assigns_and_refuses_a_different_guardian(unassigned_repo: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    repo = unassigned_repo
+    home = tmp_path / "home"
+    use_python_account(home)
+    for guardian in ("first", "second"):
+        _home.create_guardian(home, guardian, f"# {guardian}\n")
+    words = ["--home", str(home), "--repo", str(repo), "--no-channel", "--argument=-c", "--argument=print('tool started')", "--guardian"]
+    assert run([*words, "first"]) == 0
+    before = history(home).read_bytes()
+    capfd.readouterr()
+    assert run([*words, "second"]) == 1
+    assert capfd.readouterr().err.splitlines() == ["this repository belongs to first; delete .legion/guardian to choose again"]
+    assert (repo / ".legion/guardian").read_bytes() == b"first\n"
+    assert history(home).read_bytes() == before
+
+
+def test_assignment_cannot_create_a_legion_directory(repo: Path) -> None:
+    shutil.rmtree(repo / ".legion")
+    with pytest.raises(_repository.RepositoryError, match="Set up") as error:
+        _repository.write_guardian(repo, "first")
+    assert len(str(error.value).splitlines()) == 1
+    assert not (repo / ".legion").exists()
+
+
+def start_tab(repo: Path, launch: _overseer.Launch) -> subprocess.Popen[str]:
+    payload = base64.urlsafe_b64encode(launch.model_dump_json().encode()).decode()
+    return subprocess.Popen(
+        [sys.executable, "-m", _overseer.__name__, str(repo), payload],
+        cwd=repo,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
+@pytest.mark.parametrize("same_guardian", [False, True])
+def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path, tmp_path: Path, same_guardian: bool) -> None:
+    repo = unassigned_repo
+    home = tmp_path / "home"
+    release = tmp_path / "release"
+    started = tmp_path / "started"
+    script = tmp_path / "tool.py"
+    script.write_text(
+        f"from pathlib import Path\nimport time\nPath({str(started)!r}).touch()\nwhile not Path({str(release)!r}).exists(): time.sleep(0.05)\n",
+        encoding="utf-8",
+    )
+    for guardian in ("first", "second"):
+        _home.create_guardian(home, guardian, f"# {guardian}\n")
+    use_python_account(home)
+    other = repo
+    guardian = "second"
+    message = "first is awake in this repository; close that session first"
+    if same_guardian:
+        other = tmp_path / "other"
+        shutil.copytree(repo, other)
+        guardian = "first"
+        message = f"first is awake in {_overseer.repo_key(repo)}; close that session first"
+    first = _overseer.Launch(account="copilot-a", home=str(home), arguments=[str(script)], guardian="first", choose_guardian=True)
+    delayed = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "print('loser ran')"], guardian=guardian, choose_guardian=True)
+    delayed.saved = _overseer.LastLaunch(account=delayed.account, launch_id=delayed.launch_id)
+    with start_tab(repo, first) as winner:
+        try:
+            deadline = time.monotonic() + 20
+            while not started.exists() and winner.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert started.exists(), winner.stderr.read() if winner.poll() is not None and winner.stderr else "tool did not start"
+            [registration] = _home.run_folder(home).glob("*.pid")
+            assert registration.read_text(encoding="utf-8").splitlines() == [registration.stem, "copilot", "copilot-a", first.launch_id, "first", _overseer.repo_key(repo)]
+            assert _stop_event.launch_process(home, first.launch_id) is not None
+            with pytest.raises(_overseer.OverseerError) as refusal:
+                _overseer.run(other, home, account="copilot-a", no_channel=True, guardian=guardian)
+            assert str(refusal.value) == message
+            with start_tab(other, delayed) as loser:
+                output, errors = loser.communicate(timeout=20)
+            assert (loser.returncode, output, errors.splitlines()) == (1, "", [message])
+            assert list(_home.run_folder(home).glob("*.pid")) == [registration]
+            assert not history(home).exists()
+            if same_guardian:
+                assert not (other / ".legion/guardian").exists()
+        finally:
+            release.touch()
+            winner.communicate(timeout=20)
+    assert winner.returncode == 0
+    assert not registration.exists()
+
+
+def test_simultaneous_guardian_creations_admit_only_one(unassigned_repo: Path, home: Path, tmp_path: Path) -> None:
+    repo = unassigned_repo
+    use_python_account(home)
+    release = tmp_path / "release"
+    arguments = ["-c", "import time; from pathlib import Path\n" + f"while not Path({str(release)!r}).exists(): time.sleep(0.05)"]
+    launches = [_overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian=name, profile=f"# {name}\n") for name in ("first", "second")]
+    with start_tab(repo, launches[0]) as first, start_tab(repo, launches[1]) as second:
+        try:
+            deadline = time.monotonic() + 20
+            while first.poll() is None and second.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            loser, winner = (first, second) if first.poll() is not None else (second, first)
+            output, errors = loser.communicate(timeout=1)
+            assigned = _repository.read_guardian(repo, home)
+            assert assigned in ("first", "second")
+            assert (loser.returncode, output, errors.splitlines()) == (1, "", [f"{assigned} is awake in this repository; close that session first"])
+            assert {profile.parent.name for profile in _home.guardians_folder(home).glob("*/profile.md")} == {"fixture", assigned}
+            [registration] = _home.run_folder(home).glob("*.pid")
+            assert registration.read_text(encoding="utf-8").splitlines()[-2:] == [assigned, _overseer.repo_key(repo)]
+        finally:
+            release.touch()
+            first.communicate(timeout=20)
+            second.communicate(timeout=20)
+    assert winner.returncode == 0
+    chosen = next(launch for launch in launches if launch.guardian == assigned)
+    with start_tab(repo, chosen) as repeat:
+        output, errors = repeat.communicate(timeout=20)
+    assert (repeat.returncode, output, errors.splitlines()) == (1, "", [f"{assigned} already exists; run legion again"])
+    assert _home.guardian_profile(home, assigned).read_text(encoding="utf-8") == f"# {assigned}\n"
+
+
+def test_dead_guardian_registration_does_not_block_admission(unassigned_repo: Path, home: Path) -> None:
+    repo = unassigned_repo
+    use_python_account(home)
+    with subprocess.Popen([sys.executable, "-c", "pass"]) as ended:
+        assert ended.wait(timeout=20) == 0
+    folder = _home.run_folder(home)
+    folder.mkdir(parents=True)
+    (folder / f"{ended.pid}.pid").write_text(f"{ended.pid}\ncopilot\ncopilot-a\n{'a' * 32}\nfixture\n{_overseer.repo_key(repo)}", encoding="utf-8")
+    launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "pass"], guardian="fixture", choose_guardian=True)
+    assert _overseer.start_launch(repo, launch, in_place=True) == 0
+    assert _repository.read_guardian(repo, home) == "fixture"
 
 
 @pytest.mark.parametrize("words", [[], ["--no-channel"], ["pick"], ["pick", "--no-channel"]])
@@ -282,7 +429,8 @@ def test_bare_restores_arguments_channels_and_resume(home: Path, repo: Path, lau
     assert launch.arguments == ["resume", "--last", "--model", "keep", "", "continue as the overseer"]
     assert launch.environment["LEGION_HOME"] == str(home)
     assert bool(launch.bot_folder) != no_channel
-    assert saved_launch(repo, home).channels == ([] if no_channel else ["main"])
+    assert launch.saved is not None
+    assert launch.saved.channels == ([] if no_channel else ["main"])
     assert launched[0][2]
 
 
@@ -293,7 +441,8 @@ def test_explicit_filters_bypass_history_and_subfolder_uses_root(home: Path, rep
     assert _overseer.run(sub, home, tool="claude", no_channel=True) == 0
     assert launched[0][0] == repo.resolve()
     assert "--old" not in launched[0][1].arguments
-    assert saved_launch(repo, home).account == "claude-a"
+    assert launched[0][1].saved is not None
+    assert launched[0][1].saved.account == "claude-a"
 
 
 @pytest.mark.parametrize(
@@ -314,26 +463,31 @@ def test_resume_rules(home: Path, repo: Path, launched: list, tool: str, session
     _overseer.save_last(repo, home, _overseer.LastLaunch(account=f"{tool}-a", session=session))
     assert _overseer.run(repo, home) == 0
     assert launched[0][1].arguments[: len(prefix)] == prefix
+    saved = launched[0][1].saved
+    assert saved is not None
     if tool == "claude":
-        assert bool(saved_launch(repo, home).session)
+        assert bool(saved.session)
     if tool == "copilot":
-        assert saved_launch(repo, home).session == ""
+        assert saved.session == ""
 
 
-def test_switching_accounts_keeps_the_repositorys_saved_sessions(home: Path, repo: Path, launched: list) -> None:
+def test_switching_accounts_keeps_the_repositorys_saved_sessions(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = fake_account(monkeypatch, 0)
+    monkeypatch.setattr(_overseer, "WINDOWS", False)
+
     def start(account: str) -> None:
         assert run(["--home", str(home), "--repo", str(repo), "--account", account, "--no-channel"]) == 0
 
     start("claude-a")
-    session = launched[-1][1].arguments[1]
+    session = calls[-1][1][1]
     transcript = home / "claude" / "projects" / "project" / f"{session}.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.touch()
     start("codex-a")
     start("claude-a")
-    assert launched[-1][1].arguments[:2] == ["--resume", session]
+    assert calls[-1][1][:2] == ["--resume", session]
     start("codex-a")
-    assert launched[-1][1].arguments[:2] == ["resume", "--last"]
+    assert calls[-1][1][:2] == ["resume", "--last"]
 
 
 @pytest.mark.parametrize("code", [0, 3, 5])
@@ -360,12 +514,13 @@ def test_failed_launch_starts_fresh_next_time(home: Path, repo: Path, monkeypatc
     codes = iter([5, 0])
     arguments: list[list[str]] = []
 
-    def start(_repo: Path, launch: _overseer.Launch, **_options: object) -> int:
-        arguments.append(launch.arguments)
+    def account(_account: str, words: list[str], *_args: object, **_options: object) -> int:
+        arguments.append(words)
         return next(codes)
 
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(_overseer, "start_launch", start)
+    monkeypatch.setattr(_overseer, "WINDOWS", False)
+    monkeypatch.setattr(_overseer, "run_account", account)
     assert run(["--home", str(home), "--account", "codex-a", "--no-channel"]) == 5
     assert saved_launch(repo, home).session == ""
     assert run(["--home", str(home)]) == 0
@@ -377,7 +532,8 @@ def test_bot_readiness_never_reads_token(home: Path, repo: Path, launched: list,
     assert _overseer.run(repo, home, account=f"{tool}-a") == 0
     assert "missing token" in capsys.readouterr().err
     folder = home / ".legion/channels/telegram/main"
-    assert list(folder.iterdir()) == []
+    assert not folder.exists()
+    folder.mkdir(parents=True)
     token = folder / ".env"
     token.touch()
     original = Path.read_bytes
@@ -434,16 +590,22 @@ def test_descriptor_argument_order_and_multiple_kinds(home: Path, repo: Path, la
 
 
 @pytest.mark.parametrize(("in_place", "semicolon", "terminal", "use_tab"), [(True, False, True, False), (False, True, True, False), (False, False, False, False), (False, False, True, True)])
-def test_terminal_selection_and_literal_transport(repo: Path, monkeypatch: pytest.MonkeyPatch, in_place: bool, semicolon: bool, terminal: bool, use_tab: bool) -> None:
-    launch = _overseer.Launch(account="fixture", home=str(repo), arguments=["two words", "quote'value", ""], environment={"BOT_FOLDER": "bot;folder" if semicolon else "bot folder"})
+def test_terminal_selection_and_literal_transport(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, in_place: bool, semicolon: bool, terminal: bool, use_tab: bool) -> None:
+    launch = _overseer.Launch(
+        account="copilot-a", home=str(home), guardian="fixture", arguments=["two words", "quote'value", ""], environment={"BOT_FOLDER": str(home / ("bot;folder" if semicolon else "bot folder"))}
+    )
     calls = []
+    real_run = subprocess.run
+    real_which = shutil.which
 
-    def child(command: object, **kwargs: object) -> SimpleNamespace:
+    def child(command: list[str], **kwargs: Any) -> SimpleNamespace | subprocess.CompletedProcess:
+        if command[0] != "wt.exe":
+            return real_run(command, **kwargs)
         calls.append((command, kwargs))
         return SimpleNamespace(returncode=5)
 
     monkeypatch.setattr(_overseer, "WINDOWS", True)
-    monkeypatch.setattr(_overseer.shutil, "which", lambda _name: "wt.exe" if terminal else None)
+    monkeypatch.setattr(_overseer.shutil, "which", lambda name: ("wt.exe" if terminal else None) if name == "wt" else real_which(name))
     monkeypatch.setattr(_overseer.subprocess, "run", child)
     accounts = fake_account(monkeypatch, 5)
     assert _overseer.start_launch(repo, launch, in_place=in_place) == 5
@@ -458,10 +620,10 @@ def test_terminal_selection_and_literal_transport(repo: Path, monkeypatch: pytes
     else:
         assert calls == []
         [(account, arguments, _home_folder, cwd, _environment)] = accounts
-        assert (account, arguments, cwd) == ("fixture", launch.arguments, repo)
+        assert (account, arguments, cwd) == ("copilot-a", launch.arguments, repo)
 
 
-def test_in_place_inherits_console_and_cleans_environment(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_in_place_inherits_console_and_cleans_environment(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     markers = {
         "NO_COLOR": "1",
         "TERM": "dumb",
@@ -476,18 +638,21 @@ def test_in_place_inherits_console_and_cleans_environment(repo: Path, monkeypatc
     for name, value in markers.items():
         monkeypatch.setenv(name, value)
     scripts = sysconfig.get_path("scripts")
-    owner_bin = str(repo / ".legion" / "bin")
+    git = shutil.which("git")
+    assert git is not None
+    owner_bin = str(Path(git).parent)
     monkeypatch.setenv("PATH", os.pathsep.join([scripts, owner_bin, scripts + os.sep]))
-    launch = _overseer.Launch(account="fixture", home=str(repo), arguments=["x"], environment={"TELEGRAM_STATE_DIR": "bot folder"}, remove=["TELEGRAM_BOT_TOKEN"])
+    bot = str(home / "bot folder")
+    launch = _overseer.Launch(account="copilot-a", home=str(home), guardian="fixture", arguments=["x"], environment={"TELEGRAM_STATE_DIR": bot}, remove=["TELEGRAM_BOT_TOKEN"])
     before = dict(os.environ)
     cwd = Path.cwd()
     accounts = fake_account(monkeypatch, 7)
     assert _overseer.start_launch(repo, launch, in_place=True) == 7
-    [(_account, _arguments, home, child_cwd, environment)] = accounts
+    [(_account, _arguments, child_home, child_cwd, environment)] = accounts
     assert not any(name in environment for name in markers)
     assert environment["PATH"] == owner_bin
-    assert environment["TELEGRAM_STATE_DIR"] == "bot folder"
-    assert (home, child_cwd) == (repo, repo)
+    assert environment["TELEGRAM_STATE_DIR"] == bot
+    assert (child_home, child_cwd) == (home, repo)
     assert dict(os.environ) == before
     assert Path.cwd() == cwd
 
@@ -501,17 +666,19 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     before = dict(os.environ)
     settings = _settings_io.load(home)
     agent = next(agent for agent in settings.agents if agent.tool == tool)
-    launch = _overseer._launch(settings, agent, (), ("--model", "two words"), "", False, repo, home)
+    launch = _overseer._launch(settings, agent, (), ("--model", "two words"), "", False, repo, home, guardian="fixture")
     probes: list[str] = []
     calls: list[Any] = []
+    real_run = subprocess.run
+    real_which = shutil.which
 
     def probe(agent: Agent, _home: Path, _timeout: float) -> list[LimitRow]:
         probes.append(agent.id)
         return [LimitRow(status="fake answer")]
 
-    def child(command: Any, **kwargs: Any) -> SimpleNamespace:
-        calls.append((command, kwargs))
+    def child(command: Any, **kwargs: Any) -> SimpleNamespace | subprocess.CompletedProcess:
         if command[0] == "wt.exe":
+            calls.append((command, kwargs))
             # Exercise the actual module entry used by a new terminal tab.
             assert command[1:7] == ["new-tab", "-d", str(repo), sys.executable, "-m", "legion.services.channels._overseer"]
             assert command[7] == str(repo)
@@ -523,7 +690,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
                     runpy.run_module(_overseer.__name__, run_name="__main__")
             assert result.value.code == 0
             return SimpleNamespace(returncode=0)
-        raise AssertionError(f"unexpected child {command}")
+        return real_run(command, **kwargs)
 
     def account(account: str, arguments: list[str], home_folder: Path, *, cwd: Path, environment: dict[str, str], overseer: bool, launch_id: str) -> int:
         assert overseer
@@ -545,7 +712,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     monkeypatch.setattr(_launch, "run_account", account)
     with monkeypatch.context() as transport:
         transport.setattr(_overseer, "WINDOWS", mode == "new-tab" or sys.platform == "win32")
-        transport.setattr(_overseer.shutil, "which", lambda _name: "wt.exe" if mode == "new-tab" else None)
+        transport.setattr(_overseer.shutil, "which", lambda name: ("wt.exe" if mode == "new-tab" else None) if name == "wt" else real_which(name))
         transport.setattr(_overseer.subprocess, "run", child)
         assert _overseer.start_launch(repo, launch, in_place=mode == "in-place") == 0
     assert len(calls) == (2 if mode == "new-tab" else 1)
@@ -555,17 +722,23 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     assert dict(os.environ) == before
 
 
-def test_terminal_payload_survives_rejoin_and_module_entry(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_terminal_payload_survives_rejoin_and_module_entry(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bot = str(home / "bot folder")
     launch = _overseer.Launch(
-        account="fixture",
-        home=str(repo),
+        account="copilot-a",
+        home=str(home),
+        guardian="fixture",
         arguments=["continue as the overseer", 'double"quote', "quote'value", "", "< > | & ^ %", "Привіт"],
-        environment={"BOT_FOLDER": "bot folder"},
+        environment={"BOT_FOLDER": bot},
     )
     calls = []
     monkeypatch.setattr(_overseer, "WINDOWS", True)
-    monkeypatch.setattr(_overseer.shutil, "which", lambda _name: "wt.exe")
-    monkeypatch.setattr(_overseer.subprocess, "run", lambda command, **kwargs: calls.append((command, kwargs)) or SimpleNamespace(returncode=5))
+    real_which = shutil.which
+    real_run = subprocess.run
+    monkeypatch.setattr(_overseer.shutil, "which", lambda name: "wt.exe" if name == "wt" else real_which(name))
+    monkeypatch.setattr(
+        _overseer.subprocess, "run", lambda command, **kwargs: (calls.append((command, kwargs)) or SimpleNamespace(returncode=5)) if command[0] == "wt.exe" else real_run(command, **kwargs)
+    )
     accounts = fake_account(monkeypatch, 5)
     assert _overseer.start_launch(repo, launch) == 5
     words = calls.pop()[0][4:]
@@ -584,18 +757,28 @@ def test_terminal_payload_survives_rejoin_and_module_entry(repo: Path, monkeypat
         runpy.run_module(_overseer.__name__, run_name="__main__")
     assert result.value.code == 5
     assert calls == []
-    [(account, arguments, home, cwd, environment)] = accounts
-    assert (account, arguments, home, cwd) == ("fixture", launch.arguments, repo, repo)
-    assert environment["BOT_FOLDER"] == "bot folder"
+    [(account, arguments, child_home, cwd, environment)] = accounts
+    assert (account, arguments, child_home, cwd) == ("copilot-a", launch.arguments, home, repo)
+    assert environment["BOT_FOLDER"] == bot
 
 
 @pytest.mark.parametrize("fails", [False, True])
 def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, fails: bool) -> None:
     events = []
-    launch = _overseer.Launch(account="fixture", home=str(home), arguments=[], bridge=[sys.executable, "fake bridge"], bot_folder=str(home))
-    process = SimpleNamespace(pid=123)
-    monkeypatch.setattr(_overseer, "start_bridge", lambda *_args: events.append("start") or process)
-    monkeypatch.setattr(_overseer, "stop_bridge", lambda *_args: events.append("stop"))
+    launch = _overseer.Launch(account="copilot-a", home=str(home), guardian="fixture", arguments=[], bridge=[sys.executable, "fake bridge"], bot_folder=str(home))
+    real_popen = subprocess.Popen
+
+    def wait(**_kwargs: object) -> None:
+        assert list(_stop_event.awake_guardians(home)) == [("fixture", _overseer.repo_key(repo))]
+        events.append("stop")
+
+    def start(words: list[str], **kwargs: Any) -> Any:
+        if words != launch.bridge:
+            return real_popen(words, **kwargs)
+        events.append("start")
+        return SimpleNamespace(pid=123, kill=lambda: None, wait=wait)
+
+    monkeypatch.setattr(subprocess, "Popen", start)
 
     def child(*_args: object, **_kwargs: object) -> int:
         events.append("session")
@@ -610,6 +793,7 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
     else:
         assert _overseer.start_launch(repo, launch, in_place=True) == 5
     assert events == ["start", "session", "stop"]
+    assert list(_stop_event.awake_guardians(home)) == []
 
 
 @pytest.mark.parametrize("pid", [123, 456])
@@ -625,7 +809,7 @@ def test_bridge_stops_only_owned_process_and_clears_only_its_pid(home: Path, pid
 
 
 def test_bridge_start_uses_direct_python_logs_and_repo(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    launch = _overseer.Launch(account="fixture", home=str(home), arguments=[], bridge=[sys.executable, "fake bridge"], bot_folder=str(home))
+    launch = _overseer.Launch(account="copilot-a", home=str(home), guardian="fixture", arguments=[], bridge=[sys.executable, "fake bridge"], bot_folder=str(home))
     calls = []
 
     def start(command: object, **kwargs: object) -> SimpleNamespace:
@@ -648,7 +832,7 @@ def test_bridge_start_uses_direct_python_logs_and_repo(home: Path, repo: Path, m
 # The overseer names the account and its home; no per-account launcher path is part of the launch.
 def test_overseer_launch_has_no_wrapper_path(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = _settings_io.load(home)
-    launch = _overseer._launch(settings, settings.agents[1], (), (), "", False, repo, home)
+    launch = _overseer._launch(settings, settings.agents[1], (), (), "", False, repo, home, guardian="fixture")
     calls = fake_account(monkeypatch, code=0)
     assert _overseer.start_launch(repo, launch, in_place=True) == 0
     assert calls[0][:4] == ("codex-a", ["continue as the overseer"], home, repo)

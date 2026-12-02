@@ -157,8 +157,13 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
         stopped = True
         _end_child(identity)
 
+    tracking = (
+        _stop_event.watching(home, stop, wait_for_stop=True)
+        if overseer
+        else _stop_event.registered(home, stop, wait_for_stop=True, account=registration, launch_id=launch.stem if launch is not None else "")
+    )
     try:
-        with _stop_event.registered(home, stop, wait_for_stop=True, account=registration, launch_id=launch.stem if launch is not None else ""):
+        with tracking:
             try:
                 if command.provider_file:
                     write_provider(*command.provider_file)

@@ -26,7 +26,10 @@ from fake_cli import (
     write_shim,
 )
 from launcher_fakes import only_on_path
+from lease_fakes import register_launch
 from legion.cli import main
+from legion.core._home import create_guardian
+from legion.services.repository._repository import write_guardian
 
 REPO = Path(__file__).resolve().parents[3]
 TEST_GIT = shutil.which("git")
@@ -1115,6 +1118,8 @@ def self_update_repo(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> P
     handoff = repo / ".legion/state/handoff.md"
     handoff.parent.mkdir(parents=True)
     handoff.write_text("Continue the fake task.\n", encoding="utf-8")
+    create_guardian(lifecycle.home, "fixture", "# Fixture\n")
+    write_guardian(repo, "fixture")
     return repo
 
 
@@ -1311,7 +1316,6 @@ if "LEGION_HOME" in os.environ:
 def request_codex_self_update(lifecycle: Lifecycle, repo: Path, displaced: subprocess.Popen[bytes]) -> None:
     assert displaced.poll() is None
     launch_id = await_update_result(repo / "codex-ready", "", time.monotonic() + 30)
-    (repo / "request-again").unlink()
     (repo / "fail-displaced").touch()
     assert displaced.wait(timeout=30) == 5
     history = read_json(lifecycle.home / ".legion/state/overseer-launches.json")
@@ -1395,10 +1399,17 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     displaced = launcher = None
     try:
         if tool_id == "codex":
-            displaced = subprocess.Popen([*command, "--argument=displaced"], cwd=repo, stdin=subprocess.DEVNULL, env=os.environ | {"FAKE_OVERSEER_DISPLACED": "1"})
+            # The earlier session has a lease receipt but no live Legion overseer registration.
+            displaced_id = register_launch(lifecycle.home, tool="codex", account="codex1")
+            displaced_env = os.environ | {
+                CONFIG["codex"]: str(lifecycle.account("codex")),
+                "FAKE_OVERSEER_DISPLACED": "1",
+                "LEGION_HOME": str(lifecycle.home),
+                "LEGION_LAUNCH_ID": displaced_id,
+            }
+            displaced = subprocess.Popen([sys.executable, fake_cli.__file__, "codex", "displaced"], cwd=repo, stdin=subprocess.DEVNULL, env=displaced_env)
             await_update_result(repo / "codex-displaced-ready", "lease taken", time.monotonic() + 30)
-            # B resumes the saved account. Tell the fake to stay open for the update request.
-            (repo / "request-again").touch()
+            assert read_json(repo / ".legion/temp/overseer.lock")["launchId"] == displaced_id
         with output.open("wb") as stream:
             launcher = subprocess.Popen([*command, "--argument=--model", "--argument=fake model"], cwd=repo, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
         if displaced is not None:

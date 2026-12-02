@@ -17,7 +17,7 @@ from launcher_fakes import (
 )
 from settings_fakes import save_settings
 
-from legion.core import _stop_event
+from legion.core import _home, _stop_event
 from legion.core._lease_record import lease_path
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts._account_command import account_command
@@ -358,6 +358,22 @@ def test_run_registers_while_the_tool_runs_and_the_stop_event_ends_the_tool_by_i
     finally:
         wrapper.kill()
         wrapper.communicate()
+
+
+def test_previous_release_registration_can_find_the_launcher(tmp_path: Path) -> None:
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE) as launcher:
+        folder = _home.run_folder(tmp_path)
+        folder.mkdir(parents=True)
+        launch_id = "a" * 32
+        registration = folder / f"{launcher.pid}.pid"
+        registration.write_text(f"{launcher.pid}\ncodex\ncodex-a\n{launch_id}", encoding="utf-8")
+        try:
+            process = _stop_event.launch_process(tmp_path, launch_id)
+            assert process is not None
+            assert process.pid == launcher.pid
+            assert not list(_stop_event.awake_guardians(tmp_path))
+        finally:
+            launcher.communicate(timeout=20)
 
 
 def test_stop_event_ends_the_descendant_of_a_wrapper_child(tmp_path: Path) -> None:

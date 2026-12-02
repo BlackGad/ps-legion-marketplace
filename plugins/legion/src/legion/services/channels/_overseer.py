@@ -10,7 +10,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import Optional
 
@@ -42,6 +42,7 @@ PARENT_VARIABLES = ("NO_COLOR", "TERM", "CLAUDECODE", "CLAUDE_CODE_*", "LEGION_R
 CONVERSATION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 HANDOFF = Path(".legion/state/handoff.md")
 RESULT = Path(".legion/temp/self-update.log")
+PROJECT = Path(".legion/configuration/project.json")
 
 
 class OverseerError(Exception):
@@ -62,6 +63,10 @@ class Launch(BaseModel):
     account: str
     home: str
     arguments: list[str]
+    guardian: str
+    choose_guardian: bool = False
+    profile: str | None = None
+    saved: LastLaunch | None = None
     environment: dict[str, str] = Field(default_factory=dict)
     remove: list[str] = Field(default_factory=list)
     bridge: list[str] = Field(default_factory=list)
@@ -165,10 +170,10 @@ def _resume_arguments(tool: str, session: str) -> list[str]:
     return ["resume", "--last" if session == "last" else session]
 
 
-def _launch(settings: PersonalisationSettings, agent: Agent, channels: tuple[str, ...], arguments: tuple[str, ...], session: str, resume: bool, repo: Path, home: Path) -> Launch:
+def _launch(settings: PersonalisationSettings, agent: Agent, channels: tuple[str, ...], arguments: tuple[str, ...], session: str, resume: bool, repo: Path, home: Path, *, guardian: str) -> Launch:
     tool = get_tool(agent.tool)
     full_home = str(_home.full_path(home))
-    launch = Launch(account=agent.id, home=full_home, arguments=[], environment={"LEGION_HOME": full_home})
+    launch = Launch(account=agent.id, home=full_home, arguments=[], guardian=guardian, environment={"LEGION_HOME": full_home})
     bindings = [_channel.binding(settings, channel) for channel in channels]
     if bindings and not set.intersection(*(set(binding.accounts) for binding in bindings)):
         raise OverseerError("selected channels cannot share one launch")
@@ -238,6 +243,40 @@ def stop_bridge(process: Optional[subprocess.Popen[bytes]], folder: Path) -> Non
     _bridge.release_pid_file(folder / "bridge.pid", process.pid)
 
 
+def _missing_guardian(repo: Path) -> OverseerError:
+    return OverseerError(f"no Guardian is assigned to {repo}; run legion in a terminal or pass --guardian <id>")
+
+
+def _check_admission(repo: Path, home: Path, guardian: str | None, *, choose: bool = False, creating: bool = False) -> tuple[str, bool]:
+    assigned = None
+    if guardian is None:
+        assigned = _repository.read_guardian(repo, home)
+        if assigned is None:
+            raise _missing_guardian(repo)
+        guardian = assigned
+    profile = _home.guardian_profile(home, guardian)
+    key = repo_key(repo)
+    awake = dict(_stop_event.awake_guardians(home))
+    if guardian in awake:
+        raise OverseerError(f"{guardian} is awake in {awake[guardian]}; close that session first")
+    for other, repository in awake.items():
+        if repository == key:
+            raise OverseerError(f"{other} is awake in this repository; close that session first")
+    if assigned is None:
+        assigned = _repository.read_guardian(repo, home)
+    if assigned is not None and assigned != guardian:
+        raise OverseerError(f"this repository belongs to {assigned}; delete .legion/guardian to choose again")
+    if assigned is None and not (choose or creating):
+        raise _missing_guardian(repo)
+    if not (repo / PROJECT).is_file():
+        raise OverseerError("Set up this repository before assigning a Guardian")
+    if creating and profile.parent.exists():
+        raise OverseerError(f"{guardian} already exists; run legion again")
+    if not creating and not profile.is_file():
+        raise OverseerError(f"Guardian {guardian} does not exist")
+    return guardian, assigned is None
+
+
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
     # Hand-built, reason: Terminal rejoins arguments without escaping embedded quotes. URL-safe base64
     # carries the JSON as one word; literal semicolons still use the current terminal.
@@ -247,12 +286,38 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
     if terminal:
         payload = base64.urlsafe_b64encode(launch.model_dump_json().encode("utf-8")).decode("ascii")
         return subprocess.run([terminal, "new-tab", "-d", str(repo), sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload], check=False).returncode
-    process = start_bridge(launch, repo)
-    try:
-        return run_account(launch.account, launch.arguments, Path(launch.home), cwd=repo, environment=_environment(launch), overseer=True, launch_id=launch.launch_id)
-    finally:
-        if launch.bot_folder is not None:
-            stop_bridge(process, Path(launch.bot_folder))
+    home = Path(launch.home)
+    agent = _channel.require_agent(_settings_io.load(home), launch.account)
+    lock = _home.run_folder(home) / "guardians.lock"
+    if not _home.owner_path_safe(lock, home):
+        raise OverseerError("guardians.lock is linked; use a real file and folder")
+    with ExitStack() as registration:
+        with FileLock(lock):
+            guardian, assign = _check_admission(repo, home, launch.guardian, choose=launch.choose_guardian, creating=launch.profile is not None)
+            profile = _home.create_guardian(home, guardian, launch.profile) if launch.profile is not None else None
+            if assign:
+                try:
+                    for line in _repository.write_guardian(repo, guardian):
+                        click.echo(line)
+                except (OSError, _repository.RepositoryError):
+                    if profile is not None:
+                        profile.unlink()
+                        profile.parent.rmdir()
+                    raise
+            registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repo_key(repo)))
+        if launch.saved is not None:
+            save_last(repo, home, launch.saved)
+        for folder in launch.environment.values():
+            Path(folder).mkdir(parents=True, exist_ok=True)
+        process = start_bridge(launch, repo)
+        try:
+            code = run_account(launch.account, launch.arguments, home, cwd=repo, environment=_environment(launch), overseer=True, launch_id=launch.launch_id)
+        finally:
+            if launch.bot_folder is not None:
+                stop_bridge(process, Path(launch.bot_folder))
+        if code and launch.saved is not None and not _stop_event.stop_raised(home):
+            save_last(repo, home, launch.saved.model_copy(update={"session": ""}), only_if_current=True)
+        return code
 
 
 def _prepare_repository(repo: Path, home: Path) -> Optional[Path]:
@@ -262,7 +327,7 @@ def _prepare_repository(repo: Path, home: Path) -> Optional[Path]:
         raise OverseerError("not a git repository; run legion inside one") from None
     if not _home.settings_path(home).is_file():
         raise OverseerError("No accounts yet. Add one: legion add claude")
-    project = repo / ".legion/configuration/project.json"
+    project = repo / PROJECT
     if not project.exists():
         if not interactive():
             raise OverseerError(SETUP_QUESTION)
@@ -280,6 +345,7 @@ def run(
     home: Path,
     *,
     account: Optional[str] = None,
+    guardian: str | None = None,
     tool: Optional[str] = None,
     channels: tuple[str, ...] = (),
     arguments: tuple[str, ...] = (),
@@ -291,10 +357,12 @@ def run(
         return 0
     repo = prepared
     settings = _settings_io.load(home)
-    project = repo / ".legion/configuration/project.json"
+    project = repo / PROJECT
     issues = _validate.validate("project", project)
     if issues:
         raise OverseerError("; ".join(issues))
+    choose_guardian = guardian is not None
+    guardian, _ = _check_admission(repo, home, guardian, choose=choose_guardian)
     owner_launch = not account
     bare = not (account or tool or channels or arguments)
     known = {agent.id for agent in settings.agents}
@@ -317,17 +385,14 @@ def run(
     if last is not None and last.session:
         sessions[last.account] = last.session
     session, resume = _session(sessions.pop(selected.id, ""), selected, home)
-    launch = _launch(settings, selected, channels, arguments, session, resume, repo, home)
-    for folder in launch.environment.values():
-        Path(folder).mkdir(parents=True, exist_ok=True)
-    saved = LastLaunch(account=selected.id, launch_id=launch.launch_id, channels=list(channels), arguments=list(arguments), session=session, previous_sessions=sessions)
-    save_last(repo, home, saved)
+    launch = _launch(settings, selected, channels, arguments, session, resume, repo, home, guardian=guardian)
+    launch.choose_guardian = choose_guardian
+    launch.saved = LastLaunch(account=selected.id, launch_id=launch.launch_id, channels=list(channels), arguments=list(arguments), session=session, previous_sessions=sessions)
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {selected.id}, channel {', '.join(channels) or 'none'}")
     code = start_launch(repo, launch, in_place=owner_launch)
     if _stop_event.stop_raised(home):
         return code
     if code:
-        save_last(repo, home, saved.model_copy(update={"session": ""}), only_if_current=True)
         click.echo(f"the launch failed with exit code {code}", err=True)
     else:
         click.echo(f"launched {selected.id} ({selected.tool}) in {repo}" + "".join(f" channel {channel}" for channel in channels))
@@ -358,7 +423,8 @@ def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None)
     resume_flags.update(("-r", "-c") if agent.tool == "claude" else ("resume",) if agent.tool == "codex" else ())
     if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
         raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
-    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home)
+    # Prepare the arguments and next launch ID. The relaunch checks admission when it starts.
+    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home, guardian="")
     return saved.model_copy(update={"session": session, "launch_id": launch.launch_id})
 
 
@@ -396,7 +462,10 @@ def resume_saved(repo: Path, home: Path) -> int:
         raise OverseerError("The self-update log has no result line")
     settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
-    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), saved.session, True, repo, home)
+    guardian = _repository.read_guardian(repo, home)
+    if guardian is None:
+        raise _missing_guardian(repo)
+    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), saved.session, True, repo, home, guardian=guardian)
     launch.launch_id = saved.launch_id
     launch.arguments[-1] = (
         f"{line} Continue as the overseer. Run `legion lease take` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
@@ -406,4 +475,8 @@ def resume_saved(repo: Path, home: Path) -> int:
 
 # A regular Windows Terminal tab runs the launch prepared by its parent.
 if __name__ == "__main__":
-    raise SystemExit(start_launch(Path(sys.argv[1]), Launch.model_validate_json(base64.urlsafe_b64decode(sys.argv[2])), in_place=True))
+    try:
+        raise SystemExit(start_launch(Path(sys.argv[1]), Launch.model_validate_json(base64.urlsafe_b64decode(sys.argv[2])), in_place=True))
+    except (OverseerError, _channel.ChannelError, _settings_io.SettingsError, _repository.RepositoryError, OSError, ValueError) as error:
+        click.echo(" ".join(str(error).split()), err=True)
+        raise SystemExit(1) from None

@@ -40,10 +40,16 @@ def stop_raised(home: Path, *, pid: int | None = None) -> bool:
         return False
 
 
-# Registers this process until the block ends and calls `on_stop` once from a helper thread when the stop file appears.
 @contextlib.contextmanager
 def registered(
-    home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool = False, account: tuple[str, str] | tuple[str, str, Literal["member"]] | None = None, launch_id: str = ""
+    home: Path,
+    on_stop: Callable[[], None] | None = None,
+    *,
+    wait_for_stop: bool = False,
+    account: tuple[str, str] | tuple[str, str, Literal["member"]] | None = None,
+    launch_id: str = "",
+    guardian: str = "",
+    repo: str = "",
 ) -> Iterator[None]:
     pid = os.getpid()
     registration = run_folder(home) / f"{pid}.pid"
@@ -51,7 +57,20 @@ def registered(
     contents = "\n".join((str(pid), *(account or ())))
     if launch_id:
         contents += f"\n{launch_id}"
+    if guardian:
+        contents += f"\n{guardian}\n{repo}"
     atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
+    try:
+        with watching(home, on_stop, wait_for_stop=wait_for_stop) if on_stop else contextlib.nullcontext():
+            yield
+    finally:
+        registration.unlink(missing_ok=True)
+
+
+# Calls `on_stop` once from a helper thread when the stop file appears.
+@contextlib.contextmanager
+def watching(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool) -> Iterator[None]:
+    pid = os.getpid()
     finished = threading.Event()
 
     def watch() -> None:
@@ -68,16 +87,13 @@ def registered(
         finished.set()
         if wait_for_stop:
             watcher.join()
-        registration.unlink(missing_ok=True)
 
 
 def running_members(home: Path) -> Counter[tuple[str, str]]:
     counts: Counter[tuple[str, str]] = Counter()
-    for registration in run_folder(home).glob("*.pid"):
-        if owner_path_safe(registration, home) and (entry := _read_registration(registration)):
-            _, lines = entry
-            if len(lines) == 4 and lines[3] == "member":
-                counts[lines[1], lines[2]] += 1
+    for _, lines in _live_registrations(home):
+        if len(lines) >= 4 and lines[3] == "member":
+            counts[lines[1], lines[2]] += 1
     return counts
 
 
@@ -123,13 +139,22 @@ def running(home: Path) -> list[int]:
     return [process.pid for process in _registered_processes(home)]
 
 
+def _live_registrations(home: Path) -> Iterator[tuple[psutil.Process, list[str]]]:
+    for registration in run_folder(home).glob("*.pid"):
+        if owner_path_safe(registration, home) and (entry := _read_registration(registration)):
+            yield entry
+
+
+def awake_guardians(home: Path) -> Iterator[tuple[str, str]]:
+    for _, lines in _live_registrations(home):
+        if len(lines) == 6 and lines[3] != "member":
+            yield lines[4], lines[5]
+
+
 def launch_process(home: Path, launch_id: str) -> psutil.Process | None:
-    if owner_path_safe(run_folder(home), home):
-        for registration in run_folder(home).glob("*.pid"):
-            if owner_path_safe(registration, home) and (entry := _read_registration(registration)):
-                process, lines = entry
-                if len(lines) == 4 and lines[3] == launch_id:
-                    return process
+    for process, lines in _live_registrations(home):
+        if len(lines) >= 4 and lines[3] == launch_id:
+            return process
     return None
 
 

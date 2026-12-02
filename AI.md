@@ -45,10 +45,11 @@ Run repository-scoped commands from the repository unless the command accepts `-
 
 `--all` includes closed summaries from history. Status and limits have no standalone schema files. Use JSON status for the read contract. Text status can finish setup steps after a version change.
 
-An ordinary limits read uses the last saved reading for each account. Interactive Claude sessions don't save usage. A completed Claude member run with limit data or an explicit named ping can supply a reading for the same account. The overseer checks its account with these readings at takeover and task completion. [Overseer warning workflow](plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
+An ordinary limits read uses the last saved reading for each account. `running` counts live members on the account across all repositories in the Legion home. Interactive Claude sessions don't save usage. A completed Claude member run with limit data or an explicit named ping can supply a reading for the same account. The overseer checks its account with these readings at takeover and task completion. [Overseer warning workflow](plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
 
 | Command | Contract |
 | --- | --- |
+| `legion [--guardian <id>] [--repo <path>]` | Starts an overseer for the repository's assigned Guardian. `--guardian` can assign an existing Guardian to an unassigned repository and must match an existing assignment. Close the live session before starting the same Guardian again or another Guardian in that repository. |
 | `legion lease status [--repo <path>]` | Prints `yours`, `free`, `unreadable`, or a message naming the other holder. Follow the [overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks). |
 | `legion lease take [--repo <path>]` | Uses the calling session's launch receipt to replace the previous holder. Repeating from the holder skips. |
 | `legion lease release [--repo <path>]` | Releases the calling session's lease. |

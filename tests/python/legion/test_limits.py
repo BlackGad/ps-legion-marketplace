@@ -1,11 +1,13 @@
+import base64
 import json
 import os
+import shutil
 import subprocess
 import stat
 import sys
 import tempfile
 import time
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import (
@@ -18,10 +20,11 @@ import pytest
 from cli_runner import run
 from conftest import REPO, Fence
 
-from legion.core._home import home_path
+from legion.core._home import create_guardian, home_path
 from legion.core._process import process_started_at
 from legion.core._run import RunResult
 from legion.core._settings_models import Agent
+from legion.services.channels import _overseer
 from legion.services.limits.limit_probes import (
     LimitsError,
     LimitRow,
@@ -595,6 +598,56 @@ def test_limits_reports_all_accounts_without_launching_tools(bench: Bench, capfd
     assert all(account["id"] in captured.out for account in ACCOUNTS)
     assert captured.err == ""
     assert not list(bench.logs.iterdir())
+
+
+def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home = tmp_path / "home"
+    git = shutil.which("git")
+    assert git is not None
+    write_settings(home, [{**ACCOUNTS[2], "command": sys.executable}])
+    release = tmp_path / "release"
+    ready: list[Path] = []
+    wrappers: list[subprocess.Popen[str]] = []
+    with ExitStack() as children:
+        try:
+            for guardian in ("first", "second"):
+                repo = tmp_path / guardian
+                project = repo / ".legion/configuration/project.json"
+                project.parent.mkdir(parents=True)
+                project.write_text('{"schemaVersion":1}', encoding="utf-8")
+                subprocess.run([git, "-C", str(repo), "init", "--quiet"], check=True)
+                create_guardian(home, guardian, f"# {guardian}\n")
+                marker = repo / "member-ready"
+                ready.append(marker)
+                member = f"from pathlib import Path\nimport time\nPath({str(marker)!r}).touch()\nwhile not Path({str(release)!r}).exists(): time.sleep(0.05)"
+                member_command = [sys.executable, "-m", "legion.cli", "--home", str(home), "run", "--account", "copilot-a", "--", "-c", member]
+                tool = f"import os, subprocess, sys; sys.exit(subprocess.call({member_command!r}, env=os.environ | {{'LEGION_ROLE': 'member'}}))"
+                launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", tool], guardian=guardian, choose_guardian=True)
+                payload = base64.urlsafe_b64encode(launch.model_dump_json().encode()).decode()
+                wrapper = children.enter_context(
+                    subprocess.Popen(
+                        [sys.executable, "-m", _overseer.__name__, str(repo), payload],
+                        cwd=repo,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                )
+                wrappers.append(wrapper)
+            deadline = time.monotonic() + 25
+            while not all(path.exists() for path in ready) and all(wrapper.poll() is None for wrapper in wrappers) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert all(path.exists() for path in ready)
+            assert run(["--home", str(home), "limits"]) == 0
+            assert next(line for line in capsys.readouterr().out.splitlines() if line.startswith("copilot-a")).split()[:3] == ["copilot-a", "copilot", "2"]
+            assert run(["--home", str(home), "limits", "--id", "copilot-a", "--json"]) == 0
+            assert json.loads(capsys.readouterr().out)[0]["running"] == 2
+        finally:
+            release.touch()
+            for wrapper in wrappers:
+                _, errors = wrapper.communicate(timeout=20)
+                assert wrapper.returncode == 0, errors
+    assert limits(home, ["copilot-a"])[0].running == 0
 
 
 def test_limits_for_one_account_pings_only_that_account(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:

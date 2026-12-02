@@ -185,7 +185,7 @@ Most work starts by talking to your AI tool. Things to say:
 
 Add preferences later in your own words; the overseer saves them in notes.
 
-Start or resume the overseer through Legion. Run `legion lease take` from that session, including after self-update. The last overseer started wins. While a lease is held, only that session can change goals or the backlog. An overseer that loses the lease stops overseeing and tells you where to continue.
+Start or resume the overseer through Legion. Run `legion lease take` from that session, including after self-update. Taking the lease replaces the previous holder. While a lease is held, only its holder can change goals or the backlog. An overseer that loses the lease stops overseeing and tells you where to continue.
 
 Run `legion status` before making changes. It has separate `accounts` and `outlanders` headings and reads plugin versions from disk without launching the coding CLIs. The outlanders heading appears when a stock command is available. `legion status --json` and the MCP `status` tool include an `outlanders` list. Before setup, with no stock CLI on PATH and outside an orchestrated repository, status prints:
 
@@ -211,8 +211,8 @@ These are the main commands; `legion help` lists all of them:
 | `legion status` | Show accounts, outlanders, channels, knowledge, this repository and one strategy line (current goal, milestone and tasks, what it waits on, backlog count) |
 | `legion goals list` / `legion goals show <id-or-title-part>` | List goals with the current goal and milestone expanded, or show one goal with its milestones and queue. Both accept `--json` and `--all` |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests, ordered first, or show one. Both accept `--json` and `--all` |
-| `legion [--no-channel]` | Start the overseer here, set up if needed; resumes the last conversation (see [launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)) |
-| `legion pick [--no-channel]` | Choose which account leads the overseer |
+| `legion [--guardian <id>] [--no-channel]` | Start the assigned Guardian's overseer session here. Use `--guardian` to assign an existing Guardian on first launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md) |
+| `legion pick [--guardian <id>] [--no-channel]` | Choose which account leads the overseer |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
 | `legion limits [--id <id>] [--json]` | Show live members and the last usage reading with its age. Repeat `--id` to select accounts. JSON requires explicit IDs |
 | `legion limits --id <id> --ping [--timeout <seconds>]` | Check one account. Sends a real prompt in a disposable working folder that Legion cleans up when the probe ends, or checks the Azure token for Foundry. The prompt can consume quota |
@@ -267,6 +267,8 @@ The owner command also accepts these account, channel and repository verbs:
 `dismiss` shows its plan, then asks `Apply? [y/N]` (closed input means no, and `--yes` skips). It removes the legion orchestration section from `AGENTS.md`, `CLAUDE.md`, or the rules file named in `.legion/configuration/workflow.md`, even if the edits record is missing. It reverses external edits recorded in `.legion/configuration/repository-edits.json` and lists any unrecorded legion ignore lines it leaves in `.gitignore` or the Git exclude file. Shared file changes stay uncommitted for review. Dismiss removes lane worktrees under `.legion/temp/`, runs `git worktree prune`, then deletes `.legion/`. A Private repository warns first that its legion history goes with the folder. It refuses in a member session and while the overseer lease belongs to another session. A repository without legion prints `skip: legion in this repository (already dismissed)`.
 
 A bare `legion` creates Private orchestration by default; ask the tool for [Private or Shared](../plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage and a repository check command when needed. Each repository's overseer has its own Telegram bot folder, `~/.legion/channels/telegram/<channel id>`; the launcher points the session at it.
+
+Legion uses the Guardian named in the repository's local `.legion/guardian` file. For an unassigned repository, `legion --guardian <id>` assigns an existing Guardian. Close its session before starting that Guardian in another repository or starting a different Guardian here. To change the assignment, close the session and remove `.legion/guardian`, then launch with the new Guardian ID.
 
 On Telegram, Claude sessions can download incoming audio to a local file. The Codex inbox receives text or captions and cannot fetch audio. When a Codex launch uses the same bot as an open overseer, its Telegram bridge waits for the old poller to stop, so close the previous overseer when you switch. Both the Claude plugin and Legion sender send audio as a document. See [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out).
 

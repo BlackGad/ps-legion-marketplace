@@ -192,18 +192,26 @@ def _guardian_ignored(owner: Path, name: str) -> bool:
 def write_guardian(repo: Path, guardian: str) -> list[str]:
     check_guardian_id(guardian)
     path, owner, name = _guardian_assignment(repo)
+    if not (path.parent / "configuration/project.json").is_file():
+        raise RepositoryError("Set up this repository before assigning a Guardian")
     lines: list[str] = []
     if _guardian_ignored(owner, name):
         lines.append("skip: guardian ignore (already done)")
     else:
         pattern = f"/{name}" if owner != repo else name
-        _add_ignore(exclude_path(owner), (pattern,))
+        exclude = exclude_path(owner)
+        original = exclude.read_bytes() if exclude.is_file() else None
+        edit = _add_ignore(exclude, (pattern,))
         if not _guardian_ignored(owner, name):
+            if edit is not None:
+                if original is None:
+                    exclude.unlink()
+                else:
+                    atomic_write_bytes(exclude, original)
             raise RepositoryError(f"Git does not ignore {GUARDIAN_FILE}; check your ignore rules")
     data = f"{guardian}\n".encode()
     if not path.is_file() or path.read_bytes() != data:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        atomic_write_bytes(path, data)
     return lines
 
 

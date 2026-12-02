@@ -73,6 +73,7 @@ def _report_overseer(
     repo: Path,
     *,
     account: Optional[str] = None,
+    guardian: str | None = None,
     tool: Optional[str] = None,
     channels: tuple[str, ...] = (),
     no_channel: bool = False,
@@ -90,7 +91,7 @@ def _report_overseer(
 
     first_run(_home.legion_home(context.obj))
     try:
-        context.exit(_overseer.run(repo, _home.legion_home(context.obj), account=account, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=pick))
+        context.exit(_overseer.run(repo, _home.legion_home(context.obj), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=pick))
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
@@ -99,14 +100,17 @@ def _report_overseer(
 def _launch_command(verb: str) -> click.Command:
     @click.command(verb, help="Choose which account leads the overseer" if verb else "Start the overseer")
     @click.option("--account")
+    @click.option("--guardian", help="Choose an existing Guardian for the repository.")
     @click.option("--tool")
     @click.option("--channel", "channels", multiple=True)
     @click.option("--no-channel", is_flag=True)
     @click.option("--repo", type=click.Path(path_type=Path))
     @click.option("--argument", "arguments", multiple=True, help="A literal tool argument; repeat for each word (use --argument=--flag for flags).")
     @click.pass_context
-    def launch(context: click.Context, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], no_channel: bool, repo: Optional[Path], arguments: tuple[str, ...]) -> None:
-        _report_overseer(context, repo=repo or Path.cwd(), account=account, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=verb == "pick")
+    def launch(
+        context: click.Context, account: Optional[str], guardian: str | None, tool: Optional[str], channels: tuple[str, ...], no_channel: bool, repo: Optional[Path], arguments: tuple[str, ...]
+    ) -> None:
+        _report_overseer(context, repo=repo or Path.cwd(), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=verb == "pick")
 
     return launch
 
