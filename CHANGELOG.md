@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.29.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.29.0...v0.29.1) (2026-12-02)
+
+
+### Fixes
+
+* **lease:** Legion refuses writes from a session without the lease ([#165](https://github.com/BlackGad/ps-legion-marketplace/issues/165)) ([937327d](https://github.com/BlackGad/ps-legion-marketplace/commit/937327dc21d011360025074728e57a033210305b))
+* **limits:** warn before the overseer's own limits run out ([#162](https://github.com/BlackGad/ps-legion-marketplace/issues/162)) ([75a1b90](https://github.com/BlackGad/ps-legion-marketplace/commit/75a1b90e8c7c737619d58af0d02791d958d674c8))
+* **update:** relaunch with the updated Legion ([#163](https://github.com/BlackGad/ps-legion-marketplace/issues/163)) ([528c21e](https://github.com/BlackGad/ps-legion-marketplace/commit/528c21e13405b08bd3693c0c9d4301dab19026aa))
+
 ## [0.29.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.28.0...v0.29.0) (2026-12-01)
 
 
