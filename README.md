@@ -14,7 +14,7 @@
 
 Long AI coding work tends to stall halfway. The session hits its usage limit and the context it built up is gone. The model that wrote the code is the same one that reviews it. Meanwhile your other subscriptions sit idle, and you end up babysitting sessions instead of building.
 
-Legion turns Claude Code, Codex CLI and Copilot CLI into one team. An **overseer** session plans the work in your repository and hands each task to a **member** on whichever subscription has room. A different agent reviews the result, from another provider when you have one. Progress is saved in a handoff, so the next session picks up where the last one stopped.
+Legion turns Claude Code, Codex CLI and Copilot CLI into one team. An **overseer** session plans the work in your repository and hands each task to a **member** on whichever subscription has room. Another agent reviews the result, from a different provider when you have one. Progress is saved in a handoff, so the next session picks up where the last one stopped.
 
 ![Before: one session stops at its usage limit while two other subscriptions sit idle. After: the overseer joins all of them and passes a handoff forward.](docs/images/d0-problem.png)
 
@@ -22,7 +22,7 @@ Legion turns Claude Code, Codex CLI and Copilot CLI into one team. An **overseer
 
 - **Autonomous development that finishes.** You describe the goal and approve the plan; the overseer breaks it into tasks, dispatches them, checks every report and keeps going until the work is done.
 - **Context that survives limits.** The overseer's plan, decisions and next step live in your repository, not in one conversation. A new session, or a different tool, continues from there.
-- **Providers mixed, subscriptions balanced.** The overseer picks an account for each task by fit, room left and cost, and code is never reviewed by the agent that wrote it.
+- **Providers mixed, subscriptions balanced.** The overseer spreads tasks across your accounts by fit, room left and cost, and mixes providers where it can, so a second model checks the first one's work.
 - **Methods from real development.** The overseer follows practices distilled from real development experience: a tidy repository, docs kept in step with the code, a clean finish to every milestone, and one short warning when a cost looks overlooked.
 
 ![The owner directs the overseer, which leads Claude Code, Codex and Copilot members and saves a handoff for the next session.](docs/images/d1-hero.png)
@@ -51,7 +51,7 @@ To bring in another subscription, tell the overseer "Add a Codex agent called `c
 
 ![Work moves from Plan to Dispatch, Build, Review and finally Merge, which the owner approves.](docs/images/d3-flow.png)
 
-The overseer plans a milestone with you, then dispatches each task to a member that builds it in its own worktree. A different agent reviews the result, from another provider when you have one. Nothing reaches your main branch until you merge it.
+The overseer plans a milestone with you, then dispatches each task to a member that builds it in its own worktree. Another agent reviews the result, from a different provider when you have one. Nothing reaches your main branch until you merge it.
 
 ## Remote control
 
@@ -69,7 +69,7 @@ Say "Update legion" or run `legion update`. `legion uninstall` removes Legion an
 
 ## Security
 
-Members run with your full user rights so they can use your tools. They are told to stay in their repository and never push or install anything, but that is an instruction, not a sandbox. Use accounts you trust, and never share tokens with an agent. [Security details](docs/reference.md#security-legion-runs-without-a-sandbox).
+Members run with your full user rights so they can use your tools. They are told to stay in their repository and not to push or install anything, but that is an instruction, not a sandbox. Use accounts you trust, and keep tokens out of agents' reach. [Security details](docs/reference.md#security-legion-runs-without-a-sandbox).
 
 ## Learn more
 
