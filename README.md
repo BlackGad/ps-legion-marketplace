@@ -22,12 +22,12 @@ It turns Claude Code, Codex CLI and Copilot CLI into one team. You talk to an **
 
 - **Work that gets finished.** You describe the goal and agree on the plan. The overseer breaks it into tasks, sends them out, checks each report and keeps going until it is done.
 - **Nothing lost at a limit.** The plan, the decisions and the next step live in your repository, not in one chat. When a session ends, the next one, even in a different tool, carries on from there.
-- **All your subscriptions pulling together.** The overseer spreads tasks across your accounts by fit, room left and cost, and mixes providers where it can, so a second model checks the first one's work.
+- **All your subscriptions pulling together.** The overseer spreads tasks across your accounts by fit, room left and cost, and mixes providers where it can, so another agent checks the first one's work.
 - **Habits from real projects.** The overseer works the way I learned to work over years of development: a tidy repository, docs kept in step with the code, a proper finish to every milestone, and a short heads-up when a cost looks overlooked.
 
 ![The owner directs the overseer, which leads Claude Code, Codex and Copilot members and saves a handoff for the next session.](docs/images/d1-hero.png)
 
-![The overseer sends a task to Codex, the subscription with the most room left, while Claude Code and Copilot are nearly used up.](docs/images/d2-balance.png)
+![The overseer sends a task to Codex, the subscription with the most room left, while Claude Code and Copilot have less room left.](docs/images/d2-balance.png)
 
 ## Quick start
 
@@ -43,21 +43,24 @@ macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.sh | sh
 ```
 
-The installer shows its plan and asks before it changes anything. Then open a terminal in your repository, run `legion`, and say what you want done.
+The installer shows its plan and asks before it changes anything. Then:
 
-To bring in another subscription, tell the overseer "Add a Codex agent called `codex-a`" and log in once when it shows you how. On Codex, approve Legion's hooks once per account through `/hooks`.
+1. Open your AI tool and say "Add a Codex agent called `codex-a`" (or a Claude or Copilot one). It shows you a command to log in once. On Codex, approve Legion's hooks once per account through `/hooks`.
+2. Open a terminal in your repository, run `legion`, and say what you want done.
+
+Add more subscriptions the same way whenever you like.
 
 ## How work flows
 
 ![Work moves from Plan to Dispatch, Build, Review and finally Merge, which the owner approves.](docs/images/d3-flow.png)
 
-You and the overseer plan a milestone together. It then hands each task to a member, which builds it in its own worktree. Another agent reviews the result, from a different provider when you have one. Nothing reaches your main branch until you merge it.
+You and the overseer plan a milestone together. It then hands each task to a member, which builds it in its own worktree. Another agent reviews the result, from a different provider when you have one. You choose how finished work lands: as a pull request you merge, or straight onto your branch.
 
 ## Remote control
 
 ![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
 
-Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. Telegram works today, and more channels are coming. Just say "use Telegram" to set it up; the [reference](docs/reference.md#telegram-command-menu) has the details.
+Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. Telegram works today, and more channels are coming. Just say "use Telegram" and the overseer walks you through it.
 
 ## Knowledge
 
@@ -73,7 +76,7 @@ Members run with your full user rights so they can use your tools. They are told
 
 ## Learn more
 
-- [Technical reference](docs/reference.md): every command and option.
+- [Technical reference](docs/reference.md): commands, installer options and files.
 - [DESIGN.md](DESIGN.md): architecture, for contributors.
 - [AI.md](AI.md): contracts for AI agents that use Legion.
 
