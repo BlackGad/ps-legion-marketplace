@@ -1,6 +1,7 @@
 # Where legion keeps its files in the owner's home; status, limits and the inbox share this layout.
 
 import os
+import re
 import stat
 from pathlib import Path
 from typing import Optional
@@ -91,6 +92,40 @@ def owner_path_safe(path: Path, stop_root: Path) -> bool:
 # Registrations of running legion processes and the stop file that ends them (see _stop_event).
 def run_folder(home: Path) -> Path:
     return home / ".legion" / "run"
+
+
+def check_guardian_id(guardian: str) -> None:
+    # Match the account ID pattern without pulling settings dependencies into the session hook.
+    pattern = r"[a-z][a-z0-9-]*"
+    if not re.fullmatch(pattern, guardian):
+        raise ValueError(f"Guardian id {guardian!r} must match ^{pattern}$")
+
+
+def guardians_folder(home: Path) -> Path:
+    folder = home / ".legion" / "guardians"
+    if not owner_path_safe(folder, home):
+        raise ValueError("guardians is a link; use a real folder")
+    return folder
+
+
+def guardian_profile(home: Path, guardian: str) -> Path:
+    check_guardian_id(guardian)
+    profile = guardians_folder(home) / guardian / "profile.md"
+    if not owner_path_safe(profile, home):
+        raise ValueError(f"{guardian}/profile.md is linked; use a real Guardian folder and profile")
+    return profile
+
+
+def create_guardian(home: Path, guardian: str, text: str) -> Path:
+    profile = guardian_profile(home, guardian)
+    profile.parent.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        profile.parent.mkdir()
+    except FileExistsError:
+        raise ValueError(f"{guardian} already exists") from None
+    with profile.open("x", encoding="utf-8", newline="\n") as stream:
+        stream.write(text)
+    return profile
 
 
 def update_cache_path(home: Path) -> Path:

@@ -7,6 +7,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
+from legion.core._home import guardian_profile, guardians_folder, is_reparse
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import (
     ChannelDescriptor,
@@ -145,8 +146,30 @@ def validate_text(kind: str, text: str, *, references: bool = True) -> list[str]
         return [_framed(str(error))]
 
 
-def validate(kind: str, path: Path) -> list[str]:
+def _guardian_issues(home: Path) -> list[str]:
     try:
-        return validate_text(kind, read_text(path))
+        folders = sorted(guardians_folder(home).iterdir())
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as error:
+        return [str(error)]
+    issues: list[str] = []
+    for folder in folders:
+        try:
+            if not is_reparse(folder) and not folder.is_dir():
+                continue
+            if not guardian_profile(home, folder.name).is_file():
+                issues.append(f"{folder.name}/profile.md is missing")
+        except (OSError, ValueError) as error:
+            issues.append(str(error))
+    return issues
+
+
+def validate(kind: str, path: Path, *, home: Path | None = None) -> list[str]:
+    try:
+        issues = validate_text(kind, read_text(path))
     except Exception as error:
-        return [_framed(str(error))]
+        issues = [_framed(str(error))]
+    if home is not None and kind == "personalisation":
+        issues.extend(_guardian_issues(home))
+    return issues

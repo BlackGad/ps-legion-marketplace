@@ -111,14 +111,20 @@ def _launch_command(verb: str) -> click.Command:
     return launch
 
 
-@main.command("validate", help="Check a settings or project file against its schema")
+@main.command("validate", help="Check personalisation or a project file")
 @click.option("--kind", required=True, type=click.Choice(["personalisation", "project"]))
-@click.option("--path", "path", required=True, type=click.Path(path_type=Path))
+@click.option("--path", type=click.Path(path_type=Path), help="File to check. A project requires a path.")
 @click.pass_context
-def validate(context: click.Context, kind: str, path: Path) -> None:
+def validate(context: click.Context, kind: str, path: Path | None) -> None:
     from legion.core import _validate
 
-    issues = _validate.validate(kind, path)
+    home: Path | None = context.obj
+    if path is None:
+        if kind == "project":
+            raise click.MissingParameter(ctx=context, param_hint="'--path'", param_type="option")
+        home = _home.legion_home(home)
+        path = _home.settings_path(home)
+    issues = _validate.validate(kind, path, home=home)
     for issue in issues:
         click.echo(issue)
     context.exit(1 if issues else 0)

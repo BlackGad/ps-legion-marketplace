@@ -148,6 +148,8 @@ For a full removal, run `legion uninstall --purge` or use `-Purge` in the PowerS
 
 Owner files are `~/.legion/configuration/personalisation.json` and `~/.legion/configuration/notes.md`.
 
+Run `legion validate --kind personalisation` to check the settings and Guardian profile locations in your home. Use `legion --home <folder> validate --kind personalisation` to check another home. Each Guardian directory needs a lowercase ID and a `profile.md` file. Passing `--path <file>` alone checks only that file. For a project file, use `legion validate --kind project --path <file>`.
+
 The footprint index is `~/.legion/footprints.json`. It records what legion needs to find again: the user PATH entries of the portable tools it installs.
 
 After installing legion, ask any tool to add accounts, or run setup from a clone or installed plugin folder:
@@ -332,12 +334,14 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 | What | Where | Git history |
 | --- | --- | --- |
 | Personalisation and notes | `~/.legion/configuration/` | no |
+| Guardian profile | `~/.legion/guardians/<id>/profile.md` | no |
 | The `legion` command (a uv tool; its folder is `uv tool dir`, the command in `uv tool dir --bin`) | uv's folders | no |
 | Running legion sessions and the stop file | `~/.legion/run/` | no |
 | New account config folders (a copied folder lands here too) | `~/.legion/agents/<id>/` | no |
 | Portable prerequisite tools | `~/.legion/tools/<tool>/` | no |
 | Cross-project knowledge wiki (optional, llm-wiki) | `~/.legion/knowledge/` | no |
 | Repo workflow configuration | `<repo>/.legion/configuration/` (`project.json`, `workflow.md`) | inner for Private; code repo for Shared |
+| Repository Guardian ID | `<repo>/.legion/guardian` | no |
 | Repo scripts and their index | `<repo>/.legion/scripts/`, `index.md` | inner for Private; code repo for Shared |
 | Overseer handoff | `<repo>/.legion/state/handoff.md` (branch and base, stage, running workers, next action, decisions and evidence) | inner for Private; code repo for Shared |
 | Strategy and history | `<repo>/.legion/state/goals/`, `backlog/`, `history/` | inner for Private; code repo for Shared |

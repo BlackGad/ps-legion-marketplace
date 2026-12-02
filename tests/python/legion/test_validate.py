@@ -1,4 +1,6 @@
 import json
+import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +11,9 @@ from pydantic import ValidationError
 
 from legion.core import _validate
 from legion.core._settings_models import ToolDescriptor
+
+if sys.platform == "win32":
+    import _winapi
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -148,6 +153,41 @@ def test_cli_prints_each_issue_and_exits_one(capsys: pytest.CaptureFixture[str])
 def test_cli_rejects_an_unknown_kind(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["validate", "--kind", "other", "--path", str(OWNER)]) == 2
     assert "other" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("explicit_home", [True, False])
+def test_personalisation_validation_checks_guardians_in_the_selected_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], explicit_home: bool) -> None:
+    settings = tmp_path / ".legion/configuration/personalisation.json"
+    settings.parent.mkdir(parents=True)
+    shutil.copyfile(OWNER, settings)
+    guardians = tmp_path / ".legion/guardians"
+    (guardians / "missing-profile").mkdir(parents=True)
+    (guardians / "Bad-ID").mkdir()
+    (guardians / "stray.txt").touch()
+    monkeypatch.setenv("USERPROFILE" if sys.platform == "win32" else "HOME", str(tmp_path))
+    command = ["validate", "--kind", "personalisation"]
+    assert run([*command, "--path", str(settings)]) == 0
+    assert capsys.readouterr().out == ""
+    assert run((["--home", str(tmp_path)] if explicit_home else []) + command) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2
+    assert any("Bad-ID" in line and "id" in line for line in lines)
+    assert any("missing-profile" in line and "profile.md" in line for line in lines)
+
+
+def test_personalisation_validation_refuses_a_linked_guardians_folder(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    settings = tmp_path / ".legion/configuration/personalisation.json"
+    settings.parent.mkdir(parents=True)
+    shutil.copyfile(OWNER, settings)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    guardians = tmp_path / ".legion/guardians"
+    if sys.platform == "win32":
+        _winapi.CreateJunction(str(outside), str(guardians))
+    else:
+        guardians.symlink_to(outside, target_is_directory=True)
+    assert run(["--home", str(tmp_path), "validate", "--kind", "personalisation", "--path", str(settings)]) == 1
+    assert capsys.readouterr().out.splitlines() == ["guardians is a link; use a real folder"]
 
 
 def test_command_is_accepted_for_a_subscription_account_and_refused_with_a_provider(tmp_path: Path) -> None:

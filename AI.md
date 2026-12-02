@@ -58,6 +58,8 @@ An ordinary limits read uses the last saved reading for each account. Interactiv
 | `legion update --self --yes [--source <source>] [--ref <release-or-main>] [--session-id <id>]` | Updates and resumes the launched overseer. Requires the current lease holder, registered launcher and saved handoff. Pass the current conversation ID for Copilot. Queued means the worker has started. Check the relaunch result before reporting completion. |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Removes Legion. Purge removes Legion-owned home data and asks separately about deleting a knowledge hub. |
 | `legion repository setup [--repo <path>] [--mode <private-or-shared>] [--gate <command>] [--rules-file <file>]` | Sets up repository orchestration. Defaults to Private mode. |
+| `legion [--home <folder>] validate --kind personalisation [--path <file>]` | Checks settings and Guardian records when a home is selected. With `--path` alone, checks only the given file. Without `--path`, reads the settings file in the selected or default home. |
+| `legion validate --kind project --path <file>` | Checks the given project file. |
 | `legion dismiss [--yes]` | Removes orchestration from the current repository. If a lease exists, dismissal requires its holder. Private state history is removed with the repository's orchestration files. |
 | `legion tool install --tool <id> [--method <winget-msi-or-zip>] [--yes]` | Shows the tool install plan. `--yes` applies it. The method override is Windows only. |
 
@@ -85,6 +87,7 @@ An ordinary limits read uses the last saved reading for each account. Interactiv
 ## Configuration and guarantees
 
 - `<home>/.legion/configuration/personalisation.json` holds account and channel settings and the knowledge choice. `notes.md` in the same folder holds owner preferences in plain words. The default home is the login home. [Personalisation schema](plugins/legion/schemas/personalisation.schema.json)
+- `<home>/.legion/guardians/<id>/profile.md` holds a Guardian profile. The local `<repo>/.legion/guardian` file holds one Guardian ID and stays out of Git in both repository modes. An ID whose profile is missing counts as an empty assignment.
 - Repository `.legion/` contains `configuration/`, `scripts/`, `state/`, and local `docs/` and `temp/`. Private is the default and keeps its own Git history inside `.legion/`. Shared tracks configuration, scripts and state in the code repository. [Project schema](plugins/legion/schemas/project.schema.json)
 - `LEGION_LAUNCH_ID` is issued for overseer launches and supported [interactive account runs](docs/reference.md#modes). Start or resume through Legion to obtain a launch ID. The lease checks this ID. For Codex strategy writes, it checks the call's `threadId` or falls back to `CODEX_THREAD_ID` when available. With neither, a matching launch ID suffices for the write. An explicit take from a different Codex thread in the same launch transfers the lease to that thread.
 - Goals and backlog writes allow a free lease. They refuse an unreadable lease or a caller other than its holder. [Overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)

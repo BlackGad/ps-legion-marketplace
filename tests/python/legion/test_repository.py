@@ -9,6 +9,7 @@ import pytest
 from click.testing import CliRunner
 
 from legion.cli import main
+from legion.core import _home
 from legion.services.repository import _repository
 from legion.core._run import RunResult, run_command
 
@@ -46,6 +47,100 @@ def setup(repo: Path, mode: Literal["private", "shared"] = "private", gate: Opti
 def snapshot(repo: Path) -> dict[str, tuple[bytes, int]]:
     # Git status can refresh its own index; compare the owner's tree, not Git internals.
     return {str(p.relative_to(repo)): (p.read_bytes(), p.stat().st_mtime_ns) for p in repo.rglob("*") if p.is_file() and ".git" not in p.relative_to(repo).parts}
+
+
+def test_guardian_creation_is_exclusive(tmp_path: Path) -> None:
+    profile = tmp_path / ".legion/guardians/my-guardian/profile.md"
+    _home.create_guardian(tmp_path, "my-guardian", "# My Guardian\n")
+    with pytest.raises(ValueError, match=r"^my-guardian already exists$"):
+        _home.create_guardian(tmp_path, "my-guardian", "# Replacement\n")
+    assert profile.read_bytes() == b"# My Guardian\n"
+    assert not (tmp_path / ".legion/configuration").exists()
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_guardian_assignment_stays_out_of_git(repo: Path, tmp_path: Path, mode: Literal["private", "shared"]) -> None:
+    setup(repo, mode)
+    _home.create_guardian(tmp_path, "my-guardian", "# My Guardian\n")
+    owner = repo / ".legion" if mode == "private" else repo
+    pattern = "guardian" if mode == "private" else ".legion/guardian"
+
+    assert _repository.read_guardian(repo, tmp_path) is None
+    _repository.write_guardian(repo, "my-guardian")
+    assert (repo / ".legion/guardian").read_bytes() == b"my-guardian\n"
+    assert _repository.read_guardian(repo, tmp_path) == "my-guardian"
+    assert git(repo, "status", "--porcelain") == ""
+    assert git(owner, "status", "--porcelain") == ""
+    ignored = run_command("git", ["-C", str(owner), "check-ignore", "--", pattern])
+    assert ignored.exit_code == 0, ignored.error
+    assert ignored.output.strip() == pattern
+    assert _repository.write_guardian(repo, "my-guardian") == ["skip: guardian ignore (already done)"]
+
+
+def test_guardian_assignment_follows_a_copy_but_stays_out_of_a_clone(repo: Path, tmp_path: Path) -> None:
+    setup(repo, "shared")
+    _home.create_guardian(tmp_path, "my-guardian", "# My Guardian\n")
+    _repository.write_guardian(repo, "my-guardian")
+    copied = tmp_path / "copy"
+    shutil.copytree(repo, copied)
+    git(tmp_path, "clone", "--quiet", str(repo), "clone")
+    assert _repository.read_guardian(copied, tmp_path) == "my-guardian"
+    assert _repository.read_guardian(tmp_path / "clone", tmp_path) is None
+    (copied / ".legion/guardian").write_text("missing-guardian\n", encoding="utf-8")
+    assert _repository.read_guardian(copied, tmp_path) is None
+
+
+def test_linked_worktrees_share_a_guardian_exclude_rule(repo: Path, tmp_path: Path) -> None:
+    setup(repo, "shared")
+    worktrees = [tmp_path / name for name in ("first", "second")]
+    for path in worktrees:
+        git(repo, "worktree", "add", "--quiet", "--detach", str(path))
+        _repository.write_guardian(path, path.name)
+        assert git(path, "status", "--porcelain") == ""
+    exclude = repo / ".git/info/exclude"
+    assert exclude.read_text(encoding="utf-8").splitlines().count(".legion/guardian") == 1
+
+
+def test_guardian_assignment_refuses_a_tracked_file(repo: Path, tmp_path: Path) -> None:
+    setup(repo, "shared")
+    assignment = repo / ".legion/guardian"
+    assignment.write_text("committed-guardian\n", encoding="utf-8")
+    git(repo, "add", ".legion/guardian")
+    git(repo, "commit", "--quiet", "-m", "Track the assignment")
+    message = r"^\.legion/guardian is tracked; remove it from Git first$"
+    with pytest.raises(_repository.RepositoryError, match=message):
+        _repository.read_guardian(repo, tmp_path)
+    with pytest.raises(_repository.RepositoryError, match=message):
+        _repository.write_guardian(repo, "new-guardian")
+    assert assignment.read_text(encoding="utf-8") == "committed-guardian\n"
+    assignment.unlink()
+    with pytest.raises(_repository.RepositoryError, match=message):
+        _repository.read_guardian(repo, tmp_path)
+
+
+def test_guardian_assignment_refuses_a_negating_ignore_rule(repo: Path) -> None:
+    setup(repo, "shared")
+    with (repo / ".gitignore").open("a", encoding="utf-8") as stream:
+        stream.write("!/.legion/guardian\n")
+    message = r"^Git does not ignore \.legion/guardian; check your ignore rules$"
+    with pytest.raises(_repository.RepositoryError, match=message):
+        _repository.write_guardian(repo, "my-guardian")
+    assert not (repo / ".legion/guardian").exists()
+
+
+def test_guardian_assignment_refuses_a_linked_legion_folder(repo: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    legion = repo / ".legion"
+    if sys.platform == "win32":
+        _winapi.CreateJunction(str(outside), str(legion))
+    else:
+        legion.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(_repository.RepositoryError, match="link"):
+        _repository.read_guardian(repo, tmp_path)
+    with pytest.raises(_repository.RepositoryError, match="link"):
+        _repository.write_guardian(repo, "my-guardian")
+    assert list(outside.iterdir()) == []
 
 
 def test_setup_handoff_rewrite_keeps_git_diff_small(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

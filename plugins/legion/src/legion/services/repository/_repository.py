@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from legion.core import _validate
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._home import check_guardian_id, guardian_profile, owner_path_safe
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
 from legion.core._text import decode_text, encode_text
@@ -28,6 +29,7 @@ RULES_HEADING = "## legion orchestration"
 RULES_FILE_CHOICE = "- Rules file: "
 SHARED_IGNORE_LINES = (".legion/temp/", ".legion/docs/")
 EXCLUDE_LINE = ".legion/"
+GUARDIAN_FILE = ".legion/guardian"
 EDITS_FILE = ".legion/configuration/repository-edits.json"
 RepositoryMode = Literal["none", "Private", "Shared"]
 
@@ -152,6 +154,52 @@ def _add_ignore(path: Path, lines: tuple[str, ...]) -> ExternalEdit | None:
     if not missing:
         return None
     return _append(path, read_optional(path), "\n".join(missing) + "\n")
+
+
+def _guardian_assignment(repo: Path) -> tuple[Path, Path, str]:
+    path = repo / GUARDIAN_FILE
+    if not owner_path_safe(path, repo):
+        raise RepositoryError(f"{GUARDIAN_FILE} is linked; use a real file and folder")
+    private = (path.parent / ".git").exists()
+    owner = path.parent if private else repo
+    name = path.name if private else GUARDIAN_FILE
+    if git(owner, "ls-files", "--", name, failure=f"Cannot check if Git tracks {GUARDIAN_FILE}"):
+        raise RepositoryError(f"{GUARDIAN_FILE} is tracked; remove it from Git first")
+    if path.exists() and not path.is_file():
+        raise RepositoryError(f"{GUARDIAN_FILE} must be a file")
+    return path, owner, name
+
+
+def read_guardian(repo: Path, home: Path) -> str | None:
+    path, _, _ = _guardian_assignment(repo)
+    if not path.is_file():
+        return None
+    guardian = path.read_text(encoding="utf-8").removesuffix("\n")
+    return guardian if guardian and guardian_profile(home, guardian).is_file() else None
+
+
+def _guardian_ignored(owner: Path, name: str) -> bool:
+    result = run_command("git", ["-C", str(owner), "check-ignore", "-q", "--", name])
+    if result.exit_code not in (0, 1):
+        raise RepositoryError(f"Cannot check if Git ignores {GUARDIAN_FILE}")
+    return result.exit_code == 0
+
+
+def write_guardian(repo: Path, guardian: str) -> list[str]:
+    check_guardian_id(guardian)
+    path, owner, name = _guardian_assignment(repo)
+    lines: list[str] = []
+    if _guardian_ignored(owner, name):
+        lines.append("skip: guardian ignore (already done)")
+    else:
+        _add_ignore(exclude_path(owner), (name,))
+        if not _guardian_ignored(owner, name):
+            raise RepositoryError(f"Git does not ignore {GUARDIAN_FILE}; check your ignore rules")
+    data = f"{guardian}\n".encode()
+    if not path.is_file() or path.read_bytes() != data:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return lines
 
 
 def _has_rules(path: Path) -> bool:
