@@ -51,6 +51,7 @@ class OverseerError(Exception):
 
 class LastLaunch(BaseModel):
     account: str
+    guardian: str = ""
     launch_id: str = ""
     channels: list[str] = Field(default_factory=list)
     arguments: list[str] = Field(default_factory=list)
@@ -151,8 +152,6 @@ def _default_channel(settings: PersonalisationSettings, agent: Agent) -> tuple[s
 def _session(saved_session: str, agent: Agent, home: Path) -> tuple[str, bool]:
     if agent.tool in ("codex", "copilot") and CONVERSATION_ID.fullmatch(saved_session):
         return saved_session, True
-    if agent.tool == "codex":
-        return "last", bool(saved_session)
     if agent.tool != "claude":
         return "", False
     projects = _home.home_path(agent.config_dir, home) / "projects"
@@ -167,7 +166,7 @@ def _resume_arguments(tool: str, session: str) -> list[str]:
         return ["--resume", session]
     if tool == "copilot":
         return [f"--resume={session}"]
-    return ["resume", "--last" if session == "last" else session]
+    return ["resume", session]
 
 
 def _launch(settings: PersonalisationSettings, agent: Agent, channels: tuple[str, ...], arguments: tuple[str, ...], session: str, resume: bool, repo: Path, home: Path, *, guardian: str) -> Launch:
@@ -305,6 +304,20 @@ def _check_admission(repo: Path, home: Path, guardian: str | None, *, choose: bo
     return guardian, assigned is None
 
 
+def _save_codex_thread(repo: Path, home: Path, launch: Launch) -> None:
+    saved = launch.saved or load_last(repo, home)
+    if saved is None or saved.launch_id != launch.launch_id:
+        return
+    lease = _lease.state(repo).lease
+    thread = ""
+    if lease is not None and (lease.launch_id, lease.tool, lease.account) == (launch.launch_id, "codex", launch.account):
+        thread = lease.session or ""
+    if not CONVERSATION_ID.fullmatch(thread):
+        thread = ""
+    if saved.session != thread:
+        save_last(repo, home, saved.model_copy(update={"session": thread}), only_if_current=True)
+
+
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
     # Hand-built, reason: Terminal rejoins arguments without escaping embedded quotes. URL-safe base64
     # carries the JSON as one word; literal semicolons still use the current terminal.
@@ -343,7 +356,9 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
         finally:
             if launch.bot_folder is not None:
                 stop_bridge(process, Path(launch.bot_folder))
-        if code and launch.saved is not None and not _stop_event.stop_raised(home):
+        if agent.tool == "codex":
+            _save_codex_thread(repo, home, launch)
+        elif code and launch.saved is not None and not _stop_event.stop_raised(home):
             save_last(repo, home, launch.saved.model_copy(update={"session": ""}), only_if_current=True)
         return code
 
@@ -400,7 +415,7 @@ def run(
     bare = not (account or tool or channels or arguments)
     known = {agent.id for agent in settings.agents}
     last = load_last(repo, home)
-    saved_account = last.account if last is not None and last.account in known else None
+    saved_account = last.account if last is not None and last.guardian == guardian and last.account in known else None
     if bare and not pick:
         account = saved_account
         if account is None:
@@ -408,20 +423,29 @@ def run(
             if lease is not None and lease.account in known:
                 account = lease.account
     selected = _select(settings, account, tool, channels, saved_account)
-    if bare and selected.id == saved_account and last is not None:
+    if selected.id != saved_account:
+        last = None
+    saved_session = ""
+    if bare and last is not None:
         channels = () if no_channel else tuple(last.channels)
         arguments = tuple(last.arguments)
         no_channel = not channels
+        saved_session = last.session
     if not channels and not no_channel:
         channels = _default_channel(settings, selected)
-    sessions = dict(last.previous_sessions) if last is not None else {}
-    if last is not None and last.session:
-        sessions[last.account] = last.session
-    session, resume = _session(sessions.pop(selected.id, ""), selected, home)
+    session, resume = _session(saved_session, selected, home)
     launch = _launch(settings, selected, channels, arguments, session, resume, repo, home, guardian=guardian)
     launch.choose_guardian = choose_guardian
     launch.profile = profile
-    launch.saved = LastLaunch(account=selected.id, launch_id=launch.launch_id, channels=list(channels), arguments=list(arguments), session=session, previous_sessions=sessions)
+    launch.saved = LastLaunch(
+        account=selected.id,
+        guardian=guardian,
+        launch_id=launch.launch_id,
+        channels=list(channels),
+        arguments=list(arguments),
+        session="" if selected.tool == "codex" else session,
+        previous_sessions=last.previous_sessions if last is not None else {},
+    )
     if needs_setup and not _prepare_repository(repo, project):
         return 0
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {selected.id}, channel {', '.join(channels) or 'none'}")
@@ -439,6 +463,8 @@ def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None)
     saved = load_last(repo, home)
     if saved is None or saved.account != lease.account or saved.launch_id != lease.launch_id:
         raise ValueError("The saved launch does not match this overseer lease")
+    if not saved.guardian:
+        raise _missing_guardian(repo)
     settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
     if agent.tool != lease.tool:
@@ -460,7 +486,7 @@ def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None)
     if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
         raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
     # Prepare the arguments and next launch ID. The relaunch checks admission when it starts.
-    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home, guardian="")
+    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home, guardian=saved.guardian)
     return saved.model_copy(update={"session": session, "launch_id": launch.launch_id})
 
 
@@ -486,14 +512,14 @@ def relaunch(repo: Path, launch_id: str, line: str, launcher: list[str], observe
 
 
 def resume_saved(repo: Path, home: Path) -> int:
-    guardian = _repository.read_guardian(repo, home)
-    if guardian is None:
+    saved = load_last(repo, home)
+    if (saved is not None and not saved.guardian) or _repository.read_guardian(repo, home) is None:
         raise _missing_guardian(repo)
     if not (repo / PROJECT).is_file():
         raise OverseerError(SETUP_QUESTION)
-    saved = load_last(repo, home)
     if saved is None or not saved.launch_id or not saved.session:
         raise OverseerError("No saved overseer launch to resume after self-update")
+    _check_admission(repo, home, saved.guardian)
     result = repo / RESULT
     if not _home.owner_path_safe(result, repo):
         raise OverseerError("The self-update log path contains a link")
@@ -503,7 +529,9 @@ def resume_saved(repo: Path, home: Path) -> int:
         raise OverseerError("The self-update log has no result line")
     settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
-    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), saved.session, True, repo, home, guardian=guardian)
+    if agent.tool == "codex" and not CONVERSATION_ID.fullmatch(saved.session):
+        raise OverseerError("No saved overseer launch to resume after self-update")
+    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), saved.session, True, repo, home, guardian=saved.guardian)
     launch.launch_id = saved.launch_id
     launch.arguments[-1] = (
         f"{line} Continue as the overseer. Run `legion lease take` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."

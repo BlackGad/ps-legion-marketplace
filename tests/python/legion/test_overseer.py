@@ -25,13 +25,17 @@ from legion.services.repository import _lease, _repository
 from legion import cli as _cli
 from legion.core import (
     _home,
+    _launch_record,
     _settings_io,
     _stop_event,
     _validate,
 )
 from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.core._lease_record import Lease
 from legion.services.limits.limit_probes import LimitRow
 from legion.services import limits as limits_service
+
+THREAD = "12345678-1234-1234-1234-123456789abc"
 
 
 @pytest.fixture
@@ -290,7 +294,7 @@ def test_resume_overseer_with_terminal_refuses_before_admission(
         (repo / ".legion/guardian").unlink()
     else:
         (repo / ".legion/configuration/project.json").unlink()
-    _overseer.save_last(repo, home, _overseer.LastLaunch(account="copilot-a", launch_id="a" * 32, session="session"))
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account="copilot-a", guardian="fixture", launch_id="a" * 32, session="session"))
     before = history(home).read_bytes()
     monkeypatch.chdir(repo)
     scripted_input(monkeypatch, "")
@@ -580,7 +584,7 @@ def test_account_eligibility(home: Path, repo: Path, launched: list, tool: str |
 
 
 def test_interactive_choices_show_bindings_last_and_retry(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a"))
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture"))
     answers = iter([0, 99, 1])
     monkeypatch.setattr(_overseer, "interactive", lambda: True)
     monkeypatch.setattr(_cli.click, "prompt", lambda *_args, **_kwargs: next(answers))
@@ -609,7 +613,7 @@ def test_empty_accounts(home: Path, repo: Path, launched: list) -> None:
 
 
 def test_saved_launch_roundtrip_and_resolved_keys(home: Path, repo: Path, tmp_path: Path) -> None:
-    last = _overseer.LastLaunch(account="claude-a", channels=["main"], arguments=["--model", "two words", ""], session="session-a")
+    last = _overseer.LastLaunch(account="claude-a", guardian="fixture", channels=["main"], arguments=["--model", "two words", ""], session="session-a")
     _overseer.save_last(repo, home, last)
     other = tmp_path / "other"
     _overseer.save_last(other, home, _overseer.LastLaunch(account="copilot-a"))
@@ -645,10 +649,10 @@ def test_unusable_history_and_lease_fall_back_to_choice(home: Path, repo: Path, 
 
 @pytest.mark.parametrize("no_channel", [False, True])
 def test_bare_restores_arguments_channels_and_resume(home: Path, repo: Path, launched: list, no_channel: bool) -> None:
-    _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", channels=["main"], arguments=["--model", "keep", ""], session="last"))
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture", channels=["main"], arguments=["--model", "keep", ""], session=THREAD))
     assert _overseer.run(repo, home, no_channel=no_channel) == 0
     launch = launched[0][1]
-    assert launch.arguments == ["resume", "--last", "--model", "keep", "", "continue as the overseer"]
+    assert launch.arguments == ["resume", THREAD, "--model", "keep", "", "continue as the overseer"]
     assert launch.environment["LEGION_HOME"] == str(home)
     assert bool(launch.bot_folder) != no_channel
     assert launch.saved is not None
@@ -672,8 +676,8 @@ def test_explicit_filters_bypass_history_and_subfolder_uses_root(home: Path, rep
     [
         ("claude", "session-a", True, ["--resume", "session-a"]),
         ("claude", "session-a", False, ["--session-id"]),
-        ("codex", "last", False, ["resume", "--last"]),
-        ("codex", "", False, []),
+        ("codex", "last", False, ["continue as the overseer"]),
+        ("codex", "", False, ["continue as the overseer"]),
         ("copilot", "last", False, ["-i"]),
     ],
 )
@@ -682,40 +686,93 @@ def test_resume_rules(home: Path, repo: Path, launched: list, tool: str, session
         path = home / f"{tool}/projects/my-project/{session}.jsonl"
         path.parent.mkdir(parents=True)
         path.touch()
-    _overseer.save_last(repo, home, _overseer.LastLaunch(account=f"{tool}-a", session=session))
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account=f"{tool}-a", guardian="fixture", session=session))
     assert _overseer.run(repo, home) == 0
     assert launched[0][1].arguments[: len(prefix)] == prefix
     saved = launched[0][1].saved
     assert saved is not None
     if tool == "claude":
         assert bool(saved.session)
-    if tool == "copilot":
+    if tool in ("codex", "copilot"):
         assert saved.session == ""
 
 
-def test_switching_accounts_keeps_the_repositorys_saved_sessions(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("saved_guardian", ["fixture", "another", ""])
+def test_switching_guardian_or_account_discards_saved_sessions(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, saved_guardian: str) -> None:
     calls = fake_account(monkeypatch, 0)
     monkeypatch.setattr(_overseer, "WINDOWS", False)
 
     def start(account: str) -> None:
         assert run(["--home", str(home), "--repo", str(repo), "--account", account, "--no-channel"]) == 0
 
-    start("claude-a")
-    session = calls[-1][1][1]
+    session = "old-session"
+    _overseer.save_last(
+        repo,
+        home,
+        _overseer.LastLaunch(
+            account="codex-a" if saved_guardian == "fixture" else "claude-a",
+            guardian=saved_guardian,
+            session=THREAD,
+            previous_sessions={"claude-a": session, "codex-a": THREAD},
+            arguments=["--old"],
+        ),
+    )
     transcript = home / "claude" / "projects" / "project" / f"{session}.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.touch()
-    start("codex-a")
     start("claude-a")
-    assert calls[-1][1][:2] == ["--resume", session]
+    saved = saved_launch(repo, home)
+    assert saved.arguments == []
+    assert saved.previous_sessions == {}
+    assert calls[-1][1][0] == "--session-id"
+    assert calls[-1][1][1] != session
+    assert saved.guardian == "fixture"
     start("codex-a")
-    assert calls[-1][1][:2] == ["resume", "--last"]
+    assert calls[-1][1] == ["continue as the overseer"]
+
+
+@pytest.mark.parametrize("saved_guardian", ["another", ""])
+def test_bare_launch_ignores_history_for_a_different_or_unknown_guardian(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, saved_guardian: str) -> None:
+    calls = fake_account(monkeypatch, 0)
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian=saved_guardian, session=THREAD, arguments=["--old"]))
+    lease = _lease.lease_path(repo)
+    lease.parent.mkdir(parents=True)
+    lease.write_text(Lease("codex", "codex-a", "a" * 32, THREAD).to_json(), encoding="utf-8")
+
+    assert _overseer.run(repo, home, no_channel=True) == 0
+    assert calls[0][1] == ["continue as the overseer"]
+    assert saved_launch(repo, home).guardian == "fixture"
+
+
+@pytest.mark.parametrize("holds_lease", [True, False])
+def test_codex_saves_only_the_exiting_launchs_thread(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, holds_lease: bool) -> None:
+    lease = _lease.lease_path(repo)
+    lease.parent.mkdir(parents=True)
+    lease.write_text(Lease("codex", "codex-a", "a" * 32, THREAD).to_json(), encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def account(account_id: str, words: list[str], *_args: object, guardian: str, launch_id: str, **_options: object) -> int:
+        calls.append(words)
+        if holds_lease:
+            _launch_record.publish_launch(_launch_record.launch_path(home, launch_id), "codex", account_id, guardian=guardian, repo=repo)
+            with monkeypatch.context() as child_environment:
+                child_environment.setenv("LEGION_LAUNCH_ID", launch_id)
+                child_environment.setenv("CODEX_THREAD_ID", THREAD)
+                _lease.take(repo, home)
+        return 0
+
+    monkeypatch.setattr(_overseer, "run_account", account)
+    assert _overseer.run(repo, home, no_channel=True) == 0
+    assert saved_launch(repo, home).session == (THREAD if holds_lease else "")
+    assert _overseer.run(repo, home) == 0
+    assert calls[0] == ["continue as the overseer"]
+    assert calls[1] == (["resume", THREAD, "continue as the overseer"] if holds_lease else calls[0])
 
 
 @pytest.mark.parametrize("code", [0, 3, 5])
 def test_child_exit_is_preserved(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], code: int) -> None:
     monkeypatch.chdir(repo)
-    _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", session="last"))
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture", session=THREAD))
     calls = []
 
     def start(*_args: object, **_kwargs: object) -> int:

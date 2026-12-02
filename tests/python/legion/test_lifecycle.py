@@ -17,6 +17,7 @@ import pytest
 from click.testing import CliRunner, Result
 
 from app_fakes import make_link
+from cli_runner import run
 import fake_cli
 from fake_cli import (
     CONFIG,
@@ -1123,6 +1124,43 @@ def self_update_repo(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> P
     return repo
 
 
+@pytest.mark.parametrize("guardian", ["fixture", None])
+def test_self_update_relaunch_refuses_changed_or_previous_release_guardian(
+    lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], guardian: str | None
+) -> None:
+    repo = self_update_repo
+    lifecycle.enable("codex")
+    lifecycle.install()
+    lifecycle.add("codex")
+    create_guardian(lifecycle.home, "another", "# Another\n")
+    assignment = repo / ".legion/guardian"
+    assignment.write_text("another\n", encoding="utf-8")
+    result = repo / ".legion/temp/self-update.log"
+    result.parent.mkdir()
+    result.write_text("Legion self-update completed.\n", encoding="utf-8")
+    history = lifecycle.home / ".legion/state/overseer-launches.json"
+    history.parent.mkdir()
+    saved = {"account": "codex1", "launch_id": "a" * 32, "session": FAKE_SESSION}
+    if guardian is not None:
+        saved["guardian"] = guardian
+    history.write_text(json.dumps({os.path.normcase(str(repo.resolve())): saved}), encoding="utf-8")
+    before = history.read_bytes()
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    expected = (
+        f"no Guardian is assigned to {repo}; run legion in a terminal or pass --guardian <id>" if guardian is None else "this repository belongs to another; delete .legion/guardian to choose again"
+    )
+    assert run(["--home", str(lifecycle.home), "_resume-overseer"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == f"Error: {expected}\n"
+    assert assignment.read_text(encoding="utf-8") == "another\n"
+    assert history.read_bytes() == before
+    assert not list((lifecycle.home / ".legion/run").glob("*"))
+    assert not (repo / "overseer.jsonl").exists()
+
+
 def test_self_update_requires_an_overseer_lease(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(self_update_repo)
     output = lifecycle.invoke("update", "--self", "--yes", "--source", str(lifecycle.source), code=1).output
@@ -1432,6 +1470,8 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
         assert starts.exists(), output.read_text(encoding="utf-8")
         assert len(calls(starts)) == 2, output.read_text(encoding="utf-8")
         first, resumed = calls(starts)
+        [saved] = read_json(lifecycle.home / ".legion/state/overseer-launches.json").values()
+        assert saved["guardian"] == "fixture"
         extra = ["--model", "fake model"]
         channel = None
         if tool_id == "claude":
