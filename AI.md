@@ -49,7 +49,7 @@ An ordinary limits read uses the last saved reading for each account. Interactiv
 
 | Command | Contract |
 | --- | --- |
-| `legion lease status [--repo <path>]` | Prints `yours`, `free`, `unreadable`, or a message naming the other holder. Check for `yours` before each dispatch or state write. |
+| `legion lease status [--repo <path>]` | Prints `yours`, `free`, `unreadable`, or a message naming the other holder. Follow the [overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks). |
 | `legion lease take [--repo <path>]` | Uses the calling session's launch receipt to replace the previous holder. Repeating from the holder skips. |
 | `legion lease release [--repo <path>]` | Releases the calling session's lease. |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Checks commits after the base and optionally the proposed PR body. Requires Git `user.email`. |
@@ -86,7 +86,8 @@ An ordinary limits read uses the last saved reading for each account. Interactiv
 
 - `<home>/.legion/configuration/personalisation.json` holds account and channel settings and the knowledge choice. `notes.md` in the same folder holds owner preferences in plain words. The default home is the login home. [Personalisation schema](plugins/legion/schemas/personalisation.schema.json)
 - Repository `.legion/` contains `configuration/`, `scripts/`, `state/`, and local `docs/` and `temp/`. Private is the default and keeps its own Git history inside `.legion/`. Shared tracks configuration, scripts and state in the code repository. [Project schema](plugins/legion/schemas/project.schema.json)
-- `LEGION_LAUNCH_ID` is issued for overseer launches and supported [interactive account runs](docs/reference.md#modes). The lease checks this ID and, for Codex, `CODEX_THREAD_ID` on status, repeated take, release, dismiss and self-update. An explicit take from a different Codex thread in the same launch transfers the lease to that thread. Start or resume through Legion to obtain a launch ID.
+- `LEGION_LAUNCH_ID` is issued for overseer launches and supported [interactive account runs](docs/reference.md#modes). Start or resume through Legion to obtain a launch ID. The lease checks this ID. For Codex strategy writes, it checks the call's `threadId` or falls back to `CODEX_THREAD_ID` when available. With neither, a matching launch ID suffices for the write. An explicit take from a different Codex thread in the same launch transfers the lease to that thread.
+- Goals and backlog writes allow a free lease. They refuse an unreadable lease or a caller other than its holder. [Overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)
 - `LEGION_HOME` is a home path supplied to launched sessions. The hook uses it for home lookup, and lease identity and self-update accept it as a fallback to explicit `--home`. For other CLI commands against an alternate home, pass `--home` explicitly.
 - `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. Either marker alone blocks launch ID issuance and use, suppresses channel warnings in CLI status, and blocks MCP account status, limits and strategy writes. Members can read goals and backlog.
 - Worker processes have the owner's full user rights. Respect the assigned worktree and resume a conversation on its original account and repository. Repeatable setup and installation steps skip work that is already done.

@@ -13,6 +13,8 @@ Legion writes its report; overseer alone writes handoff. Delivery follows `workf
 
 Before dispatch in a worktree, prepare its configuration and scripts using [lanes.md](lanes.md), including the Private copies. In Private mode, all worktrees share `.git/info/exclude`. The `.legion/` entry keeps each worktree's prompts, reports, and logs out of code Git. Commit state through the owning Git repository in [takeover.md](takeover.md).
 
+Immediately before starting the member, use the [lease check](takeover.md#lease-checks).
+
 ## Dispatch checklist
 
 This is the first item of every dispatch, resume and review round. The question it answers: does this run use the right account and model, as the owner's notes and the limits say?

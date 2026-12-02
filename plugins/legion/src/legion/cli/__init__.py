@@ -362,7 +362,7 @@ _JSON = click.option("--json", "as_json", is_flag=True, help="Print the typed re
 _ALL = click.option("--all", "all_items", is_flag=True, help="Also read closed items from history.")
 
 
-@main.group(help="Read goals, milestones and tasks")
+@main.group(help="Read and change goals, milestones and tasks")
 def goals() -> None:
     pass
 
@@ -388,7 +388,7 @@ def goals_show(goal: str, as_json: bool, all_items: bool) -> None:
     _print_strategy(lambda: strategy.goals_show(Path.cwd(), goal, all_items), _view.goal_show_lines, as_json)
 
 
-@main.group(help="Read parked requests and scope that was cut")
+@main.group(help="Read and change parked requests and scope that was cut")
 def backlog() -> None:
     pass
 

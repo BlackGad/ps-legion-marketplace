@@ -52,7 +52,7 @@ For an alternate user folder, see [what to pass to `legion --home`](plugins/legi
 
 Repository setup offers [Private (default) or Shared](plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage for notes and history.
 
-Start or resume the overseer through Legion. Run `legion lease take` from that session, including after self-update. The last overseer started wins. An overseer that loses the lease stops overseeing and tells you where to continue.
+Start or resume the overseer through Legion. Run `legion lease take` from that session, including after self-update. The last overseer started wins. While a lease is held, only that session can change goals or the backlog. An overseer that loses the lease stops overseeing and tells you where to continue.
 
 ## What you can do
 
