@@ -155,8 +155,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
         root = Path(repo) if repo is not None else Path.cwd()
         meta = ctx.request_context.meta
         thread = (meta.model_extra or {}).get("threadId") if meta is not None else None
-        # Codex's MCP process can outlive a conversation. Only the call identifies its thread.
-        codex_thread = thread if isinstance(thread, str) else ""
+        codex_thread = thread if isinstance(thread, str) and thread else None
         try:
             return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent, codex_thread=codex_thread))
         except StrategyError as error:

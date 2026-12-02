@@ -414,48 +414,6 @@ def backlog_show(item: str, as_json: bool, all_items: bool) -> None:
     _print_strategy(lambda: strategy.backlog_show(Path.cwd(), item, all_items), _view.backlog_lines, as_json)
 
 
-def _write_strategy(group: Literal["goals", "backlog"]) -> None:
-    import json
-
-    from pydantic import BaseModel, ConfigDict, ValidationError
-
-    from legion.services.strategy import StrategyError, Target, write
-    from legion.services.strategy._write import BacklogAction
-
-    class Request(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-
-        action: BacklogAction
-        item: dict[str, object] | None = None
-        repo: Path | None = None
-        why: str | None = None
-        target: Target | None = None
-        intent: str | None = None
-
-    try:
-        if isinstance(sys.stdin, io.TextIOWrapper):
-            sys.stdin.reconfigure(encoding="utf-8")
-        request = Request.model_validate_json(sys.stdin.read())
-        result = write(request.repo or Path.cwd(), group, request.action, request.item, request.why, request.target, intent=request.intent)
-    except ValidationError as error:
-        first = error.errors()[0]
-        field = ".".join(str(part) for part in first["loc"])
-        raise click.ClickException(f"{field or 'request'}: {first['msg']}") from None
-    except StrategyError as error:
-        raise click.ClickException(str(error)) from None
-    click.echo(json.dumps(result, ensure_ascii=False))
-
-
-@goals.command("write", help="Read a JSON write request from stdin and print the result as JSON")
-def goals_write() -> None:
-    _write_strategy("goals")
-
-
-@backlog.command("write", help="Read a JSON write request from stdin and print the result as JSON")
-def backlog_write() -> None:
-    _write_strategy("backlog")
-
-
 @main.group(help="Send or read repository overseer messages")
 def inbox() -> None:
     pass

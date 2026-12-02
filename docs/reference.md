@@ -209,8 +209,6 @@ The MCP read tools `goals` and `backlog` return the same JSON as the correspondi
 
 Strategy writes create, edit, move, reorder or close work. Picking up a backlog item creates linked work and closes the parked request in the same commit. If a tool says `changed since you read it; read it again`, refresh the item before retrying. See the [MCP action guide](../plugins/legion/skills/legion-overseer/references/read-tools.md#strategy).
 
-Pipe an MCP write request as JSON to `legion goals write` or `legion backlog write` to make the same change from the session shell. The command prints the JSON result.
-
 When adding a backlog item, goal or milestone, pass the owner's shaped words as `intent`. The tool commits the item and its editable Markdown companion together. The companion starts with the quoted intent, followed by the backlog's `item.reason` or the goal or milestone's `why` when supplied. Tasks have no companion.
 
 `goals_write move` takes a destination `target.goalId` for a milestone. Keep its current parent in `item.goalId`. The milestone and its tasks keep their IDs and update parent IDs and revisions. The milestone leaves the old goal's order, enters the new goal unordered, and keeps its task order. To extract a milestone, add its new goal first.
@@ -296,7 +294,7 @@ Legion workers run with your full user rights so they can edit, run checks, and 
 
 The overseer starts legion only inside an assigned repository worktree and only for planned tasks. Workers must stay inside that repository or worktree, never push or touch other folders, and never download or install an SDK, runtime, package manager, or tool. If a needed tool is missing or the wrong version, they stop and report it so the overseer can ask you. These safeguards are instructions, not an enforced access boundary. Reviewer runs keep their read-only restrictions.
 
-Members can read goals and backlog through MCP. The overseer edits the handoff while holding the lease. CLI and MCP strategy writes refuse members, callers other than the holder, and unreadable leases. A free lease allows writes.
+Members can read goals and backlog through MCP. The overseer edits the handoff while holding the lease. MCP strategy writes refuse members, callers other than the holder, and unreadable leases. A free lease allows writes. If Legion reports an unreadable lease, run `legion lease take`.
 
 To opt out, leave legion unused. To limit its use, route legion only to accounts you trust.
 
