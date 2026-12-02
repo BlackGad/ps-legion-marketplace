@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 500" role="img" aria-labelledby="title">
+  <title id="title">Legion</title>
+  <defs>
+    <filter id="mark-glow" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="7"/>
+      <feComponentTransfer>
+        <feFuncA type="linear" slope="0.12"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="wordmark-glow" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="3"/>
+      <feComponentTransfer>
+        <feFuncA type="linear" slope="0.12"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g transform="translate(186.02915 51.0926) scale(.41)" filter="url(#mark-glow)">
+    <polygon fill="#cb7100" points="512.07,136.06 687.45,311.63 512.13,486.52 336.75,311.63"/>
+    <rect fill="#007e87" x="273.98" y="555.22" width="477.60" height="103.74"/>
+    <rect fill="#007e87" x="194.03" y="730.39" width="636.31" height="103.83"/>
+  </g>
+  <g transform="translate(0.46855 83.4228)" fill="#007e87" filter="url(#wordmark-glow)">
+    <path d="M578 195.35H608.2V281.45H683.9V309.7H578Z"/>
+    <path d="M710 195.35H824.65V223.3H739.85V238.75H824.65V266.15H739.85V281.63H824.65V309.7H710Z"/>
+    <path d="M866.2 195.35H973.28V223.3H881.9V281.62H944.2V266.15H916.7V238.75H973.28V295.72L959.55 309.7H866.2L852.05 295.55V209.45Z"/>
+    <path d="M1001.85 195.35H1032.35V309.7H1001.85Z"/>
+    <path fill-rule="evenodd" d="M1074.4 195.35H1169.15L1183.18 209.6V295.18L1169.15 309.7H1074.55L1060.2 295.18V209.6ZM1090.24 223.3V281.45H1153.05V223.3Z"/>
+    <path d="M1210.9 195.35H1240.25L1302.79 260.55V195.35H1333.95V309.7H1304.08L1240.75 243.52V309.7H1210.9Z"/>
+  </g>
+</svg>
