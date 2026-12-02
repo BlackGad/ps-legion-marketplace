@@ -383,6 +383,6 @@ The overseer explains both ways when asked and acts only after the owner's yes.
 
 legion decides who does the work, where, and where the record lives. How one piece of work is done (brainstorming, planning, test-driven development, debugging, code review) comes from the method skills you have installed, such as superpowers. The repo rules block that `legion-repository` adds sends tasks to your legion accounts and plans to the repo's configured paths.
 
-[Linux usage playground with real accounts](../tests/playground/README.md#usage-run-with-real-accounts).
+To try Legion on Linux with real accounts without touching your own setup, use the [usage playground](../tests/playground/README.md#usage-run-with-real-accounts).
 
 License: [MIT](../LICENSE).
