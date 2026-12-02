@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import runpy
@@ -119,6 +120,140 @@ def use_python_account(home: Path) -> None:
         home,
         PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": [{"id": "copilot-a", "tool": "copilot", "configDir": "~/copilot", "command": sys.executable}]}),
     )
+
+
+def scripted_input(monkeypatch: pytest.MonkeyPatch, answers: str, *, terminal: bool = True) -> None:
+    stream = io.StringIO(answers)
+    monkeypatch.setattr(stream, "isatty", lambda: terminal)
+    monkeypatch.setattr(sys, "stdin", stream)
+
+
+@pytest.mark.parametrize("create", [False, True])
+def test_fast_start_assigns_or_creates_then_launches_without_questions(
+    unassigned_repo: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    create: bool,
+) -> None:
+    repo = unassigned_repo
+    use_python_account(home)
+    monkeypatch.chdir(repo)
+    words = ["--home", str(home), "--no-channel", "--argument=-c", "--argument=print('tool started')"]
+    if create:
+        shutil.rmtree(repo / ".legion")
+        git = shutil.which("git")
+        assert git
+        subprocess.run([git, "config", "user.name", "Fixture"], check=True)
+        subprocess.run([git, "config", "user.email", "fixture@example.invalid"], check=True)
+    scripted_input(monkeypatch, "2\nsentinel\nSentinel\nKeep it short.\ny\n" if create else "1\n")
+
+    assert run(words) == 0
+    first = capfd.readouterr().out
+    assert "Assign an existing Guardian to this repository, or create a new one?" in first
+    assert first.index("1) fixture") < first.index("2) Create a new Guardian")
+    assert "tool started" in first
+    guardian = "sentinel" if create else "fixture"
+    assert (repo / ".legion/guardian").read_bytes() == f"{guardian}\n".encode()
+    if create:
+        assert (repo / ".legion/configuration/project.json").is_file()
+        profile = home / ".legion/guardians/sentinel/profile.md"
+        assert profile.read_text(encoding="utf-8") == "# Sentinel\n\n## Persona and tone\nKeep it short.\n"
+
+    scripted_input(monkeypatch, "")
+    assert run(words) == 0
+    repeat = capfd.readouterr().out
+    assert "tool started" in repeat
+    assert "Assign an existing Guardian" not in repeat
+
+
+@pytest.mark.parametrize(
+    ("answers", "question", "code"),
+    [
+        ("1\nsentinel\nSentinel\n", "Persona and tone", 1),
+        ("1\nsentinel\nSentinel\nKeep it short.\n", "Which account leads?", 1),
+        ("1\nsentinel\nSentinel\nKeep it short.\n3\nn\n", "Set it up (private)?", 0),
+    ],
+)
+def test_declining_fast_start_leaves_an_unprepared_repo_untouched(
+    repo: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answers: str,
+    question: str,
+    code: int,
+) -> None:
+    shutil.rmtree(repo / ".legion")
+    shutil.rmtree(home / ".legion/guardians")
+    exclude = repo / ".git/info/exclude"
+    before = exclude.read_bytes()
+    monkeypatch.chdir(repo)
+    scripted_input(monkeypatch, answers)
+
+    assert run(["--home", str(home)]) == code
+    output = capsys.readouterr().out
+    assert output.index("Assign an existing Guardian") < output.index(question)
+    assert not (repo / ".legion").exists()
+    assert not (home / ".legion/guardians").exists()
+    assert not history(home).exists()
+    assert exclude.read_bytes() == before
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_launcher_first_run_keeps_the_home_stamp_but_never_assigns_on_refusal(
+    unassigned_repo: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    terminal: bool,
+) -> None:
+    repo = unassigned_repo
+    stamp = home / ".legion/version"
+    stamp.write_text("0.0.1\n", encoding="utf-8")
+    monkeypatch.chdir(repo)
+    scripted_input(monkeypatch, "", terminal=terminal)
+
+    assert run(["--home", str(home)]) == 1
+    output = capsys.readouterr()
+    assert stamp.read_text(encoding="utf-8").strip() != "0.0.1"
+    assert "Apply?" not in output.out
+    if terminal:
+        assert "Assign an existing Guardian" in output.out
+    else:
+        assert "Assign an existing Guardian" not in output.out
+        assert output.err.splitlines()[-1] == f"no Guardian is assigned to {repo.resolve()}; run legion in a terminal or pass --guardian <id>"
+    assert not (repo / ".legion/guardian").exists()
+    assert sorted(path.name for path in (home / ".legion/guardians").iterdir()) == ["fixture"]
+    assert not history(home).exists()
+
+
+@pytest.mark.parametrize("unassigned", [True, False])
+def test_resume_overseer_with_terminal_refuses_before_admission(
+    repo: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    unassigned: bool,
+) -> None:
+    if unassigned:
+        (repo / ".legion/guardian").unlink()
+    else:
+        (repo / ".legion/configuration/project.json").unlink()
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account="copilot-a", launch_id="a" * 32, session="session"))
+    before = history(home).read_bytes()
+    monkeypatch.chdir(repo)
+    scripted_input(monkeypatch, "")
+
+    assert run(["--home", str(home), "_resume-overseer"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    if unassigned:
+        assert f"no Guardian is assigned to {repo.resolve()}; run legion in a terminal or pass --guardian <id>" in output.err
+    else:
+        assert "This repository is not set up. Set it up (private)? [Y/n]" in output.err
+    assert not (home / ".legion/run").exists()
+    assert history(home).read_bytes() == before
 
 
 def test_explicit_guardian_assigns_and_refuses_a_different_guardian(unassigned_repo: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
@@ -369,7 +504,7 @@ def test_setup_failure_propagates(home: Path, repo: Path, launched: list, monkey
 
     monkeypatch.setattr(_repository, "setup", refused)
     with pytest.raises(_repository.RepositoryError, match="setup refused"):
-        _overseer.run(repo, home)
+        _overseer.run(repo, home, account="copilot-a")
     assert not launched
 
 

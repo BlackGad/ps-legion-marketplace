@@ -822,11 +822,13 @@ main.add_command(_launch_command("pick"))
 @main.command("_resume-overseer", hidden=True)
 @click.pass_context
 def resume_overseer(context: click.Context) -> None:
+    from legion.core._settings_io import SettingsError
     from legion.services.channels import _overseer
+    from legion.services.repository._repository import RepositoryError
 
     try:
         context.exit(_overseer.resume_saved(Path.cwd(), _home.legion_home(context.meta["session_home"])))
-    except (_overseer.OverseerError, OSError, ValueError) as error:
+    except (_overseer.OverseerError, RepositoryError, SettingsError, OSError, ValueError) as error:
         raise click.ClickException(str(error)) from error
 
 

@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 The installer shows its plan and asks before it changes anything. Then:
 
 1. Open your AI tool and say "Add a Codex agent called `codex-a`" (or a Claude or Copilot one). It shows you a command to log in once. On Codex, approve Legion's hooks once per account through `/hooks`.
-2. Open a terminal in your repository, run `legion`, and say what you want done.
+2. Open a terminal in your repository and run `legion`. On the first launch, choose an existing Guardian or create one with an ID, a display name, and a line about how it should speak. Legion remembers your choice in that checkout. Once the session opens, say what you want done.
 
 Add more subscriptions the same way whenever you like.
 

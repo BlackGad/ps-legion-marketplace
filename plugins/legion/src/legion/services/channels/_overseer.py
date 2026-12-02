@@ -247,7 +247,32 @@ def _missing_guardian(repo: Path) -> OverseerError:
     return OverseerError(f"no Guardian is assigned to {repo}; run legion in a terminal or pass --guardian <id>")
 
 
-def _check_admission(repo: Path, home: Path, guardian: str | None, *, choose: bool = False, creating: bool = False) -> tuple[str, bool]:
+def _ask_guardian(home: Path) -> tuple[str, str | None]:
+    folder = _home.guardians_folder(home)
+    guardians = []
+    if folder.is_dir():
+        for entry in sorted(folder.iterdir()):
+            try:
+                profile = _home.guardian_profile(home, entry.name)
+            except ValueError:
+                continue
+            if profile.is_file():
+                guardians.append(entry.name)
+    for number, guardian in enumerate(guardians, 1):
+        click.echo(f"{number}) {guardian}")
+    create = len(guardians) + 1
+    click.echo(f"{create}) Create a new Guardian")
+    choice = click.prompt("Assign an existing Guardian to this repository, or create a new one?", type=click.IntRange(1, create))
+    if choice != create:
+        return guardians[choice - 1], None
+    guardian = click.prompt("Guardian id").strip()
+    _home.check_guardian_id(guardian)
+    name = click.prompt("Display name").strip()
+    tone = click.prompt("Persona and tone (one line)").strip()
+    return guardian, f"# {name}\n\n## Persona and tone\n{tone}\n"
+
+
+def _check_admission(repo: Path, home: Path, guardian: str | None, *, choose: bool = False, creating: bool = False, require_setup: bool = True) -> tuple[str, bool]:
     assigned = None
     if guardian is None:
         assigned = _repository.read_guardian(repo, home)
@@ -268,7 +293,7 @@ def _check_admission(repo: Path, home: Path, guardian: str | None, *, choose: bo
         raise OverseerError(f"this repository belongs to {assigned}; delete .legion/guardian to choose again")
     if assigned is None and not (choose or creating):
         raise _missing_guardian(repo)
-    if not (repo / PROJECT).is_file():
+    if require_setup and not (repo / PROJECT).is_file():
         raise OverseerError("Set up this repository before assigning a Guardian")
     if creating and profile.parent.exists():
         raise OverseerError(f"{guardian} already exists; run legion again")
@@ -320,24 +345,21 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
         return code
 
 
-def _prepare_repository(repo: Path, home: Path) -> Optional[Path]:
-    try:
-        repo = _repository.code_root(repo)
-    except _repository.RepositoryError:
-        raise OverseerError("not a git repository; run legion inside one") from None
-    if not _home.settings_path(home).is_file():
-        raise OverseerError("No accounts yet. Add one: legion add claude")
-    project = repo / PROJECT
-    if not project.exists():
-        if not interactive():
-            raise OverseerError(SETUP_QUESTION)
-        answer = click.prompt(SETUP_QUESTION, default="", show_default=False).strip().lower()
-        if answer not in ("", "y", "yes"):
-            click.echo("Nothing changed.")
-            return None
-        for line in _repository.setup(repo, "private", None, None):
-            click.echo(line)
-    return repo
+def _validate_project(project: Path) -> None:
+    issues = _validate.validate("project", project)
+    if issues:
+        raise OverseerError("; ".join(issues))
+
+
+def _prepare_repository(repo: Path, project: Path) -> bool:
+    answer = click.prompt(SETUP_QUESTION, default="", show_default=False).strip().lower()
+    if answer not in ("", "y", "yes"):
+        click.echo("Nothing changed.")
+        return False
+    for line in _repository.setup(repo, "private", None, None):
+        click.echo(line)
+    _validate_project(project)
+    return True
 
 
 def run(
@@ -352,17 +374,25 @@ def run(
     no_channel: bool = False,
     pick: bool = False,
 ) -> int:
-    prepared = _prepare_repository(repo, home)
-    if prepared is None:
-        return 0
-    repo = prepared
+    try:
+        repo = _repository.code_root(repo)
+    except _repository.RepositoryError:
+        raise OverseerError("not a git repository; run legion inside one") from None
+    if not _home.settings_path(home).is_file():
+        raise OverseerError("No accounts yet. Add one: legion add claude")
     settings = _settings_io.load(home)
     project = repo / PROJECT
-    issues = _validate.validate("project", project)
-    if issues:
-        raise OverseerError("; ".join(issues))
+    needs_setup = not project.exists()
+    if not needs_setup:
+        _validate_project(project)
     choose_guardian = guardian is not None
-    guardian, _ = _check_admission(repo, home, guardian, choose=choose_guardian)
+    profile = None
+    if guardian is None and interactive() and _repository.read_guardian(repo, home) is None:
+        guardian, profile = _ask_guardian(home)
+        choose_guardian = True
+    guardian, _ = _check_admission(repo, home, guardian, choose=choose_guardian, creating=profile is not None, require_setup=False)
+    if needs_setup and not interactive():
+        raise OverseerError(SETUP_QUESTION)
     owner_launch = not account
     bare = not (account or tool or channels or arguments)
     known = {agent.id for agent in settings.agents}
@@ -387,7 +417,10 @@ def run(
     session, resume = _session(sessions.pop(selected.id, ""), selected, home)
     launch = _launch(settings, selected, channels, arguments, session, resume, repo, home, guardian=guardian)
     launch.choose_guardian = choose_guardian
+    launch.profile = profile
     launch.saved = LastLaunch(account=selected.id, launch_id=launch.launch_id, channels=list(channels), arguments=list(arguments), session=session, previous_sessions=sessions)
+    if needs_setup and not _prepare_repository(repo, project):
+        return 0
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {selected.id}, channel {', '.join(channels) or 'none'}")
     code = start_launch(repo, launch, in_place=owner_launch)
     if _stop_event.stop_raised(home):
@@ -450,6 +483,11 @@ def relaunch(repo: Path, launch_id: str, line: str, launcher: list[str], observe
 
 
 def resume_saved(repo: Path, home: Path) -> int:
+    guardian = _repository.read_guardian(repo, home)
+    if guardian is None:
+        raise _missing_guardian(repo)
+    if not (repo / PROJECT).is_file():
+        raise OverseerError(SETUP_QUESTION)
     saved = load_last(repo, home)
     if saved is None or not saved.launch_id or not saved.session:
         raise OverseerError("No saved overseer launch to resume after self-update")
@@ -462,9 +500,6 @@ def resume_saved(repo: Path, home: Path) -> int:
         raise OverseerError("The self-update log has no result line")
     settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
-    guardian = _repository.read_guardian(repo, home)
-    if guardian is None:
-        raise _missing_guardian(repo)
     launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), saved.session, True, repo, home, guardian=guardian)
     launch.launch_id = saved.launch_id
     launch.arguments[-1] = (
