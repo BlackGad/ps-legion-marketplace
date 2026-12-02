@@ -56,7 +56,6 @@ class LastLaunch(BaseModel):
     channels: list[str] = Field(default_factory=list)
     arguments: list[str] = Field(default_factory=list)
     session: str = ""
-    previous_sessions: dict[str, str] = Field(default_factory=dict)
 
 
 # The account starts through legion's own account launch, in this terminal or in a new Terminal tab.
@@ -305,12 +304,12 @@ def _check_admission(repo: Path, home: Path, guardian: str | None, *, choose: bo
 
 
 def _save_codex_thread(repo: Path, home: Path, launch: Launch) -> None:
-    saved = launch.saved or load_last(repo, home)
+    saved = load_last(repo, home)
     if saved is None or saved.launch_id != launch.launch_id:
         return
     lease = _lease.state(repo).lease
     thread = ""
-    if lease is not None and (lease.launch_id, lease.tool, lease.account) == (launch.launch_id, "codex", launch.account):
+    if lease is not None and lease.launch_id == launch.launch_id:
         thread = lease.session or ""
     if not CONVERSATION_ID.fullmatch(thread):
         thread = ""
@@ -444,7 +443,6 @@ def run(
         channels=list(channels),
         arguments=list(arguments),
         session="" if selected.tool == "codex" else session,
-        previous_sessions=last.previous_sessions if last is not None else {},
     )
     if needs_setup and not _prepare_repository(repo, project):
         return 0
@@ -529,8 +527,6 @@ def resume_saved(repo: Path, home: Path) -> int:
         raise OverseerError("The self-update log has no result line")
     settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
-    if agent.tool == "codex" and not CONVERSATION_ID.fullmatch(saved.session):
-        raise OverseerError("No saved overseer launch to resume after self-update")
     launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), saved.session, True, repo, home, guardian=saved.guardian)
     launch.launch_id = saved.launch_id
     launch.arguments[-1] = (

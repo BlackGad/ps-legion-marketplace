@@ -697,8 +697,8 @@ def test_resume_rules(home: Path, repo: Path, launched: list, tool: str, session
         assert saved.session == ""
 
 
-@pytest.mark.parametrize("saved_guardian", ["fixture", "another", ""])
-def test_switching_guardian_or_account_discards_saved_sessions(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, saved_guardian: str) -> None:
+@pytest.mark.parametrize(("saved_guardian", "saved_account"), [("fixture", "claude-a"), ("fixture", "codex-a"), ("another", "claude-a"), ("", "claude-a")])
+def test_explicit_account_discards_saved_sessions(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, saved_guardian: str, saved_account: str) -> None:
     calls = fake_account(monkeypatch, 0)
     monkeypatch.setattr(_overseer, "WINDOWS", False)
 
@@ -706,24 +706,24 @@ def test_switching_guardian_or_account_discards_saved_sessions(home: Path, repo:
         assert run(["--home", str(home), "--repo", str(repo), "--account", account, "--no-channel"]) == 0
 
     session = "old-session"
-    _overseer.save_last(
-        repo,
-        home,
-        _overseer.LastLaunch(
-            account="codex-a" if saved_guardian == "fixture" else "claude-a",
-            guardian=saved_guardian,
-            session=THREAD,
-            previous_sessions={"claude-a": session, "codex-a": THREAD},
-            arguments=["--old"],
-        ),
-    )
+    path = history(home)
+    path.parent.mkdir(parents=True)
+    key = _overseer.repo_key(repo)
+    entry = {
+        "account": saved_account,
+        "guardian": saved_guardian,
+        "session": THREAD,
+        "previous_sessions": {"claude-a": session, "codex-a": THREAD},
+        "arguments": ["--old"],
+    }
+    path.write_text(json.dumps({key: entry}), encoding="utf-8")
     transcript = home / "claude" / "projects" / "project" / f"{session}.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.touch()
     start("claude-a")
     saved = saved_launch(repo, home)
     assert saved.arguments == []
-    assert saved.previous_sessions == {}
+    assert "previous_sessions" not in json.loads(path.read_text(encoding="utf-8"))[key]
     assert calls[-1][1][0] == "--session-id"
     assert calls[-1][1][1] != session
     assert saved.guardian == "fixture"
