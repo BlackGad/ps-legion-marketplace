@@ -12,18 +12,18 @@
   <a href="https://github.com/BlackGad/ps-legion-marketplace/releases"><img alt="release" src="https://img.shields.io/github/v/release/BlackGad/ps-legion-marketplace"></a>
 </p>
 
-Long AI coding work tends to stall halfway. The session hits its usage limit and the context it built up is gone. The model that wrote the code is the same one that reviews it. Meanwhile your other subscriptions sit idle, and you end up babysitting sessions instead of building.
+I kept hitting the same wall with AI coding. A long task would run out of usage halfway, and the context the session had built up went with it. The model that wrote the code also reviewed it. My other subscriptions sat idle, and I spent more time babysitting sessions than building. Legion is what I built to get past that.
 
-Legion turns Claude Code, Codex CLI and Copilot CLI into one team. An **overseer** session plans the work in your repository and hands each task to a **member** on whichever subscription has room. Another agent reviews the result, from a different provider when you have one. Progress is saved in a handoff, so the next session picks up where the last one stopped.
+It turns Claude Code, Codex CLI and Copilot CLI into one team. You talk to an **overseer**: it plans the work in your repository with you and hands each task to a **member** on whichever subscription has room. Another agent reviews the result, from a different provider when you have one. Progress lives in a handoff, so the next session picks up where the last one stopped.
 
 ![Before: one session stops at its usage limit while two other subscriptions sit idle. After: the overseer joins all of them and passes a handoff forward.](docs/images/d0-problem.png)
 
 ## What you get
 
-- **Autonomous development that finishes.** You describe the goal and approve the plan; the overseer breaks it into tasks, dispatches them, checks every report and keeps going until the work is done.
-- **Context that survives limits.** The overseer's plan, decisions and next step live in your repository, not in one conversation. A new session, or a different tool, continues from there.
-- **Providers mixed, subscriptions balanced.** The overseer spreads tasks across your accounts by fit, room left and cost, and mixes providers where it can, so a second model checks the first one's work.
-- **Methods from real development.** The overseer follows practices distilled from real development experience: a tidy repository, docs kept in step with the code, a clean finish to every milestone, and one short warning when a cost looks overlooked.
+- **Work that gets finished.** You describe the goal and agree on the plan. The overseer breaks it into tasks, sends them out, checks each report and keeps going until it is done.
+- **Nothing lost at a limit.** The plan, the decisions and the next step live in your repository, not in one chat. When a session ends, the next one, even in a different tool, carries on from there.
+- **All your subscriptions pulling together.** The overseer spreads tasks across your accounts by fit, room left and cost, and mixes providers where it can, so a second model checks the first one's work.
+- **Habits from real projects.** The overseer works the way I learned to work over years of development: a tidy repository, docs kept in step with the code, a proper finish to every milestone, and a short heads-up when a cost looks overlooked.
 
 ![The owner directs the overseer, which leads Claude Code, Codex and Copilot members and saves a handoff for the next session.](docs/images/d1-hero.png)
 
@@ -51,13 +51,13 @@ To bring in another subscription, tell the overseer "Add a Codex agent called `c
 
 ![Work moves from Plan to Dispatch, Build, Review and finally Merge, which the owner approves.](docs/images/d3-flow.png)
 
-The overseer plans a milestone with you, then dispatches each task to a member that builds it in its own worktree. Another agent reviews the result, from a different provider when you have one. Nothing reaches your main branch until you merge it.
+You and the overseer plan a milestone together. It then hands each task to a member, which builds it in its own worktree. Another agent reviews the result, from a different provider when you have one. Nothing reaches your main branch until you merge it.
 
 ## Remote control
 
 ![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
 
-Optional: talk to the overseer from your phone while the work runs, answer its questions and get its reports. Telegram works today, and more channels are on the way. Say "use Telegram" to set it up; the [reference](docs/reference.md#telegram-command-menu) has the details.
+Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. Telegram works today, and more channels are coming. Just say "use Telegram" to set it up; the [reference](docs/reference.md#telegram-command-menu) has the details.
 
 ## Knowledge
 
