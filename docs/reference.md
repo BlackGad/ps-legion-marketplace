@@ -6,7 +6,7 @@ The Windows and POSIX bootstraps select `legion install`, `legion update` or `le
 
 ## Requirements
 
-- [uv](https://docs.astral.sh/uv/) on every machine. The bootstrap installs it after asking when it is missing; legion itself runs in Python through uv, and uv downloads the Python it needs.
+- [uv](https://docs.astral.sh/uv/) on every machine. Legion runs in Python through uv.
 - On Windows: the built-in Windows PowerShell 5.1 (or PowerShell 7) to start the bootstrap.
 - On macOS and Linux: `sh`, `curl` and `tar`.
 - At least one of: Claude Code, Codex CLI, Copilot CLI.
@@ -15,9 +15,9 @@ The Windows and POSIX bootstraps select `legion install`, `legion update` or `le
 
 The install one-liners are in the [README](../README.md#quick-start). The bootstrap uses the release track by default. Use `-Ref main` or `--main` to follow main. Install can skip an older enabled plugin, so run an update to refresh it.
 
-The bootstrap asks before installing missing uv or downloading Python. It downloads uv over HTTPS and checks the archive against its published SHA-256 digest. `-DryRun` (`--dry-run`) reports missing prerequisites without installing them. POSIX needs no sudo.
+If uv is missing, the bootstrap offers to install it before Legion shows its plan. The bootstrap asks separately before downloading missing Python with uv. It downloads uv over HTTPS and checks the archive against its published SHA-256 digest. After the prerequisite checks, both bootstraps print `Preparing legion (first run can take a minute)...`. `-DryRun` (`--dry-run`) skips the notice and reports missing prerequisites without installing them. POSIX needs no sudo.
 
-The plan names the marketplace source, asks `Apply? [y/N]` when there is work, and treats closed input as no. Use `-Yes` for the PowerShell bootstrap, `sh -s -- --yes` for the piped POSIX bootstrap, or `--yes` for the Legion CLI to approve the plan without the question. For a POSIX bootstrap with a directly supplied yes or no, run the script from a file so its stdin can carry the answer.
+The install plan names the marketplace source. See [plan approval and results](#first-run). Use `-Yes` for the PowerShell bootstrap or `sh -s -- --yes` for the piped POSIX bootstrap to approve the questions in advance. For a POSIX bootstrap with a directly supplied yes or no, run the script from a file so its stdin can carry the answer.
 
 Install and setup can add the Legion command to PATH with the same approval. If Legion is unavailable in the current terminal, open a new terminal first. Add the uv tool folder named in the result only if the command is still unavailable. Update leaves PATH alone and says `Nothing to do. Legion is already up to date.` when there are no changes.
 
@@ -28,7 +28,7 @@ By default, the script installs legion for every installed coding CLI, using the
 Install, update and uninstall cover stock CLI folders (`~/.claude`, `~/.codex`, `~/.copilot`) for commands on PATH and accounts recorded in personalisation.
 
 - Plain install skips completed steps. Update refreshes installed copies, including disabled ones, and installs missing copies. Installation can create missing account folders.
-- Install, update and uninstall show the plan, ask `Apply? [y/N]` once, then print each step as it runs. Skipped targets appear as `already done`. A plan with no work prints `Nothing to do` and exits successfully without asking. A failed target appears as `failed: <reason>` in the results table. Other targets continue, and the command exits 1 after printing the table and result. `-Yes` skips the question. `-DryRun` reads listings, shows the commands it would run and ends with `Nothing changed (dry run).`
+- Skipped targets appear as `already done`. A plan with no work prints `Nothing to do` and exits successfully without asking. A failed target appears as `failed: <reason>` in the results table. Other targets continue, and the command exits 1 after printing the table and result. `-DryRun` reads listings, shows the commands it would run and ends with `Nothing changed (dry run).`
 - For install and update, a registered target whose command is missing reports a failed row. Uninstall reports that it skips folders whose command is missing.
 - The bootstrap one-liners for update and uninstall are in [installer parameters](#installer-parameters). Run `legion` in the repository afterward to load the updated skills.
 - One update covers registered accounts and outlanders. The bootstrap and macOS and Linux updates show plugin steps, uv's progress and the result in the terminal. On Windows, the installed `legion` command schedules its own replacement after it exits and gives you the log path.
@@ -42,11 +42,9 @@ MCP servers and `legion run` wrappers register their process IDs in `<home>/.leg
 
 ### Overseer self-update
 
-After approval, a Legion-launched overseer with the lease and a saved handoff can run `legion update --self --yes` from its repository. Close other Legion sessions first. Legion checks the saved launch and registered launcher before queuing the update. For Copilot, get the current conversation ID with `/session id` and pass `--session-id <id>`. A current installation leaves the overseer running. A successful update reopens the same conversation and reports the result on connected channels. If relaunch fails, check the repository's `.legion/temp/self-update.log`, reopen Legion there and read the saved handoff. The log records each update stage; for a command failure it includes the command, exit code and last output lines.
+After approval, a Legion-launched overseer with the lease and a saved handoff can run `legion update --self --yes` from its repository. Close other Legion sessions first. Legion checks the saved launch and registered launcher before queuing the update. For Copilot, get the current conversation ID with `/session id` and pass `--session-id <id>`. A current installation leaves the overseer running. A successful update resumes the conversation in the same repository with the saved account and channels. The overseer reports the result on connected channels. If relaunch fails, check the repository's `.legion/temp/self-update.log`, reopen Legion there and read the saved handoff. The log records each update stage; for a command failure it includes the command, exit code and last output lines.
 
 The update worker gives each update command three minutes and restores the previous command if the uv replacement fails. Success means the relaunched overseer took the lease within 90 seconds. The worker exits after confirming the replacement lease or reporting a startup failure and its Telegram delivery result. Worker start-up errors go to `<home>/.legion/temp/self-update.err`.
-
-After updating from 0.28.0, close the session and run `legion` in the repository.
 
 ### Installer parameters
 
@@ -158,7 +156,9 @@ After installing legion, ask any tool to add accounts, or run setup from a clone
 legion add claude
 ```
 
-This shows the plan and asks `Apply? [y/N]`. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan.
+Install, update, uninstall, setup and `legion add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Legion prints each step as it runs and shows which targets succeeded or failed in the results table.
+
+After the installed version changes, Legion checks for pending setup work when you launch the overseer, run `legion status` for text output, run `legion setup` or add an account. It shows a Finish plan only when work is pending and applies steps that need no new approval, such as restoring missing notes. If steps still need approval, it points you to `legion setup`. Legion records the version in `~/.legion/version` after a successful check. If the check fails, Legion prints the error to stderr, continues your command and retries on the next eligible command.
 
 Setup installs a missing CLI first, then adds the account and installs legion before login. It shows plugin commands and their output as they run. For a new account, the result includes `log in: <command>`, which starts the tool itself with the account's folder variable set. Run it once outside legion and log in. `legion` and `legion pick` start only the overseer. If CLI installation fails or needs a new terminal, retry the add after the tool is available. If the account was added and the plugin failed, run `legion setup` to finish. Setup writes:
 
@@ -216,13 +216,15 @@ These are the main commands; `legion help` lists all of them:
 | `legion limits --id <id> --ping [--timeout <seconds>]` | Check one account. Sends a real prompt in a disposable working folder that Legion cleans up when the probe ends, or checks the Azure token for Foundry. The prompt can consume quota |
 | `legion lease take\|status\|release` | Take, check or release this repository's overseer lease; the overseer skill runs it |
 | `legion install [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Install legion in the available CLI targets and set up the legion command with uv |
-| `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update every listed target along the registered marketplace track (release or `main`). One question covers them all, and `--yes` skips it. On Windows, run from a terminal after closing the Legion session. Registered processes exit before uv replaces the command |
+| `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update every listed target along the registered marketplace track (release or `main`). On Windows, run from a terminal after closing the Legion session. Registered processes exit before uv replaces the command |
 | `legion update --check [--force]` | Check for a newer release; `--force` refreshes the cached result |
 | `legion update --self --yes [--source <source>] [--ref release\|main] [--session-id <id>]` | Stop, update and resume the launched overseer. Supply the conversation ID for Copilot |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove legion (running sessions are stopped first); purge also removes settings, notes and legion-made logins |
 | `legion help` | Show this list |
 
 #### Account limits
+
+The normal `legion limits` check sends no prompt.
 
 Interactive Claude sessions leave no saved usage of their own. If the account shows unknown usage, a completed Claude member run with limit data or a named ping can supply a reading for that account. At takeover, after each finished task and after each owner message, the overseer checks its own account (pinging it at most once an hour when the reading is missing or older than an hour and the owner's notes allow it) and warns on the console and every connected channel once per low window, with the reset time if available. The default threshold is 30% left; the owner's notes can set another. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
 
@@ -260,9 +262,7 @@ The owner command also accepts these account, channel and repository verbs:
 | `legion repository setup --repo <path> [--mode shared] [--gate <command>] [--rules-file <file>]` | Set up repository orchestration |
 | `legion dismiss [--yes]` | Release this repository from the legion and report the results |
 
-After the installed version changes, Legion checks for pending setup work when you launch the overseer, run `legion status` for text output, run `legion setup` or add an account. It shows a Finish plan when work is pending and applies steps that need no new approval, such as restoring missing notes. If steps still need approval, it points you to `legion setup`. Legion records the version in `~/.legion/version` after a successful check. If the check fails, Legion prints the error to stderr, continues your command and retries on the next eligible command.
-
-`dismiss` shows its plan, then asks `Apply? [y/N]` (closed input means no, and `--yes` skips). It removes the legion orchestration section from `AGENTS.md`, `CLAUDE.md`, or the rules file named in `.legion/configuration/workflow.md`, including for setups that predate the edits record. It reverses external edits recorded in `.legion/configuration/repository-edits.json` and lists any unrecorded legion ignore lines it leaves in `.gitignore` or the Git exclude file. Shared file changes stay uncommitted for review. Dismiss removes lane worktrees under `.legion/temp/`, runs `git worktree prune`, then deletes `.legion/`. A Private repository warns first that its legion history goes with the folder. It refuses in a member session and while the overseer lease belongs to another session. A repository without legion prints `skip: legion in this repository (already dismissed)`.
+`dismiss` shows its plan, then asks `Apply? [y/N]` (closed input means no, and `--yes` skips). It removes the legion orchestration section from `AGENTS.md`, `CLAUDE.md`, or the rules file named in `.legion/configuration/workflow.md`, even if the edits record is missing. It reverses external edits recorded in `.legion/configuration/repository-edits.json` and lists any unrecorded legion ignore lines it leaves in `.gitignore` or the Git exclude file. Shared file changes stay uncommitted for review. Dismiss removes lane worktrees under `.legion/temp/`, runs `git worktree prune`, then deletes `.legion/`. A Private repository warns first that its legion history goes with the folder. It refuses in a member session and while the overseer lease belongs to another session. A repository without legion prints `skip: legion in this repository (already dismissed)`.
 
 A bare `legion` creates Private orchestration by default; ask the tool for [Private or Shared](../plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage and a repository check command when needed. Each repository's overseer has its own Telegram bot folder, `~/.legion/channels/telegram/<channel id>`; the launcher points the session at it.
 
@@ -352,7 +352,7 @@ Each strategy item is a JSON file. Goals, milestones and backlog items have edit
 
 Knowledge is optional and uses the llm-wiki plugin. Choose it during `legion setup` or run `legion setup --knowledge`. The overseer consults the hub before planning and when a failure looks familiar, and reflects when a milestone closes. It proposes a lesson only when the milestone taught something that would change work in any project, shows it set apart as a knowledge gate, and files it only on your yes. Most milestones propose nothing.
 
-When knowledge is enabled, an overseer with the wiki plugin imports Legion's shipped lessons into a topic named `legion-baseline-<12 hex>` and records it in `<hub>/.legion-baseline.json` after the import completes. The first overseer session after an update imports the new baseline and archives the previous one. Codex and Copilot can read the active baseline as Markdown.
+Legion ships its baseline as a public checkpoint. When knowledge is enabled, the overseer uses the wiki plugin to verify the bundle before import. It skips a checkpoint that is already active or fails verification. The overseer imports and compiles a verified new checkpoint in a topic named `legion-baseline-<12 hex>`, archives the previous active baseline if there is one, and then records the new topic in `<hub>/.legion-baseline.json`. A blocked import remains pending until the blocker clears. Codex and Copilot can read the active baseline as Markdown.
 
 The knowledge baseline contains a method index and the full Milestone finalisation, Repository Topology, Documentation Stratification, and Constructive Dissent methods. When planning, adding a backlog item, or naming or starting a milestone, the overseer checks the index, opens only methods that apply, and turns them into concrete task instructions. Constructive Dissent shows as one warning headed `LEGION WARNING GATE - Constructive Dissent` at the start of the overseer's reply to the owner; the work continues and the owner decides. A member reports a material discovery to the overseer in its report, with the evidence and the consequence, in ordinary prose. The skill rules and milestone closing prompts work with knowledge disabled.
 
@@ -382,5 +382,7 @@ The overseer explains both ways when asked and acts only after the owner's yes.
 ## Works with method skills
 
 legion decides who does the work, where, and where the record lives. How one piece of work is done (brainstorming, planning, test-driven development, debugging, code review) comes from the method skills you have installed, such as superpowers. The repo rules block that `legion-repository` adds sends tasks to your legion accounts and plans to the repo's configured paths.
+
+[Linux usage playground with real accounts](../tests/playground/README.md#usage-run-with-real-accounts).
 
 License: [MIT](../LICENSE).
