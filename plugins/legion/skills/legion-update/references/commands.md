@@ -30,7 +30,7 @@ On Windows, after the owner's yes, tell them to close the Legion session, run `l
 
 On macOS and Linux, after the owner's yes, run `legion update --yes`. The flag skips the single `Apply? [y/N]` question for the whole plan, including missing plugin copies. Restart the starting session afterwards to load the new skills.
 
-If the check fails, explain the failed check and offer the GitHub update from the README. It still requires the owner's yes. On Windows, give the owner the PowerShell command to run in a terminal after closing the Legion session.
+If the check fails, explain the failed check and offer the bootstrap update from the technical reference's Installer parameters section. It still requires the owner's yes. On Windows, give the owner the PowerShell command to run in a terminal after closing the Legion session.
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.ps1))) -Update
