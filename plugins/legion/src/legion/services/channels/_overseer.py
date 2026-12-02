@@ -311,7 +311,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
             Path(folder).mkdir(parents=True, exist_ok=True)
         process = start_bridge(launch, repo)
         try:
-            code = run_account(launch.account, launch.arguments, home, cwd=repo, environment=_environment(launch), overseer=guardian, launch_id=launch.launch_id)
+            code = run_account(launch.account, launch.arguments, home, cwd=repo, environment=_environment(launch), guardian=guardian, launch_id=launch.launch_id)
         finally:
             if launch.bot_folder is not None:
                 stop_bridge(process, Path(launch.bot_folder))
