@@ -163,7 +163,8 @@ def _guardian_assignment(repo: Path) -> tuple[Path, Path, str]:
     private = (path.parent / ".git").exists()
     owner = path.parent if private else repo
     name = path.name if private else GUARDIAN_FILE
-    if git(owner, "ls-files", "--", name, failure=f"Cannot check if Git tracks {GUARDIAN_FILE}"):
+    failure = f"Cannot check if Git tracks {GUARDIAN_FILE}"
+    if git(owner, "ls-files", "--", name, failure=failure) or (private and git(repo, "ls-files", "--", GUARDIAN_FILE, failure=failure)):
         raise RepositoryError(f"{GUARDIAN_FILE} is tracked; remove it from Git first")
     if path.exists() and not path.is_file():
         raise RepositoryError(f"{GUARDIAN_FILE} must be a file")
@@ -174,8 +175,11 @@ def read_guardian(repo: Path, home: Path) -> str | None:
     path, _, _ = _guardian_assignment(repo)
     if not path.is_file():
         return None
-    guardian = path.read_text(encoding="utf-8").removesuffix("\n")
-    return guardian if guardian and guardian_profile(home, guardian).is_file() else None
+    try:
+        guardian = path.read_text(encoding="utf-8").removesuffix("\n")
+        return guardian if guardian and guardian_profile(home, guardian).is_file() else None
+    except ValueError as error:
+        raise RepositoryError(f"{GUARDIAN_FILE}: {error}") from None
 
 
 def _guardian_ignored(owner: Path, name: str) -> bool:
@@ -192,7 +196,8 @@ def write_guardian(repo: Path, guardian: str) -> list[str]:
     if _guardian_ignored(owner, name):
         lines.append("skip: guardian ignore (already done)")
     else:
-        _add_ignore(exclude_path(owner), (name,))
+        pattern = f"/{name}" if owner != repo else name
+        _add_ignore(exclude_path(owner), (pattern,))
         if not _guardian_ignored(owner, name):
             raise RepositoryError(f"Git does not ignore {GUARDIAN_FILE}; check your ignore rules")
     data = f"{guardian}\n".encode()

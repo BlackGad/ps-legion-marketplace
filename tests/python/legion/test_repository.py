@@ -74,6 +74,9 @@ def test_guardian_assignment_stays_out_of_git(repo: Path, tmp_path: Path, mode: 
     ignored = run_command("git", ["-C", str(owner), "check-ignore", "--", pattern])
     assert ignored.exit_code == 0, ignored.error
     assert ignored.output.strip() == pattern
+    if mode == "private":
+        nested = run_command("git", ["-C", str(owner), "check-ignore", "-q", "--", "configuration/guardian"])
+        assert nested.exit_code == 1, nested.error
     assert _repository.write_guardian(repo, "my-guardian") == ["skip: guardian ignore (already done)"]
 
 
@@ -101,12 +104,20 @@ def test_linked_worktrees_share_a_guardian_exclude_rule(repo: Path, tmp_path: Pa
     assert exclude.read_text(encoding="utf-8").splitlines().count(".legion/guardian") == 1
 
 
-def test_guardian_assignment_refuses_a_tracked_file(repo: Path, tmp_path: Path) -> None:
-    setup(repo, "shared")
+@pytest.mark.parametrize(("mode", "tracked_in"), [("shared", "code"), ("private", "legion"), ("private", "code")])
+def test_guardian_assignment_refuses_a_tracked_file(repo: Path, tmp_path: Path, mode: Literal["private", "shared"], tracked_in: str) -> None:
+    setup(repo, mode)
     assignment = repo / ".legion/guardian"
     assignment.write_text("committed-guardian\n", encoding="utf-8")
-    git(repo, "add", ".legion/guardian")
-    git(repo, "commit", "--quiet", "-m", "Track the assignment")
+    tracking_repo = repo / ".legion" if tracked_in == "legion" else repo
+    relative = assignment.relative_to(tracking_repo).as_posix()
+    if mode == "private" and tracked_in == "code":
+        # Stage the file as if it arrived in a code commit after Private setup.
+        blob = git(repo, "hash-object", "-w", relative)
+        git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{relative}")
+    else:
+        git(tracking_repo, "add", relative)
+    git(tracking_repo, "-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Track the assignment")
     message = r"^\.legion/guardian is tracked; remove it from Git first$"
     with pytest.raises(_repository.RepositoryError, match=message):
         _repository.read_guardian(repo, tmp_path)
@@ -116,6 +127,15 @@ def test_guardian_assignment_refuses_a_tracked_file(repo: Path, tmp_path: Path) 
     assignment.unlink()
     with pytest.raises(_repository.RepositoryError, match=message):
         _repository.read_guardian(repo, tmp_path)
+
+
+def test_guardian_assignment_refuses_a_malformed_id_in_one_line(repo: Path, tmp_path: Path) -> None:
+    setup(repo, "shared")
+    assignment = repo / ".legion/guardian"
+    assignment.write_text("Bad\nextra\n", encoding="utf-8")
+    with pytest.raises(_repository.RepositoryError) as error:
+        _repository.read_guardian(repo, tmp_path)
+    assert str(error.value).splitlines() == [r".legion/guardian: Guardian id 'Bad\nextra' must match ^[a-z][a-z0-9-]*$"]
 
 
 def test_guardian_assignment_refuses_a_negating_ignore_rule(repo: Path) -> None:

@@ -72,11 +72,13 @@ Each account is its own config folder under `~/.legion/agents/<id>`, selected th
 
 Claude usage readings come from rate-limit events in member streams or explicit pings. The interactive overseer does not write usage. Limits reads return the saved snapshot for the selected account, and the overseer skill uses the handoff to remember which low windows it has already reported.
 
-### Lease and handoff
+### Guardians
 
 Guardian profiles live in `~/.legion/guardians/<id>/profile.md`. Each directory is one record and uses the same ID pattern as accounts. Creation claims the directory exclusively. Skills read the Markdown profile for the display name and communication preferences. Accounts and routing stay shared, and repository state stays in its existing repositories.
 
-The repository assignment is one ID line in the local `.legion/guardian` file. Assignment writes verify that Git ignores the file. The exclude belongs to the inner Git repository in Private mode or the common code repository in Shared mode. A tracked or linked assignment is refused.
+The repository assignment is one ID line in the local `.legion/guardian` file. Assignment writes verify that Git ignores the file. The exclude belongs to the inner Git repository in Private mode or the common code repository in Shared mode. Legion refuses assignments tracked by either Git repository, linked assignment files and malformed IDs.
+
+### Lease and handoff
 
 The last overseer started wins. Before starting the client, the account launcher publishes a receipt with the launch ID, tool and account. Codex receives the ID and Legion home in the conversation's shell and MCP server settings, so a shared app server can use the requesting client's launch ID. Claude and Copilot forward the launch ID through their shared MCP manifest. `legion lease take` atomically replaces the previous holder and records the Codex conversation ID when applicable. Repeated take, release, dismiss, self-update and strategy writes use the same holder check. For Codex, shell commands use `CODEX_THREAD_ID`. Strategy writes prefer `threadId` in MCP request metadata, fall back to `CODEX_THREAD_ID`, and accept a matching launch ID when neither thread ID is available. When two Codex conversations share a launch ID, an explicit take from the second conversation transfers the lease to it.
 

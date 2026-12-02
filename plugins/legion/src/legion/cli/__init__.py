@@ -122,7 +122,7 @@ def validate(context: click.Context, kind: str, path: Path | None) -> None:
     if path is None:
         if kind == "project":
             raise click.MissingParameter(ctx=context, param_hint="'--path'", param_type="option")
-        home = _home.legion_home(home)
+        home = _home.legion_home(context.meta["session_home"])
         path = _home.settings_path(home)
     issues = _validate.validate(kind, path, home=home)
     for issue in issues:

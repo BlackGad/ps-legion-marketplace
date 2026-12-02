@@ -148,7 +148,7 @@ For a full removal, run `legion uninstall --purge` or use `-Purge` in the PowerS
 
 Owner files are `~/.legion/configuration/personalisation.json` and `~/.legion/configuration/notes.md`.
 
-Run `legion validate --kind personalisation` to check the settings and Guardian profile locations in your home. Use `legion --home <folder> validate --kind personalisation` to check another home. Each Guardian directory needs a lowercase ID and a `profile.md` file. Passing `--path <file>` alone checks only that file. For a project file, use `legion validate --kind project --path <file>`.
+Run `legion validate --kind personalisation` to check the settings and Guardian profile locations in your Legion session home (`LEGION_HOME`) or, if unset, your login home. Use `legion --home <folder> validate --kind personalisation` to select a home explicitly. Each Guardian directory needs a lowercase ID and a `profile.md` file. Passing `--path <file>` alone checks only that file. For a project file, use `legion validate --kind project --path <file>`.
 
 The footprint index is `~/.legion/footprints.json`. It records what legion needs to find again: the user PATH entries of the portable tools it installs.
 

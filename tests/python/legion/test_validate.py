@@ -155,8 +155,8 @@ def test_cli_rejects_an_unknown_kind(capsys: pytest.CaptureFixture[str]) -> None
     assert "other" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("explicit_home", [True, False])
-def test_personalisation_validation_checks_guardians_in_the_selected_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], explicit_home: bool) -> None:
+@pytest.mark.parametrize("home_source", ["flag", "default", "session"])
+def test_personalisation_validation_checks_guardians_in_the_selected_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], home_source: str) -> None:
     settings = tmp_path / ".legion/configuration/personalisation.json"
     settings.parent.mkdir(parents=True)
     shutil.copyfile(OWNER, settings)
@@ -164,11 +164,15 @@ def test_personalisation_validation_checks_guardians_in_the_selected_home(tmp_pa
     (guardians / "missing-profile").mkdir(parents=True)
     (guardians / "Bad-ID").mkdir()
     (guardians / "stray.txt").touch()
-    monkeypatch.setenv("USERPROFILE" if sys.platform == "win32" else "HOME", str(tmp_path))
+    if home_source == "session":
+        monkeypatch.setenv("LEGION_HOME", str(tmp_path))
+    else:
+        monkeypatch.delenv("LEGION_HOME", raising=False)
+        monkeypatch.setenv("USERPROFILE" if sys.platform == "win32" else "HOME", str(tmp_path))
     command = ["validate", "--kind", "personalisation"]
     assert run([*command, "--path", str(settings)]) == 0
     assert capsys.readouterr().out == ""
-    assert run((["--home", str(tmp_path)] if explicit_home else []) + command) == 1
+    assert run((["--home", str(tmp_path)] if home_source == "flag" else []) + command) == 1
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 2
     assert any("Bad-ID" in line and "id" in line for line in lines)
