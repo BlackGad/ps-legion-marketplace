@@ -238,6 +238,43 @@ def test_simultaneous_guardian_creations_admit_only_one(unassigned_repo: Path, h
     assert _home.guardian_profile(home, assigned).read_text(encoding="utf-8") == f"# {assigned}\n"
 
 
+def test_simultaneous_creations_of_one_guardian_leave_one_folder(unassigned_repo: Path, tmp_path: Path) -> None:
+    other_repo = tmp_path / "other"
+    shutil.copytree(unassigned_repo, other_repo)
+    home = tmp_path / "launch-home"
+    use_python_account(home)
+    release = tmp_path / "release"
+    arguments = ["-c", "import time; from pathlib import Path\n" + f"while not Path({str(release)!r}).exists(): time.sleep(0.05)"]
+    first_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", profile="# First\n")
+    second_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", profile="# Second\n")
+    with start_tab(unassigned_repo, first_launch) as first, start_tab(other_repo, second_launch) as second:
+        try:
+            deadline = time.monotonic() + 20
+            while first.poll() is None and second.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            loser, winner = (first, second) if first.poll() is not None else (second, first)
+            winning_repo, losing_repo = (unassigned_repo, other_repo) if winner is first else (other_repo, unassigned_repo)
+            output, errors = loser.communicate(timeout=1)
+            assert (loser.returncode, output, errors.splitlines()) == (
+                1,
+                "",
+                [f"shared is awake in {_overseer.repo_key(winning_repo)}; close that session first"],
+            )
+        finally:
+            release.touch()
+            first.communicate(timeout=20)
+            second.communicate(timeout=20)
+    assert winner.returncode == 0
+    assert _repository.read_guardian(winning_repo, home) == "shared"
+    assert not (losing_repo / ".legion/guardian").exists()
+    guardians = _home.guardians_folder(home)
+    folder = guardians / "shared"
+    profile = folder / "profile.md"
+    assert list(guardians.iterdir()) == [folder]
+    assert list(folder.iterdir()) == [profile]
+    assert profile.read_text(encoding="utf-8") == ("# First\n" if winner is first else "# Second\n")
+
+
 def test_dead_guardian_registration_does_not_block_admission(unassigned_repo: Path, home: Path) -> None:
     repo = unassigned_repo
     use_python_account(home)
