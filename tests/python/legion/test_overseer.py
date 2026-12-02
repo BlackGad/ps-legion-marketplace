@@ -170,9 +170,9 @@ def test_fast_start_assigns_or_creates_then_launches_without_questions(
 @pytest.mark.parametrize(
     ("answers", "question", "code"),
     [
-        ("1\nsentinel\nSentinel\n", "Persona and tone", 1),
-        ("1\nsentinel\nSentinel\nKeep it short.\n", "Which account leads?", 1),
-        ("1\nsentinel\nSentinel\nKeep it short.\n3\nn\n", "Set it up (private)?", 0),
+        ("sentinel\nSentinel\n", "Persona and tone", 1),
+        ("sentinel\nSentinel\nKeep it short.\n", "Which account leads?", 1),
+        ("sentinel\nSentinel\nKeep it short.\n3\nn\n", "Set it up (private)?", 0),
     ],
 )
 def test_declining_fast_start_leaves_an_unprepared_repo_untouched(
@@ -193,9 +193,59 @@ def test_declining_fast_start_leaves_an_unprepared_repo_untouched(
 
     assert run(["--home", str(home)]) == code
     output = capsys.readouterr().out
-    assert output.index("Assign an existing Guardian") < output.index(question)
+    assert output.startswith("Guardian id:")
+    assert "Create a new Guardian" not in output
+    assert question in output
     assert not (repo / ".legion").exists()
     assert not (home / ".legion/guardians").exists()
+    assert not history(home).exists()
+    assert exclude.read_bytes() == before
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+@pytest.mark.parametrize(
+    ("answers", "error"),
+    [
+        ("2\nsentinel\n{blank}\nKeep it short.\n", "Display name cannot be blank"),
+        ("2\nsentinel\nSentinel\n{blank}\n", "Persona and tone cannot be blank"),
+    ],
+)
+def test_fast_start_refuses_blank_profile_answers(
+    unassigned_repo: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answers: str,
+    error: str,
+    blank: str,
+) -> None:
+    monkeypatch.chdir(unassigned_repo)
+    scripted_input(monkeypatch, answers.format(blank=blank))
+
+    assert run(["--home", str(home)]) == 1
+    output = capsys.readouterr()
+    assert output.err.splitlines() == [error]
+    assert "Which account leads?" not in output.out
+    assert not (unassigned_repo / ".legion/guardian").exists()
+    assert sorted(path.name for path in (home / ".legion/guardians").iterdir()) == ["fixture"]
+    assert not history(home).exists()
+
+
+def test_unattended_launcher_refuses_an_unprepared_repo(
+    repo: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    shutil.rmtree(repo / ".legion")
+    exclude = repo / ".git/info/exclude"
+    before = exclude.read_bytes()
+    monkeypatch.chdir(repo)
+    scripted_input(monkeypatch, "", terminal=False)
+
+    assert run(["--home", str(home), "--guardian", "fixture"]) == 1
+    assert capsys.readouterr().err.splitlines() == ["This repository is not set up. Set it up (private)? [Y/n]"]
+    assert not (repo / ".legion").exists()
     assert not history(home).exists()
     assert exclude.read_bytes() == before
 

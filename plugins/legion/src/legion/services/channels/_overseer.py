@@ -258,21 +258,26 @@ def _ask_guardian(home: Path) -> tuple[str, str | None]:
                 continue
             if profile.is_file():
                 guardians.append(entry.name)
-    for number, guardian in enumerate(guardians, 1):
-        click.echo(f"{number}) {guardian}")
-    create = len(guardians) + 1
-    click.echo(f"{create}) Create a new Guardian")
-    choice = click.prompt("Assign an existing Guardian to this repository, or create a new one?", type=click.IntRange(1, create))
-    if choice != create:
-        return guardians[choice - 1], None
+    if guardians:
+        for number, guardian in enumerate(guardians, 1):
+            click.echo(f"{number}) {guardian}")
+        create = len(guardians) + 1
+        click.echo(f"{create}) Create a new Guardian")
+        choice = click.prompt("Assign an existing Guardian to this repository, or create a new one?", type=click.IntRange(1, create))
+        if choice != create:
+            return guardians[choice - 1], None
     guardian = click.prompt("Guardian id").strip()
     _home.check_guardian_id(guardian)
-    name = click.prompt("Display name").strip()
-    tone = click.prompt("Persona and tone (one line)").strip()
+    name = click.prompt("Display name", default="", show_default=False).strip()
+    if not name:
+        raise OverseerError("Display name cannot be blank")
+    tone = click.prompt("Persona and tone (one line)", default="", show_default=False).strip()
+    if not tone:
+        raise OverseerError("Persona and tone cannot be blank")
     return guardian, f"# {name}\n\n## Persona and tone\n{tone}\n"
 
 
-def _check_admission(repo: Path, home: Path, guardian: str | None, *, choose: bool = False, creating: bool = False, require_setup: bool = True) -> tuple[str, bool]:
+def _check_admission(repo: Path, home: Path, guardian: str | None, *, choose: bool = False, creating: bool = False) -> tuple[str, bool]:
     assigned = None
     if guardian is None:
         assigned = _repository.read_guardian(repo, home)
@@ -293,8 +298,6 @@ def _check_admission(repo: Path, home: Path, guardian: str | None, *, choose: bo
         raise OverseerError(f"this repository belongs to {assigned}; delete .legion/guardian to choose again")
     if assigned is None and not (choose or creating):
         raise _missing_guardian(repo)
-    if require_setup and not (repo / PROJECT).is_file():
-        raise OverseerError("Set up this repository before assigning a Guardian")
     if creating and profile.parent.exists():
         raise OverseerError(f"{guardian} already exists; run legion again")
     if not creating and not profile.is_file():
@@ -390,7 +393,7 @@ def run(
     if guardian is None and interactive() and _repository.read_guardian(repo, home) is None:
         guardian, profile = _ask_guardian(home)
         choose_guardian = True
-    guardian, _ = _check_admission(repo, home, guardian, choose=choose_guardian, creating=profile is not None, require_setup=False)
+    guardian, _ = _check_admission(repo, home, guardian, choose=choose_guardian, creating=profile is not None)
     if needs_setup and not interactive():
         raise OverseerError(SETUP_QUESTION)
     owner_launch = not account
