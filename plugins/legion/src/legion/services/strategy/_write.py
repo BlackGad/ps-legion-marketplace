@@ -35,11 +35,14 @@ from legion.core._strategy_models import (
     TimestampId,
     Task,
 )
+from legion.services.repository import _lease
 from legion.services.repository._repository import code_root, repository_mode
 from legion.services.strategy._read import StrategyError, _task_key
 
 LOCK_SECONDS = 5
 GIT_SECONDS = 20
+GoalAction = Literal["add", "set", "move", "reorder", "close"]
+BacklogAction = Literal[GoalAction, "pick_up"]
 STALE = "changed since you read it; read it again"
 MODELS: dict[str, type[Any]] = {"goal": Goal, "milestone": Milestone, "task": Task, "backlog": BacklogItem}
 # Filled in on read, never stored.
@@ -552,7 +555,7 @@ def _check_arguments(group: str, action: str, item: Optional[dict[str, object]],
 
 
 @contextmanager
-def _locked(repo: Path) -> Iterator[None]:
+def _locked(repo: Path, codex_thread: str | None) -> Iterator[None]:
     folder = repo / ".legion" / "temp" / "locks"
     folder.mkdir(parents=True, exist_ok=True)
     lock = FileLock(str(folder / "strategy.lock"), timeout=LOCK_SECONDS)
@@ -561,7 +564,10 @@ def _locked(repo: Path) -> Iterator[None]:
     except Timeout:
         raise StrategyError("strategy is busy; try again") from None
     try:
-        yield
+        with _lease.guard_write(repo, codex_thread=codex_thread):
+            yield
+    except _lease.LeaseError as error:
+        raise StrategyError(str(error)) from None
     finally:
         lock.release()
 
@@ -613,12 +619,13 @@ def _publish(state: Path, change: Change, subject: str, why: str) -> None:
 def write(
     repo: Path,
     group: Literal["goals", "backlog"],
-    action: str,
+    action: BacklogAction,
     item: Optional[dict[str, object]] = None,
     why: Optional[str] = None,
     target: Optional[Target] = None,
     *,
     intent: Optional[str] = None,
+    codex_thread: str | None = None,
 ) -> dict[str, object]:
     if is_member(os.environ):
         raise StrategyError("Legion members cannot write strategy items")
@@ -629,6 +636,8 @@ def write(
         mode = "none"
     if mode == "none":
         raise StrategyError("this repository is not orchestrated")
+    if group == "goals" and action == "pick_up":
+        raise StrategyError("pick_up is only used for backlog items")
 
     target = target or Target()
     _check_arguments(group, action, item, why, target)
@@ -641,7 +650,7 @@ def write(
             raise StrategyError("pass the owner's shaped words in intent")
     elif intent is not None:
         raise StrategyError("intent is only used when adding a backlog item, goal or milestone")
-    with _locked(repo):
+    with _locked(repo, codex_thread):
         raw = item or {}
         if action == "add":
             assert kind is not None

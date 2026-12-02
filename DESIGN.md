@@ -62,7 +62,7 @@ Goals, milestones, tasks and the backlog live under `.legion/state/`. Code write
 
 Why: agents are good at prose and bad at keeping structured files consistent. Each write holds a short file lock, rereads the item, refuses a stale revision and commits only its own paths, so two writers cannot silently overwrite each other and Git always holds the last good state. Closing an item leaves a receipt in yearly history files.
 
-What must stay true: members can read goals and backlog. The strategy service refuses member writes, and the MCP server refuses member requests for account status and limits. Strategy writes do not need the lease.
+What must stay true: members can read goals and backlog. The strategy service refuses member writes, and the MCP server refuses member requests for account status and limits. The strategy service holds the repository's takeover guard through the write and commit. A free lease permits the write. An unreadable lease blocks the write because ownership cannot be established.
 
 ### Accounts and `legion run`
 
@@ -74,9 +74,9 @@ Claude usage readings come from rate-limit events in member streams or explicit 
 
 ### Lease and handoff
 
-The last overseer started wins. Before starting the client, the account launcher publishes a receipt with the launch ID, tool and account. Codex receives the ID and Legion home in the conversation's shell settings, so a shared app server can run commands with the requesting client's identity. `legion lease take` atomically replaces the previous holder and records the Codex conversation ID when applicable. Repeated take, release, dismiss and self-update use one holder check under the repository guard. When two Codex conversations share a launch ID, an explicit take from the second conversation transfers the lease to it. Release, dismiss and self-update require the current holder's conversation.
+The last overseer started wins. Before starting the client, the account launcher publishes a receipt with the launch ID, tool and account. Codex receives the ID and Legion home in the conversation's shell and MCP server settings, so a shared app server can use the requesting client's launch ID. Codex shell commands receive `CODEX_THREAD_ID` and MCP calls carry `threadId` in request metadata. Claude and Copilot forward the launch ID through their shared MCP manifest. `legion lease take` atomically replaces the previous holder and records the Codex conversation ID when applicable. Repeated take, release, dismiss, self-update and strategy writes use the same holder check. When two Codex conversations share a launch ID, an explicit take from the second conversation transfers the lease to it.
 
-The overseer checks ownership before each dispatch or state write and steps down if the lease moved. The lease persists until replaced or released. Launch history writes share a lock, and a failed launch clears its saved session only if its launch ID still matches the saved entry. Self-update uses the same launch ID to match the saved launch and find Legion's registered launcher for shutdown. It then waits for the replacement's fresh launch ID in the lease. Only the lease holder edits `.legion/state/handoff.md`, the record that lets any CLI continue the work.
+The overseer follows the [lease checks and stop rule](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks). The lease persists until replaced or released. Launch history writes share a lock, and a failed launch clears its saved session only if its launch ID still matches the saved entry. Self-update uses the same launch ID to match the saved launch and find Legion's registered launcher for shutdown. It then waits for the replacement's fresh launch ID in the lease. Only the lease holder edits `.legion/state/handoff.md`, the record that lets any CLI continue the work.
 
 ### Channels
 

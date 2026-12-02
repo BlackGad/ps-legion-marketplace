@@ -1,3 +1,4 @@
+import io
 import json
 import os
 from datetime import UTC, datetime
@@ -7,6 +8,7 @@ from typing import Any, Literal
 import anyio
 import pytest
 from cli_runner import run
+from lease_fakes import write_lease
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from mcp_protocol_fake import Connection
@@ -75,12 +77,12 @@ def owner_of(repo: Path, mode: Mode) -> Path:
     return repo if mode == "shared" else repo / ".legion"
 
 
-def call(repo: Path, tool: str, arguments: dict[str, Any], *, use_cwd: bool = False) -> tuple[bool, Any]:
+def call(repo: Path, tool: str, arguments: dict[str, Any], *, use_cwd: bool = False, meta: dict[str, Any] | None = None) -> tuple[bool, Any]:
     result: dict[str, Any] = {}
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(repo.parent / "home")) as session:
-            reply = await session.call_tool(tool, arguments if use_cwd else {**arguments, "repo": str(repo)})
+            reply = await session.call_tool(tool, arguments if use_cwd else {**arguments, "repo": str(repo)}, meta=meta)
             if reply.isError:
                 assert len(reply.content) == 1
                 assert isinstance(reply.content[0], TextContent)
@@ -106,6 +108,65 @@ def refuse(repo: Path, tool: str, message: str, **arguments: Any) -> None:
 
 def snapshot(repo: Path) -> dict[str, bytes]:
     return {str(path): path.read_bytes() for path in (repo / ".legion/state").rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("tool", ["goals_write", "backlog_write"])
+def test_strategy_writes_follow_the_current_lease(repo: Path, mode: Mode, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+    if tool == "goals_write":
+        arguments = {"action": "add", "item": {"title": "Follow up"}, "target": {"kind": "goal"}, "intent": "Follow up on this"}
+    else:
+        arguments = {"action": "add", "item": {"title": "Follow up", "origin": "owner", "reason": "Later"}, "intent": "Follow up on this"}
+    hold = write_lease(repo, tool="claude", account="claude-a", launchId="a" * 32)
+    before = snapshot(repo), git(owner_of(repo, mode), "rev-parse", "HEAD")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", "b" * 32)
+    refuse(repo, tool, "lease belongs to another session: claude claude-a. Stop overseer work.", **arguments)
+    hold.write_bytes(b"invalid lease")
+    refuse(repo, tool, "overseer lease is unreadable. Stop overseer work.", **arguments)
+    assert (snapshot(repo), git(owner_of(repo, mode), "rev-parse", "HEAD")) == before
+
+    hold.unlink()
+    assert write(repo, tool, **arguments)["item"]["title"] == "Follow up"
+    write_lease(repo, tool="claude", account="claude-a", launchId="a" * 32)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
+    arguments["item"]["title"] = "Follow up again"
+    assert write(repo, tool, **arguments)["item"]["title"] == "Follow up again"
+
+
+def test_codex_mcp_uses_the_calling_thread(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_lease(repo, launchId="a" * 32, session="holder-thread")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
+    arguments = {"action": "add", "item": {"title": "Follow up", "origin": "owner", "reason": "Later"}, "intent": "Follow up on this"}
+    monkeypatch.setenv("CODEX_THREAD_ID", "holder-thread")
+    refuse(repo, "backlog_write", "lease belongs to another session: codex owner. Stop overseer work.", **arguments)
+    failed, value = call(repo, "backlog_write", arguments, meta={"threadId": "other-thread"})
+    assert failed
+    assert "lease belongs to another session: codex owner. Stop overseer work." in value
+
+    failed, value = call(repo, "backlog_write", arguments, meta={"threadId": "holder-thread"})
+    assert not failed, value
+    assert value["item"]["title"] == "Follow up"
+
+
+@pytest.mark.parametrize("group", ["goals", "backlog"])
+def test_strategy_cli_write_uses_the_shell_thread(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], group: str) -> None:
+    monkeypatch.chdir(repo)
+    write_lease(repo, launchId="a" * 32, session="holder-thread")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
+    item = {"title": "Follow up"}
+    payload = {"action": "add", "item": item, "intent": "Follow up on this"}
+    if group == "goals":
+        payload["target"] = {"kind": "goal"}
+    else:
+        item.update(origin="owner", reason="Later")
+    monkeypatch.setenv("CODEX_THREAD_ID", "other-thread")
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert run([group, "write"]) == 1
+    assert capsys.readouterr().err.strip() == "Error: lease belongs to another session: codex owner. Stop overseer work."
+
+    monkeypatch.setenv("CODEX_THREAD_ID", "holder-thread")
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert run([group, "write"]) == 0
+    assert json.loads(capsys.readouterr().out)["item"]["title"] == "Follow up"
 
 
 def listed(repo: Path, capsys: pytest.CaptureFixture[str], *words: str) -> Any:

@@ -85,10 +85,12 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
     shell = os.environ | {"CODEX_THREAD_ID": FAKE_SESSION}
     if tool == "codex":
         # Emulate the requesting conversation supplying its shell settings.
-        for option in args[1:4:2]:
-            name, value = option.removeprefix("shell_environment_policy.set.").split("=", 1)
-            shell[name] = json.loads(value)
-        args = args[4:]
+        prefix = "shell_environment_policy.set."
+        while args[:1] == ["-c"]:
+            name, value = args[1].split("=", 1)
+            if name.startswith(prefix):
+                shell[name.removeprefix(prefix)] = json.loads(value)
+            args = args[2:]
     displaced = bool(os.environ.get("FAKE_OVERSEER_DISPLACED"))
     log_call(repo / ("displaced-overseer.jsonl" if displaced else "overseer.jsonl"), args)
     mode = os.environ.get("FAKE_OVERSEER_UVX")

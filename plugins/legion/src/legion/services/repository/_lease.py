@@ -33,20 +33,35 @@ class LeaseState:
     lease: Lease | None = None
 
 
-def _is_holder(lease: Lease) -> bool:
+def _is_holder(lease: Lease, codex_thread: str | None) -> bool:
     if lease.launch_id != requesting_launch_id():
         return False
-    return lease.tool != "codex" or bool(lease.session and lease.session == os.environ.get("CODEX_THREAD_ID"))
+    if codex_thread is None:
+        codex_thread = os.environ.get("CODEX_THREAD_ID")
+    return lease.tool != "codex" or bool(lease.session and lease.session == codex_thread)
 
 
-def state(repo: Path) -> LeaseState:
+def state(repo: Path, *, codex_thread: str | None = None) -> LeaseState:
     try:
         lease = read_lease(repo)
     except LeaseUnreadableError:
         return LeaseState("unreadable")
     if lease is None:
         return LeaseState("free")
-    return LeaseState("yours" if _is_holder(lease) else "other", lease)
+    return LeaseState("yours" if _is_holder(lease, codex_thread) else "other", lease)
+
+
+@contextmanager
+def guard_write(repo: Path, *, codex_thread: str | None = None) -> Iterator[None]:
+    # Keep takeover out until the strategy write and its Git commit have finished.
+    with guard(repo):
+        current = state(repo, codex_thread=codex_thread)
+        if current.state == "unreadable":
+            raise LeaseError("overseer lease is unreadable. Stop overseer work.")
+        if current.state == "other" and current.lease is not None:
+            holder = " ".join(f"{current.lease.tool} {current.lease.account}".split())
+            raise LeaseError(f"lease belongs to another session: {holder}. Stop overseer work.")
+        yield
 
 
 def require_holder(repo: Path) -> Lease:

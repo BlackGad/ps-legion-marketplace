@@ -49,7 +49,7 @@ An ordinary limits read uses the last saved reading for each account. Interactiv
 
 | Command | Contract |
 | --- | --- |
-| `legion lease status [--repo <path>]` | Prints `yours`, `free`, `unreadable`, or a message naming the other holder. Check for `yours` before each dispatch or state write. |
+| `legion lease status [--repo <path>]` | Prints `yours`, `free`, `unreadable`, or a message naming the other holder. Follow the [overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks). |
 | `legion lease take [--repo <path>]` | Uses the calling session's launch receipt to replace the previous holder. Repeating from the holder skips. |
 | `legion lease release [--repo <path>]` | Releases the calling session's lease. |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Checks commits after the base and optionally the proposed PR body. Requires Git `user.email`. |
@@ -72,6 +72,8 @@ An ordinary limits read uses the last saved reading for each account. Interactiv
 
 `repo` defaults to the server's working directory. Use `target.kind` (`goal`, `milestone`, `task`) for goal writes and backlog pick-up. Strategy item shapes are published in the [schema directory](plugins/legion/schemas).
 
+`legion goals write` and `legion backlog write` accept the same JSON object on stdin and return the same JSON result. Use the session shell when MCP is unavailable or Codex omits the caller thread from MCP calls. Omitted `repo` defaults to the shell's working directory.
+
 | Action | Required payload and effect |
 | --- | --- |
 | `add` | Send a new `item` with its `title`. Backlog also needs `origin` and `reason`. For a backlog item, goal or milestone, pass the [owner's shaped words](plugins/legion/skills/legion-overseer/references/read-tools.md#owner-intent) as `intent`. A goal or milestone accepts an optional reason in `why`. The service commits the item and quoted companion together and returns the `markdown` path. Supply `target.goalId` for a milestone or task. A task also needs `target.milestoneId` and `target.number` (a string). The service assigns IDs and revisions. |
@@ -86,7 +88,8 @@ An ordinary limits read uses the last saved reading for each account. Interactiv
 
 - `<home>/.legion/configuration/personalisation.json` holds account and channel settings and the knowledge choice. `notes.md` in the same folder holds owner preferences in plain words. The default home is the login home. [Personalisation schema](plugins/legion/schemas/personalisation.schema.json)
 - Repository `.legion/` contains `configuration/`, `scripts/`, `state/`, and local `docs/` and `temp/`. Private is the default and keeps its own Git history inside `.legion/`. Shared tracks configuration, scripts and state in the code repository. [Project schema](plugins/legion/schemas/project.schema.json)
-- `LEGION_LAUNCH_ID` is issued for overseer launches and supported [interactive account runs](docs/reference.md#modes). The lease checks this ID and, for Codex, `CODEX_THREAD_ID` on status, repeated take, release, dismiss and self-update. An explicit take from a different Codex thread in the same launch transfers the lease to that thread. Start or resume through Legion to obtain a launch ID.
+- `LEGION_LAUNCH_ID` is issued for overseer launches and supported [interactive account runs](docs/reference.md#modes). The lease checks this ID and, for Codex, the thread ID. The CLI uses `CODEX_THREAD_ID` and MCP uses the call's `threadId` metadata. An explicit take from a different Codex thread in the same launch transfers the lease to that thread. Start or resume through Legion to obtain a launch ID.
+- Goals and backlog writes allow a free lease. They refuse an unreadable lease or a caller other than its holder. [Overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)
 - `LEGION_HOME` is a home path supplied to launched sessions. The hook uses it for home lookup, and lease identity and self-update accept it as a fallback to explicit `--home`. For other CLI commands against an alternate home, pass `--home` explicitly.
 - `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. Either marker alone blocks launch ID issuance and use, suppresses channel warnings in CLI status, and blocks MCP account status, limits and strategy writes. Members can read goals and backlog.
 - Worker processes have the owner's full user rights. Respect the assigned worktree and resume a conversation on its original account and repository. Repeatable setup and installation steps skip work that is already done.

@@ -209,6 +209,8 @@ The MCP read tools `goals` and `backlog` return the same JSON as the correspondi
 
 Strategy writes create, edit, move, reorder or close work. Picking up a backlog item creates linked work and closes the parked request in the same commit. If a tool says `changed since you read it; read it again`, refresh the item before retrying. See the [MCP action guide](../plugins/legion/skills/legion-overseer/references/read-tools.md#strategy).
 
+Pipe an MCP write request as JSON to `legion goals write` or `legion backlog write` to make the same change from the session shell. The command prints the JSON result.
+
 When adding a backlog item, goal or milestone, pass the owner's shaped words as `intent`. The tool commits the item and its editable Markdown companion together. The companion starts with the quoted intent, followed by the backlog's `item.reason` or the goal or milestone's `why` when supplied. Tasks have no companion.
 
 `goals_write move` takes a destination `target.goalId` for a milestone. Keep its current parent in `item.goalId`. The milestone and its tasks keep their IDs and update parent IDs and revisions. The milestone leaves the old goal's order, enters the new goal unordered, and keeps its task order. To extract a milestone, add its new goal first.
@@ -284,7 +286,7 @@ Legion passes the configured home when it starts an account for the overseer or 
 
 Start or resume through Legion, then run `legion lease take`, including after self-update. Legion reads the tool and account from the session's launch receipt. `legion run --account <id>` carries a launch ID with no tool arguments or when the first tool argument selects a supported interactive resume or continue form, Codex's tool-level `--` prompt form, or Copilot's `-i` or `--interactive` form. Member runs and noninteractive modes clear the launch ID. Add `--repo <repo>` for a different repository, or put `--home <home>` before `lease` to specify the launch's home.
 
-Taking the lease replaces the previous holder. For Codex, the holder is identified by both the launch and the conversation. If two conversations share a launch, an explicit `legion lease take` transfers the lease to the calling conversation. Only the current holder can release, dismiss or self-update. Run `legion lease status` before each dispatch or state write and continue only if it prints `yours`. If the lease moves, stop overseer work and tell the owner once on every connected channel. The holder can run `legion lease release` when ending overseer work or handing over.
+Taking the lease replaces the previous holder. For Codex, the holder is identified by both the launch and the conversation. If two conversations share a launch, an explicit `legion lease take` transfers the lease to the calling conversation. Only the current holder can release, dismiss or self-update while a lease is held. See the [overseer's lease checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks).
 
 On Windows, `legion status` also warns when a bound channel's launch flag is absent from a recognized native CLI session, including outside an orchestrated repo. Members, unknown or ambiguous accounts, and unsupported or unreadable sessions stay silent.
 
@@ -294,7 +296,7 @@ Legion workers run with your full user rights so they can edit, run checks, and 
 
 The overseer starts legion only inside an assigned repository worktree and only for planned tasks. Workers must stay inside that repository or worktree, never push or touch other folders, and never download or install an SDK, runtime, package manager, or tool. If a needed tool is missing or the wrong version, they stop and report it so the overseer can ask you. These safeguards are instructions, not an enforced access boundary. Reviewer runs keep their read-only restrictions.
 
-Members can read goals and backlog through MCP. The overseer edits the handoff while holding the lease. Strategy writes are available outside member sessions and commit their own paths independently of the lease.
+Members can read goals and backlog through MCP. The overseer edits the handoff while holding the lease. CLI and MCP strategy writes refuse members, callers other than the holder, and unreadable leases. A free lease allows writes.
 
 To opt out, leave legion unused. To limit its use, route legion only to accounts you trust.
 
