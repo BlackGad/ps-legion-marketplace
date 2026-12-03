@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
@@ -11,7 +10,6 @@ from pathlib import Path
 from typing import Literal
 
 import click
-from filelock import FileLock
 
 from legion.core._apply import (
     Plan,
@@ -554,24 +552,22 @@ def _setup_steps(
     return pending_plugin
 
 
-def _communication(notes: Path, *, fallback: Path | None = None) -> str:
+def _communication(notes: Path) -> str:
+    section: list[str] = []
     try:
         with notes.open(encoding="utf-8-sig", newline="") as stream:
-            text = stream.read()
+            for line in stream:
+                if section:
+                    if line.startswith(("# ", "## ")):
+                        break
+                    section.append(line)
+                elif line.rstrip("\r\n") == "## Communication":
+                    section.append(line)
     except FileNotFoundError:
-        return _communication(fallback) if fallback is not None else ""
+        return ""
     except UnicodeError as error:
         raise LifecycleError(f"Cannot read {notes} as UTF-8") from error
-    start = None
-    level = 0
-    for heading in re.finditer(r"^ {0,3}(#{1,6})[ \t]+([^\r\n]*)", text, re.MULTILINE):
-        depth = len(heading[1])
-        if start is not None:
-            if depth <= level:
-                return text[start : heading.start()]
-        elif re.sub(r"[ \t]+#+[ \t]*$", "", heading[2]).strip() == "Communication":
-            start, level = heading.start(), depth
-    return text[start:] if start is not None else ""
+    return "".join(section)
 
 
 def first_guardian_offer(home: Path) -> list[str]:
@@ -583,17 +579,16 @@ def first_guardian_offer(home: Path) -> list[str]:
 
 
 def _create_first_guardian(home: Path, guardian: str, notes: Path, say: Say) -> str:
-    lock = run_folder(home) / "guardians.lock"
-    if not owner_path_safe(lock, home):
-        raise LifecycleError("guardians.lock is linked; use a real file and folder")
     try:
-        with FileLock(lock):
-            if scan_guardians(home)[0]:
-                say(GUARDIAN_DONE)
-                return "already done"
-            section = _communication(notes)
-            profile = create_guardian(home, guardian, f"# {guardian}\n" + (f"\n{section}" if section else ""))
+        if scan_guardians(home)[0]:
+            say(GUARDIAN_DONE)
+            return "already done"
+        section = _communication(notes)
+        profile = create_guardian(home, guardian, f"# {guardian}\n" + (f"\n{section}" if section else ""))
     except ValueError as error:
+        if str(error) == f"{guardian} already exists":
+            say(GUARDIAN_DONE)
+            return "already done"
         raise LifecycleError(str(error)) from error
     if section:
         say(f"Copied from notes:\n{section}")
@@ -609,7 +604,7 @@ def _first_guardian_step(changes: Plan, home: Path, guardian: str, *, preview: b
     except ValueError as error:
         raise LifecycleError(str(error)) from error
     notes = settings_path(home).with_name("notes.md")
-    if preview and (section := _communication(notes, fallback=NOTES_TEMPLATE)):
+    if preview and (section := _communication(notes)):
         changes.notices.append(f"Communication to copy into {guardian}:\n{section}")
     changes.steps.append(Step(f"Create Guardian {guardian}", "first guardian", profile.parent, partial(_create_first_guardian, home, guardian, notes)))
 
@@ -763,8 +758,8 @@ def first_run(home: Path, *, list_guardian: bool = True) -> None:
                 if pending:
                     if not changes.steps:
                         click.echo("Finish plan:")
-                    for step in pending:
-                        click.echo(f"  {step.line}")
+                        for step in pending:
+                            click.echo(f"  {step.line}")
                     click.echo(NEEDS_SETUP)
                 if result and result.failures:
                     for target, failure in result.failures:

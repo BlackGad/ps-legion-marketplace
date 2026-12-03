@@ -703,6 +703,7 @@ def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle) -> None:
     (plugin_root("claude", folder) / "plugin.json").unlink()
     result = lifecycle.invoke("status")
     ordered(result.output, "Finish plan", "Create notes", "Results:", "need approval. Run legion setup.", "accounts")
+    assert "Create Guardian guardian" not in result.output
     assert QUESTION not in result.output
     assert notes.is_file()
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
@@ -734,18 +735,28 @@ def test_setup_decline_leaves_knowledge_and_settings_untouched(lifecycle: Lifecy
 
 def test_first_setup_creates_the_default_guardian(lifecycle: Lifecycle) -> None:
     result = lifecycle.invoke("setup", "--yes")
-    ordered(result.output, "Communication to copy into guardian:", "## Communication", "Setup plan:", "Create Guardian guardian", "Copied from notes:", "## Communication")
+    ordered(result.output, "Setup plan:", "Create Guardian guardian")
+    assert "Communication to copy" not in result.output
+    assert "Copied from notes:" not in result.output
+    assert not (lifecycle.home / ".legion/run/guardians.lock").exists()
     profile = lifecycle.home / ".legion/guardians/guardian/profile.md"
-    assert profile.read_bytes() == b"# guardian\n\n## Communication\n\n"
+    assert profile.read_bytes() == b"# guardian\n"
     assert lifecycle.settings.with_name("notes.md").is_file()
 
 
-def test_setup_previews_and_copies_only_communication(lifecycle: Lifecycle) -> None:
+def test_explicit_setup_runs_the_home_version_check(lifecycle: Lifecycle) -> None:
     lifecycle.install()
-    notes = lifecycle.settings.with_name("notes.md")
-    notes.parent.mkdir(parents=True, exist_ok=True)
     stamp = lifecycle.home / ".legion/version"
     stamp.write_bytes(b"0.0.1\n")
+
+    result = lifecycle.invoke("setup", answer="n\n")
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
+    assert result.output.count("Create Guardian guardian") == 1
+
+
+def test_setup_previews_and_copies_only_communication(lifecycle: Lifecycle) -> None:
+    notes = lifecycle.settings.with_name("notes.md")
+    notes.parent.mkdir(parents=True, exist_ok=True)
     section = "## Communication\r\n\r\nSpeak plainly.  \r\n### Voice\r\nQuiet.\r\n\r\n"
     original = ("# Notes\r\n\r\n" + section + "## Accounts\r\nPrivate account notes.\r\n").encode()
     notes.write_bytes(original)
@@ -754,9 +765,7 @@ def test_setup_previews_and_copies_only_communication(lifecycle: Lifecycle) -> N
     decline = lifecycle.invoke("setup", "--guardian", "keeper", answer="n\n")
     ordered(decline.output, section, "Create Guardian keeper", QUESTION, "Nothing changed.")
     assert not profile.exists()
-    assert not lifecycle.settings.exists()
     assert notes.read_bytes() == original
-    assert stamp.read_bytes() == b"0.0.1\n"
 
     result = lifecycle.invoke("setup", "--guardian", "keeper", "--yes")
     ordered(result.output, section, "Create Guardian keeper", "Copied from notes:", section)
@@ -790,10 +799,11 @@ def test_setup_rereads_notes_after_approval(lifecycle: Lifecycle, monkeypatch: p
 def test_setup_without_communication_creates_a_name_only_profile(lifecycle: Lifecycle) -> None:
     notes = lifecycle.settings.with_name("notes.md")
     notes.parent.mkdir(parents=True)
-    original = b"# Notes\n\n## Accounts\nChoose a shared account.\n"
+    original = b"# Notes\n\n ## Communication\nUse indented notes.\n## Communication ##\nUse closed headings.\n## Accounts\nChoose a shared account.\n"
     notes.write_bytes(original)
     result = lifecycle.invoke("setup", "--guardian", "keeper", "--yes")
     assert "Create Guardian keeper" in result.output
+    assert "Communication to copy" not in result.output
     assert "Choose a shared account." not in result.output
     assert (lifecycle.home / ".legion/guardians/keeper/profile.md").read_bytes() == b"# keeper\n"
     assert notes.read_bytes() == original

@@ -222,7 +222,7 @@ def _run_lifecycle(
         with _lifecycle.saved_path():
             if intent in ("uninstall", "purge"):
                 context.exit(_lifecycle.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
-            if account_tool is not None:
+            if intent == "setup":
                 _lifecycle.first_run(home, list_guardian=False)
             changes = _lifecycle.plan(
                 home,

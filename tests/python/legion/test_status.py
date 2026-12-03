@@ -66,6 +66,8 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         else registered(home, account=("codex", "codex-a", "member"))
     )
     write(home / ".legion/run/0.pid", f"0\ncodex\ncodex-a\nstale\nkeeper\n{location}")
+    version = json.loads((REPO / "plugins/legion/plugin.json").read_text(encoding="utf-8-sig"))["version"]
+    write(home / ".legion/version", f"{version}\n")
     assigned = "keeper" if case in ("asleep", "here", "elsewhere") else None
     awake_in = str(location.resolve()) if case in ("here", "elsewhere") else None
     with registration:
@@ -74,7 +76,9 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         report = json.loads(capsys.readouterr().out)
         assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "awake_in": awake_in}])
         assert report["repository"]["guardian"] == assigned
-        lines = _status.status_lines(status(repo, home))
+        assert (snapshot(home), snapshot(repo)) == before
+        assert run(["--home", str(home), "status"]) == 0
+        lines = capsys.readouterr().out.splitlines()
         assert f"assigned Guardian: {assigned or 'none'}" in lines
         assert ("guardians: none" if case == "none" else f"  keeper  {f'awake in {awake_in}' if awake_in else 'asleep'}") in lines
         assert (snapshot(home), snapshot(repo)) == before
