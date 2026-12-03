@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.29.1...v0.30.0) (2026-12-03)
+
+
+### Features
+
+* **guardian:** Guardians and launch ([#167](https://github.com/BlackGad/ps-legion-marketplace/issues/167)) ([7d94a79](https://github.com/BlackGad/ps-legion-marketplace/commit/7d94a791a917f4db2e3df28506abbe5462a99463))
+
 ## [0.29.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.29.0...v0.29.1) (2026-12-02)
 
 
