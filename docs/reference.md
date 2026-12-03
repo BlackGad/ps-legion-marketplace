@@ -148,7 +148,7 @@ For a full removal, run `legion uninstall --purge` or use `-Purge` in the PowerS
 
 Owner files are `~/.legion/configuration/personalisation.json` and `~/.legion/configuration/notes.md`.
 
-Run `legion validate` to check your home settings and Guardian profiles, along with `.legion/configuration/project.json` when it exists in the current Git repository. Each Guardian directory needs a lowercase ID and a `profile.md` file. Legion uses the session home (`LEGION_HOME`) or your login home. To choose the home explicitly, run `legion --home <folder> validate`.
+Run `legion validate` to check your home settings and Guardian profiles, along with `.legion/configuration/project.json` when it exists in the current Git repository. Each Guardian directory needs a lowercase ID and a `profile.md` file. Validation also names any channel whose owner has no usable profile in that home. Legion uses the session home (`LEGION_HOME`) or your login home. To choose the home explicitly, run `legion --home <folder> validate`.
 
 The footprint index is `~/.legion/footprints.json`. It records what legion needs to find again: the user PATH entries of the portable tools it installs.
 
@@ -261,7 +261,7 @@ The owner command also accepts these account, channel and repository verbs:
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
 | `legion channel check --kind telegram --account <account>` | Show channel prerequisites without launching a tool |
-| `legion channel remove --id <id>` | Remove a channel binding |
+| `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
 | `legion telegram menu [--account <id>]` | Set the bot's command menu |
 | `legion repository setup --repo <path> [--mode shared] [--gate <command>] [--rules-file <file>]` | Set up repository orchestration |
 | `legion dismiss [--yes]` | Release this repository from the legion and report the results |

@@ -4,12 +4,16 @@ import json
 import os
 import stat
 import shutil
+import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from cli_runner import run
+from fake_cli import write_shim
+from launcher_fakes import only_on_path
 
 from legion.services.channels import _channel
 from legion.core import _validate
@@ -19,6 +23,8 @@ if sys.platform == "win32":
     import _winapi
 
 SETUP = "run /telegram:configure in that session"
+GIT = shutil.which("git")
+REMOVE = ["remove", "--id", "my-telegram"]
 
 
 @pytest.fixture(autouse=True)
@@ -145,6 +151,144 @@ def test_remove_repairs_a_stale_binding_and_keeps_others(home: Path) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
     assert _channel.remove(home, "stale") == "removed: channel stale"
     assert saved_channels(home) == [data["channels"][1]]
+
+
+def wait_for_file(path: Path, child: subprocess.Popen[str]) -> None:
+    deadline = time.monotonic() + 15
+    while not path.is_file():
+        if child.poll() is not None:
+            pytest.fail(f"Child exited before creating {path.name}: {child.communicate(timeout=2)}")
+        if time.monotonic() >= deadline:
+            pytest.fail(f"Child did not create {path.name}")
+        time.sleep(0.05)
+
+
+def test_remove_refuses_while_the_owning_guardian_is_awake(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = home / "active-repo"
+    ready = home / "registered"
+    script = """
+import sys
+from pathlib import Path
+from legion.core._stop_event import registered
+
+with registered(Path(sys.argv[1]), account=("claude", "claude1"), launch_id="fixture-launch", guardian="keeper", repo=sys.argv[2]):
+    Path(sys.argv[3]).touch()
+    sys.stdin.read(1)
+"""
+    with subprocess.Popen([sys.executable, "-c", script, str(home), str(repo), str(ready)], stdin=subprocess.PIPE, text=True) as child:
+        try:
+            wait_for_file(ready, child)
+            assert legion(home, *add_words()) == 0
+            assert capsys.readouterr().out == "added: channel my-telegram\n"
+            before = settings_path(home).read_bytes()
+            assert legion(home, *REMOVE) == 1
+            assert capsys.readouterr().err == f"Guardian keeper is awake in {repo}; close that session first\n"
+            assert settings_path(home).read_bytes() == before
+        finally:
+            child.communicate(input="x", timeout=10)
+    assert legion(home, *REMOVE) == 0
+
+
+@pytest.mark.parametrize("edit", ["add", "remove"])
+def test_edits_take_the_guardians_lock_before_the_settings_writer(home: Path, edit: str) -> None:
+    if edit == "remove":
+        assert legion(home, *add_words()) == 0
+    lock_ready, edit_ready = home / "lock-ready", home / "edit-ready"
+    holder = """
+import sys
+from pathlib import Path
+from filelock import FileLock
+
+with FileLock(Path(sys.argv[1])):
+    Path(sys.argv[2]).touch()
+    sys.stdin.read(1)
+"""
+    lock = home / ".legion/run/guardians.lock"
+    with subprocess.Popen([sys.executable, "-c", holder, str(lock), str(lock_ready)], stdin=subprocess.PIPE, text=True) as owner:
+        try:
+            wait_for_file(lock_ready, owner)
+            entry = """
+import sys
+from pathlib import Path
+from legion.cli import main
+
+Path(sys.argv[1]).touch()
+main(sys.argv[2:], prog_name="legion")
+"""
+            words = add_words() if edit == "add" else REMOVE
+            command = [sys.executable, "-c", entry, str(edit_ready), "--home", str(home), "channel", *words]
+            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as editor:
+                try:
+                    wait_for_file(edit_ready, editor)
+                    with pytest.raises(subprocess.TimeoutExpired):
+                        editor.wait(timeout=1)
+                    rename = [sys.executable, "-m", "legion.cli", "--home", str(home), "account", "rename", "--id", "copilot1", "--new-id", "renamed"]
+                    subprocess.run(rename, capture_output=True, text=True, check=True, timeout=10)
+                finally:
+                    owner.communicate(input="x", timeout=10)
+                    output, errors = editor.communicate(timeout=15)
+                expected = "added" if edit == "add" else "removed"
+                assert (editor.returncode, output, errors) == (0, f"{expected}: channel my-telegram\n", "")
+        finally:
+            if owner.poll() is None:
+                owner.communicate(input="x", timeout=10)
+    assert bool(saved_channels(home)) == (edit == "add")
+
+
+@pytest.mark.parametrize("winner", ["remove", "admission"])
+def test_remove_and_admission_race_one_wins(home: Path, monkeypatch: pytest.MonkeyPatch, winner: str) -> None:
+    assert GIT
+    repo = home / "repo"
+    subprocess.run([GIT, "init", "--quiet", str(repo)], check=True, timeout=10)
+    project = repo / ".legion/configuration/project.json"
+    project.parent.mkdir(parents=True)
+    project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    (repo / ".legion/guardian").write_text("keeper\n", encoding="utf-8")
+    folder = home / ".legion/channels/telegram/my-telegram"
+    folder.mkdir(parents=True)
+    (folder / ".env").touch()
+    entered, release = home / "entered", home / "release"
+    fake = home / "fake.py"
+    fake.write_text(
+        f"import time\nfrom pathlib import Path\nPath({str(entered)!r}).touch()\n"
+        f"deadline = time.monotonic() + 20\nwhile not Path({str(release)!r}).exists():\n"
+        "    assert time.monotonic() < deadline\n    time.sleep(0.05)\n",
+        encoding="utf-8",
+    )
+    bin_dir = home / "fake-bin"
+    write_shim(bin_dir, "claude", fake)
+    only_on_path(monkeypatch, bin_dir, Path(GIT).parent)
+    assert legion(home, *add_words()) == 0
+    manifest = _validate.PLUGIN_ROOT / "plugin.json"
+    version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
+    (home / ".legion/version").write_text(version + "\n", encoding="utf-8")
+    command = [sys.executable, "-m", "legion.cli", "--home", str(home), "pick", "--tool", "claude", "--channel", "my-telegram"]
+    if winner == "remove":
+        assert legion(home, *REMOVE) == 0
+        result = subprocess.run(command, cwd=repo, capture_output=True, text=True, check=False, timeout=15)
+        assert (result.returncode, result.stderr) == (1, "unknown channel 'my-telegram'\n")
+        assert not entered.exists()
+        return
+
+    with subprocess.Popen(command, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as launch:
+        try:
+            wait_for_file(entered, launch)
+            result = subprocess.run(
+                [sys.executable, "-m", "legion.cli", "--home", str(home), "channel", *REMOVE],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+            assert result.returncode == 1
+            assert result.stderr.endswith("; close that session first\n")
+            assert result.stderr.startswith("Guardian keeper is awake in ")
+            assert saved_channels(home)[0]["id"] == "my-telegram"
+        finally:
+            release.touch()
+            output, errors = launch.communicate(timeout=15)
+    assert launch.returncode == 0, (output, errors)
+    assert legion(home, *REMOVE) == 0
 
 
 @pytest.mark.parametrize("words", [["add", "--kind", "telegram"], ["remove", "my-telegram"], ["check", "--account", "claude1"]], ids=["add", "remove", "check"])

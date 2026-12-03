@@ -59,7 +59,7 @@ An ordinary limits read uses the last saved reading for each account. `running` 
 | `legion update --self --yes [--source <source>] [--ref <release-or-main>] [--session-id <id>]` | Updates and resumes the launched overseer when the repository still names the saved Guardian. Requires the current lease holder, registered launcher and saved handoff. Pass the current conversation ID for Copilot. Queued means the worker has started. Check the relaunch result before reporting completion. |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Removes Legion. Purge removes Legion-owned home data and asks separately about deleting a knowledge hub. |
 | `legion repository setup [--repo <path>] [--mode <private-or-shared>] [--gate <command>] [--rules-file <file>]` | Sets up repository orchestration. Defaults to Private mode. |
-| `legion [--home <folder>] validate` | Checks home settings, Guardian profiles, and the current Git repository's `.legion/configuration/project.json` when present. Home selection uses `--home`, `LEGION_HOME`, then the login home. |
+| `legion [--home <folder>] validate` | Checks home settings, Guardian profiles, channel owners in that home, and the current Git repository's `.legion/configuration/project.json` when present. Home selection uses `--home`, `LEGION_HOME`, then the login home. |
 | `legion dismiss [--yes]` | Removes orchestration from the current repository. If a lease exists, dismissal requires its holder. Private state history is removed with the repository's orchestration files. |
 | `legion tool install --tool <id> [--method <winget-msi-or-zip>] [--yes]` | Shows the tool install plan. `--yes` applies it. The method override is Windows only. |
 
@@ -105,6 +105,7 @@ An ordinary limits read uses the last saved reading for each account. `running` 
 | `Legion members cannot write strategy items` | Route the write to the overseer. |
 | `goal <title> has unclosed milestones; close or drop them first` | Close or drop the remaining milestones before retrying. |
 | ``Close this Legion session, run `legion update` from a terminal, then reopen Legion.`` | A plain Windows update from a registered session exits 1. Follow the message or use approved overseer self-update. |
+| `Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate.` | Launch, setup and a plain update exit 1 and leave owner data unchanged. Edit the rows by hand and run `legion validate`. It prints the same line first and also reports unrelated schema, Guardian profile and project file issues. |
 | `Error: <source> points to the .legion folder "<folder>". Use its parent "<parent>" instead.` | Exit 1 for a recognised Legion data directory used as home. Pass its parent. `<source>` is `--home` or `LEGION_HOME`. |
 | `push check: ok` or one line per finding | A clean check exits 0. Findings exit 1. Resolve them before pushing. |
 

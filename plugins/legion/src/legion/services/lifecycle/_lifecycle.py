@@ -159,6 +159,8 @@ def _load_settings(home: Path, notices: list[str] | None = None) -> Personalisat
         return _settings_io.load_unchecked(home) if file.exists() else _settings_io.load_or_empty(home)
     except _settings_io.SettingsError as error:
         if notices is None:
+            if isinstance(error, _settings_io.OldChannelRowsError):
+                raise
             raise LifecycleError(f"Fix invalid settings in {file}: {error}") from error
         reason = " ".join(str(error).split()).split("; ", 1)[0]
         notices.append(f"skip: account folders (settings invalid: {reason})")
@@ -699,5 +701,7 @@ def first_run(home: Path) -> None:
                         click.echo(f"First-run check: {target}: {failure}", err=True)
                     return
             _generated.write_generated(stamp, version + "\n", executable=False)
+    except _settings_io.OldChannelRowsError:
+        return
     except ERRORS as error:
         click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)

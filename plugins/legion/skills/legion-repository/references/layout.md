@@ -35,4 +35,4 @@ Preserve unrelated ignore rules. Git shares `.git/info/exclude` across worktrees
 
 `state/goals/` and `state/backlog/` can start empty or missing. Strategy tools write their records and order files as items are added. See [strategy tools](../../legion-overseer/references/read-tools.md#strategy) and [work cycle](../../legion-overseer/references/roadmap.md).
 
-Project JSON contains only schemaVersion and optional editor schema metadata. Workflow records spec and plan paths, the rules file, gates, delivery, routing, notifications and neutral knowledge label. Only fixed repo steps belong in `scripts/`; one-off exploration does not need a script.
+Project JSON contains only schemaVersion and optional editor schema metadata. Workflow records spec and plan paths, the rules file, gates, delivery, routing and neutral knowledge label. Only fixed repo steps belong in `scripts/`; one-off exploration does not need a script.

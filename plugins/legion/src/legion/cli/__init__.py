@@ -124,6 +124,7 @@ def validate(context: click.Context) -> None:
     home = _home.legion_home(context.meta["session_home"])
     issues = _validate.validate("personalisation", _home.settings_path(home))
     issues.extend(_validate.guardian_issues(home))
+    issues.extend(_validate.channel_guardian_issues(home))
     try:
         repo = _repository.code_root(Path.cwd())
     except (_repository.RepositoryError, FileNotFoundError):
@@ -604,7 +605,7 @@ def _report_channel(context: click.Context, change: Callable[[], list[str]]) -> 
     from legion.services.channels._channel import ChannelError
     from legion.core._settings_io import SettingsError
 
-    _report_lines(context, change, (ChannelError, SettingsError))
+    _report_lines(context, change, (ChannelError, SettingsError, OSError, ValueError))
 
 
 _channel_kind_option = click.option("--kind", required=True, help="the channel kind, such as telegram")
@@ -623,7 +624,7 @@ def channel_add(context: click.Context, channel_id: str, kind: str, target: str,
     _report_channel(context, lambda: [_channel.add(_home.legion_home(context.obj), channel_id, kind, target, guardian)])
 
 
-@channel.command("remove", help="Remove a channel binding")
+@channel.command("remove", help="Remove a channel binding while its Guardian is asleep")
 @click.option("--id", "channel_id", required=True)
 @click.pass_context
 def channel_remove(context: click.Context, channel_id: str) -> None:

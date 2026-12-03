@@ -26,7 +26,7 @@ Never save secrets. The validator enforces the required fields, unique lowercase
 legion validate
 ```
 
-The command also checks Guardian profiles and the current repository’s project file when present. To select a different home, run `legion --home <home> validate`.
+The command also checks Guardian profiles, including the owner of each channel, and the current repository’s project file when present. To select a different home, run `legion --home <home> validate`.
 
 Use the stable editor URL `https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json` or omit `$schema`. Unknown fields require setup. Do not invent defaults or copy sample preferences. Use [create.md](create.md) for setup and [notes-template.md](notes-template.md) for headings. Record stated models, exclusions, purposes, careful/paid-use choices, notifications, knowledge location and durable lessons. Tone, format and voice go in the Guardian's profile. Put unfinished requested work and “Finish my legion setup” under Finish later. Add no consent or status properties. The agent repairs prose references after account/channel changes and reports unresolved wording.
 

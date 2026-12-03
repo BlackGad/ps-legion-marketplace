@@ -198,6 +198,61 @@ def test_cli_prints_issues_from_all_locations(tmp_path: Path, monkeypatch: pytes
     assert any("schemaVersion:" in line for line in report)
 
 
+def test_validate_cli_prints_the_line_then_unrelated_issues_on_stdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home, repo = tmp_path / "home", tmp_path / "repo"
+    settings = _home.settings_path(home)
+    settings.parent.mkdir(parents=True)
+    shutil.copyfile(FIXTURES / "validate" / "old-channel-rows.json", settings)
+    (home / ".legion/guardians/missing-profile").mkdir(parents=True)
+    project = repo / ".legion/configuration/project.json"
+    project.parent.mkdir(parents=True)
+    project.write_text('{"schemaVersion": 42}', encoding="utf-8")
+    git = shutil.which("git")
+    assert git
+    subprocess.run([git, "-C", str(repo), "init", "--quiet"], check=True)
+    monkeypatch.chdir(repo)
+    originals = {path: path.read_bytes() for path in (settings, project)}
+
+    assert run(["--home", str(home), "validate"]) == 1
+    output = capsys.readouterr()
+    assert output.err == ""
+    line, guardian_schema, extra_schema, profile, project_schema = output.out.splitlines()
+    assert line == OLD_CHANNEL_ROWS
+    assert guardian_schema.startswith("$: channels[1].guardian: ")
+    assert extra_schema == "$: extra: Extra inputs are not permitted" + SUFFIX
+    assert profile == "missing-profile/profile.md is missing"
+    assert project_schema.startswith("$: schemaVersion:")
+    assert {path: path.read_bytes() for path in originals} == originals
+
+
+def test_validate_names_a_row_whose_guardian_profile_is_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home = tmp_path / "alternate"
+    default = tmp_path / "default"
+    monkeypatch.setenv("LEGION_HOME", str(default))
+    monkeypatch.chdir(tmp_path)
+    _home.create_guardian(default, "keeper", "# Keeper")
+    profile = _home.create_guardian(home, "keeper", "# Keeper")
+    settings = _home.settings_path(home)
+    settings.parent.mkdir(parents=True)
+    row = {"id": "main", "kind": "telegram", "target": "1", "guardian": "keeper"}
+    text = json.dumps({"schemaVersion": 1, "agents": [], "channels": [row]})
+    settings.write_text(text, encoding="utf-8")
+    assert run(["--home", str(home), "validate"]) == 0
+    assert capsys.readouterr().out == ""
+
+    profile.unlink()
+    assert _validate.validate_text("personalisation", text) == []
+    assert _validate.validate("personalisation", settings) == []
+    assert run(["--home", str(home), "validate"]) == 1
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert output.out.splitlines() == ["keeper/profile.md is missing", "channel 'main': Guardian 'keeper' does not exist"]
+
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert [(channel["id"], channel["guardian"]) for channel in status["channels"]] == [("main", "keeper")]
+
+
 @pytest.mark.parametrize(("option", "value"), [("--kind", "personalisation"), ("--path", "personalisation.json")])
 def test_cli_rejects_legacy_selectors(capsys: pytest.CaptureFixture[str], option: str, value: str) -> None:
     assert run(["validate", option, value]) == 2

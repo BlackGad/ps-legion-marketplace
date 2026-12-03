@@ -4,8 +4,10 @@ import re
 import shutil
 from pathlib import Path
 
-from legion.core import _settings_io
-from legion.core._home import guardian_profile, home_path
+from filelock import FileLock
+
+from legion.core import _settings_io, _stop_event
+from legion.core._home import guardian_profile, guardians_lock, home_path
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -42,7 +44,7 @@ def bot_folder_line(channel_id: str, ready: bool, setup: str) -> str:
 def add(home: Path, channel_id: str, kind: str, target: str, guardian: str) -> str:
     if not re.fullmatch(NAME_PATTERN, channel_id):
         raise ChannelError(f"id '{channel_id}' must match ^{NAME_PATTERN}$")
-    with _settings_io.writer(home):
+    with FileLock(guardians_lock(home)), _settings_io.writer(home):
         settings = _settings_io.load(home)
         _descriptor(kind)
         try:
@@ -62,11 +64,15 @@ def add(home: Path, channel_id: str, kind: str, target: str, guardian: str) -> s
 
 
 def remove(home: Path, channel_id: str) -> str:
-    with _settings_io.writer(home):
+    with FileLock(guardians_lock(home)), _settings_io.writer(home):
         settings = _settings_io.load_unchecked(home)
         kept = [channel for channel in settings.channels if channel.id != channel_id]
         if len(kept) == len(settings.channels):
             return f"skip: channel remove {channel_id} (already done)"
+        awake = dict(_stop_event.awake_guardians(home))
+        for channel in settings.channels:
+            if channel.id == channel_id and channel.guardian in awake:
+                raise ChannelError(f"Guardian {channel.guardian} is awake in {awake[channel.guardian]}; close that session first")
         _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
         return f"removed: channel {channel_id}"
 

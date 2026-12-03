@@ -7,7 +7,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
-from legion.core._home import scan_guardians
+from legion.core._home import guardian_profile, scan_guardians, settings_path
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import (
     ChannelDescriptor,
@@ -140,8 +140,12 @@ def validate_text(kind: str, text: str, *, references: bool = True) -> list[str]
             issues = [OLD_CHANNEL_ROWS] if old_rows else []
             for problem in error.errors():
                 location = problem["loc"]
-                if len(location) == 3 and location[0] == "channels" and location[1] in old_rows and (location[2] == "accounts" or (location[2] == "guardian" and problem["type"] == "missing")):
-                    continue
+                old_row_error = len(location) == 3 and location[0] == "channels" and location[1] in old_rows
+                if old_row_error:
+                    replaced_field = location[2] == "accounts"
+                    missing_guardian = location[2] == "guardian" and problem["type"] == "missing"
+                    if replaced_field or missing_guardian:
+                        continue
                 issues.append(_framed(_describe(problem)))
             return issues
         if not isinstance(settings, PersonalisationSettings) or not references:
@@ -156,6 +160,26 @@ def guardian_issues(home: Path) -> list[str]:
         _, issues = scan_guardians(home)
     except (OSError, ValueError) as error:
         return [str(error)]
+    return issues
+
+
+def channel_guardian_issues(home: Path) -> list[str]:
+    try:
+        text = read_text(settings_path(home))
+    except (OSError, ValueError):
+        return []
+    # The settings validation already reports file errors. The profile check only needs valid rows.
+    if validate_text("personalisation", text, references=False):
+        return []
+    settings = PersonalisationSettings.model_validate_json(text)
+    issues: list[str] = []
+    for row in settings.channels:
+        try:
+            exists = guardian_profile(home, row.guardian).is_file()
+        except (OSError, ValueError):
+            exists = False
+        if not exists:
+            issues.append(f"channel '{row.id}': Guardian '{row.guardian}' does not exist")
     return issues
 
 

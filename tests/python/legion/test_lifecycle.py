@@ -42,6 +42,7 @@ PURGE = "legion command removal scheduled, followed by Legion data removal." if 
 NO_CLI = "No coding CLI is installed. Run legion setup to install one."
 QUESTION = "Apply? [y/N]"
 UPDATED = "987.6.5"
+OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate."
 
 
 def read_json(file: Path) -> dict[str, Any]:
@@ -794,6 +795,120 @@ def test_first_run_failure_retries_and_runs_the_verb(lifecycle: Lifecycle) -> No
 
 
 @pytest.fixture
+def old_channel_rows(lifecycle: Lifecycle) -> dict[Path, bytes]:
+    path = lifecycle.settings
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = read_json(path) if path.exists() else {"schemaVersion": 1, "agents": []}
+    data["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return {path: path.read_bytes()}
+
+
+def assert_owner_data_unchanged(files: dict[Path, bytes]) -> None:
+    assert {file: file.read_bytes() for file in files} == files
+
+
+def assert_only_old_rows_error(result: Result) -> None:
+    assert result.stdout == ""
+    assert result.stderr == OLD_CHANNEL_ROWS + "\n"
+
+
+def test_first_launch_on_old_rows_prints_only_the_line_and_writes_no_stamp(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("claude")
+    lifecycle.add("claude")
+    data = read_json(lifecycle.settings)
+    data["channels"] = [
+        {"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]},
+        {"id": "other", "kind": "telegram", "target": "2", "guardian": "elsewhere"},
+    ]
+    lifecycle.settings.write_text(json.dumps(data), encoding="utf-8")
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_bytes(b"0.0.1\n")
+    (lifecycle.home / ".legion/run").mkdir(exist_ok=True)
+    history = lifecycle.home / ".legion/state/overseer-launches.json"
+    history.parent.mkdir(exist_ok=True)
+    history.write_bytes(b"{}\n")
+    assignment = self_update_repo / ".legion/guardian"
+    profile = lifecycle.home / ".legion/guardians/fixture/profile.md"
+    files = {path: path.read_bytes() for path in (lifecycle.settings, stamp, history, assignment, profile)}
+    monkeypatch.chdir(self_update_repo)
+
+    assert_only_old_rows_error(lifecycle.invoke(code=1))
+    assert_owner_data_unchanged(files)
+
+    row = data["channels"][0]
+    del row["accounts"]
+    row["guardian"] = "fixture"
+    lifecycle.settings.write_text(json.dumps(data), encoding="utf-8")
+    folder = lifecycle.home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").touch()
+    fake = lifecycle.bin_dir / "launch.py"
+    fake.write_text(
+        f"import runpy, sys\nif sys.argv[2] == 'plugin':\n    runpy.run_path({fake_cli.__file__!r}, run_name='__main__')\n",
+        encoding="utf-8",
+    )
+    write_shim(lifecycle.bin_dir, "claude", fake)
+    assert "launched claude1 (claude)" in lifecycle.invoke().stdout
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
+
+
+def test_setup_on_old_rows_prints_only_the_line_and_exits_nonzero(lifecycle: Lifecycle, old_channel_rows: dict[Path, bytes]) -> None:
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_bytes(b"0.0.1\n")
+    old_channel_rows[stamp] = stamp.read_bytes()
+    assert_only_old_rows_error(lifecycle.invoke("setup", "--yes", code=1))
+    assert_owner_data_unchanged(old_channel_rows)
+    assert not lifecycle.settings.with_name("notes.md").exists()
+
+
+def test_update_by_the_new_binary_on_old_rows_prints_the_line_and_changes_nothing(lifecycle: Lifecycle, old_channel_rows: dict[Path, bytes]) -> None:
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_bytes(b"0.0.1\n")
+    old_channel_rows[stamp] = stamp.read_bytes()
+    assert_only_old_rows_error(lifecycle.invoke("update", "--yes", code=1))
+    assert_owner_data_unchanged(old_channel_rows)
+    assert not lifecycle.uv.exists()
+
+
+@pytest.mark.parametrize("old_rows", [False, True])
+def test_update_on_malformed_settings_keeps_the_framed_error_and_uninstall_keeps_the_skip_notice(lifecycle: Lifecycle, old_channel_rows: dict[Path, bytes], old_rows: bool) -> None:
+    if old_rows:
+        reason = OLD_CHANNEL_ROWS
+    else:
+        old_channel_rows[lifecycle.settings] = b"{broken"
+        lifecycle.settings.write_bytes(b"{broken")
+        result = lifecycle.invoke("update", "--yes", code=1)
+        assert result.stderr.startswith(f"Fix invalid settings in {lifecycle.settings}: $: ")
+        reason = "$: "
+    result = lifecycle.invoke("uninstall", "--dry-run")
+    assert f"skip: account folders (settings invalid: {reason}" in result.stdout
+    assert_owner_data_unchanged(old_channel_rows)
+
+
+@pytest.mark.parametrize("guardians", [0, 1, 2])
+def test_old_rows_from_legion_and_pick_print_one_line_for_zero_one_and_several_guardians(
+    lifecycle: Lifecycle, old_channel_rows: dict[Path, bytes], configured_repo: Path, monkeypatch: pytest.MonkeyPatch, guardians: int
+) -> None:
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_bytes(b"0.0.1\n")
+    old_channel_rows[stamp] = stamp.read_bytes()
+    for index in range(guardians):
+        profile = create_guardian(lifecycle.home, f"fixture-{index}", "# Fixture\n")
+        old_channel_rows[profile] = profile.read_bytes()
+    monkeypatch.chdir(configured_repo)
+    for args in ((), ("pick",)):
+        assert_only_old_rows_error(lifecycle.invoke(*args, code=1))
+    status = lifecycle.invoke("status")
+    assert status.stderr == ""
+    assert status.stdout.splitlines().count(OLD_CHANNEL_ROWS) == 1
+    assert json.loads(lifecycle.invoke("status", "--json").stdout)["settings"]["state"] == "outdated"
+    assert_owner_data_unchanged(old_channel_rows)
+    assert not (configured_repo / ".legion/guardian").exists()
+    assert not (lifecycle.home / ".legion/state/overseer-launches.json").exists()
+
+
+@pytest.fixture
 def installed_accounts(lifecycle: Lifecycle) -> Lifecycle:
     lifecycle.enable("claude", "codex")
     lifecycle.install()
@@ -1151,7 +1266,7 @@ def test_catalog_accepts_legacy_installer(lifecycle: Lifecycle) -> None:
 
 
 @pytest.fixture
-def self_update_repo(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> Path:
+def configured_repo(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> Path:
     git = TEST_GIT
     assert git
     monkeypatch.setenv("PATH", os.pathsep.join((str(lifecycle.bin_dir), str(Path(git).parent))))
@@ -1161,6 +1276,12 @@ def self_update_repo(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> P
     project = repo / ".legion/configuration/project.json"
     project.parent.mkdir(parents=True)
     project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    return repo
+
+
+@pytest.fixture
+def self_update_repo(lifecycle: Lifecycle, configured_repo: Path) -> Path:
+    repo = configured_repo
     handoff = repo / ".legion/state/handoff.md"
     handoff.parent.mkdir(parents=True)
     handoff.write_text("Continue the fake task.\n", encoding="utf-8")
