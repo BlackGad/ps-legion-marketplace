@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.32.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.31.2...v0.32.0) (2026-12-03)
+
+
+### Features
+
+* **channels:** each channel is owned by one Guardian ([#173](https://github.com/BlackGad/ps-legion-marketplace/issues/173)) ([120996e](https://github.com/BlackGad/ps-legion-marketplace/commit/120996ef6153e3d63285e142e68f3a18037af805))
+* **overseer:** sweep the backlog when planning and finishing work ([#177](https://github.com/BlackGad/ps-legion-marketplace/issues/177)) ([b82c0f7](https://github.com/BlackGad/ps-legion-marketplace/commit/b82c0f76b300d6a0426bcd74db93acff0b8aed1c))
+
+
+### Tests
+
+* run the install.ps1 bootstrap tests in pytest ([#176](https://github.com/BlackGad/ps-legion-marketplace/issues/176)) ([f181143](https://github.com/BlackGad/ps-legion-marketplace/commit/f181143816e2d888a76dc2684949cb657093cdf4))
+
 ## [0.31.2](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.31.1...v0.31.2) (2026-12-03)
 
 
