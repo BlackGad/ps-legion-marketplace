@@ -50,7 +50,7 @@ The installer shows its plan and asks before it changes anything. Then:
 
 Add more subscriptions the same way whenever you like.
 
-You can create your first Guardian ahead of the first launch with `legion setup`. It previews the Communication section of your notes and copies it into the profile after you approve. Use `legion setup --guardian <id>` to choose the ID. Run `legion status` to see your Guardians, where they're awake, and which Guardian this repository is assigned to.
+Run `legion status` to see your Guardians, where they're awake, and which Guardian this repository is assigned to.
 
 ## How work flows
 

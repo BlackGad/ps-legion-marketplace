@@ -20,15 +20,12 @@ from legion.core._apply import (
 )
 from legion.core import _generated, _settings_io, _stop_event
 from legion.core._home import (
-    create_guardian,
     full_path,
-    guardian_profile,
     is_reparse,
     owner_path_safe,
     path_contains,
     run_folder,
     same_path,
-    scan_guardians,
     settings_path,
 )
 from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
@@ -61,9 +58,7 @@ from legion.services.repository._footprints import FootprintError
 Intent = Literal["setup", "install", "update"]
 Copy = tuple[str, Path]
 NOTES_TEMPLATE = PLUGIN_ROOT / "skills/legion-personalisation/references/notes-template.md"
-DEFAULT_GUARDIAN = "guardian"
 NEEDS_SETUP = "Some steps need approval. Run legion setup."
-GUARDIAN_DONE = "skip: first guardian (already done)"
 
 
 class LifecycleError(ValueError):
@@ -118,7 +113,6 @@ def plan(
     account_tool: str | None = None,
     account_id: str | None = None,
     knowledge: bool | None = None,
-    guardian: str = DEFAULT_GUARDIAN,
     self_update: bool = False,
     finishing: bool = False,
 ) -> Plan:
@@ -140,10 +134,6 @@ def plan(
             requested = _account_request(home, settings, account_tool, account_id)
             agents = [agent for agent in agents if agent.id != requested.id] + [requested]
         pending_plugin = _setup_steps(changes, home, catalog.tools, agents, origin, roots, requested)
-        if requested is not None:
-            changes.notices.extend(first_guardian_offer(home))
-        else:
-            _first_guardian_step(changes, home, guardian, preview=not finishing)
         if knowledge is not None:
             line = f"Turn knowledge {'on' if knowledge else 'off'}"
             changes.steps.append(Step(line, "knowledge", file.parent, partial(_set_knowledge, home, catalog, knowledge)))
@@ -552,63 +542,6 @@ def _setup_steps(
     return pending_plugin
 
 
-def _communication(notes: Path) -> str:
-    section: list[str] = []
-    try:
-        with notes.open(encoding="utf-8-sig", newline="") as stream:
-            for line in stream:
-                if section:
-                    if line.startswith(("# ", "## ")):
-                        break
-                    section.append(line)
-                elif line.rstrip("\r\n") == "## Communication":
-                    section.append(line)
-    except FileNotFoundError:
-        return ""
-    except UnicodeError as error:
-        raise LifecycleError(f"Cannot read {notes} as UTF-8") from error
-    return "".join(section)
-
-
-def first_guardian_offer(home: Path) -> list[str]:
-    try:
-        guardians, _ = scan_guardians(home)
-    except (OSError, ValueError):
-        return []
-    return [] if guardians else [f"  Create Guardian {DEFAULT_GUARDIAN}", NEEDS_SETUP]
-
-
-def _create_first_guardian(home: Path, guardian: str, notes: Path, say: Say) -> str:
-    try:
-        if scan_guardians(home)[0]:
-            say(GUARDIAN_DONE)
-            return "already done"
-        section = _communication(notes)
-        profile = create_guardian(home, guardian, f"# {guardian}\n" + (f"\n{section}" if section else ""))
-    except ValueError as error:
-        if str(error) == f"{guardian} already exists":
-            say(GUARDIAN_DONE)
-            return "already done"
-        raise LifecycleError(str(error)) from error
-    if section:
-        say(f"Copied from notes:\n{section}")
-    return f"created {profile.name}"
-
-
-def _first_guardian_step(changes: Plan, home: Path, guardian: str, *, preview: bool) -> None:
-    try:
-        if scan_guardians(home)[0]:
-            changes.notices.append(GUARDIAN_DONE)
-            return
-        profile = guardian_profile(home, guardian)
-    except ValueError as error:
-        raise LifecycleError(str(error)) from error
-    notes = settings_path(home).with_name("notes.md")
-    if preview and (section := _communication(notes)):
-        changes.notices.append(f"Communication to copy into {guardian}:\n{section}")
-    changes.steps.append(Step(f"Create Guardian {guardian}", "first guardian", profile.parent, partial(_create_first_guardian, home, guardian, notes)))
-
-
 def _setup_account(
     home: Path,
     agent: Agent,
@@ -736,7 +669,7 @@ def _wiki_needs_install(changes: Plan, entry: CatalogTool, folder: Path, pin: Pl
     return bool(steps)
 
 
-def first_run(home: Path, *, list_guardian: bool = True) -> None:
+def first_run(home: Path) -> None:
     stamp = home / ".legion/version"
     if not run_folder(home).is_dir() and not stamp.exists():
         return
@@ -749,7 +682,7 @@ def first_run(home: Path, *, list_guardian: bool = True) -> None:
         with saved_path():
             if settings_path(home).is_file():
                 changes = plan(home, "setup", finishing=True)
-                pending = [step for step in changes.steps if step.needs_yes and (list_guardian or step.target != "first guardian")]
+                pending = [step for step in changes.steps if step.needs_yes]
                 changes.steps = [step for step in changes.steps if not step.needs_yes]
                 changes.notices.clear()
                 changes.name = "finish"

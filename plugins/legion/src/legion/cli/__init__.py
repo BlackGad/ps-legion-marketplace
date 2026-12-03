@@ -209,7 +209,6 @@ def _run_lifecycle(
     account_tool: str | None = None,
     account_id: str | None = None,
     knowledge: bool | None = None,
-    guardian: str | None = None,
 ) -> None:
     from legion.services.lifecycle import _lifecycle
 
@@ -223,7 +222,7 @@ def _run_lifecycle(
             if intent in ("uninstall", "purge"):
                 context.exit(_lifecycle.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
             if intent == "setup":
-                _lifecycle.first_run(home, list_guardian=False)
+                _lifecycle.first_run(home)
             changes = _lifecycle.plan(
                 home,
                 intent,
@@ -234,7 +233,6 @@ def _run_lifecycle(
                 account_tool=account_tool,
                 account_id=account_id,
                 knowledge=knowledge,
-                guardian=guardian if guardian is not None else _lifecycle.DEFAULT_GUARDIAN,
             )
             code = apply(changes, yes=yes, errors=_lifecycle.ERRORS).exit_code
     except _lifecycle.ERRORS as error:
@@ -687,13 +685,12 @@ def account_models(context: click.Context, account_id: str, deployments: tuple[s
     _report_account(context, lambda: _accounts.models(_home.legion_home(context.obj), account_id, list(deployments), default_model, selected_aliases, standard, list_only))
 
 
-@main.command("setup", help="Finish setup and create the first Guardian")
+@main.command("setup", help="Finish Legion setup")
 @click.option("--yes", is_flag=True, help="Confirm the Legion setup plan.")
 @click.option("--knowledge/--no-knowledge", default=None, help="Include the llm-wiki choice in the setup plan.")
-@click.option("--guardian", metavar="<id>", help="ID for the first Guardian (default: guardian).")
 @click.pass_context
-def setup(context: click.Context, yes: bool, knowledge: Optional[bool], guardian: str | None) -> None:
-    _run_lifecycle(context, "setup", yes, knowledge=knowledge, guardian=guardian)
+def setup(context: click.Context, yes: bool, knowledge: Optional[bool]) -> None:
+    _run_lifecycle(context, "setup", yes, knowledge=knowledge)
 
 
 @main.command("add", help="Add a new claude, codex or copilot account")
@@ -741,24 +738,23 @@ def add(
         apply,
     )
     from legion.services.accounts import _accounts
-    from legion.services.lifecycle._lifecycle import ERRORS, first_guardian_offer, first_run
+    from legion.services.lifecycle._lifecycle import ERRORS, first_run
 
     home = _home.legion_home(context.obj)
 
     def foundry() -> list[str]:
         change = _accounts.prepare_foundry(home, account_id, tool, endpoint, list(deployments), default_model, list(aliases), standard, list_only)
-        notices = [] if list_only else first_guardian_offer(home)
         if isinstance(change, list):
-            return notices + change
+            return change
 
         def save(say: Say) -> str:
-            first_run(home, list_guardian=False)
+            first_run(home)
             for line in change():
                 say(line)
             return "created"
 
         step = Step(f"Add {account_id} ({tool}, Foundry)", account_id, _accounts.new_folder(home, account_id), save)
-        return context.exit(apply(Plan("add", [step], notices=notices), yes=yes, errors=ERRORS).exit_code)
+        return context.exit(apply(Plan("add", [step]), yes=yes, errors=ERRORS).exit_code)
 
     _report_account(context, foundry)
 

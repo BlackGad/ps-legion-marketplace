@@ -162,8 +162,6 @@ Install, update, uninstall, setup and `legion add` show their plans and ask `App
 
 After the installed version changes, Legion checks for pending setup work when you launch the overseer, run `legion status` for text output, run `legion setup` or add an account. It shows a Finish plan only when work is pending and applies steps that need no new approval, such as restoring missing notes. If steps still need approval, it points you to `legion setup`. Legion records the version in `~/.legion/version` after a successful check. If the check fails, Legion prints the error to stderr, continues your command and retries on the next eligible command.
 
-When your home has no Guardian, `legion setup` offers to create one with the ID `guardian`. Use `legion setup --guardian <id>` to choose its ID. The plan previews the Communication section of your notes verbatim. The section starts at a line that is exactly `## Communication` and ends before the next line starting with `# ` or `## `, or at the end of the notes. On approval, setup copies the section as it reads at that moment into `~/.legion/guardians/<id>/profile.md` and prints the copy. If the notes are missing or have no such heading, the profile starts with the name alone. Declining skips profile creation. The profile takes precedence for its topics and setup preserves the original notes. The first-run check and `legion add` direct you to `legion setup` for approval. With an existing Guardian, setup prints `skip: first guardian (already done)`.
-
 Setup installs a missing CLI first, then adds the account and installs legion before login. It shows plugin commands and their output as they run. For a new account, the result includes `log in: <command>`, which starts the tool itself with the account's folder variable set. Run it once outside legion and log in. `legion` and `legion pick` start only the overseer. If CLI installation fails or needs a new terminal, retry the add after the tool is available. If the account was added and the plugin failed, run `legion setup` to finish. Setup writes:
 
 - `~/.legion/configuration/personalisation.json`: account folders and any later verified channel bindings. Validated against `plugins/legion/schemas/personalisation.schema.json`. It never holds tokens.
@@ -207,7 +205,7 @@ These are the main commands; `legion help` lists all of them:
 
 | Command | What it does |
 | --- | --- |
-| `legion setup [--guardian <id>] [--yes]` | Finish setup for Legion and create the first Guardian |
+| `legion setup [--yes]` | Finish Legion setup |
 | `legion setup --knowledge/--no-knowledge` | Turn llm-wiki on or decline it. A hub that needs no changes and accounts with the pinned plugin already enabled appear as `already done` in the setup results. Turning knowledge off after an opt-in removes the wiki plugin and marketplace from every account and keeps the hub and its pointer. If knowledge was never enabled, a decline leaves manual installs in place. The choice is part of the setup plan. Use `--yes` to apply it without a prompt. |
 | `legion add <tool> [--id <id>] [--yes]` | Create a subscription account and show its login command |
 | `legion add <tool> --id <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
