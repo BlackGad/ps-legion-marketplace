@@ -1133,8 +1133,7 @@ def test_bridge_start_uses_direct_python_logs_and_repo(home: Path, repo: Path, m
     assert _overseer.start_bridge(launch, repo) is not None
     assert calls[0][0] == launch.bridge
     assert calls[0][1]["cwd"] == repo
-    expected_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    assert calls[0][1].get("creationflags", 0) == expected_flags
+    assert "creationflags" not in calls[0][1]
     assert calls[0][1]["stdin"] == subprocess.DEVNULL
     assert calls[0][1]["stdout"].name == str(home / "bridge.log")
     assert calls[0][1]["stderr"].name == str(home / "bridge.err")

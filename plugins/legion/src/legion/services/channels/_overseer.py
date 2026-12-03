@@ -225,7 +225,7 @@ def start_bridge(launch: Launch, repo: Path) -> Optional[subprocess.Popen[bytes]
     folder = Path(launch.bot_folder)
     with (folder / "bridge.log").open("ab") as output, (folder / "bridge.err").open("ab") as error:
         # Inherit the tab's console so closing it also ends the bridge, even without parent cleanup.
-        return subprocess.Popen(launch.bridge, cwd=repo, env=_environment(launch), stdin=subprocess.DEVNULL, stdout=output, stderr=error, creationflags=_run.hidden_creation_flags())
+        return subprocess.Popen(launch.bridge, cwd=repo, env=_environment(launch), stdin=subprocess.DEVNULL, stdout=output, stderr=error)
 
 
 def stop_bridge(process: Optional[subprocess.Popen[bytes]], folder: Path) -> None:
