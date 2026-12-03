@@ -141,11 +141,8 @@ def validate_text(kind: str, text: str, *, references: bool = True) -> list[str]
             for problem in error.errors():
                 location = problem["loc"]
                 old_row_error = len(location) == 3 and location[0] == "channels" and location[1] in old_rows
-                if old_row_error:
-                    replaced_field = location[2] == "accounts"
-                    missing_guardian = location[2] == "guardian" and problem["type"] == "missing"
-                    if replaced_field or missing_guardian:
-                        continue
+                if old_row_error and (location[2] == "accounts" or (location[2] == "guardian" and problem["type"] == "missing")):
+                    continue
                 issues.append(_framed(_describe(problem)))
             return issues
         if not isinstance(settings, PersonalisationSettings) or not references:

@@ -93,7 +93,7 @@ An ordinary limits read uses the last saved reading for each account. `running` 
 - Goals and backlog writes allow a free lease. They refuse an unreadable lease or a caller other than its holder. [Overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)
 - `LEGION_HOME` is a home path supplied to launched sessions. The hook uses it for home lookup. Lease identity, self-update and `validate` accept it as a fallback to explicit `--home`. For other CLI commands against an alternate home, pass `--home` explicitly.
 - The session hook reads the Guardian, repository and `channel` from `<home>/.legion/run/<LEGION_LAUNCH_ID>.launch`. A Guardian receipt records the admitted channel ID in `channel`, with an empty string for console-only. In an orchestrated repository the hook reports the Guardian, profile path and channel choice when the receipt matches the repository. Without a matching receipt the hook reports `No Guardian: this session was not started by legion here.`
-- `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. Either marker alone blocks launch ID issuance and use and blocks MCP account status, limits and strategy writes. Members can read goals and backlog.
+- `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. Either marker alone blocks launch ID issuance and use and blocks MCP account status, limits and strategy writes. Members can read goals and backlog. Member processes receive the empty `.none` state folder for each channel kind supported by their tool.
 - Worker processes have the owner's full user rights. Respect the assigned worktree and resume a conversation on its original account and repository. Repeatable setup and installation steps skip work that is already done.
 
 ## Errors and handling
@@ -106,6 +106,7 @@ An ordinary limits read uses the last saved reading for each account. `running` 
 | `goal <title> has unclosed milestones; close or drop them first` | Close or drop the remaining milestones before retrying. |
 | ``Close this Legion session, run `legion update` from a terminal, then reopen Legion.`` | A plain Windows update from a registered session exits 1. Follow the message or use approved overseer self-update. |
 | `Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate.` | Launch, setup and a plain update exit 1 and leave owner data unchanged. Edit the rows by hand and run `legion validate`. It prints the same line first and also reports unrelated schema, Guardian profile and project file issues. |
+| `Guardian <g> is awake in <repo>; close that session first` | Close that Guardian's session, then retry. |
 | `Error: <source> points to the .legion folder "<folder>". Use its parent "<parent>" instead.` | Exit 1 for a recognised Legion data directory used as home. Pass its parent. `<source>` is `--home` or `LEGION_HOME`. |
 | `push check: ok` or one line per finding | A clean check exits 0. Findings exit 1. Resolve them before pushing. |
 

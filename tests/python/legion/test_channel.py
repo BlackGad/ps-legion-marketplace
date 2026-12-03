@@ -301,6 +301,7 @@ def test_verbs_without_settings_refuse(tmp_path: Path, capsys: pytest.CaptureFix
     assert legion(tmp_path, *words) == 1
     assert capsys.readouterr().err == f'No legion settings yet at "{tmp_path / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.\n'
     assert not settings_path(tmp_path).exists()
+    assert not (tmp_path / ".legion/run").exists()
 
 
 def fake_bun(folder: Path) -> Path:

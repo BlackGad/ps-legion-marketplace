@@ -164,8 +164,8 @@ def inbox_root(home: Path) -> Path:
     return home / ".legion" / "inbox"
 
 
-def channel_folder(kind: str, channel: str, home: Path) -> Path:
-    return home / ".legion" / "channels" / kind / channel
+def channel_folder(folder: str, channel: str, home: Path) -> Path:
+    return full_path(home) / ".legion" / folder / channel
 
 
 # '~/' or '~\' at the start means the legion home root.

@@ -464,16 +464,15 @@ def telegram() -> None:
 
 
 @telegram.command("menu", help="Set the bot's command menu")
-@click.option("--account", help="Use this account's Telegram bot folder.")
+@click.option("--channel", required=True, help="Use this channel's Telegram bot folder.")
 @click.pass_context
-def telegram_menu(context: click.Context, account: str | None) -> None:
-    from legion.core._settings_io import SettingsError
+def telegram_menu(context: click.Context, channel: str) -> None:
     from legion.services.channels import _telegram
     from legion.services.channels._channel import ChannelError
 
     try:
-        result = _telegram.menu(account, _home.legion_home(context.meta["session_home"]))
-    except (_telegram.TelegramError, ChannelError, SettingsError, OSError, RuntimeError) as error:
+        result = _telegram.menu(channel, _home.legion_home(context.meta["session_home"]))
+    except (_telegram.TelegramError, ChannelError, OSError, RuntimeError) as error:
         click.echo(f"telegram: {' '.join(str(error).split())}", err=True)
         context.exit(1)
     click.echo(result)
@@ -508,11 +507,12 @@ def telegram_react(context: click.Context, channel: str, chat: str, message: str
 @telegram.command("bridge", help="Poll a channel's bot and write owner messages into the repository inbox")
 @click.option("--channel", required=True)
 @click.option("--repo", required=True, type=click.Path(path_type=Path))
+@click.option("--launch", "launch_id", required=True)
 @click.pass_context
-def telegram_bridge(context: click.Context, channel: str, repo: Path) -> None:
+def telegram_bridge(context: click.Context, channel: str, repo: Path, launch_id: str) -> None:
     from legion.services.channels import _bridge
 
-    context.exit(_bridge.run(channel, repo, home=context.obj))
+    context.exit(_bridge.run(channel, repo, launch_id, home=context.obj))
 
 
 @main.group(help="Take, check or release this repository's overseer lease")
@@ -827,12 +827,13 @@ main.add_command(_launch_command("pick"))
 @click.pass_context
 def resume_overseer(context: click.Context) -> None:
     from legion.core._settings_io import SettingsError
+    from legion.services.accounts._launchers import LauncherError
     from legion.services.channels import _overseer
     from legion.services.repository._repository import RepositoryError
 
     try:
         context.exit(_overseer.resume_saved(Path.cwd(), _home.legion_home(context.meta["session_home"])))
-    except (_overseer.OverseerError, RepositoryError, SettingsError, OSError, ValueError) as error:
+    except (_overseer.OverseerError, LauncherError, RepositoryError, SettingsError, OSError, ValueError) as error:
         raise click.ClickException(str(error)) from error
 
 

@@ -163,6 +163,15 @@ def launch_process(home: Path, launch_id: str) -> psutil.Process | None:
     return None
 
 
+def guardian_registration(home: Path, launch_id: str) -> tuple[psutil.Process, str, str, str] | None:
+    if not launch_id or launch_id == "member":
+        return None
+    for process, lines in _live_registrations(home):
+        if len(lines) == 6 and lines[3] == launch_id:
+            return process, lines[1], lines[4], lines[5]
+    return None
+
+
 def has_registered_ancestor(home: Path) -> bool:
     if not owner_path_safe(run_folder(home), home):
         return False

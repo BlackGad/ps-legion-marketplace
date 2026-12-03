@@ -210,7 +210,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion add <tool> [--id <id>] [--yes]` | Create a subscription account and show its login command |
 | `legion add <tool> --id <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion remove --id <id>` | Remove an account; keep its folder |
-| `legion status` | Show accounts, outlanders, channels, Guardians and their connected channel, knowledge, this repository and one strategy line (current goal, milestone and tasks, what it waits on, backlog count). |
+| `legion status` | Show accounts, outlanders, channels, Guardians and their connected channel, knowledge, this repository and one strategy line (current goal, milestone and tasks, what it waits on, backlog count). JSON marks settings that still have account-bound channel rows as `outdated`. |
 | `legion goals list` / `legion goals show <id-or-title-part>` | List goals with the current goal and milestone expanded, or show one goal with its milestones and queue. Both accept `--json` and `--all` |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests, ordered first, or show one. Both accept `--json` and `--all` |
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the repository's Guardian session. Choose a Guardian on first launch, or pass `--guardian` to assign an existing one. `--channel` confirms a channel the Guardian owns and the tool supports. `--no-channel` starts console-only. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md) |
@@ -262,7 +262,7 @@ The owner command also accepts these account, channel and repository verbs:
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
 | `legion channel check --kind telegram --account <account>` | Show channel prerequisites without launching a tool |
 | `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
-| `legion telegram menu [--account <id>]` | Set the bot's command menu |
+| `legion telegram menu --channel <id>` | Set the selected channel bot's command menu |
 | `legion repository setup --repo <path> [--mode shared] [--gate <command>] [--rules-file <file>]` | Set up repository orchestration |
 | `legion dismiss [--yes]` | Release this repository from the legion and report the results |
 
@@ -272,7 +272,7 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 
 Legion uses the Guardian named in the repository's local `.legion/guardian` file. Launch refuses if Git tracks the file. If the checkout has no assignment, run `legion` in a terminal to choose an existing Guardian or create one with an ID, a display name, and one line of tone. Legion finishes asking about the Guardian, account, and repository setup before it saves the choice or prepares the repository. You can also pass `--guardian <id>` to assign an existing Guardian. Unattended launches require a prepared repository, a Guardian assignment or explicit Guardian ID, and an account the launcher can select without asking. Close the session before starting that Guardian in another repository or choosing a different Guardian here. To choose again, close the session, remove `.legion/guardian`, and run `legion`.
 
-Launch refuses if the selected bot folder is missing its token file or names a live receiver for either tool. The refusal identifies the file and how to proceed. On Telegram, Claude sessions can download incoming audio to a local file. The Codex inbox receives text or captions. Both the Claude plugin and Legion sender send audio as a document. See [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out).
+Launch refuses if the selected bot folder is missing its token file or names a live receiver for either tool. The refusal identifies the file and how to proceed. On self-update resume, Legion waits up to 15 seconds for the previous receiver to exit before refusing. Console-only sessions, members, direct account runs, probes and inbox nudges use the empty `~/.legion/channels/telegram/.none` folder. Keep it empty. On Telegram, Claude sessions can download incoming audio to a local file. The Codex inbox receives text or captions and cannot fetch audio. Both the Claude plugin and Legion sender send audio as a document. See [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out).
 
 For offline voice recognition and spoken replies on any channel, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md). The overseer sets it up with the owner's approval in `<home>/.legion/temp/voice`, shared across repositories. uv and ffmpeg are host prerequisites.
 
@@ -294,7 +294,7 @@ The check is read-only. It prints one line per finding and exits 1 if it finds a
 
 ### Telegram command menu
 
-Run `legion telegram menu` after pairing the bot or after allowing a new chat. The command uses the active `TELEGRAM_STATE_DIR` when set. Otherwise, it uses `channels/telegram` under `CLAUDE_CONFIG_DIR` or under `~/.claude` by default. Pass `--account <id>` to use `channels/telegram` under that account's configured directory.
+Run `legion --home <session home> telegram menu --channel <id>` after pairing the bot or allowing a new chat. Use the session's `LEGION_HOME` value for `<session home>`. The channel ID selects the folder under `<session home>/.legion/channels/telegram/`.
 
 Legion reads the bot token from the selected folder's `.env` in-process and keeps it out of the output. It compares the five fixed commands against the bot's default menu and the menu for each chat in `access.json` under `allowFrom`. A chat-specific menu takes precedence over the private-chat menu the Telegram plugin sets on startup. Legion updates only scopes that differ and ends with `set: telegram menu` or `skip: telegram menu (already done)`.
 

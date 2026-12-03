@@ -1,6 +1,5 @@
 import json
 import logging
-import os
 import re
 import sys
 from collections.abc import Callable, Iterator
@@ -18,16 +17,14 @@ from pydantic import (
     ValidationError,
 )
 
-from legion.core import _settings_io
 from legion.core._home import (
     channel_folder,
-    home_path,
     legion_home,
-    resolve_directory,
+    owner_path_safe,
 )
 from legion.core._http import https_client
 from legion.core._settings_models import NAME_PATTERN
-from legion.services.channels._channel import require_agent
+from legion.services.channels._channel import _descriptor
 
 MESSAGE_LIMIT = 4096
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
@@ -111,7 +108,14 @@ class TelegramError(Exception):
 def bot_folder(channel: str, home: Optional[Path] = None) -> Path:
     if not re.fullmatch(NAME_PATTERN, channel):
         raise TelegramError(f"bad channel id '{channel}'")
-    return channel_folder("telegram", channel, legion_home(home))
+    state = (_descriptor("telegram").state or {}).get("codex")
+    if state is None:
+        raise TelegramError("Telegram channel state is not configured")
+    root = legion_home(home)
+    folder = channel_folder(state.folder, channel, root)
+    if not owner_path_safe(folder, root):
+        raise TelegramError(f"{folder} contains a link; use a real folder")
+    return folder
 
 
 def _token_from_file(env_file: Path) -> str | None:
@@ -125,7 +129,15 @@ def _token_from_file(env_file: Path) -> str | None:
 
 
 def read_token(channel: str, home: Optional[Path] = None) -> str:
-    token = _token_from_file(bot_folder(channel, home) / ".env")
+    root = legion_home(home)
+    folder = bot_folder(channel, root)
+    path = folder / ".env"
+    if not owner_path_safe(path, root):
+        raise TelegramError(f"{path} contains a link; use a real file")
+    try:
+        token = _token_from_file(path)
+    except (OSError, UnicodeError):
+        raise TelegramError(f"cannot read the bot token from {path}") from None
     if token is not None:
         if not _BOT_TOKEN.fullmatch(token):
             raise TelegramError(f"the bot token for channel '{channel}' has a wrong format")
@@ -191,18 +203,7 @@ def call_bot(token: str, method: str, fields: dict[str, str], files: list[tuple[
     return reply.result
 
 
-def _menu_folder(account: str | None, home: Path) -> Path:
-    if account is not None:
-        agent = require_agent(_settings_io.load(home), account)
-        return resolve_directory(home_path(agent.config_dir, home) / "channels" / "telegram")
-    if state := os.environ.get("TELEGRAM_STATE_DIR"):
-        return resolve_directory(home_path(state, home))
-    config = home_path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude", home)
-    return resolve_directory(config / "channels" / "telegram")
-
-
-def _menu_scopes(folder: Path) -> list[dict[str, str | int]]:
-    path = folder / "access.json"
+def _menu_scopes(path: Path) -> list[dict[str, str | int]]:
     try:
         access = _MenuAccess.model_validate_json(path.read_text(encoding="utf-8"), strict=True)
         chat_ids = dict.fromkeys(map(int, access.allow_from))
@@ -223,18 +224,12 @@ def _menu_call(token: str, method: str, fields: dict[str, str]) -> JsonValue:
         raise TelegramError(f"{method} failed ({reason})") from None
 
 
-def menu(account: str | None, home: Path) -> str:
-    folder = _menu_folder(account, home)
-    env_file = folder / ".env"
-    try:
-        token = _token_from_file(env_file)
-    except (OSError, UnicodeError):
-        raise TelegramError(f"cannot read the bot token from {env_file}") from None
-    if not token:
-        raise TelegramError(f"no bot token in {env_file}")
-    if not _BOT_TOKEN.fullmatch(token):
-        raise TelegramError(f"the bot token in {env_file} has a wrong format")
-    scopes = _menu_scopes(folder)
+def menu(channel: str, home: Path) -> str:
+    access = bot_folder(channel, home) / "access.json"
+    if not owner_path_safe(access, home):
+        raise TelegramError(f"{access} contains a link; use a real file")
+    token = read_token(channel, home)
+    scopes = _menu_scopes(access)
     commands = json.dumps(_MENU_COMMANDS)
     changed = False
     print("checking: telegram menu", flush=True)

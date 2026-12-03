@@ -8,6 +8,7 @@ from pathlib import Path
 
 import psutil
 import pytest
+from app_fakes import make_link
 from cli_runner import run
 from launcher_fakes import (
     WINDOWS,
@@ -18,7 +19,7 @@ from launcher_fakes import (
 )
 from settings_fakes import save_settings
 
-from legion.core import _home, _stop_event
+from legion.core import _home, _stop_event, _validate
 from legion.core._lease_record import lease_path
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts._account_command import account_command
@@ -65,7 +66,7 @@ def test_account_command_uses_custom_command(tmp_path: Path) -> None:
     command = account_command(agent("codex-a", tmp_path / "config", command=str(custom)), tmp_path)
     assert command.program == custom
     assert command.words(["--version"]) == [str(custom), "--version"]
-    assert command.set_env == {"CODEX_HOME": str(tmp_path / "config"), "LEGION_HOME": str(tmp_path)}
+    assert command.set_env == {"CODEX_HOME": str(tmp_path / "config"), "LEGION_HOME": str(tmp_path), "TELEGRAM_STATE_DIR": str(tmp_path / ".legion/channels/telegram/.none")}
 
 
 def test_account_command_stock_when_unset(tmp_path: Path, stock: Path) -> None:
@@ -100,6 +101,93 @@ def test_environment_drops_legions_own_virtual_environment_and_keeps_the_callers
     assert "VIRTUAL_ENV" not in environment
     assert environment["CODEX_HOME"] == str(tmp_path / "config")
     assert command.environment({"OWN": "1"}) == {"OWN": "1", **command.set_env}
+
+
+def test_fixture_descriptor_with_unrelated_variable_names_is_stripped_even_when_not_selected(stock: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    skills = tmp_path / "plugin/skills"
+    shutil.copytree(_validate.PLUGIN_ROOT / "skills", skills)
+    fixture = Path(__file__).resolve().parents[2] / "fixtures/channels/legion-fixture-renamed"
+    shutil.copytree(fixture, skills / fixture.name)
+    descriptor = skills / fixture.name / "channel.json"
+    data = json.loads(descriptor.read_text(encoding="utf-8"))
+    data["state"]["claude"]["remove"] = ["OTHER_RECEIVER_SECRET"]
+    descriptor.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", skills.parent)
+
+    command = account_command(agent("codex-a", tmp_path / "config", command=str(stock)), tmp_path)
+    environment = command.environment({"fixture_CLAUDE_dir": "decoy", "fixture_codex_dir": "decoy", "other_RECEIVER_secret": "decoy", "KEEP": "yes"})
+    assert environment == {
+        "FIXTURE_CODEX_DIR": str(tmp_path / ".legion/channels/fixture-renamed/.none"),
+        "TELEGRAM_STATE_DIR": str(tmp_path / ".legion/channels/telegram/.none"),
+        "CODEX_HOME": str(tmp_path / "config"),
+        "LEGION_HOME": str(tmp_path),
+        "KEEP": "yes",
+    }
+
+
+@pytest.mark.parametrize("member", [False, True])
+def test_every_launch_path_strips_all_descriptor_state_names_case_insensitively(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], member: bool) -> None:
+    fake = tmp_path / "record.py"
+    fake.write_text(
+        "import json, os, sys\nprint(json.dumps([os.environ.get('TELEGRAM_STATE_DIR'), any(key.upper() == 'TELEGRAM_BOT_TOKEN' for key in os.environ), sys.argv[1:]]))",
+        encoding="utf-8",
+    )
+    save_agents(tmp_path, agent("codex-a", tmp_path / "config", command=sys.executable))
+    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "decoy"))
+    monkeypatch.setenv("telegram_bot_token", "123:decoy")
+    if member:
+        monkeypatch.setenv("LEGION_ROLE", "member")
+    assert run(["--home", str(tmp_path), "run", "--account", "codex-a", "--", str(fake), "--version"]) == 0
+    assert json.loads(capfd.readouterr().out) == [str(tmp_path / ".legion/channels/telegram/.none"), False, ["--version"]]
+
+
+def test_contaminated_none_folder_refuses_and_keeps_its_files(stock: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    save_agents(tmp_path, agent("codex-a", tmp_path / "config", command=str(stock)))
+    folder = tmp_path / ".legion/channels/telegram/.none"
+    folder.mkdir(parents=True)
+    decoy = folder / ".env"
+    decoy.write_text("TELEGRAM_BOT_TOKEN=123:decoy", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.write_text("keep", encoding="utf-8")
+    assert run(["--home", str(tmp_path), "run", "--account", "codex-a", "--version"]) == 1
+    captured = capsys.readouterr()
+    assert f"{folder} must be empty; move its files out by hand" in captured.err
+    assert captured.out == ""
+    assert decoy.read_text(encoding="utf-8") == "TELEGRAM_BOT_TOKEN=123:decoy"
+    assert outside.read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.parametrize("item", ["channel", "token", "none"])
+def test_linked_channel_folder_none_folder_or_token_file_refuses_before_start(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, item: str) -> None:
+    real_which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name: None if name == "wt" else real_which(name))
+    fake = fake_cli(tmp_path / "bin", "claude", "CLAUDE_CONFIG_DIR")
+    launch = guardian_launch(tmp_path, "claude-a", ["--version"])
+    binding = {"id": "main", "kind": "telegram", "guardian": launch.guardian, "target": "42"}
+    configured = Agent.model_validate({"id": "claude-a", "tool": "claude", "configDir": "~/config", "command": str(fake)})
+    save_settings(tmp_path, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [configured], "channels": [binding]}))
+    parent = tmp_path / ".legion/channels/telegram"
+    parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    token = outside / ".env"
+    token.touch()
+    try:
+        if item == "token":
+            (parent / "main").mkdir()
+            (parent / "main/.env").symlink_to(token)
+        else:
+            make_link(parent / ("main" if item == "channel" else ".none"), outside)
+    except OSError as error:
+        pytest.skip(f"symlinks unavailable: {error}")
+    args = ["--home", str(tmp_path), "--repo", str(tmp_path), "--account", "claude-a"]
+    if item == "none":
+        args += ["--no-channel"]
+    assert run(args) == 1
+    output = capsys.readouterr()
+    assert "link" in output.err
+    assert "arg=--version" not in output.out
+    assert list(outside.iterdir()) == [token]
 
 
 @pytest.mark.usefixtures("stock")

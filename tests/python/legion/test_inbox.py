@@ -134,6 +134,8 @@ def fake_wrapper(inbox_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPat
         "    file.write(json.dumps(sys.argv[1:]))\n"
         "with open(os.environ['LEGION_TEST_ARGV'] + '.home', 'a', encoding='utf-8') as file:\n"
         "    file.write(os.environ.get('CODEX_HOME', ''))\n"
+        "with open(os.environ['LEGION_TEST_ARGV'] + '.channel', 'w', encoding='utf-8') as file:\n"
+        "    json.dump([os.environ.get('TELEGRAM_STATE_DIR'), any(name.upper() == 'TELEGRAM_BOT_TOKEN' for name in os.environ)], file)\n"
         "print('wrapper output', flush=True)\n"
         "print('wrapper error', file=sys.stderr, flush=True)\n"
         "sys.exit(int(os.environ['LEGION_TEST_QUEUE_EXIT']))\n",
@@ -181,6 +183,8 @@ def without_pwsh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_send_nudges_lease_account_once(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "decoy"))
+    monkeypatch.setenv("telegram_bot_token", "123:decoy")
     calls: list[Optional[float]] = []
     real_run = _inbox.run_command
 
@@ -199,6 +203,7 @@ def test_send_nudges_lease_account_once(inbox_home: Path, repo: Path, fake_wrapp
         "New legion inbox message from repo-a; read it as the legion-overseer inbox reference describes (inbox.md).",
     ]
     assert Path(f"{fake_wrapper}.home").read_text(encoding="utf-8") == str(tmp_path / CODEX_HOME)
+    assert json.loads(Path(f"{fake_wrapper}.channel").read_text(encoding="utf-8")) == [str(tmp_path / ".legion/channels/telegram/.none"), False]
     assert len(calls) == 1
     assert 0 < (calls[0] or 0) <= 15
     output = capsys.readouterr()

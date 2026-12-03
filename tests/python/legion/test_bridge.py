@@ -1,16 +1,122 @@
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from lease_fakes import register_launch
+from cli_runner import run as cli
 
-from legion.services.channels import _bridge
+from legion.core._home import run_folder
+from legion.core._launch_record import launch_path, publish_launch
+from legion.services.channels import _bridge, _telegram
 from legion.services.channels._telegram import TelegramError, parse_updates
-from legion.services.repository import _lease
 
 BOT_KEY = "123456:secret-token"
+LAUNCH_ID = "a" * 32
+
+
+def write_registration(home: Path, repo: Path, pid: int, tool: str = "codex", guardian: str = "fixture") -> Path:
+    path = run_folder(home) / f"{pid}.pid"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join((str(pid), tool, "account-a", LAUNCH_ID, guardian, str(repo))), encoding="utf-8")
+    return path
+
+
+def own_launch(home: Path, repo: Path, *, pid: int | None = None, tool: str = "codex", guardian: str = "fixture", channel: str = "main") -> Path:
+    settings = home / ".legion/configuration/personalisation.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(
+        '{"schemaVersion":1,"agents":[],"channels":[{"id":"main","kind":"telegram","target":"42","guardian":"fixture"}]}',
+        encoding="utf-8",
+    )
+    registration = write_registration(home, repo, os.getpid() if pid is None else pid, tool, guardian)
+    publish_launch(launch_path(home, LAUNCH_ID), tool, "account-a", guardian=guardian, repo=repo, channel=channel)
+    return registration
+
+
+def bridge_words(home: Path, repo: Path) -> list[str]:
+    return ["--home", str(home), "telegram", "bridge", "--channel", "main", "--repo", str(repo), "--launch", LAUNCH_ID]
+
+
+@pytest.mark.parametrize("case", ["missing", "dead", "wrong-tool", "wrong-repo", "foreign", "console-only"])
+def test_bridge_refuses_missing_dead_wrong_tool_wrong_repo_foreign_guardian_or_console_only_launch_before_the_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str
+) -> None:
+    registration = own_launch(
+        tmp_path,
+        tmp_path / "other" if case == "wrong-repo" else tmp_path,
+        pid=4294967295 if case == "dead" else None,
+        tool="claude" if case == "wrong-tool" else "codex",
+        guardian="other" if case == "foreign" else "fixture",
+        channel="" if case == "console-only" else "main",
+    )
+    if case == "missing":
+        registration.unlink()
+    monkeypatch.setattr(_telegram, "call_bot", lambda *_args: pytest.fail("unowned bridge tried polling"))
+    assert cli(bridge_words(tmp_path, tmp_path)) == 5
+    assert "does not own channel 'main'" in capsys.readouterr().err
+    assert not (tmp_path / ".legion/channels").exists()
+
+
+@pytest.mark.parametrize(("case", "expected"), [("bot.pid", 3), ("bridge.pid", 3), ("unreadable", 5), (409, 3), (401, 4)])
+def test_bridge_conflict_and_unauthorized_have_distinct_exits(
+    tmp_path: Path, bot_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: int | str, expected: int
+) -> None:
+    own_launch(tmp_path, tmp_path)
+    if case == "unreadable":
+        (bot_folder / "bot.pid").mkdir()
+    elif isinstance(case, str):
+        (bot_folder / case).write_text(str(os.getpid()), encoding="utf-8")
+
+    def post(*_args: object) -> Any:
+        assert isinstance(case, int)
+        raise TelegramError("fixture API error", case)
+
+    monkeypatch.setattr(_telegram, "call_bot", post)
+    assert cli(bridge_words(tmp_path, tmp_path)) == expected
+    assert capsys.readouterr().err.startswith("telegram: ")
+    if case != "bridge.pid":
+        assert not (bot_folder / "bridge.pid").exists()
+
+
+@pytest.mark.parametrize("loss", ["dead", "replaced", "transient"])
+def test_bridge_rechecks_the_launch_after_a_poll(tmp_path: Path, bot_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], loss: str) -> None:
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)"])
+    registration = own_launch(tmp_path, tmp_path, pid=child.pid)
+    claim = bot_folder / "bridge.pid"
+    calls = []
+    try:
+
+        def post(*_args: object) -> Any:
+            calls.append("getUpdates")
+            assert calls == ["getUpdates"]
+            assert claim.read_text(encoding="utf-8") == str(os.getpid())
+            child.kill()
+            child.wait(timeout=5)
+            if loss == "replaced":
+                registration.unlink()
+                write_registration(tmp_path, tmp_path, os.getpid())
+                # A newer claim must not be removed by the old bridge's cleanup.
+                claim.write_text(str(child.pid), encoding="utf-8")
+            if loss == "transient":
+                raise TelegramError("fixture network error", 0)
+            return [update(1)]
+
+        monkeypatch.setattr(_telegram, "call_bot", post)
+        assert cli(bridge_words(tmp_path, tmp_path)) == 5
+        assert "does not own channel 'main'" in capsys.readouterr().err
+        assert calls == ["getUpdates"]
+        assert not list((tmp_path / ".legion/inbox").rglob("*.json"))
+        if loss == "replaced":
+            assert claim.read_text(encoding="utf-8") == str(child.pid)
+        else:
+            assert not claim.exists()
+    finally:
+        if child.poll() is None:
+            child.kill()
+        child.wait(timeout=5)
 
 
 @pytest.fixture
@@ -50,12 +156,13 @@ class Script:
         return reply
 
 
-def run(repo: Path, script: Script, delivered: list[tuple[str, str]], alive: Any = lambda _pid: False, sleeps: Optional[list[float]] = None) -> int:
+def run(repo: Path, script: Script, delivered: list[tuple[str, str]], sleeps: Optional[list[float]] = None) -> int:
     def deliver(_repo: Path, sender: str, text: str) -> None:
         delivered.append((sender, text))
 
     pauses = sleeps if sleeps is not None else []
-    return _bridge.run("main", repo, post=script, alive=alive, deliver=deliver, sleep=pauses.append)
+    own_launch(repo, repo)
+    return _bridge.run("main", repo, LAUNCH_ID, post=script, deliver=deliver, sleep=pauses.append, home=repo)
 
 
 @pytest.mark.usefixtures("bot_folder")
@@ -86,7 +193,7 @@ def test_name_falls_back_to_first_name(tmp_path: Path) -> None:
 
 def test_conflict_exits_with_one_line(bot_folder: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     script = Script(TelegramError("Conflict: terminated by other getUpdates request", 409))
-    assert run(tmp_path, script, []) == 1
+    assert run(tmp_path, script, []) == 3
     assert capsys.readouterr().err == "telegram: another program is polling this bot (Conflict: terminated by other getUpdates request)\n"
     assert not (bot_folder / "bridge.pid").exists()
 
@@ -114,34 +221,8 @@ def test_a_malformed_result_backs_off_without_showing_the_token(tmp_path: Path, 
     assert (str(caught.value), caught.value.__cause__, caught.value.__context__) == ("Telegram sent an unexpected reply to getUpdates", None, None)
 
 
-@pytest.mark.parametrize("name", ["bridge.pid", "bot.pid"])
-def test_waits_for_previous_poller_then_delivers_to_the_new_receiver(bot_folder: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, name: str) -> None:
-    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path))
-    assert _lease.take(tmp_path, tmp_path) == "lease taken"
-    (bot_folder / name).write_text("4242", encoding="utf-8")
-    winner = register_launch(tmp_path, "codex", "winner")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", winner)
-    monkeypatch.setenv("CODEX_THREAD_ID", "winning-thread")
-    assert _lease.take(tmp_path, tmp_path).startswith("lease taken, replacing")
-    script = Script([update(1)], KeyboardInterrupt())
-    delivered: list[tuple[str, str]] = []
-    previous_open = True
-
-    def close_previous(_seconds: float) -> None:
-        nonlocal previous_open
-        assert previous_open
-        assert script.calls == []
-        assert _lease.require_holder(tmp_path).launch_id == winner
-        assert (bot_folder / name).read_text(encoding="utf-8") == "4242"
-        previous_open = False
-
-    assert _bridge.run("main", tmp_path, post=script, alive=lambda pid: previous_open and pid == 4242, deliver=lambda _repo, sender, text: delivered.append((sender, text)), sleep=close_previous) == 0
-    assert "waiting" in capsys.readouterr().err
-    assert delivered == [("telegram", "telegram chat_id=42 message_id=10 user=ann\nhello")]
-
-
 def test_stale_pid_files_do_not_block_and_pid_file_is_removed(bot_folder: Path, tmp_path: Path) -> None:
-    (bot_folder / "bridge.pid").write_text("4242", encoding="utf-8")
+    (bot_folder / "bridge.pid").write_text("4294967295", encoding="utf-8")
     (bot_folder / "bot.pid").write_text("not a number", encoding="utf-8")
     seen: list[str] = []
 
@@ -157,7 +238,7 @@ def test_stale_pid_files_do_not_block_and_pid_file_is_removed(bot_folder: Path, 
 
 def test_missing_bot_folder_is_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    assert run(tmp_path, Script(), []) == 1
+    assert run(tmp_path, Script(), []) == 5
     assert "no bot token" in capsys.readouterr().err
 
 
@@ -191,12 +272,16 @@ def test_disabled_policy_delivers_nothing(bot_folder: Path, tmp_path: Path) -> N
     assert delivered == []
 
 
-def test_pid_file_is_claimed_exclusively(tmp_path: Path) -> None:
-    path = tmp_path / "bridge.pid"
-    assert _bridge._claim_pid_file(path, lambda _pid: False)
-    assert path.read_text(encoding="utf-8") == str(os.getpid())
-    assert not _bridge._claim_pid_file(path, lambda _pid: True)
-    assert path.read_text(encoding="utf-8") == str(os.getpid())
-    path.write_text("4242", encoding="utf-8")
-    assert _bridge._claim_pid_file(path, lambda pid: pid != 4242)
-    assert path.read_text(encoding="utf-8") == str(os.getpid())
+def test_pid_file_is_claimed_exclusively(tmp_path: Path, bot_folder: Path) -> None:
+    own_launch(tmp_path, tmp_path)
+    path = bot_folder / "bridge.pid"
+
+    def post(*_args: object) -> Any:
+        competing = Script()
+        assert _bridge.run("main", tmp_path, LAUNCH_ID, post=competing, home=tmp_path) == 3
+        assert not competing.calls
+        assert path.read_text(encoding="utf-8") == str(os.getpid())
+        raise KeyboardInterrupt
+
+    assert _bridge.run("main", tmp_path, LAUNCH_ID, post=post, home=tmp_path) == 0
+    assert not path.exists()

@@ -56,6 +56,7 @@ def main() -> int:
         "folder": str(Path.cwd()),
         "stdin": sys.stdin.read(),
         "config": {key: os.environ.get(key) for key in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "AZURE_CONFIG_DIR")},
+        "telegram": [os.environ.get("TELEGRAM_STATE_DIR"), any(name.upper() == "TELEGRAM_BOT_TOKEN" for name in os.environ)],
     }
     # Keep only the variables asserted by the Foundry tests; the parent may carry credentials.
     names = (

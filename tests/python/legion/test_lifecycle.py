@@ -1758,6 +1758,7 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
             channel = str(lifecycle.home / ".legion/channels/telegram/main")
         elif tool_id == "codex":
             assert resumed[:-1] == ["resume", FAKE_SESSION, *extra]
+            channel = str(lifecycle.home / ".legion/channels/telegram/.none")
             replacement = read_json(repo / ".legion/temp/overseer.lock")
             assert replacement["launchId"] != (repo / "codex-ready").read_text(encoding="ascii")
             assert replacement["session"] == FAKE_SESSION

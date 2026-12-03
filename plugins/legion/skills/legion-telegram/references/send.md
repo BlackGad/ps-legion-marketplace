@@ -30,11 +30,11 @@ Check the attachment exists first. Inspect delivery evidence for each resolved t
 
 ## Legion sender
 
-Use the configured channel ID and its `target`. An incoming inbox message can supply an optional reply or reaction message ID when it belongs to that same target. Pass `--format` on every send using the profile's format. Check stdout, stderr and the exit code.
+Use the configured channel ID and its `target`. Use the session's `LEGION_HOME` value for `<session home>`. An incoming inbox message can supply an optional reply or reaction message ID when it belongs to that same target. Pass `--format` on every send using the profile's format. Check stdout, stderr and the exit code.
 
 ```text
-legion telegram send --channel <id> --chat <chat id> --text <text> --format <text|markdownv2> [--reply-to <message id>] [--file <path>]...
-legion telegram react --channel <id> --chat <chat id> --message <message id> --emoji <emoji>
+legion --home <session home> telegram send --channel <id> --chat <chat id> --text <text> --format <text|markdownv2> [--reply-to <message id>] [--file <path>]...
+legion --home <session home> telegram react --channel <id> --chat <chat id> --message <message id> --emoji <emoji>
 ```
 
 `send` prints the sent message IDs and splits text over 4096 characters. Confirm delivery for each destination from those IDs and a successful exit, or from the plugin's returned message IDs. Record any failed or partial delivery using the available result and tell the owner on the console or another authorized channel that works.

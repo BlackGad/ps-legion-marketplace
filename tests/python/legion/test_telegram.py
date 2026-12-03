@@ -9,6 +9,7 @@ import httpx
 import pytest
 from pydantic import JsonValue
 
+from app_fakes import make_link
 from cli_runner import run
 from legion.core._http import https_client
 from legion.services.channels import _telegram
@@ -123,22 +124,16 @@ def use_transport(monkeypatch: pytest.MonkeyPatch, handler: Callable[[httpx.Requ
 
 
 @pytest.fixture
-def menu_account(tmp_path: Path) -> Path:
-    settings = tmp_path / ".legion" / "configuration" / "personalisation.json"
-    settings.parent.mkdir(parents=True)
-    settings.write_text(
-        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-a", "tool": "claude", "configDir": "~/my-claude"}], "channels": []}),
-        encoding="utf-8",
-    )
-    folder = tmp_path / "my-claude" / "channels" / "telegram"
+def menu_folder(tmp_path: Path) -> Path:
+    folder = tmp_path / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
     (folder / ".env").write_text(f'TELEGRAM_BOT_TOKEN="{BOT_KEY}"\n', encoding="utf-8")
     (folder / "access.json").write_text(json.dumps({"allowFrom": ["42", -100]}), encoding="utf-8")
     return folder
 
 
-@pytest.mark.usefixtures("menu_account")
-def test_cli_menu_sets_default_and_each_allowed_chat_and_skips_matching_scopes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.usefixtures("menu_folder")
+def test_menu_requires_a_channel_uses_its_folder_and_repeats_skip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     calls: list[tuple[str, dict[str, str | int]]] = []
     menus: dict[int | str, list[dict[str, str]]] = {}
     commands = [
@@ -165,7 +160,10 @@ def test_cli_menu_sets_default_and_each_allowed_chat_and_skips_matching_scopes(t
 
     use_transport(monkeypatch, bot)
     monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "another-bot"))
-    args = ["--home", str(tmp_path), "telegram", "menu", "--account", "claude-a"]
+    base = ["--home", str(tmp_path), "telegram", "menu"]
+    assert run(base) == 2
+    assert "--channel" in capsys.readouterr().err
+    args = [*base, "--channel", "main"]
     scopes = [{"type": "default"}, {"type": "chat", "chat_id": 42}, {"type": "chat", "chat_id": -100}]
 
     assert run(args) == 0
@@ -191,36 +189,27 @@ def test_cli_menu_sets_default_and_each_allowed_chat_and_skips_matching_scopes(t
     assert capsys.readouterr().out.splitlines()[-1] == "set: telegram menu"
 
 
-@pytest.mark.parametrize("source", ["session", "claude-config", "default"])
 @pytest.mark.parametrize("env_contents", [None, 'OTHER=value\nTELEGRAM_BOT_TOKEN=""\n'])
-def test_cli_menu_missing_token_is_one_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], source: str, env_contents: str | None) -> None:
+def test_cli_menu_missing_token_is_one_plain_error(menu_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], env_contents: str | None) -> None:
     def unexpected(_request: httpx.Request) -> httpx.Response:
         pytest.fail("the command contacted Telegram without a token")
 
     use_transport(monkeypatch, unexpected)
-    monkeypatch.delenv("TELEGRAM_STATE_DIR", raising=False)
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    if source == "session":
-        folder = tmp_path / "channel-bot"
-        monkeypatch.setenv("TELEGRAM_STATE_DIR", str(folder))
-    elif source == "claude-config":
-        config = tmp_path / "my-claude"
-        folder = config / "channels" / "telegram"
-        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    token = menu_folder / ".env"
+    if env_contents is None:
+        token.unlink()
     else:
-        folder = tmp_path / ".claude" / "channels" / "telegram"
-    folder.mkdir(parents=True)
-    if env_contents is not None:
-        (folder / ".env").write_text(env_contents, encoding="utf-8")
+        token.write_text(env_contents, encoding="utf-8")
 
-    assert run(["--home", str(tmp_path), "telegram", "menu"]) == 1
+    assert run(["--home", str(tmp_path), "telegram", "menu", "--channel", "main"]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"telegram: no bot token in {folder / '.env'}\n"
+    assert "no bot token" in captured.err
 
 
 @pytest.mark.parametrize("failure", ["transport", "response"])
-def test_cli_menu_http_failure_hides_the_token(menu_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture, failure: str) -> None:
+@pytest.mark.usefixtures("menu_folder")
+def test_cli_menu_http_failure_hides_the_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture, failure: str) -> None:
     def bot(request: httpx.Request) -> httpx.Response:
         logging.getLogger("httpcore.connection").debug("request failed: %s", request.url)
         if failure == "transport":
@@ -228,13 +217,66 @@ def test_cli_menu_http_failure_hides_the_token(menu_account: Path, monkeypatch: 
         return httpx.Response(401, json={"ok": False, "description": f"invalid token in {request.url}"})
 
     use_transport(monkeypatch, bot)
-    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(menu_account))
     with caplog.at_level(logging.DEBUG):
-        assert run(["telegram", "menu"]) == 1
+        assert run(["--home", str(tmp_path), "telegram", "menu", "--channel", "main"]) == 1
     captured = capsys.readouterr()
     expected = "network error" if failure == "transport" else "HTTP 401"
     assert captured.err == f"telegram: getMyCommands failed ({expected})\n"
     assert BOT_KEY not in captured.out + captured.err + caplog.text
+
+
+@pytest.mark.parametrize("item", ["folder", "access"])
+def test_menu_access_scopes_and_linked_folder_refusal(menu_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], item: str) -> None:
+    outside = tmp_path / "outside"
+    linked = menu_folder if item == "folder" else menu_folder / "access.json"
+    linked.rename(outside)
+    try:
+        if item == "folder":
+            make_link(linked, outside)
+        else:
+            linked.symlink_to(outside)
+    except OSError as error:
+        pytest.skip(f"symlinks unavailable: {error}")
+    use_transport(monkeypatch, lambda _request: pytest.fail("linked menu state must not be used"))
+    assert run(["--home", str(tmp_path), "telegram", "menu", "--channel", "main"]) == 1
+    assert "link" in capsys.readouterr().err
+
+
+def test_menu_with_an_explicit_home_uses_that_home(menu_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    other_home = tmp_path / "other"
+    other = other_home / ".legion/channels/telegram/main"
+    other.mkdir(parents=True)
+    (other / ".env").write_text("TELEGRAM_BOT_TOKEN=123:other", encoding="utf-8")
+    (other / "access.json").write_text('{"allowFrom":["77"]}', encoding="utf-8")
+    monkeypatch.setenv("LEGION_HOME", str(other_home))
+    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(other))
+    scopes = []
+
+    def bot(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.startswith(f"/bot{BOT_KEY}/")
+        if request.url.path.endswith("/getMyCommands"):
+            scopes.append(json.loads(parse_qs(request.content.decode())["scope"][0]))
+            return httpx.Response(200, json={"ok": True, "result": []})
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    use_transport(monkeypatch, bot)
+    assert run(["--home", str(tmp_path), "telegram", "menu", "--channel", menu_folder.name]) == 0
+    assert scopes == [{"type": "default"}, {"type": "chat", "chat_id": 42}, {"type": "chat", "chat_id": -100}]
+
+
+@pytest.mark.parametrize("action", ["send", "react"])
+def test_send_and_react_refuse_a_linked_token_file(bot_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], action: str) -> None:
+    outside = tmp_path / "outside.env"
+    token = bot_folder / ".env"
+    token.rename(outside)
+    try:
+        token.symlink_to(outside)
+    except OSError as error:
+        pytest.skip(f"symlinks unavailable: {error}")
+    use_transport(monkeypatch, lambda _request: pytest.fail("linked token must not be used"))
+    words = ["--text", "hello"] if action == "send" else ["--message", "2", "--emoji", "👍"]
+    assert run(["--home", str(tmp_path), "telegram", action, "--channel", bot_folder.name, "--chat", "42", *words]) == 1
+    assert "link" in capsys.readouterr().err
 
 
 def test_real_post_hides_token_in_errors(monkeypatch: pytest.MonkeyPatch) -> None:

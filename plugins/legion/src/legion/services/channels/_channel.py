@@ -7,7 +7,13 @@ from pathlib import Path
 from filelock import FileLock
 
 from legion.core import _settings_io, _stop_event
-from legion.core._home import guardian_profile, guardians_lock, home_path
+from legion.core._home import (
+    channel_folder,
+    guardian_profile,
+    guardians_lock,
+    home_path,
+    settings_path,
+)
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -44,6 +50,9 @@ def bot_folder_line(channel_id: str, ready: bool, setup: str) -> str:
 def add(home: Path, channel_id: str, kind: str, target: str, guardian: str) -> str:
     if not re.fullmatch(NAME_PATTERN, channel_id):
         raise ChannelError(f"id '{channel_id}' must match ^{NAME_PATTERN}$")
+    path = settings_path(home)
+    if not path.is_file():
+        raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
     with FileLock(guardians_lock(home)), _settings_io.writer(home):
         settings = _settings_io.load(home)
         _descriptor(kind)
@@ -64,6 +73,9 @@ def add(home: Path, channel_id: str, kind: str, target: str, guardian: str) -> s
 
 
 def remove(home: Path, channel_id: str) -> str:
+    path = settings_path(home)
+    if not path.is_file():
+        raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
     with FileLock(guardians_lock(home)), _settings_io.writer(home):
         settings = _settings_io.load_unchecked(home)
         kept = [channel for channel in settings.channels if channel.id != channel_id]
@@ -103,6 +115,6 @@ def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
     if state is not None:
         for row in settings.channels:
             if row.kind == kind:
-                token = home / ".legion" / state.folder / row.id / state.token_file
+                token = channel_folder(state.folder, row.id, home) / state.token_file
                 lines.append(bot_folder_line(row.id, token.is_file(), state.setup))
     return lines

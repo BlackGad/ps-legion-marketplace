@@ -134,11 +134,22 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
 # Runs the account in this terminal and returns its exit code; Ctrl+C goes to the account's program, not to legion.
 # While it runs, this process is registered for the stop event. When the program prints a session id, it is repeated
 # on stderr at the end, so the overseer can record it and resume the session later.
-def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional[Path] = None, environment: Optional[Mapping[str, str]] = None, guardian: str = "", launch_id: str = "") -> int:
+def run_account(
+    account: str,
+    arguments: list[str],
+    home: Path,
+    *,
+    cwd: Optional[Path] = None,
+    environment: Optional[Mapping[str, str]] = None,
+    guardian: str = "",
+    launch_id: str = "",
+    channels: Mapping[str, Path] | None = None,
+    before_start: Callable[[dict[str, str]], None] | None = None,
+) -> int:
     agent = next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
-    command = account_command(agent, home)
+    command = account_command(agent, home, channels=channels)
     child_env = command.environment(environment)
     member = is_member(child_env)
     arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=bool(guardian), member=member, launch_id=launch_id)
@@ -177,6 +188,8 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
                 started = datetime.now(UTC)
                 if launch is not None and not guardian:
                     publish_launch(launch, agent.tool, agent.id, guardian="", repo=cwd, channel="")
+                if before_start is not None:
+                    before_start(child_env)
                 child = subprocess.Popen(line, cwd=cwd, env=child_env, stdout=stdout, stderr=stderr)
                 with suppress(psutil.Error, OSError):
                     identity = psutil.Process(child.pid)

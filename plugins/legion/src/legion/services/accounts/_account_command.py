@@ -6,11 +6,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from legion.core._home import full_path, home_path
+from legion.core._home import (
+    channel_folder,
+    full_path,
+    home_path,
+    owner_path_safe,
+)
 from legion.core._run import launch_environment
-from legion.core._settings_models import Agent
+from legion.core._settings_models import Agent, ChannelDescriptor
+from legion.core._validate import load_descriptors
 from legion.services.accounts._accounts import get_tool
-from legion.services.accounts._launchers import command_prefix, target
+from legion.services.accounts._launchers import LauncherError, command_prefix, target
 from legion.services.foundry import recipe
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.foundry._types import ProviderFile
@@ -40,19 +46,41 @@ class AccountCommand:
 
     # The caller's environment (by default this process's, without legion's own virtual environment), changed for the account.
     def environment(self, base: Optional[Mapping[str, str]] = None) -> dict[str, str]:
-        environment = dict(launch_environment() if base is None else base)
-        for name in self.clear_env:
-            environment.pop(name, None)
+        clear = {name.casefold() for name in self.clear_env}
+        environment = {name: value for name, value in (launch_environment() if base is None else base).items() if name.casefold() not in clear}
         return environment | self.set_env
 
 
 # The account's own program, or the tool's stock one; the config folder variable comes from the tool, Foundry from its recipe.
-def account_command(agent: Agent, home: Path, *, token_check: Callable[[], AzAccessToken] = check_token) -> AccountCommand:
+def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | None = None, token_check: Callable[[], AzAccessToken] = check_token) -> AccountCommand:
     tool = get_tool(agent.tool)
     program, prefix = command_prefix(target(agent, tool, home))
-    legion_home = {"LEGION_HOME": str(full_path(home))}
+    environment = {"LEGION_HOME": str(full_path(home))}
+    clear: list[str] = []
+    for descriptor in load_descriptors(ChannelDescriptor, "channel.json"):
+        states = descriptor.state or {}
+        for state in states.values():
+            clear.extend((state.variable, *state.remove))
+        state = states.get(agent.tool)
+        if state is None:
+            continue
+        selected = channels.get(descriptor.id) if channels else None
+        folder = selected if selected is not None else channel_folder(state.folder, ".none", home)
+        path = folder if selected is None else folder / state.token_file
+        if not owner_path_safe(path, home):
+            raise LauncherError(f"{path} contains a link; use a real file and folder")
+        if selected is None:
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except FileExistsError:
+                raise LauncherError(f"{folder} must be empty; move its files out by hand") from None
+            if next(folder.iterdir(), None) is not None:
+                raise LauncherError(f"{folder} must be empty; move its files out by hand")
+        elif not path.is_file():
+            raise LauncherError(f"{path} is missing; {state.setup}")
+        environment[state.variable] = str(folder)
     if agent.provider is None:
         folder = full_path(home_path(agent.config_dir, home))
-        return AccountCommand(program, prefix, {tool.config_env: str(folder), **legion_home})
+        return AccountCommand(program, prefix, {tool.config_env: str(folder), **environment}, clear)
     launch = recipe(agent).launch(agent, home, token_check())
-    return AccountCommand(program, prefix, launch.set | legion_home, launch.clear, launch.provider_file, launch.notice)
+    return AccountCommand(program, prefix, launch.set | environment, [*clear, *launch.clear], launch.provider_file, launch.notice)

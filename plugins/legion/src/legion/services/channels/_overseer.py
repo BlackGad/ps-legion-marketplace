@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
@@ -44,7 +45,8 @@ from legion.core._settings_models import (
 
 WINDOWS = sys.platform == "win32"
 SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
-PARENT_VARIABLES = ("NO_COLOR", "TERM", "CLAUDECODE", "CLAUDE_CODE_*", "LEGION_ROLE", "LEGION_TASK", "TELEGRAM_STATE_DIR", "TELEGRAM_BOT_TOKEN")
+PARENT_VARIABLES = ("NO_COLOR", "TERM", "CLAUDECODE", "CLAUDE_CODE_*", "LEGION_ROLE", "LEGION_TASK")
+RESUME_RECEIVER_WAIT = 15
 CONVERSATION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 HANDOFF = Path(".legion/state/handoff.md")
 RESULT = Path(".legion/temp/self-update.log")
@@ -75,9 +77,7 @@ class Launch(BaseModel):
     profile: str | None = None
     saved: LastLaunch | None = None
     environment: dict[str, str] = Field(default_factory=dict)
-    remove: list[str] = Field(default_factory=list)
     channels: dict[str, str] = Field(default_factory=dict)
-    bot_folder: Optional[str] = None
     launch_id: str = Field(default_factory=lambda: uuid.uuid4().hex, pattern=r"^[0-9a-f]{32}$")
 
 
@@ -201,21 +201,15 @@ def _launch(settings: PersonalisationSettings, agent: Agent, channels: tuple[str
     full_home = str(_home.full_path(home))
     launch = Launch(account=agent.id, tool=agent.tool, home=full_home, arguments=[], guardian=guardian, environment={"LEGION_HOME": full_home})
     channel_args: list[str] = []
+    if channels and agent.provider is not None:
+        raise OverseerError(f"account '{agent.id}' runs through Foundry: channels are not available on third-party providers")
     for channel_id in dict.fromkeys(channels):
         binding = _owned_channel(settings, channel_id, guardian)
         descriptor = _channel._descriptor(binding.kind)
         if agent.tool not in descriptor.launch:
             raise OverseerError(f"channel '{binding.id}' does not support tool '{agent.tool}'")
-        if agent.provider is not None:
-            raise OverseerError(f"account '{agent.id}' runs through Foundry: channels are not available on third-party providers")
         launch.channels[binding.kind] = binding.id
         channel_args.extend(descriptor.launch[agent.tool])
-        state = (descriptor.state or {}).get(agent.tool)
-        if state is None:
-            continue
-        folder = Path(full_home) / ".legion" / state.folder / binding.id
-        launch.environment[state.variable] = str(folder)
-        launch.remove.extend(name for name in state.remove if name not in launch.remove)
     if resume:
         launch.arguments.extend(_resume_arguments(agent.tool, session))
     elif agent.tool == "claude" and session:
@@ -227,72 +221,83 @@ def _launch(settings: PersonalisationSettings, agent: Agent, channels: tuple[str
     return launch
 
 
-def _require_token(folder: Path, state: ChannelState) -> None:
+def _require_token(folder: Path, state: ChannelState, home: Path) -> None:
     token = folder / state.token_file
+    if not _home.owner_path_safe(token, home):
+        raise OverseerError(f"{token} contains a link; use a real file and folder")
     if not token.is_file():
         raise OverseerError(f"{token} is missing; {state.setup}")
 
 
-def _check_receiver(path: Path) -> None:
-    try:
-        pid = int(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        return
-    except OSError:
-        raise OverseerError(f"cannot read {path}") from None
-    if _bridge.process_alive(pid):
-        raise OverseerError(f"{path} names live process {pid}. Close that receiver, or delete the file if none runs.")
+def _check_receiver(path: Path, home: Path, deadline: float) -> None:
+    while True:
+        if not _home.owner_path_safe(path, home):
+            raise OverseerError(f"{path} contains a link; use a real file")
+        try:
+            pid = int(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            return
+        except OSError:
+            raise OverseerError(f"cannot read {path}") from None
+        if not _bridge.process_alive(pid):
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise OverseerError(f"{path} names live process {pid}. Close that receiver, or delete the file if none runs.")
+        time.sleep(min(0.2, remaining))
 
 
-def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path) -> None:
+def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path, *, wait_for_receiver: bool) -> dict[str, Path]:
+    if launch.channels and (agent.tool != launch.tool or agent.provider is not None):
+        raise OverseerError(CHANNEL_CHANGED)
+    folders: dict[str, Path] = {}
+    deadline = time.monotonic() + RESUME_RECEIVER_WAIT if wait_for_receiver else 0
     for kind, channel_id in launch.channels.items():
-        if agent.tool != launch.tool or agent.provider is not None:
-            raise OverseerError(CHANNEL_CHANGED)
         if not any(row.id == channel_id and row.kind == kind and row.guardian == launch.guardian for row in settings.channels):
             raise OverseerError(CHANNEL_CHANGED)
         descriptor = _channel._descriptor(kind)
         if agent.tool not in descriptor.launch:
             raise OverseerError(CHANNEL_CHANGED)
-        states = descriptor.state or {}
-        state = states.get(agent.tool)
+        state = (descriptor.state or {}).get(agent.tool)
         if state is not None:
-            folder = home / ".legion" / state.folder / channel_id
-            _require_token(folder, state)
-            if agent.tool == "codex" and kind == "telegram":
-                launch.bot_folder = str(folder)
-        for receiver_tool, filename in (descriptor.receiver_pid_files or {}).items():
-            receiver_state = state or states.get(receiver_tool)
-            if receiver_state is not None:
-                _check_receiver(home / ".legion" / receiver_state.folder / channel_id / filename)
+            folder = _home.channel_folder(state.folder, channel_id, home)
+            _require_token(folder, state, home)
+            for filename in (descriptor.receiver_pid_files or {}).values():
+                _check_receiver(folder / filename, home, deadline)
+            folders[kind] = folder
+    return folders
 
 
 def _environment(launch: Launch) -> dict[str, str]:
-    patterns = (*PARENT_VARIABLES, *launch.remove)
-    environment = {name: value for name, value in _run.launch_environment().items() if not any(fnmatch.fnmatchcase(name.upper(), pattern.upper()) for pattern in patterns)}
+    environment = {name: value for name, value in _run.launch_environment().items() if not any(fnmatch.fnmatchcase(name.upper(), pattern) for pattern in PARENT_VARIABLES)}
     return environment | launch.environment
 
 
-def start_bridge(launch: Launch, repo: Path, home: Path) -> Optional[subprocess.Popen[bytes]]:
-    channel = launch.channels.get("telegram")
-    if channel is None or launch.bot_folder is None:
+def start_bridge(launch: Launch, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str]) -> Optional[subprocess.Popen[bytes]]:
+    folder = folders.get("telegram")
+    if launch.tool != "codex" or folder is None:
         return None
-    command = [sys.executable, "-m", "legion.cli", "--home", str(home), "telegram", "bridge", "--channel", channel, "--repo", str(repo)]
-    folder = Path(launch.bot_folder)
-    with (folder / "bridge.log").open("ab") as output, (folder / "bridge.err").open("ab") as error:
+    channel = launch.channels["telegram"]
+    command = [sys.executable, "-m", "legion.cli", "--home", str(home), "telegram", "bridge", "--channel", channel, "--repo", str(repo), "--launch", launch.launch_id]
+    output_path, error_path = folder / "bridge.log", folder / "bridge.err"
+    for path in (output_path, error_path):
+        if not _home.owner_path_safe(path, home):
+            raise OverseerError(f"{path} contains a link; use a real file")
+    with output_path.open("ab") as output, error_path.open("ab") as error:
         # Inherit the tab's console so closing it also ends the bridge, even without parent cleanup.
-        return subprocess.Popen(command, cwd=repo, env=_environment(launch) | {LAUNCH_ID: launch.launch_id}, stdin=subprocess.DEVNULL, stdout=output, stderr=error)
+        return subprocess.Popen(command, cwd=repo, env=environment | {LAUNCH_ID: launch.launch_id}, stdin=subprocess.DEVNULL, stdout=output, stderr=error)
 
 
-def stop_bridge(process: Optional[subprocess.Popen[bytes]], folder: Path) -> None:
-    if process is None:
-        return
+def stop_bridge(process: subprocess.Popen[bytes], folder: Path, home: Path) -> None:
     # Direct Python bridge has no uv parent or descendants; kill only the process this launch started.
     try:
         process.kill()
         process.wait(timeout=5)
     except ProcessLookupError:
         pass
-    _bridge.release_pid_file(folder / "bridge.pid", process.pid)
+    filenames = _channel._descriptor("telegram").receiver_pid_files or {}
+    if filename := filenames.get("codex"):
+        _bridge.release_pid_file(folder / filename, process.pid, home)
 
 
 def _missing_guardian(repo: Path) -> OverseerError:
@@ -363,7 +368,7 @@ def _save_codex_thread(repo: Path, home: Path, launch: Launch) -> None:
         save_last(repo, home, saved.model_copy(update={"session": thread}), only_if_current=True)
 
 
-def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
+def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, wait_for_receiver: bool = False) -> int:
     if WINDOWS and not in_place:
         # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
         serialized = launch.model_dump_json()
@@ -384,7 +389,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
                 if launch.channels:
                     raise OverseerError(CHANNEL_CHANGED) from None
                 raise
-            _admit_channels(settings, agent, launch, home)
+            folders = _admit_channels(settings, agent, launch, home, wait_for_receiver=wait_for_receiver)
             if assigned is None:
                 for line in _repository.write_guardian(repo, guardian):
                     click.echo(line)
@@ -392,18 +397,27 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
                 _home.create_guardian(home, guardian, launch.profile)
             registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repo_key(repo)))
             receipt = launch_path(home, launch.launch_id)
-            publish_launch(receipt, agent.tool, agent.id, guardian=guardian, repo=repo, channel=launch.channels.get("telegram", ""))
+            publish_launch(receipt, agent.tool, agent.id, guardian=guardian, repo=repo, channel=next(iter(launch.channels.values()), ""))
             registration.callback(receipt.unlink, missing_ok=True)
         if launch.saved is not None:
             save_last(repo, home, launch.saved)
-        for folder in launch.environment.values():
-            Path(folder).mkdir(parents=True, exist_ok=True)
-        process = start_bridge(launch, repo, home)
-        try:
-            code = run_account(launch.account, launch.arguments, home, cwd=repo, environment=_environment(launch), guardian=guardian, launch_id=launch.launch_id)
-        finally:
-            if launch.bot_folder is not None:
-                stop_bridge(process, Path(launch.bot_folder))
+        with ExitStack() as receivers:
+
+            def start_receiver(environment: dict[str, str]) -> None:
+                if process := start_bridge(launch, repo, home, folders, environment):
+                    receivers.callback(stop_bridge, process, folders["telegram"], home)
+
+            code = run_account(
+                launch.account,
+                launch.arguments,
+                home,
+                cwd=repo,
+                environment=_environment(launch),
+                guardian=guardian,
+                launch_id=launch.launch_id,
+                channels=folders,
+                before_start=start_receiver,
+            )
         if agent.tool == "codex":
             _save_codex_thread(repo, home, launch)
         elif code and launch.saved is not None and not _stop_event.stop_raised(home):
@@ -539,7 +553,7 @@ def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None)
         if row.id in selected:
             state = (_channel._descriptor(row.kind).state or {}).get(agent.tool)
             if state is not None:
-                _require_token(home / ".legion" / state.folder / row.id, state)
+                _require_token(_home.channel_folder(state.folder, row.id, home), state, home)
     return saved.model_copy(update={"session": session, "launch_id": uuid.uuid4().hex})
 
 
@@ -590,13 +604,13 @@ def resume_saved(repo: Path, home: Path) -> int:
     launch.arguments[-1] = (
         f"{line} Continue as the overseer. Run `legion lease take` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
     )
-    return start_launch(repo, launch, in_place=True)
+    return start_launch(repo, launch, in_place=True, wait_for_receiver=True)
 
 
 # A regular Windows Terminal tab runs the launch prepared by its parent.
 if __name__ == "__main__":
     try:
         raise SystemExit(start_launch(Path(sys.argv[1]), Launch.model_validate_json(base64.urlsafe_b64decode(sys.argv[2])), in_place=True))
-    except (OverseerError, _channel.ChannelError, _settings_io.SettingsError, _repository.RepositoryError, OSError, ValueError) as error:
+    except (OverseerError, _channel.ChannelError, _launchers.LauncherError, _settings_io.SettingsError, _repository.RepositoryError, OSError, ValueError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         raise SystemExit(1) from None
