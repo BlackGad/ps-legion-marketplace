@@ -1335,7 +1335,9 @@ def test_self_update_check_progress_handles_quotes_in_executable_folder(lifecycl
     with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=self_update_repo, stdin=subprocess.DEVNULL) as launcher:
         assert launcher.wait(timeout=45) == 0
     output = request.read_text(encoding="utf-8")
-    assert re.search(r"^checked: claude plugin list$", output, re.MULTILINE)
+    checked = [line for line in output.splitlines() if line.startswith("checked: ")]
+    assert any(line.startswith("checked: claude plugin list") for line in checked), output
+    assert not any("tools'" in line for line in checked), output
     await_update_result(self_update_repo / ".legion/temp/self-update.log", "timed out waiting for the replacement lease", time.monotonic() + 55)
 
 
