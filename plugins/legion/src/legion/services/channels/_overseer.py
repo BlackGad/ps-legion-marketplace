@@ -21,7 +21,12 @@ import psutil
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, Field, TypeAdapter
 
-from legion.services.channels import _bridge, _channel, _receivers
+from legion.services.channels import (
+    _bridge,
+    _channel,
+    _receivers,
+    _telegram,
+)
 from legion.services.repository import _lease, _repository
 from legion.core import (
     _home,
@@ -381,7 +386,7 @@ def _bridge_worker(launch: Launch, repo: Path, home: Path, folders: dict[str, Pa
     return supervise
 
 
-def _start_receivers(launch: Launch, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str], cleanup: ExitStack) -> None:
+def _start_receivers(launch: Launch, repo: Path, home: Path, settings: PersonalisationSettings, folders: dict[str, Path], environment: dict[str, str], cleanup: ExitStack) -> None:
     if not launch.channels:
         return
     stop = threading.Event()
@@ -397,6 +402,7 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, folders: dict[str, 
         if folder is None or filename is None:
             return
         pid_file = folder / filename
+        binding = _owned_channel(settings, channel, launch.guardian)
 
         def stopping() -> bool:
             return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
@@ -405,6 +411,17 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, folders: dict[str, 
             failed = _receivers.watch_receiver(pid_file, stopping, wait=stop.wait, clock=time.monotonic, home=home)
             if failed and not stopping():
                 click.echo(f"{kind} receiver for channel {channel} stopped; close and reopen this session", err=True)
+                if kind == "telegram":
+                    _telegram.send(
+                        channel,
+                        binding.target,
+                        "Telegram stopped listening for this session; close and reopen it to hear you again.",
+                        "plain",
+                        None,
+                        [],
+                        home=home,
+                        quiet=True,
+                    )
 
         thread = threading.Thread(target=watch)
     else:
@@ -605,7 +622,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, wait_for
                 if launch.pairing is not None:
                     environment[PAIRING] = launch.pairing[1]
                     click.echo(f"starting pairing for channel {launch.pairing[1]} on {launch.account}")
-                _start_receivers(launch, repo, home, folders, environment, receivers)
+                _start_receivers(launch, repo, home, settings, folders, environment, receivers)
 
             code = run_account(
                 launch.account,
@@ -799,10 +816,9 @@ def _select_launch(
     selected = _select(settings, account, tool, channels, saved_account, guardian)
     saved_session = ""
     if bare and last is not None and selected.id == saved_account:
-        channels = () if no_channel else _replay_channels(settings, selected, last)
         arguments = tuple(last.arguments)
         saved_session = last.session
-    elif not no_channel:
+    if not no_channel:
         channels = tuple(dict.fromkeys((*channels, *_default_channel(settings, selected, guardian))))
     session, resume = _session(saved_session, selected, home)
     launch = _launch(settings, selected, channels, arguments, session, resume, home, guardian=guardian)
