@@ -116,6 +116,27 @@ def guardian_profile(home: Path, guardian: str) -> Path:
     return profile
 
 
+# Return valid Guardian IDs and issues with individual records.
+def scan_guardians(home: Path) -> tuple[list[str], list[str]]:
+    try:
+        entries = sorted(guardians_folder(home).iterdir())
+    except FileNotFoundError:
+        return [], []
+    guardians: list[str] = []
+    issues: list[str] = []
+    for entry in entries:
+        try:
+            if not is_reparse(entry) and not entry.is_dir():
+                continue
+            if guardian_profile(home, entry.name).is_file():
+                guardians.append(entry.name)
+            else:
+                issues.append(f"{entry.name}/profile.md is missing")
+        except (OSError, ValueError) as error:
+            issues.append(str(error))
+    return guardians, issues
+
+
 def create_guardian(home: Path, guardian: str, text: str) -> Path:
     profile = guardian_profile(home, guardian)
     profile.parent.parent.mkdir(parents=True, exist_ok=True)

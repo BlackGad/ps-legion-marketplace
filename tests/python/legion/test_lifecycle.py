@@ -639,11 +639,12 @@ def test_add_reports_plugin_failure_and_exits_one(lifecycle: Lifecycle, monkeypa
 def test_setup_with_nothing_to_do(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
     lifecycle.add("claude")
+    create_guardian(lifecycle.home, "keeper", "# Keeper\n")
     folder = lifecycle.account("claude")
     files = [lifecycle.settings, folder / "fake-cli.json", lifecycle.uv]
     before = [path.read_bytes() for path in files]
     result = lifecycle.invoke("setup")
-    assert result.output.splitlines() == [f"skip: attribution in {folder} (already done)", "Nothing to do."]
+    assert result.output.splitlines() == [f"skip: attribution in {folder} (already done)", "skip: first guardian (already done)", "Nothing to do."]
     assert [path.read_bytes() for path in files] == before
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
 
@@ -727,8 +728,106 @@ def test_first_run_preserves_machine_output(lifecycle: Lifecycle, args: tuple[st
 
 def test_setup_decline_leaves_knowledge_and_settings_untouched(lifecycle: Lifecycle) -> None:
     result = lifecycle.invoke("setup", "--knowledge", answer="")
-    ordered(result.output, "Setup plan:", "Turn knowledge on", QUESTION, "\nNothing changed. Run again with --yes to apply.\n")
+    ordered(result.output, "Setup plan:", "Create Guardian guardian", "Turn knowledge on", QUESTION, "\nNothing changed. Run again with --yes to apply.\n")
     assert list(lifecycle.home.iterdir()) == []
+
+
+def test_first_setup_creates_the_default_guardian(lifecycle: Lifecycle) -> None:
+    result = lifecycle.invoke("setup", "--yes")
+    ordered(result.output, "Communication to copy into guardian:", "## Communication", "Setup plan:", "Create Guardian guardian", "Copied from notes:", "## Communication")
+    profile = lifecycle.home / ".legion/guardians/guardian/profile.md"
+    assert profile.read_bytes() == b"# guardian\n\n## Communication\n\n"
+    assert lifecycle.settings.with_name("notes.md").is_file()
+
+
+def test_setup_previews_and_copies_only_communication(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    notes = lifecycle.settings.with_name("notes.md")
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_bytes(b"0.0.1\n")
+    section = "## Communication\r\n\r\nSpeak plainly.  \r\n### Voice\r\nQuiet.\r\n\r\n"
+    original = ("# Notes\r\n\r\n" + section + "## Accounts\r\nPrivate account notes.\r\n").encode()
+    notes.write_bytes(original)
+    profile = lifecycle.home / ".legion/guardians/keeper/profile.md"
+
+    decline = lifecycle.invoke("setup", "--guardian", "keeper", answer="n\n")
+    ordered(decline.output, section, "Create Guardian keeper", QUESTION, "Nothing changed.")
+    assert not profile.exists()
+    assert not lifecycle.settings.exists()
+    assert notes.read_bytes() == original
+    assert stamp.read_bytes() == b"0.0.1\n"
+
+    result = lifecycle.invoke("setup", "--guardian", "keeper", "--yes")
+    ordered(result.output, section, "Create Guardian keeper", "Copied from notes:", section)
+    assert "Private account notes." not in result.output
+    assert profile.read_bytes() == b"# keeper\n\n" + section.encode()
+    assert notes.read_bytes() == original
+
+    repeat = lifecycle.invoke("setup", "--yes")
+    assert "skip: first guardian (already done)" in repeat.output
+    assert not (profile.parents[1] / "guardian").exists()
+    assert profile.read_bytes() == b"# keeper\n\n" + section.encode()
+
+
+def test_setup_rereads_notes_after_approval(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    notes = lifecycle.settings.with_name("notes.md")
+    notes.parent.mkdir(parents=True)
+    notes.write_bytes(b"## Communication\nBefore.\n")
+    original = b"## Communication\nAfter.\n"
+
+    class Approval:
+        def readline(self) -> str:
+            notes.write_bytes(original)
+            return "yes\n"
+
+    monkeypatch.setattr(sys, "stdin", Approval())
+    assert run(["--home", str(lifecycle.home), "setup"]) == 0
+    assert (lifecycle.home / ".legion/guardians/guardian/profile.md").read_bytes() == b"# guardian\n\n" + original
+    assert notes.read_bytes() == original
+
+
+def test_setup_without_communication_creates_a_name_only_profile(lifecycle: Lifecycle) -> None:
+    notes = lifecycle.settings.with_name("notes.md")
+    notes.parent.mkdir(parents=True)
+    original = b"# Notes\n\n## Accounts\nChoose a shared account.\n"
+    notes.write_bytes(original)
+    result = lifecycle.invoke("setup", "--guardian", "keeper", "--yes")
+    assert "Create Guardian keeper" in result.output
+    assert "Choose a shared account." not in result.output
+    assert (lifecycle.home / ".legion/guardians/keeper/profile.md").read_bytes() == b"# keeper\n"
+    assert notes.read_bytes() == original
+
+
+def test_setup_leaves_an_existing_guardian_alone(lifecycle: Lifecycle) -> None:
+    profile = create_guardian(lifecycle.home, "from-launch", "# From launch\n")
+    result = lifecycle.invoke("setup", "--guardian", "keeper", "--yes")
+    assert "skip: first guardian (already done)" in result.output
+    assert list(profile.parents[1].iterdir()) == [profile.parent]
+    assert profile.read_bytes() == b"# From launch\n"
+
+
+def test_add_and_first_run_list_the_guardian_without_creating_it(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    result = lifecycle.add("claude")
+    ordered(result.output, "Create Guardian guardian", "Some steps need approval. Run legion setup.")
+    guardians = lifecycle.home / ".legion/guardians"
+    assert not guardians.exists()
+    (lifecycle.home / ".legion/version").write_text("0.0.1\n", encoding="utf-8")
+    result = lifecycle.invoke("status")
+    ordered(result.output, "Finish plan:", "Create Guardian guardian", "Some steps need approval. Run legion setup.")
+    assert QUESTION not in result.output
+    assert not guardians.exists()
+
+
+def test_setup_preserves_unrelated_settings_validation(lifecycle: Lifecycle) -> None:
+    lifecycle.settings.parent.mkdir(parents=True)
+    original = b'{"schemaVersion":1,"agents":[],"channels":[],"unexpected":true}'
+    lifecycle.settings.write_bytes(original)
+    result = lifecycle.invoke("setup", "--yes", code=1)
+    assert "Fix invalid settings" in result.stderr
+    assert not (lifecycle.home / ".legion/guardians").exists()
+    assert lifecycle.settings.read_bytes() == original
 
 
 def test_first_run_failure_retries_and_runs_the_verb(lifecycle: Lifecycle) -> None:

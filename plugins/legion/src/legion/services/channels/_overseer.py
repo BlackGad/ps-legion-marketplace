@@ -246,16 +246,7 @@ def _missing_guardian(repo: Path) -> OverseerError:
 
 
 def _ask_guardian(home: Path) -> tuple[str, str | None]:
-    folder = _home.guardians_folder(home)
-    guardians = []
-    if folder.is_dir():
-        for entry in sorted(folder.iterdir()):
-            try:
-                profile = _home.guardian_profile(home, entry.name)
-            except ValueError:
-                continue
-            if profile.is_file():
-                guardians.append(entry.name)
+    guardians, _ = _home.scan_guardians(home)
     if guardians:
         for number, guardian in enumerate(guardians, 1):
             click.echo(f"{number}) {guardian}")

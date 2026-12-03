@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 | Track | `-Ref <release-or-main>` | `--main` selects main |
 | Home folder | `-HomeRoot <home>` | Uses shell `HOME` |
 
-The release track uses `stable`. For an installed CLI, put `--home <home>` before the verb. Use `legion add <tool> [--id <id>] [--yes]` to create an account, then have the owner sign in using the printed login command. Use `legion setup [--knowledge/--no-knowledge] [--yes]` to finish setup and optionally set the knowledge choice. [Installer options](docs/reference.md)
+The release track uses `stable`. For an installed CLI, put `--home <home>` before the verb. Use `legion add <tool> [--id <id>] [--yes]` to create an account, then have the owner sign in using the printed login command. Use `legion setup [--guardian <id>] [--knowledge/--no-knowledge] [--yes]` to finish setup, create the first Guardian, and optionally set the knowledge choice. [Installer options](docs/reference.md)
 
 The lifecycle plan prints `Apply? [y/N]` when approval is needed. Success, a no-work plan, a successful preview and a declined plan exit 0. A failed lifecycle step exits 1. A plan with no work reports `Nothing to do.` or a more specific line beginning with that text. A completed preview reports `Nothing changed (dry run).` Skipped work can print `skip: <what> (already done)`.
 
@@ -36,7 +36,7 @@ Run repository-scoped commands from the repository unless the command accepts `-
 
 | Command | JSON output and schema |
 | --- | --- |
-| `legion status [--json]` | Object with `settings`, `accounts`, `outlanders`, `channels`, `repository`, `knowledge`, `strategy` and `warnings`. `repository.lease` is `free`, `yours`, `other`, `unreadable` or null. Defined by the [status model](plugins/legion/src/legion/services/status/__init__.py). |
+| `legion status [--json]` | Object with `settings`, `accounts`, `outlanders`, `channels`, `guardians`, `repository`, `knowledge`, `strategy` and `warnings`. Each Guardian has an `id` and a repository path in `awake_in` or null when asleep. `repository.guardian` is the assigned ID or null. `repository.lease` is `free`, `yours`, `other`, `unreadable` or null. Defined by the [status model](plugins/legion/src/legion/services/status/__init__.py). |
 | `legion limits [--id <id>]... [--json] [--ping [--timeout <seconds>]]` | Array of `{account, tool, running, observed_at, rows}` objects. `observed_at` is Unix seconds or null. Each row has `window`, `used`, `left`, `resets`, `status`. JSON requires explicit IDs. Ping requires exactly one ID and defaults to 120 seconds. Defined by the [limits model](plugins/legion/src/legion/services/limits/__init__.py). |
 | `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
 | `legion goals show <id-or-unique-title-part> [--all] [--json]` | [Goal detail](plugins/legion/schemas/goal-show.schema.json) |

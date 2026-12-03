@@ -160,7 +160,9 @@ legion add claude
 
 Install, update, uninstall, setup and `legion add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Legion prints each step as it runs and shows which targets succeeded or failed in the results table.
 
-After the installed version changes, Legion checks for pending setup work when you launch the overseer, run `legion status` for text output, run `legion setup` or add an account. It shows a Finish plan only when work is pending and applies steps that need no new approval, such as restoring missing notes. If steps still need approval, it points you to `legion setup`. Legion records the version in `~/.legion/version` after a successful check. If the check fails, Legion prints the error to stderr, continues your command and retries on the next eligible command.
+After the installed version changes, Legion checks for pending setup work when you launch the overseer, run `legion status` for text output or add an account. It shows a Finish plan only when work is pending and applies steps that need no new approval, such as restoring missing notes. If steps still need approval, it points you to `legion setup`. Legion records the version in `~/.legion/version` after a successful check. If the check fails, Legion prints the error to stderr, continues your command and retries on the next eligible command.
+
+When your home has no Guardian, `legion setup` offers to create one with the ID `guardian`. Use `legion setup --guardian <id>` to choose its ID. The plan previews the Communication section of your notes verbatim. On approval, setup copies the section as it reads at that moment into `~/.legion/guardians/<id>/profile.md` and prints the copy. If the notes have no Communication heading, the profile starts with the name alone. Declining leaves the files untouched. The profile takes precedence for its topics and setup preserves the original notes. The first-run check and `legion add` list the step and point you to `legion setup` for approval. With an existing Guardian, setup prints `skip: first guardian (already done)`.
 
 Setup installs a missing CLI first, then adds the account and installs legion before login. It shows plugin commands and their output as they run. For a new account, the result includes `log in: <command>`, which starts the tool itself with the account's folder variable set. Run it once outside legion and log in. `legion` and `legion pick` start only the overseer. If CLI installation fails or needs a new terminal, retry the add after the tool is available. If the account was added and the plugin failed, run `legion setup` to finish. Setup writes:
 
@@ -187,12 +189,14 @@ Add preferences later in your own words; the overseer saves them in notes.
 
 Open the repository with `legion` and run `legion lease take` from the resulting Guardian session, including after self-update. Taking the lease replaces the previous holder. While a lease is held, only its holder can change goals or the backlog. An overseer that loses the lease stops overseeing and tells you where to continue.
 
-Run `legion status` before making changes. It has separate `accounts` and `outlanders` headings and reads plugin versions from disk without launching the coding CLIs. The outlanders heading appears when a stock command is available. `legion status --json` and the MCP `status` tool include an `outlanders` list. Before setup, with no stock CLI on PATH and outside an orchestrated repository, status prints:
+Run `legion status` before making changes. It has separate `accounts` and `outlanders` headings and reads plugin versions from disk without launching the coding CLIs. The outlanders heading appears when a stock command is available. Status lists valid Guardians, shows where each awake Guardian is registered, and names the current repository's assigned Guardian. A missing assignment or Guardian appears as `none`. The JSON and MCP reports include `outlanders`, `guardians` and `repository.guardian`. Before setup, with no stock CLI on PATH and outside an orchestrated repository, status prints:
 
 ```text
-no legion settings yet at "<home>/.legion/configuration/personalisation.json". Run legion add <tool> to add an account.
+No legion settings yet at "<home>/.legion/configuration/personalisation.json". Run legion add <tool> to add an account.
+guardians: none
 knowledge: off (not asked)
 repo none
+assigned Guardian: none
 ```
 
 `legion setup` finishes setup for recorded accounts. Setup and the first-run check look for both the marketplace registration and an enabled Legion plugin in each account. A completed plan prints `Nothing to do.` The plan shows prerequisite repairs, such as a Node.js that is on PATH but does not run, on its `cli` line, so apply does nothing the plan did not show. With `legion --home <home> setup`, the commands setup writes carry that home, so `legion` reads that home and not the real one. Adding the same tool again without an explicit id creates another account. When the plan needs the remote installer, it names the download.
@@ -203,12 +207,12 @@ These are the main commands; `legion help` lists all of them:
 
 | Command | What it does |
 | --- | --- |
-| `legion setup [--yes]` | Finish setup: settings, commands, legion in every account |
+| `legion setup [--guardian <id>] [--yes]` | Finish setup for Legion and create the first Guardian |
 | `legion setup --knowledge/--no-knowledge` | Turn llm-wiki on or decline it. A hub that needs no changes and accounts with the pinned plugin already enabled appear as `already done` in the setup results. Turning knowledge off after an opt-in removes the wiki plugin and marketplace from every account and keeps the hub and its pointer. If knowledge was never enabled, a decline leaves manual installs in place. The choice is part of the setup plan. Use `--yes` to apply it without a prompt. |
 | `legion add <tool> [--id <id>] [--yes]` | Create a subscription account and show its login command |
 | `legion add <tool> --id <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion remove --id <id>` | Remove an account; keep its folder |
-| `legion status` | Show accounts, outlanders, channels, knowledge, this repository and one strategy line (current goal, milestone and tasks, what it waits on, backlog count) |
+| `legion status` | Show accounts, outlanders, channels, Guardians, knowledge, this repository and one strategy line (current goal, milestone and tasks, what it waits on, backlog count) |
 | `legion goals list` / `legion goals show <id-or-title-part>` | List goals with the current goal and milestone expanded, or show one goal with its milestones and queue. Both accept `--json` and `--all` |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests, ordered first, or show one. Both accept `--json` and `--all` |
 | `legion [--guardian <id>] [--no-channel]` | Start the repository's Guardian session. Choose a Guardian on first launch, or pass `--guardian` to assign an existing one. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md) |
