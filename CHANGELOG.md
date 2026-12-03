@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.31.0...v0.31.1) (2026-12-03)
+
+
+### Fixes
+
+* **windows:** Guardian menu hint, Terminal relaunch and hidden helper windows ([#171](https://github.com/BlackGad/ps-legion-marketplace/issues/171)) ([daafcc0](https://github.com/BlackGad/ps-legion-marketplace/commit/daafcc0fbda2a7951234f3e53f131be6ac1fde7b))
+
 ## [0.31.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.30.0...v0.31.0) (2026-12-03)
 
 
