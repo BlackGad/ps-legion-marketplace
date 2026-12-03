@@ -10,6 +10,7 @@ import platform
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -223,8 +224,10 @@ def test_remote_bootstrap_dry_run(runtime: str, scratch: Scratch) -> None:
 
 def kill_tree(process: subprocess.Popen[bytes]) -> None:
     # Ends the bootstrap and any child it started, so a failed test leaves nothing running.
-    if ON_WINDOWS:
+    if sys.platform == "win32":
         subprocess.run([str(Path(os.environ["SYSTEMROOT"]) / "System32/taskkill.exe"), "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=TIMEOUT, check=False)
+    else:
+        os.killpg(process.pid, signal.SIGKILL)
     process.kill()
 
 
@@ -283,7 +286,7 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch) -> No
     unicode_file = scratch.root / "utf8.txt"
     unicode_file.write_text(unicode_text + "\n", encoding="utf-8", newline="\n")
     env = {**os.environ, "PATH": str(scratch.bin) + os.pathsep + os.environ["PATH"], "FAKE_UV_UTF8": str(unicode_file)}
-    process = subprocess.Popen(scratch.command(runtime, "uv-call"), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    process = subprocess.Popen(scratch.command(runtime, "uv-call"), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, start_new_session=not ON_WINDOWS)
     console = Console(process)
     try:
         for expected in ("skip: uv (already done)", "Preparing legion (first run can take a minute)..."):
@@ -354,11 +357,11 @@ def test_bootstrap_python_prerequisite(pwsh_path: Path, scratch: Scratch) -> Non
     result = scratch.run(runtime, "no-python-dry")
     assert "Python 3.12 is missing" in result.text, f"A preview reports the prerequisite: {result.text}"
     assert "prompts=0" in result.lines, "A preview never asks"
-    assert "uv:run" not in result.lines, f"A preview never lets uv fetch Python: {result.text}"
+    assert not result.like("uv:run"), f"A preview never lets uv fetch Python: {result.text}"
 
     result = scratch.run(runtime, "no-python-declined")
     assert "prompts=1" in result.lines, "An ordinary run asks before fetching Python"
-    assert "uv:run" not in result.lines, "A no never lets uv fetch Python"
+    assert not result.like("uv:run"), "A no never lets uv fetch Python"
 
     result = scratch.run(runtime, "no-python-yes")
     assert "uv:run" in result.lines, f"A yes lets uv fetch Python and run: {result.text}"
@@ -374,7 +377,7 @@ def test_bootstrap_obtains_uv_first(pwsh_path: Path, scratch: Scratch) -> None:
     assert "downloads=" in result.lines, "A dry run downloads nothing"
     assert "uvInstalled=False" in result.lines, "A dry run installs no uv"
     assert "prompts=0" in result.lines, "A dry run never asks"
-    assert "uv:run" not in result.lines, "A dry run never reaches legion"
+    assert not result.like("uv:run"), "A dry run never reaches legion"
     assert "tempLeft=0" in result.lines, "The dry run leaves no temporary files"
     assert not (scratch.root / ".legion").exists(), "The dry run leaves the Legion home absent"
 
@@ -400,7 +403,7 @@ def test_bootstrap_obtains_uv_first(pwsh_path: Path, scratch: Scratch) -> None:
         assert "digest" in result.text or "does not run" in result.text, f"{mode} says why: {result.text}"
         assert not (scratch.root / ".local/bin/uv.exe").exists(), f"{mode} publishes nothing"
         assert list(scratch.tmp.iterdir()) == [], f"{mode} deletes the download"
-        assert "uv:run" not in result.lines, f"{mode} never reaches legion"
+        assert not result.like("uv:run"), f"{mode} never reaches legion"
 
     result = scratch.run(runtime, "find-folder", uv_on_path=False)
     assert len(result.like("found=*uv*")) == 1, f"uv is found in its own folder: {result.text}"
