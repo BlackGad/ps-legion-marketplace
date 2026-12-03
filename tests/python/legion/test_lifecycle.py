@@ -17,6 +17,7 @@ from typing import Any
 import psutil
 import pytest
 from click.testing import CliRunner, Result
+from filelock import FileLock
 
 from app_fakes import make_link
 from cli_runner import run
@@ -1318,11 +1319,11 @@ def test_self_update_check_shows_progress_before_queueing(lifecycle: Lifecycle, 
 def test_self_update_check_progress_handles_quotes_in_executable_folder(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     git = TEST_GIT
     assert git
+    lifecycle.enable("claude")  # Before the rename: enable writes its shim into bin_dir.
     tool_folder = lifecycle.bin_dir.with_name("tools' bin")
     lifecycle.bin_dir.rename(tool_folder)
     monkeypatch.setenv("PATH", os.pathsep.join((str(tool_folder), str(Path(git).parent))))
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(tool_folder))
-    lifecycle.enable("claude")
     lifecycle.install()
     lifecycle.add("claude")
     fake_update_http(lifecycle, monkeypatch)
@@ -1367,7 +1368,8 @@ def test_self_update_check_stops_early_when_listings_are_slow(lifecycle: Lifecyc
                     assert psutil.Process(pid).create_time() != created, f"listing {pid} is still running"
             assert launcher.poll() is None
             assert not (lifecycle.home / ".legion/run/stop").exists()
-            assert not (lifecycle.home / ".legion/run/self-update.lock").exists()
+            with FileLock(lifecycle.home / ".legion/run/self-update.lock", timeout=0):  # POSIX leaves the file behind; only a held lock matters.
+                pass
             assert not list((lifecycle.home / ".legion").glob("**/su-*"))
         finally:
             with suppress(psutil.NoSuchProcess):
