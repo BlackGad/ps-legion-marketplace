@@ -94,6 +94,13 @@ def run_folder(home: Path) -> Path:
     return home / ".legion" / "run"
 
 
+def guardians_lock(home: Path) -> Path:
+    lock = run_folder(home) / "guardians.lock"
+    if not owner_path_safe(lock, home):
+        raise ValueError("guardians.lock is linked; use a real file and folder")
+    return lock
+
+
 def check_guardian_id(guardian: str) -> None:
     # Match the account ID pattern without pulling settings dependencies into the session hook.
     pattern = r"[a-z][a-z0-9-]*"

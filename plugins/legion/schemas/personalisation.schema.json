@@ -50,21 +50,16 @@
           "minLength": 1,
           "type": "string"
         },
-        "accounts": {
-          "items": {
-            "pattern": "^[a-z][a-z0-9-]*$",
-            "type": "string"
-          },
-          "minItems": 1,
-          "type": "array",
-          "uniqueItems": true
+        "guardian": {
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "type": "string"
         }
       },
       "required": [
         "id",
         "kind",
         "target",
-        "accounts"
+        "guardian"
       ],
       "type": "object"
     },

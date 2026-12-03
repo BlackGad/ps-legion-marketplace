@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "agents": [],
+  "channels": [
+    {"id": "old", "kind": "telegram", "target": "1", "accounts": ["a"]},
+    {"id": "mixed", "kind": "telegram", "target": "2", "accounts": [], "guardian": "Bad-ID"},
+    {"id": "sibling", "kind": "unknown", "target": "3", "guardian": "keeper"}
+  ],
+  "extra": true
+}

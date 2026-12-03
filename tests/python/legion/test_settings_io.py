@@ -13,7 +13,7 @@ from legion.core import _settings_io
 from legion.services.foundry import _discovery
 from legion.services.channels import _channel
 from filelock import FileLock
-from legion.core._home import settings_path
+from legion.core._home import create_guardian, settings_path
 from legion.core._settings_io import SCHEMA_URL, SettingsError
 from legion.core._settings_models import PersonalisationSettings
 
@@ -82,7 +82,7 @@ def test_load_validates_the_same_snapshot_it_returns(tmp_path: Path, monkeypatch
         reads += 1
         if reads == 1:
             return original(path)
-        return '{"schemaVersion":1,"agents":[],"channels":[{"id":"stale","kind":"telegram","target":"1","accounts":["gone"]}]}'
+        return '{"schemaVersion":1,"agents":[],"channels":[{"id":"stale","kind":"gone","target":"1","guardian":"keeper"}]}'
 
     monkeypatch.setattr(_settings_io._validate, "read_text", changing_read)
     assert _settings_io.load(tmp_path) == model()
@@ -162,7 +162,7 @@ def test_save_follows_a_settings_symlink(tmp_path: Path, monkeypatch: pytest.Mon
 @pytest.mark.parametrize(
     ("settings", "message"),
     [
-        (lambda: model(channels=[{"id": "my-telegram", "kind": "telegram", "target": "1", "accounts": ["nobody"]}]), "channel 'my-telegram': unknown account 'nobody'"),
+        (lambda: model(channels=[{"id": "my-telegram", "kind": "unknown", "target": "1", "guardian": "keeper"}]), "unknown channel kind 'unknown'"),
         (lambda: model(agents=[ACCOUNT, {**FOUNDRY, "provider": {**FOUNDRY["provider"], "default": "gone"}}]), "agents[1].provider: default 'gone' is not a deployment"),
     ],
     ids=["unknown account", "Foundry provider"],
@@ -273,12 +273,14 @@ def test_channel_load_and_replace_hold_the_writer_lock(tmp_path: Path) -> None:
         assert held, "settings replaced without the writer lock"
         real_save(home, settings)
 
+    create_guardian(tmp_path, "keeper", "# Keeper")
+    create_guardian(tmp_path, "other", "# Other")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(_settings_io, "FileLock", checked_lock)
         patch.setattr(_settings_io._validate, "read_text", checked_read)
         patch.setattr(_settings_io, "save_locked", checked_save)
-        _channel.add(tmp_path, "channel-0", "telegram", "1", ["claude-a"])
-        _channel.add(tmp_path, "channel-1", "telegram", "1", ["claude-a"])
+        _channel.add(tmp_path, "channel-0", "telegram", "1", "keeper")
+        _channel.add(tmp_path, "channel-1", "telegram", "1", "other")
     assert {channel.id for channel in _settings_io.load(tmp_path).channels} == {"channel-0", "channel-1"}
 
 
@@ -293,7 +295,7 @@ def test_channel_add_refuses_an_existing_writer_lock_immediately(tmp_path: Path,
 
         monkeypatch.setattr(_settings_io, "FileLock", immediate)
         with pytest.raises(SettingsError, match="settings are busy"):
-            _channel.add(tmp_path, "channel-0", "telegram", "1", ["claude-a"])
+            _channel.add(tmp_path, "channel-0", "telegram", "1", "keeper")
 
 
 def test_writer_refuses_lock_setup_permission_failure_in_one_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

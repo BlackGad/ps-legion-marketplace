@@ -264,7 +264,7 @@ def _write_result(repo: Path, line: str, details: str = "") -> None:
             time.sleep(0.025)
 
 
-def _report_failure(home: Path, repo: Path, channels: list[str], line: str, details: str = "") -> None:
+def _report_failure(home: Path, repo: Path, channels: list[str], guardian: str, line: str, details: str = "") -> None:
     with suppress(OSError, ValueError):
         _write_result(repo, line, details)
     sent = failed = 0
@@ -274,7 +274,7 @@ def _report_failure(home: Path, repo: Path, channels: list[str], line: str, deta
         failed = 1
     else:
         for channel in settings.channels:
-            if channel.id in channels and channel.kind == "telegram":
+            if channel.id in channels and channel.guardian == guardian and channel.kind == "telegram":
                 try:
                     with _run.bound_commands(_timeout(TELEGRAM_SECONDS)):
                         result = _run.run_command(sys.executable, ["-m", "legion.cli", "--home", str(home), "telegram", "send", "--channel", channel.id, "--chat", channel.target, "--text", line])
@@ -398,7 +398,7 @@ def _worker(home: Path, repo: Path, source: str, ref: str, requester: int, start
             if isinstance(error, OtherSessionsError):
                 line = str(error)
             if saved is not None:
-                _report_failure(home, repo, saved.channels, line)
+                _report_failure(home, repo, saved.channels, saved.guardian, line)
             else:
                 with suppress(OSError, ValueError):
                     _write_result(repo, line)
@@ -409,14 +409,16 @@ def _worker(home: Path, repo: Path, source: str, ref: str, requester: int, start
             _log_error(error)
             owner_running = psutil.pid_exists(pid)
         if owner_running:
-            _report_failure(home, repo, saved.channels, f"{line} The overseer is still running.", details)
+            _report_failure(home, repo, saved.channels, saved.guardian, f"{line} The overseer is still running.", details)
             return 1
         try:
             _overseer.save_last(repo, home, saved)
             _write_result(repo, line, f"Waiting for the replacement overseer to take the lease.\n{details}")
         except Exception as error:
             _log_error(error)
-            _report_failure(home, repo, saved.channels, f"{line} Overseer relaunch could not save the launch or update result. Open Legion in this repository and read the saved handoff.", details)
+            _report_failure(
+                home, repo, saved.channels, saved.guardian, f"{line} Overseer relaunch could not save the launch or update result. Open Legion in this repository and read the saved handoff.", details
+            )
             return 1
     finally:
         lock.release()
@@ -455,7 +457,7 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, updated: bool, 
         if not observed:
             reason = str(error) if isinstance(error, RelaunchError) else "could not start"
             failure = f"{line} Overseer relaunch {reason}. Open Legion in this repository and read the saved handoff."
-            _report_failure(home, repo, saved.channels, failure, details)
+            _report_failure(home, repo, saved.channels, saved.guardian, failure, details)
             return 1
     return int(not updated)
 

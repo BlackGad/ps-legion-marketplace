@@ -34,7 +34,7 @@ from legion.core._lease_record import Lease
 from legion.services.accounts import _launchers
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launch import run_account
-from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.core._settings_models import Agent, Channel, PersonalisationSettings
 
 WINDOWS = sys.platform == "win32"
 SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
@@ -110,16 +110,28 @@ def save_last(repo: Path, home: Path, last: LastLaunch, *, only_if_current: bool
         atomic_write_bytes(path, _HISTORY.dump_json(saved, indent=2) + b"\n", keep_mode=False)
 
 
-def _select(settings: PersonalisationSettings, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], last: Optional[str]) -> Agent:
+def _owned_channel(settings: PersonalisationSettings, channel_id: str, guardian: str) -> Channel:
+    for channel in settings.channels:
+        if channel.id == channel_id:
+            if channel.guardian != guardian:
+                raise OverseerError(f"channel '{channel_id}' belongs to Guardian {channel.guardian}")
+            return channel
+    raise OverseerError(f"unknown channel '{channel_id}'")
+
+
+def _select(settings: PersonalisationSettings, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], last: Optional[str], guardian: str) -> Agent:
     if account:
         selected = _channel.require_agent(settings, account)
         if tool and selected.tool != tool:
             raise OverseerError(f"account '{account}' is a {selected.tool} account, not {tool}")
         return selected
     eligible = [agent for agent in settings.agents if not tool or agent.tool == tool]
-    for channel in channels:
-        bound = _channel.binding(settings, channel).accounts
-        eligible = [agent for agent in eligible if agent.id in bound]
+    for channel_id in channels:
+        channel = _owned_channel(settings, channel_id, guardian)
+        supported = _channel._descriptor(channel.kind).launch
+        if tool and tool not in supported:
+            raise OverseerError(f"channel '{channel.id}' does not support tool '{tool}'")
+        eligible = [agent for agent in eligible if agent.tool in supported and agent.provider is None]
     if not settings.agents:
         raise OverseerError("No accounts yet. Add one: legion add claude")
     if not eligible:
@@ -130,9 +142,6 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
         raise OverseerError("Choose an account: --account " + " | ".join(agent.id for agent in eligible))
     for number, agent in enumerate(eligible, 1):
         line = f"{number}) {agent.id} ({agent.tool})"
-        bound = [channel.id for channel in settings.channels if agent.id in channel.accounts]
-        if bound:
-            line += " channels: " + ", ".join(bound)
         if agent.id == last:
             line += " (last)"
         click.echo(line)
@@ -142,9 +151,18 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
             return eligible[number - 1]
 
 
-def _default_channel(settings: PersonalisationSettings, agent: Agent) -> tuple[str, ...]:
-    fitting = [channel.id for channel in settings.channels if agent.id in channel.accounts and agent.tool in _channel._descriptor(channel.kind).launch]
-    return (fitting[0],) if len(fitting) == 1 else ()
+def _default_channel(settings: PersonalisationSettings, agent: Agent, guardian: str) -> tuple[str, ...]:
+    if agent.provider is not None:
+        return ()
+    return tuple(channel.id for channel in settings.channels if channel.guardian == guardian and agent.tool in _channel._descriptor(channel.kind).launch)
+
+
+def _replay_channels(settings: PersonalisationSettings, agent: Agent, saved: LastLaunch) -> tuple[str, ...]:
+    available = _default_channel(settings, agent, saved.guardian)
+    for channel_id in dict.fromkeys(saved.channels):
+        if channel_id not in available:
+            click.echo(f"channel {channel_id} is no longer available to {saved.guardian}; starting without it", err=True)
+    return tuple(channel_id for channel_id in saved.channels if channel_id in available)
 
 
 def _session(saved_session: str, agent: Agent, home: Path) -> tuple[str, bool]:
@@ -171,29 +189,18 @@ def _launch(settings: PersonalisationSettings, agent: Agent, channels: tuple[str
     tool = get_tool(agent.tool)
     full_home = str(_home.full_path(home))
     launch = Launch(account=agent.id, home=full_home, arguments=[], guardian=guardian, environment={"LEGION_HOME": full_home})
-    bindings = [_channel.binding(settings, channel) for channel in channels]
-    if bindings and not set.intersection(*(set(binding.accounts) for binding in bindings)):
-        raise OverseerError("selected channels cannot share one launch")
-    kinds: set[str] = set()
-    stateful: list[str] = []
     channel_args: list[str] = []
-    for binding in bindings:
+    for channel_id in dict.fromkeys(channels):
+        binding = _owned_channel(settings, channel_id, guardian)
         descriptor = _channel._descriptor(binding.kind)
         if agent.tool not in descriptor.launch:
             raise OverseerError(f"channel '{binding.id}' does not support tool '{agent.tool}'")
-        if agent.id not in binding.accounts:
-            raise OverseerError(f"account '{agent.id}' is not bound to channel '{binding.id}'")
-        _channel._bindable_agent(settings, agent.id, descriptor)
-        if binding.kind not in kinds:
-            channel_args.extend(descriptor.launch[agent.tool])
-            kinds.add(binding.kind)
+        if agent.provider is not None:
+            raise OverseerError(f"account '{agent.id}' runs through Foundry: channels are not available on third-party providers")
+        channel_args.extend(descriptor.launch[agent.tool])
         state = (descriptor.state or {}).get(agent.tool)
         if state is None:
             continue
-        if binding.id not in stateful:
-            stateful.append(binding.id)
-        if len(stateful) > 1:
-            raise OverseerError(f"A session can use only one {binding.kind} channel (one bot folder per session); asked for: {', '.join(stateful)}")
         folder = home / ".legion" / state.folder / binding.id
         if not (folder / state.token_file).is_file():
             click.echo(_channel.bot_folder_line(binding.id, False, state.setup), err=True)
@@ -317,9 +324,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
             return subprocess.run([terminal, "new-tab", "-d", str(repo), sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload], check=False).returncode
     home = Path(launch.home)
     agent = _channel.require_agent(_settings_io.load(home), launch.account)
-    lock = _home.run_folder(home) / "guardians.lock"
-    if not _home.owner_path_safe(lock, home):
-        raise OverseerError("guardians.lock is linked; use a real file and folder")
+    lock = _home.guardians_lock(home)
     with ExitStack() as registration:
         with FileLock(lock):
             _repository.check_guardian_untracked(repo)
@@ -408,17 +413,16 @@ def run(
             lease = _lease.state(repo).lease
             if lease is not None and lease.account in known:
                 account = lease.account
-    selected = _select(settings, account, tool, channels, saved_account)
+    selected = _select(settings, account, tool, channels, saved_account, guardian)
     if selected.id != saved_account:
         last = None
     saved_session = ""
     if bare and last is not None:
-        channels = () if no_channel else tuple(last.channels)
+        channels = () if no_channel else _replay_channels(settings, selected, last)
         arguments = tuple(last.arguments)
-        no_channel = not channels
         saved_session = last.session
-    if not channels and not no_channel:
-        channels = _default_channel(settings, selected)
+    elif not no_channel:
+        channels = tuple(dict.fromkeys((*channels, *_default_channel(settings, selected, guardian))))
     session, resume = _session(saved_session, selected, home)
     launch = _launch(settings, selected, channels, arguments, session, resume, repo, home, guardian=guardian)
     launch.assign = assign
@@ -470,9 +474,8 @@ def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None)
     resume_flags.update(("-r", "-c") if agent.tool == "claude" else ("resume",) if agent.tool == "codex" else ())
     if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
         raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
-    # Prepare the arguments and next launch ID. The relaunch checks admission when it starts.
-    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home, guardian=saved.guardian)
-    return saved.model_copy(update={"session": session, "launch_id": launch.launch_id})
+    # Channel replay happens when the replacement starts, against settings current at that time.
+    return saved.model_copy(update={"session": session, "launch_id": uuid.uuid4().hex})
 
 
 def relaunch(repo: Path, launch_id: str, line: str, launcher: list[str], observe: Callable[[str, Callable[[], int | None]], None], runtime: Path) -> None:
@@ -497,6 +500,7 @@ def relaunch(repo: Path, launch_id: str, line: str, launcher: list[str], observe
 
 
 def resume_saved(repo: Path, home: Path) -> int:
+    settings = _settings_io.load(home)
     saved = load_last(repo, home)
     if saved is not None and not saved.guardian:
         raise _missing_guardian(repo)
@@ -512,9 +516,11 @@ def resume_saved(repo: Path, home: Path) -> int:
         line = stream.readline().strip()
     if not line:
         raise OverseerError("The self-update log has no result line")
-    settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
-    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), saved.session, True, repo, home, guardian=saved.guardian)
+    channels = _replay_channels(settings, agent, saved)
+    launch = _launch(settings, agent, channels, tuple(saved.arguments), saved.session, True, repo, home, guardian=saved.guardian)
+    if list(channels) != saved.channels:
+        launch.saved = saved.model_copy(update={"channels": list(channels)})
     launch.launch_id = saved.launch_id
     launch.arguments[-1] = (
         f"{line} Continue as the overseer. Run `legion lease take` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."

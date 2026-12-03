@@ -220,8 +220,9 @@ def test_add_requires_executable_native_posix_target(world: World, monkeypatch: 
 def test_failed_account_change_can_be_retried(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], verb: str) -> None:
     assert add(world) == 0
     assert add(world, "codex-b") == 0
-    bind(world, "codex-a", "codex-b")
+    bind(world)
     before = world.settings_bytes()
+    channels = world.channels()
     words = [verb, "--id", "codex-a", *(["--new-id", "codex-new"] if verb == "rename" else [])]
     capsys.readouterr()
 
@@ -235,19 +236,19 @@ def test_failed_account_change_can_be_retried(world: World, monkeypatch: pytest.
     assert world.settings_bytes() == before
     assert account(world, *words) == 0
     assert says(capsys)[1] == ""
-    assert world.channels()[0]["accounts"] == (["codex-new", "codex-b"] if verb == "rename" else ["codex-b"])
+    assert world.channels() == channels
 
 
 def test_remove_validates_remaining_settings(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     assert add(world) == 0
-    bind(world, "codex-a")
+    bind(world)
     data = json.loads(world.settings_bytes())
-    data["channels"][0]["accounts"].append("unknown-account")
+    data["channels"][0]["kind"] = "unknown-kind"
     write_settings(world.home, data)
     before = world.settings_bytes()
     capsys.readouterr()
     assert account(world, "remove", "--id", "codex-a") == 1
-    assert "unknown-account" in says(capsys)[1]
+    assert "unknown-kind" in says(capsys)[1]
     assert world.settings_bytes() == before
 
 
@@ -263,22 +264,24 @@ def test_an_account_whose_command_file_is_gone_needs_the_owner(world: World, cap
     assert world.agents()[0]["command"] == str(other)
 
 
-def bind(world: World, *accounts: str) -> None:
-    arguments = ["--home", str(world.home), "channel", "add", "--id", "main", "--kind", "telegram", "--target", "123"]
-    for name in accounts:
-        arguments += ["--account", name]
-    assert run(arguments) == 0
+def bind(world: World) -> None:
+    profile = world.home / ".legion/guardians/keeper/profile.md"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("# Keeper", encoding="utf-8")
+    assert run(["--home", str(world.home), "channel", "add", "--id", "main", "--kind", "telegram", "--target", "123", "--guardian", "keeper"]) == 0
 
 
-def test_rename_moves_bindings(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+def test_rename_and_remove_leave_channel_rows_intact(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     assert add(world, "codex-a") == 0
-    assert add(world, "codex-b") == 0
-    bind(world, "codex-a", "codex-b")
+    bind(world)
+    channels = world.channels()
     capsys.readouterr()
     assert account(world, "rename", "--id", "codex-a", "--new-id", "codex-new") == 0
     assert says(capsys) == (f"Config folder kept at {world.folder('codex-a')}; rename it yourself only if you want to.\n", "")
-    assert [entry["id"] for entry in world.agents()] == ["codex-new", "codex-b"]
-    assert world.channels()[0]["accounts"] == ["codex-new", "codex-b"]
+    assert world.channels() == channels
+    assert account(world, "remove", "--id", "codex-new") == 0
+    assert world.agents() == []
+    assert world.channels() == channels
 
 
 def test_a_repeated_rename_skips(world: World, capsys: pytest.CaptureFixture[str]) -> None:
@@ -306,30 +309,6 @@ def test_rename_refusals_change_nothing(world: World, capsys: pytest.CaptureFixt
         assert account(world, "rename", "--id", old, "--new-id", new) == 1
         assert says(capsys) == ("", message + "\n")
     assert world.settings_bytes() == before
-
-
-def test_remove_refuses_the_last_account_of_a_channel(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world, "codex-a") == 0
-    bind(world, "codex-a")
-    before = world.settings_bytes()
-    capsys.readouterr()
-    assert account(world, "remove", "--id", "codex-a") == 1
-    assert says(capsys) == ("", "channel 'main' would have no accounts; rebind or remove it first\n")
-    assert world.settings_bytes() == before
-
-
-def test_remove_prunes_the_binding_and_keeps_the_folder(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world, "codex-a") == 0
-    assert add(world, "codex-b") == 0
-    bind(world, "codex-a", "codex-b")
-    capsys.readouterr()
-    assert account(world, "remove", "--id", "codex-a") == 0
-    assert says(capsys) == (f"Config folder kept at {world.folder('codex-a')}.\n", "")
-    assert [entry["id"] for entry in world.agents()] == ["codex-b"]
-    assert world.channels()[0]["accounts"] == ["codex-b"]
-    assert world.folder("codex-a").is_dir()
-    assert account(world, "remove", "--id", "codex-a") == 0
-    assert says(capsys) == ("skip: account remove codex-a (already done)\n", "")
 
 
 def test_a_positional_id_is_a_usage_error(world: World, capsys: pytest.CaptureFixture[str]) -> None:

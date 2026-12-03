@@ -242,18 +242,6 @@ def models(home: Path, account: str, names: list[str], default: Optional[str], a
     return []
 
 
-# Bindings follow a renamed account; removing an account cannot leave a channel without accounts.
-def _rebind(settings: PersonalisationSettings, account: str, new_id: Optional[str]) -> None:
-    for channel in settings.channels:
-        if new_id is None and channel.accounts == [account]:
-            raise AccountError(f"channel '{channel.id}' would have no accounts; rebind or remove it first")
-    for channel in settings.channels:
-        if new_id is None:
-            channel.accounts = [name for name in channel.accounts if name != account]
-        else:
-            channel.accounts = [new_id if name == account else name for name in channel.accounts]
-
-
 def rename(home: Path, account: str, new_id: str) -> list[str]:
     with _settings_io.writer(home):
         settings = _settings_io.load(home)
@@ -263,7 +251,6 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
         check_new_id(settings, new_id)
         if old is None:
             raise AccountError(f"unknown account '{account}'")
-        _rebind(settings, account, new_id)
         old.id = new_id
         with change_account_reading(home, account, new_id):
             _settings_io.save_locked(home, settings)
@@ -276,7 +263,6 @@ def remove(home: Path, account: str) -> list[str]:
         agent = _find(settings, account)
         if agent is None:
             return [f"skip: account remove {account} (already done)"]
-        _rebind(settings, account, None)
         settings.agents = [other for other in settings.agents if other.id != account]
         with change_account_reading(home, account):
             _settings_io.save_locked(home, settings)

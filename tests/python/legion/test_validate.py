@@ -22,6 +22,30 @@ RECORDED = json.loads((FIXTURES / "validate" / "old-behaviour.json").read_text(e
 OWNER = FIXTURES / "personalisation" / "valid-owner.json"
 FOUNDRY = FIXTURES / "personalisation" / "valid-foundry.json"
 SUFFIX = "; run legion setup to update your settings"
+OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate."
+
+
+def test_old_rows_give_the_line_first_and_keep_schema_issues() -> None:
+    path = FIXTURES / "validate" / "old-channel-rows.json"
+    issues = _validate.validate("personalisation", path)
+    assert issues[0] == OLD_CHANNEL_ROWS
+    assert len(issues) == 3
+    assert issues[1].startswith("$: channels[1].guardian: ")
+    assert issues[2] == "$: extra: Extra inputs are not permitted" + SUFFIX
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["extra"]
+    for row, guardian in zip(data["channels"][:2], ("keeper-a", "keeper-b"), strict=True):
+        del row["accounts"]
+        row["guardian"] = guardian
+    assert _validate.validate_text("personalisation", json.dumps(data)) == ["unknown channel kind 'unknown'"]
+    assert _validate.validate_text("personalisation", '{"schemaVersion":1,"agents":[],"channels":[]}') == []
+
+
+def test_two_rows_of_one_kind_for_one_guardian_are_reported() -> None:
+    row = {"kind": "telegram", "target": "1", "guardian": "keeper"}
+    data = {"schemaVersion": 1, "agents": [], "channels": [row | {"id": "first"}, row | {"id": "second"}]}
+    assert _validate.validate_text("personalisation", json.dumps(data)) == ["channel 'second': Guardian keeper already owns telegram channel 'first'"]
 
 
 def write_bom_crlf(path: Path) -> Path:

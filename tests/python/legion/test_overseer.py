@@ -38,6 +38,19 @@ from legion.services import limits as limits_service
 THREAD = "12345678-1234-1234-1234-123456789abc"
 
 
+def test_resume_overseer_on_old_rows_prints_one_line_before_history_checks(unassigned_repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    path = _home.settings_path(home)
+    original = b'{"schemaVersion":1,"agents":[],"channels":[{"id":"main","kind":"telegram","target":"1","accounts":["a"]}]}'
+    path.write_bytes(original)
+    monkeypatch.chdir(unassigned_repo)
+    assert run(["--home", str(home), "_resume-overseer"]) == 1
+    output = capsys.readouterr()
+    assert output.err == "Error: Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate.\n"
+    assert output.out == ""
+    assert path.read_bytes() == original
+    assert not history(home).exists()
+
+
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
     home = tmp_path / "home"
@@ -47,7 +60,7 @@ def home(tmp_path: Path) -> Path:
             {
                 "schemaVersion": 1,
                 "agents": [{"id": f"{tool}-a", "tool": tool, "configDir": f"~/{tool}"} for tool in ("claude", "codex", "copilot")],
-                "channels": [{"id": "main", "kind": "telegram", "target": "123", "accounts": ["claude-a", "codex-a"]}],
+                "channels": [{"id": "main", "kind": "telegram", "target": "123", "guardian": "fixture"}],
             }
         ),
     )
@@ -611,7 +624,7 @@ def test_account_eligibility(home: Path, repo: Path, launched: list, tool: str |
         assert _overseer.run(repo, home, tool=tool, channels=channel) == 0
         assert launched[0][1].account == expected
     else:
-        with pytest.raises(_overseer.OverseerError, match=r"Choose an account|no account fits"):
+        with pytest.raises(_overseer.OverseerError, match=r"Choose an account|no account fits|does not support tool"):
             _overseer.run(repo, home, tool=tool, channels=channel)
         assert not history(home).exists()
 
@@ -623,8 +636,8 @@ def test_interactive_choices_show_bindings_last_and_retry(home: Path, repo: Path
     monkeypatch.setattr(_cli.click, "prompt", lambda *_args, **_kwargs: next(answers))
     assert _overseer.run(repo, home, pick=True) == 0
     output = capsys.readouterr().out
-    assert "1) claude-a (claude) channels: main" in output
-    assert "2) codex-a (codex) channels: main (last)" in output
+    assert "1) claude-a (claude)" in output
+    assert "2) codex-a (codex) (last)" in output
     assert launched[0][1].account == "claude-a"
 
 
@@ -636,6 +649,67 @@ def test_explicit_selection_errors(home: Path, repo: Path, launched: list, accou
     with pytest.raises((_overseer.OverseerError, _channel.ChannelError), match=message):
         _overseer.run(repo, home, account=account, tool=tool, channels=channels)
     assert not launched
+
+
+@pytest.mark.parametrize(
+    ("account", "channel", "foreign", "error"),
+    [
+        ("claude-a", "absent", False, "unknown channel 'absent'"),
+        ("claude-a", "main", True, "channel 'main' belongs to Guardian other"),
+        ("copilot-a", "main", False, "channel 'main' does not support tool 'copilot'"),
+    ],
+)
+def test_explicit_missing_foreign_or_incompatible_channel_refuses_before_launch(
+    home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], account: str, channel: str, foreign: bool, error: str
+) -> None:
+    if foreign:
+        path = _home.settings_path(home)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["channels"][0]["guardian"] = "other"
+        path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.chdir(repo)
+    assert run(["--home", str(home), "--account", account, "--channel", channel]) == 1
+    assert capsys.readouterr().err.splitlines()[-1] == error
+    assert not history(home).exists()
+
+
+def write_0311_launch(repo: Path, home: Path) -> None:
+    path = history(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    saved = {"account": "claude-a", "guardian": "fixture", "launch_id": "a" * 32, "channels": ["main"], "arguments": [], "session": THREAD}
+    path.write_text(json.dumps({_overseer.repo_key(repo): saved}), encoding="utf-8")
+    result = repo / _overseer.RESULT
+    result.parent.mkdir(parents=True, exist_ok=True)
+    result.write_text("Update finished.\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+@pytest.mark.parametrize("reassigned", [False, True])
+def test_saved_channel_reassigned_or_removed_is_dropped_with_one_line_not_substituted(
+    home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], hidden: bool, reassigned: bool
+) -> None:
+    write_0311_launch(repo, home)
+    path = _home.settings_path(home)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    main = data["channels"][0]
+    replacement = main | {"id": "replacement", "guardian": "fixture"}
+    data["channels"] = [main | {"guardian": "other"}, replacement] if reassigned else [replacement]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.chdir(repo)
+    calls = fake_account(monkeypatch, 0)
+    assert run(["--home", str(home), *(["_resume-overseer"] if hidden else [])]) == 0
+    assert capsys.readouterr().err.splitlines().count("channel main is no longer available to fixture; starting without it") == 1
+    assert "--channels" not in calls[0][1]
+    assert "TELEGRAM_STATE_DIR" not in calls[0][4]
+
+
+def test_v0311_saved_launch_replays_its_channel(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_0311_launch(repo, home)
+    calls = fake_account(monkeypatch, 0)
+    monkeypatch.chdir(repo)
+    assert run(["--home", str(home), "_resume-overseer"]) == 0
+    assert calls[0][1][:4] == ["--resume", THREAD, "--channels", "plugin:telegram@claude-plugins-official"]
+    assert calls[0][4]["TELEGRAM_STATE_DIR"] == str(home / ".legion/channels/telegram/main")
 
 
 def test_empty_accounts(home: Path, repo: Path, launched: list) -> None:
@@ -861,23 +935,12 @@ def test_bot_readiness_never_reads_token(home: Path, repo: Path, launched: list,
     assert launched
 
 
-def test_channel_intersection_binding_state_and_unique_kind(home: Path, repo: Path, launched: list) -> None:
-    settings = _settings_io.load(home)
-    main = settings.channels[0]
-    settings.channels.append(main.model_copy(update={"id": "alerts", "accounts": ["claude-a"]}))
-    save_settings(home, settings)
-    with pytest.raises(_overseer.OverseerError, match="one bot folder"):
-        _overseer.run(repo, home, account="claude-a", channels=("main", "alerts"))
+def test_repeated_explicit_channel_does_not_repeat_arguments(home: Path, repo: Path, launched: list) -> None:
     assert _overseer.run(repo, home, account="claude-a", channels=("main", "main")) == 0
     assert launched[0][1].arguments.count("--channels") == 1
-    settings.channels[1].accounts = ["copilot-a"]
-    # Invalid settings are refused by the settings reader before launch assembly.
-    _home.settings_path(home).write_text(settings.model_dump_json(by_alias=True, exclude_none=True), encoding="utf-8")
-    with pytest.raises(_settings_io.SettingsError, match="unsupported tool"):
-        _overseer.run(repo, home, account="claude-a", channels=("main", "alerts"))
 
 
-def test_descriptor_argument_order_and_multiple_kinds(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     plugin = tmp_path / "plugin"
     skills = plugin / "skills"
     shutil.copytree(_validate.PLUGIN_ROOT / "skills", skills)
@@ -892,13 +955,56 @@ def test_descriptor_argument_order_and_multiple_kinds(home: Path, repo: Path, la
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     settings = _settings_io.load(home)
     settings.agents.append(settings.agents[0].model_copy(update={"id": "fourth-a", "tool": "fourth"}))
-    settings.channels.append(settings.channels[0].model_copy(update={"id": "extra", "kind": "fixture", "accounts": ["claude-a"]}))
+    settings.channels.append(settings.channels[0].model_copy(update={"id": "extra", "kind": "fixture"}))
     save_settings(home, settings)
     assert _overseer.run(repo, home, account="fourth-a", arguments=("--account", "account value", "", "2026-11-19")) == 0
     assert launched[-1][1].arguments == ["--account", "account value", "", "2026-11-19", "--interactive", "space value", "continue as the overseer"]
     assert _overseer.run(repo, home, account="claude-a", channels=("main", "extra", "extra")) == 0
     args = launched[-1][1].arguments
     assert args[2:] == ["--channels", "plugin:telegram@claude-plugins-official", *literals, "--", "continue as the overseer"]
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account="claude-a", guardian="previous"))
+    lease = _lease.lease_path(repo)
+    lease.parent.mkdir(parents=True)
+    lease.write_text(Lease("claude", "claude-a", "a" * 32, "").to_json(), encoding="utf-8")
+    monkeypatch.chdir(repo)
+    assert run(["--home", str(home)]) == 0
+    assert launched[-1][1].arguments[2:] == args[2:]
+
+
+@pytest.mark.parametrize("foundry", [False, True])
+def test_unsupported_tool_and_foundry_never_connect(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, foundry: bool) -> None:
+    account = "copilot-a"
+    if foundry:
+        account = "claude-a"
+        path = _home.settings_path(home)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["agents"][0]["provider"] = {"kind": "foundry", "endpoint": "https://example.invalid", "default": "a", "deployments": [{"name": "a"}]}
+        path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.chdir(repo)
+    assert run(["--home", str(home), "--account", account]) == 0
+    launch = launched[-1][1]
+    assert "--channels" not in launch.arguments
+    assert "TELEGRAM_STATE_DIR" not in launch.environment
+    assert launch.saved is not None
+    assert launch.saved.channels == []
+
+
+def test_deleted_guardian_profile_leaves_other_guardians_launching_and_status_listing_the_row(
+    home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _home.guardian_profile(home, "fixture").unlink()
+    _home.create_guardian(home, "other", "# Other")
+    path = _home.settings_path(home)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["channels"].append(data["channels"][0] | {"id": "other-main", "guardian": "other"})
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.chdir(repo)
+    assert run(["--home", str(home), "--guardian", "other", "--account", "claude-a"]) == 0
+    launch = launched[-1][1]
+    assert launch.saved is not None
+    assert launch.saved.channels == ["other-main"]
+    assert run(["--home", str(home), "status"]) == 0
+    assert "channels main (telegram) -> fixture" in capsys.readouterr().out.splitlines()
 
 
 @pytest.mark.parametrize(("in_place", "semicolon", "terminal", "use_tab"), [(True, False, True, False), (False, True, True, False), (False, False, False, False), (False, False, True, True)])

@@ -5,7 +5,7 @@
     {"id": "copilot", "tool": "copilot", "configDir": "~/.copilot"}
   ],
   "channels": [
-    {"id": "tg", "kind": "telegram", "target": "1", "accounts": ["claude", "ghost", "copilot"]},
-    {"id": "tg", "kind": "nothing", "target": "2", "accounts": ["claude"]}
+    {"id": "tg", "kind": "telegram", "target": "1", "guardian": "keeper"},
+    {"id": "tg", "kind": "nothing", "target": "2", "guardian": "other"}
   ]
 }

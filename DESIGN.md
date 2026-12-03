@@ -32,7 +32,7 @@ flowchart LR
     CLI["legion CLI"] -->|install, setup, launch, lease, status| Session
 ```
 
-The owner starts `legion` in a repository. The CLI picks an account, prepares the repository and starts the overseer, with a channel if one is bound. The hook tells the session which mode it is in. The overseer splits the request into tasks, starts each member through `legion run`, waits in the background, reads the report, reviews the diff with a different agent and delivers through a pull request.
+The owner starts `legion` in a repository. The CLI picks an account, prepares the repository and starts the overseer, with the Guardian’s channels supported by the chosen tool. The hook tells the session which mode it is in. The overseer splits the request into tasks, starts each member through `legion run`, waits in the background, reads the report, reviews the diff with a different agent and delivers through a pull request.
 
 ## The parts
 
@@ -88,7 +88,7 @@ The overseer follows the [lease checks and stop rule](plugins/legion/skills/legi
 
 ### Channels
 
-Only the overseer connects to a channel. A member run must never start a channel plugin, or two programs would poll one bot and the member would swallow the owner's messages; Claude members therefore run with no MCP servers. A channel kind is a `channel.json` descriptor in its skill. For Telegram, Claude uses the official channel plugin; for Codex, the launcher starts a small bridge that polls the bot, writes messages to the repository inbox and nudges the overseer's thread. The bridge waits for a live poller recorded in the bot folder to stop before it polls. The console and every channel are equal places to answer the owner.
+Each channel row belongs to a Guardian, with one row per kind. A fresh overseer launch connects the Guardian’s rows supported by the chosen tool. Replay keeps the saved channels that the Guardian still owns and that the tool supports. A detached self-update failure sends only to current Telegram rows in the saved channel list that still belong to the saved Guardian, and writes a local result. A member run must never start a channel plugin, or two programs would poll one bot and the member would swallow the owner's messages; Claude members therefore run with no MCP servers. A channel kind is a `channel.json` descriptor in its skill. For Telegram, Claude uses the official channel plugin; for Codex, the launcher starts a small bridge that polls the bot, writes messages to the repository inbox and nudges the overseer's thread. The bridge waits for a live poller recorded in the bot folder to stop before it polls. The console and every channel are equal places to answer the owner.
 
 On Windows, Legion starts background children such as command probes, MCP commands and unattended installers with `CREATE_NO_WINDOW`. The Telegram bridge inherits the overseer's console so closing the tab also closes the bridge. Legion keeps the console attached for the account launcher, sign-in and the self-update processes that host the replacement overseer. The coding clients start their own hooks and MCP servers.
 

@@ -611,16 +611,16 @@ _channel_kind_option = click.option("--kind", required=True, help="the channel k
 _channel_accounts_option = click.option("--account", "accounts", required=True, multiple=True, help="an account id; repeat for each account")
 
 
-@channel.command("add", help="Bind a channel to accounts")
+@channel.command("add", help="Bind a channel to a Guardian")
 @click.option("--id", "channel_id", required=True)
 @_channel_kind_option
 @click.option("--target", required=True, help="the destination, such as a Telegram chat id")
-@_channel_accounts_option
+@click.option("--guardian", required=True)
 @click.pass_context
-def channel_add(context: click.Context, channel_id: str, kind: str, target: str, accounts: tuple[str, ...]) -> None:
+def channel_add(context: click.Context, channel_id: str, kind: str, target: str, guardian: str) -> None:
     from legion.services.channels import _channel
 
-    _report_channel(context, lambda: [_channel.add(_home.legion_home(context.obj), channel_id, kind, target, list(accounts))])
+    _report_channel(context, lambda: [_channel.add(_home.legion_home(context.obj), channel_id, kind, target, guardian)])
 
 
 @channel.command("remove", help="Remove a channel binding")

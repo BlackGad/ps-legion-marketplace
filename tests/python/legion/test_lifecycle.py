@@ -1264,7 +1264,7 @@ def test_self_update_reports_relaunch_failure(lifecycle: Lifecycle, self_update_
     lifecycle.install()
     lifecycle.add("claude")
     settings = read_json(lifecycle.settings)
-    settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}]
+    settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "guardian": "fixture"}]
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
     bot = lifecycle.home / ".legion/channels/telegram/main/.env"
     bot.parent.mkdir(parents=True)
@@ -1291,6 +1291,64 @@ def test_self_update_reports_relaunch_failure(lifecycle: Lifecycle, self_update_
     assert reason in line
     assert reason in read_json(message)["text"][0]
     assert prompt.is_file() == (scenario != "missing-command")
+
+
+@pytest.mark.parametrize("change", ["retargeted", "console-only", "added", "removed", "reassigned", "invalid"])
+def test_self_update_failure_notice_goes_only_to_the_saved_guardians_rows(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, change: str) -> None:
+    lifecycle.enable("claude")
+    lifecycle.install()
+    lifecycle.add("claude")
+    create_guardian(lifecycle.home, "other", "# Other")
+    settings = read_json(lifecycle.settings)
+    main = {"id": "main", "kind": "telegram", "target": "1", "guardian": "fixture"}
+    other = main | {"id": "other", "target": "2", "guardian": "other"}
+    settings["channels"] = [other] if change == "added" else [main, other]
+    lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
+    for row in (main, other):
+        bot = lifecycle.home / ".legion/channels/telegram" / row["id"] / ".env"
+        bot.parent.mkdir(parents=True)
+        bot.write_text("TELEGRAM_BOT_TOKEN=0:fixture\n", encoding="utf-8")  # Inert input. The transport opens no sockets.
+
+    changed = dict(settings)
+    if change in ("retargeted", "added"):
+        changed["channels"] = [main | {"target": "3"}, other]
+    elif change == "removed":
+        changed["channels"] = [other]
+    elif change == "reassigned":
+        changed["channels"] = [main | {"guardian": "other"}, other | {"guardian": "fixture"}]
+    elif change == "invalid":
+        changed["schemaVersion"] = 99
+
+    fake_update_http(lifecycle, monkeypatch)
+    # Replace settings when the fake installer exits, after the worker has saved the launch.
+    injection = lifecycle.home / "transport/sitecustomize.py"
+    with injection.open("a", encoding="utf-8") as stream:
+        stream.write(
+            f"""
+import atexit
+from pathlib import Path
+if Path(sys.argv[0]).name == "fake_uv.py" and sys.argv[1:4] == ["uv", "tool", "install"]:
+    atexit.register(Path({str(lifecycle.settings)!r}).write_text, {json.dumps(changed)!r}, encoding="utf-8")
+"""
+        )
+    message = self_update_repo / "telegram.json"
+    monkeypatch.setenv("FAKE_TELEGRAM_LOG", str(message))
+    monkeypatch.setenv("FAKE_UV_MISSING_ENTRY", "1")
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
+    lifecycle.publish_update()
+    words = [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)]
+    if change == "console-only":
+        words.append("--no-channel")
+    with subprocess.Popen(words, cwd=self_update_repo, stdin=subprocess.DEVNULL) as launcher:
+        assert launcher.wait(timeout=45) == 0
+    result = self_update_repo / ".legion/temp/self-update.log"
+    outcome = "Telegram fallback sent (1)." if change == "retargeted" else "Telegram fallback failed (1)." if change == "invalid" else "No Telegram fallback destination configured."
+    line = await_update_result(result, outcome, time.monotonic() + 55)
+    assert "could not find the updated Legion command" in line
+    if change == "retargeted":
+        assert read_json(message)["chat_id"] == ["3"]
+    else:
+        assert not message.exists()
 
 
 def configure_failure(repo: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None) -> Path:
@@ -1516,7 +1574,7 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     repo = configure_failure(self_update_repo, monkeypatch, scenario)
     settings = read_json(lifecycle.settings)
     if tool_id == "claude":
-        settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}]
+        settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "guardian": "fixture"}]
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
     tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"

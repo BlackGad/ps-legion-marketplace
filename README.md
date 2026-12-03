@@ -62,7 +62,7 @@ You and the overseer plan a milestone together. It then hands each task to a mem
 
 ![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
 
-Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. Telegram works today, and more channels are coming. Just say "use Telegram" and the overseer walks you through it.
+Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. A Guardian can have its own Telegram channel, and more channel kinds are coming. Just say "use Telegram" and the overseer walks you through it.
 
 ## Knowledge
 

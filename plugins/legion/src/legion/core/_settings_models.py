@@ -134,7 +134,7 @@ class Channel(SettingsModel):
     id: Name
     kind: Name
     target: Text
-    accounts: UniqueItems[Annotated[list[Name], Field(min_length=1)]]
+    guardian: Name
 
 
 class PersonalisationSettings(SettingsModel):

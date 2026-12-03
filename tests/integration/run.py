@@ -977,11 +977,18 @@ asyncio.run(main())
         require("claude" in self.not_tested and "codex" in self.not_tested, "no Claude or Codex setup account")
         return None
 
+    def create_channel_guardian(self) -> None:
+        profile = self.home / ".legion/guardians/ci-guardian/profile.md"
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        if not profile.exists():
+            profile.write_text("# CI Guardian\n", encoding="utf-8")
+
     def channel(self, repeat: bool) -> str:
         account = self.channel_account()
         if account is None:
             return "not tested: no Claude or Codex setup account"
-        add = ("channel", "add", "--id", "ci-bot", "--kind", "telegram", "--target", "1", "--account", account)
+        self.create_channel_guardian()
+        add = ("channel", "add", "--id", "ci-bot", "--kind", "telegram", "--target", "1", "--guardian", "ci-guardian")
         lines = [self.legion(*add, owner=True), self.legion("channel", "check", "--kind", "telegram", "--account", account, owner=True)]
         if repeat:
             again = self.legion(*add, owner=True)
@@ -1066,7 +1073,8 @@ asyncio.run(main())
                 contains(lines[0], "skip:")
             account = self.channel_account()
             if account:
-                add = ("channel", "add", "--id", "ci-no-pwsh", "--kind", "telegram", "--target", "1", "--account", account)
+                self.create_channel_guardian()
+                add = ("channel", "add", "--id", "ci-no-pwsh", "--kind", "telegram", "--target", "1", "--guardian", "ci-guardian")
                 lines.append(self.legion(*add, owner=True))
                 if repeat:
                     again = self.legion(*add, owner=True)

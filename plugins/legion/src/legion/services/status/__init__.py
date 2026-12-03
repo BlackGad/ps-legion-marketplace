@@ -11,7 +11,6 @@ from legion.services.repository._repository import (
     repository_mode,
 )
 from legion.services.installation import _knowledge_hub, _uv_tool
-from legion.services.status import _status
 from legion.services.strategy import StrategySummary, summary
 from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE
@@ -23,13 +22,18 @@ from legion.core._home import (
 )
 from legion.core._stop_event import awake_guardians
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
-from legion.core._validate import load_descriptors, read_text
+from legion.core._validate import (
+    OLD_CHANNEL_ROWS,
+    load_descriptors,
+    read_text,
+    validate_text,
+)
 
 
 class SettingsState(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    state: Literal["ok", "missing", "unreadable", "invalid"]
+    state: Literal["ok", "missing", "unreadable", "invalid", "outdated"]
     path: str
 
 
@@ -55,7 +59,7 @@ class ChannelStatus(BaseModel):
 
     id: str
     kind: str
-    accounts: list[str]
+    guardian: str
 
 
 class RepositoryStatus(BaseModel):
@@ -108,10 +112,15 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     home = legion_home(home)
     file = settings_path(home)
     settings = None
-    state: Literal["ok", "missing", "unreadable", "invalid"] = "ok"
+    state: Literal["ok", "missing", "unreadable", "invalid", "outdated"] = "ok"
     # Never expose broken settings or validation errors containing their values.
     try:
-        settings = PersonalisationSettings.model_validate_json(read_text(file))
+        text = read_text(file)
+        try:
+            settings = PersonalisationSettings.model_validate_json(text)
+        except ValueError:
+            issues = validate_text("personalisation", text, references=False)
+            state = "outdated" if issues and issues[0] == OLD_CHANNEL_ROWS else "invalid"
     except FileNotFoundError:
         state = "missing"
     except OSError:
@@ -138,7 +147,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     outlanders = [
         OutlanderStatus(tool=tool.id, config_dir=str(target[0]), legion_version=_targets.installed_version(target[0], tool)) for tool in tools if (target := _targets.outlander(home, tool)) is not None
     ]
-    warnings = _status.channel_warnings(settings, home, tools) if settings else []
+    warnings: list[str] = []
     handover_failure = _uv_tool.handover_failure(home)
     if handover_failure:
         warnings.append(handover_failure)
@@ -161,7 +170,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         settings=SettingsState(state=state, path=str(file)),
         accounts=accounts,
         outlanders=outlanders,
-        channels=[ChannelStatus(id=channel.id, kind=channel.kind, accounts=channel.accounts) for channel in settings.channels] if settings else [],
+        channels=[ChannelStatus(id=channel.id, kind=channel.kind, guardian=channel.guardian) for channel in settings.channels] if settings else [],
         guardians=[GuardianStatus(id=guardian, awake_in=awake.get(guardian)) for guardian in guardians],
         repository=repository,
         knowledge=KnowledgeStatus(

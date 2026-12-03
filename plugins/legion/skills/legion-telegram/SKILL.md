@@ -15,19 +15,19 @@ Choose supported accounts. Check what is already ready. Preview missing work and
 
 Guide the owner through [connection](references/connect.md). The owner handles secrets and pairing alone. Never request or inspect credentials.
 
-Each repository's overseer has its own bot. For a second bot, tell the owner in plain words:
+Each Guardian can own one Telegram channel. To set up its bot, tell the owner in plain words:
 
 1. Ask BotFather for a new bot (`/newbot`) and copy its token.
-2. Legion starts that repository's overseer with its own bot folder.
+2. Set up the bot in the folder for that channel.
 3. In that session, the owner runs `/telegram:configure`, pastes the token, then pairs with `/telegram:access`.
-4. From then on that overseer starts its own bot.
+4. Save the verified destination for the Guardian. Its overseer session can then connect the bot.
 
-Launch details are in [bot folder](references/bot-folder.md). One session uses one Telegram channel, and accounts on third-party providers (Foundry) cannot use channels.
+Launch details are in [bot folder](references/bot-folder.md). Foundry sessions are console-only.
 
 Once a destination is connected, when the owner asks, and when a new chat is allowed, set the bot's command menu and tell the owner the one result line. The plugin answers `/start`, `/help` and `/status` itself.
 
-Check each account and destination. Record only verified bindings. Keep unfinished work in the notes. Do not claim a failed connection is ready.
+Check the tool’s readiness and verify the destination before saving it for the Guardian. Keep unfinished work in the notes. Do not claim a failed connection is ready.
 
 Agree on a short test. Send the text and bundled image using [sending](references/send.md). Ask the owner to confirm both arrived.
 
-Offer to continue oversight in the chosen account. Name it before a relaunch. A session can oversee without a channel.
+Offer to continue oversight as the Guardian on a supported account. Name it before a relaunch. A session can oversee without a channel.
