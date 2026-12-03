@@ -82,6 +82,7 @@ class Launch(BaseModel):
     guardian: str
     tool: str = ""
     assign: bool = False
+    setup_project: bool = False
     profile: str | None = None
     saved: LastLaunch | None = None
     environment: dict[str, str] = Field(default_factory=dict)
@@ -326,7 +327,7 @@ def stop_bridge(process: subprocess.Popen[bytes], folder: Path, home: Path) -> N
     try:
         process.kill()
         process.wait(timeout=5)
-    except ProcessLookupError:
+    except (OSError, subprocess.TimeoutExpired):
         pass
     filenames = _channel._descriptor("telegram").receiver_pid_files or {}
     if filename := filenames.get("codex"):
@@ -472,7 +473,7 @@ def _claim_repository(repo: Path, home: Path, guardian: str, *, assign: bool, pr
     _repository.check_guardian_untracked(repo)
     assigned = _repository.read_guardian(repo, home)
     guardian = _check_admission(repo, home, guardian, assigned, assign=assign, profile=profile)
-    # The caller checks the channel and, for pairing, prepares the project before committing the claim.
+    # The caller checks the channel and prepares the project when needed before committing the claim.
     yield guardian
     if assigned is None:
         for line in _repository.write_guardian(repo, guardian):
@@ -559,7 +560,7 @@ def _save_codex_thread(repo: Path, home: Path, launch: Launch) -> None:
         save_last(repo, home, saved.model_copy(update={"session": thread}), only_if_current=True)
 
 
-def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, wait_for_receiver: bool = False, setup_project: bool = False, pairing_command: str = "this again") -> int:
+def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, wait_for_receiver: bool = False, pairing_command: str = "this again") -> int:
     if WINDOWS and not in_place:
         # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
         serialized = launch.model_dump_json()
@@ -587,8 +588,8 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, wait_for
                         folders[kind] = token.parent
                     else:
                         needs_token = token
-                    if setup_project:
-                        _prepare_pairing_repository(repo)
+                if launch.setup_project:
+                    _prepare_repository(repo)
             if needs_token is not None:
                 _create_pairing_folder(needs_token, pairing_command)
                 return 0
@@ -638,16 +639,12 @@ def _confirm_repository_setup() -> bool:
     return True
 
 
-def _setup_repository(repo: Path, project: Path) -> None:
-    for line in _repository.setup(repo, "private", None, None):
-        click.echo(line)
-    _validate_project(project)
-
-
-def _prepare_pairing_repository(repo: Path) -> None:
+def _prepare_repository(repo: Path) -> None:
     project = repo / _repository.PROJECT_FILE
     if not project.exists():
-        _setup_repository(repo, project)
+        for line in _repository.setup(repo, "private", None, None):
+            click.echo(line)
+    _validate_project(project)
 
 
 def _pairing_state(settings: PersonalisationSettings, pair: str, kind: str, home: Path) -> None:
@@ -681,7 +678,8 @@ def _ask_pairing(settings: PersonalisationSettings, home: Path) -> str | None:
 def _start_pairing(repo: Path, home: Path, launch: Launch, *, needs_setup: bool, pairing_command: str) -> int:
     if needs_setup and not _confirm_repository_setup():
         return 0
-    code = start_launch(repo, launch, in_place=True, setup_project=needs_setup, pairing_command=pairing_command)
+    launch.setup_project = needs_setup
+    code = start_launch(repo, launch, in_place=True, pairing_command=pairing_command)
     if code and not _stop_event.stop_raised(home):
         click.echo(f"the launch failed with exit code {code}", err=True)
     return code
@@ -765,10 +763,9 @@ def run(
         raise OverseerError(SETUP_QUESTION)
     launch, resume = _select_launch(repo, home, settings, guardian, account, tool, channels, arguments, no_channel=no_channel, pick=pick)
     launch.assign, launch.profile = assign, profile
-    if needs_setup:
-        if not _confirm_repository_setup():
-            return 0
-        _setup_repository(repo, project)
+    if needs_setup and not _confirm_repository_setup():
+        return 0
+    launch.setup_project = needs_setup
     connection = ", ".join(f"channel {channel}" for channel in launch.channels.values()) or "console only"
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {launch.account}, {connection}")
     code = start_launch(repo, launch, in_place=not account)

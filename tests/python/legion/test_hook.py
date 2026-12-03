@@ -157,6 +157,15 @@ def test_no_channel_shows_console_only_without_a_warning(repo: Path, tmp_path: P
     assert result.stderr == ""
 
 
+@pytest.mark.parametrize("channel", ["main\nfixture context", "Main", "main_chat", "1-main"])
+def test_hook_rejects_a_receipt_with_an_invalid_channel(repo: Path, tmp_path: Path, channel: str) -> None:
+    home = tmp_path / "home"
+    launch_id = channel_receipt(home, repo, "fixture", channel)
+    result = run_hook(cwd=repo, LEGION_HOME=str(home), LEGION_LAUNCH_ID=launch_id)
+    assert result.returncode == 0
+    assert result.stdout == UNBOUND + "\n"
+
+
 @pytest.mark.parametrize("receipt", ["missing", "old", "other"])
 def test_hook_reports_no_guardian_without_a_receipt_for_this_repo(repo: Path, tmp_path: Path, receipt: str) -> None:
     home = tmp_path / "home"

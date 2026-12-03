@@ -46,6 +46,8 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
         if not (tool and account and isinstance(channel, str)):
             return None
         check_guardian_id(guardian)
+        if channel:
+            check_guardian_id(channel)
         repo = Path(repo)
         if repo.is_absolute():
             return GuardianLaunch(Lease(tool, account, launch_id), guardian, resolve_directory(repo), channel)

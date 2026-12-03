@@ -93,6 +93,16 @@ def unassigned_repo(repo: Path) -> Path:
 
 
 @pytest.fixture
+def unconfigured_repo(unassigned_repo: Path) -> Path:
+    (unassigned_repo / ".legion/configuration/project.json").unlink()
+    git = shutil.which("git")
+    assert git
+    subprocess.run([git, "-C", str(unassigned_repo), "config", "user.name", "Fixture"], check=True)
+    subprocess.run([git, "-C", str(unassigned_repo), "config", "user.email", "fixture@example.invalid"], check=True)
+    return unassigned_repo
+
+
+@pytest.fixture
 def launched(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, _overseer.Launch, bool]]:
     calls: list[tuple[Path, _overseer.Launch, bool]] = []
 
@@ -795,24 +805,29 @@ def test_not_git_writes_nothing(home: Path, tmp_path: Path, launched: list, monk
 
 
 @pytest.mark.parametrize("answer", ["", "y", " YES ", "Yes", "n", "no", "yep", "maybe", "ok"])
-def test_repository_setup_consent(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str) -> None:
-    project = repo / ".legion/configuration/project.json"
-    project.unlink()
-    events = []
+@pytest.mark.parametrize("terminal", [False, True])
+def test_repository_setup_consent(
+    home: Path, unconfigured_repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str, terminal: bool
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(f"{answer}\n"))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    tabs = capture_terminal(monkeypatch) if terminal else []
 
-    def setup(*_args: object) -> list[str]:
-        events.append("setup")
-        project.write_text('{"schemaVersion":1}', encoding="utf-8")
-        return ["prepared: Private orchestration"]
-
-    monkeypatch.setattr(_overseer, "interactive", lambda: True)
-    monkeypatch.setattr(_cli.click, "prompt", lambda *_args, **_kwargs: answer)
-    monkeypatch.setattr(_repository, "setup", setup)
-    assert _overseer.run(repo, home, account="copilot-a") == 0
+    assert run(["--home", str(home), "--repo", str(unconfigured_repo), "--guardian", "fixture", "--account", "copilot-a", "--no-channel"]) == 0
+    output = capsys.readouterr().out
     accepted = answer.strip().lower() in ("", "y", "yes")
-    assert bool(events) == accepted
-    assert bool(launched) == accepted
-    assert ("prepared:" if accepted else "Nothing changed.") in capsys.readouterr().out
+    if terminal and accepted:
+        [tab] = tabs
+        assert not (unconfigured_repo / ".legion/configuration/project.json").exists()
+        result = subprocess.run(tab, cwd=unconfigured_repo, capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stderr
+        output = result.stdout
+    else:
+        assert not tabs
+    assert (unconfigured_repo / ".legion/configuration/project.json").exists() == accepted
+    assert (unconfigured_repo / ".legion/guardian").exists() == accepted
+    assert recording_account.exists() == accepted
+    assert ("prepared:" if accepted else "Nothing changed.") in output
 
 
 def test_unconfigured_repo_never_prompts_without_console(home: Path, repo: Path, launched: list) -> None:
@@ -824,18 +839,42 @@ def test_unconfigured_repo_never_prompts_without_console(home: Path, repo: Path,
     assert not launched
 
 
-def test_setup_failure_propagates(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
-    (repo / ".legion/configuration/project.json").unlink()
-    monkeypatch.setattr(_overseer, "interactive", lambda: True)
-    monkeypatch.setattr(_cli.click, "prompt", lambda *_args, **_kwargs: "y")
+@pytest.mark.parametrize("terminal", [False, True])
+def test_channel_refusal_leaves_repository_unconfigured(
+    unconfigured_repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], terminal: bool
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("yes\n"))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    tabs = capture_terminal(monkeypatch) if terminal else []
 
-    def refused(*_args: object) -> list[str]:
-        raise _repository.RepositoryError("setup refused")
+    code = run(["--home", str(home), "--repo", str(unconfigured_repo), "--guardian", "fixture", "--account", "claude-a", "--channel", "main"])
+    error = capsys.readouterr().err
+    if terminal:
+        assert code == 0
+        [tab] = tabs
+        result = subprocess.run(tab, cwd=unconfigured_repo, capture_output=True, text=True, check=False)
+        code, error = result.returncode, result.stderr
 
-    monkeypatch.setattr(_repository, "setup", refused)
-    with pytest.raises(_repository.RepositoryError, match="setup refused"):
-        _overseer.run(repo, home, account="copilot-a")
-    assert not launched
+    assert code == 1
+    assert ".env is missing" in error
+    assert not (unconfigured_repo / ".legion/configuration/project.json").exists()
+    assert not (unconfigured_repo / ".legion/state").exists()
+    assert not (unconfigured_repo / ".legion/guardian").exists()
+    assert not recording_account.exists()
+
+
+def test_setup_failure_propagates(home: Path, unconfigured_repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    (unconfigured_repo / ".legion/tracked.txt").touch()
+    git = shutil.which("git")
+    assert git
+    subprocess.run([git, "-C", str(unconfigured_repo), "add", ".legion/tracked.txt"], check=True)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("yes\n"))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    assert run(["--home", str(home), "--repo", str(unconfigured_repo), "--guardian", "fixture", "--account", "copilot-a", "--no-channel"]) == 1
+    assert "The code repo already shares .legion (Shared)" in capsys.readouterr().err
+    assert not (unconfigured_repo / ".legion/guardian").exists()
+    assert not recording_account.exists()
 
 
 @pytest.mark.parametrize("kind", ["personalisation", "project"])
@@ -1739,14 +1778,27 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
 
 
 @pytest.mark.parametrize("pid", [123, 456])
-def test_bridge_stops_only_owned_process_and_clears_only_its_pid(home: Path, pid: int) -> None:
+@pytest.mark.parametrize("stop_error", [None, PermissionError("access denied"), subprocess.TimeoutExpired("bridge", 5)])
+def test_bridge_stops_only_owned_process_and_clears_only_its_pid(home: Path, pid: int, stop_error: Exception | None) -> None:
     home.mkdir(exist_ok=True)
     pid_file = home / "bridge.pid"
     pid_file.write_text(str(pid), encoding="utf-8")
     events = []
-    process = SimpleNamespace(pid=123, kill=lambda: events.append("kill"), wait=lambda **_kwargs: events.append("wait"))
+
+    def kill() -> None:
+        events.append("kill")
+        if isinstance(stop_error, PermissionError):
+            raise stop_error
+
+    def wait(*, timeout: int) -> None:
+        assert timeout == 5
+        events.append("wait")
+        if isinstance(stop_error, subprocess.TimeoutExpired):
+            raise stop_error
+
+    process = SimpleNamespace(pid=123, kill=kill, wait=wait)
     _overseer.stop_bridge(cast(subprocess.Popen[bytes], process), home, home)
-    assert events == ["kill", "wait"]
+    assert events == (["kill"] if isinstance(stop_error, PermissionError) else ["kill", "wait"])
     assert pid_file.exists() == (pid != process.pid)
 
 
