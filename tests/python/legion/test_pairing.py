@@ -116,7 +116,8 @@ def assert_unprepared(home: Path, repo: Path, record: Path) -> None:
         ("unattended", "pairing requires an interactive terminal"),
         ("codex-tool", "pairing requires a Claude account"),
         ("codex-account", "pairing requires a Claude account"),
-        ("foundry", "pairing requires a Claude account without Foundry"),
+        ("foundry", "pairing requires a Claude subscription account"),
+        ("no-claude", "pairing requires a Claude subscription account"),
     ],
 )
 def test_pair_refuses_before_any_mutation(
@@ -134,12 +135,14 @@ def test_pair_refuses_before_any_mutation(
         args += ["--channel", "other"]
     elif case == "no-channel":
         args += ["--no-channel"]
-    elif case in ("existing", "owns-kind", "foundry"):
+    elif case in ("existing", "owns-kind", "foundry", "no-claude"):
         data = json.loads((home / SETTINGS).read_text(encoding="utf-8"))
         if case == "foundry":
             del data["agents"][0]["command"]
             data["agents"][0]["provider"] = {"kind": "foundry", "endpoint": "https://fixture.cognitiveservices.azure.com", "default": "fixture", "deployments": [{"name": "fixture"}]}
             args += ["--account", "claude-a"]
+        elif case == "no-claude":
+            data["agents"].pop(0)
         else:
             data["channels"] = [{"id": "bot" if case == "existing" else "other", "kind": "telegram", "target": "123", "guardian": "first"}]
         (home / SETTINGS).write_text(json.dumps(data), encoding="utf-8")
@@ -196,8 +199,8 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     home, repo, record = session
     input_text(monkeypatch, "2\nsecond\nSecond\nPlain.\n2\nbot\ny\n")
     assert run(["--home", str(home)]) == 0
-    instruction = f"Put the bot token in {home / FOLDER / '.env'}, then run this again"
-    assert instruction in capsys.readouterr().out.splitlines()
+    instruction = f"Put the bot token in {home / FOLDER / '.env'}, then run"
+    assert capsys.readouterr().out.splitlines()[-1] == f"{instruction} legion --pair bot"
     assert list((home / FOLDER).iterdir()) == []
     assert (repo / ".legion/configuration/project.json").is_file()
     assert (repo / ".legion/guardian").read_text(encoding="utf-8") == "second\n"
@@ -205,7 +208,7 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     assert not (home / HISTORY).exists()
     assert not record.exists()
     assert run(["--home", str(home), "--pair", "bot"]) == 0
-    assert instruction in capsys.readouterr().out.splitlines()
+    assert f"{instruction} this again" in capsys.readouterr().out.splitlines()
 
 
 def test_two_pairing_creators_leave_one_folder(session: tuple[Path, Path, Path], tmp_path: Path) -> None:

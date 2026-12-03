@@ -147,7 +147,7 @@ def read_token(channel: str, home: Optional[Path] = None) -> str:
         if not _BOT_TOKEN.fullmatch(token):
             raise TelegramError(f"the bot token for channel '{channel}' has a wrong format")
         return token
-    raise TelegramError(f"no bot token for channel '{channel}'; pair the bot on Claude first")
+    raise TelegramError(f"no bot token for channel '{channel}' in {path}; {state.setup}")
 
 
 # httpx and httpcore log request URLs and response headers, and a Telegram URL holds the bot token. During a

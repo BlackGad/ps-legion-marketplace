@@ -112,7 +112,9 @@ def test_api_error_prints_description_only(capsys: pytest.CaptureFixture[str]) -
 def test_missing_token_is_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     assert _telegram.send("main", "42", "hi", "text", None, [], post=FakePost()) == 1
-    assert "no bot token" in capsys.readouterr().err
+    [line] = capsys.readouterr().err.splitlines()
+    assert f"no bot token for channel 'main' in {tmp_path / '.legion/channels/telegram/main/.env'}" in line
+    assert "restore this bot's token privately. For a new binding, run legion --pair <id>" in line
 
 
 def test_send_uses_the_descriptors_token_filename(bot_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

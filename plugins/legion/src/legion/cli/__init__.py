@@ -91,6 +91,7 @@ def _report_overseer(
 
     from legion.services.lifecycle._lifecycle import first_run
 
+    # Validate pairing options before first-run setup can write anything.
     if pair is None and kind is None:
         first_run(_home.legion_home(context.obj))
     try:

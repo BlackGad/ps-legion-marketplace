@@ -599,7 +599,7 @@ def test_pairing_session_names_the_channel_and_other_launches_never_see_legion_p
     home = tmp_path / "home"
     launch_id = register_launch(home, repo=repo, guardian="admitted")
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
-    expected = "Pairing channel bot: run /telegram:access, then send the bot a message."
+    expected = "Pairing channel bot: run /telegram:access, then send the bot a message. Use legion-telegram to save the verified chat."
     assert expected in run_hook(cwd=repo, **env, LEGION_PAIRING="bot").stdout.splitlines()
     assert "Pairing channel" not in run_hook(cwd=repo, **env).stdout
     assert "Pairing channel" not in run_hook(cwd=repo, **env, LEGION_PAIRING="bot\ninvalid").stdout

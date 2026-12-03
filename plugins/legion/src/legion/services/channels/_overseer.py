@@ -498,7 +498,7 @@ def _check_pairing_agent(agent: Agent) -> None:
     if agent.tool != "claude":
         raise OverseerError("pairing requires a Claude account")
     if agent.provider is not None:
-        raise OverseerError("pairing requires a Claude account without Foundry")
+        raise OverseerError("pairing requires a Claude subscription account")
 
 
 def _pairing_paths(home: Path, state: ChannelState, channel: str) -> tuple[Path, Path]:
@@ -531,7 +531,7 @@ def _admit_pairing(settings: PersonalisationSettings, agent: Agent, home: Path, 
     return token, True
 
 
-def _create_pairing_folder(token: Path) -> None:
+def _create_pairing_folder(token: Path, pairing_command: str) -> None:
     folder = token.parent
     folder.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -539,7 +539,7 @@ def _create_pairing_folder(token: Path) -> None:
     except FileExistsError:
         if not folder.is_dir():
             raise
-    click.echo(f"Put the bot token in {token}, then run this again")
+    click.echo(f"Put the bot token in {token}, then run {pairing_command}")
 
 
 def _save_codex_thread(repo: Path, home: Path, launch: Launch) -> None:
@@ -556,7 +556,7 @@ def _save_codex_thread(repo: Path, home: Path, launch: Launch) -> None:
         save_last(repo, home, saved.model_copy(update={"session": thread}), only_if_current=True)
 
 
-def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, wait_for_receiver: bool = False, setup_project: bool = False) -> int:
+def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, wait_for_receiver: bool = False, setup_project: bool = False, pairing_command: str = "this again") -> int:
     if WINDOWS and not in_place:
         # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
         serialized = launch.model_dump_json()
@@ -587,7 +587,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, wait_for
                     if setup_project:
                         _prepare_pairing_repository(repo)
             if needs_token is not None:
-                _create_pairing_folder(needs_token)
+                _create_pairing_folder(needs_token, pairing_command)
                 return 0
             registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repo_key(repo)))
             receipt = launch_path(home, launch.launch_id)
@@ -663,7 +663,7 @@ def _check_pairing_account(settings: PersonalisationSettings, account: str | Non
     if account is not None:
         _check_pairing_agent(_channel.require_agent(settings, account))
     elif not pairing_agents:
-        raise OverseerError("pairing requires a Claude account without Foundry")
+        raise OverseerError("pairing requires a Claude subscription account")
 
 
 def _ask_pairing(settings: PersonalisationSettings, home: Path) -> str | None:
@@ -672,14 +672,13 @@ def _ask_pairing(settings: PersonalisationSettings, home: Path) -> str | None:
         return None
     pair = click.prompt("Channel id").strip()
     _pairing_state(settings, pair, "telegram", home)
-    click.echo(f"To continue pairing, run legion --pair {pair} in this repository with the same home.")
     return pair
 
 
-def _start_pairing(repo: Path, home: Path, launch: Launch, *, needs_setup: bool) -> int:
+def _start_pairing(repo: Path, home: Path, launch: Launch, *, needs_setup: bool, pairing_command: str) -> int:
     if needs_setup and not _confirm_repository_setup():
         return 0
-    code = start_launch(repo, launch, in_place=True, setup_project=needs_setup)
+    code = start_launch(repo, launch, in_place=True, setup_project=needs_setup, pairing_command=pairing_command)
     if code and not _stop_event.stop_raised(home):
         click.echo(f"the launch failed with exit code {code}", err=True)
     return code
@@ -738,6 +737,7 @@ def run(
         guardian, profile = _ask_guardian(home)
         assign = True
     guardian = _check_admission(repo, home, guardian, assigned, assign=assign, profile=profile)
+    pairing_command = "this again"
     if (
         fast_start
         and pair is None
@@ -748,6 +748,8 @@ def run(
     ):
         pair = _ask_pairing(settings, home)
         no_channel = pair is None
+        if pair is not None:
+            pairing_command = f"legion --pair {pair}"
     if pair is not None:
         _check_pairing_rows(settings, pairing_kind, pair, guardian)
         eligible = settings.model_copy(update={"agents": pairing_agents})
@@ -755,7 +757,7 @@ def run(
         session, _ = _session("", selected, home)
         launch = _launch(settings, selected, (), arguments, session, False, home, guardian=guardian, pairing=(pairing_kind, pair))
         launch.assign, launch.profile = assign, profile
-        return _start_pairing(repo, home, launch, needs_setup=needs_setup)
+        return _start_pairing(repo, home, launch, needs_setup=needs_setup, pairing_command=pairing_command)
     if needs_setup and not interactive():
         raise OverseerError(SETUP_QUESTION)
     launch, resume = _select_launch(repo, home, settings, guardian, account, tool, channels, arguments, no_channel=no_channel, pick=pick)
