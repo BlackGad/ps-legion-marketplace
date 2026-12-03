@@ -622,7 +622,7 @@ def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path
                 member = f"from pathlib import Path\nimport time\nPath({str(marker)!r}).touch()\nwhile not Path({str(release)!r}).exists(): time.sleep(0.05)"
                 member_command = [sys.executable, "-m", "legion.cli", "--home", str(home), "run", "--account", "copilot-a", "--", "-c", member]
                 tool = f"import os, subprocess, sys; sys.exit(subprocess.call({member_command!r}, env=os.environ | {{'LEGION_ROLE': 'member'}}))"
-                launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", tool], guardian=guardian, choose_guardian=True)
+                launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", tool], guardian=guardian, assign=True)
                 payload = base64.urlsafe_b64encode(launch.model_dump_json().encode()).decode()
                 wrapper = children.enter_context(
                     subprocess.Popen(

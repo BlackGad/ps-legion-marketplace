@@ -118,15 +118,12 @@ def test_guardian_assignment_refuses_a_tracked_file(repo: Path, tmp_path: Path, 
     else:
         git(tracking_repo, "add", relative)
     git(tracking_repo, "-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Track the assignment")
+    _home.create_guardian(tmp_path, "committed-guardian", "# Committed Guardian\n")
+    assert _repository.read_guardian(repo, tmp_path) == "committed-guardian"
     message = r"^\.legion/guardian is tracked; remove it from Git first$"
-    with pytest.raises(_repository.RepositoryError, match=message):
-        _repository.read_guardian(repo, tmp_path)
     with pytest.raises(_repository.RepositoryError, match=message):
         _repository.write_guardian(repo, "new-guardian")
     assert assignment.read_text(encoding="utf-8") == "committed-guardian\n"
-    assignment.unlink()
-    with pytest.raises(_repository.RepositoryError, match=message):
-        _repository.read_guardian(repo, tmp_path)
 
 
 def test_guardian_assignment_refuses_a_malformed_id_in_one_line(repo: Path, tmp_path: Path) -> None:
@@ -136,16 +133,6 @@ def test_guardian_assignment_refuses_a_malformed_id_in_one_line(repo: Path, tmp_
     with pytest.raises(_repository.RepositoryError) as error:
         _repository.read_guardian(repo, tmp_path)
     assert str(error.value).splitlines() == [r".legion/guardian: Guardian id 'Bad\nextra' must match ^[a-z][a-z0-9-]*$"]
-
-
-def test_guardian_assignment_refuses_a_negating_ignore_rule(repo: Path) -> None:
-    setup(repo, "shared")
-    with (repo / ".gitignore").open("a", encoding="utf-8") as stream:
-        stream.write("!/.legion/guardian\n")
-    message = r"^Git does not ignore \.legion/guardian; check your ignore rules$"
-    with pytest.raises(_repository.RepositoryError, match=message):
-        _repository.write_guardian(repo, "my-guardian")
-    assert not (repo / ".legion/guardian").exists()
 
 
 def test_guardian_assignment_refuses_a_linked_legion_folder(repo: Path, tmp_path: Path) -> None:

@@ -64,7 +64,7 @@ class Launch(BaseModel):
     home: str
     arguments: list[str]
     guardian: str
-    choose_guardian: bool = False
+    assign: bool = False
     profile: str | None = None
     saved: LastLaunch | None = None
     environment: dict[str, str] = Field(default_factory=dict)
@@ -266,14 +266,12 @@ def _ask_guardian(home: Path) -> tuple[str, str | None]:
     return guardian, f"# {name}\n\n## Persona and tone\n{tone}\n"
 
 
-def _check_admission(repo: Path, home: Path, guardian: str | None, *, choose: bool = False, creating: bool = False) -> tuple[str, bool]:
-    assigned = None
+def _check_admission(repo: Path, home: Path, guardian: str | None, assigned: str | None, *, assign: bool = False, profile: str | None = None) -> str:
     if guardian is None:
-        assigned = _repository.read_guardian(repo, home)
         if assigned is None:
             raise _missing_guardian(repo)
         guardian = assigned
-    profile = _home.guardian_profile(home, guardian)
+    path = _home.guardian_profile(home, guardian)
     key = repo_key(repo)
     awake = dict(_stop_event.awake_guardians(home))
     if guardian in awake:
@@ -281,17 +279,15 @@ def _check_admission(repo: Path, home: Path, guardian: str | None, *, choose: bo
     for other, repository in awake.items():
         if repository == key:
             raise OverseerError(f"{other} is awake in this repository; close that session first")
-    if assigned is None:
-        assigned = _repository.read_guardian(repo, home)
     if assigned is not None and assigned != guardian:
         raise OverseerError(f"this repository belongs to {assigned}; delete .legion/guardian to choose again")
-    if assigned is None and not (choose or creating):
+    if assigned is None and not assign:
         raise _missing_guardian(repo)
-    if creating and profile.parent.exists():
+    if profile is not None and path.parent.exists():
         raise OverseerError(f"{guardian} already exists; run legion again")
-    if not creating and not profile.is_file():
+    if profile is None and not path.is_file():
         raise OverseerError(f"Guardian {guardian} does not exist")
-    return guardian, assigned is None
+    return guardian
 
 
 def _save_codex_thread(repo: Path, home: Path, launch: Launch) -> None:
@@ -324,17 +320,14 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
         raise OverseerError("guardians.lock is linked; use a real file and folder")
     with ExitStack() as registration:
         with FileLock(lock):
-            guardian, assign = _check_admission(repo, home, launch.guardian, choose=launch.choose_guardian, creating=launch.profile is not None)
-            profile = _home.create_guardian(home, guardian, launch.profile) if launch.profile is not None else None
-            if assign:
-                try:
-                    for line in _repository.write_guardian(repo, guardian):
-                        click.echo(line)
-                except (OSError, _repository.RepositoryError):
-                    if profile is not None:
-                        profile.unlink()
-                        profile.parent.rmdir()
-                    raise
+            _repository.check_guardian_untracked(repo)
+            assigned = _repository.read_guardian(repo, home)
+            guardian = _check_admission(repo, home, launch.guardian, assigned, assign=launch.assign, profile=launch.profile)
+            if assigned is None:
+                for line in _repository.write_guardian(repo, guardian):
+                    click.echo(line)
+            if launch.profile is not None:
+                _home.create_guardian(home, guardian, launch.profile)
             registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repo_key(repo)))
         if launch.saved is not None:
             save_last(repo, home, launch.saved)
@@ -393,12 +386,13 @@ def run(
     needs_setup = not project.exists()
     if not needs_setup:
         _validate_project(project)
-    choose_guardian = guardian is not None
+    assigned = _repository.read_guardian(repo, home)
+    assign = guardian is not None
     profile = None
-    if guardian is None and interactive() and _repository.read_guardian(repo, home) is None:
+    if guardian is None and assigned is None and interactive():
         guardian, profile = _ask_guardian(home)
-        choose_guardian = True
-    guardian, _ = _check_admission(repo, home, guardian, choose=choose_guardian, creating=profile is not None)
+        assign = True
+    guardian = _check_admission(repo, home, guardian, assigned, assign=assign, profile=profile)
     if needs_setup and not interactive():
         raise OverseerError(SETUP_QUESTION)
     owner_launch = not account
@@ -425,7 +419,7 @@ def run(
         channels = _default_channel(settings, selected)
     session, resume = _session(saved_session, selected, home)
     launch = _launch(settings, selected, channels, arguments, session, resume, repo, home, guardian=guardian)
-    launch.choose_guardian = choose_guardian
+    launch.assign = assign
     launch.profile = profile
     launch.saved = LastLaunch(
         account=selected.id,
@@ -502,13 +496,13 @@ def relaunch(repo: Path, launch_id: str, line: str, launcher: list[str], observe
 
 def resume_saved(repo: Path, home: Path) -> int:
     saved = load_last(repo, home)
-    if (saved is not None and not saved.guardian) or _repository.read_guardian(repo, home) is None:
+    if saved is not None and not saved.guardian:
         raise _missing_guardian(repo)
     if not (repo / PROJECT).is_file():
         raise OverseerError(SETUP_QUESTION)
     if saved is None or not saved.launch_id or not saved.session:
         raise OverseerError("No saved overseer launch to resume after self-update")
-    _check_admission(repo, home, saved.guardian)
+    _check_admission(repo, home, saved.guardian, _repository.read_guardian(repo, home))
     result = repo / RESULT
     if not _home.owner_path_safe(result, repo):
         raise OverseerError("The self-update log path contains a link")

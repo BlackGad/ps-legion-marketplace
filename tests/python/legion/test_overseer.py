@@ -326,6 +326,23 @@ def test_explicit_guardian_assigns_and_refuses_a_different_guardian(unassigned_r
     assert history(home).read_bytes() == before
 
 
+@pytest.mark.parametrize("present", [False, True])
+def test_launch_refuses_a_tracked_assignment(repo: Path, home: Path, present: bool) -> None:
+    path = repo / ".legion/guardian"
+    git = shutil.which("git")
+    assert git
+    subprocess.run([git, "-C", str(repo), "add", "-f", ".legion/guardian"], check=True)
+    if not present:
+        path.unlink()
+    launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=[], guardian="fixture")
+
+    with pytest.raises(_repository.RepositoryError, match=r"^\.legion/guardian is tracked; remove it from Git first$"):
+        _overseer.start_launch(repo, launch, in_place=True)
+
+    assert path.exists() is present
+    assert not history(home).exists()
+
+
 def test_assignment_cannot_create_a_legion_directory(repo: Path) -> None:
     shutil.rmtree(repo / ".legion")
     with pytest.raises(_repository.RepositoryError, match="Set up") as error:
@@ -367,8 +384,8 @@ def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path,
         shutil.copytree(repo, other)
         guardian = "first"
         message = f"first is awake in {_overseer.repo_key(repo)}; close that session first"
-    first = _overseer.Launch(account="copilot-a", home=str(home), arguments=[str(script)], guardian="first", choose_guardian=True)
-    delayed = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "print('loser ran')"], guardian=guardian, choose_guardian=True)
+    first = _overseer.Launch(account="copilot-a", home=str(home), arguments=[str(script)], guardian="first", assign=True)
+    delayed = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "print('loser ran')"], guardian=guardian, assign=True)
     delayed.saved = _overseer.LastLaunch(account=delayed.account, launch_id=delayed.launch_id)
     with start_tab(repo, first) as winner:
         try:
@@ -401,7 +418,7 @@ def test_simultaneous_guardian_creations_admit_only_one(unassigned_repo: Path, h
     use_python_account(home)
     release = tmp_path / "release"
     arguments = ["-c", "import time; from pathlib import Path\n" + f"while not Path({str(release)!r}).exists(): time.sleep(0.05)"]
-    launches = [_overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian=name, profile=f"# {name}\n") for name in ("first", "second")]
+    launches = [_overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian=name, assign=True, profile=f"# {name}\n") for name in ("first", "second")]
     with start_tab(repo, launches[0]) as first, start_tab(repo, launches[1]) as second:
         try:
             deadline = time.monotonic() + 20
@@ -434,8 +451,8 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(unassigned_repo
     use_python_account(home)
     release = tmp_path / "release"
     arguments = ["-c", "import time; from pathlib import Path\n" + f"while not Path({str(release)!r}).exists(): time.sleep(0.05)"]
-    first_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", profile="# First\n")
-    second_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", profile="# Second\n")
+    first_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", assign=True, profile="# First\n")
+    second_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", assign=True, profile="# Second\n")
     with start_tab(unassigned_repo, first_launch) as first, start_tab(other_repo, second_launch) as second:
         try:
             deadline = time.monotonic() + 20
@@ -472,7 +489,7 @@ def test_dead_guardian_registration_does_not_block_admission(unassigned_repo: Pa
     folder = _home.run_folder(home)
     folder.mkdir(parents=True)
     (folder / f"{ended.pid}.pid").write_text(f"{ended.pid}\ncopilot\ncopilot-a\n{'a' * 32}\nfixture\n{_overseer.repo_key(repo)}", encoding="utf-8")
-    launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "pass"], guardian="fixture", choose_guardian=True)
+    launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "pass"], guardian="fixture", assign=True)
     assert _overseer.start_launch(repo, launch, in_place=True) == 0
     assert _repository.read_guardian(repo, home) == "fixture"
 
