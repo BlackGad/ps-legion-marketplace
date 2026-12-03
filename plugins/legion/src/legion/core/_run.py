@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import sysconfig
+import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -111,18 +112,29 @@ class RunResult(BaseModel):
     timed_out: bool
 
 
-CommandReport = Callable[[str, RunResult | None], None]
-_command_budget: ContextVar[tuple[float | None, CommandReport | None]] = ContextVar("command_budget", default=(None, None))
+CommandReport = Callable[[Sequence[str], RunResult | None], None]
+_command_budget: ContextVar[tuple[float | None, CommandReport | None, float | None]] = ContextVar("command_budget", default=(None, None, None))
 
 
 # Bound each child command and keep its raw output away from progress callbacks.
+# With total_seconds, all commands together must finish by then; the last one is cut short.
 @contextmanager
-def bound_commands(seconds: float, report: CommandReport | None = None) -> Iterator[None]:
-    token = _command_budget.set((seconds, report))
+def bound_commands(seconds: float, report: CommandReport | None = None, total_seconds: float | None = None) -> Iterator[None]:
+    deadline = None if total_seconds is None else time.monotonic() + total_seconds
+    token = _command_budget.set((seconds, report, deadline))
     try:
         yield
     finally:
         _command_budget.reset(token)
+
+
+def _remaining(deadline: float | None) -> float | None:
+    if deadline is None:
+        return None
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise CommandTimeoutError("Commands ran out of time")
+    return remaining
 
 
 def _native_command(command: str, arguments: Sequence[str]) -> str | list[str]:
@@ -152,7 +164,7 @@ def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str
         )
     except OSError:
         if report is not None:
-            report(display_command([command, *arguments]), None)
+            report([command, *arguments], None)
         raise
 
 
@@ -167,8 +179,10 @@ def run_command(
     *,
     progress: Callable[[str], None] | None = None,
 ) -> RunResult:
-    limit, report = _command_budget.get()
+    limit, report, deadline = _command_budget.get()
     if limit is not None:
+        remaining = _remaining(deadline)
+        limit = limit if remaining is None else min(limit, remaining)
         timeout = limit if timeout is None else min(timeout, limit)
         progress = None
     if progress is not None and timeout is not None:
@@ -215,9 +229,11 @@ def run_command(
             _close_job(job)
     result = RunResult(exit_code=process.returncode if limit is not None or not timed_out else -1, output=_text(output), error=_text(error), timed_out=timed_out)
     if report is not None:
-        report(display_command([command, *arguments]), result)
+        report([command, *arguments], result)
     if timed_out and limit is not None:
         raise CommandTimeoutError("Child command timed out")
+    # A command that returned after the total deadline still ends the check with the timeout.
+    _remaining(deadline)
     return result
 
 
