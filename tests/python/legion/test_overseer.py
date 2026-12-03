@@ -154,7 +154,7 @@ def test_fast_start_assigns_or_creates_then_launches_without_questions(
 
     assert run(words) == 0
     first = capfd.readouterr().out
-    assert "Assign an existing Guardian to this repository, or create a new one?" in first
+    assert "Type the number of a Guardian to assign, or 2 to create a new one" in first
     assert first.index("1) fixture") < first.index("2) Create a new Guardian")
     assert "tool started" in first
     guardian = "sentinel" if create else "fixture"
@@ -168,7 +168,23 @@ def test_fast_start_assigns_or_creates_then_launches_without_questions(
     assert run(words) == 0
     repeat = capfd.readouterr().out
     assert "tool started" in repeat
-    assert "Assign an existing Guardian" not in repeat
+    assert "Type the number of a Guardian" not in repeat
+
+
+def test_guardian_menu_retries_with_a_number_hint(unassigned_repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    use_python_account(home)
+    which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *args, **kwargs: None if name == "wt" else which(name, *args, **kwargs))
+    monkeypatch.chdir(unassigned_repo)
+    scripted_input(monkeypatch, "new\n1\n")
+
+    assert run(["--home", str(home), "--no-channel", "--argument=-c", "--argument=print('tool started')"]) == 0
+    output = capfd.readouterr().out
+    assert output.count("Type a number from 1 to 2.\n") == 1
+    assert output.count("Type the number of a Guardian to assign, or 2 to create a new one") == 2
+    assert "integer range" not in output
+    assert "tool started" in output
+    assert (unassigned_repo / ".legion/guardian").read_text(encoding="utf-8") == "fixture\n"
 
 
 @pytest.mark.parametrize(
@@ -273,9 +289,9 @@ def test_launcher_first_run_keeps_the_home_stamp_but_never_assigns_on_refusal(
     assert stamp.read_text(encoding="utf-8").strip() != "0.0.1"
     assert "Apply?" not in output.out
     if terminal:
-        assert "Assign an existing Guardian" in output.out
+        assert "Type the number of a Guardian" in output.out
     else:
-        assert "Assign an existing Guardian" not in output.out
+        assert "Type the number of a Guardian" not in output.out
         assert output.err.splitlines()[-1] == f"no Guardian is assigned to {repo.resolve()}; run legion in a terminal or pass --guardian <id>"
     assert not (repo / ".legion/guardian").exists()
     assert sorted(path.name for path in (home / ".legion/guardians").iterdir()) == ["fixture"]
@@ -906,8 +922,9 @@ def test_terminal_selection_and_literal_transport(repo: Path, home: Path, monkey
     accounts = fake_account(monkeypatch, 5)
     assert _overseer.start_launch(repo, launch, in_place=in_place) == 5
     if use_tab:
-        [(command, _kwargs)] = calls
+        [(command, options)] = calls
         assert command[0] == "wt.exe"
+        assert not (options.get("creationflags", 0) & 0x08000000)  # CREATE_NO_WINDOW
         assert "pwsh" not in str(command)
         payload = _overseer.Launch.model_validate_json(base64.urlsafe_b64decode(command[-1]))
         assert payload == launch
@@ -1112,12 +1129,11 @@ def test_bridge_start_uses_direct_python_logs_and_repo(home: Path, repo: Path, m
         calls.append((command, kwargs))
         return SimpleNamespace(pid=123)
 
-    monkeypatch.setattr(_overseer.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
     monkeypatch.setattr(_overseer.subprocess, "Popen", start)
     assert _overseer.start_bridge(launch, repo) is not None
     assert calls[0][0] == launch.bridge
     assert calls[0][1]["cwd"] == repo
-    assert calls[0][1].get("creationflags", 0) == 0
+    assert "creationflags" not in calls[0][1]
     assert calls[0][1]["stdin"] == subprocess.DEVNULL
     assert calls[0][1]["stdout"].name == str(home / "bridge.log")
     assert calls[0][1]["stderr"].name == str(home / "bridge.err")

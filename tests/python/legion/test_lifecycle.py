@@ -1,6 +1,7 @@
 # Exercise the lifecycle through Click, executable CLIs, and the files they leave.
 
 import json
+import mmap
 import os
 import shutil
 import subprocess
@@ -29,6 +30,7 @@ from fake_cli import (
 from launcher_fakes import only_on_path
 from lease_fakes import register_launch
 from legion.cli import main
+from legion.core import _process
 from legion.core._home import create_guardian
 from legion.services.repository._repository import write_guardian
 
@@ -1291,7 +1293,9 @@ def test_self_update_reports_relaunch_failure(lifecycle: Lifecycle, self_update_
     assert prompt.is_file() == (scenario != "missing-command")
 
 
-def configure_failure(repo: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None) -> None:
+def configure_failure(repo: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None) -> Path:
+    if failure == "terminal-semicolon":
+        repo = repo.rename(repo.with_name("work; repo"))
     if failure == "uv":
         monkeypatch.setenv("FAKE_UV_FAIL", "install")
     if failure in {"target", "worker-exits"}:
@@ -1346,10 +1350,14 @@ if "legion.services.lifecycle._self_update" in sys.orig_argv:
             encoding="utf-8",
         )
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join((str(injection), os.environ["PYTHONPATH"])))
-    if failure == "window":
-        # Record how the worker's console is shown through the process-start boundary.
-        injection = repo / "injection"
+    if failure in {"window", "terminal", "terminal-exit", "terminal-error", "terminal-semicolon", "terminal-late"}:
+        # Record the worker launch at the process-start boundary. Only the update request sees fake wt.
+        injection = repo.parent / "injection"
         injection.mkdir()
+        if failure != "window":
+            (injection / "wt.exe").touch()
+            monkeypatch.setenv("FAKE_TERMINAL_VALUE", 'spaces "quotes"; %PATH%')
+            monkeypatch.setenv("FAKE_TERMINAL_SCENARIO", failure)
         socket_fence = (REPO / "tests/python/socket_fence/sitecustomize.py").read_text(encoding="utf-8")
         (injection / "sitecustomize.py").write_text(
             socket_fence
@@ -1357,14 +1365,54 @@ if "legion.services.lifecycle._self_update" in sys.orig_argv:
 
 import json
 import subprocess
+import sys
+import time
+
+fake_terminal = Path(__file__).with_name("wt.exe")
+if "--self" in sys.argv and fake_terminal.is_file():
+    os.environ["PATH"] = str(fake_terminal.parent) + os.pathsep + os.environ["PATH"]
+
+if "legion.services.lifecycle._self_update" in sys.orig_argv and fake_terminal.is_file():
+    Path("terminal-env.json").write_text(json.dumps([os.environ["LEGION_HOME"], os.environ["FAKE_TERMINAL_VALUE"]]), encoding="utf-8")
+    if os.environ["FAKE_TERMINAL_SCENARIO"] == "terminal-error":
+        touch = Path.touch
+
+        def hold_ready_open(path, *args, **kwargs):
+            if path.name == "ready":
+                with path.open("ab"):
+                    time.sleep(0.5)
+            else:
+                touch(path, *args, **kwargs)
+
+        Path.touch = hold_ready_open
 
 start = subprocess.Popen.__init__
 
-def record(self, *args, **options):
+def record(self, command, *args, **options):
     window = options.get("startupinfo")
-    if "LEGION_HOME" in os.environ and options.get("creationflags", 0) & subprocess.CREATE_NEW_CONSOLE:
-        Path(options["cwd"], "console-window.json").write_text(json.dumps([window.dwFlags, window.wShowWindow]), encoding="utf-8")
-    start(self, *args, **options)
+    flags = options.get("creationflags", 0)
+    if not isinstance(command, str) and Path(command[0]) == fake_terminal:
+        Path(options["cwd"], "terminal-tab.json").write_text(json.dumps(command[1:6]), encoding="utf-8")
+        # Simulate a WT process that hands off to another instance and exits before the tab starts.
+        handoff = "import subprocess, sys; subprocess.Popen(sys.argv[1:])"
+        scenario = os.environ["FAKE_TERMINAL_SCENARIO"]
+        if scenario == "terminal-error":
+            raise OSError("fake wt could not start")
+        if scenario == "terminal-exit":
+            handoff = "raise SystemExit(3)"
+        if scenario == "terminal-late":
+            Path(options["cwd"], "late-tab.json").write_text(json.dumps(command[6:]), encoding="utf-8")
+            handoff = "raise SystemExit(0)"
+        options["cwd"] = command[5]
+        command = [sys.executable, "-I", "-c", handoff, *command[6:]]
+        options["env"] = {"SYSTEMROOT": os.environ["SYSTEMROOT"]}
+        # Give the fake tab its own handles so it can print after the old session exits.
+        with Path(options["cwd"], "terminal-output.log").open("wb") as log:
+            start(self, command, *args, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **options)
+        return
+    if "LEGION_HOME" in os.environ and flags & subprocess.CREATE_NEW_CONSOLE:
+        Path(options["cwd"], "console-window.json").write_text(json.dumps([window.dwFlags, window.wShowWindow, flags]), encoding="utf-8")
+    start(self, command, *args, **options)
 
 subprocess.Popen.__init__ = record
 """,
@@ -1392,6 +1440,7 @@ if "LEGION_HOME" in os.environ:
             encoding="utf-8",
         )
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, (str(injection), os.environ.get("PYTHONPATH")))))
+    return repo
 
 
 def request_codex_self_update(lifecycle: Lifecycle, repo: Path, displaced: subprocess.Popen[bytes]) -> None:
@@ -1453,13 +1502,18 @@ def request_codex_self_update(lifecycle: Lifecycle, repo: Path, displaced: subpr
         ("codex", None),
         ("copilot", None),
         pytest.param("claude", "window", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows opens a console window")),
+        pytest.param("claude", "terminal", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows Terminal opens a tab")),
+        pytest.param("claude", "terminal-error", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows Terminal opens a tab")),
+        pytest.param("claude", "terminal-exit", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows Terminal opens a tab")),
+        pytest.param("claude", "terminal-semicolon", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows Terminal treats semicolons as separators")),
     ],
 )
 def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, failure: str | None) -> None:
     lifecycle.enable(tool_id)
     lifecycle.install()
     lifecycle.add(tool_id)
-    repo = self_update_repo
+    scenario = failure
+    repo = configure_failure(self_update_repo, monkeypatch, scenario)
     settings = read_json(lifecycle.settings)
     if tool_id == "claude":
         settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}]
@@ -1471,9 +1525,7 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     original.write_text("old installed environment", encoding="utf-8")
     entry = lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")
     old_entry = entry.read_bytes()
-    scenario = failure
-    configure_failure(repo, monkeypatch, failure)
-    failure = None if scenario == "window" else failure
+    failure = None if scenario in {"window", "terminal", "terminal-error", "terminal-exit", "terminal-semicolon"} else failure
     lifecycle.publish_update()
     output = repo / "launcher.log"
     command = [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)]
@@ -1531,7 +1583,7 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
             assert resumed[:-1] == [f"--resume={FAKE_SESSION}", *extra, "-i"]
         assert "Run `legion lease take`" in resumed[-1]
         assert "handoff" in resumed[-1]
-        assert_console_minimized(repo, scenario)
+        assert_windows_worker_launch(repo, lifecycle.home, scenario)
         assert json.loads(resumed_config.read_text(encoding="utf-8")) == [str(lifecycle.account(tool_id)), channel]
         assert line.startswith("Legion self-update failed" if failure else "Legion self-update completed")
         if failure == "unexpected":
@@ -1570,10 +1622,55 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
             launcher.wait()
 
 
-def assert_console_minimized(repo: Path, scenario: str | None) -> None:
-    if scenario == "window":
-        # STARTF_USESHOWWINDOW with SW_SHOWMINNOACTIVE
-        assert json.loads((repo / "console-window.json").read_text(encoding="utf-8")) == [1, 7]
+def assert_windows_worker_launch(repo: Path, home: Path, scenario: str | None) -> None:
+    if scenario in {"window", "terminal-error", "terminal-exit", "terminal-semicolon"}:
+        # STARTF_USESHOWWINDOW, SW_SHOWMINNOACTIVE, and CREATE_NEW_CONSOLE | CREATE_BREAKAWAY_FROM_JOB.
+        assert json.loads((repo / "console-window.json").read_text(encoding="utf-8")) == [1, 7, 0x01000010]
+        assert (repo / "terminal-tab.json").exists() == (scenario in {"terminal-error", "terminal-exit"})
+    if scenario == "terminal":
+        assert not (repo / "console-window.json").exists()
+        assert json.loads((repo / "terminal-tab.json").read_text(encoding="utf-8")) == ["-w", "0", "new-tab", "-d", str(repo)]
+        assert json.loads((repo / "terminal-env.json").read_text(encoding="utf-8")) == [str(home), 'spaces "quotes"; %PATH%']
+
+
+def test_self_update_late_terminal_tab(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if sys.platform != "win32":
+        pytest.skip("Windows Terminal uses named mappings")
+    lifecycle.enable("claude")
+    lifecycle.install()
+    lifecycle.add("claude")
+    lifecycle.publish_update()
+    repo = self_update_repo
+    configure_failure(repo, monkeypatch, "terminal-late")
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
+    monkeypatch.setenv("FAKE_OVERSEER_ALLOW_UPDATE_FAILURE", "1")
+    with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=repo, stdin=subprocess.DEVNULL) as launcher:
+        try:
+            await_update_result(repo / "self-update-request.txt", "failed before stopping the overseer", time.monotonic() + 80)
+            assert launcher.poll() is None
+            assert not (repo / "console-window.json").exists()
+            tab = json.loads((repo / "late-tab.json").read_text(encoding="utf-8"))
+            late = subprocess.run(tab, cwd=repo, capture_output=True, timeout=15, check=False)
+            assert late.returncode == 1
+            assert late.stdout == late.stderr == b""
+            scratch = lifecycle.home / ".legion/temp"
+            error_log = scratch / "self-update.err"
+            message = "Could not read the self-update terminal payload."
+            assert error_log.read_text(encoding="utf-8").splitlines() == [message]
+            assert not list(scratch.glob("su-*"))
+            # Valid JSON with the wrong structure must also fail without a traceback.
+            tag, size = tab[-2:]
+            with mmap.mmap(-1, int(size), tagname=tag) as transfer:
+                transfer.write(b"{}".ljust(int(size)))
+                invalid = subprocess.run(tab, cwd=repo, capture_output=True, timeout=15, check=False)
+            assert invalid.returncode == 1
+            assert invalid.stdout == invalid.stderr == b""
+            assert error_log.read_text(encoding="utf-8").splitlines() == [message, message]
+            assert launcher.poll() is None
+            assert read_json(lifecycle.uv)["version"] == lifecycle.version
+        finally:
+            if launcher.poll() is None:
+                _process.end_tree(psutil.Process(launcher.pid))
 
 
 def test_failed_self_update_worker_exits_while_the_replacement_holds_the_lease(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -150,7 +150,7 @@ def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
     bare_python = os.environ.get("FAKE_OVERSEER_BARE_PYTHON")
     source_args = [] if os.environ.get("FAKE_OVERSEER_DEFAULT_SOURCE") else ["--source", source]
     command = [bare_python, "-m", "legion.cli", "update", "--self", "--yes"] if bare_python else [*legion, "update", "--self", "--yes", *source_args, *copilot]
-    request_update(command, output_path, repeat_if_current=not source_args, allow_failure=bool(bare_python))
+    request_update(command, output_path, repeat_if_current=not source_args, allow_failure=bool(bare_python or os.environ.get("FAKE_OVERSEER_ALLOW_UPDATE_FAILURE")))
     time.sleep(60)
     return 0
 

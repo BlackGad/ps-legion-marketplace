@@ -90,6 +90,8 @@ The overseer follows the [lease checks and stop rule](plugins/legion/skills/legi
 
 Only the overseer connects to a channel. A member run must never start a channel plugin, or two programs would poll one bot and the member would swallow the owner's messages; Claude members therefore run with no MCP servers. A channel kind is a `channel.json` descriptor in its skill. For Telegram, Claude uses the official channel plugin; for Codex, the launcher starts a small bridge that polls the bot, writes messages to the repository inbox and nudges the overseer's thread. The bridge waits for a live poller recorded in the bot folder to stop before it polls. The console and every channel are equal places to answer the owner.
 
+On Windows, Legion starts background children such as command probes, MCP commands and unattended installers with `CREATE_NO_WINDOW`. The Telegram bridge inherits the overseer's console so closing the tab also closes the bridge. Legion keeps the console attached for the account launcher, sign-in and the self-update processes that host the replacement overseer. The coding clients start their own hooks and MCP servers.
+
 ### Knowledge baseline
 
 Public methods and lessons are written under `docs/knowledge-sources/legion-baseline/` and shipped as a sealed wiki checkpoint. With knowledge on, the overseer imports it into the owner's hub as its own topic and switches to it only after the import is complete, so a half-imported baseline is never used. The owner's own lessons win wherever they apply.
