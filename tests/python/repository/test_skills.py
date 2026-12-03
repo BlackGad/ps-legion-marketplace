@@ -237,6 +237,20 @@ def test_overseer_saves_shaped_owner_intent_in_the_add_call() -> None:
     assert "[backlog intake](roadmap.md#intake-and-planning-alignment)" in dissent
 
 
+def test_planning_and_close_out_use_the_shared_backlog_sweep() -> None:
+    roadmap = read("legion-overseer/references/roadmap.md")
+    point_a = next(line for line in roadmap.splitlines() if line.startswith("- **Point A,"))
+    close_out = next(line for line in roadmap.splitlines() if line.startswith("At close-out,"))
+    assert "](#backlog-sweep)" in point_a
+    assert "](#backlog-sweep)" in close_out
+    sweep = roadmap.split("## Backlog sweep\n", 1)[1].split("\n## ", 1)[0]
+    assert "(prompts/backlog-sweep.md)" in sweep
+    flow = read("legion-overseer/references/milestone-flow.md")
+    close_out_row = next(line for line in flow.splitlines() if line.startswith("| Close-out |"))
+    assert "](roadmap.md#backlog-sweep)" in close_out_row
+    assert "roadmap.md#pick-up-and-extract-scope" not in close_out_row
+
+
 def test_overseer_skill_states_goals_and_exceptions() -> None:
     skill = read("legion-overseer/SKILL.md")
     for phrase in ("saving the owner's time", "never sit idle", "ruling", "read-only light", "numbered", "references/forge.md", "references/playground.md"):

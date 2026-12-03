@@ -58,6 +58,8 @@ Run `legion status` to see your Guardians, where they're awake, and which Guardi
 
 You and the overseer plan a milestone together. It then hands each task to a member, which builds it in its own worktree. Another agent reviews the result, from a different provider when you have one. You choose how finished work lands: as a pull request you merge, or straight onto your branch.
 
+When planning or finishing a goal or milestone, the overseer checks every parked request against the plans and what has shipped, then asks you to approve any proposed backlog changes together.
+
 ## Remote control
 
 ![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
