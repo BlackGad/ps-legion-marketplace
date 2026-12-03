@@ -3,6 +3,7 @@
 import json
 import mmap
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from typing import Any
 import psutil
 import pytest
 from click.testing import CliRunner, Result
+from filelock import FileLock
 
 from app_fakes import make_link
 from cli_runner import run
@@ -1470,6 +1472,92 @@ if Path(sys.argv[0]).name == "fake_uv.py" and sys.argv[1:4] == ["uv", "tool", "i
         assert read_json(message)["chat_id"] == ["3"]
     else:
         assert not message.exists()
+
+
+def test_self_update_check_shows_progress_before_queueing(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("claude")
+    lifecycle.install()
+    lifecycle.add("claude")
+    fake_update_http(lifecycle, monkeypatch)
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
+    monkeypatch.setenv("FAKE_RELAUNCH_PROMPT", "1")
+    monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "10")
+    lifecycle.publish_update()
+    request = self_update_repo / "self-update-request.txt"
+    with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=self_update_repo, stdin=subprocess.DEVNULL) as launcher:
+        assert launcher.wait(timeout=45) == 0
+    output = request.read_text(encoding="utf-8")
+    assert "queued" in output
+    assert re.search(r"^checked: \w+ plugin list( \S+)*$", output, re.MULTILINE)
+    assert str(lifecycle.home) not in output
+    assert output.index("Checking installed tools for changes...") < output.index("checked: ") < output.index("queued")
+    await_update_result(self_update_repo / ".legion/temp/self-update.log", "timed out waiting for the replacement lease", time.monotonic() + 55)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not allow quotes in folder names")
+def test_self_update_check_progress_handles_quotes_in_executable_folder(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git = TEST_GIT
+    assert git
+    lifecycle.enable("claude")  # Before the rename: enable writes its shim into bin_dir.
+    tool_folder = lifecycle.bin_dir.with_name("tools' bin")
+    lifecycle.bin_dir.rename(tool_folder)
+    monkeypatch.setenv("PATH", os.pathsep.join((str(tool_folder), str(Path(git).parent))))
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(tool_folder))
+    lifecycle.install()
+    lifecycle.add("claude")
+    fake_update_http(lifecycle, monkeypatch)
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
+    monkeypatch.setenv("FAKE_RELAUNCH_PROMPT", "1")
+    monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "10")
+    lifecycle.publish_update()
+    request = self_update_repo / "self-update-request.txt"
+    with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=self_update_repo, stdin=subprocess.DEVNULL) as launcher:
+        assert launcher.wait(timeout=45) == 0
+    output = request.read_text(encoding="utf-8")
+    checked = [line for line in output.splitlines() if line.startswith("checked: ")]
+    assert any(line.startswith("checked: claude plugin list") for line in checked), output
+    assert not any("tools'" in line for line in checked), output
+    await_update_result(self_update_repo / ".legion/temp/self-update.log", "timed out waiting for the replacement lease", time.monotonic() + 55)
+
+
+def test_self_update_check_stops_early_when_listings_are_slow(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for tool in ("claude", "codex", "copilot"):
+        lifecycle.enable(tool)
+    lifecycle.install()
+    lifecycle.add("claude")
+    fake_update_http(lifecycle, monkeypatch)
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
+    monkeypatch.setenv("FAKE_OVERSEER_ALLOW_UPDATE_FAILURE", "1")
+    lifecycle.publish_update()
+    # Each listing takes 2 seconds, far under its own bound of 6; only the total deadline of 6 can stop the check.
+    listings = self_update_repo.parent / "listings"
+    listings.mkdir()
+    monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "6")
+    monkeypatch.setenv("FAKE_CLI_LIST_DELAY", "2")
+    monkeypatch.setenv("FAKE_CLI_LIST_RECORD", str(listings))
+    request = self_update_repo / "self-update-request.txt"
+    with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=self_update_repo, stdin=subprocess.DEVNULL) as launcher:
+        try:
+            output = await_update_result(request, "timed out while checking for changes. The overseer is still running.", time.monotonic() + 45)
+            assert output.index("Checking installed tools for changes...") < output.index("timed out")
+            assert output.count("checked: ") >= 2
+            assert "queued" not in output
+            started = [json.loads(row.read_text(encoding="ascii")) for row in listings.iterdir()]
+            assert len(started) > output.count("checked: ")
+            for pid, created in started:
+                with suppress(psutil.NoSuchProcess):
+                    assert psutil.Process(pid).create_time() != created, f"listing {pid} is still running"
+            assert launcher.poll() is None
+            assert not (lifecycle.home / ".legion/run/stop").exists()
+            with FileLock(lifecycle.home / ".legion/run/self-update.lock", timeout=0):  # POSIX leaves the file behind; only a held lock matters.
+                pass
+            assert not list((lifecycle.home / ".legion").glob("**/su-*"))
+        finally:
+            with suppress(psutil.NoSuchProcess):
+                for child in reversed(psutil.Process(launcher.pid).children(recursive=True)):
+                    with suppress(psutil.NoSuchProcess):
+                        child.kill()
+                launcher.kill()
 
 
 def configure_failure(repo: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None) -> Path:

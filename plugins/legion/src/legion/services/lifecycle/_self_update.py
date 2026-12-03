@@ -12,7 +12,7 @@ import tempfile
 import time
 import traceback
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import redirect_stderr, suppress
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +41,7 @@ START_FAILURE = "Legion self-update failed before stopping the overseer. Read th
 ERRORS = (*_lifecycle.ERRORS, _channel.ChannelError, _overseer.OverseerError, _repository.RepositoryError, _lease.LeaseError, psutil.Error, ValueError)
 SW_SHOWMINNOACTIVE = 7  # Windows: show minimized, keep the active window
 COMMAND_SECONDS = 180.0
+PREVIEW_SECONDS = 90.0
 LEASE_SECONDS = 90.0
 TELEGRAM_SECONDS = 30.0
 
@@ -95,6 +96,11 @@ class OtherSessionsError(ValueError):
 
 class RelaunchError(Exception):
     pass
+
+
+# Keep the tool name and its operation; the executable's folder would dominate the line.
+def _short(words: Sequence[str]) -> str:
+    return f"{Path(words[0]).stem} {' '.join(words[1:])}"
 
 
 def _timeout(default: float) -> float:
@@ -166,8 +172,14 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
     uv = _uv_tool.find_uv()
     if uv is None:
         raise ValueError(_uv_tool.UV_MISSING)
+    click.echo("Checking installed tools for changes...")
+
+    def checked(words: Sequence[str], result: _run.RunResult | None) -> None:
+        if result is not None and not result.timed_out:
+            click.echo(f"checked: {_short(words)}")
+
     try:
-        with _lifecycle.saved_path(), _run.bound_commands(_timeout(COMMAND_SECONDS)):
+        with _lifecycle.saved_path(), _run.bound_commands(_timeout(COMMAND_SECONDS), checked, _timeout(PREVIEW_SECONDS)):
             preview = _lifecycle.plan(home, "update", source=source, source_explicit=source_explicit, ref=ref, dry_run=True, self_update=True)
             installed = _uv_tool.running_from_tool(uv) if preview.steps else False
     except _run.CommandTimeoutError:
@@ -313,14 +325,15 @@ def _update(home: Path, repo: Path, owner: psutil.Process, changes: Plan) -> tup
         command, result = "", None
         _write_result(repo, f"Legion self-update is {stage}.")
 
-    def report(words: str, outcome: _run.RunResult | None) -> None:
+    def report(words: Sequence[str], outcome: _run.RunResult | None) -> None:
         nonlocal command, result
-        command, result = words, outcome
+        command, result = _run.display_command(words), outcome
 
     def report_failure(error: Exception) -> None:
+        nonlocal command, result
         # A listing can fail while building the plan and be reported by its step later.
         if isinstance(error, _plugins.PluginCommandError):
-            report(error.command, error.result)
+            command, result = error.command, error.result
 
     def failure(reason: str = "") -> tuple[bool, str, str]:
         line = f"Legion self-update failed while {stage}"
