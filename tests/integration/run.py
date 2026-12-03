@@ -409,12 +409,12 @@ class Runner:
             raise RuntimeError(f"{Path(argv[0]).name} exited {result.returncode}\n{output}")
         return output
 
-    def legion(self, *args: str, owner: bool = False, answers: str | None = None) -> str:
+    def legion(self, *args: str, owner: bool = False, answers: str | None = None, cwd: Path | None = None) -> str:
         if owner:
-            return self.run([str(self.legion_executable()), *args], answers=answers)
+            return self.run([str(self.legion_executable()), *args], answers=answers, cwd=cwd)
         env = self.env.copy()
         env["UV_PROJECT_ENVIRONMENT"] = str(self.work / "python-env")
-        return self.run([str(self.uv), "run", "--project", str(self.checkout / "plugins/legion"), "--frozen", "--quiet", "legion", "--home", str(self.home), *args], env=env, answers=answers)
+        return self.run([str(self.uv), "run", "--project", str(self.checkout / "plugins/legion"), "--frozen", "--quiet", "legion", "--home", str(self.home), *args], env=env, answers=answers, cwd=cwd)
 
     def legion_executable(self) -> Path:
         folder = Path(self.run([str(self.uv), "tool", "dir", "--bin"]))
@@ -951,7 +951,7 @@ asyncio.run(main())
         output = self.legion(*args, owner=True)
         for item in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "scripts/check-task.ps1", "state/handoff.md"):
             require((repo / ".legion" / item).exists(), f".legion/{item} missing")
-        self.run([str(self.legion_executable()), "validate"], cwd=repo)
+        self.legion("validate", owner=True, cwd=repo)
         if mode == "private":
             require(self.commit_count(repo / ".legion") >= 1, "inner repository has no commit")
             require(self.commit_count(repo) == 1 and not self.run(["git", "-C", str(repo), "status", "--porcelain"]), "outer repository changed")

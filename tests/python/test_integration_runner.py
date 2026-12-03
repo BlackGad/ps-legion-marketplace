@@ -490,8 +490,9 @@ def test_full_uninstall_uses_owner_then_project_command_and_keeps_uv(tmp_path: P
     owner_command = [str(executable), *args]
     project_command = [uv, "run", "--project", str(instance.checkout / "plugins/legion"), "--frozen", "--quiet", "legion", "--home", str(instance.home), *args]
 
-    def run(argv: list[str], *, env: dict[str, str] | None = None, answers: str | None = None) -> str:
+    def run(argv: list[str], *, env: dict[str, str] | None = None, answers: str | None = None, cwd: Path | None = None) -> str:
         assert answers is None
+        assert cwd is None
         assert Path(argv[0]).is_file()
         if argv == owner_command:
             executable.unlink()
@@ -668,12 +669,13 @@ def test_private_repeat_needs_exact_skip(tmp_path: Path) -> None:
         path = repo / ".legion" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-    instance.legion = lambda *_args, **_kwargs: "skip: unrelated"
+    instance.legion = Mock(return_value="skip: unrelated")
     instance.commit_count = lambda _path: 1
     instance.run = lambda *_args, **_kwargs: ""
     instance.state["inner_commits"] = 1
     with pytest.raises(AssertionError, match="Private orchestration"):
         instance.repository("private", True)
+    instance.legion.assert_called_with("validate", owner=True, cwd=repo)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="winget changes the Windows saved PATH")
