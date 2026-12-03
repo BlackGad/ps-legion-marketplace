@@ -146,7 +146,7 @@ def validate_text(kind: str, text: str, *, references: bool = True) -> list[str]
         return [_framed(str(error))]
 
 
-def _guardian_issues(home: Path) -> list[str]:
+def guardian_issues(home: Path) -> list[str]:
     try:
         _, issues = scan_guardians(home)
     except (OSError, ValueError) as error:
@@ -154,11 +154,8 @@ def _guardian_issues(home: Path) -> list[str]:
     return issues
 
 
-def validate(kind: str, path: Path, *, home: Path | None = None) -> list[str]:
+def validate(kind: str, path: Path) -> list[str]:
     try:
-        issues = validate_text(kind, read_text(path))
+        return validate_text(kind, read_text(path))
     except Exception as error:
-        issues = [_framed(str(error))]
-    if home is not None and kind == "personalisation":
-        issues.extend(_guardian_issues(home))
-    return issues
+        return [_framed(str(error))]

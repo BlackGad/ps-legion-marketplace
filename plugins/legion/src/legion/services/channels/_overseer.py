@@ -42,7 +42,6 @@ PARENT_VARIABLES = ("NO_COLOR", "TERM", "CLAUDECODE", "CLAUDE_CODE_*", "LEGION_R
 CONVERSATION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 HANDOFF = Path(".legion/state/handoff.md")
 RESULT = Path(".legion/temp/self-update.log")
-PROJECT = Path(".legion/configuration/project.json")
 
 
 class OverseerError(Exception):
@@ -382,7 +381,7 @@ def run(
     if not _home.settings_path(home).is_file():
         raise OverseerError("No accounts yet. Add one: legion add claude")
     settings = _settings_io.load(home)
-    project = repo / PROJECT
+    project = repo / _repository.PROJECT_FILE
     needs_setup = not project.exists()
     if not needs_setup:
         _validate_project(project)
@@ -498,7 +497,7 @@ def resume_saved(repo: Path, home: Path) -> int:
     saved = load_last(repo, home)
     if saved is not None and not saved.guardian:
         raise _missing_guardian(repo)
-    if not (repo / PROJECT).is_file():
+    if not (repo / _repository.PROJECT_FILE).is_file():
         raise OverseerError(SETUP_QUESTION)
     if saved is None or not saved.launch_id or not saved.session:
         raise OverseerError("No saved overseer launch to resume after self-update")

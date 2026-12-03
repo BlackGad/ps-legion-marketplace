@@ -1,5 +1,6 @@
 import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,7 @@ from cli_runner import run
 from jsonschema import Draft7Validator
 from pydantic import ValidationError
 
-from legion.core import _validate
+from legion.core import _home, _validate
 from legion.core._settings_models import ToolDescriptor
 
 if sys.platform == "win32":
@@ -139,20 +140,46 @@ def test_published_tool_schema_matches_the_recorded_verdicts(case: dict[str, Any
     assert Draft7Validator(schema).is_valid(edited_descriptor(case)) == case["valid"]
 
 
-def test_cli_prints_nothing_and_exits_zero_for_a_valid_file(capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(["validate", "--kind", "personalisation", "--path", str(OWNER)]) == 0
+def test_cli_validates_home_without_a_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    settings = _home.settings_path(tmp_path)
+    settings.parent.mkdir(parents=True)
+    shutil.copyfile(OWNER, settings)
+    _home.create_guardian(tmp_path, "keeper", "# Keeper\n")
+    monkeypatch.chdir(tmp_path)
+
+    assert run(["--home", str(tmp_path), "validate"]) == 0
     assert capsys.readouterr().out == ""
-    assert run(["validate", "--kind", "project", "--path", str(FIXTURES / "project" / "valid.json")]) == 0
 
 
-def test_cli_prints_each_issue_and_exits_one(capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(["validate", "--kind", "personalisation", "--path", str(FIXTURES / "personalisation" / "invalid-duplicate.json")]) == 1
-    assert "agents: duplicate id 'codex-a'" in capsys.readouterr().out.splitlines()
+def test_cli_prints_issues_from_all_locations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home, repo = tmp_path / "home", tmp_path / "repo"
+    settings = _home.settings_path(home)
+    settings.parent.mkdir(parents=True)
+    shutil.copyfile(FIXTURES / "personalisation" / "invalid-duplicate.json", settings)
+    (home / ".legion/guardians/missing-profile").mkdir(parents=True)
+    project = repo / ".legion/configuration/project.json"
+    project.parent.mkdir(parents=True)
+    project.write_text('{"schemaVersion": 42}', encoding="utf-8")
+    subfolder = repo / "nested"
+    subfolder.mkdir()
+    git = shutil.which("git")
+    assert git
+    subprocess.run([git, "-C", str(repo), "init", "--quiet"], check=True)
+    monkeypatch.chdir(subfolder)
+
+    assert run(["--home", str(home), "validate"]) == 1
+    report = capsys.readouterr().out.splitlines()
+    assert "agents: duplicate id 'codex-a'" in report
+    assert "missing-profile/profile.md is missing" in report
+    assert any("schemaVersion:" in line for line in report)
 
 
-def test_cli_rejects_an_unknown_kind(capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(["validate", "--kind", "other", "--path", str(OWNER)]) == 2
-    assert "other" in capsys.readouterr().err
+@pytest.mark.parametrize(("option", "value"), [("--kind", "personalisation"), ("--path", "personalisation.json")])
+def test_cli_rejects_legacy_selectors(capsys: pytest.CaptureFixture[str], option: str, value: str) -> None:
+    assert run(["validate", option, value]) == 2
+    error = capsys.readouterr().err
+    assert "No such option" in error
+    assert option in error
 
 
 @pytest.mark.parametrize("home_source", ["flag", "default", "session"])
@@ -169,10 +196,10 @@ def test_personalisation_validation_checks_guardians_in_the_selected_home(tmp_pa
     else:
         monkeypatch.delenv("LEGION_HOME", raising=False)
         monkeypatch.setenv("USERPROFILE" if sys.platform == "win32" else "HOME", str(tmp_path))
-    command = ["validate", "--kind", "personalisation"]
-    assert run([*command, "--path", str(settings)]) == 0
-    assert capsys.readouterr().out == ""
-    assert run((["--home", str(tmp_path)] if home_source == "flag" else []) + command) == 1
+    if home_source == "flag":
+        monkeypatch.setenv("LEGION_HOME", str(tmp_path / "other-home"))
+    monkeypatch.chdir(tmp_path)
+    assert run((["--home", str(tmp_path)] if home_source == "flag" else []) + ["validate"]) == 1
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 2
     assert any("Bad-ID" in line and "id" in line for line in lines)
@@ -190,7 +217,7 @@ def test_personalisation_validation_refuses_a_linked_guardians_folder(tmp_path: 
         _winapi.CreateJunction(str(outside), str(guardians))
     else:
         guardians.symlink_to(outside, target_is_directory=True)
-    assert run(["--home", str(tmp_path), "validate", "--kind", "personalisation", "--path", str(settings)]) == 1
+    assert run(["--home", str(tmp_path), "validate"]) == 1
     assert capsys.readouterr().out.splitlines() == ["guardians is a link; use a real folder"]
 
 

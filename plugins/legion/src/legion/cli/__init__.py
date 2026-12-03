@@ -115,20 +115,23 @@ def _launch_command(verb: str) -> click.Command:
     return launch
 
 
-@main.command("validate", help="Check personalisation or a project file")
-@click.option("--kind", required=True, type=click.Choice(["personalisation", "project"]))
-@click.option("--path", type=click.Path(path_type=Path), help="File to check. A project requires a path.")
+@main.command("validate", help="Check home settings, Guardians and this repository's project file")
 @click.pass_context
-def validate(context: click.Context, kind: str, path: Path | None) -> None:
+def validate(context: click.Context) -> None:
     from legion.core import _validate
+    from legion.services.repository import _repository
 
-    home: Path | None = context.obj
-    if path is None:
-        if kind == "project":
-            raise click.MissingParameter(ctx=context, param_hint="'--path'", param_type="option")
-        home = _home.legion_home(context.meta["session_home"])
-        path = _home.settings_path(home)
-    issues = _validate.validate(kind, path, home=home)
+    home = _home.legion_home(context.meta["session_home"])
+    issues = _validate.validate("personalisation", _home.settings_path(home))
+    issues.extend(_validate.guardian_issues(home))
+    try:
+        repo = _repository.code_root(Path.cwd())
+    except (_repository.RepositoryError, FileNotFoundError):
+        pass
+    else:
+        project = repo / _repository.PROJECT_FILE
+        if project.exists():
+            issues.extend(_validate.validate("project", project))
     for issue in issues:
         click.echo(issue)
     context.exit(1 if issues else 0)

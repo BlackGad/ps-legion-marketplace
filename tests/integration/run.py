@@ -875,7 +875,7 @@ asyncio.run(main())
     def setup_first(self) -> str:
         output = self.setup_accounts()
         settings_path = self.home / ".legion/configuration/personalisation.json"
-        self.legion("validate", "--kind", "personalisation", "--path", str(settings_path), owner=True)
+        self.legion("validate", owner=True)
         require((settings_path.parent / "notes.md").is_file(), "notes.md missing")
         agents = self.settings()["agents"]
         for tool in self.active():
@@ -951,7 +951,7 @@ asyncio.run(main())
         output = self.legion(*args, owner=True)
         for item in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "scripts/check-task.ps1", "state/handoff.md"):
             require((repo / ".legion" / item).exists(), f".legion/{item} missing")
-        self.legion("validate", "--kind", "project", "--path", str(repo / ".legion/configuration/project.json"), owner=True)
+        self.run([str(self.legion_executable()), "validate"], cwd=repo)
         if mode == "private":
             require(self.commit_count(repo / ".legion") >= 1, "inner repository has no commit")
             require(self.commit_count(repo) == 1 and not self.run(["git", "-C", str(repo), "status", "--porcelain"]), "outer repository changed")

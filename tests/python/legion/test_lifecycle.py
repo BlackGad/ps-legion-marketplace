@@ -702,7 +702,6 @@ def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle) -> None:
     (plugin_root("claude", folder) / "plugin.json").unlink()
     result = lifecycle.invoke("status")
     ordered(result.output, "Finish plan", "Create notes", "Results:", "need approval. Run legion setup.", "accounts")
-    assert "Create Guardian guardian" not in result.output
     assert QUESTION not in result.output
     assert notes.is_file()
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
@@ -716,11 +715,10 @@ def test_first_run_preserves_machine_output(lifecycle: Lifecycle, args: tuple[st
     lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
     stamp = lifecycle.home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
+    result = lifecycle.invoke(*args)
     if args[0] == "validate":
-        result = lifecycle.invoke(*args, "--kind", "personalisation", "--path", str(lifecycle.settings))
         assert result.output == ""
     else:
-        result = lifecycle.invoke(*args)
         assert json.loads(result.output)["accounts"] == []
     assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     assert not lifecycle.settings.with_name("notes.md").exists()

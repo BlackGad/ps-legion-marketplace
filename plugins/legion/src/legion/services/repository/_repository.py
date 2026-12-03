@@ -12,6 +12,7 @@ from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
 from legion.core._text import decode_text, encode_text
 
+PROJECT_FILE = Path(".legion/configuration/project.json")
 REQUIRED_FILES = (
     "configuration/project.json",
     "configuration/workflow.md",
@@ -187,7 +188,7 @@ def write_guardian(repo: Path, guardian: str) -> list[str]:
     check_guardian_id(guardian)
     path = _guardian_path(repo)
     check_guardian_untracked(repo)
-    if not (path.parent / "configuration/project.json").is_file():
+    if not (repo / PROJECT_FILE).is_file():
         raise RepositoryError("Set up this repository before assigning a Guardian")
     private = (path.parent / ".git").exists()
     owner = path.parent if private else repo
@@ -410,7 +411,7 @@ def _setup(repo: Path, mode: Literal["private", "shared"], gate: Optional[str], 
         changed.append(receipt)
 
     lines = _scaffold(legion, mode, rules, gate, changed)
-    issues = _validate.validate("project", legion / "configuration/project.json")
+    issues = _validate.validate("project", repo / PROJECT_FILE)
     if issues:
         raise RepositoryError("project.json is not valid: " + "; ".join(issues))
     prepared = False
