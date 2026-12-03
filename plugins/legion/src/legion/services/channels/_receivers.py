@@ -12,6 +12,7 @@ RESTART_DELAY = 5
 RESTART_WINDOW = 600
 MAX_RESTARTS = 5
 RECEIVER_START_TIMEOUT = 60
+RECEIVER_EXIT_GRACE = 3
 POLL_INTERVAL = 0.2
 FINISHED = {_bridge.STOPPED, _bridge.CONFLICT, _bridge.UNAUTHORIZED, _bridge.REFUSED}
 
@@ -69,12 +70,11 @@ def watch_receiver(
     *,
     wait: Callable[[float], bool],
     clock: Callable[[], float],
-    home: Path | None = None,
+    home: Path,
 ) -> bool:
-    root = pid_file.parent if home is None else home
     deadline = clock() + RECEIVER_START_TIMEOUT
     while not stop():
-        if identity := _read_receiver(pid_file, root):
+        if identity := _read_receiver(pid_file, home):
             break
         remaining = deadline - clock()
         if remaining <= 0:
@@ -86,7 +86,7 @@ def watch_receiver(
 
     while not stop():
         if _receiver_identity(identity[0]) != identity:
-            return not stop()
+            return not wait(RECEIVER_EXIT_GRACE) and not stop()
         if wait(POLL_INTERVAL):
             break
     return False

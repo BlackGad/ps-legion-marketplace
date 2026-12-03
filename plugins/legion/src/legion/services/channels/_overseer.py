@@ -397,9 +397,12 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, folders: dict[str, 
             return
         pid_file = folder / filename
 
+        def stopping() -> bool:
+            return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
+
         def watch() -> None:
-            failed = _receivers.watch_receiver(pid_file, stop.is_set, wait=stop.wait, clock=time.monotonic, home=home)
-            if failed and not stop.is_set():
+            failed = _receivers.watch_receiver(pid_file, stopping, wait=stop.wait, clock=time.monotonic, home=home)
+            if failed and not stopping():
                 click.echo(f"{kind} receiver for channel {channel} stopped; close and reopen this session", err=True)
 
         thread = threading.Thread(target=watch)

@@ -98,7 +98,7 @@ def test_claude_receiver_missing_after_60_seconds_warns_once(tmp_path: Path, con
     if contents is not None:
         pid_file.write_text(contents, encoding="utf-8")
     clock = Clock()
-    assert watch_receiver(pid_file, Event().is_set, wait=clock.wait, clock=clock.time)
+    assert watch_receiver(pid_file, Event().is_set, wait=clock.wait, clock=clock.time, home=tmp_path)
     assert clock.time() == 60
 
 
@@ -122,16 +122,17 @@ def test_claude_receiver_end_or_pid_reuse_warns_once_and_sends_nothing(tmp_path:
     create_time = process.create_time()
 
     def wait(seconds: float) -> bool:
-        assert clock.time() == 0
-        if reused:
-            replacement = SimpleNamespace(pid=process.pid, create_time=lambda: create_time + 1, status=lambda: psutil.STATUS_RUNNING, is_running=lambda: True)
-            monkeypatch.setattr(psutil, "Process", lambda _pid: replacement)
-        else:
-            receiver.kill()
-            receiver.wait(timeout=5)
+        if clock.time() == 0:
+            if reused:
+                replacement = SimpleNamespace(pid=process.pid, create_time=lambda: create_time + 1, status=lambda: psutil.STATUS_RUNNING, is_running=lambda: True)
+                monkeypatch.setattr(psutil, "Process", lambda _pid: replacement)
+            else:
+                receiver.kill()
+                receiver.wait(timeout=5)
         return clock.wait(seconds)
 
-    assert watch_receiver(pid_file, Event().is_set, wait=wait, clock=clock.time)
+    assert watch_receiver(pid_file, Event().is_set, wait=wait, clock=clock.time, home=tmp_path)
+    assert clock.time() == pytest.approx(3.2)
 
 
 @pytest.mark.parametrize("replace", [False, True])
@@ -151,5 +152,5 @@ def test_file_gone_while_the_receiver_lives_does_not_warn(tmp_path: Path, receiv
             stop.set()
         return clock.wait(seconds)
 
-    assert not watch_receiver(pid_file, stop.is_set, wait=wait, clock=clock.time)
+    assert not watch_receiver(pid_file, stop.is_set, wait=wait, clock=clock.time, home=tmp_path)
     assert receiver.poll() is None

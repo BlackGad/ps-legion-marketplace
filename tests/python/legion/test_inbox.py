@@ -185,11 +185,12 @@ def test_send_nudges_lease_account_once(inbox_home: Path, repo: Path, fake_wrapp
     take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
     monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "decoy"))
     monkeypatch.setenv("telegram_bot_token", "123:decoy")
-    calls: list[Optional[float]] = []
+    monkeypatch.setenv("__PYVENV_LAUNCHER__", sys.executable)
+    calls: list[tuple[Optional[float], Optional[Mapping[str, str]]]] = []
     real_run = _inbox.run_command
 
     def spy(command: str, arguments: Sequence[str], timeout: Optional[float] = None, env: Optional[Mapping[str, str]] = None) -> RunResult:
-        calls.append(timeout)
+        calls.append((timeout, env))
         return real_run(command, arguments, timeout=timeout, env=env)
 
     monkeypatch.setattr(_inbox, "run_command", spy)
@@ -205,7 +206,10 @@ def test_send_nudges_lease_account_once(inbox_home: Path, repo: Path, fake_wrapp
     assert Path(f"{fake_wrapper}.home").read_text(encoding="utf-8") == str(tmp_path / CODEX_HOME)
     assert json.loads(Path(f"{fake_wrapper}.channel").read_text(encoding="utf-8")) == [str(tmp_path / ".legion/channels/telegram/.none"), False]
     assert len(calls) == 1
-    assert 0 < (calls[0] or 0) <= 15
+    timeout, environment = calls[0]
+    assert 0 < (timeout or 0) <= 15
+    assert environment is not None
+    assert "__PYVENV_LAUNCHER__" not in environment
     output = capsys.readouterr()
     assert output.err == ""
     assert (inbox_path(inbox_home, repo) / "new" / output.out.strip()).is_file()

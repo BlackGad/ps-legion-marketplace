@@ -21,7 +21,7 @@ Prefer the current account if its tool supports the Guardian’s channel and the
 After approval, handoff order is strict: write accurate handoff to disk; release the lease; launch the chosen account with the Guardian’s channel in the same repo; tell the owner where to continue; stop old-session overseer work. Launch through:
 
 ```text
-legion --account <id> --tool <tool> --channel <id> [--channel <id> ...] --repo <repo>
+legion --account <id> --tool <tool> --channel <id> --repo <repo>
 ```
 
 The owner can also run `legion` directly. Follow the [shared launcher guide](../../legion-personalisation/references/launcher.md) for saved launches, account selection and channel defaults.

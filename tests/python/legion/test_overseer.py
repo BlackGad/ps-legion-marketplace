@@ -1067,6 +1067,46 @@ def test_codex_hidden_resume_gives_the_bridge_the_saved_launch_id(home: Path, re
     assert observed["environment"]["TELEGRAM_STATE_DIR"] == str(folder)
 
 
+def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").touch()
+    launch = _overseer.Launch(account="claude-a", home=str(home), arguments=[], guardian="fixture", tool="claude", channels={"telegram": "main"})
+    seen = threading.Event()
+    receiver_checks = 0
+
+    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as receiver:
+
+        class ObservedProcess(psutil.Process):
+            def status(self):
+                nonlocal receiver_checks
+                status = super().status()
+                if self.pid == receiver.pid:
+                    receiver_checks += 1
+                    if receiver_checks == 2:
+                        seen.set()
+                return status
+
+        def child(*_args: object, before_start: Any, **_kwargs: object) -> int:
+            (folder / "bot.pid").write_text(str(receiver.pid), encoding="utf-8")
+            before_start({})
+            assert seen.wait(5)
+            receiver.kill()
+            receiver.wait(timeout=5)
+            time.sleep(0.5)
+            return 0
+
+        monkeypatch.setattr(psutil, "Process", ObservedProcess)
+        monkeypatch.setattr(_overseer, "run_account", child)
+        try:
+            assert _overseer.start_launch(repo, launch, in_place=True) == 0
+            assert "telegram receiver for channel" not in capsys.readouterr().err
+        finally:
+            if receiver.poll() is None:
+                receiver.kill()
+            receiver.wait(timeout=5)
+
+
 def test_hidden_resume_warns_once_for_the_new_claude_receiver(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     write_0311_launch(repo, home)
     folder = home / ".legion/channels/telegram/main"
