@@ -10,6 +10,7 @@ from legion.core._home import (
     channel_folder,
     full_path,
     home_path,
+    link_refusal,
     owner_path_safe,
 )
 from legion.core._launch_record import PAIRING
@@ -69,7 +70,7 @@ def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | 
         folder = selected if selected is not None else channel_folder(state.folder, ".none", home)
         path = folder if selected is None else folder / state.token_file
         if not owner_path_safe(path, home):
-            raise LauncherError(f"{path} contains a link; use a real file and folder")
+            raise LauncherError(link_refusal(path))
         if selected is None:
             try:
                 folder.mkdir(parents=True, exist_ok=True)
@@ -77,8 +78,6 @@ def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | 
                 raise LauncherError(f"{folder} must be empty; move its files out by hand") from None
             if next(folder.iterdir(), None) is not None:
                 raise LauncherError(f"{folder} must be empty; move its files out by hand")
-        elif not path.is_file():
-            raise LauncherError(f"{path} is missing; {state.setup}")
         environment[state.variable] = str(folder)
     if agent.provider is None:
         folder = full_path(home_path(agent.config_dir, home))

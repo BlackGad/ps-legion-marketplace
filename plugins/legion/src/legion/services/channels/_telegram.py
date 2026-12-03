@@ -20,10 +20,11 @@ from pydantic import (
 from legion.core._home import (
     channel_folder,
     legion_home,
+    link_refusal,
     owner_path_safe,
 )
 from legion.core._http import https_client
-from legion.core._settings_models import NAME_PATTERN
+from legion.core._settings_models import ChannelState, NAME_PATTERN
 from legion.services.channels._channel import _descriptor
 
 MESSAGE_LIMIT = 4096
@@ -105,16 +106,20 @@ class TelegramError(Exception):
         self.code = code
 
 
-def bot_folder(channel: str, home: Optional[Path] = None) -> Path:
+def _bot_state_folder(channel: str, home: Path) -> tuple[ChannelState, Path]:
     if not re.fullmatch(NAME_PATTERN, channel):
         raise TelegramError(f"bad channel id '{channel}'")
     state = (_descriptor("telegram").state or {}).get("codex")
     if state is None:
         raise TelegramError("Telegram channel state is not configured")
-    root = legion_home(home)
-    folder = channel_folder(state.folder, channel, root)
-    if not owner_path_safe(folder, root):
-        raise TelegramError(f"{folder} contains a link; use a real folder")
+    folder = channel_folder(state.folder, channel, home)
+    if not owner_path_safe(folder, home):
+        raise TelegramError(link_refusal(folder))
+    return state, folder
+
+
+def bot_folder(channel: str, home: Optional[Path] = None) -> Path:
+    _, folder = _bot_state_folder(channel, legion_home(home))
     return folder
 
 
@@ -130,10 +135,10 @@ def _token_from_file(env_file: Path) -> str | None:
 
 def read_token(channel: str, home: Optional[Path] = None) -> str:
     root = legion_home(home)
-    folder = bot_folder(channel, root)
-    path = folder / ".env"
+    state, folder = _bot_state_folder(channel, root)
+    path = folder / state.token_file
     if not owner_path_safe(path, root):
-        raise TelegramError(f"{path} contains a link; use a real file")
+        raise TelegramError(link_refusal(path))
     try:
         token = _token_from_file(path)
     except (OSError, UnicodeError):
@@ -227,7 +232,7 @@ def _menu_call(token: str, method: str, fields: dict[str, str]) -> JsonValue:
 def menu(channel: str, home: Path) -> str:
     access = bot_folder(channel, home) / "access.json"
     if not owner_path_safe(access, home):
-        raise TelegramError(f"{access} contains a link; use a real file")
+        raise TelegramError(link_refusal(access))
     token = read_token(channel, home)
     scopes = _menu_scopes(access)
     commands = json.dumps(_MENU_COMMANDS)

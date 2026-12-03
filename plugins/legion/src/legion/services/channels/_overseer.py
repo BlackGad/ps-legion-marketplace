@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -20,7 +21,7 @@ import psutil
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, Field, TypeAdapter
 
-from legion.services.channels import _bridge, _channel
+from legion.services.channels import _bridge, _channel, _receivers
 from legion.services.repository import _lease, _repository
 from legion.core import (
     _home,
@@ -245,7 +246,7 @@ def _launch(
 def _token_path(folder: Path, state: ChannelState, home: Path) -> Path:
     token = folder / state.token_file
     if not _home.owner_path_safe(token, home):
-        raise OverseerError(f"{token} contains a link; use a real file and folder")
+        raise OverseerError(_home.link_refusal(token))
     return token
 
 
@@ -258,7 +259,7 @@ def _require_token(folder: Path, state: ChannelState, home: Path) -> None:
 def _check_receiver(path: Path, home: Path, deadline: float) -> None:
     while True:
         if not _home.owner_path_safe(path, home):
-            raise OverseerError(f"{path} contains a link; use a real file")
+            raise OverseerError(_home.link_refusal(path))
         try:
             pid = int(path.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
@@ -304,18 +305,24 @@ def start_bridge(launch: Launch, repo: Path, home: Path, folders: dict[str, Path
     if launch.tool != "codex" or folder is None:
         return None
     channel = launch.channels["telegram"]
-    command = [sys.executable, "-m", "legion.cli", "--home", str(home), "telegram", "bridge", "--channel", channel, "--repo", str(repo), "--launch", launch.launch_id]
+    python = sys.executable
+    child_env = environment | {LAUNCH_ID: launch.launch_id}
+    if sys.platform == "win32" and sys.prefix != sys.base_prefix:
+        # Use CPython's virtual-environment lookup without the Windows redirector process.
+        python = getattr(sys, "_base_executable", sys.executable)
+        child_env["__PYVENV_LAUNCHER__"] = sys.executable
+    command = [python, "-m", "legion.cli", "--home", str(home), "telegram", "bridge", "--channel", channel, "--repo", str(repo), "--launch", launch.launch_id]
     output_path, error_path = folder / "bridge.log", folder / "bridge.err"
     for path in (output_path, error_path):
         if not _home.owner_path_safe(path, home):
-            raise OverseerError(f"{path} contains a link; use a real file")
+            raise OverseerError(_home.link_refusal(path))
     with output_path.open("ab") as output, error_path.open("ab") as error:
         # Inherit the tab's console so closing it also ends the bridge, even without parent cleanup.
-        return subprocess.Popen(command, cwd=repo, env=environment | {LAUNCH_ID: launch.launch_id}, stdin=subprocess.DEVNULL, stdout=output, stderr=error)
+        return subprocess.Popen(command, cwd=repo, env=child_env, stdin=subprocess.DEVNULL, stdout=output, stderr=error)
 
 
 def stop_bridge(process: subprocess.Popen[bytes], folder: Path, home: Path) -> None:
-    # Direct Python bridge has no uv parent or descendants; kill only the process this launch started.
+    # The direct interpreter owns the PID claim. Kill only the process this launch started.
     try:
         process.kill()
         process.wait(timeout=5)
@@ -324,6 +331,83 @@ def stop_bridge(process: subprocess.Popen[bytes], folder: Path, home: Path) -> N
     filenames = _channel._descriptor("telegram").receiver_pid_files or {}
     if filename := filenames.get("codex"):
         _bridge.release_pid_file(folder / filename, process.pid, home)
+
+
+def _bridge_worker(launch: Launch, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str], stop: threading.Event, cleanup: ExitStack) -> Callable[[], None] | None:
+    registration = _stop_event.guardian_registration(home, launch.launch_id)
+    if registration is None:
+        return None
+    # Start the first bridge in the launch thread so startup errors reach the existing launcher error path.
+    pending = start_bridge(launch, repo, home, folders, environment)
+    if pending is None:
+        return None
+    folder = folders["telegram"]
+
+    def clean_pending() -> None:
+        if pending is not None:
+            stop_bridge(pending, folder, home)
+
+    def run_bridge() -> int:
+        nonlocal pending
+        process, pending = pending, None
+        if process is None:
+            try:
+                process = start_bridge(launch, repo, home, folders, environment)
+            except (OSError, OverseerError) as error:
+                click.echo(f"telegram: {' '.join(str(error).split())}", err=True)
+                return _bridge.REFUSED
+            if process is None:
+                return _bridge.REFUSED
+        try:
+            while not stopping():
+                if (code := process.poll()) is not None:
+                    return code
+                stop.wait(_receivers.POLL_INTERVAL)
+            return _bridge.STOPPED
+        finally:
+            stop_bridge(process, folder, home)
+
+    def registration_live() -> bool:
+        return _stop_event.guardian_registration(home, launch.launch_id) == registration
+
+    def stopping() -> bool:
+        return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
+
+    def supervise() -> None:
+        _receivers.supervise_bridge(run_bridge, registration_live, stopping, wait=stop.wait, clock=time.monotonic)
+
+    cleanup.callback(clean_pending)
+    return supervise
+
+
+def _start_receivers(launch: Launch, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str], cleanup: ExitStack) -> None:
+    if not launch.channels:
+        return
+    stop = threading.Event()
+    if launch.tool == "codex":
+        worker = _bridge_worker(launch, repo, home, folders, environment, stop, cleanup)
+        if worker is None:
+            return
+        thread = threading.Thread(target=worker)
+    elif launch.tool == "claude":
+        kind, channel = next(iter(launch.channels.items()))
+        folder = folders.get(kind)
+        filename = (_channel._descriptor(kind).receiver_pid_files or {}).get("claude")
+        if folder is None or filename is None:
+            return
+        pid_file = folder / filename
+
+        def watch() -> None:
+            failed = _receivers.watch_receiver(pid_file, stop.is_set, wait=stop.wait, clock=time.monotonic, home=home)
+            if failed and not stop.is_set():
+                click.echo(f"{kind} receiver for channel {channel} stopped; close and reopen this session", err=True)
+
+        thread = threading.Thread(target=watch)
+    else:
+        return
+    thread.start()
+    cleanup.callback(thread.join)
+    cleanup.callback(stop.set)
 
 
 def _missing_guardian(repo: Path) -> OverseerError:
@@ -422,7 +506,7 @@ def _pairing_paths(home: Path, state: ChannelState, channel: str) -> tuple[Path,
     token = _token_path(folder, state, home)
     lock = folder / "pairing.lock"
     if not _home.owner_path_safe(lock, home):
-        raise OverseerError(f"{lock} contains a link; use a real file")
+        raise OverseerError(_home.link_refusal(lock))
     for parent in (folder.parent, folder):
         if parent.exists() and not parent.is_dir():
             raise OverseerError(f"{parent} must be a directory")
@@ -517,8 +601,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, wait_for
                 if launch.pairing is not None:
                     environment[PAIRING] = launch.pairing[1]
                     click.echo(f"starting pairing for channel {launch.pairing[1]} on {launch.account}")
-                if process := start_bridge(launch, repo, home, folders, environment):
-                    receivers.callback(stop_bridge, process, folders["telegram"], home)
+                _start_receivers(launch, repo, home, folders, environment, receivers)
 
             code = run_account(
                 launch.account,

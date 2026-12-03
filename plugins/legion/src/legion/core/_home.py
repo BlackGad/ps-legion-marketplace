@@ -89,6 +89,10 @@ def owner_path_safe(path: Path, stop_root: Path) -> bool:
     return True
 
 
+def link_refusal(path: Path) -> str:
+    return f"{path} contains a link; use a real path"
+
+
 # Registrations of running legion processes and the stop file that ends them (see _stop_event).
 def run_folder(home: Path) -> Path:
     return home / ".legion" / "run"

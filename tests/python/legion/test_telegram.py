@@ -1,5 +1,6 @@
 import json
 import logging
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional
@@ -11,6 +12,7 @@ from pydantic import JsonValue
 
 from app_fakes import make_link
 from cli_runner import run
+from legion.core import _validate
 from legion.core._http import https_client
 from legion.services.channels import _telegram
 from legion.services.channels._telegram import Access, TelegramError
@@ -111,6 +113,21 @@ def test_missing_token_is_plain_error(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     assert _telegram.send("main", "42", "hi", "text", None, [], post=FakePost()) == 1
     assert "no bot token" in capsys.readouterr().err
+
+
+def test_send_uses_the_descriptors_token_filename(bot_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    plugin = tmp_path / "plugin"
+    shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills")
+    descriptor = plugin / "skills/legion-telegram/channel.json"
+    data = json.loads(descriptor.read_text(encoding="utf-8"))
+    data["state"]["codex"]["tokenFile"] = "custom.env"
+    descriptor.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    (bot_folder / ".env").rename(bot_folder / "custom.env")
+
+    post = FakePost()
+    assert _telegram.send("main", "42", "hi", "text", None, [], post=post) == 0
+    assert post.calls[0][0] == BOT_KEY
 
 
 @pytest.mark.usefixtures("bot_folder")

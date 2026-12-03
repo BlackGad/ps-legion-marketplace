@@ -13,6 +13,7 @@ from legion.core import _settings_io, _stop_event
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import (
     legion_home,
+    link_refusal,
     owner_path_safe,
     resolve_directory,
     same_path,
@@ -75,7 +76,7 @@ def release_pid_file(path: Path, pid: int, home: Path) -> None:
 
 def _require_real_file(path: Path, home: Path) -> None:
     if not owner_path_safe(path, home):
-        raise TelegramError(f"{path} contains a link; use a real file")
+        raise TelegramError(link_refusal(path))
 
 
 def _owned_registration(home: Path, launch_id: str, repo: Path, channel: str, refusal: str) -> tuple[psutil.Process, str, str, str]:

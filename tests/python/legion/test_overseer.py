@@ -10,11 +10,13 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import psutil
 import pytest
 from cli_runner import run
 from launcher_fakes import recording_cli
@@ -344,8 +346,11 @@ def test_receipt_names_the_admitted_channel_before_the_bridge_starts(repo: Path,
         assert run(["--home", str(home), "_resume-overseer"]) == 0
     else:
         assert run(["--home", str(home), "--repo", str(repo), "--account", "codex-a", *(["--no-channel"] if mode == "console" else [])]) == 0
-    receipt = json.loads(recording_account.read_text(encoding="utf-8"))["receipt"]
+    recorded = json.loads(recording_account.read_text(encoding="utf-8"))
+    receipt = recorded["receipt"]
     assert receipt.get("channel") == ("" if mode == "console" else "main")
+    if mode == "console":
+        assert recorded["environment"]["TELEGRAM_STATE_DIR"] == str(folder.with_name(".none"))
     assert bridge_receipts == ([] if mode == "console" else [receipt])
     if mode == "resume":
         assert receipt["launchId"] == "a" * 32
@@ -997,6 +1002,7 @@ def test_contaminated_unselected_kind_refuses_before_starting_the_selected_bridg
 
 @pytest.mark.parametrize("mode", ["exits", "stays", "normal"])
 def test_only_hidden_resume_waits_for_a_live_receiver(home: Path, repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: str) -> None:
+    monkeypatch.setattr(_overseer, "RESUME_RECEIVER_WAIT", 3)
     write_0311_launch(repo, home)
     folder = home / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
@@ -1011,7 +1017,9 @@ def test_only_hidden_resume_waits_for_a_live_receiver(home: Path, repo: Path, re
         assert run(["--home", str(home), *(["_resume-overseer"] if hidden else [])]) == (0 if mode == "exits" else 1)
         elapsed = time.monotonic() - before
         assert recording_account.exists() == (mode == "exits")
-        if mode != "exits":
+        if mode == "exits":
+            assert "receiver for channel" not in capsys.readouterr().err
+        else:
             message = f"{pid_file} names live process {child.pid}. Close that receiver, or delete the file if none runs."
             assert capsys.readouterr().err.splitlines() == [("Error: " if hidden else "") + message]
             if hidden:
@@ -1049,7 +1057,7 @@ def test_codex_hidden_resume_gives_the_bridge_the_saved_launch_id(home: Path, re
         assert "--launch" in words
         assert words[words.index("--launch") + 1] == launch_id
         assert run(words[3:]) == 0
-        return SimpleNamespace(pid=4294967295, kill=lambda: None, wait=lambda **_kwargs: None)
+        return SimpleNamespace(pid=4294967295, poll=lambda: 0, kill=lambda: None, wait=lambda **_kwargs: None)
 
     monkeypatch.setattr(subprocess, "Popen", start)
     assert run(["--home", str(home), "_resume-overseer"]) == 0
@@ -1057,6 +1065,61 @@ def test_codex_hidden_resume_gives_the_bridge_the_saved_launch_id(home: Path, re
     observed = json.loads(recording_account.read_text(encoding="utf-8"))
     assert observed["receipt"]["launchId"] == launch_id
     assert observed["environment"]["TELEGRAM_STATE_DIR"] == str(folder)
+
+
+def test_hidden_resume_warns_once_for_the_new_claude_receiver(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    write_0311_launch(repo, home)
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").touch()
+    pid_file = folder / "bot.pid"
+    old = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1)"])
+    receiver = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    pid_file.write_text(str(old.pid), encoding="utf-8")
+    seen = threading.Event()
+    receiver_checks = 0
+    polls = []
+    warning = "telegram receiver for channel main stopped; close and reopen this session\n"
+    output = []
+
+    class ObservedProcess(psutil.Process):
+        def status(self):
+            nonlocal receiver_checks
+            status = super().status()
+            if self.pid == receiver.pid:
+                receiver_checks += 1
+                if receiver_checks == 2:
+                    seen.set()
+            return status
+
+    def child(*_args: object, before_start: Any, **_kwargs: object) -> int:
+        assert old.poll() == 0
+        pid_file.write_text(str(receiver.pid), encoding="utf-8")
+        before_start({})
+        assert seen.wait(5)
+        receiver.kill()
+        receiver.wait(timeout=5)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            output.append(capsys.readouterr().err)
+            if warning in "".join(output):
+                return 0
+            time.sleep(0.05)
+        pytest.fail("the terminal never received the Claude receiver warning")
+
+    monkeypatch.setattr(psutil, "Process", ObservedProcess)
+    monkeypatch.setattr(_overseer, "run_account", child)
+    monkeypatch.setattr(_telegram, "call_bot", lambda *args: polls.append(args))
+    monkeypatch.chdir(repo)
+    try:
+        assert run(["--home", str(home), "_resume-overseer"]) == 0
+        assert ("".join(output) + capsys.readouterr().err).count(warning) == 1
+        assert polls == []
+    finally:
+        for process_child in (old, receiver):
+            if process_child.poll() is None:
+                process_child.kill()
+            process_child.wait(timeout=5)
 
 
 def test_empty_accounts(home: Path, repo: Path, launched: list) -> None:
@@ -1542,10 +1605,10 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
         events.append("stop")
 
     def start(words: list[str], **kwargs: Any) -> Any:
-        if words[:3] != [sys.executable, "-m", "legion.cli"]:
+        if words[1:3] != ["-m", "legion.cli"]:
             return real_popen(words, **kwargs)
         events.append("start")
-        return SimpleNamespace(pid=123, kill=lambda: None, wait=wait)
+        return SimpleNamespace(pid=123, poll=lambda: None, kill=lambda: None, wait=wait)
 
     monkeypatch.setattr(subprocess, "Popen", start)
 
@@ -1564,6 +1627,75 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
         assert _overseer.start_launch(repo, launch, in_place=True) == 5
     assert events == ["start", "session", "stop"]
     assert list(_stop_event.awake_guardians(home)) == []
+
+
+@pytest.mark.usefixtures("recording_account")
+def test_supervision_stops_before_the_registration_is_released(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").touch()
+    bridge_pid = folder / "bridge.pid"
+    crashed = folder / "crashed"
+    bridge_script = folder / "fake_bridge.py"
+    bridge_script.write_text(
+        "import os, time\nfrom pathlib import Path\n"
+        f"marker = Path({str(crashed)!r})\n"
+        "if not marker.exists():\n"
+        "    marker.touch()\n"
+        "    raise SystemExit(1)\n"
+        f"pid_file = Path({str(bridge_pid)!r})\n"
+        "pending_pid = pid_file.with_suffix('.tmp')\n"
+        "pending_pid.write_text(str(os.getpid()), encoding='ascii')\n"
+        "pending_pid.replace(pid_file)\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    actual_popen = subprocess.Popen
+    stopped = []
+    bridge_children = []
+
+    def start(words: list[str], **kwargs: Any) -> Any:
+        if words[1:3] == ["-m", "legion.cli"] and "bridge" in words:
+            child = actual_popen([words[0], str(bridge_script)], **kwargs)
+            bridge_children.append(child)
+            actual_wait = child.wait
+
+            def wait(**wait_kwargs: Any) -> int:
+                code = actual_wait(**wait_kwargs)
+                stopped.append((threading.get_ident(), list(_stop_event.awake_guardians(home))))
+                return code
+
+            monkeypatch.setattr(child, "wait", wait)
+            return child
+        if kwargs.get("cwd") == repo and (kwargs.get("env") or {}).get("LEGION_LAUNCH_ID"):
+            code = (
+                f"import time\nfrom pathlib import Path\npid_file = Path({str(bridge_pid)!r})\n"
+                "for _ in range(200):\n"
+                "    if pid_file.exists():\n"
+                "        break\n"
+                "    time.sleep(0.05)\n"
+                "else:\n"
+                "    raise SystemExit('bridge never restarted')\n"
+            )
+            return actual_popen([sys.executable, "-c", code], **kwargs)
+        return actual_popen(words, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", start)
+    monkeypatch.chdir(repo)
+    try:
+        assert run(["--home", str(home), "--account", "codex-a"]) == 0
+        assert len(bridge_children) == 2
+        assert stopped
+        assert all(registered == [("fixture", _overseer.repo_key(repo))] for _, registered in stopped)
+        assert all(worker != threading.get_ident() for worker, _ in stopped)
+        assert all(child.poll() is not None for child in bridge_children)
+        assert not bridge_pid.exists()
+        assert list(_stop_event.awake_guardians(home)) == []
+    finally:
+        for child in bridge_children:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
 
 
 @pytest.mark.parametrize("pid", [123, 456])
@@ -1590,7 +1722,11 @@ def test_bridge_start_uses_direct_python_logs_and_repo(home: Path, repo: Path, m
 
     monkeypatch.setattr(_overseer.subprocess, "Popen", start)
     assert _overseer.start_bridge(launch, repo, home, {"telegram": folder}, {}) is not None
-    assert calls[0][0] == [sys.executable, "-m", "legion.cli", "--home", str(home), "telegram", "bridge", "--channel", "main", "--repo", str(repo), "--launch", launch.launch_id]
+    python = sys.executable
+    if sys.platform == "win32" and sys.prefix != sys.base_prefix:
+        python = getattr(sys, "_base_executable", sys.executable)
+        assert calls[0][1]["env"]["__PYVENV_LAUNCHER__"] == sys.executable
+    assert calls[0][0] == [python, "-m", "legion.cli", "--home", str(home), "telegram", "bridge", "--channel", "main", "--repo", str(repo), "--launch", launch.launch_id]
     assert calls[0][1]["cwd"] == repo
     assert "creationflags" not in calls[0][1]
     assert calls[0][1]["stdin"] == subprocess.DEVNULL

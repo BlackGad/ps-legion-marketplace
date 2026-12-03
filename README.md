@@ -64,6 +64,8 @@ You and the overseer plan a milestone together. It then hands each task to a mem
 
 Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. A Guardian can have its own Telegram channel. Legion connects that bot only to the admitted Guardian session. Just say "use Telegram" and the overseer walks you through it.
 
+If the terminal warns that the Telegram receiver stopped, close and reopen the session to reconnect.
+
 ## Knowledge
 
 Legion can keep a shared memory of lessons that carry from one project to the next. It is optional; turn it on during setup. [How knowledge works](docs/reference.md#knowledge-baseline).

@@ -275,6 +275,8 @@ Legion uses the Guardian named in the repository's local `.legion/guardian` file
 
 Launch refuses if the selected bot folder is missing its token file or names a live receiver for either tool. The refusal identifies the file and how to proceed. On self-update resume, Legion waits up to 15 seconds for the previous receiver to exit before refusing. Console-only sessions, members, direct account runs, probes and inbox nudges use the empty `~/.legion/channels/telegram/.none` folder. Keep it empty. On Telegram, Claude sessions can download incoming audio to a local file. The Codex inbox receives text or captions and cannot fetch audio. Both the Claude plugin and Legion sender send audio as a document. See [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out).
 
+Legion waits five seconds before retrying a crashed Codex bridge and makes up to five restarts in any rolling ten minutes. For Claude, Legion watches the Telegram receiver and waits up to 60 seconds for it to start. If the Claude receiver never starts or stops, or the Codex bridge uses up its retries, Legion prints one warning in the terminal. Close and reopen the session to reconnect.
+
 For offline voice recognition and spoken replies on any channel, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md). The overseer sets it up with the owner's approval in `<home>/.legion/temp/voice`, shared across repositories. uv and ffmpeg are host prerequisites.
 
 The console and each connected channel are equal; the rules are in the [personalisation skill](../plugins/legion/skills/legion-personalisation/SKILL.md#identity-and-hard-rules).
