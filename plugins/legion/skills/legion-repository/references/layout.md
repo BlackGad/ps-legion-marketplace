@@ -2,6 +2,7 @@
 
 ```
 <repo>/.legion/
+  guardian
   configuration/project.json
   configuration/workflow.md
   scripts/index.md
@@ -27,6 +28,8 @@ These are the authoritative ignore rules for setup and verification:
 | Shared | Add `.legion/temp/` and `.legion/docs/` to `.gitignore` | No inner Git repository | Named repo rules file | Code repository |
 
 Preserve unrelated ignore rules. Git shares `.git/info/exclude` across worktrees. Private worktrees therefore ignore their own `.legion/` scratch too. Never change tracked repo files during Private setup.
+
+`guardian` holds one Guardian ID. Keep it local in both modes. In Private mode the inner repository's Git exclude uses `/guardian`. In Shared mode the code repository's Git exclude uses `.legion/guardian` and covers all its worktrees. Launch refuses a tracked assignment file. Dismissing Shared orchestration leaves that exclude entry in place. Moving or copying the folder retains the file. A fresh clone starts without it.
 
 `temp/` is legion scratch, cleaned at milestone close-out. `docs/` holds local specs and plans; never commit or clean them. Commit `configuration/`, `scripts/`, and `state/` in the repository named above. Keep unrelated `.agents/skills` and `.agents/plugins` intact. Git cannot track an empty directory; use a `.gitkeep` in `history/` when needed. Create `temp/` locally; it stays untracked.
 

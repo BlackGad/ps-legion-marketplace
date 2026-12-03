@@ -10,7 +10,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, TextIO
 
-from legion.core._home import home_path, settings_path
+from legion.core._home import (
+    guardian_profile,
+    home_path,
+    resolve_directory,
+    same_path,
+    settings_path,
+)
+from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
 from legion.core._lease_record import LeaseUnreadableError, read_lease
 from legion.core._plugin import PLUGIN_ROOT
 from legion.services.installation import _update
@@ -22,6 +29,7 @@ MEMBER = (
 )
 MEMBER_WITHOUT_TASK = "legion: LEGION_ROLE=member without LEGION_TASK; ignored."
 ORCHESTRATED = "legion: this repo is orchestrated. Say continue to act as the overseer."
+NO_GUARDIAN = "No Guardian: this session was not started by legion here."
 LEASE_NOTES = {
     "holder": " An overseer lease names `{tool}/{account}`.",
     "unreadable": " Overseer lease file unreadable.",
@@ -88,9 +96,21 @@ def mode_text(folder: Path, environment: Mapping[str, str]) -> str:
             lines.append(f'legion {update.available} is available (installed {update.installed}); say "update legion" to update.')
     except Exception:
         pass  # An update check failure keeps the mode guidance.
-    text = " ".join(lines)
+    text = " ".join(lines) + "\n" + guardian_note(repo, configured_home, environment.get(LAUNCH_ID, ""))
     hub = knowledge_hub(configured_home)
     return text if hub is None else f"{text}\n{hub_block(hub)}"
+
+
+def guardian_note(repo: Path, configured_home: str | None, launch_id: str) -> str:
+    if launch_id:
+        try:
+            home = Path(configured_home) if configured_home else Path.home()
+            launch = read_guardian_launch(home, launch_id)
+            if launch is not None and same_path(launch.repo, resolve_directory(repo)):
+                return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}"
+        except (OSError, RuntimeError, ValueError):
+            pass  # Keep the mode guidance if the home or Guardian path is unavailable.
+    return NO_GUARDIAN
 
 
 def lease_note(repo: Path) -> str:

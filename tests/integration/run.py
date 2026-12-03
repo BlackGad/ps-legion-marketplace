@@ -409,12 +409,12 @@ class Runner:
             raise RuntimeError(f"{Path(argv[0]).name} exited {result.returncode}\n{output}")
         return output
 
-    def legion(self, *args: str, owner: bool = False, answers: str | None = None) -> str:
+    def legion(self, *args: str, owner: bool = False, answers: str | None = None, cwd: Path | None = None) -> str:
         if owner:
-            return self.run([str(self.legion_executable()), *args], answers=answers)
+            return self.run([str(self.legion_executable()), *args], answers=answers, cwd=cwd)
         env = self.env.copy()
         env["UV_PROJECT_ENVIRONMENT"] = str(self.work / "python-env")
-        return self.run([str(self.uv), "run", "--project", str(self.checkout / "plugins/legion"), "--frozen", "--quiet", "legion", "--home", str(self.home), *args], env=env, answers=answers)
+        return self.run([str(self.uv), "run", "--project", str(self.checkout / "plugins/legion"), "--frozen", "--quiet", "legion", "--home", str(self.home), *args], env=env, answers=answers, cwd=cwd)
 
     def legion_executable(self) -> Path:
         folder = Path(self.run([str(self.uv), "tool", "dir", "--bin"]))
@@ -875,7 +875,7 @@ asyncio.run(main())
     def setup_first(self) -> str:
         output = self.setup_accounts()
         settings_path = self.home / ".legion/configuration/personalisation.json"
-        self.legion("validate", "--kind", "personalisation", "--path", str(settings_path), owner=True)
+        self.legion("validate", owner=True)
         require((settings_path.parent / "notes.md").is_file(), "notes.md missing")
         agents = self.settings()["agents"]
         for tool in self.active():
@@ -951,7 +951,7 @@ asyncio.run(main())
         output = self.legion(*args, owner=True)
         for item in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "scripts/check-task.ps1", "state/handoff.md"):
             require((repo / ".legion" / item).exists(), f".legion/{item} missing")
-        self.legion("validate", "--kind", "project", "--path", str(repo / ".legion/configuration/project.json"), owner=True)
+        self.legion("validate", owner=True, cwd=repo)
         if mode == "private":
             require(self.commit_count(repo / ".legion") >= 1, "inner repository has no commit")
             require(self.commit_count(repo) == 1 and not self.run(["git", "-C", str(repo), "status", "--porcelain"]), "outer repository changed")

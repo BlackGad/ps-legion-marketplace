@@ -98,6 +98,10 @@ def status_lines(report: StatusReport) -> list[str]:
     if report.outlanders:
         lines.extend(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion {row.legion_version or 'missing'}" for row in report.outlanders)])
     lines.extend(f"channels {channel.id} ({channel.kind}) -> {', '.join(channel.accounts)}" for channel in report.channels)
+    lines.append("guardians" if report.guardians else "guardians: none")
+    for guardian in report.guardians:
+        state = f"awake in {guardian.awake_in}" if guardian.awake_in else "asleep"
+        lines.append(f"  {guardian.id}  {state}")
     knowledge = report.knowledge
     lines.append(f"knowledge: {'off (not asked)' if knowledge.state == 'off' else knowledge.state}")
     if knowledge.hub in ("missing", "invalid"):
@@ -107,6 +111,7 @@ def status_lines(report: StatusReport) -> list[str]:
     if knowledge.missing_accounts:
         lines.append(f"  wiki plugin missing in: {', '.join(knowledge.missing_accounts)}")
     lines.append(repository_line(report.repository))
+    lines.append(f"assigned Guardian: {report.repository.guardian or 'none'}")
     if report.strategy is not None:
         lines.append(strategy_line(report.strategy))
     lines.extend(report.warnings)

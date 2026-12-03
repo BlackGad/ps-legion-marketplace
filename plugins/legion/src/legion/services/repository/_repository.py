@@ -7,10 +7,12 @@ from pydantic import BaseModel, Field
 
 from legion.core import _validate
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._home import check_guardian_id, guardian_profile, owner_path_safe
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
 from legion.core._text import decode_text, encode_text
 
+PROJECT_FILE = Path(".legion/configuration/project.json")
 REQUIRED_FILES = (
     "configuration/project.json",
     "configuration/workflow.md",
@@ -28,6 +30,7 @@ RULES_HEADING = "## legion orchestration"
 RULES_FILE_CHOICE = "- Rules file: "
 SHARED_IGNORE_LINES = (".legion/temp/", ".legion/docs/")
 EXCLUDE_LINE = ".legion/"
+GUARDIAN_FILE = ".legion/guardian"
 EDITS_FILE = ".legion/configuration/repository-edits.json"
 RepositoryMode = Literal["none", "Private", "Shared"]
 
@@ -152,6 +155,51 @@ def _add_ignore(path: Path, lines: tuple[str, ...]) -> ExternalEdit | None:
     if not missing:
         return None
     return _append(path, read_optional(path), "\n".join(missing) + "\n")
+
+
+def _guardian_path(repo: Path) -> Path:
+    path = repo / GUARDIAN_FILE
+    if not owner_path_safe(path, repo):
+        raise RepositoryError(f"{GUARDIAN_FILE} is linked; use a real file and folder")
+    if path.exists() and not path.is_file():
+        raise RepositoryError(f"{GUARDIAN_FILE} must be a file")
+    return path
+
+
+def check_guardian_untracked(repo: Path) -> None:
+    legion = (repo / GUARDIAN_FILE).parent
+    failure = f"Cannot check if Git tracks {GUARDIAN_FILE}"
+    if git(repo, "ls-files", "--", GUARDIAN_FILE, failure=failure) or ((legion / ".git").exists() and git(legion, "ls-files", "--", "guardian", failure=failure)):
+        raise RepositoryError(f"{GUARDIAN_FILE} is tracked; remove it from Git first")
+
+
+def read_guardian(repo: Path, home: Path) -> str | None:
+    path = _guardian_path(repo)
+    if not path.is_file():
+        return None
+    try:
+        guardian = path.read_text(encoding="utf-8").removesuffix("\n")
+        return guardian if guardian and guardian_profile(home, guardian).is_file() else None
+    except ValueError as error:
+        raise RepositoryError(f"{GUARDIAN_FILE}: {error}") from None
+
+
+def write_guardian(repo: Path, guardian: str) -> list[str]:
+    check_guardian_id(guardian)
+    path = _guardian_path(repo)
+    check_guardian_untracked(repo)
+    if not (repo / PROJECT_FILE).is_file():
+        raise RepositoryError("Set up this repository before assigning a Guardian")
+    private = (path.parent / ".git").exists()
+    owner = path.parent if private else repo
+    pattern = f"/{path.name}" if private else GUARDIAN_FILE
+    lines: list[str] = []
+    if _add_ignore(exclude_path(owner), (pattern,)) is None:
+        lines.append("skip: guardian ignore (already done)")
+    data = f"{guardian}\n".encode()
+    if not path.is_file() or path.read_bytes() != data:
+        atomic_write_bytes(path, data)
+    return lines
 
 
 def _has_rules(path: Path) -> bool:
@@ -363,7 +411,7 @@ def _setup(repo: Path, mode: Literal["private", "shared"], gate: Optional[str], 
         changed.append(receipt)
 
     lines = _scaffold(legion, mode, rules, gate, changed)
-    issues = _validate.validate("project", legion / "configuration/project.json")
+    issues = _validate.validate("project", repo / PROJECT_FILE)
     if issues:
         raise RepositoryError("project.json is not valid: " + "; ".join(issues))
     prepared = False

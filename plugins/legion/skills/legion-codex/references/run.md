@@ -30,4 +30,4 @@ Codex gets no completion notice, so ending the turn ends the watch. Before waiti
 
 ## Taking the overseer lease
 
-Start or resume the Codex conversation through Legion, then follow [takeover](../../legion-overseer/references/takeover.md). Legion checks the launch and conversation together, including when shell commands run through a shared app server. If Legion cannot identify the session, reopen the conversation through Legion.
+Open the repository with `legion`, then follow [takeover](../../legion-overseer/references/takeover.md). Legion checks the launch and conversation together, including when shell commands run through a shared app server.

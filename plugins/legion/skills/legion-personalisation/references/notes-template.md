@@ -1,7 +1,5 @@
 # legion notes
 
-## Communication
-
 ## Accounts and models
 
 ## Notifications and channel preferences

@@ -50,6 +50,21 @@ def test_load_without_settings_refuses(tmp_path: Path) -> None:
     assert str(error.value) == f'No legion settings yet at "{tmp_path / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.'
 
 
+def test_settings_round_trip_with_a_stray_guardians_file(tmp_path: Path) -> None:
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT], "channels": []})
+    stray = tmp_path / ".legion/guardians/stray.txt"
+    stray.parent.mkdir()
+    stray.write_text("keep me", encoding="utf-8")
+
+    with _settings_io.writer(tmp_path):
+        settings = _settings_io.load(tmp_path)
+        assert settings == model()
+        _settings_io.save_locked(tmp_path, settings.model_copy(update={"agents": []}))
+
+    assert _settings_io.load(tmp_path) == model(agents=[])
+    assert stray.read_text(encoding="utf-8") == "keep me"
+
+
 def test_load_reads_a_bom_file(tmp_path: Path) -> None:
     path = settings_path(tmp_path)
     path.parent.mkdir(parents=True)

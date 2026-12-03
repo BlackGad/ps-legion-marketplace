@@ -18,15 +18,13 @@ From the repository, after saving the handoff and notifying the owner, run:
 legion update --self --yes
 ```
 
-On Copilot, add `--session-id <id>` using the current conversation ID from `/session id`. Legion checks the lease holder, saved launch and registered launcher before queuing the update. After applying the update, the worker uses the installed Legion command to reopen the same conversation. Leave the lease in place and let Legion stop the session. The launcher exits successfully for the planned stop.
-
-After updating from 0.28.0, close the session and run `legion` in the repository.
+On Copilot, add `--session-id <id>` using the current conversation ID from `/session id`. Legion checks the lease holder, saved launch and registered launcher before queuing the update. After applying the update, the worker uses the installed Legion command to reopen the same conversation with the saved Guardian and account. The repository must still name that Guardian. Leave the lease in place and let Legion stop the session. The launcher exits successfully for the planned stop.
 
 Take the lease from the relaunched session as described in [takeover](../../legion-overseer/references/takeover.md). Then read `.legion/temp/self-update.log` and report the result line on every connected channel. A command failure names the command in that line, and the local log also holds its exit code and the last output lines. The worker ends stalled child commands. An update failure still leads to a relaunch when the old session has stopped. The worker records whether the replacement takes the lease within 90 seconds and exits after checking it. On a relaunch failure it tries Telegram directly and records the delivery result. Worker diagnostics, including import errors during startup, are in `<home>/.legion/temp/self-update.err`. If the command prints `skip: self-update (already current)`, report it and continue in the current session. If the request is refused, report the reason and any listed process IDs in the current session. For manual recovery, open Legion in the same repository and read the handoff and result.
 
 ## Plain owner update
 
-On Windows, after the owner's yes, tell them to close the Legion session, run `legion update` from a terminal, then run `legion` in the repository to reopen the conversation. The update refuses before making changes if it finds a registered ancestor. The owner runs the update themselves.
+On Windows, after the owner's yes, tell them to close the Legion session, run `legion update` from a terminal, then run `legion` in the repository. The update refuses before making changes if it finds a registered ancestor. The owner runs the update themselves.
 
 On macOS and Linux, after the owner's yes, run `legion update --yes`. The flag skips the single `Apply? [y/N]` question for the whole plan, including missing plugin copies. Restart the starting session afterwards to load the new skills.
 

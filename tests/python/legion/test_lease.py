@@ -29,7 +29,8 @@ def test_concurrent_takes_leave_one_complete_record(tmp_path: Path) -> None:
     try:
         assert [results.get(timeout=60) for _ in processes] == [0] * count
         saved = json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))
-        assert saved == json.loads((tmp_path / ".legion/run" / f"{saved['launchId']}.launch").read_text(encoding="utf-8"))
+        receipt = json.loads((tmp_path / ".legion/run" / f"{saved['launchId']}.launch").read_text(encoding="utf-8"))
+        assert saved == {key: receipt[key] for key in ("tool", "account", "launchId")}
     finally:
         for process in processes:
             process.join(5)
@@ -58,3 +59,42 @@ def test_only_codex_records_the_conversation(tmp_path: Path, monkeypatch: pytest
     data = json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))
     assert data.get("session") == expected
     assert ("session" in data) == (expected is not None)
+
+
+def test_guardian_launch_cannot_take_another_repos_lease(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = tmp_path / "first"
+    other = tmp_path / "second"
+    repo.mkdir()
+    other.mkdir()
+    existing = write_lease(other)
+    original = existing.read_bytes()
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path))
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path, repo=repo))
+    assert run(["lease", "take", "--repo", str(other)]) == 1
+    assert capsys.readouterr().err == f"this session was started for {repo.resolve()}\n"
+    assert existing.read_bytes() == original
+
+
+def test_older_launch_can_repeat_take_only_as_the_holder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path))
+    launch_id = register_launch(tmp_path, "codex", guardian="")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
+    monkeypatch.setenv("CODEX_THREAD_ID", "fixture-thread")
+    take = ["lease", "take", "--repo", str(tmp_path)]
+    assert run(take) == 1
+    assert capsys.readouterr().err == "open this repository with legion\n"
+    assert not lease_path(tmp_path).exists()
+    existing = write_lease(tmp_path, launchId=launch_id, session="fixture-thread")
+    original = existing.read_bytes()
+    assert run(take) == 0
+    assert capsys.readouterr().out == "skip: lease take (already done)\n"
+    assert existing.read_bytes() == original
+
+
+def test_member_cannot_take_using_a_guardian_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path))
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path))
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    assert run(["lease", "take", "--repo", str(tmp_path)]) == 1
+    assert capsys.readouterr().err == "open this repository with legion\n"
+    assert not lease_path(tmp_path).exists()

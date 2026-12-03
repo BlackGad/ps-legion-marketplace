@@ -5,12 +5,10 @@
 2. Ask which agents to add and which tool each uses. An account name is optional. Each new account gets its own folder in `~/.legion/agents/<id>`. Adding no accounts yet is valid.
 
 3. Show the plan and get the owner's yes. Run with `--yes` if the owner has already approved. Otherwise the command asks `Apply? [y/N]` after showing the plan. A terminal or a pipe can provide the answer, and closed input means no.
-
-```text
-legion setup [--yes]
-legion add <tool> [--id <name>] [--yes]
-```
-
+   ```text
+   legion setup [--yes]
+   legion add <tool> [--id <name>] [--yes]
+   ```
    Setup creates missing settings and notes, installs a missing CLI, installs the legion command with uv and installs legion into every account. A recorded subscription account without its own program starts with the stock CLI on PATH; if that CLI is missing, setup offers to install it. A repeat with no work says `Nothing to do.` Adding an account uses the same `Apply? [y/N]` question, and closed input declines. Finish an earlier setup the same way, with `legion setup`. Owner settings live in `~/.legion/configuration/personalisation.json` and notes in `notes.md` beside it. The same yes runs `uv tool update-shell`, which puts uv's tool folder on PATH by editing the shell profile or, on Windows, the user PATH; the plan and a dry run show it first, and without a yes nothing is edited. If the tool is already installed and its folder is missing from PATH, setup still offers the PATH repair. If the command is unavailable on PATH, follow the instruction on the result line.
 
 4. Read the table's last column. `log in: <command>` is the owner's job: that command starts the tool itself on the account's folder, outside legion, and only the owner runs it and logs in. If the CLI failed to install or needs a new terminal, repeat the add for an unrecorded account once the CLI is available. If the account was added and the plugin step failed, finish setup with `legion setup`. Each failed target has a `failed: <reason>` row and the command exits 1 after the table. Mention once that `legion help` lists the same steps as short commands.

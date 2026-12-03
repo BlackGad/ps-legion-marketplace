@@ -27,7 +27,7 @@ def test_send_examples_keep_distinct_targets_and_explicit_formats() -> None:
     assert "[formats.md](formats.md)" in send
     formats = (SKILL / "references/formats.md").read_text(encoding="utf-8").lower()
     assert "default each independently" in formats
-    assert "format the notes name stays" in formats
+    assert "format the profile names stays" in formats
 
 
 def test_menu_commands_in_communication_and_the_skill_match_the_code() -> None:

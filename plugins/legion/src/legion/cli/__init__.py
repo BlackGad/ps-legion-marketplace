@@ -73,6 +73,7 @@ def _report_overseer(
     repo: Path,
     *,
     account: Optional[str] = None,
+    guardian: str | None = None,
     tool: Optional[str] = None,
     channels: tuple[str, ...] = (),
     no_channel: bool = False,
@@ -90,7 +91,7 @@ def _report_overseer(
 
     first_run(_home.legion_home(context.obj))
     try:
-        context.exit(_overseer.run(repo, _home.legion_home(context.obj), account=account, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=pick))
+        context.exit(_overseer.run(repo, _home.legion_home(context.obj), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=pick))
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
@@ -99,26 +100,38 @@ def _report_overseer(
 def _launch_command(verb: str) -> click.Command:
     @click.command(verb, help="Choose which account leads the overseer" if verb else "Start the overseer")
     @click.option("--account")
+    @click.option("--guardian", help="Choose an existing Guardian for the repository.")
     @click.option("--tool")
     @click.option("--channel", "channels", multiple=True)
     @click.option("--no-channel", is_flag=True)
     @click.option("--repo", type=click.Path(path_type=Path))
     @click.option("--argument", "arguments", multiple=True, help="A literal tool argument; repeat for each word (use --argument=--flag for flags).")
     @click.pass_context
-    def launch(context: click.Context, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], no_channel: bool, repo: Optional[Path], arguments: tuple[str, ...]) -> None:
-        _report_overseer(context, repo=repo or Path.cwd(), account=account, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=verb == "pick")
+    def launch(
+        context: click.Context, account: Optional[str], guardian: str | None, tool: Optional[str], channels: tuple[str, ...], no_channel: bool, repo: Optional[Path], arguments: tuple[str, ...]
+    ) -> None:
+        _report_overseer(context, repo=repo or Path.cwd(), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=verb == "pick")
 
     return launch
 
 
-@main.command("validate", help="Check a settings or project file against its schema")
-@click.option("--kind", required=True, type=click.Choice(["personalisation", "project"]))
-@click.option("--path", "path", required=True, type=click.Path(path_type=Path))
+@main.command("validate", help="Check home settings, Guardians and this repository's project file")
 @click.pass_context
-def validate(context: click.Context, kind: str, path: Path) -> None:
+def validate(context: click.Context) -> None:
     from legion.core import _validate
+    from legion.services.repository import _repository
 
-    issues = _validate.validate(kind, path)
+    home = _home.legion_home(context.meta["session_home"])
+    issues = _validate.validate("personalisation", _home.settings_path(home))
+    issues.extend(_validate.guardian_issues(home))
+    try:
+        repo = _repository.code_root(Path.cwd())
+    except (_repository.RepositoryError, FileNotFoundError):
+        pass
+    else:
+        project = repo / _repository.PROJECT_FILE
+        if project.exists():
+            issues.extend(_validate.validate("project", project))
     for issue in issues:
         click.echo(issue)
     context.exit(1 if issues else 0)
@@ -273,7 +286,7 @@ def mcp_command(context: click.Context) -> None:
     context.exit(serve(context.obj))
 
 
-@main.command("status", help="Show accounts, commands, channels and this repository")
+@main.command("status", help="Show accounts, commands, channels, Guardians and this repository")
 @click.option("--json", "as_json", is_flag=True, help="Print the typed status report as JSON.")
 @click.pass_obj
 def status(home: Optional[Path], as_json: bool) -> None:
@@ -675,7 +688,7 @@ def account_models(context: click.Context, account_id: str, deployments: tuple[s
     _report_account(context, lambda: _accounts.models(_home.legion_home(context.obj), account_id, list(deployments), default_model, selected_aliases, standard, list_only))
 
 
-@main.command("setup", help="Finish setup: settings, commands, legion in every account")
+@main.command("setup", help="Finish Legion setup")
 @click.option("--yes", is_flag=True, help="Confirm the Legion setup plan.")
 @click.option("--knowledge/--no-knowledge", default=None, help="Include the llm-wiki choice in the setup plan.")
 @click.pass_context
@@ -812,11 +825,13 @@ main.add_command(_launch_command("pick"))
 @main.command("_resume-overseer", hidden=True)
 @click.pass_context
 def resume_overseer(context: click.Context) -> None:
+    from legion.core._settings_io import SettingsError
     from legion.services.channels import _overseer
+    from legion.services.repository._repository import RepositoryError
 
     try:
         context.exit(_overseer.resume_saved(Path.cwd(), _home.legion_home(context.meta["session_home"])))
-    except (_overseer.OverseerError, OSError, ValueError) as error:
+    except (_overseer.OverseerError, RepositoryError, SettingsError, OSError, ValueError) as error:
         raise click.ClickException(str(error)) from error
 
 

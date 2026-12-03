@@ -2,7 +2,7 @@
 
 For a result promised for later, use [pending results](pending-results.md) through collection, action and reporting on every connected channel.
 
-Follow [owner notes](../../legion-personalisation/references/fields.md) and repository workflow before communication or account choices. Report meaningful steps in two to five plain sentences that carry the business meaning: what is done or decided and what happens next, without ids or file names. The evidence (ids, counts, paths) goes in the report file the message points to. For progress, inspect handoff, commits and reports. Put open decisions first when the owner is away, right after any required Constructive Dissent warning. Send reports and owner questions as the [console and channels rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says.
+Write every owner message in the [Guardian's profile](../../legion-personalisation/SKILL.md#identity-and-hard-rules). Follow [owner notes](../../legion-personalisation/references/fields.md) and repository workflow before account choices. Report meaningful steps in two to five plain sentences that carry the business meaning: what is done or decided and what happens next, without ids or file names. The evidence (ids, counts, paths) goes in the report file the message points to. For progress, inspect handoff, commits and reports. Put open decisions first when the owner is away, right after any required Constructive Dissent warning. Send reports and owner questions as the [console and channels rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says.
 
 A Constructive Dissent warning (see the overseer hard rules) rides in the normal update, quoted in chat channels. If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
 
@@ -12,7 +12,7 @@ A channel message that is exactly one menu command maps to its action: `/where` 
 
 Any Legion-launched repository session may take the lease on request, including one with no channel. If the owner declines a channel relaunch, the current holder can continue without a channel. No preset overseer account exists.
 
-For requested destinations, resolve each ID and its bindings. Clarify ambiguous targets. Route setup and sending through `skills/legion-<kind>/SKILL.md`; stop if missing. Finish missing setup before channel handoff. Notes override kind defaults.
+For requested destinations, resolve each ID and its bindings. Clarify ambiguous targets. Route setup and sending through `skills/legion-<kind>/SKILL.md`; stop if missing. Finish missing setup before channel handoff. The profile overrides kind defaults for tone and format; notes override the rest.
 
 Prefer the current account when it is bound to every selected destination and required session tools are available. Otherwise name a supported bound alternate before an authorized relaunch. If the current tool is unsupported, explain and name the alternate; never silently change accounts. Disjoint bindings cannot share one launch. The launcher validates explicit choices; it never selects from prose.
 

@@ -17,6 +17,7 @@ import pytest
 from click.testing import CliRunner, Result
 
 from app_fakes import make_link
+from cli_runner import run
 import fake_cli
 from fake_cli import (
     CONFIG,
@@ -26,7 +27,10 @@ from fake_cli import (
     write_shim,
 )
 from launcher_fakes import only_on_path
+from lease_fakes import register_launch
 from legion.cli import main
+from legion.core._home import create_guardian
+from legion.services.repository._repository import write_guardian
 
 REPO = Path(__file__).resolve().parents[3]
 TEST_GIT = shutil.which("git")
@@ -711,11 +715,10 @@ def test_first_run_preserves_machine_output(lifecycle: Lifecycle, args: tuple[st
     lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
     stamp = lifecycle.home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
+    result = lifecycle.invoke(*args)
     if args[0] == "validate":
-        result = lifecycle.invoke(*args, "--kind", "personalisation", "--path", str(lifecycle.settings))
         assert result.output == ""
     else:
-        result = lifecycle.invoke(*args)
         assert json.loads(result.output)["accounts"] == []
     assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     assert not lifecycle.settings.with_name("notes.md").exists()
@@ -725,6 +728,50 @@ def test_setup_decline_leaves_knowledge_and_settings_untouched(lifecycle: Lifecy
     result = lifecycle.invoke("setup", "--knowledge", answer="")
     ordered(result.output, "Setup plan:", "Turn knowledge on", QUESTION, "\nNothing changed. Run again with --yes to apply.\n")
     assert list(lifecycle.home.iterdir()) == []
+
+
+def test_explicit_setup_runs_the_home_version_check(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_bytes(b"0.0.1\n")
+
+    result = lifecycle.invoke("setup", answer="n\n")
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
+    assert "Create Guardian" not in result.output
+
+
+def test_setup_leaves_an_existing_guardian_alone(lifecycle: Lifecycle) -> None:
+    profile = create_guardian(lifecycle.home, "from-launch", "# From launch\n")
+    lifecycle.invoke("setup", "--yes")
+    assert list(profile.parents[1].iterdir()) == [profile.parent]
+    assert profile.read_bytes() == b"# From launch\n"
+
+
+def test_setup_add_and_first_run_leave_guardian_creation_to_launch(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    notes = lifecycle.settings.with_name("notes.md")
+    notes.parent.mkdir(parents=True)
+    original = b"## Communication\nSpeak plainly.\n"
+    notes.write_bytes(original)
+
+    for result in (lifecycle.add("claude"), lifecycle.invoke("setup", "--yes")):
+        assert "Create Guardian" not in result.output
+    (lifecycle.home / ".legion/version").write_text("0.0.1\n", encoding="utf-8")
+    result = lifecycle.invoke("status")
+    assert "Create Guardian" not in result.output
+    assert QUESTION not in result.output
+    assert not (lifecycle.home / ".legion/guardians").exists()
+    assert notes.read_bytes() == original
+
+
+def test_setup_preserves_unrelated_settings_validation(lifecycle: Lifecycle) -> None:
+    lifecycle.settings.parent.mkdir(parents=True)
+    original = b'{"schemaVersion":1,"agents":[],"channels":[],"unexpected":true}'
+    lifecycle.settings.write_bytes(original)
+    result = lifecycle.invoke("setup", "--yes", code=1)
+    assert "Fix invalid settings" in result.stderr
+    assert not (lifecycle.home / ".legion/guardians").exists()
+    assert lifecycle.settings.read_bytes() == original
 
 
 def test_first_run_failure_retries_and_runs_the_verb(lifecycle: Lifecycle) -> None:
@@ -1115,7 +1162,46 @@ def self_update_repo(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> P
     handoff = repo / ".legion/state/handoff.md"
     handoff.parent.mkdir(parents=True)
     handoff.write_text("Continue the fake task.\n", encoding="utf-8")
+    create_guardian(lifecycle.home, "fixture", "# Fixture\n")
+    write_guardian(repo, "fixture")
     return repo
+
+
+@pytest.mark.parametrize("guardian", ["fixture", None])
+def test_self_update_relaunch_refuses_changed_or_previous_release_guardian(
+    lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], guardian: str | None
+) -> None:
+    repo = self_update_repo
+    lifecycle.enable("codex")
+    lifecycle.install()
+    lifecycle.add("codex")
+    create_guardian(lifecycle.home, "another", "# Another\n")
+    assignment = repo / ".legion/guardian"
+    assignment.write_text("another\n", encoding="utf-8")
+    result = repo / ".legion/temp/self-update.log"
+    result.parent.mkdir()
+    result.write_text("Legion self-update completed.\n", encoding="utf-8")
+    history = lifecycle.home / ".legion/state/overseer-launches.json"
+    history.parent.mkdir()
+    saved = {"account": "codex1", "launch_id": "a" * 32, "session": FAKE_SESSION}
+    if guardian is not None:
+        saved["guardian"] = guardian
+    history.write_text(json.dumps({os.path.normcase(str(repo.resolve())): saved}), encoding="utf-8")
+    before = history.read_bytes()
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    expected = (
+        f"no Guardian is assigned to {repo}; run legion in a terminal or pass --guardian <id>" if guardian is None else "this repository belongs to another; delete .legion/guardian to choose again"
+    )
+    assert run(["--home", str(lifecycle.home), "_resume-overseer"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == f"Error: {expected}\n"
+    assert assignment.read_text(encoding="utf-8") == "another\n"
+    assert history.read_bytes() == before
+    assert not list((lifecycle.home / ".legion/run").glob("*"))
+    assert not (repo / "overseer.jsonl").exists()
 
 
 def test_self_update_requires_an_overseer_lease(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1311,7 +1397,6 @@ if "LEGION_HOME" in os.environ:
 def request_codex_self_update(lifecycle: Lifecycle, repo: Path, displaced: subprocess.Popen[bytes]) -> None:
     assert displaced.poll() is None
     launch_id = await_update_result(repo / "codex-ready", "", time.monotonic() + 30)
-    (repo / "request-again").unlink()
     (repo / "fail-displaced").touch()
     assert displaced.wait(timeout=30) == 5
     history = read_json(lifecycle.home / ".legion/state/overseer-launches.json")
@@ -1395,10 +1480,17 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     displaced = launcher = None
     try:
         if tool_id == "codex":
-            displaced = subprocess.Popen([*command, "--argument=displaced"], cwd=repo, stdin=subprocess.DEVNULL, env=os.environ | {"FAKE_OVERSEER_DISPLACED": "1"})
+            # The earlier session has a lease receipt but no live Legion overseer registration.
+            displaced_id = register_launch(lifecycle.home, tool="codex", account="codex1", repo=repo)
+            displaced_env = os.environ | {
+                CONFIG["codex"]: str(lifecycle.account("codex")),
+                "FAKE_OVERSEER_DISPLACED": "1",
+                "LEGION_HOME": str(lifecycle.home),
+                "LEGION_LAUNCH_ID": displaced_id,
+            }
+            displaced = subprocess.Popen([sys.executable, fake_cli.__file__, "codex", "displaced"], cwd=repo, stdin=subprocess.DEVNULL, env=displaced_env)
             await_update_result(repo / "codex-displaced-ready", "lease taken", time.monotonic() + 30)
-            # B resumes the saved account. Tell the fake to stay open for the update request.
-            (repo / "request-again").touch()
+            assert read_json(repo / ".legion/temp/overseer.lock")["launchId"] == displaced_id
         with output.open("wb") as stream:
             launcher = subprocess.Popen([*command, "--argument=--model", "--argument=fake model"], cwd=repo, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
         if displaced is not None:
@@ -1421,6 +1513,8 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
         assert starts.exists(), output.read_text(encoding="utf-8")
         assert len(calls(starts)) == 2, output.read_text(encoding="utf-8")
         first, resumed = calls(starts)
+        [saved] = read_json(lifecycle.home / ".legion/state/overseer-launches.json").values()
+        assert saved["guardian"] == "fixture"
         extra = ["--model", "fake model"]
         channel = None
         if tool_id == "claude":

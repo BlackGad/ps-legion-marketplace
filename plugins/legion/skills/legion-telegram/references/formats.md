@@ -1,6 +1,6 @@
 # Formats
 
-Use the tone and format in the owner's notes. Default each independently: when the notes leave the tone unspecified, use a brief businesslike tone; when they leave the format unspecified, use `markdownv2`. A format the notes name stays as named. Say what happened and the actual outcome; for pending work, say what happens next. Always pass the selected format explicitly. Supported formats are `text` and `markdownv2`. HTML is unsupported. Explain and obtain a supported choice before sending.
+Use the tone and format in the [Guardian's profile](../../legion-personalisation/SKILL.md#identity-and-hard-rules). Default each independently: when the profile leaves the tone unspecified, use a brief businesslike tone; when it leaves the format unspecified, use `markdownv2`. A format the profile names stays as named. Say what happened and the actual outcome; for pending work, say what happens next. Always pass the selected format explicitly. Supported formats are `text` and `markdownv2`. HTML is unsupported. Explain and obtain a supported choice before sending.
 
 When using MarkdownV2, use short paragraphs, bullets or bold labels where they help the owner scan the update. Escape literal reserved characters outside code with a backslash: `` _ * [ ] ( ) ~ ` > # + - = | { } . ! \ ``. Escape backslash and backtick inside code, and backslash and closing parenthesis in a link URL. If the message is hard to escape, simplify the markup and keep the chosen format. Example JSON text: `"Connection test\\."`.
 

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import Optional
 
@@ -50,11 +50,11 @@ class OverseerError(Exception):
 
 class LastLaunch(BaseModel):
     account: str
+    guardian: str = ""
     launch_id: str = ""
     channels: list[str] = Field(default_factory=list)
     arguments: list[str] = Field(default_factory=list)
     session: str = ""
-    previous_sessions: dict[str, str] = Field(default_factory=dict)
 
 
 # The account starts through legion's own account launch, in this terminal or in a new Terminal tab.
@@ -62,6 +62,10 @@ class Launch(BaseModel):
     account: str
     home: str
     arguments: list[str]
+    guardian: str
+    assign: bool = False
+    profile: str | None = None
+    saved: LastLaunch | None = None
     environment: dict[str, str] = Field(default_factory=dict)
     remove: list[str] = Field(default_factory=list)
     bridge: list[str] = Field(default_factory=list)
@@ -146,8 +150,6 @@ def _default_channel(settings: PersonalisationSettings, agent: Agent) -> tuple[s
 def _session(saved_session: str, agent: Agent, home: Path) -> tuple[str, bool]:
     if agent.tool in ("codex", "copilot") and CONVERSATION_ID.fullmatch(saved_session):
         return saved_session, True
-    if agent.tool == "codex":
-        return "last", bool(saved_session)
     if agent.tool != "claude":
         return "", False
     projects = _home.home_path(agent.config_dir, home) / "projects"
@@ -162,13 +164,13 @@ def _resume_arguments(tool: str, session: str) -> list[str]:
         return ["--resume", session]
     if tool == "copilot":
         return [f"--resume={session}"]
-    return ["resume", "--last" if session == "last" else session]
+    return ["resume", session]
 
 
-def _launch(settings: PersonalisationSettings, agent: Agent, channels: tuple[str, ...], arguments: tuple[str, ...], session: str, resume: bool, repo: Path, home: Path) -> Launch:
+def _launch(settings: PersonalisationSettings, agent: Agent, channels: tuple[str, ...], arguments: tuple[str, ...], session: str, resume: bool, repo: Path, home: Path, *, guardian: str) -> Launch:
     tool = get_tool(agent.tool)
     full_home = str(_home.full_path(home))
-    launch = Launch(account=agent.id, home=full_home, arguments=[], environment={"LEGION_HOME": full_home})
+    launch = Launch(account=agent.id, home=full_home, arguments=[], guardian=guardian, environment={"LEGION_HOME": full_home})
     bindings = [_channel.binding(settings, channel) for channel in channels]
     if bindings and not set.intersection(*(set(binding.accounts) for binding in bindings)):
         raise OverseerError("selected channels cannot share one launch")
@@ -238,6 +240,69 @@ def stop_bridge(process: Optional[subprocess.Popen[bytes]], folder: Path) -> Non
     _bridge.release_pid_file(folder / "bridge.pid", process.pid)
 
 
+def _missing_guardian(repo: Path) -> OverseerError:
+    return OverseerError(f"no Guardian is assigned to {repo}; run legion in a terminal or pass --guardian <id>")
+
+
+def _ask_guardian(home: Path) -> tuple[str, str | None]:
+    guardians, _ = _home.scan_guardians(home)
+    if guardians:
+        for number, guardian in enumerate(guardians, 1):
+            click.echo(f"{number}) {guardian}")
+        create = len(guardians) + 1
+        click.echo(f"{create}) Create a new Guardian")
+        choice = click.prompt("Assign an existing Guardian to this repository, or create a new one?", type=click.IntRange(1, create))
+        if choice != create:
+            return guardians[choice - 1], None
+    guardian = click.prompt("Guardian id").strip()
+    _home.check_guardian_id(guardian)
+    name = click.prompt("Display name", default="", show_default=False).strip()
+    if not name:
+        raise OverseerError("Display name cannot be blank")
+    tone = click.prompt("Persona and tone (one line)", default="", show_default=False).strip()
+    if not tone:
+        raise OverseerError("Persona and tone cannot be blank")
+    return guardian, f"# {name}\n\n## Persona and tone\n{tone}\n"
+
+
+def _check_admission(repo: Path, home: Path, guardian: str | None, assigned: str | None, *, assign: bool = False, profile: str | None = None) -> str:
+    if guardian is None:
+        if assigned is None:
+            raise _missing_guardian(repo)
+        guardian = assigned
+    path = _home.guardian_profile(home, guardian)
+    key = repo_key(repo)
+    awake = dict(_stop_event.awake_guardians(home))
+    if guardian in awake:
+        raise OverseerError(f"{guardian} is awake in {awake[guardian]}; close that session first")
+    for other, repository in awake.items():
+        if repository == key:
+            raise OverseerError(f"{other} is awake in this repository; close that session first")
+    if assigned is not None and assigned != guardian:
+        raise OverseerError(f"this repository belongs to {assigned}; delete .legion/guardian to choose again")
+    if assigned is None and not assign:
+        raise _missing_guardian(repo)
+    if profile is not None and path.parent.exists():
+        raise OverseerError(f"{guardian} already exists; run legion again")
+    if profile is None and not path.is_file():
+        raise OverseerError(f"Guardian {guardian} does not exist")
+    return guardian
+
+
+def _save_codex_thread(repo: Path, home: Path, launch: Launch) -> None:
+    saved = load_last(repo, home)
+    if saved is None or saved.launch_id != launch.launch_id:
+        return
+    lease = _lease.state(repo).lease
+    thread = ""
+    if lease is not None and lease.launch_id == launch.launch_id:
+        thread = lease.session or ""
+    if not CONVERSATION_ID.fullmatch(thread):
+        thread = ""
+    if saved.session != thread:
+        save_last(repo, home, saved.model_copy(update={"session": thread}), only_if_current=True)
+
+
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
     # Hand-built, reason: Terminal rejoins arguments without escaping embedded quotes. URL-safe base64
     # carries the JSON as one word; literal semicolons still use the current terminal.
@@ -247,32 +312,54 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
     if terminal:
         payload = base64.urlsafe_b64encode(launch.model_dump_json().encode("utf-8")).decode("ascii")
         return subprocess.run([terminal, "new-tab", "-d", str(repo), sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload], check=False).returncode
-    process = start_bridge(launch, repo)
-    try:
-        return run_account(launch.account, launch.arguments, Path(launch.home), cwd=repo, environment=_environment(launch), overseer=True, launch_id=launch.launch_id)
-    finally:
-        if launch.bot_folder is not None:
-            stop_bridge(process, Path(launch.bot_folder))
+    home = Path(launch.home)
+    agent = _channel.require_agent(_settings_io.load(home), launch.account)
+    lock = _home.run_folder(home) / "guardians.lock"
+    if not _home.owner_path_safe(lock, home):
+        raise OverseerError("guardians.lock is linked; use a real file and folder")
+    with ExitStack() as registration:
+        with FileLock(lock):
+            _repository.check_guardian_untracked(repo)
+            assigned = _repository.read_guardian(repo, home)
+            guardian = _check_admission(repo, home, launch.guardian, assigned, assign=launch.assign, profile=launch.profile)
+            if assigned is None:
+                for line in _repository.write_guardian(repo, guardian):
+                    click.echo(line)
+            if launch.profile is not None:
+                _home.create_guardian(home, guardian, launch.profile)
+            registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repo_key(repo)))
+        if launch.saved is not None:
+            save_last(repo, home, launch.saved)
+        for folder in launch.environment.values():
+            Path(folder).mkdir(parents=True, exist_ok=True)
+        process = start_bridge(launch, repo)
+        try:
+            code = run_account(launch.account, launch.arguments, home, cwd=repo, environment=_environment(launch), guardian=guardian, launch_id=launch.launch_id)
+        finally:
+            if launch.bot_folder is not None:
+                stop_bridge(process, Path(launch.bot_folder))
+        if agent.tool == "codex":
+            _save_codex_thread(repo, home, launch)
+        elif code and launch.saved is not None and not _stop_event.stop_raised(home):
+            save_last(repo, home, launch.saved.model_copy(update={"session": ""}), only_if_current=True)
+        return code
 
 
-def _prepare_repository(repo: Path, home: Path) -> Optional[Path]:
-    try:
-        repo = _repository.code_root(repo)
-    except _repository.RepositoryError:
-        raise OverseerError("not a git repository; run legion inside one") from None
-    if not _home.settings_path(home).is_file():
-        raise OverseerError("No accounts yet. Add one: legion add claude")
-    project = repo / ".legion/configuration/project.json"
-    if not project.exists():
-        if not interactive():
-            raise OverseerError(SETUP_QUESTION)
-        answer = click.prompt(SETUP_QUESTION, default="", show_default=False).strip().lower()
-        if answer not in ("", "y", "yes"):
-            click.echo("Nothing changed.")
-            return None
-        for line in _repository.setup(repo, "private", None, None):
-            click.echo(line)
-    return repo
+def _validate_project(project: Path) -> None:
+    issues = _validate.validate("project", project)
+    if issues:
+        raise OverseerError("; ".join(issues))
+
+
+def _prepare_repository(repo: Path, project: Path) -> bool:
+    answer = click.prompt(SETUP_QUESTION, default="", show_default=False).strip().lower()
+    if answer not in ("", "y", "yes"):
+        click.echo("Nothing changed.")
+        return False
+    for line in _repository.setup(repo, "private", None, None):
+        click.echo(line)
+    _validate_project(project)
+    return True
 
 
 def run(
@@ -280,26 +367,38 @@ def run(
     home: Path,
     *,
     account: Optional[str] = None,
+    guardian: str | None = None,
     tool: Optional[str] = None,
     channels: tuple[str, ...] = (),
     arguments: tuple[str, ...] = (),
     no_channel: bool = False,
     pick: bool = False,
 ) -> int:
-    prepared = _prepare_repository(repo, home)
-    if prepared is None:
-        return 0
-    repo = prepared
+    try:
+        repo = _repository.code_root(repo)
+    except _repository.RepositoryError:
+        raise OverseerError("not a git repository; run legion inside one") from None
+    if not _home.settings_path(home).is_file():
+        raise OverseerError("No accounts yet. Add one: legion add claude")
     settings = _settings_io.load(home)
-    project = repo / ".legion/configuration/project.json"
-    issues = _validate.validate("project", project)
-    if issues:
-        raise OverseerError("; ".join(issues))
+    project = repo / _repository.PROJECT_FILE
+    needs_setup = not project.exists()
+    if not needs_setup:
+        _validate_project(project)
+    assigned = _repository.read_guardian(repo, home)
+    assign = guardian is not None
+    profile = None
+    if guardian is None and assigned is None and interactive():
+        guardian, profile = _ask_guardian(home)
+        assign = True
+    guardian = _check_admission(repo, home, guardian, assigned, assign=assign, profile=profile)
+    if needs_setup and not interactive():
+        raise OverseerError(SETUP_QUESTION)
     owner_launch = not account
     bare = not (account or tool or channels or arguments)
     known = {agent.id for agent in settings.agents}
     last = load_last(repo, home)
-    saved_account = last.account if last is not None and last.account in known else None
+    saved_account = last.account if last is not None and last.guardian == guardian and last.account in known else None
     if bare and not pick:
         account = saved_account
         if account is None:
@@ -307,27 +406,35 @@ def run(
             if lease is not None and lease.account in known:
                 account = lease.account
     selected = _select(settings, account, tool, channels, saved_account)
-    if bare and selected.id == saved_account and last is not None:
+    if selected.id != saved_account:
+        last = None
+    saved_session = ""
+    if bare and last is not None:
         channels = () if no_channel else tuple(last.channels)
         arguments = tuple(last.arguments)
         no_channel = not channels
+        saved_session = last.session
     if not channels and not no_channel:
         channels = _default_channel(settings, selected)
-    sessions = dict(last.previous_sessions) if last is not None else {}
-    if last is not None and last.session:
-        sessions[last.account] = last.session
-    session, resume = _session(sessions.pop(selected.id, ""), selected, home)
-    launch = _launch(settings, selected, channels, arguments, session, resume, repo, home)
-    for folder in launch.environment.values():
-        Path(folder).mkdir(parents=True, exist_ok=True)
-    saved = LastLaunch(account=selected.id, launch_id=launch.launch_id, channels=list(channels), arguments=list(arguments), session=session, previous_sessions=sessions)
-    save_last(repo, home, saved)
+    session, resume = _session(saved_session, selected, home)
+    launch = _launch(settings, selected, channels, arguments, session, resume, repo, home, guardian=guardian)
+    launch.assign = assign
+    launch.profile = profile
+    launch.saved = LastLaunch(
+        account=selected.id,
+        guardian=guardian,
+        launch_id=launch.launch_id,
+        channels=list(channels),
+        arguments=list(arguments),
+        session="" if selected.tool == "codex" else session,
+    )
+    if needs_setup and not _prepare_repository(repo, project):
+        return 0
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {selected.id}, channel {', '.join(channels) or 'none'}")
     code = start_launch(repo, launch, in_place=owner_launch)
     if _stop_event.stop_raised(home):
         return code
     if code:
-        save_last(repo, home, saved.model_copy(update={"session": ""}), only_if_current=True)
         click.echo(f"the launch failed with exit code {code}", err=True)
     else:
         click.echo(f"launched {selected.id} ({selected.tool}) in {repo}" + "".join(f" channel {channel}" for channel in channels))
@@ -338,6 +445,8 @@ def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None)
     saved = load_last(repo, home)
     if saved is None or saved.account != lease.account or saved.launch_id != lease.launch_id:
         raise ValueError("The saved launch does not match this overseer lease")
+    if not saved.guardian:
+        raise _missing_guardian(repo)
     settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
     if agent.tool != lease.tool:
@@ -358,7 +467,8 @@ def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None)
     resume_flags.update(("-r", "-c") if agent.tool == "claude" else ("resume",) if agent.tool == "codex" else ())
     if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
         raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
-    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home)
+    # Prepare the arguments and next launch ID. The relaunch checks admission when it starts.
+    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), session, True, repo, home, guardian=saved.guardian)
     return saved.model_copy(update={"session": session, "launch_id": launch.launch_id})
 
 
@@ -385,8 +495,13 @@ def relaunch(repo: Path, launch_id: str, line: str, launcher: list[str], observe
 
 def resume_saved(repo: Path, home: Path) -> int:
     saved = load_last(repo, home)
+    if saved is not None and not saved.guardian:
+        raise _missing_guardian(repo)
+    if not (repo / _repository.PROJECT_FILE).is_file():
+        raise OverseerError(SETUP_QUESTION)
     if saved is None or not saved.launch_id or not saved.session:
         raise OverseerError("No saved overseer launch to resume after self-update")
+    _check_admission(repo, home, saved.guardian, _repository.read_guardian(repo, home))
     result = repo / RESULT
     if not _home.owner_path_safe(result, repo):
         raise OverseerError("The self-update log path contains a link")
@@ -396,7 +511,7 @@ def resume_saved(repo: Path, home: Path) -> int:
         raise OverseerError("The self-update log has no result line")
     settings = _settings_io.load(home)
     agent = _channel.require_agent(settings, saved.account)
-    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), saved.session, True, repo, home)
+    launch = _launch(settings, agent, tuple(saved.channels), tuple(saved.arguments), saved.session, True, repo, home, guardian=saved.guardian)
     launch.launch_id = saved.launch_id
     launch.arguments[-1] = (
         f"{line} Continue as the overseer. Run `legion lease take` to take the lease, read {HANDOFF.as_posix()} and {RESULT.as_posix()}, then report the result on every connected channel."
@@ -406,4 +521,8 @@ def resume_saved(repo: Path, home: Path) -> int:
 
 # A regular Windows Terminal tab runs the launch prepared by its parent.
 if __name__ == "__main__":
-    raise SystemExit(start_launch(Path(sys.argv[1]), Launch.model_validate_json(base64.urlsafe_b64decode(sys.argv[2])), in_place=True))
+    try:
+        raise SystemExit(start_launch(Path(sys.argv[1]), Launch.model_validate_json(base64.urlsafe_b64decode(sys.argv[2])), in_place=True))
+    except (OverseerError, _channel.ChannelError, _settings_io.SettingsError, _repository.RepositoryError, OSError, ValueError) as error:
+        click.echo(" ".join(str(error).split()), err=True)
+        raise SystemExit(1) from None

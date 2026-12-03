@@ -363,3 +363,55 @@ def test_maintainers_carry_a_method_change_to_skills_by_intent() -> None:
     section = procedure.split("## Change a method\n", 1)[1]
     for idea in ("does this still serve the intent?", "never pasted", "enactment"):
         assert idea in section, idea
+
+
+VOICE_FILES = (
+    "legion-personalisation/SKILL.md",
+    "legion-overseer/SKILL.md",
+    "legion-overseer/references/communication.md",
+    "legion-overseer/references/terms.md",
+    "legion-telegram/references/formats.md",
+    "legion-telegram/references/send.md",
+    "legion-voice/SKILL.md",
+)
+
+
+def test_owner_messages_follow_the_guardians_profile() -> None:
+    personalisation = read("legion-personalisation/SKILL.md")
+    for rule in (
+        "Read the Guardian's profile with the notes, before the first acknowledgement.",
+        "Every owner-facing message follows it on the console and every channel.",
+        "Never show the profile path to the owner.",
+        'In a "No Guardian" session',
+        "awake Guardian's `profile.md`",
+    ):
+        assert rule in personalisation, rule
+    assert "Guardian's profile again" in read("legion-overseer/SKILL.md")
+    for file in VOICE_FILES:
+        text = read(file)
+        assert "profile" in text, file
+        for stale in (
+            "notes set the tone",
+            "tone and format in the owner's notes",
+            "owner's stated tone",
+            "owner's tone",
+            "notes select plain text",
+            "owner's chosen format",
+            "notes ask for that style",
+            "notes say to",
+            "choices in their notes",
+            "allowed by the notes",
+        ):
+            assert stale not in text, (file, stale)
+    template = read("legion-personalisation/references/notes-template.md")
+    assert "## Communication" not in template
+    assert "## Notifications and channel preferences" in template
+
+
+def test_terms_keep_guardian_for_the_persona_only() -> None:
+    terms = read("legion-overseer/references/terms.md")
+    assert "summon a guardian" not in terms
+    assert "| minion |" in terms
+    assert "Floor Guardian" in terms
+    assert "palantir" in terms
+    assert "Albedo, overseer of the guardians" in terms

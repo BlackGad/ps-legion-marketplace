@@ -134,14 +134,14 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
 # Runs the account in this terminal and returns its exit code; Ctrl+C goes to the account's program, not to legion.
 # While it runs, this process is registered for the stop event. When the program prints a session id, it is repeated
 # on stderr at the end, so the overseer can record it and resume the session later.
-def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional[Path] = None, environment: Optional[Mapping[str, str]] = None, overseer: bool = False, launch_id: str = "") -> int:
+def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional[Path] = None, environment: Optional[Mapping[str, str]] = None, guardian: str = "", launch_id: str = "") -> int:
     agent = next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
     command = account_command(agent, home)
     child_env = command.environment(environment)
     member = is_member(child_env)
-    arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=overseer, member=member, launch_id=launch_id)
+    arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=bool(guardian), member=member, launch_id=launch_id)
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     stream_json = "--output-format=stream-json" in arguments or ("--output-format", "stream-json") in pairwise(arguments)
     claude_stream = claude.ClaudeStream() if member and agent.tool == "claude" and stream_json else None
@@ -157,8 +157,13 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
         stopped = True
         _end_child(identity)
 
+    tracking = (
+        _stop_event.watching(home, stop, wait_for_stop=True)
+        if guardian
+        else _stop_event.registered(home, stop, wait_for_stop=True, account=registration, launch_id=launch.stem if launch is not None else "")
+    )
     try:
-        with _stop_event.registered(home, stop, wait_for_stop=True, account=registration, launch_id=launch.stem if launch is not None else ""):
+        with tracking:
             try:
                 if command.provider_file:
                     write_provider(*command.provider_file)
@@ -171,7 +176,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
                 stderr = None if sys.stderr.isatty() and not read_codex_usage else subprocess.PIPE
                 started = datetime.now(UTC)
                 if launch is not None:
-                    publish_launch(launch, agent.tool, agent.id)
+                    publish_launch(launch, agent.tool, agent.id, guardian=guardian, repo=cwd)
                 child = subprocess.Popen(line, cwd=cwd, env=child_env, stdout=stdout, stderr=stderr)
                 with suppress(psutil.Error, OSError):
                     identity = psutil.Process(child.pid)

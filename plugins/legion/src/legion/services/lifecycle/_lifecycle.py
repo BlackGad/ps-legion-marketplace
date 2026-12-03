@@ -58,6 +58,7 @@ from legion.services.repository._footprints import FootprintError
 Intent = Literal["setup", "install", "update"]
 Copy = tuple[str, Path]
 NOTES_TEMPLATE = PLUGIN_ROOT / "skills/legion-personalisation/references/notes-template.md"
+NEEDS_SETUP = "Some steps need approval. Run legion setup."
 
 
 class LifecycleError(ValueError):
@@ -692,7 +693,7 @@ def first_run(home: Path) -> None:
                         click.echo("Finish plan:")
                         for step in pending:
                             click.echo(f"  {step.line}")
-                    click.echo("Some steps need approval. Run legion setup.")
+                    click.echo(NEEDS_SETUP)
                 if result and result.failures:
                     for target, failure in result.failures:
                         click.echo(f"First-run check: {target}: {failure}", err=True)

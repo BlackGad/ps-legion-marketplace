@@ -4,7 +4,12 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict
 
 from legion.services.repository import _lease
-from legion.services.repository._repository import RepositoryMode, repository_mode
+from legion.services.repository._repository import (
+    RepositoryError,
+    RepositoryMode,
+    read_guardian,
+    repository_mode,
+)
 from legion.services.installation import _knowledge_hub, _uv_tool
 from legion.services.status import _status
 from legion.services.strategy import StrategySummary, summary
@@ -13,8 +18,10 @@ from legion.core._plugin import DEFAULT_SOURCE
 from legion.services.lifecycle._catalog import load_catalog
 from legion.core._home import (
     legion_home,
+    scan_guardians,
     settings_path,
 )
+from legion.core._stop_event import awake_guardians
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.core._validate import load_descriptors, read_text
 
@@ -57,6 +64,14 @@ class RepositoryStatus(BaseModel):
     mode: RepositoryMode = "none"
     lease: Optional[_lease.State] = None
     handoff: Optional[bool] = None
+    guardian: Optional[str] = None
+
+
+class GuardianStatus(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    awake_in: Optional[str] = None
 
 
 class KnowledgeStatus(BaseModel):
@@ -75,6 +90,7 @@ class StatusReport(BaseModel):
     accounts: list[AccountStatus]
     outlanders: list[OutlanderStatus]
     channels: list[ChannelStatus]
+    guardians: list[GuardianStatus]
     repository: RepositoryStatus
     knowledge: KnowledgeStatus
     strategy: Optional[StrategySummary] = None
@@ -130,11 +146,23 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     if uv is not None and _uv_tool.installed_version(uv) is not None and _uv_tool.path_missing(uv):
         warnings.append("The uv tool folder is missing from your PATH. Run legion setup to add it.")
     repository = repository_status(repo)
+    try:
+        guardians, _ = scan_guardians(home)
+    except (OSError, ValueError) as error:
+        guardians = []
+        warnings.append(str(error))
+    if guardians and repository.mode != "none":
+        try:
+            repository = repository.model_copy(update={"guardian": read_guardian(repo, home)})
+        except (OSError, RepositoryError) as error:
+            warnings.append(str(error))
+    awake = dict(awake_guardians(home)) if guardians else {}
     return StatusReport(
         settings=SettingsState(state=state, path=str(file)),
         accounts=accounts,
         outlanders=outlanders,
         channels=[ChannelStatus(id=channel.id, kind=channel.kind, accounts=channel.accounts) for channel in settings.channels] if settings else [],
+        guardians=[GuardianStatus(id=guardian, awake_in=awake.get(guardian)) for guardian in guardians],
         repository=repository,
         knowledge=KnowledgeStatus(
             state="on" if knowledge else "declined" if knowledge is False else "off",

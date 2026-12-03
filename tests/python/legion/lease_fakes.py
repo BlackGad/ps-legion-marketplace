@@ -6,11 +6,13 @@ from legion.core._home import run_folder
 from legion.core._lease_record import lease_path
 
 
-def register_launch(home: Path, tool: str = "claude", account: str = "owner") -> str:
+def register_launch(home: Path, tool: str = "claude", account: str = "owner", *, repo: Path | None = None, guardian: str = "fixture-guardian") -> str:
     launch_id = uuid4().hex
     folder = run_folder(home)
     folder.mkdir(parents=True, exist_ok=True)
     receipt = {"tool": tool, "account": account, "launchId": launch_id}
+    if guardian:
+        receipt.update(guardian=guardian, repo=str((repo or home).resolve()))
     (folder / f"{launch_id}.launch").write_text(json.dumps(receipt), encoding="utf-8")
     return launch_id
 

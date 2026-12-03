@@ -11,6 +11,7 @@ import pytest
 from cli_runner import run
 from lease_fakes import register_launch
 from strategy_fixtures import GOAL, seed
+from legion.core._stop_event import registered
 from legion.core._run import RunResult
 
 from legion.services.repository import _lease, _repository
@@ -39,12 +40,48 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
         "  codex-a  codex  ~/.codex  legion missing",
         *(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion missing" for row in report.outlanders)] if report.outlanders else []),
         "channels main (telegram) -> claude-a",
+        "guardians: none",
         "knowledge: off (not asked)",
         "repo Shared   lease: free   handoff: yes",
+        "assigned Guardian: none",
         "strategy: no current work | backlog: 0",
     ]
     assert report.repository.mode == "Shared"
     assert report.repository.lease == "free"
+
+
+@pytest.mark.parametrize("case", ["none", "asleep", "here", "elsewhere", "missing"])
+def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str) -> None:
+    repo, home = parity_home
+    guardians = home / ".legion/guardians"
+    write(guardians / "Bad-ID/profile.md", "# Invalid\n")
+    (guardians / "incomplete").mkdir()
+    if case != "none":
+        write(guardians / "keeper/profile.md", "# Keeper\n")
+        _repository.write_guardian(repo, "vanished" if case == "missing" else "keeper")
+    location = repo if case == "here" else tmp_path / "other repo"
+    registration = (
+        registered(home, account=("codex", "codex-a"), launch_id="launch", guardian="keeper", repo=str(location.resolve()))
+        if case in ("here", "elsewhere")
+        else registered(home, account=("codex", "codex-a", "member"))
+    )
+    write(home / ".legion/run/0.pid", f"0\ncodex\ncodex-a\nstale\nkeeper\n{location}")
+    version = json.loads((REPO / "plugins/legion/plugin.json").read_text(encoding="utf-8-sig"))["version"]
+    write(home / ".legion/version", f"{version}\n")
+    assigned = "keeper" if case in ("asleep", "here", "elsewhere") else None
+    awake_in = str(location.resolve()) if case in ("here", "elsewhere") else None
+    with registration:
+        before = snapshot(home), snapshot(repo)
+        assert run(["--home", str(home), "status", "--json"]) == 0
+        report = json.loads(capsys.readouterr().out)
+        assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "awake_in": awake_in}])
+        assert report["repository"]["guardian"] == assigned
+        assert (snapshot(home), snapshot(repo)) == before
+        assert run(["--home", str(home), "status"]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert f"assigned Guardian: {assigned or 'none'}" in lines
+        assert ("guardians: none" if case == "none" else f"  keeper  {f'awake in {awake_in}' if awake_in else 'asleep'}") in lines
+        assert (snapshot(home), snapshot(repo)) == before
 
 
 @pytest.mark.parametrize("broken", ["invalid", "unreadable"])
@@ -98,8 +135,10 @@ def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkey
     assert run(["--home", str(home), "status"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         f'No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.',
+        "guardians: none",
         "knowledge: off (not asked)",
         "repo none",
+        "assigned Guardian: none",
     ]
 
 
@@ -119,7 +158,7 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
     output = capsys.readouterr()
     problem = "cannot be read" if broken == "unreadable" else "are not valid"
     expected = f"legion settings {problem}: {file}; run legion setup"
-    assert output.out.splitlines() == [expected, "knowledge: off (not asked)", "repo none"]
+    assert output.out.splitlines() == [expected, "guardians: none", "knowledge: off (not asked)", "repo none", "assigned Guardian: none"]
     assert "private-sentinel" not in output.out + output.err
 
 
@@ -148,10 +187,12 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
         "  claude-a  claude  ~/.claude  legion 0.6.0",
         "  codex-a  codex  ~/.codex-work  legion missing",
         "channels my-telegram (telegram) -> claude-a",
+        "guardians: none",
         "knowledge: on",
         "  knowledge hub missing: ~/.legion/knowledge",
         "  wiki plugin missing in: codex-a",
         "repo none",
+        "assigned Guardian: none",
     ]
     assert snapshot(home) == before
 
@@ -267,7 +308,7 @@ def channel_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pe
 def test_bound_channel_without_launch_flag_warns_once(channel_session: tuple[PersonalisationSettings, Path, list[ToolDescriptor]], tmp_path: Path) -> None:
     owner, home, tools = channel_session
     assert _status.channel_warnings(owner, home, tools) == [WARNING]
-    assert _status.status_lines(status(tmp_path, home))[-2:] == ["repo none", WARNING]
+    assert _status.status_lines(status(tmp_path, home))[-3:] == ["repo none", "assigned Guardian: none", WARNING]
 
 
 # Moved assertions 7-8: home expansion, trailing separators, and the platform comparer.
@@ -341,7 +382,7 @@ def test_broken_inputs_preserve_the_rest_of_status(channel_session: tuple[Person
     lines = _status.status_lines(status(tmp_path, home))
     if broken == "settings":
         assert lines[0] == f"legion settings are not valid: {home / '.legion/configuration/personalisation.json'}; run legion setup"
-    assert lines[-1] == "repo none"
+    assert lines[-2:] == ["repo none", "assigned Guardian: none"]
     assert any(line.startswith("knowledge:") for line in lines)
     assert WARNING not in lines
 

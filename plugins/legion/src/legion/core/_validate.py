@@ -7,6 +7,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
+from legion.core._home import scan_guardians
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import (
     ChannelDescriptor,
@@ -143,6 +144,14 @@ def validate_text(kind: str, text: str, *, references: bool = True) -> list[str]
         return _semantic_issues(settings)
     except Exception as error:
         return [_framed(str(error))]
+
+
+def guardian_issues(home: Path) -> list[str]:
+    try:
+        _, issues = scan_guardians(home)
+    except (OSError, ValueError) as error:
+        return [str(error)]
+    return issues
 
 
 def validate(kind: str, path: Path) -> list[str]:
