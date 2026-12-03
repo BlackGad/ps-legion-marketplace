@@ -175,8 +175,8 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
                 stdout = None if sys.stdout.isatty() and claude_stream is None else subprocess.PIPE
                 stderr = None if sys.stderr.isatty() and not read_codex_usage else subprocess.PIPE
                 started = datetime.now(UTC)
-                if launch is not None:
-                    publish_launch(launch, agent.tool, agent.id, guardian=guardian, repo=cwd)
+                if launch is not None and not guardian:
+                    publish_launch(launch, agent.tool, agent.id, guardian="", repo=cwd, channel="")
                 child = subprocess.Popen(line, cwd=cwd, env=child_env, stdout=stdout, stderr=stderr)
                 with suppress(psutil.Error, OSError):
                     identity = psutil.Process(child.pid)
@@ -205,7 +205,7 @@ def run_account(account: str, arguments: list[str], home: Path, *, cwd: Optional
                 print(f"legion: session id {session_id}", file=sys.stderr, flush=True)
         return 0 if stopped else code
     finally:
-        if launch is not None:
+        if launch is not None and not guardian:
             launch.unlink(missing_ok=True)
         if path is not None:
             path.unlink(missing_ok=True)

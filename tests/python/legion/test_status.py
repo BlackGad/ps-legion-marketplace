@@ -32,6 +32,23 @@ def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Pa
     assert json.loads(capsys.readouterr().out)["channels"] == [{"id": "main", "kind": "telegram", "guardian": "keeper"}]
 
 
+@pytest.mark.parametrize("channel", ["other-chat", ""])
+def test_awake_guardian_shows_its_admitted_channel_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str], channel: str) -> None:
+    repo, home = parity_home
+    write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    launch_id = register_launch(home, tool="codex", account="codex-a", repo=repo, guardian="keeper")
+    path = home / ".legion/run" / f"{launch_id}.launch"
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(receipt | {"channel": channel}), encoding="utf-8")
+    location = str(repo.resolve())
+    with registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=location):
+        assert run(["--home", str(home), "status", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["guardians"] == [{"id": "keeper", "awake_in": location, "channel": channel}]
+        assert run(["--home", str(home), "status"]) == 0
+        choice = f"channel {channel}" if channel else "console only"
+        assert f"  keeper  awake in {location}  {choice}" in capsys.readouterr().out.splitlines()
+
+
 def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = parity_home
     args = ["--home", str(home), "status"]
@@ -101,7 +118,7 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         before = snapshot(home), snapshot(repo)
         assert run(["--home", str(home), "status", "--json"]) == 0
         report = json.loads(capsys.readouterr().out)
-        assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "awake_in": awake_in}])
+        assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "awake_in": awake_in, "channel": None}])
         assert report["repository"]["guardian"] == assigned
         assert (snapshot(home), snapshot(repo)) == before
         assert run(["--home", str(home), "status"]) == 0

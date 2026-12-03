@@ -17,16 +17,17 @@ class GuardianLaunch:
     lease: Lease
     guardian: str
     repo: Path
+    channel: str
 
 
 def launch_path(home: Path, launch_id: str) -> Path:
     return run_folder(home) / f"{launch_id}.launch"
 
 
-def publish_launch(launch: Path, tool: str, account: str, *, guardian: str, repo: Path | None) -> None:
+def publish_launch(launch: Path, tool: str, account: str, *, guardian: str, repo: Path | None, channel: str) -> None:
     receipt = {"tool": tool, "account": account, "launchId": launch.stem}
     if guardian and repo is not None:
-        receipt.update(guardian=guardian, repo=str(resolve_directory(repo)))
+        receipt.update(guardian=guardian, repo=str(resolve_directory(repo)), channel=channel)
     atomic_write_bytes(launch, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
 
 
@@ -40,12 +41,13 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
         tool, account, guardian, repo = (data.get(key) for key in ("tool", "account", "guardian", "repo"))
         if not (isinstance(tool, str) and isinstance(account, str) and isinstance(guardian, str) and isinstance(repo, str)):
             return None
-        if not (tool and account):
+        channel = data.get("channel", "")
+        if not (tool and account and isinstance(channel, str)):
             return None
         check_guardian_id(guardian)
         repo = Path(repo)
         if repo.is_absolute():
-            return GuardianLaunch(Lease(tool, account, launch_id), guardian, resolve_directory(repo))
+            return GuardianLaunch(Lease(tool, account, launch_id), guardian, resolve_directory(repo), channel)
     except (OSError, ValueError, TypeError):
         pass
     return None

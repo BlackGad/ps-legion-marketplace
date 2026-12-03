@@ -42,6 +42,8 @@ def status_lines(report: StatusReport) -> list[str]:
     lines.append("guardians" if report.guardians else "guardians: none")
     for guardian in report.guardians:
         state = f"awake in {guardian.awake_in}" if guardian.awake_in else "asleep"
+        if guardian.channel is not None:
+            state += f"  channel {guardian.channel}" if guardian.channel else "  console only"
         lines.append(f"  {guardian.id}  {state}")
     knowledge = report.knowledge
     lines.append(f"knowledge: {'off (not asked)' if knowledge.state == 'off' else knowledge.state}")

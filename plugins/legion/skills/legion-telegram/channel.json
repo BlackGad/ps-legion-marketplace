@@ -21,6 +21,7 @@
       "setup": "pair the bot on Claude first"
     }
   },
+  "receiverPidFiles": {"claude": "bot.pid", "codex": "bridge.pid"},
   "ready": {
     "command": "bun",
     "pluginFolder": {

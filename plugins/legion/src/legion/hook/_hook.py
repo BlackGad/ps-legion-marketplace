@@ -107,7 +107,8 @@ def guardian_note(repo: Path, configured_home: str | None, launch_id: str) -> st
             home = Path(configured_home) if configured_home else Path.home()
             launch = read_guardian_launch(home, launch_id)
             if launch is not None and same_path(launch.repo, resolve_directory(repo)):
-                return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}"
+                channel = f"Connected channel: {launch.channel}." if launch.channel else "Console only: no channel connected."
+                return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
         except (OSError, RuntimeError, ValueError):
             pass  # Keep the mode guidance if the home or Guardian path is unavailable.
     return NO_GUARDIAN

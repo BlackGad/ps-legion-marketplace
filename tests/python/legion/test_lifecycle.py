@@ -1696,6 +1696,9 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     settings = read_json(lifecycle.settings)
     if tool_id == "claude":
         settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "guardian": "fixture"}]
+        folder = lifecycle.home / ".legion/channels/telegram/main"
+        folder.mkdir(parents=True)
+        (folder / ".env").touch()
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
     tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"

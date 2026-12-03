@@ -14,7 +14,7 @@ A channel message that is exactly one menu command maps to its action: `/where` 
 
 Any Legion-launched repository session may take the lease on request, including one with no channel. If the owner declines a channel relaunch, the current holder can continue without a channel. No preset overseer account exists.
 
-Use the connected channels owned by the Guardian awake in this repository. Verify each channel’s ID, kind and target in the owner settings. Clarify ambiguous targets. Route setup and sending through `skills/legion-<kind>/SKILL.md`; stop if missing. Finish missing setup before channel handoff. The profile overrides kind defaults for tone and format; notes override the rest.
+Reply through the channel named by the session hook. The launch receipt's `channel` field carries that ID, with an empty string for console-only. Look up the ID in the current owner settings and send only if the row still belongs to this Guardian. Use the row's current kind and verified target. Route setup and sending through the skill for that kind. The profile sets the tone and format.
 
 Prefer the current account if its tool supports the Guardian’s channel and the required session tools are available. If an authorized relaunch needs a different tool, explain and name the supported alternate.
 

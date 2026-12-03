@@ -163,12 +163,22 @@ class ChannelReady(SettingsModel):
     plugin_folder: dict[str, str]
 
 
+def _receiver_filename(name: str) -> str:
+    if name == "." or ".." in name:
+        raise ValueError("receiver PID files must be plain file names")
+    return name
+
+
+ReceiverFilename = Annotated[str, Field(pattern=r"^[^/\\:\x00-\x1f]+$"), AfterValidator(_receiver_filename)]
+
+
 class ChannelDescriptor(SettingsModel):
     schema_version: SchemaVersion
     id: Name
     launch: dict[str, list[str]]
     state: Optional[dict[str, ChannelState]] = None
     ready: Optional[ChannelReady] = None
+    receiver_pid_files: Optional[dict[str, ReceiverFilename]] = None
 
 
 # Tool descriptor patterns use look-ahead, which needs Python's regular expressions.
