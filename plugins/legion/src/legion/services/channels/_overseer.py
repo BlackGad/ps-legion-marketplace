@@ -253,10 +253,7 @@ def _ask_guardian(home: Path) -> tuple[str, str | None]:
         click.echo(f"{create}) Create a new Guardian")
         while True:
             answer = click.prompt(f"Type the number of a Guardian to assign, or {create} to create a new one", default="", show_default=False).strip()
-            try:
-                choice = int(answer) if answer.isdecimal() else 0
-            except ValueError:
-                choice = 0
+            choice = int(answer) if answer.isdecimal() else 0
             if choice == create:
                 break
             if 1 <= choice < create:
@@ -312,14 +309,12 @@ def _save_codex_thread(repo: Path, home: Path, launch: Launch) -> None:
 
 
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False) -> int:
-    # Hand-built, reason: Terminal rejoins arguments without escaping embedded quotes. URL-safe base64
-    # carries the JSON as one word; literal semicolons still use the current terminal.
-    terminal = None
-    if WINDOWS and not in_place and ";" not in str(repo) + launch.model_dump_json():
-        terminal = shutil.which("wt")
-    if terminal:
-        payload = base64.urlsafe_b64encode(launch.model_dump_json().encode("utf-8")).decode("ascii")
-        return subprocess.run([terminal, "new-tab", "-d", str(repo), sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload], check=False).returncode
+    if WINDOWS and not in_place:
+        # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
+        serialized = launch.model_dump_json()
+        if _run.terminal_accepts([str(repo), sys.executable, serialized]) and (terminal := shutil.which("wt")):
+            payload = base64.urlsafe_b64encode(serialized.encode("utf-8")).decode("ascii")
+            return subprocess.run([terminal, "new-tab", "-d", str(repo), sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload], check=False).returncode
     home = Path(launch.home)
     agent = _channel.require_agent(_settings_io.load(home), launch.account)
     lock = _home.run_folder(home) / "guardians.lock"

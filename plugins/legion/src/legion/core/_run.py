@@ -30,6 +30,11 @@ def display_command(words: Sequence[str]) -> str:
     return subprocess.list2cmdline(words) if sys.platform == "win32" else shlex.join(words)
 
 
+def terminal_accepts(arguments: Sequence[str]) -> bool:
+    # Terminal interprets literal semicolons as command separators.
+    return all(";" not in argument for argument in arguments)
+
+
 def is_member(environment: Mapping[str, str]) -> bool:
     return environment.get("LEGION_ROLE", "").lower() == "member" or bool(environment.get("LEGION_TASK"))
 

@@ -13,7 +13,7 @@ import time
 import traceback
 import uuid
 from collections.abc import Callable
-from contextlib import ExitStack, redirect_stderr, suppress
+from contextlib import redirect_stderr, suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -67,9 +67,24 @@ import mmap
 import subprocess
 import sys
 
-tag, size = sys.argv[1:]
-with mmap.mmap(-1, int(size), tagname=tag, access=mmap.ACCESS_READ) as transfer:
-    command, repo, environment = json.loads(transfer.read())
+error_log, tag, size = sys.argv[1:]
+try:
+    with mmap.mmap(-1, int(size), tagname=tag, access=mmap.ACCESS_READ) as transfer:
+        payload = json.loads(transfer.read())
+    if not isinstance(payload, list) or len(payload) != 3:
+        raise ValueError
+    command, repo, environment = payload
+    if not (isinstance(command, list) and command and all(isinstance(arg, str) for arg in command)
+            and isinstance(repo, str) and isinstance(environment, dict)
+            and all(isinstance(value, str) for value in environment.values())):
+        raise ValueError
+except (OSError, ValueError):
+    try:
+        with open(error_log, "a", encoding="utf-8") as errors:
+            errors.write("Could not read the self-update terminal payload.\\n")
+    except OSError:
+        pass
+    raise SystemExit(1)
 raise SystemExit(subprocess.call(command, cwd=repo, env=environment))
 """
 
@@ -179,48 +194,58 @@ def _start_worker(home: Path, repo: Path, error_log: Path, arguments: list[str],
     scratch = Path(tempfile.mkdtemp(prefix="su-", dir=error_log.parent))
     ready = scratch / "ready"
     python = Path(sys.executable)
-    terminal = shutil.which("wt", path=environment.get("PATH")) if sys.platform == "win32" else None
-    with ExitStack() as resources:
-        try:
-            if installed:
-                runtime = scratch / "py"
-                shutil.copytree(sys.prefix, runtime, symlinks=sys.platform != "win32")
-                python = runtime / python.relative_to(sys.prefix)
-            command = _run.supervise_runtime(scratch / "worker.runtime", [str(python), "-c", _WORKER_BOOTSTRAP, str(error_log), __name__, str(ready), *arguments])
-            if sys.platform == "win32":
-                if terminal:
-                    script = scratch / "terminal.py"
-                    script.write_text(_TERMINAL_BOOTSTRAP, encoding="utf-8")
-                    # Keep the environment in shared memory until the worker acknowledges startup.
-                    # The argv contains only the mapping name and size, never the environment values.
-                    payload = json.dumps([command, str(repo), environment]).encode()
-                    tag = f"LegionSelfUpdate-{uuid.uuid4().hex}"
-                    transfer = resources.enter_context(mmap.mmap(-1, len(payload), tagname=tag))
-                    transfer.write(payload)
-                    # Terminal treats semicolons in its arguments as command separators.
-                    tab = [str(repo), command[0], "-I", str(script), tag, str(len(payload))]
-                    directory, *launcher = [argument.replace(";", r"\;") for argument in tab]
-                    process = subprocess.Popen([terminal, "-w", "0", "new-tab", "-d", directory, *launcher], cwd=repo, env=environment, creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB)
-                else:
-                    # The console opens minimized on the taskbar without taking focus.
-                    window = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=SW_SHOWMINNOACTIVE)
-                    process = subprocess.Popen(command, cwd=repo, env=environment, startupinfo=window, creationflags=subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_BREAKAWAY_FROM_JOB)
-            else:
-                with error_log.open("ab") as errors:
-                    process = subprocess.Popen(command, cwd=repo, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)
-        except (OSError, ValueError, subprocess.SubprocessError):
-            shutil.rmtree(scratch, ignore_errors=True)
-            raise
+    try:
+        if installed:
+            runtime = scratch / "py"
+            shutil.copytree(sys.prefix, runtime, symlinks=sys.platform != "win32")
+            python = runtime / python.relative_to(sys.prefix)
+        command = _run.supervise_runtime(scratch / "worker.runtime", [str(python), "-c", _WORKER_BOOTSTRAP, str(error_log), __name__, str(ready), *arguments])
+        if sys.platform == "win32":
+            if _start_terminal_worker(repo, error_log, command, environment, ready):
+                return
+            # The console opens minimized on the taskbar without taking focus.
+            window = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=SW_SHOWMINNOACTIVE)
+            process = subprocess.Popen(command, cwd=repo, env=environment, startupinfo=window, creationflags=subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_BREAKAWAY_FROM_JOB)
+        else:
+            with error_log.open("ab") as errors:
+                process = subprocess.Popen(command, cwd=repo, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)
+        _wait_for_worker(process, ready)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise
 
-        deadline = time.monotonic() + _stop_event.WAIT_SECONDS
-        while not ready.exists():
-            code = process.poll()
-            # A successful wt handoff can exit before the worker starts in the tab.
-            if (code is not None and not (terminal and code == 0)) or time.monotonic() >= deadline:
-                raise TimeoutError("The self-update worker did not start")
-            time.sleep(0.05)
-        # Only an acknowledged worker may stop the overseer, even if it starts after the timeout.
-        ready.unlink()
+
+def _start_terminal_worker(repo: Path, error_log: Path, command: list[str], environment: dict[str, str], ready: Path) -> bool:
+    # Keep the bootstrap runnable after scratch cleanup and avoid embedded double quotes in wt's argv.
+    bootstrap = f"exec(bytes.fromhex('{_TERMINAL_BOOTSTRAP.encode().hex()}'))"
+    tab = [str(repo), command[0], "-I", "-c", bootstrap, str(error_log)]
+    if not _run.terminal_accepts(tab) or not (terminal := shutil.which("wt", path=environment.get("PATH"))):
+        return False
+    # Keep the environment in shared memory until the worker acknowledges startup.
+    payload = json.dumps([command, str(repo), environment]).encode()
+    tag = f"LegionSelfUpdate-{uuid.uuid4().hex}"
+    with mmap.mmap(-1, len(payload), tagname=tag) as transfer:
+        transfer.write(payload)
+        try:
+            process = subprocess.Popen([terminal, "-w", "0", "new-tab", "-d", *tab, tag, str(len(payload))], cwd=repo, env=environment, creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB)
+        except OSError:
+            return False
+        return _wait_for_worker(process, ready, terminal=True)
+
+
+def _wait_for_worker(process: subprocess.Popen[bytes], ready: Path, *, terminal: bool = False) -> bool:
+    deadline = time.monotonic() + _stop_event.WAIT_SECONDS
+    while not ready.exists():
+        code = process.poll()
+        if terminal and code not in (None, 0):
+            return False
+        # A successful wt handoff can exit before the worker starts in the tab.
+        if (not terminal and code is not None) or time.monotonic() >= deadline:
+            raise TimeoutError("The self-update worker did not start")
+        time.sleep(0.05)
+    # Cleanup after a timeout must never be mistaken for acknowledgment.
+    ready.rename(ready.with_suffix(".ack"))
+    return True
 
 
 def _write_result(repo: Path, line: str, details: str = "") -> None:
@@ -351,7 +376,7 @@ def _worker(home: Path, repo: Path, source: str, ref: str, requester: int, start
             pid = owner.pid
             _write_result(repo, "Legion self-update is waiting for the requesting command to exit.")
             _wait_for_request(requester, started)
-            if ready.exists():
+            if not ready.with_suffix(".ack").exists():
                 raise TimeoutError("The requesting command did not acknowledge the worker")
             _check_other_sessions(home, pid)
             with _lifecycle.saved_path(), _run.bound_commands(_timeout(COMMAND_SECONDS)):
