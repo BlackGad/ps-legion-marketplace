@@ -111,9 +111,10 @@ def repository_status(repo: Path) -> RepositoryStatus:
     return RepositoryStatus(mode=mode, lease=_lease.state(repo).state, handoff=(repo / ".legion/state/handoff.md").is_file())
 
 
-def _channel_token_warnings(home: Path, tools: list[ToolDescriptor], settings: PersonalisationSettings | None) -> list[str]:
+def channel_token_warnings(home: Path, settings: PersonalisationSettings | None) -> list[str]:
     try:
         channels = load_descriptors(ChannelDescriptor, "channel.json")
+        tools = load_descriptors(ToolDescriptor, "tool.json")
     except (OSError, ValueError):
         return []
     config_dirs: dict[str, list[Path]] = {}
@@ -175,7 +176,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     outlanders = [
         OutlanderStatus(tool=tool.id, config_dir=str(target[0]), legion_version=_targets.installed_version(target[0], tool)) for tool in tools if (target := _targets.outlander(home, tool)) is not None
     ]
-    warnings = _channel_token_warnings(home, tools, settings)
+    warnings = channel_token_warnings(home, settings)
     handover_failure = _uv_tool.handover_failure(home)
     if handover_failure:
         warnings.append(handover_failure)

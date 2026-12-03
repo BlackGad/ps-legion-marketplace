@@ -148,7 +148,7 @@ For a full removal, run `legion uninstall --purge` or use `-Purge` in the PowerS
 
 Owner files are `~/.legion/configuration/personalisation.json` and `~/.legion/configuration/notes.md`.
 
-Run `legion validate` to check your home settings and Guardian profiles, along with `.legion/configuration/project.json` when it exists in the current Git repository. Each Guardian directory needs a lowercase ID and a `profile.md` file. Validation also names any channel whose owner has no usable profile in that home. Legion uses the session home (`LEGION_HOME`) or your login home. To choose the home explicitly, run `legion --home <folder> validate`.
+Run `legion validate` to check your home settings and Guardian profiles, along with `.legion/configuration/project.json` when it exists in the current Git repository. Each Guardian directory needs a lowercase ID and a `profile.md` file. Validation also names any channel whose owner has no usable profile in that home. It also prints the same stray bot-token warnings as `legion status`; they never change the result. Legion uses the session home (`LEGION_HOME`) or your login home. To choose the home explicitly, run `legion --home <folder> validate`.
 
 The footprint index is `~/.legion/footprints.json`. It records what legion needs to find again: the user PATH entries of the portable tools it installs.
 

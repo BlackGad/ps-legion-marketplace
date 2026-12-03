@@ -383,6 +383,8 @@ def test_status_warns_once_per_tool_default_token_folder(repo: Path, home: Path,
     output = capsys.readouterr().out
     assert all(output.count(line) == 1 for line in token_warnings)
     assert run([*args, "validate"]) == 0
+    output = capsys.readouterr().out
+    assert all(output.count(line) == 1 for line in token_warnings)
 
 
 @pytest.mark.parametrize("mode", ["connected", "console", "resume"])
