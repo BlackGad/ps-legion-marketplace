@@ -235,4 +235,4 @@ def test_lane_worktrees_are_removed(repo: Path) -> None:
     result = legion("dismiss", "--yes")
     assert result.exit_code == 0
     assert not (repo / ".legion").exists()
-    assert "t1" not in git(repo, "worktree", "list")
+    assert "[lane-t1]" not in git(repo, "worktree", "list")

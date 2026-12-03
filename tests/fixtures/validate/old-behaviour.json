@@ -87,8 +87,6 @@
       "path": "tests/fixtures/validate/invalid-channels.json",
       "exit": 1,
       "output": [
-        "channel 'tg': unknown account 'ghost'",
-        "channel 'tg': unsupported tool 'copilot'",
         "channels: duplicate id 'tg'",
         "unknown channel kind 'nothing'"
       ]

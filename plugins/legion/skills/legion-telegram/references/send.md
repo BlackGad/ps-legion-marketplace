@@ -2,7 +2,7 @@
 
 Before every send, apply [formats.md](formats.md).
 
-Keep authorized notices and follow-ups reaching the owner through a receiver outage or an overseer handoff. Before every authorized send, resolve each requested destination separately from `channels` in the owner settings and verify the session account is bound. Send to the configured `target` and check the delivery result for that destination. A polling failure or missing receiver environment variable does not cancel delivery. Use the plugin tool in a Claude session when available for that binding. Use the Legion sender below for Codex or when the authorized binding has no usable plugin send tool. Keep credentials inside the sending tool.
+Keep authorized notices and follow-ups reaching the owner through a receiver outage or an overseer handoff. Before every authorized send, find the connected channel in the owner settings and verify its `guardian` matches the awake Guardian. Send to the configured `target` and check the delivery result for that destination. A polling failure or missing receiver environment variable does not cancel delivery. Use the plugin tool in a Claude session when available for that binding. Use the Legion sender below for Codex or when the authorized binding has no usable plugin send tool. Keep credentials inside the sending tool.
 
 The supported session contract is `reply(chat_id, text, format, reply_to?, files?)`. Inspect the actual tool definition before use. Always supply `chat_id`, `text`, and explicit `format`. `reply_to` is an optional message ID; `files` is an array of absolute paths. Images appear inline; other files are documents. The plugin returns sent message IDs. It supports files up to 50 MB each.
 
@@ -30,11 +30,11 @@ Check the attachment exists first. Inspect delivery evidence for each resolved t
 
 ## Legion sender
 
-Use the configured channel ID and its `target`. An incoming inbox message can supply an optional reply or reaction message ID when it belongs to that same target. Pass `--format` on every send using the profile's format. Check stdout, stderr and the exit code.
+Use the configured channel ID and its `target`. Use the session's `LEGION_HOME` value for `<session home>`. An incoming inbox message can supply an optional reply or reaction message ID when it belongs to that same target. Pass `--format` on every send using the profile's format. Check stdout, stderr and the exit code.
 
 ```text
-legion telegram send --channel <id> --chat <chat id> --text <text> --format <text|markdownv2> [--reply-to <message id>] [--file <path>]...
-legion telegram react --channel <id> --chat <chat id> --message <message id> --emoji <emoji>
+legion --home <session home> telegram send --channel <id> --chat <chat id> --text <text> --format <text|markdownv2> [--reply-to <message id>] [--file <path>]...
+legion --home <session home> telegram react --channel <id> --chat <chat id> --message <message id> --emoji <emoji>
 ```
 
 `send` prints the sent message IDs and splits text over 4096 characters. Confirm delivery for each destination from those IDs and a successful exit, or from the plugin's returned message IDs. Record any failed or partial delivery using the available result and tell the owner on the console or another authorized channel that works.

@@ -79,6 +79,8 @@ def _report_overseer(
     no_channel: bool = False,
     arguments: tuple[str, ...] = (),
     pick: bool = False,
+    pair: str | None = None,
+    kind: str | None = None,
 ) -> None:
     from legion.services.accounts._accounts import AccountError
     from legion.services.accounts._launchers import LauncherError
@@ -89,9 +91,15 @@ def _report_overseer(
 
     from legion.services.lifecycle._lifecycle import first_run
 
-    first_run(_home.legion_home(context.obj))
+    # Validate pairing options before first-run setup can write anything.
+    if pair is None and kind is None:
+        first_run(_home.legion_home(context.obj))
     try:
-        context.exit(_overseer.run(repo, _home.legion_home(context.obj), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=pick))
+        context.exit(
+            _overseer.run(
+                repo, _home.legion_home(context.obj), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=pick, pair=pair, kind=kind
+            )
+        )
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
@@ -108,10 +116,24 @@ def _launch_command(verb: str) -> click.Command:
     @click.option("--argument", "arguments", multiple=True, help="A literal tool argument; repeat for each word (use --argument=--flag for flags).")
     @click.pass_context
     def launch(
-        context: click.Context, account: Optional[str], guardian: str | None, tool: Optional[str], channels: tuple[str, ...], no_channel: bool, repo: Optional[Path], arguments: tuple[str, ...]
+        context: click.Context,
+        account: Optional[str],
+        guardian: str | None,
+        tool: Optional[str],
+        channels: tuple[str, ...],
+        no_channel: bool,
+        repo: Optional[Path],
+        arguments: tuple[str, ...],
+        pair: str | None = None,
+        kind: str | None = None,
     ) -> None:
-        _report_overseer(context, repo=repo or Path.cwd(), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=verb == "pick")
+        _report_overseer(
+            context, repo=repo or Path.cwd(), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=verb == "pick", pair=pair, kind=kind
+        )
 
+    if not verb:
+        click.option("--pair", help="Pair a new channel from an interactive Claude session.")(launch)
+        click.option("--kind", help="Channel kind for --pair (default: telegram).")(launch)
     return launch
 
 
@@ -124,6 +146,7 @@ def validate(context: click.Context) -> None:
     home = _home.legion_home(context.meta["session_home"])
     issues = _validate.validate("personalisation", _home.settings_path(home))
     issues.extend(_validate.guardian_issues(home))
+    issues.extend(_validate.channel_guardian_issues(home))
     try:
         repo = _repository.code_root(Path.cwd())
     except (_repository.RepositoryError, FileNotFoundError):
@@ -463,16 +486,15 @@ def telegram() -> None:
 
 
 @telegram.command("menu", help="Set the bot's command menu")
-@click.option("--account", help="Use this account's Telegram bot folder.")
+@click.option("--channel", required=True, help="Use this channel's Telegram bot folder.")
 @click.pass_context
-def telegram_menu(context: click.Context, account: str | None) -> None:
-    from legion.core._settings_io import SettingsError
+def telegram_menu(context: click.Context, channel: str) -> None:
     from legion.services.channels import _telegram
     from legion.services.channels._channel import ChannelError
 
     try:
-        result = _telegram.menu(account, _home.legion_home(context.meta["session_home"]))
-    except (_telegram.TelegramError, ChannelError, SettingsError, OSError, RuntimeError) as error:
+        result = _telegram.menu(channel, _home.legion_home(context.meta["session_home"]))
+    except (_telegram.TelegramError, ChannelError, OSError, RuntimeError) as error:
         click.echo(f"telegram: {' '.join(str(error).split())}", err=True)
         context.exit(1)
     click.echo(result)
@@ -507,11 +529,12 @@ def telegram_react(context: click.Context, channel: str, chat: str, message: str
 @telegram.command("bridge", help="Poll a channel's bot and write owner messages into the repository inbox")
 @click.option("--channel", required=True)
 @click.option("--repo", required=True, type=click.Path(path_type=Path))
+@click.option("--launch", "launch_id", required=True)
 @click.pass_context
-def telegram_bridge(context: click.Context, channel: str, repo: Path) -> None:
+def telegram_bridge(context: click.Context, channel: str, repo: Path, launch_id: str) -> None:
     from legion.services.channels import _bridge
 
-    context.exit(_bridge.run(channel, repo, home=context.obj))
+    context.exit(_bridge.run(channel, repo, launch_id, home=context.obj))
 
 
 @main.group(help="Take, check or release this repository's overseer lease")
@@ -604,26 +627,26 @@ def _report_channel(context: click.Context, change: Callable[[], list[str]]) -> 
     from legion.services.channels._channel import ChannelError
     from legion.core._settings_io import SettingsError
 
-    _report_lines(context, change, (ChannelError, SettingsError))
+    _report_lines(context, change, (ChannelError, SettingsError, OSError, ValueError))
 
 
 _channel_kind_option = click.option("--kind", required=True, help="the channel kind, such as telegram")
 _channel_accounts_option = click.option("--account", "accounts", required=True, multiple=True, help="an account id; repeat for each account")
 
 
-@channel.command("add", help="Bind a channel to accounts")
+@channel.command("add", help="Bind a channel to a Guardian")
 @click.option("--id", "channel_id", required=True)
 @_channel_kind_option
 @click.option("--target", required=True, help="the destination, such as a Telegram chat id")
-@_channel_accounts_option
+@click.option("--guardian", required=True)
 @click.pass_context
-def channel_add(context: click.Context, channel_id: str, kind: str, target: str, accounts: tuple[str, ...]) -> None:
+def channel_add(context: click.Context, channel_id: str, kind: str, target: str, guardian: str) -> None:
     from legion.services.channels import _channel
 
-    _report_channel(context, lambda: [_channel.add(_home.legion_home(context.obj), channel_id, kind, target, list(accounts))])
+    _report_channel(context, lambda: [_channel.add(_home.legion_home(context.obj), channel_id, kind, target, guardian)])
 
 
-@channel.command("remove", help="Remove a channel binding")
+@channel.command("remove", help="Remove a channel binding while its Guardian is asleep")
 @click.option("--id", "channel_id", required=True)
 @click.pass_context
 def channel_remove(context: click.Context, channel_id: str) -> None:
@@ -826,12 +849,13 @@ main.add_command(_launch_command("pick"))
 @click.pass_context
 def resume_overseer(context: click.Context) -> None:
     from legion.core._settings_io import SettingsError
+    from legion.services.accounts._launchers import LauncherError
     from legion.services.channels import _overseer
     from legion.services.repository._repository import RepositoryError
 
     try:
         context.exit(_overseer.resume_saved(Path.cwd(), _home.legion_home(context.meta["session_home"])))
-    except (_overseer.OverseerError, RepositoryError, SettingsError, OSError, ValueError) as error:
+    except (_overseer.OverseerError, LauncherError, RepositoryError, SettingsError, OSError, ValueError) as error:
         raise click.ClickException(str(error)) from error
 
 

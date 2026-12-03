@@ -1,6 +1,7 @@
 # Fake tools and a PATH for the account and launcher tests; nothing here starts a real tool.
 
 import os
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -46,6 +47,29 @@ def python_cli(folder: Path, variable: str = "CODEX_HOME") -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "fake_cli.py"
     path.write_text(PY_CLI.replace("{variable}", variable), encoding="utf-8")
+    return path
+
+
+def recording_cli(folder: Path, log: Path) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / "record.py"
+    script.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "names = ('TELEGRAM_STATE_DIR', 'LEGION_LAUNCH_ID', 'LEGION_HOME', 'LEGION_PAIRING', 'FIXTURE_CLAUDE_DIR', 'FIXTURE_CODEX_DIR')\n"
+        "environment = {key: os.environ[key] for key in names if key in os.environ}\n"
+        "environment['TELEGRAM_BOT_TOKEN'] = 'TELEGRAM_BOT_TOKEN' in os.environ\n"
+        "receipt = Path(environment['LEGION_HOME']) / '.legion/run' / (environment['LEGION_LAUNCH_ID'] + '.launch')\n"
+        f"Path({str(log)!r}).write_text(json.dumps(dict(argv=sys.argv[1:], environment=environment, receipt=json.loads(receipt.read_text()))), encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    if WINDOWS:
+        path = folder / "record.cmd"
+        path.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n', encoding="utf-8", newline="")
+    else:
+        path = folder / "record"
+        path.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} "$@"\n', encoding="utf-8")
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
     return path
 
 

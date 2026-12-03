@@ -47,6 +47,7 @@ def is_member(environment: Mapping[str, str]) -> bool:
 def launch_environment() -> dict[str, str]:
     environment = os.environ.copy()
     environment.pop("VIRTUAL_ENV", None)
+    environment.pop("__PYVENV_LAUNCHER__", None)
     environment.pop("UV_PROJECT_ENVIRONMENT", None)
     if sys.prefix != sys.base_prefix and "PATH" in environment:
         scripts = resolve_directory(Path(sysconfig.get_path("scripts")))

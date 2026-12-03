@@ -11,16 +11,17 @@
       "folder": "channels/telegram",
       "remove": ["TELEGRAM_BOT_TOKEN"],
       "tokenFile": ".env",
-      "setup": "run /telegram:configure in that session"
+      "setup": "restore this bot's token privately. For a new binding, run legion --pair <id> to pair on Claude, save the token in the named file, then run it again"
     },
     "codex": {
       "variable": "TELEGRAM_STATE_DIR",
       "folder": "channels/telegram",
       "remove": ["TELEGRAM_BOT_TOKEN"],
       "tokenFile": ".env",
-      "setup": "pair the bot on Claude first"
+      "setup": "restore this bot's token privately. For a new binding, run legion --pair <id> to pair on Claude, save the token in the named file, then run it again"
     }
   },
+  "receiverPidFiles": {"claude": "bot.pid", "codex": "bridge.pid"},
   "ready": {
     "command": "bun",
     "pluginFolder": {

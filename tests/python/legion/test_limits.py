@@ -686,6 +686,16 @@ def test_ping_saves_last_reading(bench: Bench, tmp_path: Path, capsys: pytest.Ca
     assert len(bench.calls("claude")) == 2
 
 
+def test_limits_ping_uses_empty_channel_state(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    bench.fake(CLAUDE_STDOUT=str(FIXTURES / "claude-stream.jsonl"))
+    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(bench.home / "decoy"))
+    monkeypatch.setenv("telegram_bot_token", "123:decoy")
+    assert run(["--home", str(bench.home), "limits", "--id", "claude-a", "--ping"]) == 0
+    [call] = bench.calls("claude")
+    assert call["telegram"] == [str(bench.home / ".legion/channels/telegram/.none"), False]
+
+
 def test_interactive_claude_needs_its_own_saved_reading(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, [ACCOUNTS[0], {"id": "claude-b", "tool": "claude", "configDir": "~/.legion/agents/claude-b"}])
     bench.fake(CLAUDE_STDOUT=str(FIXTURES / "claude-stream.jsonl"))

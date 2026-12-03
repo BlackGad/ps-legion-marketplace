@@ -7,7 +7,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
-from legion.core._home import scan_guardians
+from legion.core._home import guardian_profile, scan_guardians, settings_path
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import (
     ChannelDescriptor,
@@ -18,6 +18,7 @@ from legion.core._settings_models import (
 from legion.core._text import decode_text
 
 FRAME = "$: {}; run legion setup to update your settings"
+OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate."
 
 
 def _framed(message: str) -> str:
@@ -59,21 +60,18 @@ def _reference_issues(settings: PersonalisationSettings, tools: list[ToolDescrip
             issues.append(f"agents: unknown tool '{agent.tool}'")
         ids.append(agent.id)
     channel_ids: list[str] = []
+    owners: dict[tuple[str, str], str] = {}
+    kinds = {kind.id for kind in channel_kinds}
     for channel in settings.channels:
         if channel.id in channel_ids:
             issues.append(f"channels: duplicate id '{channel.id}'")
         channel_ids.append(channel.id)
-        for account in channel.accounts:
-            if account not in ids:
-                issues.append(f"channel '{channel.id}': unknown account '{account}'")
-        kinds = [kind for kind in channel_kinds if kind.id == channel.kind]
-        if not kinds:
+        if channel.kind not in kinds:
             issues.append(f"unknown channel kind '{channel.kind}'")
-            continue
-        for account in channel.accounts:
-            agents = [agent for agent in settings.agents if agent.id == account]
-            if agents and agents[0].tool not in kinds[0].launch:
-                issues.append(f"channel '{channel.id}': unsupported tool '{agents[0].tool}'")
+        owner_kind = (channel.guardian, channel.kind)
+        first = owners.setdefault(owner_kind, channel.id)
+        if first != channel.id:
+            issues.append(f"channel '{channel.id}': Guardian {channel.guardian} already owns {channel.kind} channel '{first}'")
     return issues
 
 
@@ -132,13 +130,21 @@ def _semantic_issues(settings: PersonalisationSettings) -> list[str]:
 # Shape problems stop the reference and provider checks, which need a well-formed file.
 def validate_text(kind: str, text: str, *, references: bool = True) -> list[str]:
     try:
-        # This parse only rejects broken JSON and duplicate keys; the model reads the text itself.
-        json.loads(text, object_pairs_hook=_unique_keys)
+        data = json.loads(text, object_pairs_hook=_unique_keys)
+        rows = data.get("channels") if kind == "personalisation" and isinstance(data, dict) else None
+        old_rows = {index for index, row in enumerate(rows) if isinstance(row, dict) and "accounts" in row} if isinstance(rows, list) else set()
         model = PersonalisationSettings if kind == "personalisation" else ProjectSettings
         try:
             settings = model.model_validate_json(text)
         except ValidationError as error:
-            return [_framed(_describe(problem)) for problem in error.errors()]
+            issues = [OLD_CHANNEL_ROWS] if old_rows else []
+            for problem in error.errors():
+                location = problem["loc"]
+                old_row_error = len(location) == 3 and location[0] == "channels" and location[1] in old_rows
+                if old_row_error and (location[2] == "accounts" or (location[2] == "guardian" and problem["type"] == "missing")):
+                    continue
+                issues.append(_framed(_describe(problem)))
+            return issues
         if not isinstance(settings, PersonalisationSettings) or not references:
             return []
         return _semantic_issues(settings)
@@ -151,6 +157,26 @@ def guardian_issues(home: Path) -> list[str]:
         _, issues = scan_guardians(home)
     except (OSError, ValueError) as error:
         return [str(error)]
+    return issues
+
+
+def channel_guardian_issues(home: Path) -> list[str]:
+    try:
+        text = read_text(settings_path(home))
+    except (OSError, ValueError):
+        return []
+    # The settings validation already reports file errors. The profile check only needs valid rows.
+    if validate_text("personalisation", text, references=False):
+        return []
+    settings = PersonalisationSettings.model_validate_json(text)
+    issues: list[str] = []
+    for row in settings.channels:
+        try:
+            exists = guardian_profile(home, row.guardian).is_file()
+        except (OSError, ValueError):
+            exists = False
+        if not exists:
+            issues.append(f"channel '{row.id}': Guardian '{row.guardian}' does not exist")
     return issues
 
 

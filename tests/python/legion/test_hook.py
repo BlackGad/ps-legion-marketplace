@@ -71,7 +71,7 @@ def write_lease(repo: Path, **fields: object) -> Path:
 
 
 def run_hook(*args: str, stdin: str = "", cwd: Path, **environment: str) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "LEGION_ROLE": "", "LEGION_TASK": "", "LEGION_HOME": "", **environment}
+    env = {**os.environ, "LEGION_ROLE": "", "LEGION_TASK": "", "LEGION_HOME": "", "LEGION_PAIRING": "", **environment}
     return subprocess.run([sys.executable, str(HOOK), *args], input=stdin, capture_output=True, text=True, cwd=cwd, env=env, check=False)
 
 
@@ -120,7 +120,50 @@ def test_hook_uses_the_admitted_guardian_after_the_assignment_changes(repo: Path
     result = run_hook(cwd=deep, LEGION_HOME=str(home), LEGION_LAUNCH_ID=launch_id)
     assert result.returncode == 0
     profile = home / ".legion" / "guardians" / "admitted" / "profile.md"
-    assert result.stdout.splitlines() == [ORCHESTRATED, f"You are Guardian admitted; profile: {profile}"]
+    assert result.stdout.splitlines() == [ORCHESTRATED, f"You are Guardian admitted; profile: {profile}", "Console only: no channel connected."]
+
+
+def channel_receipt(home: Path, repo: Path, guardian: str, channel: str) -> str:
+    launch_id = register_launch(home, repo=repo, guardian=guardian)
+    path = home / ".legion/run" / f"{launch_id}.launch"
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(receipt | {"channel": channel}), encoding="utf-8")
+    return launch_id
+
+
+def test_two_guardians_on_one_account_each_see_their_own_channel(repo: Path, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    other = tmp_path / "other"
+    (other / ".legion/state").mkdir(parents=True)
+    (other / ".legion/state/handoff.md").touch()
+    first = channel_receipt(home, repo, "first", "first-chat")
+    second = channel_receipt(home, other, "second", "second-chat")
+    for root, launch_id, expected in ((repo, first, "first-chat"), (other, second, "second-chat")):
+        result = run_hook(cwd=root, LEGION_HOME=str(home), LEGION_LAUNCH_ID=launch_id)
+        assert result.returncode == 0
+        assert [line for line in result.stdout.splitlines() if line.startswith("Connected channel:")] == [f"Connected channel: {expected}."]
+
+
+def test_no_channel_shows_console_only_without_a_warning(repo: Path, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    launch_id = channel_receipt(home, repo, "fixture", "")
+    result = run_hook(cwd=repo, LEGION_HOME=str(home), LEGION_LAUNCH_ID=launch_id)
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == [
+        ORCHESTRATED,
+        f"You are Guardian fixture; profile: {home / '.legion/guardians/fixture/profile.md'}",
+        "Console only: no channel connected.",
+    ]
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize("channel", ["main\nfixture context", "Main", "main_chat", "1-main"])
+def test_hook_rejects_a_receipt_with_an_invalid_channel(repo: Path, tmp_path: Path, channel: str) -> None:
+    home = tmp_path / "home"
+    launch_id = channel_receipt(home, repo, "fixture", channel)
+    result = run_hook(cwd=repo, LEGION_HOME=str(home), LEGION_LAUNCH_ID=launch_id)
+    assert result.returncode == 0
+    assert result.stdout == UNBOUND + "\n"
 
 
 @pytest.mark.parametrize("receipt", ["missing", "old", "other"])
@@ -559,3 +602,14 @@ def test_home_lookup_failure_keeps_mode_guidance(repo: Path, monkeypatch: pytest
     monkeypatch.setattr(Path, "home", broken)
     assert mode_text(repo, {}) == UNBOUND
     assert mode_text(repo, {"LEGION_ROLE": "member", "LEGION_TASK": "x.md"}) == MEMBER
+
+
+def test_pairing_session_names_the_channel_and_other_launches_never_see_legion_pairing(repo: Path, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    launch_id = register_launch(home, repo=repo, guardian="admitted")
+    env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
+    expected = "Pairing channel bot: run /telegram:access, then send the bot a message. Use legion-telegram to save the verified chat."
+    assert expected in run_hook(cwd=repo, **env, LEGION_PAIRING="bot").stdout.splitlines()
+    assert "Pairing channel" not in run_hook(cwd=repo, **env).stdout
+    assert "Pairing channel" not in run_hook(cwd=repo, **env, LEGION_PAIRING="bot\ninvalid").stdout
+    assert "Pairing channel" not in run_hook(cwd=repo, LEGION_HOME=str(home), LEGION_PAIRING="bot").stdout

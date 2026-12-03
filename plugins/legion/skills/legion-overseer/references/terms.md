@@ -7,7 +7,7 @@ See [model tiers](task-loop.md#model-tiers) for the task-to-model rule and the o
 | Meaning | Technical words | Overlord words |
 | --- | --- | --- |
 | Add an agent | add an agent, add an account, new worker, onboard | summon a minion, extend the legion, recruit |
-| Update an agent | rename, change folder, bind to a channel, update the agent | rename a minion, assign a minion to a channel |
+| Update an agent | rename, change folder, update the agent | rename a minion |
 | Remove an agent | remove an agent, delete the account, offboard | unsummon, retire a minion |
 | Release a repository | dismiss the repository, take legion out of this repository | release the floor |
 | Model preference (saved in notes) | use `<model>` for reviews | grant a minion a stronger model |
@@ -15,6 +15,7 @@ See [model tiers](task-loop.md#model-tiers) for the task-to-model rule and the o
 | One worker | agent, worker, account | minion |
 | The persona the owner talks to (name and profile) | Guardian, persona | Floor Guardian |
 | One chat of a Guardian | channel | palantir |
+| Connect a channel for a Guardian | add a channel, bind a verified chat to a Guardian | |
 | The coordinator | overseer, orchestrator, lead | Albedo, overseer of the guardians |
 | Parallel work areas | lanes, worktrees | floors |
 | Status | status, progress, where are we | report in, all floors report in |

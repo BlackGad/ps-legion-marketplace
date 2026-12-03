@@ -1,11 +1,7 @@
 import json
-import os
 import shutil
 import subprocess
-import sys
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 import pytest
 from cli_runner import run
@@ -17,8 +13,8 @@ from legion.core._run import RunResult
 from legion.services.repository import _lease, _repository
 from legion.services.lifecycle import _targets
 from legion.services.status import _status
-from legion.core import _process, _validate
-from legion.core._settings_models import ChannelDescriptor, PersonalisationSettings, ToolDescriptor
+from legion.core import _validate
+from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.services.status import status
 from legion.services import status as status_service
 
@@ -26,7 +22,55 @@ pytest_plugins = ["status_parity"]
 
 REPO = Path(__file__).resolve().parents[3]
 REQUIRED = ("configuration/project.json", "configuration/workflow.md", "scripts/index.md")
-WARNING = "legion: channel my-telegram is bound to this account but not connected in this session; restart with legion to connect it."
+
+
+def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _, home = parity_home
+    assert run(["--home", str(home), "status"]) == 0
+    assert "channels main (telegram) -> keeper" in capsys.readouterr().out.splitlines()
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["channels"] == [{"id": "main", "kind": "telegram", "guardian": "keeper"}]
+
+
+@pytest.mark.parametrize("channel", ["other-chat", ""])
+def test_awake_guardian_shows_its_admitted_channel_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str], channel: str) -> None:
+    repo, home = parity_home
+    write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    launch_id = register_launch(home, tool="codex", account="codex-a", repo=repo, guardian="keeper")
+    path = home / ".legion/run" / f"{launch_id}.launch"
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(receipt | {"channel": channel}), encoding="utf-8")
+    location = str(repo.resolve())
+    with registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=location):
+        assert run(["--home", str(home), "status", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["guardians"] == [{"id": "keeper", "awake_in": location, "channel": channel}]
+        assert run(["--home", str(home), "status"]) == 0
+        choice = f"channel {channel}" if channel else "console only"
+        assert f"  keeper  awake in {location}  {choice}" in capsys.readouterr().out.splitlines()
+
+
+def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _, home = parity_home
+    args = ["--home", str(home), "status"]
+    assert run([*args, "--json"]) == 0
+    keys = json.loads(capsys.readouterr().out).keys()
+    path = home / ".legion/configuration/personalisation.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude-a"]}]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    before = path.read_bytes()
+    assert run(args) == 0
+    output = capsys.readouterr()
+    line = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate."
+    assert output.out.splitlines().count(line) == 1
+    assert output.err == ""
+    assert "repo Shared" in output.out
+    assert "guardians: none" in output.out
+    assert run([*args, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report.keys() == keys
+    assert report["settings"]["state"] == "outdated"
+    assert path.read_bytes() == before
 
 
 def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> None:
@@ -39,7 +83,7 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
         "  claude-a  claude  ~/.claude  legion missing",
         "  codex-a  codex  ~/.codex  legion missing",
         *(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion missing" for row in report.outlanders)] if report.outlanders else []),
-        "channels main (telegram) -> claude-a",
+        "channels main (telegram) -> keeper",
         "guardians: none",
         "knowledge: off (not asked)",
         "repo Shared   lease: free   handoff: yes",
@@ -74,7 +118,7 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         before = snapshot(home), snapshot(repo)
         assert run(["--home", str(home), "status", "--json"]) == 0
         report = json.loads(capsys.readouterr().out)
-        assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "awake_in": awake_in}])
+        assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "awake_in": awake_in, "channel": None}])
         assert report["repository"]["guardian"] == assigned
         assert (snapshot(home), snapshot(repo)) == before
         assert run(["--home", str(home), "status"]) == 0
@@ -107,7 +151,7 @@ def settings(home: Path) -> PersonalisationSettings:
     data = {
         "schemaVersion": 1,
         "agents": [{"id": "claude-a", "tool": "claude", "configDir": "~/.claude"}, {"id": "codex-a", "tool": "codex", "configDir": "~/.codex-work"}],
-        "channels": [{"id": "my-telegram", "kind": "telegram", "target": "123", "accounts": ["claude-a"]}],
+        "channels": [{"id": "my-telegram", "kind": "telegram", "target": "123", "guardian": "keeper"}],
     }
     write(home / ".legion/configuration/personalisation.json", json.dumps(data))
     return PersonalisationSettings.model_validate(data)
@@ -186,7 +230,7 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
         "accounts",
         "  claude-a  claude  ~/.claude  legion 0.6.0",
         "  codex-a  codex  ~/.codex-work  legion missing",
-        "channels my-telegram (telegram) -> claude-a",
+        "channels my-telegram (telegram) -> keeper",
         "guardians: none",
         "knowledge: on",
         "  knowledge hub missing: ~/.legion/knowledge",
@@ -262,7 +306,7 @@ def test_repository_without_git_is_none(tmp_path: Path, monkeypatch: pytest.Monk
 
 @pytest.mark.parametrize("tool_id", ["claude", "codex", "copilot"])
 def test_installed_versions_use_descriptor_root_and_semantic_order(tmp_path: Path, tool_id: str) -> None:
-    tool = next(tool for tool in _status.load_descriptors(ToolDescriptor, "tool.json") if tool.id == tool_id)
+    tool = next(tool for tool in _validate.load_descriptors(ToolDescriptor, "tool.json") if tool.id == tool_id)
     assert tool.plugin.installed_root is not None
     for index, (name, version) in enumerate([("legion", "0.6.0"), ("legion", "0.10.0-beta.2"), ("legion", "0.10.0-beta.10"), ("legion", "0.10.0"), ("other", "99.0.0"), ("legion", "bad")]):
         write(tmp_path / tool.plugin.installed_root / str(index) / "plugin.json", json.dumps({"name": name, "version": version}))
@@ -272,7 +316,7 @@ def test_installed_versions_use_descriptor_root_and_semantic_order(tmp_path: Pat
 
 @pytest.mark.parametrize("registration", ["directory", "disabled-value", "not-enabled", "remote", "broken", "missing-manifest"])
 def test_copilot_local_marketplace_takes_precedence(tmp_path: Path, registration: str) -> None:
-    tool = next(tool for tool in _status.load_descriptors(ToolDescriptor, "tool.json") if tool.id == "copilot")
+    tool = next(tool for tool in _validate.load_descriptors(ToolDescriptor, "tool.json") if tool.id == "copilot")
     assert tool.plugin.installed_root is not None
     write(tmp_path / tool.plugin.installed_root / "cached/plugin.json", '{"name":"legion","version":"9.0.0"}')
     marketplace = tmp_path / "local marketplace"
@@ -295,82 +339,12 @@ def test_copilot_local_marketplace_takes_precedence(tmp_path: Path, registration
     assert _targets.installed_version(tmp_path, tool) == expected
 
 
-@pytest.fixture
-def channel_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[PersonalisationSettings, Path, list[ToolDescriptor]]:
+@pytest.mark.parametrize("broken", ["settings", "tool", "channel"])
+def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str) -> None:
     home = tmp_path / "home"
-    owner = settings(home)
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
-    monkeypatch.setattr(_status, "_session", lambda: ("claude", "claude --resume"))
-    return owner, home, _status.load_descriptors(ToolDescriptor, "tool.json")
-
-
-# Channel binding warnings outside a managed repository.
-def test_bound_channel_without_launch_flag_warns_once(channel_session: tuple[PersonalisationSettings, Path, list[ToolDescriptor]], tmp_path: Path) -> None:
-    owner, home, tools = channel_session
-    assert _status.channel_warnings(owner, home, tools) == [WARNING]
-    assert _status.status_lines(status(tmp_path, home))[-3:] == ["repo none", "assigned Guardian: none", WARNING]
-
-
-# Moved assertions 7-8: home expansion, trailing separators, and the platform comparer.
-@pytest.mark.parametrize("variant", ["trailing", "home", "separators", "case"])
-def test_channel_account_path_matching(channel_session: tuple[PersonalisationSettings, Path, list[ToolDescriptor]], monkeypatch: pytest.MonkeyPatch, variant: str) -> None:
-    owner, home, tools = channel_session
-    path = str(home / ".claude")
-    if variant == "trailing":
-        path += os.sep
-    elif variant == "home":
-        path = "~/.claude"
-    elif variant == "separators":
-        path = path.replace("\\", "/")
-    else:
-        path = path.upper()
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", path)
-    assert _status.channel_warnings(owner, home, tools) == ([] if variant == "case" and sys.platform != "win32" else [WARNING])
-
-
-# Moved assertions 9-16: connected, unknown, unreadable and ambiguous sessions are silent.
-@pytest.mark.parametrize(
-    "reason", ["connected", "runtime", "case-sensitive-tool", "other-account", "member-role", "member-task", "unmatched", "unsupported", "empty", "ambiguous", "no-config", "no-launch", "bad-launch"]
-)
-def test_uncertain_or_connected_sessions_are_silent(channel_session: tuple[PersonalisationSettings, Path, list[ToolDescriptor]], monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
-    owner, home, tools = channel_session
-    if reason == "connected":
-        monkeypatch.setattr(_status, "_session", lambda: ("claude", "claude --channels plugin:telegram"))
-    elif reason in ("runtime", "case-sensitive-tool"):
-        monkeypatch.setattr(_status, "_session", lambda: ("node" if reason == "runtime" else "Claude", "--resume"))
-    elif reason == "other-account":
-        owner.channels[0].accounts = ["codex-a"]
-    elif reason == "member-role":
-        monkeypatch.setenv("LEGION_ROLE", "member")
-    elif reason == "member-task":
-        monkeypatch.setenv("LEGION_TASK", "task.md")
-    elif reason == "unmatched":
-        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "unknown"))
-    elif reason in ("unsupported", "empty"):
-        monkeypatch.setattr(_status, "_session", lambda: None if reason == "unsupported" else ("claude", ""))
-    elif reason == "ambiguous":
-        owner.agents.append(owner.agents[0].model_copy(update={"id": "claude-b"}))
-    elif reason == "no-config":
-        for tool in tools:
-            monkeypatch.delenv(tool.config_env, raising=False)
-    else:
-        descriptor = ChannelDescriptor.model_validate({"schemaVersion": 1, "id": "telegram", "launch": {"claude": [] if reason == "no-launch" else ["some prose"]}})
-        monkeypatch.setattr(_status, "load_descriptors", lambda *_args: [descriptor])
-    assert _status.channel_warnings(owner, home, tools) == []
-
-
-# Settings and tool descriptor validation.
-@pytest.mark.parametrize("broken", ["settings", "process", "tool", "channel"])
-def test_broken_inputs_preserve_the_rest_of_status(channel_session: tuple[PersonalisationSettings, Path, list[ToolDescriptor]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str) -> None:
-    _owner, home, _tools = channel_session
-
-    def fail() -> Optional[tuple[str, str]]:
-        raise OSError("unreadable session")
-
+    settings(home)
     if broken == "settings":
         write(home / ".legion/configuration/personalisation.json", "{")
-    elif broken == "process":
-        monkeypatch.setattr(_status, "_session", fail)
     else:
         root = tmp_path / "malformed plugin"
         source = REPO / "plugins/legion/skills"
@@ -384,38 +358,6 @@ def test_broken_inputs_preserve_the_rest_of_status(channel_session: tuple[Person
         assert lines[0] == f"legion settings are not valid: {home / '.legion/configuration/personalisation.json'}; run legion setup"
     assert lines[-2:] == ["repo none", "assigned Guardian: none"]
     assert any(line.startswith("knowledge:") for line in lines)
-    assert WARNING not in lines
-
-
-# Moved assertions 1-4: use the lease owner, preserve native identity and read only its command line.
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows native session reader")
-def test_session_queries_only_the_lease_owner(monkeypatch: pytest.MonkeyPatch) -> None:
-    owner = _process.ProcessInfo(123, 1, "claude.exe", datetime.now(UTC))
-    monkeypatch.setattr(_process, "owner_process", lambda: owner)
-    queried = []
-
-    def command(pid: int) -> str:
-        queried.append(pid)
-        return "claude --resume"
-
-    monkeypatch.setattr(_status, "_read_command_line", command)
-    assert _status._session() == ("claude", "claude --resume")
-    assert queried == [123]
-
-
-def test_native_command_line_and_unreadable_pid() -> None:
-    assert "python" in _status._read_command_line(os.getpid()).lower()
-    assert _status._read_command_line(99_999_999) == ""
-
-
-# Moved assertion 5: unsupported platforms never inspect the process tree or its arguments.
-@pytest.mark.skipif(sys.platform == "win32", reason="Unsupported session platform")
-def test_non_windows_does_not_inspect_processes(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail() -> _process.ProcessInfo:
-        pytest.fail("unsupported platform inspected the session")
-
-    monkeypatch.setattr(_process, "owner_process", fail)
-    assert _status._session() is None
 
 
 def test_status_schema_omits_legacy_launcher_fields() -> None:

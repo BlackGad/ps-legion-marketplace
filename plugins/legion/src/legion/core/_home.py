@@ -89,9 +89,20 @@ def owner_path_safe(path: Path, stop_root: Path) -> bool:
     return True
 
 
+def link_refusal(path: Path) -> str:
+    return f"{path} contains a link; use a real path"
+
+
 # Registrations of running legion processes and the stop file that ends them (see _stop_event).
 def run_folder(home: Path) -> Path:
     return home / ".legion" / "run"
+
+
+def guardians_lock(home: Path) -> Path:
+    lock = run_folder(home) / "guardians.lock"
+    if not owner_path_safe(lock, home):
+        raise ValueError("guardians.lock is linked; use a real file and folder")
+    return lock
 
 
 def check_guardian_id(guardian: str) -> None:
@@ -157,8 +168,8 @@ def inbox_root(home: Path) -> Path:
     return home / ".legion" / "inbox"
 
 
-def channel_folder(kind: str, channel: str, home: Path) -> Path:
-    return home / ".legion" / "channels" / kind / channel
+def channel_folder(folder: str, channel: str, home: Path) -> Path:
+    return full_path(home) / ".legion" / folder / channel
 
 
 # '~/' or '~\' at the start means the legion home root.

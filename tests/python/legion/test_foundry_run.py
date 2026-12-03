@@ -17,7 +17,6 @@ from test_limits import write_executable
 
 from legion.core._home import settings_path
 from legion.services.accounts import _launch
-from legion.services.accounts._account_command import AccountCommand
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken
 
@@ -236,9 +235,10 @@ def test_a_signal_sent_to_the_legion_process_reaches_the_tool(bench: Bench, monk
 
 
 def test_a_tool_killed_by_a_signal_is_reported_as_a_shell_would(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    account = agent("codex-a", tmp_path / "config")
-    monkeypatch.setattr(_launch._settings_io, "load", lambda _home: SimpleNamespace(agents=[account]))
-    monkeypatch.setattr(_launch, "account_command", lambda *_args: AccountCommand(Path("/fake/codex"), [], {}))
+    account = agent("codex-a", tmp_path / "config", command=sys.executable)
+    settings = settings_path(tmp_path)
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account.model_dump(by_alias=True, exclude_none=True)], "channels": []}), encoding="utf-8")
     monkeypatch.setattr(_launch, "sys", SimpleNamespace(platform="linux", stdout=sys.stdout, stderr=sys.stderr))
     monkeypatch.setattr(_launch.subprocess, "Popen", lambda *_args, **_kwargs: SimpleNamespace(pid=2**30, wait=lambda: -signal.SIGINT, stdout=None, stderr=None))
     assert _launch.run_account("codex-a", [], tmp_path) == 130

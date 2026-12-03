@@ -6,7 +6,7 @@
 - Register accounts for Claude Code (`claude`), Codex CLI (`codex`) and Copilot CLI (`copilot`).
 - Track goals, milestones, tasks and backlog items with revision checks and Git history.
 - Read live member counts and saved account limits. An explicit ping can consume quota.
-- Bind Telegram channels to accounts and optionally enable the llm-wiki knowledge hub.
+- Bind Telegram channels to Guardians and optionally enable the llm-wiki knowledge hub.
 
 ## Install and initialise
 
@@ -36,7 +36,7 @@ Run repository-scoped commands from the repository unless the command accepts `-
 
 | Command | JSON output and schema |
 | --- | --- |
-| `legion status [--json]` | Object with `settings`, `accounts`, `outlanders`, `channels`, `guardians`, `repository`, `knowledge`, `strategy` and `warnings`. Each Guardian has an `id` and a repository path in `awake_in` or null when asleep. `repository.guardian` is the assigned ID or null. `repository.lease` is `free`, `yours`, `other`, `unreadable` or null. Defined by the [status model](plugins/legion/src/legion/services/status/__init__.py). |
+| `legion status [--json]` | Object with `settings`, `accounts`, `outlanders`, `channels`, `guardians`, `repository`, `knowledge`, `strategy` and `warnings`. `settings.state` is `ok`, `missing`, `unreadable`, `invalid` or `outdated`. Each channel has an `id`, `kind` and `guardian`. Each Guardian has an `id`, a repository path in `awake_in` or null when asleep, and the admitted channel ID in `channel`. An empty string means the launch has no admitted channel, including during pairing. Null means there is no matching awake launch receipt. `repository.guardian` is the assigned ID or null. `repository.lease` is `free`, `yours`, `other`, `unreadable` or null. Defined by the [status model](plugins/legion/src/legion/services/status/__init__.py). |
 | `legion limits [--id <id>]... [--json] [--ping [--timeout <seconds>]]` | Array of `{account, tool, running, observed_at, rows}` objects. `observed_at` is Unix seconds or null. Each row has `window`, `used`, `left`, `resets`, `status`. JSON requires explicit IDs. Ping requires exactly one ID and defaults to 120 seconds. Defined by the [limits model](plugins/legion/src/legion/services/limits/__init__.py). |
 | `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
 | `legion goals show <id-or-unique-title-part> [--all] [--json]` | [Goal detail](plugins/legion/schemas/goal-show.schema.json) |
@@ -50,6 +50,7 @@ An ordinary limits read uses the last saved reading for each account. `running` 
 | Command | Contract |
 | --- | --- |
 | `legion [--guardian <id>] [--repo <path>]` | Starts an overseer for the repository's assigned Guardian. `--guardian` can assign an existing Guardian to an unassigned repository and must match an existing assignment. Close the live session before starting the same Guardian again or another Guardian in that repository. |
+| `legion --guardian <g> --pair <id> [--kind <kind>]` | Begins or resumes two-step pairing in an interactive Claude subscription session. The kind defaults to `telegram` and needs descriptor state for Claude. Requires an unused channel ID and a Guardian without a binding of that kind. Excludes `--channel` and `--no-channel`. The owner privately supplies the token in the file named by the first run. The verified chat is saved through ordinary `channel add`. |
 | `legion lease status [--repo <path>]` | Prints `yours`, `free`, `unreadable`, or a message naming the other holder. Follow the [overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks). |
 | `legion lease take [--repo <path>]` | Repeating from the holder skips. A new take requires a Guardian launch receipt for the target repository. |
 | `legion lease release [--repo <path>]` | Releases the calling session's lease. |
@@ -59,7 +60,7 @@ An ordinary limits read uses the last saved reading for each account. `running` 
 | `legion update --self --yes [--source <source>] [--ref <release-or-main>] [--session-id <id>]` | Updates and resumes the launched overseer when the repository still names the saved Guardian. Requires the current lease holder, registered launcher and saved handoff. Pass the current conversation ID for Copilot. Queued means the worker has started. Check the relaunch result before reporting completion. |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Removes Legion. Purge removes Legion-owned home data and asks separately about deleting a knowledge hub. |
 | `legion repository setup [--repo <path>] [--mode <private-or-shared>] [--gate <command>] [--rules-file <file>]` | Sets up repository orchestration. Defaults to Private mode. |
-| `legion [--home <folder>] validate` | Checks home settings, Guardian profiles, and the current Git repository's `.legion/configuration/project.json` when present. Home selection uses `--home`, `LEGION_HOME`, then the login home. |
+| `legion [--home <folder>] validate` | Checks home settings, Guardian profiles, channel owners in that home, and the current Git repository's `.legion/configuration/project.json` when present. Home selection uses `--home`, `LEGION_HOME`, then the login home. |
 | `legion dismiss [--yes]` | Removes orchestration from the current repository. If a lease exists, dismissal requires its holder. Private state history is removed with the repository's orchestration files. |
 | `legion tool install --tool <id> [--method <winget-msi-or-zip>] [--yes]` | Shows the tool install plan. `--yes` applies it. The method override is Windows only. |
 
@@ -86,14 +87,15 @@ An ordinary limits read uses the last saved reading for each account. `running` 
 
 ## Configuration and guarantees
 
-- `<home>/.legion/configuration/personalisation.json` holds account and channel settings and the knowledge choice. `notes.md` in the same folder holds owner preferences in plain words. The default home is the login home. [Personalisation schema](plugins/legion/schemas/personalisation.schema.json)
+- `<home>/.legion/configuration/personalisation.json` holds account and channel settings and the knowledge choice. Each channel row names its owner in `channels[].guardian`. A Guardian can own one row per kind. `notes.md` in the same folder holds owner preferences in plain words. The default home is the login home. [Personalisation schema](plugins/legion/schemas/personalisation.schema.json)
 - `<home>/.legion/guardians/<id>/profile.md` holds a Guardian profile. The local `<repo>/.legion/guardian` file holds one Guardian ID and stays out of Git in both repository modes. An ID whose profile is missing counts as an empty assignment.
 - Repository `.legion/` contains `configuration/`, `scripts/`, `state/`, and local `docs/` and `temp/`. Private is the default and keeps its own Git history inside `.legion/`. Shared tracks configuration, scripts and state in the code repository. [Project schema](plugins/legion/schemas/project.schema.json)
 - `LEGION_LAUNCH_ID` is issued for overseer launches and supported [interactive account runs](docs/reference.md#modes). Start or resume through Legion to obtain a launch ID. The lease checks this ID. For Codex strategy writes, it checks the call's `threadId` or falls back to `CODEX_THREAD_ID` when available. With neither, a matching launch ID suffices for the write. An explicit take from a different Codex thread in the same launch transfers the lease to that thread.
 - Goals and backlog writes allow a free lease. They refuse an unreadable lease or a caller other than its holder. [Overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)
 - `LEGION_HOME` is a home path supplied to launched sessions. The hook uses it for home lookup. Lease identity, self-update and `validate` accept it as a fallback to explicit `--home`. For other CLI commands against an alternate home, pass `--home` explicitly.
-- The session hook reads the Guardian and repository from the receipt named by `LEGION_LAUNCH_ID`. In an orchestrated repository it reports the Guardian and profile path when the receipt matches the repository, or `No Guardian: this session was not started by legion here.` otherwise.
-- `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. Either marker alone blocks launch ID issuance and use, suppresses channel warnings in CLI status, and blocks MCP account status, limits and strategy writes. Members can read goals and backlog.
+- The session hook reads the Guardian, repository and `channel` from `<home>/.legion/run/<LEGION_LAUNCH_ID>.launch`. A Guardian receipt records the admitted channel ID in `channel`, with an empty string for console-only and pairing. A pairing launch supplies `LEGION_PAIRING=<id>` to Claude and leaves saved launch history intact. The account command strips inherited values of `LEGION_PAIRING`. In an orchestrated repository the hook reports the Guardian, profile path and connected channel or pairing ID when the receipt matches the repository. The pairing notice directs the agent to use `legion-telegram` to save the verified chat. Without a matching receipt the hook reports `No Guardian: this session was not started by legion here.`
+- A failed Claude receiver or an exhausted Codex bridge retry budget prints one warning on the overseer's stderr. The overseer session continues. Close and reopen the session to reconnect.
+- `LEGION_ROLE=member` with `LEGION_TASK` naming the task file marks a member for the startup hook. Either marker alone blocks launch ID issuance and use and blocks MCP account status, limits and strategy writes. Members can read goals and backlog. Member processes receive the empty `.none` state folder for each channel kind supported by their tool.
 - Worker processes have the owner's full user rights. Respect the assigned worktree and resume a conversation on its original account and repository. Repeatable setup and installation steps skip work that is already done.
 
 ## Errors and handling
@@ -105,6 +107,8 @@ An ordinary limits read uses the last saved reading for each account. `running` 
 | `Legion members cannot write strategy items` | Route the write to the overseer. |
 | `goal <title> has unclosed milestones; close or drop them first` | Close or drop the remaining milestones before retrying. |
 | ``Close this Legion session, run `legion update` from a terminal, then reopen Legion.`` | A plain Windows update from a registered session exits 1. Follow the message or use approved overseer self-update. |
+| `Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate.` | Launch, setup and a plain update exit 1 and leave owner data unchanged. Edit the rows by hand and run `legion validate`. It prints the same line first and also reports unrelated schema, Guardian profile and project file issues. |
+| `Guardian <g> is awake in <repo>; close that session first` | Close that Guardian's session, then retry. |
 | `Error: <source> points to the .legion folder "<folder>". Use its parent "<parent>" instead.` | Exit 1 for a recognised Legion data directory used as home. Pass its parent. `<source>` is `--home` or `LEGION_HOME`. |
 | `push check: ok` or one line per finding | A clean check exits 0. Findings exit 1. Resolve them before pushing. |
 

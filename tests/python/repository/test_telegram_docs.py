@@ -20,7 +20,7 @@ def test_send_examples_keep_distinct_targets_and_explicit_formats() -> None:
     assert [str(payload["chat_id"]) for payload in payloads] == ["123", "456"]
     assert [payload["format"] for payload in payloads] == ["markdownv2", "text"]
     assert payloads[0]["text"] == r"Connection test\."
-    usage = re.search(r"(?m)^legion telegram send .+$", send)
+    usage = re.search(r"(?m)^legion --home <session home> telegram send .+$", send)
     assert usage
     required = re.sub(r"\[[^\]]*\]", "", usage[0])
     assert re.search(r"(?:^|\s)--format\s", required)
@@ -35,5 +35,5 @@ def test_menu_commands_in_communication_and_the_skill_match_the_code() -> None:
     line = re.search(r"(?m)^A channel message that is exactly one menu command.*$", communication)
     assert line
     assert re.findall(r"`/(\w+)`", line[0]) == [item["command"] for item in _MENU_COMMANDS]
-    assert "legion telegram menu" in (SKILL / "references/connect.md").read_text(encoding="utf-8")
+    assert "legion --home <session home> telegram menu --channel <channel id>" in (SKILL / "references/connect.md").read_text(encoding="utf-8")
     assert "command menu" in (SKILL / "SKILL.md").read_text(encoding="utf-8")

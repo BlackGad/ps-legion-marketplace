@@ -64,7 +64,9 @@ When planning or finishing a goal or milestone, the overseer checks every parked
 
 ![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
 
-Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. Telegram works today, and more channels are coming. Just say "use Telegram" and the overseer walks you through it.
+Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. A Guardian can have its own Telegram channel. Legion connects that bot only to the admitted Guardian session. Just say "use Telegram" and the overseer walks you through it.
+
+If the terminal warns that the Telegram receiver stopped, close and reopen the session to reconnect.
 
 ## Knowledge
 

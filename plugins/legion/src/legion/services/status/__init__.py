@@ -11,25 +11,31 @@ from legion.services.repository._repository import (
     repository_mode,
 )
 from legion.services.installation import _knowledge_hub, _uv_tool
-from legion.services.status import _status
 from legion.services.strategy import StrategySummary, summary
 from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.services.lifecycle._catalog import load_catalog
 from legion.core._home import (
     legion_home,
+    same_path,
     scan_guardians,
     settings_path,
 )
-from legion.core._stop_event import awake_guardians
+from legion.core._launch_record import read_guardian_launch
+from legion.core._stop_event import awake_launches
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
-from legion.core._validate import load_descriptors, read_text
+from legion.core._validate import (
+    OLD_CHANNEL_ROWS,
+    load_descriptors,
+    read_text,
+    validate_text,
+)
 
 
 class SettingsState(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    state: Literal["ok", "missing", "unreadable", "invalid"]
+    state: Literal["ok", "missing", "unreadable", "invalid", "outdated"]
     path: str
 
 
@@ -55,7 +61,7 @@ class ChannelStatus(BaseModel):
 
     id: str
     kind: str
-    accounts: list[str]
+    guardian: str
 
 
 class RepositoryStatus(BaseModel):
@@ -72,6 +78,7 @@ class GuardianStatus(BaseModel):
 
     id: str
     awake_in: Optional[str] = None
+    channel: Optional[str] = None
 
 
 class KnowledgeStatus(BaseModel):
@@ -108,10 +115,15 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     home = legion_home(home)
     file = settings_path(home)
     settings = None
-    state: Literal["ok", "missing", "unreadable", "invalid"] = "ok"
+    state: Literal["ok", "missing", "unreadable", "invalid", "outdated"] = "ok"
     # Never expose broken settings or validation errors containing their values.
     try:
-        settings = PersonalisationSettings.model_validate_json(read_text(file))
+        text = read_text(file)
+        try:
+            settings = PersonalisationSettings.model_validate_json(text)
+        except ValueError:
+            issues = validate_text("personalisation", text, references=False)
+            state = "outdated" if issues and issues[0] == OLD_CHANNEL_ROWS else "invalid"
     except FileNotFoundError:
         state = "missing"
     except OSError:
@@ -138,7 +150,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     outlanders = [
         OutlanderStatus(tool=tool.id, config_dir=str(target[0]), legion_version=_targets.installed_version(target[0], tool)) for tool in tools if (target := _targets.outlander(home, tool)) is not None
     ]
-    warnings = _status.channel_warnings(settings, home, tools) if settings else []
+    warnings: list[str] = []
     handover_failure = _uv_tool.handover_failure(home)
     if handover_failure:
         warnings.append(handover_failure)
@@ -156,13 +168,19 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
             repository = repository.model_copy(update={"guardian": read_guardian(repo, home)})
         except (OSError, RepositoryError) as error:
             warnings.append(str(error))
-    awake = dict(awake_guardians(home)) if guardians else {}
+    awake = {guardian: (repo, launch_id) for guardian, repo, launch_id in awake_launches(home)} if guardians else {}
+    guardian_status = []
+    for guardian in guardians:
+        location, launch_id = awake.get(guardian, (None, ""))
+        receipt = read_guardian_launch(home, launch_id) if launch_id else None
+        channel = receipt.channel if receipt is not None and receipt.guardian == guardian and location and same_path(receipt.repo, Path(location)) else None
+        guardian_status.append(GuardianStatus(id=guardian, awake_in=location, channel=channel))
     return StatusReport(
         settings=SettingsState(state=state, path=str(file)),
         accounts=accounts,
         outlanders=outlanders,
-        channels=[ChannelStatus(id=channel.id, kind=channel.kind, accounts=channel.accounts) for channel in settings.channels] if settings else [],
-        guardians=[GuardianStatus(id=guardian, awake_in=awake.get(guardian)) for guardian in guardians],
+        channels=[ChannelStatus(id=channel.id, kind=channel.kind, guardian=channel.guardian) for channel in settings.channels] if settings else [],
+        guardians=guardian_status,
         repository=repository,
         knowledge=KnowledgeStatus(
             state="on" if knowledge else "declined" if knowledge is False else "off",

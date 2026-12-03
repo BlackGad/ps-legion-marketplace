@@ -145,16 +145,30 @@ def _live_registrations(home: Path) -> Iterator[tuple[psutil.Process, list[str]]
             yield entry
 
 
-def awake_guardians(home: Path) -> Iterator[tuple[str, str]]:
+def awake_launches(home: Path) -> Iterator[tuple[str, str, str]]:
     for _, lines in _live_registrations(home):
         if len(lines) == 6 and lines[3] != "member":
-            yield lines[4], lines[5]
+            yield lines[4], lines[5], lines[3]
+
+
+def awake_guardians(home: Path) -> Iterator[tuple[str, str]]:
+    for guardian, repo, _ in awake_launches(home):
+        yield guardian, repo
 
 
 def launch_process(home: Path, launch_id: str) -> psutil.Process | None:
     for process, lines in _live_registrations(home):
         if len(lines) >= 4 and lines[3] == launch_id:
             return process
+    return None
+
+
+def guardian_registration(home: Path, launch_id: str) -> tuple[psutil.Process, str, str, str] | None:
+    if not launch_id or launch_id == "member":
+        return None
+    for process, lines in _live_registrations(home):
+        if len(lines) == 6 and lines[3] == launch_id:
+            return process, lines[1], lines[4], lines[5]
     return None
 
 

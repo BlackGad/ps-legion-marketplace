@@ -17,7 +17,7 @@ from legion.core._home import (
     same_path,
     settings_path,
 )
-from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
+from legion.core._launch_record import LAUNCH_ID, PAIRING, read_guardian_launch
 from legion.core._lease_record import LeaseUnreadableError, read_lease
 from legion.core._plugin import PLUGIN_ROOT
 from legion.services.installation import _update
@@ -96,18 +96,24 @@ def mode_text(folder: Path, environment: Mapping[str, str]) -> str:
             lines.append(f'legion {update.available} is available (installed {update.installed}); say "update legion" to update.')
     except Exception:
         pass  # An update check failure keeps the mode guidance.
-    text = " ".join(lines) + "\n" + guardian_note(repo, configured_home, environment.get(LAUNCH_ID, ""))
+    text = " ".join(lines) + "\n" + guardian_note(repo, configured_home, environment.get(LAUNCH_ID, ""), environment.get(PAIRING, ""))
     hub = knowledge_hub(configured_home)
     return text if hub is None else f"{text}\n{hub_block(hub)}"
 
 
-def guardian_note(repo: Path, configured_home: str | None, launch_id: str) -> str:
+def guardian_note(repo: Path, configured_home: str | None, launch_id: str, pairing: str = "") -> str:
     if launch_id:
         try:
             home = Path(configured_home) if configured_home else Path.home()
             launch = read_guardian_launch(home, launch_id)
             if launch is not None and same_path(launch.repo, resolve_directory(repo)):
-                return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}"
+                if launch.channel:
+                    channel = f"Connected channel: {launch.channel}."
+                elif launch.lease.tool == "claude" and re.fullmatch(r"[a-z][a-z0-9-]*", pairing):
+                    channel = f"Pairing channel {pairing}: run /telegram:access, then send the bot a message. Use legion-telegram to save the verified chat."
+                else:
+                    channel = "Console only: no channel connected."
+                return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
         except (OSError, RuntimeError, ValueError):
             pass  # Keep the mode guidance if the home or Guardian path is unavailable.
     return NO_GUARDIAN

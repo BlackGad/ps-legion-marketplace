@@ -99,11 +99,13 @@ def test_project_rejects_json_types_the_schema_rejects(text: str, expected: str)
     assert problems(error) == [expected]
 
 
-def test_channel_accounts_must_be_unique() -> None:
-    text = json.dumps({"schemaVersion": 1, "agents": [], "channels": [{"id": "tg", "kind": "telegram", "target": "1", "accounts": ["a", "a"]}]})
+def test_channel_row_requires_one_guardian_and_rejects_accounts() -> None:
+    row = {"id": "tg", "kind": "telegram", "target": "1"}
+    text = json.dumps({"schemaVersion": 1, "agents": [], "channels": [row | {"accounts": ["a"]}]})
     with pytest.raises(ValidationError) as error:
         PersonalisationSettings.model_validate_json(text)
-    assert problems(error) == ["channels.0.accounts: Value error, items must be unique"]
+    assert problems(error) == ["channels.0.guardian: Field required", "channels.0.accounts: Extra inputs are not permitted"]
+    assert PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [row | {"guardian": "keeper"}]}).channels[0].model_dump() == row | {"guardian": "keeper"}
 
 
 def test_lts_index_zip_download_is_accepted() -> None:

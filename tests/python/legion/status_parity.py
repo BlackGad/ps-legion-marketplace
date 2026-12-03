@@ -16,7 +16,7 @@ def status_home(tmp_path: Path) -> tuple[Path, Path]:
             {
                 "schemaVersion": 1,
                 "agents": [{"id": "claude-a", "tool": "claude", "configDir": "~/.claude"}, {"id": "codex-a", "tool": "codex", "configDir": "~/.codex"}],
-                "channels": [{"id": "main", "kind": "telegram", "target": "123", "accounts": ["claude-a"]}],
+                "channels": [{"id": "main", "kind": "telegram", "target": "123", "guardian": "keeper"}],
             }
         ),
         encoding="utf-8",
