@@ -1,5 +1,5 @@
 ---
-covers: install.ps1, install.sh, plugins/legion/src/legion/services/lifecycle/*, plugins/legion/src/legion/services/installation/*, tests/repository/*
+covers: install.ps1, install.sh, plugins/legion/src/legion/services/lifecycle/*, plugins/legion/src/legion/services/installation/*, tests/python/repository/test_bootstrap.py
 os: both
 budget: 25
 ---

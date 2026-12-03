@@ -52,12 +52,10 @@ def test_gate_runs_ci_commands_in_order(gate_tools: GateTools, capsys: pytest.Ca
     run_gate, calls, environments, pwsh = gate_tools
     jobs = job_blocks((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))
     python_commands = re.findall(r"(?m)^      - run: (\S[^\n]+)$", jobs["python"])
-    bootstrap_commands = re.findall(r"(?m)^        run: (pwsh [^\n]+)$", jobs["unit"])
-    expected = [shlex.split(command) for command in [*python_commands, *bootstrap_commands]]
-    assert len(expected) == 5
+    expected = [shlex.split(command) for command in python_commands]
+    assert len(expected) == 4
     assert run_gate() == 0
-    assert calls[-1][0] == pwsh
-    assert [*calls[:-1], ["pwsh", *calls[-1][1:]]] == expected
+    assert calls == expected
     assert all(env["UV_PROJECT_ENVIRONMENT"] == str(REPO / ".legion/temp/python/env-gate") for env in environments)
     assert all(env["LEGION_TEST_PWSH"] == pwsh for env in environments)
     assert capsys.readouterr().out.splitlines() == [
@@ -65,7 +63,6 @@ def test_gate_runs_ci_commands_in_order(gate_tools: GateTools, capsys: pytest.Ca
         "== ruff format check",
         "== pyright",
         "== pytest",
-        "== tests/run.ps1",
         f"PASSED all checks in {REPO}",
     ]
 
@@ -187,7 +184,7 @@ def test_reusable_tests_checkout_the_requested_commit_with_read_only_permissions
     pinned_refs = [line for line in tests.splitlines() if line.strip().lower() == PINNED_REF.lower()]
     assert re.search(r"(?m)^    inputs:\n      sha:\s*$", tests, re.IGNORECASE), "reusable tests accept a sha input"
     assert not re.search(r"inputs\.ref", tests, re.IGNORECASE), "reusable tests must not resolve a moving ref input"
-    assert len(checkouts) == len(pinned_refs) == 2, "every test checkout uses the supplied sha or the triggering commit"
+    assert len(checkouts) == len(pinned_refs) == 1, "every test checkout uses the supplied sha or the triggering commit"
     assert job_name("gate", jobs["gate"]) == GATE_NAME, "gate displays exactly gate for ordinary PRs and a separate name for bot release PRs and reusable calls"
     for job_id, body in jobs.items():
         if job_id != "gate":

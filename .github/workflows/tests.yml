@@ -19,30 +19,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  unit:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, macos-15, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.sha || github.sha }}
-      - name: Parse the bootstrap with Windows PowerShell 5.1
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $errors = $null
-          [void][Management.Automation.Language.Parser]::ParseFile(
-            (Join-Path $env:GITHUB_WORKSPACE 'install.ps1'), [ref]$null, [ref]$errors)
-          if ($errors) { throw ($errors | Out-String) }
-      - shell: pwsh
-        run: pwsh -NoProfile -File tests/run.ps1
-
   python:
     strategy:
       fail-fast: false
@@ -115,20 +91,18 @@ jobs:
   gate:
     # Release PRs use the trusted commit status, including while PR runs await approval.
     name: ${{ (inputs.sha != '' || (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && startsWith(github.head_ref, 'release-please--'))) && 'release PR tests' || 'gate' }}
-    needs: [unit, python, pr-title]
+    needs: [python, pr-title]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - shell: pwsh
         env:
-          UNIT_RESULT: ${{ needs.unit.result }}
           PYTHON_RESULT: ${{ needs.python.result }}
           TITLE_RESULT: ${{ needs.pr-title.result }}
         run: |
           # pr-title is skipped on push and workflow_call runs; that counts as success
           $failed = @()
-          if ($env:UNIT_RESULT -ne 'success') { $failed += "unit: $env:UNIT_RESULT" }
           if ($env:PYTHON_RESULT -ne 'success') { $failed += "python: $env:PYTHON_RESULT" }
           if ($env:TITLE_RESULT -notin 'success', 'skipped') { $failed += "pr-title: $env:TITLE_RESULT" }
           if ($failed) {
