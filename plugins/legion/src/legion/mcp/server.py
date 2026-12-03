@@ -22,7 +22,7 @@ from pydantic import TypeAdapter
 
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
-from legion.core._run import is_member
+from legion.core._run import hidden_creation_flags, is_member
 from legion.services.limits import AccountLimits
 from legion.services.status import StatusReport
 from legion.services.strategy import StrategyError, Target
@@ -89,7 +89,7 @@ async def _run_child(arguments: list[str], home: Optional[Path], cwd: Optional[P
 # Starting is short; shielding it means a started child is always known to the cleanup of its caller.
 async def _start(command: list[str], cwd: Optional[Path], environment: dict[str, str]) -> tuple[Process, Optional[psutil.Process]]:
     with anyio.CancelScope(shield=True):
-        process = await anyio.open_process(command, stdin=subprocess.DEVNULL, cwd=cwd, env=environment)
+        process = await anyio.open_process(command, stdin=subprocess.DEVNULL, cwd=cwd, env=environment, creationflags=hidden_creation_flags())
         # Keep the identity from spawn: psutil checks it before signalling, so a reused pid is never hit.
         try:
             return process, psutil.Process(process.pid)

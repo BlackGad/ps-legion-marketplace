@@ -93,7 +93,7 @@ class Bench:
     def text(self) -> str:
         return "\n".join(self.lines)
 
-    def execute(self, command: list[str]) -> int:
+    def execute(self, command: list[str], *, interactive: bool = True) -> int:
         self.commands.append(command)
         if self.launch_error:
             raise self.launch_error

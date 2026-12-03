@@ -1366,6 +1366,7 @@ if "legion.services.lifecycle._self_update" in sys.orig_argv:
 import json
 import subprocess
 import sys
+import time
 
 fake_terminal = Path(__file__).with_name("wt.exe")
 if "--self" in sys.argv and fake_terminal.is_file():
@@ -1373,6 +1374,17 @@ if "--self" in sys.argv and fake_terminal.is_file():
 
 if "legion.services.lifecycle._self_update" in sys.orig_argv and fake_terminal.is_file():
     Path("terminal-env.json").write_text(json.dumps([os.environ["LEGION_HOME"], os.environ["FAKE_TERMINAL_VALUE"]]), encoding="utf-8")
+    if os.environ["FAKE_TERMINAL_SCENARIO"] == "terminal-error":
+        touch = Path.touch
+
+        def hold_ready_open(path, *args, **kwargs):
+            if path.name == "ready":
+                with path.open("ab"):
+                    time.sleep(0.5)
+            else:
+                touch(path, *args, **kwargs)
+
+        Path.touch = hold_ready_open
 
 start = subprocess.Popen.__init__
 
@@ -1621,8 +1633,9 @@ def assert_windows_worker_launch(repo: Path, home: Path, scenario: str | None) -
         assert json.loads((repo / "terminal-env.json").read_text(encoding="utf-8")) == [str(home), 'spaces "quotes"; %PATH%']
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows Terminal uses named mappings")
 def test_self_update_late_terminal_tab(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if sys.platform != "win32":
+        pytest.skip("Windows Terminal uses named mappings")
     lifecycle.enable("claude")
     lifecycle.install()
     lifecycle.add("claude")

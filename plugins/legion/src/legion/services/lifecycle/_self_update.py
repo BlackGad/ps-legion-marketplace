@@ -200,9 +200,9 @@ def _start_worker(home: Path, repo: Path, error_log: Path, arguments: list[str],
             shutil.copytree(sys.prefix, runtime, symlinks=sys.platform != "win32")
             python = runtime / python.relative_to(sys.prefix)
         command = _run.supervise_runtime(scratch / "worker.runtime", [str(python), "-c", _WORKER_BOOTSTRAP, str(error_log), __name__, str(ready), *arguments])
+        if _start_terminal_worker(repo, error_log, command, environment, ready):
+            return
         if sys.platform == "win32":
-            if _start_terminal_worker(repo, error_log, command, environment, ready):
-                return
             # The console opens minimized on the taskbar without taking focus.
             window = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=SW_SHOWMINNOACTIVE)
             process = subprocess.Popen(command, cwd=repo, env=environment, startupinfo=window, creationflags=subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_BREAKAWAY_FROM_JOB)
@@ -216,6 +216,8 @@ def _start_worker(home: Path, repo: Path, error_log: Path, arguments: list[str],
 
 
 def _start_terminal_worker(repo: Path, error_log: Path, command: list[str], environment: dict[str, str], ready: Path) -> bool:
+    if sys.platform != "win32":
+        return False
     # Keep the bootstrap runnable after scratch cleanup and avoid embedded double quotes in wt's argv.
     bootstrap = f"exec(bytes.fromhex('{_TERMINAL_BOOTSTRAP.encode().hex()}'))"
     tab = [str(repo), command[0], "-I", "-c", bootstrap, str(error_log)]
@@ -243,8 +245,8 @@ def _wait_for_worker(process: subprocess.Popen[bytes], ready: Path, *, terminal:
         if (not terminal and code is not None) or time.monotonic() >= deadline:
             raise TimeoutError("The self-update worker did not start")
         time.sleep(0.05)
-    # Cleanup after a timeout must never be mistaken for acknowledgment.
-    ready.rename(ready.with_suffix(".ack"))
+    # A separate acknowledgment works even if the worker still has ready open.
+    ready.with_suffix(".ack").touch()
     return True
 
 

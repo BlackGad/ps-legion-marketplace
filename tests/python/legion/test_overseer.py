@@ -922,8 +922,9 @@ def test_terminal_selection_and_literal_transport(repo: Path, home: Path, monkey
     accounts = fake_account(monkeypatch, 5)
     assert _overseer.start_launch(repo, launch, in_place=in_place) == 5
     if use_tab:
-        [(command, _kwargs)] = calls
+        [(command, options)] = calls
         assert command[0] == "wt.exe"
+        assert not (options.get("creationflags", 0) & 0x08000000)  # CREATE_NO_WINDOW
         assert "pwsh" not in str(command)
         payload = _overseer.Launch.model_validate_json(base64.urlsafe_b64decode(command[-1]))
         assert payload == launch
@@ -1128,12 +1129,12 @@ def test_bridge_start_uses_direct_python_logs_and_repo(home: Path, repo: Path, m
         calls.append((command, kwargs))
         return SimpleNamespace(pid=123)
 
-    monkeypatch.setattr(_overseer.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
     monkeypatch.setattr(_overseer.subprocess, "Popen", start)
     assert _overseer.start_bridge(launch, repo) is not None
     assert calls[0][0] == launch.bridge
     assert calls[0][1]["cwd"] == repo
-    assert calls[0][1].get("creationflags", 0) == 0
+    expected_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    assert calls[0][1].get("creationflags", 0) == expected_flags
     assert calls[0][1]["stdin"] == subprocess.DEVNULL
     assert calls[0][1]["stdout"].name == str(home / "bridge.log")
     assert calls[0][1]["stderr"].name == str(home / "bridge.err")

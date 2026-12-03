@@ -195,9 +195,12 @@ class ToolInstaller:
     def root(self, tool: str) -> Path:
         return self.home / ".legion" / "tools" / tool
 
-    # Run a program on the owner's terminal, so progress and prompts work; returns its exit code. A command that cannot start raises OSError.
-    def execute(self, command: list[str]) -> int:
-        return subprocess.run([shutil.which(command[0]) or command[0], *command[1:]], check=False).returncode
+    def execute(self, command: list[str], *, interactive: bool = True) -> int:
+        executable = shutil.which(command[0]) or command[0]
+        if sys.platform == "win32" and not interactive:
+            # Relay unattended installer progress without opening a console.
+            return run_command(executable, command[1:], progress=self.say).exit_code
+        return subprocess.run([executable, *command[1:]], check=False).returncode
 
     def fetch_text(self, url: str) -> str:
         try:
@@ -296,13 +299,13 @@ class ToolInstaller:
                     # Windows PowerShell 5.1 is on every Windows; the owner needs no PowerShell 7 for a vendor script.
                     "script": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(file)],
                 }
-                code = self.execute(commands[download.kind] + download.arguments)
+                code = self.execute(commands[download.kind] + download.arguments, interactive=False)
                 if code not in INSTALLER_SUCCESS_CODES:
                     raise ToolInstallError(f"{tool} installation command exited {code}")
         self.say(f"{tool}: installed; open a new terminal to refresh PATH")
 
     def run_checked(self, tool: str, command: list[str]) -> None:
-        code = self.execute(command)
+        code = self.execute(command, interactive=self.platform != "windows")
         if code != 0:
             raise ToolInstallError(f"{tool} installation command exited {code}")
 
@@ -350,7 +353,7 @@ class ToolInstaller:
             return 0
         if winget_available:
             try:
-                code = self.execute(command)
+                code = self.execute(command, interactive=False)
                 if code == 0:
                     return 0
                 self.say(f"winget failed (exit {code}).")

@@ -35,6 +35,10 @@ def terminal_accepts(arguments: Sequence[str]) -> bool:
     return all(";" not in argument for argument in arguments)
 
 
+def hidden_creation_flags() -> int:
+    return subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
 def is_member(environment: Mapping[str, str]) -> bool:
     return environment.get("LEGION_ROLE", "").lower() == "member" or bool(environment.get("LEGION_TASK"))
 
@@ -144,7 +148,7 @@ def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str
             cwd=cwd,
             start_new_session=sys.platform != "win32",
             # Suspended until it is in the job, so no process it starts can escape the timeout.
-            creationflags=subprocess.CREATE_NO_WINDOW | _CREATE_SUSPENDED if sys.platform == "win32" else 0,
+            creationflags=hidden_creation_flags() | (_CREATE_SUSPENDED if sys.platform == "win32" else 0),
         )
     except OSError:
         if report is not None:

@@ -13,8 +13,12 @@ from typing import TextIO
 # Base Python runs this file as a script without Legion installed.
 if __name__ == "__main__":
     _process = None
+    _HELPER_CREATION_FLAGS = 0
 else:
     from legion.core import _process
+    from legion.core._run import hidden_creation_flags
+
+    _HELPER_CREATION_FLAGS = hidden_creation_flags()
 
 if sys.platform == "win32":
     import _winapi
@@ -37,10 +41,11 @@ def start(command: list[str], cleanup: list[Path], *, purge: list[Path], log: Pa
             if command:
                 raise
             log = None
-    args = json.dumps([_parent_pids(), UV_WAIT_SECONDS, list(map(str, cleanup)), list(map(str, purge)), command, str(log) if log else None, (str(receipt[0]), receipt[1]) if receipt else None])
+    flags = _HELPER_CREATION_FLAGS
+    args = json.dumps([_parent_pids(), UV_WAIT_SECONDS, list(map(str, cleanup)), list(map(str, purge)), command, str(log) if log else None, (str(receipt[0]), receipt[1]) if receipt else None, flags])
     program = [python, "-I", "-c", code, args]
     if sys.platform == "win32":
-        subprocess.Popen(program, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)
+        subprocess.Popen(program, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | flags)
     else:
         subprocess.Popen(program, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
@@ -111,13 +116,13 @@ def purge_folder(path: Path) -> None:
             time.sleep(1)
 
 
-def _run(pids: list[int], timeout: float, command: list[str], cleanup: list[str], stream: TextIO) -> int:
+def _run(pids: list[int], timeout: float, command: list[str], cleanup: list[str], stream: TextIO, flags: int) -> int:
     try:
         deadline = time.monotonic() + timeout
         for pid in pids:
             _wait_for_exit(pid, deadline)
         if command:
-            result = subprocess.run(command, stdout=stream, stderr=stream, check=False)
+            result = subprocess.run(command, stdout=stream, stderr=stream, check=False, creationflags=flags)
             outcome = f"uv tool command exited {result.returncode}"
             print(f"\n{FAILURE_PREFIX} {outcome}" if result.returncode else f"\n{outcome}", file=stream, flush=True)
             return result.returncode
@@ -135,13 +140,13 @@ def _run(pids: list[int], timeout: float, command: list[str], cleanup: list[str]
 
 
 def main() -> int:
-    pids, timeout, cleanup, purge, command, log, receipt = json.loads(sys.argv[1])
+    pids, timeout, cleanup, purge, command, log, receipt, flags = json.loads(sys.argv[1])
     with ExitStack() as files:
         try:
             stream = files.enter_context(open(log or os.devnull, "a", encoding="utf-8"))
         except OSError:
             stream = files.enter_context(open(os.devnull, "a", encoding="utf-8"))
-        result = _run(pids, timeout, command, cleanup, stream)
+        result = _run(pids, timeout, command, cleanup, stream, flags)
         if not result and receipt:
             path, content = receipt
             try:
