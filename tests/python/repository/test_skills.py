@@ -307,6 +307,7 @@ def test_finalisation_prompts_share_the_methodology_kiss_rules() -> None:
 
 
 KNOWLEDGE_GATE = "LEGION KNOWLEDGE GATE - Reflect"
+WAITING_GATE = "STOPPED - WAITING FOR YOU"
 
 
 def test_finalisation_method_ends_with_reflection() -> None:
@@ -349,6 +350,13 @@ def test_the_knowledge_gate_layout_has_one_home() -> None:
     assert '<a id="knowledge-gate"></a>' in communication
     for label in ("**Verdict**", "**What we learned**", "**What changes**", "**Why keep it**"):
         assert label in communication, label
+
+
+def test_the_waiting_gate_layout_has_one_home() -> None:
+    homes = [path.relative_to(SKILLS).as_posix() for path in SKILLS.glob("legion-*/**/*.md") if "/baseline/" not in path.as_posix() and WAITING_GATE in path.read_text(encoding="utf-8")]
+    assert homes == ["legion-overseer/references/communication.md"]
+    assert '<a id="waiting-gate"></a>' in read("legion-overseer/references/communication.md")
+    assert "communication.md#waiting-gate" in read("legion-overseer/SKILL.md")
 
 
 def test_knowledge_filing_points_to_reflect() -> None:
