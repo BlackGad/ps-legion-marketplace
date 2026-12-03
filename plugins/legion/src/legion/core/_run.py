@@ -128,13 +128,13 @@ def bound_commands(seconds: float, report: CommandReport | None = None, total_se
         _command_budget.reset(token)
 
 
-def _within_deadline(limit: float, deadline: float | None) -> float:
+def _remaining(deadline: float | None) -> float | None:
     if deadline is None:
-        return limit
+        return None
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise CommandTimeoutError("Commands ran out of time")
-    return min(limit, remaining)
+    return remaining
 
 
 def _native_command(command: str, arguments: Sequence[str]) -> str | list[str]:
@@ -181,7 +181,8 @@ def run_command(
 ) -> RunResult:
     limit, report, deadline = _command_budget.get()
     if limit is not None:
-        limit = _within_deadline(limit, deadline)
+        remaining = _remaining(deadline)
+        limit = limit if remaining is None else min(limit, remaining)
         timeout = limit if timeout is None else min(timeout, limit)
         progress = None
     if progress is not None and timeout is not None:
@@ -231,6 +232,8 @@ def run_command(
         report(display_command([command, *arguments]), result)
     if timed_out and limit is not None:
         raise CommandTimeoutError("Child command timed out")
+    # A command that returned after the total deadline still ends the check with the timeout.
+    _remaining(deadline)
     return result
 
 

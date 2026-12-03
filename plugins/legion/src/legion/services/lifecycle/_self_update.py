@@ -98,6 +98,13 @@ class RelaunchError(Exception):
     pass
 
 
+# Keep the tool name and its operation; the executable's folder would dominate the line.
+def _short(words: str) -> str:
+    quote = words[0] if words[:1] in {'"', "'"} else ""
+    program, _, operation = words.partition(quote + " ")
+    return f"{Path(program.lstrip(quote)).stem} {operation}".strip()
+
+
 def _timeout(default: float) -> float:
     try:
         seconds = float(os.environ.get("LEGION_SELF_UPDATE_TIMEOUT", default))
@@ -171,7 +178,7 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
 
     def checked(words: str, result: _run.RunResult | None) -> None:
         if result is not None and not result.timed_out:
-            click.echo(f"checked: {words}")
+            click.echo(f"checked: {_short(words)}")
 
     try:
         with _lifecycle.saved_path(), _run.bound_commands(_timeout(COMMAND_SECONDS), checked, _timeout(PREVIEW_SECONDS)):

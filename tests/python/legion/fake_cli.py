@@ -46,6 +46,14 @@ def stall(path: Path) -> None:
             raise
 
 
+def slow_listing() -> None:
+    record = os.environ.get("FAKE_CLI_LIST_RECORD")
+    if record:
+        # One file per listing, so a test can check that none outlives the command.
+        Path(record, f"{os.getpid()}.json").write_text(json.dumps([os.getpid(), psutil.Process().create_time()]), encoding="ascii")
+    time.sleep(float(os.environ.get("FAKE_CLI_LIST_DELAY", "0")))
+
+
 def plugin_root(tool: str, folder: Path, plugin: str = PLUGIN) -> Path:
     name, market = plugin.split("@")
     if tool == "copilot":
@@ -179,7 +187,7 @@ def main(tool: str, args: list[str]) -> int:
     markets: dict[str, str | dict[str, str]] = state["marketplaces"]
     installed: list[str] = state["plugins"]
     if verb == "list":
-        time.sleep(float(os.environ.get("FAKE_CLI_LIST_DELAY", "0")))
+        slow_listing()
         assert operands == (["--json"] if marketplace or tool == "claude" else []), args
         if marketplace:
             rows = [{"name": name, **(root if isinstance(root, dict) else {"root": root})} for name, root in markets.items()]

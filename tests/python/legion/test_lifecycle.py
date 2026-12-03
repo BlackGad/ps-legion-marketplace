@@ -3,6 +3,7 @@
 import json
 import mmap
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1307,7 +1308,8 @@ def test_self_update_check_shows_progress_before_queueing(lifecycle: Lifecycle, 
         assert launcher.wait(timeout=45) == 0
     output = request.read_text(encoding="utf-8")
     assert "queued" in output
-    assert "checked: " in output
+    assert re.search(r"^checked: \w+ plugin list( \S+)*$", output, re.MULTILINE)
+    assert str(lifecycle.home) not in output
     assert output.index("Checking installed tools for changes...") < output.index("checked: ") < output.index("queued")
     await_update_result(self_update_repo / ".legion/temp/self-update.log", "timed out waiting for the replacement lease", time.monotonic() + 55)
 
@@ -1321,15 +1323,24 @@ def test_self_update_check_stops_early_when_listings_are_slow(lifecycle: Lifecyc
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
     monkeypatch.setenv("FAKE_OVERSEER_ALLOW_UPDATE_FAILURE", "1")
     lifecycle.publish_update()
-    # Each listing stays under the per-command bound; only the total deadline can stop the check.
-    monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "3")
+    # Each listing takes 2 seconds, far under its own bound of 6; only the total deadline of 6 can stop the check.
+    listings = self_update_repo.parent / "listings"
+    listings.mkdir()
+    monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "6")
     monkeypatch.setenv("FAKE_CLI_LIST_DELAY", "2")
+    monkeypatch.setenv("FAKE_CLI_LIST_RECORD", str(listings))
     request = self_update_repo / "self-update-request.txt"
     with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=self_update_repo, stdin=subprocess.DEVNULL) as launcher:
         try:
             output = await_update_result(request, "timed out while checking for changes. The overseer is still running.", time.monotonic() + 45)
             assert output.index("Checking installed tools for changes...") < output.index("timed out")
+            assert output.count("checked: ") >= 2
             assert "queued" not in output
+            started = [json.loads(row.read_text(encoding="ascii")) for row in listings.iterdir()]
+            assert len(started) > output.count("checked: ")
+            for pid, created in started:
+                with suppress(psutil.NoSuchProcess):
+                    assert psutil.Process(pid).create_time() != created, f"listing {pid} is still running"
             assert launcher.poll() is None
             assert not (lifecycle.home / ".legion/run/stop").exists()
             assert not (lifecycle.home / ".legion/run/self-update.lock").exists()
