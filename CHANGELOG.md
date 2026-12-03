@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.2](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.31.1...v0.31.2) (2026-12-03)
+
+
+### Fixes
+
+* **update:** show progress and stop a slow self-update check early ([#174](https://github.com/BlackGad/ps-legion-marketplace/issues/174)) ([9fede0e](https://github.com/BlackGad/ps-legion-marketplace/commit/9fede0e21e5959ef2250abccd2c01cb1f008eaf1))
+
 ## [0.31.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.31.0...v0.31.1) (2026-12-03)
 
 
