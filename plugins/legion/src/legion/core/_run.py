@@ -112,7 +112,7 @@ class RunResult(BaseModel):
     timed_out: bool
 
 
-CommandReport = Callable[[str, RunResult | None], None]
+CommandReport = Callable[[Sequence[str], RunResult | None], None]
 _command_budget: ContextVar[tuple[float | None, CommandReport | None, float | None]] = ContextVar("command_budget", default=(None, None, None))
 
 
@@ -164,7 +164,7 @@ def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str
         )
     except OSError:
         if report is not None:
-            report(display_command([command, *arguments]), None)
+            report([command, *arguments], None)
         raise
 
 
@@ -229,7 +229,7 @@ def run_command(
             _close_job(job)
     result = RunResult(exit_code=process.returncode if limit is not None or not timed_out else -1, output=_text(output), error=_text(error), timed_out=timed_out)
     if report is not None:
-        report(display_command([command, *arguments]), result)
+        report([command, *arguments], result)
     if timed_out and limit is not None:
         raise CommandTimeoutError("Child command timed out")
     # A command that returned after the total deadline still ends the check with the timeout.

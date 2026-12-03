@@ -1314,6 +1314,28 @@ def test_self_update_check_shows_progress_before_queueing(lifecycle: Lifecycle, 
     await_update_result(self_update_repo / ".legion/temp/self-update.log", "timed out waiting for the replacement lease", time.monotonic() + 55)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not allow quotes in folder names")
+def test_self_update_check_progress_handles_quotes_in_executable_folder(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool_folder = lifecycle.bin_dir.with_name("tools' bin")
+    lifecycle.bin_dir.rename(tool_folder)
+    monkeypatch.setenv("PATH", os.pathsep.join((str(tool_folder), str(Path(TEST_GIT).parent))))
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(tool_folder))
+    lifecycle.enable("claude")
+    lifecycle.install()
+    lifecycle.add("claude")
+    fake_update_http(lifecycle, monkeypatch)
+    monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
+    monkeypatch.setenv("FAKE_RELAUNCH_PROMPT", "1")
+    monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "10")
+    lifecycle.publish_update()
+    request = self_update_repo / "self-update-request.txt"
+    with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=self_update_repo, stdin=subprocess.DEVNULL) as launcher:
+        assert launcher.wait(timeout=45) == 0
+    output = request.read_text(encoding="utf-8")
+    assert re.search(r"^checked: claude plugin list$", output, re.MULTILINE)
+    await_update_result(self_update_repo / ".legion/temp/self-update.log", "timed out waiting for the replacement lease", time.monotonic() + 55)
+
+
 def test_self_update_check_stops_early_when_listings_are_slow(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for tool in ("claude", "codex", "copilot"):
         lifecycle.enable(tool)
