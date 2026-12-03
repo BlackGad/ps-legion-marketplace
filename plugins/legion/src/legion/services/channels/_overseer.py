@@ -251,9 +251,17 @@ def _ask_guardian(home: Path) -> tuple[str, str | None]:
             click.echo(f"{number}) {guardian}")
         create = len(guardians) + 1
         click.echo(f"{create}) Create a new Guardian")
-        choice = click.prompt("Assign an existing Guardian to this repository, or create a new one?", type=click.IntRange(1, create))
-        if choice != create:
-            return guardians[choice - 1], None
+        while True:
+            answer = click.prompt(f"Type the number of a Guardian to assign, or {create} to create a new one", default="", show_default=False).strip()
+            try:
+                choice = int(answer) if answer.isdecimal() else 0
+            except ValueError:
+                choice = 0
+            if choice == create:
+                break
+            if 1 <= choice < create:
+                return guardians[choice - 1], None
+            click.echo(f"Type a number from 1 to {create}.")
     guardian = click.prompt("Guardian id").strip()
     _home.check_guardian_id(guardian)
     name = click.prompt("Display name", default="", show_default=False).strip()
