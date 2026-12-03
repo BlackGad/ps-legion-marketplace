@@ -1316,9 +1316,11 @@ def test_self_update_check_shows_progress_before_queueing(lifecycle: Lifecycle, 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows does not allow quotes in folder names")
 def test_self_update_check_progress_handles_quotes_in_executable_folder(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git = TEST_GIT
+    assert git
     tool_folder = lifecycle.bin_dir.with_name("tools' bin")
     lifecycle.bin_dir.rename(tool_folder)
-    monkeypatch.setenv("PATH", os.pathsep.join((str(tool_folder), str(Path(TEST_GIT).parent))))
+    monkeypatch.setenv("PATH", os.pathsep.join((str(tool_folder), str(Path(git).parent))))
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(tool_folder))
     lifecycle.enable("claude")
     lifecycle.install()
