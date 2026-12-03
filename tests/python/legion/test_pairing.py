@@ -311,15 +311,20 @@ def test_two_second_runs_cannot_share_the_folder(
     prepared(other, "second")
     configure(home)
     release = hold_receiver(record)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        pairing = pool.submit(run, words(home, repo))
+
+    def competing() -> None:
         try:
             wait_for_record(record)
             assert run(words(home, other, "second")) == 1
             assert capsys.readouterr().err.splitlines() == ["channel bot is being paired in another session"]
         finally:
             release.touch()
-        assert pairing.result(timeout=20) == 0
+
+    # The pairing runs in the main thread, where the launcher may install signal handlers.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        checks = pool.submit(competing)
+        assert run(words(home, repo)) == 0
+        checks.result(timeout=20)
     assert run(words(home, other, "second")) == 0
 
 
@@ -335,8 +340,8 @@ def test_channel_add_from_the_pairing_session_completes(
     prepared(other, "second")
     configure(home)
     release = hold_receiver(record)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        pairing = pool.submit(run, words(home, repo))
+
+    def competing() -> None:
         try:
             wait_for_record(record)
             assert run(added(home)) == 0
@@ -344,7 +349,12 @@ def test_channel_add_from_the_pairing_session_completes(
             assert "channel bot already exists" in capsys.readouterr().err.splitlines()
         finally:
             release.touch()
-        assert pairing.result(timeout=20) == 0
+
+    # The pairing runs in the main thread, where the launcher may install signal handlers.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        checks = pool.submit(competing)
+        assert run(words(home, repo)) == 0
+        checks.result(timeout=20)
     assert run(["--home", str(home), "--repo", str(repo), "--account", "claude-a"]) == 0
     child = json.loads(record.read_text(encoding="utf-8"))
     assert child["receipt"]["channel"] == "bot"
