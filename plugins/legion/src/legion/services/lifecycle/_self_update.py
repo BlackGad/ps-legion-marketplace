@@ -41,6 +41,7 @@ START_FAILURE = "Legion self-update failed before stopping the overseer. Read th
 ERRORS = (*_lifecycle.ERRORS, _channel.ChannelError, _overseer.OverseerError, _repository.RepositoryError, _lease.LeaseError, psutil.Error, ValueError)
 SW_SHOWMINNOACTIVE = 7  # Windows: show minimized, keep the active window
 COMMAND_SECONDS = 180.0
+PREVIEW_SECONDS = 90.0
 LEASE_SECONDS = 90.0
 TELEGRAM_SECONDS = 30.0
 
@@ -166,8 +167,14 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
     uv = _uv_tool.find_uv()
     if uv is None:
         raise ValueError(_uv_tool.UV_MISSING)
+    click.echo("Checking installed tools for changes...")
+
+    def checked(words: str, result: _run.RunResult | None) -> None:
+        if result is not None and not result.timed_out:
+            click.echo(f"checked: {words}")
+
     try:
-        with _lifecycle.saved_path(), _run.bound_commands(_timeout(COMMAND_SECONDS)):
+        with _lifecycle.saved_path(), _run.bound_commands(_timeout(COMMAND_SECONDS), checked, _timeout(PREVIEW_SECONDS)):
             preview = _lifecycle.plan(home, "update", source=source, source_explicit=source_explicit, ref=ref, dry_run=True, self_update=True)
             installed = _uv_tool.running_from_tool(uv) if preview.steps else False
     except _run.CommandTimeoutError:

@@ -179,6 +179,7 @@ def main(tool: str, args: list[str]) -> int:
     markets: dict[str, str | dict[str, str]] = state["marketplaces"]
     installed: list[str] = state["plugins"]
     if verb == "list":
+        time.sleep(float(os.environ.get("FAKE_CLI_LIST_DELAY", "0")))
         assert operands == (["--json"] if marketplace or tool == "claude" else []), args
         if marketplace:
             rows = [{"name": name, **(root if isinstance(root, dict) else {"root": root})} for name, root in markets.items()]
