@@ -1,3 +1,9 @@
+# The PowerShell side of the install.ps1 bootstrap tests.
+#
+# It dot-sources install.ps1 -NoRun, replaces downloads and uv calls with fakes and prints what happened.
+# The tests write it to the scratch folder and run it in each PowerShell.
+
+HARNESS = r"""
 # Runs the root bootstrap with fakes in the PowerShell that runs this file (5.1 or 7): no network, no real uv.
 param([string]$Installer, [string]$Mode, [string]$Scratch, [string]$Archive)
 $ErrorActionPreference = 'Stop'
@@ -101,6 +107,20 @@ function Show-Result {
 
 $parameters = @{ Yes = [switch]$true; HomeRoot = $Scratch }
 switch ($Mode) {
+    'arguments' {
+        $all = @{ Source = 'owner/repo'; Ref = 'main'; HomeRoot = 'C:\h'; DryRun = $true; Yes = $true }
+        Write-Output ('install=' + (@(Get-InstallArguments -Parameters $all) -join '|'))
+        $all.Update = $true
+        Write-Output ('update=' + (@(Get-InstallArguments -Parameters $all) -join '|'))
+        $all.Update = $false
+        $all.Uninstall = $true
+        Write-Output ('uninstall=' + (@(Get-InstallArguments -Parameters $all) -join '|'))
+        $all.Purge = $true
+        Write-Output ('purge=' + (@(Get-InstallArguments -Parameters $all) -join '|'))
+        Write-Output ('default=' + (@(Get-InstallArguments -Parameters @{}) -join '|'))
+        Write-Output "home=$HOME"
+        return
+    }
     'checkout' { Invoke-InstallBootstrap -Parameters $parameters -CheckoutRoot (Join-Path $Scratch 'checkout') }
     'remote' { Invoke-InstallBootstrap -Parameters $parameters -CheckoutRoot '' }
     'remote-main' { $parameters.Ref = 'main'; Invoke-InstallBootstrap -Parameters $parameters -CheckoutRoot '' }
@@ -202,3 +222,4 @@ switch ($Mode) {
     default { throw "unknown mode $Mode" }
 }
 Show-Result
+"""
