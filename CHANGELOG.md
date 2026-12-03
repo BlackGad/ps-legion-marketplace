@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.30.0...v0.31.0) (2026-12-03)
+
+
+### Features
+
+* **overseer:** mark a stop for the owner with a waiting gate ([#169](https://github.com/BlackGad/ps-legion-marketplace/issues/169)) ([e556ab4](https://github.com/BlackGad/ps-legion-marketplace/commit/e556ab4be6e7ce4287106db4ed53fe2a25279c64))
+
 ## [0.30.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.29.1...v0.30.0) (2026-12-03)
 
 
