@@ -36,6 +36,7 @@ from legion.core._lease_record import Lease
 from legion.services.limits.limit_probes import LimitRow
 from legion.services import limits as limits_service
 
+TELEGRAM_SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> to pair on Claude, save the token in the named file, then run it again"
 THREAD = "12345678-1234-1234-1234-123456789abc"
 
 
@@ -298,7 +299,7 @@ def test_missing_token_file_refuses_for_claude_and_codex_naming_the_file(
 
     monkeypatch.setattr(subprocess, "Popen", child)
     assert run(["--home", str(home), "--repo", str(unassigned_repo), "--guardian", "fixture", "--account", f"{tool}-a"]) == 1
-    setup = "configure the fixture" if kind != "telegram" else ("run /telegram:configure in that session" if tool == "claude" else "pair the bot on Claude first")
+    setup = TELEGRAM_SETUP if kind == "telegram" else "configure the fixture"
     assert capsys.readouterr().err.splitlines() == [f"{token} is missing; {setup}"]
     assert not token.parent.exists()
     assert not (unassigned_repo / ".legion/guardian").exists()
@@ -364,7 +365,7 @@ def test_self_update_refuses_missing_selected_token_before_starting_worker(
     capsys.readouterr()
     with _stop_event.registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="fixture", repo=_overseer.repo_key(repo)):
         assert run(["--home", str(home), "update", "--self", "--yes"]) == 1
-    assert capsys.readouterr().err.splitlines() == [f"Error: {token} is missing; pair the bot on Claude first"]
+    assert capsys.readouterr().err.splitlines() == [f"Error: {token} is missing; {TELEGRAM_SETUP}"]
     assert not (repo / ".legion/temp/self-update.log").exists()
     assert not recording_account.exists()
 
@@ -428,8 +429,8 @@ def test_guardian_menu_retries_with_a_number_hint(unassigned_repo: Path, home: P
     ("answers", "question", "code"),
     [
         ("sentinel\nSentinel\n", "Persona and tone", 1),
-        ("sentinel\nSentinel\nKeep it short.\n", "Which account leads?", 1),
-        ("sentinel\nSentinel\nKeep it short.\n3\nn\n", "Set it up (private)?", 0),
+        ("sentinel\nSentinel\nKeep it short.\n1\n", "Which account leads?", 1),
+        ("sentinel\nSentinel\nKeep it short.\n1\n3\nn\n", "Set it up (private)?", 0),
     ],
 )
 def test_declining_fast_start_leaves_an_unprepared_repo_untouched(

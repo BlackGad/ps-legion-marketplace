@@ -22,7 +22,7 @@ from legion.core._home import create_guardian, settings_path
 if sys.platform == "win32":
     import _winapi
 
-SETUP = "run /telegram:configure in that session"
+SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> to pair on Claude, save the token in the named file, then run it again"
 GIT = shutil.which("git")
 REMOVE = ["remove", "--id", "my-telegram"]
 

@@ -1,6 +1,6 @@
 # Installation
 
-Claude is the tool that sets a bot up and pairs it; read its tool skill. Codex-only setup is not supported yet: the bot is set up and paired once on a Claude account, and Codex then uses it (see Codex below). Check what is ready without starting a CLI: `legion channel check --kind telegram --account <id>...` reports Bun and the Telegram plugin folder for each account. Never inspect credential files.
+Pair a bot once on an eligible interactive Claude account, then use it on Claude or Codex. Read the Claude tool skill. Run `legion channel check --kind telegram --account <id>...` to check Bun and the Telegram plugin folder for each account. Never inspect credential files.
 
 Deduplicate setup by kind/account, and installation by normalized config folder. Preview only missing work. One owner yes covers the shown helper and plugin actions. Decline makes no changes. Repeat completed work prints `skip: <what> (already done)`.
 
@@ -18,7 +18,7 @@ Inside the chosen Claude account, after approval:
 /plugin install telegram@claude-plugins-official
 ```
 
-The CLI owns plugin updates. Channel setup runs through `legion channel`. A plain Legion uninstall retains channel plugins and state.
+The CLI owns plugin updates. Follow the [two-step pairing flow](connect.md) after installation. A plain Legion uninstall retains channel plugins and state.
 
 ## Codex
 

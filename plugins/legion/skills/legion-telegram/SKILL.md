@@ -15,12 +15,12 @@ Choose supported accounts. Check what is already ready. Preview missing work and
 
 Guide the owner through [connection](references/connect.md). The owner handles secrets and pairing alone. Never request or inspect credentials.
 
-Each Guardian can own one Telegram channel. To set up its bot, tell the owner in plain words:
+Each Guardian can own one Telegram channel. Guide the owner through these steps using the connection reference.
 
-1. Ask BotFather for a new bot (`/newbot`) and copy its token.
-2. Set up the bot in the folder for that channel.
-3. In that session, the owner runs `/telegram:configure`, pastes the token, then pairs with `/telegram:access`.
-4. Save the verified destination for the Guardian. Its overseer session can then connect the bot.
+1. Ask BotFather for a new bot and start pairing to get the path of its bot file.
+2. Have the owner save the token privately in that file, then repeat the pairing launch to open Claude.
+3. Have the owner message the bot and approve their pairing in Claude. Use a new incoming message to verify the destination.
+4. Save the verified destination for the Guardian and set the menu. Close the pairing session before connecting the bot in an overseer session.
 
 Launch details are in [bot folder](references/bot-folder.md). Foundry sessions are console-only.
 

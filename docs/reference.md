@@ -214,6 +214,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion goals list` / `legion goals show <id-or-title-part>` | List goals with the current goal and milestone expanded, or show one goal with its milestones and queue. Both accept `--json` and `--all` |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests, ordered first, or show one. Both accept `--json` and `--all` |
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the repository's Guardian session. Choose a Guardian on first launch, or pass `--guardian` to assign an existing one. `--channel` confirms a channel the Guardian owns and the tool supports. `--no-channel` starts console-only. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md) |
+| `legion --guardian <g> --pair <id> [--kind <kind>]` | Pair a new channel for a Guardian with an interactive Claude account. `--kind` defaults to `telegram`. Use the repository's existing assignment to omit `--guardian`. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose which account leads the overseer. Use only one channel selector form. |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
 | `legion limits [--id <id>] [--json]` | Show live members and the last usage reading with its age. Repeat `--id` to select accounts. JSON requires explicit IDs |
@@ -291,6 +292,12 @@ Manage accounts through the account's tool skill. See the shared [terms](../plug
 Run `legion check push --repo . --base <ref>` before pushing. Use a ref or commit that refers to the last commit you want to exclude. The command checks each commit in `<ref>..HEAD` for `Co-Authored-By:` trailers, `Generated with` footers, and an author email different from the repository's effective `git config user.email`. Add `--body <file>` to check the proposed pull request body for the same footer before publishing it.
 
 The check is read-only. It prints one line per finding and exits 1 if it finds any. A clean check prints `push check: ok` and exits 0. Set `user.email` before running the check.
+
+### Pairing Telegram
+
+When first assigning a Guardian without a Telegram binding, Legion offers console-only or Telegram pairing if an eligible Claude account is available. From a terminal in the repository, `legion --guardian <g> --pair <id>` enters the same flow. Use a new channel ID and a Claude subscription account. Close the Guardian's running session before pairing.
+
+The first run creates the bot folder and prints the path to its `.env`. Save the BotFather token privately in that file as `TELEGRAM_BOT_TOKEN=<token>`, then repeat the command with the same ID and home. In the Claude session that opens, approve your private chat with `/telegram:access`. Send another message so the overseer can verify the chat ID, save the Guardian's binding and set the menu. Close the pairing session, then launch with `--channel <id>` to connect the verified bot. [Telegram connection steps](../plugins/legion/skills/legion-telegram/references/connect.md)
 
 ### Telegram command menu
 

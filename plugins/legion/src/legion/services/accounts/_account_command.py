@@ -12,6 +12,7 @@ from legion.core._home import (
     home_path,
     owner_path_safe,
 )
+from legion.core._launch_record import PAIRING
 from legion.core._run import launch_environment
 from legion.core._settings_models import Agent, ChannelDescriptor
 from legion.core._validate import load_descriptors
@@ -56,7 +57,7 @@ def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | 
     tool = get_tool(agent.tool)
     program, prefix = command_prefix(target(agent, tool, home))
     environment = {"LEGION_HOME": str(full_path(home))}
-    clear: list[str] = []
+    clear = [PAIRING]
     for descriptor in load_descriptors(ChannelDescriptor, "channel.json"):
         states = descriptor.state or {}
         for state in states.values():

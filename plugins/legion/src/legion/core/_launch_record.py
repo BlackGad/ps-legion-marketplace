@@ -10,6 +10,7 @@ from legion.core._home import check_guardian_id, resolve_directory, run_folder
 from legion.core._lease_record import Lease
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
+PAIRING = "LEGION_PAIRING"
 
 
 @dataclass(frozen=True)
