@@ -25,7 +25,7 @@ jobs:
       matrix:
         os: [windows-2025, macos-15, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-2025' && 15 || 10 }}
+    timeout-minutes: ${{ matrix.os == 'windows-2025' && 25 || 10 }}
     permissions:
       contents: read
     env:

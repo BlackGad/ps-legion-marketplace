@@ -43,7 +43,8 @@ def runtime(request: pytest.FixtureRequest, pwsh_path: Path) -> str:
 
 
 def windows_powershell_environment() -> dict[str, str]:
-    # Only the stock modules: an inherited or per-user module folder must not change what 5.1 does.
+    # Supplies the stock module folder, so an inherited or per-user module path does not change what 5.1 loads.
+    # It does not control every folder 5.1 searches.
     modules = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/Modules"
     return {**os.environ, "PSModulePath": str(modules)}
 
@@ -157,9 +158,9 @@ def test_bootstrap_parses_and_stays_plain(runtime: str) -> None:
     done = subprocess.run([runtime, "-NoProfile", "-Command", command], env={**os.environ, "BOOTSTRAP": str(BOOTSTRAP)}, capture_output=True, text=True, timeout=TIMEOUT, check=False)
     assert done.stdout.strip() == "0", done.stdout + done.stderr
     shell = SHELL_BOOTSTRAP.read_text(encoding="utf-8")
-    assert not re.search("pwsh|PowerShell", shell), "install.sh never mentions PowerShell"
+    assert not re.search("pwsh|PowerShell", shell, re.IGNORECASE), "install.sh never mentions PowerShell"
     text = BOOTSTRAP.read_text(encoding="utf-8")
-    assert "pwsh" not in text, "install.ps1 never asks for pwsh"
+    assert "pwsh" not in text.lower(), "install.ps1 never asks for pwsh"
     assert not re.search(r"\?\?|\?\.|\s\?\s", text), "install.ps1 uses no PowerShell 7 syntax"
 
 
@@ -201,7 +202,7 @@ def test_bootstrap_downloads_the_right_branch(pwsh_path: Path, scratch: Scratch)
     assert "uv:--ref" in scratch.run(runtime, "remote-main").lines, "main reaches legion install as --ref main"
     result = scratch.run(runtime, "no-release")
     assert "could not find the latest release; try again or run with main" in " ".join(result.lines), "The failure says what to do"
-    assert "uv:run" not in result.lines, "uv never runs after a failed download"
+    assert not result.like("uv:run"), "uv never runs after a failed download"
 
 
 def test_remote_bootstrap_dry_run(runtime: str, scratch: Scratch) -> None:
@@ -220,6 +221,13 @@ def test_remote_bootstrap_dry_run(runtime: str, scratch: Scratch) -> None:
     assert not (scratch.root / ".legion").exists(), "The dry run leaves the Legion home absent"
 
 
+def kill_tree(process: subprocess.Popen[bytes]) -> None:
+    # Ends the bootstrap and any child it started, so a failed test leaves nothing running.
+    if ON_WINDOWS:
+        subprocess.run([str(Path(os.environ["SYSTEMROOT"]) / "System32/taskkill.exe"), "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=TIMEOUT, check=False)
+    process.kill()
+
+
 class Console:
     # A running bootstrap whose output is read as it arrives, so a prompt without a newline can be seen.
 
@@ -231,7 +239,8 @@ class Console:
         assert process.stdout is not None
         assert process.stderr is not None
         threading.Thread(target=self.pump, args=(process.stdout,), daemon=True).start()
-        threading.Thread(target=self.collect_errors, args=(process.stderr,), daemon=True).start()
+        self.errors_done = threading.Thread(target=self.collect_errors, args=(process.stderr,), daemon=True)
+        self.errors_done.start()
 
     def pump(self, stream: IO[bytes]) -> None:
         # Unbuffered, so a read returns what has arrived, such as a prompt without a newline.
@@ -287,8 +296,9 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch) -> No
         assert process.stdin is not None
         process.stdin.write(b"y\n")
         process.stdin.close()
+        process.wait(timeout=WAIT)
         lines = console.read_rest()
-        assert process.wait(timeout=WAIT) is not None, f"The answer reaches uv in {runtime}"
+        console.errors_done.join(timeout=WAIT)
         assert "answer=y" in lines, "uv gets the answer"
         assert unicode_text in lines, "UTF-8 progress reaches the caller intact"
         assert "bootstrap=1" in lines, "The installer gets the bootstrap context"
@@ -304,7 +314,7 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch) -> No
         assert console.errors.decode("utf-8").strip() == "fake uv diagnostic", "uv stderr reaches the owner"
     finally:
         if process.poll() is None:
-            process.kill()
+            kill_tree(process)
         process.wait()
         for stream in (process.stdin, process.stdout, process.stderr):
             if stream:
@@ -472,7 +482,7 @@ class Shell:
             "Darwin-arm64": "aarch64-apple-darwin",
         }
         self.asset = f"uv-{triples[f'{platform.system()}-{platform.machine()}']}.tar.gz"
-        self.digest = hashlib.sha256((root / "uv-release.tar.gz").read_bytes()).hexdigest()
+        self.digest = hashlib.sha256((root / "uv-release.tar.gz").read_bytes()).hexdigest().upper()
         # Only the fake tools and required system utilities go on the bootstrap's PATH.
         self.system_bin = root / "systembin"
         self.system_bin.mkdir()
@@ -540,7 +550,7 @@ def same(first: str | Path, second: str | Path) -> bool:
 
 
 def under(path: str | Path, root: Path) -> bool:
-    return Path(path).resolve().is_relative_to(root.resolve())
+    return root.resolve() in Path(path).resolve().parents
 
 
 def uv_lookups(shell: Shell) -> list[str]:
@@ -653,7 +663,7 @@ def test_shell_bootstrap_obtains_uv_first(shell: Shell) -> None:
     urls = shell.curl_urls()
     assert uv_url in urls, "The uv release is downloaded"
     assert f"{uv_url}.sha256" in urls, "The uv checksum is downloaded"
-    assert not [url for url in urls if "api.github.com" in url], "The GitHub API is not needed"
+    assert not [url for url in urls if "api.github.com" in url.lower()], "The GitHub API is not needed"
     assert shell.installed_uv.exists(), "The verified uv is published to the default uv folder"
     assert "install" in shell.uv_log(), "Then legion install runs"
 
