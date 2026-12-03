@@ -36,7 +36,7 @@ def refuse_registry_write(*_args: object) -> None:
     raise AssertionError(r"Test wrote the registry (HKCU\Environment\Path); use LEGION_TEST_USER_PATH_FILE")
 
 
-# Mirrors the fence in tests/run.ps1: every test runs with a temp home reached through a link, and the
+# Every test runs with a temp home reached through a link, and the
 # fake-real folder beside it must come out of the test unchanged.
 class Fence:
     def __init__(self, root: Path) -> None:

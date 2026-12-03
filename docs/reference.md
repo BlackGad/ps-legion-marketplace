@@ -243,6 +243,8 @@ The overseer tracks a small request as one task in **Side work → Small request
 
 Say "Park better slug examples for later." The overseer saves what you asked for and why it waits in the same commit as the backlog item, and at the next planning discussion explains where it fits. Say "Pick up Better slug examples as a milestone" to create linked work and save a receipt for the original request.
 
+When planning or closing a goal or milestone, a read-only member checks every open backlog item against the code, strategy and closed-milestone records. The overseer verifies the findings and asks once before closing completed or obsolete items or linking ones already covered by a goal or milestone. Closure receipts keep the reason. See the [backlog sweep](../plugins/legion/skills/legion-overseer/references/roadmap.md#backlog-sweep).
+
 Strategy writes create, edit, move, reorder or close work. Picking up a backlog item creates linked work and closes the parked request in the same commit. If a tool says `changed since you read it; read it again`, refresh the item before retrying. See the [MCP action guide](../plugins/legion/skills/legion-overseer/references/read-tools.md#strategy).
 
 When adding a backlog item, goal or milestone, pass the owner's shaped words as `intent`. The tool commits the item and its editable Markdown companion together. The companion starts with the quoted intent, followed by the backlog's `item.reason` or the goal or milestone's `why` when supplied. Tasks have no companion.

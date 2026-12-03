@@ -17,8 +17,7 @@ A plugin marketplace with one plugin, `legion`: orchestration as skills for Clau
 | [DESIGN.md](DESIGN.md) | Architecture, state ownership and maintenance for developers |
 | [AI.md](AI.md) | CLI, MCP and configuration contracts for AI agents using Legion |
 | `docs/reference.md` | Installer options and CLI guides for power users |
-| `tests/repository/` | Temporary PowerShell bootstrap tests and runner support under `tests/` |
-| `tests/python/` | Python tests, including repository checks under `tests/python/repository/` |
+| `tests/python/` | Python tests, including repository checks and the `install.ps1` / `install.sh` bootstrap tests under `tests/python/repository/` |
 | `pyproject.toml` | Repository settings for Ruff, Pyright, pytest and Coverage.py, outside the client plugin |
 | `tools/` | Python maintenance scripts, including `generate.py` for the tools index and editor schemas |
 
@@ -26,7 +25,7 @@ A plugin marketplace with one plugin, `legion`: orchestration as skills for Clau
 
 A settings field exists only if a script reads it, so every field has a runtime purpose. Everything else is a plain-words preference in the owner's `notes.md`, which agents read. Do not add a property for each decision.
 
-- **Legion runs in Python.** The only PowerShell runtime script is the Windows bootstrap `install.ps1` (5.1 and 7). Its bootstrap tests and their support scripts remain temporarily.
+- **Legion runs in Python.** The only PowerShell runtime script is the Windows bootstrap `install.ps1` (5.1 and 7). Its bootstrap tests run in pytest and call `pwsh` and, on Windows, `powershell.exe`.
 - **Safe to run again.** Every script checks before it acts; a repeat prints `skip: <what> (already done)` and changes nothing.
 - **Ask before installing.** Install commands are shown as hints and run only after the owner's yes (`-Yes`).
 - **No secrets, no personal data.** Never store or print tokens or keys. Never commit user names, host names, local paths, endpoints, chat ids or account names from a real setup; use neutral examples (`codex-a`, `my-project`, `https://<resource>.cognitiveservices.azure.com`).
@@ -59,7 +58,7 @@ uv run --no-project python tools/check.py
 
 The gate defaults `UV_PROJECT_ENVIRONMENT` to an absolute path under `.legion/temp/python/` outside the plugin cache and `LEGION_TEST_PWSH` to the absolute pwsh path. To override them, use absolute paths such as `(Join-Path $PWD '.legion/temp/python/env')` and `(Get-Command pwsh).Source`.
 
-CI runs the test gates on Windows, macOS and Linux and parses `install.ps1` with Windows PowerShell 5.1. The test gate and the integration suite (`tests/integration/run.py`) are required checks.
+CI runs the test gates on Windows, macOS and Linux; the bootstrap tests parse `install.ps1` with Windows PowerShell 5.1 on Windows. The test gate and the integration suite (`tests/integration/run.py`) are required checks.
 
 ## Not committed
 

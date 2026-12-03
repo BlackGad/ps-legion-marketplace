@@ -24,7 +24,6 @@ def main(pytest_args: list[str]) -> int:
         ("ruff format check", [*UV, "ruff", "format", "--check", *RUFF_PATHS]),
         ("pyright", [*UV, "pyright", "--project", "pyproject.toml"]),
         ("pytest", [*UV, "pytest", *pytest_args]),
-        ("tests/run.ps1", [env["LEGION_TEST_PWSH"], "-NoProfile", "-File", "tests/run.ps1"]),
     )
     for name, command in steps:
         print(f"== {name}", flush=True)

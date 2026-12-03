@@ -6,7 +6,7 @@ Use the [work sizes](../SKILL.md#terms-and-work-size) and [strategy tools](read-
 
 - **Plan now.** When the owner names a larger outcome, brainstorm its milestones, their order, and observable done criteria. Show the proposal and get the owner's yes before creating and ordering those items. Save the [owner's intent](read-tools.md#owner-intent) with each new goal or milestone. Ask which milestone to start. Use [milestone-flow.md](milestone-flow.md) for its spec and plan. Use [Side work](#side-work) for ad hoc requests.
 - **Park it.** Add an item with its origin, reason and [owner intent](read-tools.md#owner-intent). When it comes from the owner's tracker, set `external` with `provider`, `id` and optional `url`.
-- **Point A, planning a goal or milestone.** Read the backlog and batch candidates into the planning discussion. Give one line of fit for each and ask which to take. Record the chosen and left items in the spec. Announce and record each approved scope change before updating the work items and plan.
+- **Point A, planning a goal or milestone.** Run the [backlog sweep](#backlog-sweep) before settling scope. Bring the remaining candidates into the planning discussion. Give one line of fit for each and ask which to take. Record the chosen and left items in the spec. Announce and record each approved scope change before updating the work items and plan.
 - **Point B, intake during work.** Propose an addition only when the milestone is planned or active and the fit is strong and small. Wait for a yes, then announce and record the change in the spec and plan. For other related items, include `relates to <title>` in the backlog reason using the related milestone's title, and bring them up at the next planning discussion.
 
 ## Side work
@@ -22,7 +22,15 @@ When the owner picks up a parked request, identify it by title in the backlog. W
 
 Goals, milestones and backlog items participate in alignment. Route a task cut through its milestone. For an approved cut in flight or during closing, tell the owner what leaves and why, update the spec and plan, and park that scope with the milestone as origin and a link to it in the cut reason. Link the backlog item from the milestone record. Apply this to dropped scope still worth keeping. Preserve the task number and drop reason in the milestone's history detail at close.
 
-At close-out, use [close](read-tools.md#strategy) for items already marked `dropped`. Check each dropped task's receipt after closing its milestone. Review the backlog. For duplicates, keep the survivor and record why it was kept when removing the others. For obsolete items, record what shipped and why it covers the request. Ask the owner one batched question about stale items before removing them. Keep the reason in each history receipt.
+At close-out, use [close](read-tools.md#strategy) for items already marked `dropped`. Check each dropped task's receipt after closing its milestone. Run the [backlog sweep](#backlog-sweep) when closing a milestone or goal.
+
+## Backlog sweep
+
+Use the [dispatch checklist](task-loop.md#dispatch-checklist) to send one light-tier, read-only member the [sweep prompt](prompts/backlog-sweep.md). Supply the full open backlog with owner intent, goal and milestone scope (including proposed scope at Point A), closed-milestone records, the revision on the base branch and any known relevant open pull requests.
+
+Match the report to the open backlog by item ID and check each verdict against its evidence. Resolve missing or unsupported rows before proposing changes. Ask the owner one batched question to approve closing the **done** and **obsolete** items, linking **inside** items to the goal or milestone that covers them, keeping the rest open, and any change to future scope or order the findings suggest. If there are no changes to propose, report that and continue.
+
+Apply only the changes the owner approves. For **inside** items, include `relates to <title>` in the backlog reason using the related goal or milestone's title. For closures, pass the checked reason to [close](read-tools.md#strategy) and verify it in each history receipt; for a duplicate, the reason names the survivor and why it was kept; for **done**, the reason names what shipped.
 
 ## Resume, order and switch
 
