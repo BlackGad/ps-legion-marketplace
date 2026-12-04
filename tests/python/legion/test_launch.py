@@ -16,10 +16,12 @@ from launcher_fakes import (
     fake_cli,
     only_on_path,
     python_cli,
+    recording_cli,
 )
 from settings_fakes import save_settings
 
 from legion.core import _home, _stop_event, _validate
+from legion.core._launch_record import launch_path, publish_launch
 from legion.core._lease_record import lease_path
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts._account_command import account_command
@@ -30,6 +32,7 @@ from legion.services.foundry._az import AzAccessToken
 
 RUNNER = "import sys; from legion import cli as _cli; _cli.main(sys.argv[1:], prog_name='legion')"
 ENDPOINT = "https://res-a.cognitiveservices.azure.com"
+TRANSFER_STOP = "legion: stopped for a Guardian transfer; it continues from the handoff where it wakes"
 
 
 def save_agents(home: Path, *agents: Agent) -> None:
@@ -46,6 +49,31 @@ def guardian_launch(repo: Path, account: str, arguments: list[str]) -> Launch:
     (repo / ".legion/guardian").write_text("fixture-guardian\n", encoding="utf-8")
     _home.create_guardian(repo, "fixture-guardian", "# Fixture\n")
     return Launch(account=account, home=str(repo), arguments=arguments, guardian="fixture-guardian")
+
+
+@pytest.mark.parametrize("before_receivers", [True, False], ids=["before_receivers", "between_receivers_and_popen"])
+def test_transfer_stop_before_spawn(tmp_path: Path, capfd: pytest.CaptureFixture[str], before_receivers: bool) -> None:
+    record = tmp_path / "started.json"
+    tool = recording_cli(tmp_path / "bin", record)
+    save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", str(tool)))
+    launch_id = "a" * 32
+    marker = _home.run_folder(tmp_path) / f"{launch_id}.stop"
+    publish_launch(launch_path(tmp_path, launch_id), "claude", "claude-a", guardian="fixture-guardian", repo=tmp_path, channel="")
+    calls: list[bool] = []
+
+    def start_receivers(_environment: dict[str, str]) -> None:
+        calls.append(True)
+        marker.touch()
+
+    if before_receivers:
+        marker.touch()
+    code = run_account("claude-a", [], tmp_path, guardian="fixture-guardian", launch_id=launch_id, before_start=start_receivers)
+    assert code == 0
+    assert calls == ([] if before_receivers else [True])
+    assert not record.exists()
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert captured.err.splitlines() == [TRANSFER_STOP]
 
 
 # The fake CLI prints var=<config folder> and arg=<word> lines; cmd.exe keeps the quotes of echo.

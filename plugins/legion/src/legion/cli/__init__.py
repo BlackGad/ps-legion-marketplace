@@ -850,6 +850,40 @@ def tool_install(context: click.Context, tool_id: str, yes: bool, method: Option
         context.exit(1)
 
 
+@guardian.command("sleep", help="Stop one Guardian launch and wait for it to close")
+@click.argument("guardian_id")
+@click.option("--launch-id")
+@click.pass_context
+def guardian_sleep(context: click.Context, guardian_id: str, launch_id: str | None) -> None:
+    from legion.core._guardian_state import GuardianStateError
+    from legion.core._settings_io import SettingsError
+    from legion.services.guardians import _sleep
+
+    _report_lines(context, lambda: _sleep.sleep(_home.legion_home(context.obj), guardian_id, launch_id=launch_id), (GuardianStateError, SettingsError, OSError, ValueError))
+
+
+@guardian.command("wake", help="Start a fresh Guardian launch in its assigned repository")
+@click.argument("guardian_id")
+@click.argument("repo", type=click.Path(path_type=Path))
+@click.option("--account")
+@click.option("--report", type=click.Path(path_type=Path))
+@click.pass_context
+def guardian_wake(context: click.Context, guardian_id: str, repo: Path, account: str | None, report: Path | None) -> None:
+    from legion.core._guardian_state import GuardianStateError
+    from legion.core._settings_io import SettingsError
+    from legion.services.accounts._launchers import LauncherError
+    from legion.services.channels._channel import ChannelError
+    from legion.services.channels._overseer import OverseerError
+    from legion.services.guardians import _wake
+    from legion.services.repository._repository import RepositoryError
+
+    _report_lines(
+        context,
+        lambda: _wake.wake(_home.legion_home(context.obj), guardian_id, repo, account=account, report=report),
+        (GuardianStateError, SettingsError, LauncherError, ChannelError, OverseerError, RepositoryError, OSError, ValueError),
+    )
+
+
 # Starts an account's program with its config folder: `legion run --account <id> -- <tool arguments>`.
 @main.command("run", hidden=True, context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False})
 @click.option("--account", required=True)

@@ -64,6 +64,7 @@ CONVERSATION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{
 HANDOFF = Path(".legion/state/handoff.md")
 RESULT = Path(".legion/temp/self-update.log")
 CHANNEL_CHANGED = "channel settings changed since this launch was prepared; run legion again"
+WAKE_CHILD = "LEGION_WAKE_CHILD"
 
 
 class OverseerError(Exception):
@@ -142,7 +143,7 @@ def _owned_channel(settings: PersonalisationSettings, channel_id: str, guardian:
     raise OverseerError(f"unknown channel '{channel_id}'")
 
 
-def _select(settings: PersonalisationSettings, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], last: Optional[str], guardian: str) -> Agent:
+def _select(settings: PersonalisationSettings, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], last: Optional[str], guardian: str, *, prompt: bool = True) -> Agent:
     if account:
         selected = _channel.require_agent(settings, account)
         if tool and selected.tool != tool:
@@ -161,7 +162,7 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
         raise OverseerError("no account fits; run legion setup first")
     if len(eligible) == 1:
         return eligible[0]
-    if not interactive():
+    if not prompt or not interactive():
         raise OverseerError("Choose an account: --account " + " | ".join(agent.id for agent in eligible))
     for number, agent in enumerate(eligible, 1):
         line = f"{number}) {agent.id} ({agent.tool})"
@@ -377,7 +378,7 @@ def _bridge_worker(launch: Launch, repo: Path, home: Path, folders: dict[str, Pa
         return _stop_event.guardian_registration(home, launch.launch_id) == registration
 
     def stopping() -> bool:
-        return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
+        return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid(), launch_id=launch.launch_id)
 
     def supervise() -> None:
         _receivers.supervise_bridge(run_bridge, registration_live, stopping, wait=stop.wait, clock=time.monotonic)
@@ -405,7 +406,7 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, settings: Personali
         binding = _owned_channel(settings, channel, launch.guardian)
 
         def stopping() -> bool:
-            return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
+            return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid(), launch_id=launch.launch_id)
 
         def watch() -> None:
             failed = _receivers.watch_receiver(pid_file, stopping, wait=stop.wait, clock=time.monotonic, home=home)
@@ -577,13 +578,17 @@ def _save_codex_thread(repo: Path, home: Path, launch: Launch) -> None:
         save_last(repo, home, saved.model_copy(update={"session": thread}), only_if_current=True)
 
 
+def _launch_command(repo: Path, serialized: str) -> list[str]:
+    payload = base64.urlsafe_b64encode(serialized.encode("utf-8")).decode("ascii")
+    return [sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload]
+
+
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, wait_for_receiver: bool = False, pairing_command: str = "this again") -> int:
     if WINDOWS and not in_place:
         # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
         serialized = launch.model_dump_json()
         if _run.terminal_accepts([str(repo), sys.executable, serialized]) and (terminal := shutil.which("wt")):
-            payload = base64.urlsafe_b64encode(serialized.encode("utf-8")).decode("ascii")
-            return subprocess.run([terminal, "new-tab", "-d", str(repo), sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload], check=False).returncode
+            return subprocess.run([terminal, "new-tab", "-d", str(repo), *_launch_command(repo, serialized)], check=False).returncode
     home = Path(launch.home)
     lock = _home.guardians_lock(home)
     with ExitStack() as registration:
@@ -637,7 +642,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, wait_for
             )
         if agent.tool == "codex":
             _save_codex_thread(repo, home, launch)
-        elif code and launch.saved is not None and not _stop_event.stop_raised(home):
+        elif code and launch.saved is not None and not _stop_event.stop_raised(home, launch_id=launch.launch_id):
             save_last(repo, home, launch.saved.model_copy(update={"session": ""}), only_if_current=True)
         return code
 
@@ -697,13 +702,13 @@ def _start_pairing(repo: Path, home: Path, launch: Launch, *, needs_setup: bool,
         return 0
     launch.setup_project = needs_setup
     code = start_launch(repo, launch, in_place=True, pairing_command=pairing_command)
-    if code and not _stop_event.stop_raised(home):
+    if code and not _stop_event.stop_raised(home, launch_id=launch.launch_id):
         click.echo(f"the launch failed with exit code {code}", err=True)
     return code
 
 
 def _report_launch_result(code: int, home: Path, repo: Path, launch: Launch, connection: str) -> None:
-    if _stop_event.stop_raised(home):
+    if _stop_event.stop_raised(home, launch_id=launch.launch_id):
         return
     if code:
         click.echo(f"the launch failed with exit code {code}", err=True)
@@ -833,6 +838,79 @@ def _select_launch(
     return launch, resume
 
 
+def resume_flags(tool: str) -> set[str]:
+    flags = {"--resume", "--continue", "--session-id"}
+    flags.update(("-r", "-c") if tool == "claude" else ("resume",) if tool == "codex" else ())
+    return flags
+
+
+def fresh_launch(repo: Path, home: Path, settings: PersonalisationSettings, guardian: str, account: str | None, *, report: Path | None) -> Launch:
+    last = load_last(repo, home)
+    if last is not None and last.guardian != guardian:
+        last = None
+    saved_account = last.account if last is not None and any(agent.id == last.account for agent in settings.agents) else None
+    selected = _select(settings, account or saved_account, None, (), saved_account, guardian, prompt=False)
+    arguments = tuple(last.arguments) if last is not None and last.account == selected.id else ()
+    flags = resume_flags(selected.tool)
+    if any(word.partition("=")[0] in flags for word in arguments):
+        raise OverseerError("Remove custom resume or session arguments from the saved overseer launch before waking")
+    _launchers.target(selected, get_tool(selected.tool), home)
+    channels = _default_channel(settings, selected, guardian)
+    for row in settings.channels:
+        if row.id in channels:
+            state = (_channel._descriptor(row.kind).state or {}).get(selected.tool)
+            if state is not None:
+                _require_token(_home.channel_folder(state.folder, row.id, home), state, home)
+    session, _ = _session("", selected, home)
+    launch = _launch(settings, selected, channels, arguments, session, False, home, guardian=guardian)
+    launch.saved = LastLaunch(account=selected.id, guardian=guardian, launch_id=launch.launch_id, channels=list(channels), arguments=list(arguments), session=session)
+    prompt = f"Continue as the overseer. Run legion lease take and read {HANDOFF.as_posix()}."
+    if report is not None:
+        with report.open(encoding="utf-8") as stream:
+            first = stream.readline().strip()
+        if not first:
+            raise OverseerError(f"{report} has no result line")
+        prompt = f"{first} Continue as the overseer. Run legion lease take, read {HANDOFF.as_posix()} and {report}, then report the transfer result on every connected channel."
+    launch.arguments[-1] = prompt
+    return launch
+
+
+def _wake_log(launch: Launch) -> Path:
+    # The PTY supervisor deletes its own launch folder when the child exits.
+    return Path(launch.home) / ".legion/temp/wake" / f"{launch.launch_id}.log"
+
+
+def open_detached(repo: Path, launch: Launch) -> subprocess.Popen[bytes] | None:
+    command = _launch_command(repo, launch.model_dump_json())
+    if WINDOWS and _run.terminal_accepts(command) and (terminal := shutil.which("wt")):
+        code = subprocess.run([terminal, "new-tab", "-d", str(repo), *command], check=False, capture_output=True).returncode
+        if code:
+            raise OverseerError(f"could not open a terminal tab (exit {code})")
+        return None
+    if not launch.channels:
+        raise OverseerError(f"{launch.guardian} has no connected channel; run legion in {repo}")
+    home = Path(launch.home)
+    log = _wake_log(launch)
+    if not _home.owner_path_safe(log, home):
+        raise OverseerError(_home.link_refusal(log))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    environment = _run.launch_environment() | {WAKE_CHILD: "1"}
+    if sys.platform == "win32":
+        # Open a minimized console without moving focus from the caller.
+        window = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=7)
+        return subprocess.Popen(command, cwd=repo, env=environment, startupinfo=window, creationflags=subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_BREAKAWAY_FROM_JOB)
+    folder = log.with_suffix("")
+    folder.mkdir()
+    marker = folder / "overseer.runtime"
+    try:
+        command = _run.supervise_runtime(marker, command, terminal=True)
+        return subprocess.Popen(command, cwd=repo, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        marker.unlink(missing_ok=True)
+        folder.rmdir()
+        raise
+
+
 def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None) -> LastLaunch:
     saved = load_last(repo, home)
     if saved is None or saved.account != lease.account or saved.launch_id != lease.launch_id:
@@ -855,9 +933,8 @@ def prepare_resume(repo: Path, home: Path, lease: Lease, session_id: str | None)
         session = (lease.session or "") if agent.tool == "codex" else (session_id or "")
     if not CONVERSATION_ID.fullmatch(session):
         raise ValueError("Need the current conversation ID (use /session id and --session-id for Copilot)")
-    resume_flags = {"--resume", "--continue", "--session-id"}
-    resume_flags.update(("-r", "-c") if agent.tool == "claude" else ("resume",) if agent.tool == "codex" else ())
-    if any(word.split("=", 1)[0] in resume_flags for word in saved.arguments):
+    flags = resume_flags(agent.tool)
+    if any(word.partition("=")[0] in flags for word in saved.arguments):
         raise ValueError("Remove custom resume or session arguments from the overseer launch before self-update")
     # Check readiness without replaying or saving the choice until the replacement starts.
     selected = _replay_channels(settings, agent, saved, warn=False)
@@ -921,8 +998,17 @@ def resume_saved(repo: Path, home: Path) -> int:
 
 # A regular Windows Terminal tab runs the launch prepared by its parent.
 if __name__ == "__main__":
+    child = os.environ.pop(WAKE_CHILD, "") == "1"
+    prepared = None
     try:
-        raise SystemExit(start_launch(Path(sys.argv[1]), Launch.model_validate_json(base64.urlsafe_b64decode(sys.argv[2])), in_place=True))
+        prepared = Launch.model_validate_json(base64.urlsafe_b64decode(sys.argv[2]))
+        raise SystemExit(start_launch(Path(sys.argv[1]), prepared, in_place=True))
     except (OverseerError, _channel.ChannelError, _launchers.LauncherError, _settings_io.SettingsError, _repository.RepositoryError, OSError, ValueError) as error:
-        click.echo(" ".join(str(error).split()), err=True)
+        line = " ".join(str(error).split())
+        if child and prepared is not None:
+            with suppress(OSError):
+                log = _wake_log(prepared)
+                if _home.owner_path_safe(log, Path(prepared.home)):
+                    log.write_text(line + "\n", encoding="utf-8")
+        click.echo(line, err=True)
         raise SystemExit(1) from None

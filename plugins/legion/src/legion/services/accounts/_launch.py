@@ -20,6 +20,7 @@ from legion.core import _process, _settings_io, _stop_event
 from legion.core._home import full_path, home_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
 from legion.core._run import _cmd_line, is_member
+from legion.core._settings_models import Agent
 from legion.services.accounts._account_command import account_command, reported_session_id
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry.copilot import write_provider
@@ -39,6 +40,8 @@ def _foreground() -> bool:
 
 
 READER_SECONDS = 5
+TRANSFER_STOP = "legion: stopped for a Guardian transfer; it continues from the handoff where it wakes"
+UPDATE_STOP = "legion: stopped for an update; continue from the handoff afterwards"
 
 
 # Copies what the account's program prints to ours unchanged, and keeps the last session id it printed.
@@ -69,8 +72,8 @@ def _start_readers(
 
 
 # The stop event ends the account's process tree by pid.
-def _end_child(child: psutil.Process | None) -> None:
-    print("legion: stopped for an update; continue from the handoff afterwards", file=sys.stderr, flush=True)
+def _end_child(child: psutil.Process | None, reason: str) -> None:
+    print(reason, file=sys.stderr, flush=True)
     if child is not None:
         try:
             _process.end_tree(child)
@@ -131,6 +134,31 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     return arguments, launch_path(home, child_env[LAUNCH_ID])
 
 
+def _finish_session(child: "subprocess.Popen[bytes]", home: Path, agent: Agent, started: datetime, claude_stream: claude.ClaudeStream | None, *, read_codex_usage: bool) -> int:
+    session: list[str] = []
+    readers = _start_readers(child, session, claude_stream.read if claude_stream else None)
+    code = _wait(child)
+    for reader in readers:
+        reader.join(READER_SECONDS)
+    session_id = session[0] if session else None
+    reading = None
+    if claude_stream:
+        if claude_stream.result:
+            result = claude_stream.result
+            sys.stdout.buffer.write((result if result.endswith("\n") else result + "\n").encode("utf-8"))
+            sys.stdout.buffer.flush()
+        session_id = claude_stream.session_id or session_id
+        reading = claude_stream.reading
+    elif read_codex_usage and session_id:
+        folder = home_path(agent.config_dir, home)
+        reading = codex.member_reading(folder, session_id, started)
+    if reading is not None:
+        save_reading(home, agent, *reading)
+    if session_id:
+        print(f"legion: session id {session_id}", file=sys.stderr, flush=True)
+    return code
+
+
 # Runs the account in this terminal and returns its exit code; Ctrl+C goes to the account's program, not to legion.
 # While it runs, this process is registered for the stop event. When the program prints a session id, it is repeated
 # on stderr at the end, so the overseer can record it and resume the session later.
@@ -160,18 +188,33 @@ def run_account(
     path = command.provider_file[0] if command.provider_file else None
     ready = threading.Event()
     identity: psutil.Process | None = None
+    stop_lock = threading.Lock()
     stopped = False
+    launch_id = launch.stem if launch is not None else launch_id
 
     def stop() -> None:
         nonlocal stopped
+        with stop_lock:
+            if stopped:
+                return
+            stopped = True
+        reason = TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
+        _end_child(identity, reason)
+
+    def stop_after_start() -> None:
         ready.wait()
-        stopped = True
-        _end_child(identity)
+        stop()
+
+    def stop_before_start() -> bool:
+        if _stop_event.stop_raised(home, pid=os.getpid(), launch_id=launch_id):
+            stop()
+            return True
+        return False
 
     tracking = (
-        _stop_event.watching(home, stop, wait_for_stop=True)
+        _stop_event.watching(home, stop_after_start, wait_for_stop=True, launch_id=launch_id)
         if guardian
-        else _stop_event.registered(home, stop, wait_for_stop=True, account=registration, launch_id=launch.stem if launch is not None else "")
+        else _stop_event.registered(home, stop_after_start, wait_for_stop=True, account=registration, launch_id=launch_id)
     )
     try:
         with tracking:
@@ -188,34 +231,18 @@ def run_account(
                 started = datetime.now(UTC)
                 if launch is not None and not guardian:
                     publish_launch(launch, agent.tool, agent.id, guardian="", repo=cwd, channel="")
+                if stop_before_start():
+                    return 0
                 if before_start is not None:
                     before_start(child_env)
+                if stop_before_start():
+                    return 0
                 child = subprocess.Popen(line, cwd=cwd, env=child_env, stdout=stdout, stderr=stderr)
                 with suppress(psutil.Error, OSError):
                     identity = psutil.Process(child.pid)
             finally:
                 ready.set()
-            session: list[str] = []
-            readers = _start_readers(child, session, claude_stream.read if claude_stream else None)
-            code = _wait(child)
-            for reader in readers:
-                reader.join(READER_SECONDS)
-            session_id = session[0] if session else None
-            reading = None
-            if claude_stream:
-                if claude_stream.result:
-                    result = claude_stream.result
-                    sys.stdout.buffer.write((result if result.endswith("\n") else result + "\n").encode("utf-8"))
-                    sys.stdout.buffer.flush()
-                session_id = claude_stream.session_id or session_id
-                reading = claude_stream.reading
-            elif read_codex_usage and session_id:
-                folder = home_path(agent.config_dir, home)
-                reading = codex.member_reading(folder, session_id, started)
-            if reading is not None:
-                save_reading(home, agent, *reading)
-            if session_id:
-                print(f"legion: session id {session_id}", file=sys.stderr, flush=True)
+            code = _finish_session(child, home, agent, started, claude_stream, read_codex_usage=read_codex_usage)
         return 0 if stopped else code
     finally:
         if launch is not None and not guardian:
