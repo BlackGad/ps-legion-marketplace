@@ -68,8 +68,9 @@ class _Plan(BaseModel, extra="forbid", strict=True):
     fallback: str
 
 
+# A dispatch call that can still be audited in the journal.
 class _RefusalError(DispatchError):
-    """A dispatch call that can still be audited in the journal."""
+    pass
 
 
 @contextmanager

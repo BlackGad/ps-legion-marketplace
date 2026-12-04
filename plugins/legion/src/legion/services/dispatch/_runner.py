@@ -11,7 +11,12 @@ from legion.core._settings_io import SettingsError
 from legion.services.accounts._launch import run_account_result
 from legion.services.accounts._launchers import LauncherError
 from legion.services.dispatch import _journal
-from legion.services.dispatch._admit import fingerprint, member_environment, review_unchanged, selected_account
+from legion.services.dispatch._admit import (
+    fingerprint,
+    member_environment,
+    review_unchanged,
+    selected_account,
+)
 from legion.services.dispatch._journal import DispatchError
 from legion.services.foundry._az import AzAccessToken, check_token
 
