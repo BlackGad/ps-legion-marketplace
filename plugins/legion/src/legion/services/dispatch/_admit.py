@@ -77,7 +77,6 @@ class _Plan(BaseModel, extra="forbid", strict=True):
     fallback: str
 
 
-# A dispatch call that can still be audited in the journal.
 class _RefusalError(DispatchError):
     pass
 
@@ -354,11 +353,6 @@ def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, 
     )
 
 
-def _audit_call(home: Path, id: str, caller: str, outcome: str, reason: str | None = None) -> None:
-    with suppress(DispatchError, OSError, ValueError):
-        _journal.append_call(home, id, caller, outcome, reason)
-
-
 def _require_lease(repo: Path, codex_thread: str | None, action: str) -> None:
     lease = _lease.state(repo, codex_thread=codex_thread or "")
     if lease.lease is not None and lease.lease.tool == "codex" and not codex_thread:
@@ -379,10 +373,7 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
 
 def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
     launch_id = os.environ.get(LAUNCH_ID, "")
-    caller = ""
     try:
-        launch = read_guardian_launch(home, launch_id)
-        caller = launch.guardian if launch else ""
         if is_member(os.environ):
             raise _RefusalError("a member cannot dispatch another member")
         request = _normalize(request)
@@ -399,9 +390,7 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
             preflight_error = error
         with dispatch_lock(home):
             if row := _journal.get(home, request.id):
-                receipt = _repeat(request, row)
-                _audit_call(home, request.id, caller, "skip")
-                return receipt
+                return _repeat(request, row)
             if preflight_error is not None:
                 raise preflight_error
             assert plan is not None
@@ -414,10 +403,7 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
                 if _stop_event.stop_requested(home, launch_id):
                     raise _RefusalError("this Guardian launch is stopping; dispatch from its next launch")
                 target(agent, get_tool(agent.tool), home)
-                receipt = _reserve_and_spawn(home, request, agent, plan, session, launch_id, caller)
-                _audit_call(home, request.id, caller, "reserved")
-                return receipt
+                launch = read_guardian_launch(home, launch_id)
+                return _reserve_and_spawn(home, request, agent, plan, session, launch_id, launch.guardian if launch else "")
     except (_RefusalError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, LimitsError, OSError, ValueError) as error:
-        reason = " ".join(str(error).split())
-        _audit_call(home, request.id, caller, "refused", reason)
-        raise DispatchError(reason) from None
+        raise DispatchError(" ".join(str(error).split())) from None

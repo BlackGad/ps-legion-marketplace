@@ -90,23 +90,6 @@ def _end_child(child: psutil.Process | None, reason: str) -> None:
             print(f"legion: could not stop the account process tree: {error}", file=sys.stderr, flush=True)
 
 
-def _notice_child(child: "subprocess.Popen[bytes]", on_child: Callable[[int], None] | None) -> psutil.Process | None:
-    identity: psutil.Process | None = None
-    with suppress(psutil.Error, OSError):
-        identity = psutil.Process(child.pid)
-    if on_child is not None:
-        try:
-            on_child(child.pid)
-        except BaseException:
-            with child:
-                with suppress(psutil.Error):
-                    if identity is not None:
-                        _process.end_tree(identity)
-                child.kill()
-            raise
-    return identity
-
-
 # On POSIX a SIGINT or SIGTERM sent to legion's own process is passed on.
 def _wait(child: "subprocess.Popen[bytes]") -> int:
     def forward(number: int, _frame: object) -> None:
@@ -212,7 +195,6 @@ def run_account_result(
     cwd: Path | None = None,
     environment: Mapping[str, str] | None = None,
     launch_id: str = "",
-    on_child: Callable[[int], None] | None = None,
     token_check: Callable[[], AzAccessToken] = check_token,
     guardian: str = "",
     channels: Mapping[str, Path] | None = None,
@@ -277,7 +259,8 @@ def run_account_result(
                 if stop_before_start():
                     return LaunchResult(0, None, stop_reason)
                 child = subprocess.Popen(line, cwd=cwd, env=child_env, stdout=stdout, stderr=stderr)
-                identity = _notice_child(child, on_child)
+                with suppress(psutil.Error, OSError):
+                    identity = psutil.Process(child.pid)
             finally:
                 ready.set()
             code, session_id = _finish_session(child, home, agent, started, claude_stream, read_codex_usage=read_codex_usage)

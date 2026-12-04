@@ -89,7 +89,7 @@ For status and strategy tools, `repo` defaults to the server's working directory
 
 A new dispatch returns a `starting` receipt once the spawner has responded. A repeat reports the journaled state. For reviews, Legion resolves `commit` to a full hash and uses that hash to check the snapshot before and after the run. You can supply an unambiguous abbreviated hash.
 
-Once the dispatch service is entered, the writable journal at `<home>/.legion/dispatch.sqlite3` records each call in `calls` as `reserved`, `skip`, or `refused`. Legion preserves the receipt or refusal if that audit write fails. MCP schema validation errors are returned directly to the caller.
+The journal at `<home>/.legion/dispatch.sqlite3` keeps one row per reservation, including startup failures. The MCP call returns refusal reasons to the caller.
 
 | Action | Required payload and effect |
 | --- | --- |

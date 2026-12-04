@@ -471,16 +471,14 @@ SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 
 
 @pytest.mark.parametrize("code", [0, 3])
-def test_run_account_result_returns_exit_code_session_and_child_pid(tmp_path: Path, capfd: pytest.CaptureFixture[str], code: int) -> None:
+def test_run_account_result_returns_exit_code_and_session(tmp_path: Path, capfd: pytest.CaptureFixture[str], code: int) -> None:
     python_account(tmp_path)
-    children: list[int] = []
-    script = f"import os, sys; print(os.getpid()); print('thread_id: {SESSION}', file=sys.stderr); sys.exit({code})"
+    script = f"import sys; print('thread_id: {SESSION}', file=sys.stderr); sys.exit({code})"
 
-    result = _launch.run_account_result("codex-a", ["-c", script], tmp_path, on_child=children.append)
+    result = _launch.run_account_result("codex-a", ["-c", script], tmp_path)
 
     assert result == _launch.LaunchResult(code, SESSION, None)
     captured = capfd.readouterr()
-    assert children == [int(captured.out)]
     assert captured.err.splitlines() == [f"thread_id: {SESSION}", f"legion: session id {SESSION}"]
 
 
@@ -525,14 +523,11 @@ def test_run_account_result_stops_member_before_spawn(tmp_path: Path, monkeypatc
         marker.touch()
     else:
         _stop_event.raise_stop(tmp_path)
-    children: list[int] = []
-
-    result = _launch.run_account_result("codex-a", ["-c", "print('started')"], tmp_path, launch_id=launch_id, on_child=children.append)
+    result = _launch.run_account_result("codex-a", ["-c", "print('started')"], tmp_path, launch_id=launch_id)
 
     assert result.code == 0
     assert result.session_id is None
     assert result.stop_reason == (TRANSFER_STOP if transfer else "legion: stopped for an update; continue from the handoff afterwards")
-    assert children == []
     captured = capfd.readouterr()
     assert captured.out == ""
     assert captured.err.splitlines() == [result.stop_reason]
@@ -554,16 +549,13 @@ Path({str(marker)!r}).touch()
 time.sleep(6)
 print("finished")
 """
-    children: list[int] = []
-
-    result = _launch.run_account_result("codex-a", ["-c", script], tmp_path, launch_id=launch_id, on_child=children.append)
+    result = _launch.run_account_result("codex-a", ["-c", script], tmp_path, launch_id=launch_id)
 
     assert result.stop_reason == TRANSFER_STOP
     assert result.session_id == SESSION
     captured = capfd.readouterr()
     observed, session_line = captured.out.splitlines()
     tool_pid, child_launch, lines = json.loads(observed)
-    assert children == [tool_pid]
     assert session_line == f"session id: {SESSION}"
     assert child_launch is None
     assert lines == [str(os.getpid()), "codex", "codex-a", "member"]
@@ -572,35 +564,16 @@ print("finished")
     assert not registration.exists()
 
 
-def test_run_account_result_cleans_up_when_child_notice_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    python_account(tmp_path)
-    monkeypatch.setenv("LEGION_ROLE", "member")
-    children: list[int] = []
-
-    def refuse(pid: int) -> None:
-        children.append(pid)
-        raise ValueError("could not record child")
-
-    with pytest.raises(ValueError, match="could not record child"):
-        _launch.run_account_result("codex-a", ["-c", "import time; time.sleep(6)"], tmp_path, on_child=refuse)
-
-    [pid] = children
-    assert not psutil.pid_exists(pid)
-    assert _stop_event.running(tmp_path) == []
-
-
 def test_run_account_result_passes_the_foundry_token_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bench = Bench(tmp_path, monkeypatch)
-    children: list[int] = []
 
     def refuse() -> AzAccessToken:
         raise ValueError("foundry sign-in needed: run az login, then dispatch again")
 
     with pytest.raises(ValueError, match="foundry sign-in needed"):
-        _launch.run_account_result("claude-dev", ["-p", "task"], bench.home, token_check=refuse, on_child=children.append)
+        _launch.run_account_result("claude-dev", ["-p", "task"], bench.home, token_check=refuse)
 
     assert bench.calls("az") == bench.calls("claude") == []
-    assert children == []
 
 
 @pytest.mark.parametrize(

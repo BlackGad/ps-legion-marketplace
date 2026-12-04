@@ -13,6 +13,7 @@ import pytest
 
 from cli_runner import run
 from dispatch_fakes import reserve
+from legion.core import _stop_event
 from legion.services.dispatch import _journal, active_for_launch, wait
 
 RUNNER = """
@@ -113,9 +114,12 @@ def test_a_reserved_dispatch_waits_as_pending_with_exit_5(tmp_path: Path, capsys
     assert lines[3] == f"log: {temp_file(tmp_path, 'report.md.log')}"
 
 
-def test_an_unclaimed_row_past_its_deadline_fails_and_a_late_claim_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("recorded_spawn", [False, True], ids=["no-identity", "live-spawn-identity"])
+def test_an_unclaimed_row_past_its_deadline_fails_and_a_late_claim_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str], recorded_spawn: bool) -> None:
     reserve(tmp_path, claim_seconds=-1)
     me = psutil.Process()
+    if recorded_spawn:
+        _journal.record_spawn_identity(tmp_path, "task-1", me.pid, me.create_time())
     assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
     row = _journal.get(tmp_path, "task-1")
     assert row is not None
@@ -126,6 +130,17 @@ def test_an_unclaimed_row_past_its_deadline_fails_and_a_late_claim_fails(tmp_pat
     assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
     assert (row := _journal.get(tmp_path, "task-1")) is not None
     assert row["state"] == "failed"
+    assert _journal.worktree_conflict(tmp_path, "wt", "build") is None
+
+
+def test_wait_leaves_an_expired_identified_reservation_to_an_active_update(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reserve(tmp_path, claim_seconds=-1)
+    me = psutil.Process()
+    _journal.record_spawn_identity(tmp_path, "task-1", me.pid, me.create_time())
+    _stop_event.raise_stop(tmp_path)
+
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert (code, lines[0]) == (5, "pending: task-1 starting")
 
 
 def test_a_claim_before_the_deadline_runs_and_the_runner_finish_reads_done(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

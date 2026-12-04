@@ -57,12 +57,11 @@ def run_dispatch(home: Path, id: str) -> int:
                 cwd=worktree,
                 environment=member_environment(Path(request["brief"])),
                 launch_id=launch["launch_id"],
-                on_child=lambda child: _journal.set_child(home, id, pid, child),
                 token_check=_token,
             )
             exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
             state = "stopped" if reason else "failed" if exit_code else "done"
-    except (LauncherError, SettingsError, OSError, ValueError, _FoundrySignInError, DispatchError) as error:
+    except (LauncherError, SettingsError, OSError, ValueError, _FoundrySignInError) as error:
         reason = " ".join(str(error).split())
     checkout = None
     if request["mode"] == "review":

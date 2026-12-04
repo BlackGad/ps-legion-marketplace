@@ -205,7 +205,7 @@ def test_mcp_dispatch_refuses_a_codex_call_without_thread_metadata(dispatch: Dis
     assert not (dispatch.temp / "starts").exists()
 
 
-def test_mcp_schema_refusal_stays_outside_the_audit(dispatch: DispatchBench) -> None:
+def test_mcp_schema_refusal_creates_no_journal(dispatch: DispatchBench) -> None:
     dispatch.refuse("invalid", "Input validation error", expected_minutes=0)
     assert not _home.dispatch_journal(dispatch.home).exists()
 
@@ -253,12 +253,7 @@ def test_mcp_dispatch_refuses_a_missing_account_executable(dispatch: DispatchBen
     Path(settings["agents"][0]["command"]).unlink()
     dispatch.refuse("first", "target needed: claude-a")
     assert dispatch.wait("first", "0").returncode == 2
-    journal = _home.dispatch_journal(dispatch.home)
-    assert journal.is_file()
-    with sqlite3.connect(journal) as db:
-        (outcome, reason) = db.execute("SELECT outcome, reason FROM calls WHERE id = 'first'").fetchone()
-    assert outcome == "refused"
-    assert "target needed: claude-a" in reason
+    assert not _home.dispatch_journal(dispatch.home).exists()
 
 
 @pytest.mark.parametrize("finishes_during_stop", [False, True], ids=["unregistered", "finishes-during-stop"])
@@ -300,10 +295,6 @@ if finish_home:
                     assert barrier.wait(timeout=5) == 0
 
                 monkeypatch.setattr(psutil.Process, "terminate", finish_runner)
-            else:
-                with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-                    db.execute("UPDATE dispatches SET claim_by = 0 WHERE id = 'first'")
-
             source = dispatch.repo.parent / "source"
             root = Path(__file__).resolve().parents[3]
             for relative in (".claude-plugin/marketplace.json", "plugins/legion/tools.json", "plugins/legion/plugin.json"):
@@ -417,7 +408,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
     assert json.loads(Path(receipt["stdout"]).read_text(encoding="utf-8").splitlines()[0]) == record
     assert f"session id: {SESSION}" in Path(receipt["log"]).read_text(encoding="utf-8")
     with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-        request, launch, runner, started, child = db.execute("SELECT request, launch, runner_pid, runner_started, child_pid FROM dispatches").fetchone()
+        request, launch, runner, started = db.execute("SELECT request, launch, runner_pid, runner_started FROM dispatches").fetchone()
         assert BRIEF_TEXT not in request + launch
         assert "test sentinel" not in request + launch
         metadata = json.loads(request)
@@ -441,8 +432,6 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
         assert json.loads(launch)["launch_id"] == dispatch.launch
         assert runner
         assert started
-        assert child
-        assert db.execute("SELECT outcome FROM calls").fetchall() == [("reserved",)]
 
 
 def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -478,14 +467,11 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
 
 
-@pytest.mark.parametrize("write", ["spawn identity", "audit"])
-def test_journal_write_failure_keeps_the_started_and_repeat_receipts(dispatch: DispatchBench, write: str) -> None:
-    dispatch.refuse("seed", "lease", thread="other-thread")
+def test_spawn_identity_write_failure_keeps_the_started_and_repeat_receipts(dispatch: DispatchBench) -> None:
+    dispatch.start("seed")
+    assert dispatch.wait("seed").returncode == 0
     with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-        if write == "spawn identity":
-            db.execute("CREATE TRIGGER deny_identity BEFORE UPDATE OF runner_started ON dispatches WHEN NEW.state = 'starting' BEGIN SELECT RAISE(ABORT, 'denied'); END")
-        else:
-            db.execute("CREATE TRIGGER deny_audit BEFORE INSERT ON calls BEGIN SELECT RAISE(ABORT, 'denied'); END")
+        db.execute("CREATE TRIGGER deny_identity BEFORE UPDATE OF runner_started ON dispatches WHEN NEW.state = 'starting' BEGIN SELECT RAISE(ABORT, 'denied'); END")
     pid = os.getpid()
     receipt = dispatch.start("first", server=dispatch.fake_server("spawner", f"started {pid}"))
     assert receipt["runner_pid"] == pid
@@ -496,13 +482,7 @@ def test_journal_write_failure_keeps_the_started_and_repeat_receipts(dispatch: D
     assert repeated["state"] == "done"
 
 
-def test_unreadable_audit_journal_keeps_member_refusal(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
-    _home.dispatch_journal(dispatch.home).mkdir()
-    monkeypatch.setenv("LEGION_ROLE", "member")
-    dispatch.refuse("member", "a member cannot dispatch another member")
-
-
-def test_admission_refuses_in_order_and_audits(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_admission_refuses_in_order_without_creating_a_journal(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as changed:
         changed.setenv("LEGION_ROLE", "member")
         dispatch.refuse("member", "member")
@@ -519,9 +499,7 @@ def test_admission_refuses_in_order_and_audits(dispatch: DispatchBench, monkeypa
     dispatch.refuse("existing", "output exists")
     assert log.read_bytes() == b"untouched"
     assert not (dispatch.temp / "starts").exists()
-    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-        assert db.execute("SELECT id, outcome FROM calls ORDER BY seq").fetchall() == [(id, "refused") for id in ("member", "thread", "stop", "main", "non-git", "existing")]
-        assert db.execute("SELECT id FROM dispatches").fetchall() == []
+    assert not _home.dispatch_journal(dispatch.home).exists()
 
 
 def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench) -> None:

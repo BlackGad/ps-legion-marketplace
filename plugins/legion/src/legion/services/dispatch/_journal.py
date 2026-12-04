@@ -27,11 +27,10 @@ CREATE TABLE dispatches (
   launch TEXT NOT NULL,
   worktree_key TEXT NOT NULL, mode TEXT NOT NULL, caller TEXT NOT NULL,
   requested_at REAL NOT NULL, claim_by REAL NOT NULL, state TEXT NOT NULL,
-  runner_pid INTEGER, runner_started REAL, child_pid INTEGER,
+  runner_pid INTEGER, runner_started REAL,
   started_at REAL, ended_at REAL, exit_code INTEGER, reason TEXT, session_id TEXT, checkout TEXT, closed_at REAL
 );
 CREATE INDEX dispatches_worktree ON dispatches (worktree_key, state);
-CREATE TABLE calls (seq INTEGER PRIMARY KEY, at REAL NOT NULL, id TEXT, caller TEXT, outcome TEXT NOT NULL, reason TEXT);
 """
 
 
@@ -202,12 +201,6 @@ def get(home: Path, id: str) -> Row | None:
     return row
 
 
-def append_call(home: Path, id: str, caller: str, outcome: str, reason: str | None = None) -> None:
-    with _transaction(home) as connection:
-        assert connection is not None
-        connection.execute("INSERT INTO calls (at, id, caller, outcome, reason) VALUES (?, ?, ?, ?, ?)", (time.time(), id, caller, outcome, reason))
-
-
 def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None:
     with _transaction(home, create=False) as connection:
         if connection is None:
@@ -316,12 +309,6 @@ def claim(home: Path, id: str, runner_pid: int, runner_started: float | None) ->
         return moved.rowcount == 1
 
 
-def set_child(home: Path, id: str, runner_pid: int, child_pid: int) -> None:
-    with _transaction(home) as connection:
-        assert connection is not None
-        connection.execute("UPDATE dispatches SET child_pid = ? WHERE id = ? AND state = 'running' AND runner_pid = ?", (child_pid, id, runner_pid))
-
-
 # running -> a terminal state, only for the runner that holds the claim.
 def finish(home: Path, id: str, runner_pid: int, state: str, *, exit_code: int | None, session_id: str | None = None, reason: str | None = None, checkout: str | None = None) -> bool:
     if state not in ("done", "failed", "stopped"):
@@ -353,12 +340,12 @@ def reconcile(home: Path) -> None:
             "SELECT id, state, runner_pid, runner_started FROM dispatches WHERE state = 'running' OR (state = 'starting' AND claim_by < ?)",
             (time.time(),),
         ).fetchall()
-    gone = [row for row in candidates if _runner_gone(row["runner_pid"], row["runner_started"])]
+    expired_or_gone = [row for row in candidates if row["state"] == "starting" or _runner_gone(row["runner_pid"], row["runner_started"])]
     with _transaction(home) as connection:
         assert connection is not None
         now = time.time()
         stopping = _stop_event.stop_raised(home)
-        for row in gone:
+        for row in expired_or_gone:
             # Let an updater record the outcome of a process it ends.
             if stopping and row["runner_pid"] is not None:
                 continue
