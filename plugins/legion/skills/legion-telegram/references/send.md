@@ -2,6 +2,8 @@
 
 Before every send, apply [formats.md](formats.md).
 
+For an approved Guardian transfer, the conductor sends the brief's farewell with `legion guardian notify <brief> farewell` and the report's result with `legion guardian notify <brief> report`. Those commands check the approved binding at send time, even if the giver is asleep. Check each delivery result and stop the cutover if any farewell send is unconfirmed. The [transfer reference](../../legion-overseer/references/transfer.md) gives the report and recovery steps.
+
 Keep authorized notices and follow-ups reaching the owner through a receiver outage or an overseer handoff. Before every authorized send, find the connected channel in the owner settings and verify its `guardian` matches the awake Guardian. Send to the configured `target` and check the delivery result for that destination. A polling failure or missing receiver environment variable does not cancel delivery. Use the plugin tool in a Claude session when available for that binding. Use the Legion sender below for Codex or when the authorized binding has no usable plugin send tool. Keep credentials inside the sending tool.
 
 The supported session contract is `reply(chat_id, text, format, reply_to?, files?)`. Inspect the actual tool definition before use. Always supply `chat_id`, `text`, and explicit `format`. `reply_to` is an optional message ID; `files` is an array of absolute paths. Images appear inline; other files are documents. The plugin returns sent message IDs. It supports files up to 50 MB each.

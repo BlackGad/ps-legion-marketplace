@@ -62,6 +62,8 @@ Follow [pending results](references/pending-results.md) for every promised futur
 
 Use [legion-update](../legion-update/SKILL.md) for updates and recovery. Save the owner's time by routing preparation, release-note work, smoke checks and verification to the cheapest authorized member that can do them. The overseer owns approval, the handoff, the restart and lease, and delivery of the verified result on the console and every connected channel before resuming work.
 
+When the owner asks to move a Guardian or give a channel, follow [the transfer flow](references/transfer.md) for approval, dispatch and recovery.
+
 ## Stop and verification
 
 If repo configuration is missing, load `legion-repository`; if owner personalisation is missing, load `legion-personalisation`. Bring a legion member's scope or public API question to the owner. If no legion account is usable, follow [task-loop.md](references/task-loop.md) for ad hoc work or [the execution choice](references/milestone-flow.md#execution-choice) for a milestone. If no fallback is chosen or available, record the pause and wait. Do not dispatch from an unresolved handoff row.

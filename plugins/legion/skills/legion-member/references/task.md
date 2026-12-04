@@ -2,6 +2,8 @@
 
 Activate only when the hook declares member mode or `LEGION_ROLE=member` and `LEGION_TASK` names the prompt file. If `LEGION_TASK` is missing, do not infer member mode. Read the task at `LEGION_TASK`; it names `{REPORT_FILE}` and the owned files, output, and stop points.
 
+If the generated task starts with “This is a conductor task”, follow that task in full. It replaces the routine member flow below. Read only the task's folder, write only `report.md`, and run only the listed commands with their exact operands. The task includes the cutover, recovery and owner report.
+
 ## Machine and folder safeguards
 
 - Never start an interactive program such as a REPL, editor, or pager. Never start a real agent CLI, including `claude`, `codex`, `copilot`, and `legion`.

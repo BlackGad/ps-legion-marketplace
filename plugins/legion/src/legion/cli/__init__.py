@@ -317,9 +317,13 @@ def mcp_command(context: click.Context) -> None:
 
 @main.command("status", help="Show accounts, commands, channels, Guardians and this repository")
 @click.option("--json", "as_json", is_flag=True, help="Print the typed status report as JSON.")
-@click.pass_obj
-def status(home: Optional[Path], as_json: bool) -> None:
-    if not as_json:
+@click.pass_context
+def status(context: click.Context, as_json: bool) -> None:
+    from legion.core._run import is_member
+
+    member = is_member(os.environ)
+    home = context.meta["session_home"] if member else context.obj
+    if not as_json and not member:
         from legion.services.lifecycle._lifecycle import first_run
 
         first_run(_home.legion_home(home))
@@ -859,7 +863,7 @@ def guardian_sleep(context: click.Context, guardian_id: str, launch_id: str | No
     from legion.core._settings_io import SettingsError
     from legion.services.guardians import _sleep
 
-    _report_lines(context, lambda: _sleep.sleep(_home.legion_home(context.obj), guardian_id, launch_id=launch_id), (GuardianStateError, SettingsError, OSError, ValueError))
+    _report_lines(context, lambda: _sleep.sleep(_home.legion_home(context.meta["session_home"]), guardian_id, launch_id=launch_id), (GuardianStateError, SettingsError, OSError, ValueError))
 
 
 @guardian.command("wake", help="Start a fresh Guardian launch in its assigned repository")
@@ -879,7 +883,7 @@ def guardian_wake(context: click.Context, guardian_id: str, repo: Path, account:
 
     _report_lines(
         context,
-        lambda: _wake.wake(_home.legion_home(context.obj), guardian_id, repo, account=account, report=report),
+        lambda: _wake.wake(_home.legion_home(context.meta["session_home"]), guardian_id, repo, account=account, report=report),
         (GuardianStateError, SettingsError, LauncherError, ChannelError, OverseerError, RepositoryError, OSError, ValueError),
     )
 
@@ -996,4 +1000,12 @@ def resume_overseer(context: click.Context) -> None:
 @main.command("help", help="Show the legion commands")
 @click.pass_context
 def help_command(context: click.Context) -> None:
-    click.echo(context.parent.get_help() if context.parent else "")
+    if context.parent is None:
+        return
+    click.echo(context.parent.get_help())
+    formatter = context.make_formatter()
+    with formatter.section("Guardian transfers"):
+        commands = [(f"guardian {name}", command.get_short_help_str()) for name, command in sorted(guardian.commands.items())]
+        commands.append(("channel greeted", channel_greeted.get_short_help_str()))
+        formatter.write_dl(commands)
+    click.echo("\n" + formatter.getvalue().rstrip())

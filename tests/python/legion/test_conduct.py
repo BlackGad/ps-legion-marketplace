@@ -1,3 +1,4 @@
+import base64
 import inspect
 import json
 import os
@@ -8,6 +9,8 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +32,7 @@ from test_transfer import (
 from legion.core import (
     _home,
     _process,
+    _settings_io,
     _stop_event,
     _validate,
 )
@@ -281,13 +285,20 @@ def test_conductor_argv_per_tool(approved: tuple[Path, Path, dict[str, Any]], to
         ]
         assert args[-2:] == ["Read(./**)", "Write(./report.md)"]
         allowed = [shlex.split(rule.removeprefix("Bash(").removesuffix(")")) for rule in args[12:-2]]
-        expected = [["legion", "status"], ["legion", "guardian", "sleep", "keeper", "--launch-id", LAUNCH]]
-        for left, right in ((data["from"], data["to"]), (data["to"], data["from"])):
-            transfer = ["legion", "guardian", "transfer", "keeper", "--from", left, "--to", right]
-            expected.extend([transfer, [*transfer, "--check"]])
-        for wake in ("wake", "restore"):
-            expected.append(["legion", "guardian", "wake", "keeper", data[wake]["repo"], "--account", ACCOUNT, "--report", str(brief.report)])
-        expected.extend(["legion", "guardian", "notify", str(path), mode] for mode in ("farewell", "report"))
+        forward = ["legion", "guardian", "transfer", "keeper", "--from", data["from"], "--to", data["to"]]
+        reverse = ["legion", "guardian", "transfer", "keeper", "--from", data["to"], "--to", data["from"]]
+        expected = [
+            ["legion", "guardian", "notify", str(path), "farewell"],
+            ["legion", "guardian", "sleep", "keeper", "--launch-id", LAUNCH],
+            forward,
+            ["legion", "guardian", "wake", "keeper", data["wake"]["repo"], "--account", ACCOUNT, "--report", str(brief.report)],
+            ["legion", "status"],
+            [*forward, "--check"],
+            [*reverse, "--check"],
+            reverse,
+            ["legion", "guardian", "wake", "keeper", data["restore"]["repo"], "--account", ACCOUNT, "--report", str(brief.report)],
+            ["legion", "guardian", "notify", str(path), "report"],
+        ]
         assert allowed == expected
     elif tool == "codex":
         assert args == ["exec", "--dangerously-bypass-approvals-and-sandbox", "--ignore-user-config", "--cd", str(brief.folder), "--skip-git-repo-check", prompt]
@@ -298,7 +309,7 @@ def test_conductor_argv_per_tool(approved: tuple[Path, Path, dict[str, Any]], to
     elif tool == "copilot":
         assert args[:7] == ["-C", str(brief.folder), "-p", prompt, "-s", "--disable-builtin-mcps", "--no-custom-instructions"]
         assert args[7::2] == ["--allow-tool"] * 11
-        assert args[8] == "shell(legion status)"
+        assert args[8] == f"shell({shlex.join(['legion', 'guardian', 'notify', str(path), 'farewell'])})"
         assert args[-1] == f"write({brief.report.as_posix()})"
     else:
         assert args == [prompt]
@@ -437,11 +448,23 @@ def fake_conductor(approved: tuple[Path, Path, dict[str, Any]], monkeypatch: pyt
             time.sleep(0.05)
 
 
+def conductor_payload(folder: Path) -> dict[str, Any]:
+    path = folder / "started.json"
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, PermissionError):
+            # Windows can briefly deny access as the fake publishes the file by rename.
+            time.sleep(0.02)
+    pytest.fail("the fake conductor did not publish its startup record")
+
+
 def test_dispatch_returns_on_ready_registration_and_sanitizes_environment(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home, _, _ = approved
     assert conduct(approved) == 0
     assert capsys.readouterr().out == f"conducting: move (report {fake_conductor / 'report.md'})\n"
-    payload = json.loads(wait_for_file(fake_conductor / "started.json"))
+    payload = conductor_payload(fake_conductor)
     assert _stop_event.running_members(home) == {("claude", ACCOUNT): 1}
     assert payload["environment"] == {
         "LEGION_ROLE": "member",
@@ -488,7 +511,7 @@ def test_ready_conductor_survives_dispatcher_exit_and_initiator_sleep(approved: 
     with subprocess.Popen([sys.executable, "-c", script]) as initiator:
         try:
             assert wait_for_file(fake_conductor / "dispatcher-result").startswith("0 conducting: move")
-            payload = json.loads(wait_for_file(fake_conductor / "started.json"))
+            payload = conductor_payload(fake_conductor)
             conductor = psutil.Process(payload["pid"])
             assert run(["--home", str(home), "guardian", "sleep", "keeper", "--launch-id", LAUNCH]) == 0
             assert capsys.readouterr().out.startswith("asleep: keeper")
@@ -533,7 +556,376 @@ def test_ordinary_member_contract_unchanged(approved: tuple[Path, Path, dict[str
     monkeypatch.setenv("LEGION_TASK", str(fake_conductor / "ordinary.md"))
     (fake_conductor / "finish").touch()
     assert run(["--home", str(home), "run", "--account", ACCOUNT, "--", "-p", "ordinary work"]) == 0
-    payload = json.loads(wait_for_file(fake_conductor / "started.json"))
+    payload = conductor_payload(fake_conductor)
     assert payload["argv"] == ["-p", "ordinary work"]
     assert payload["environment"]["LEGION_TASK"] == str(fake_conductor / "ordinary.md")
     assert payload["environment"]["LEGION_LAUNCH_ID"] is None
+
+
+TASK_OPENING = "This is a conductor task. It replaces the routine member flow: write no code, tests or commits, read only this folder, and write only report.md."
+
+
+def task_commands(task: str) -> list[list[str]]:
+    return [shlex.split(line) for code in task.split("\x60\x60\x60sh\n")[1:] for line in code.split("\x60\x60\x60", 1)[0].splitlines()]
+
+
+def test_task_text_orders_farewell_sleep_transfer_result_wake(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path) -> None:
+    # Contract text evidence for report publication and the ordered cutover.
+    assert conduct(approved) == 0
+    task = (fake_conductor / "task.md").read_text(encoding="utf-8")
+    assert [command[2] for command in task_commands(task)[:4]] == ["notify", "sleep", "transfer", "wake"]
+    assert task.index("Publish the transfer result") < task.index("legion guardian wake") < task.index("Append the wake outcome")
+    assert "3500 characters" in task
+
+
+@pytest.mark.parametrize("operation", ["move", "give"])
+@pytest.mark.usefixtures("extra_kind")
+def test_task_text_recovery_rules_and_exact_recovery_commands_for_move_and_give(
+    approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, operation: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Contract text evidence for exact recovery operands and the stop rules.
+    _, brief, data = approved
+    with give_dispatch(approved, monkeypatch, give=operation == "give"):
+        assert conduct(approved) == 0, capsys.readouterr().err
+    task = (fake_conductor / "task.md").read_text(encoding="utf-8")
+    commands = task_commands(task)
+    subject = [data["guardian"]] if operation == "move" else ["--channel", data["channel"]]
+    forward = ["legion", "guardian", "transfer", *subject, "--from", data["from"], "--to", data["to"]]
+    reverse = ["legion", "guardian", "transfer", *subject, "--from", data["to"], "--to", data["from"]]
+    for command in (
+        ["legion", "status"],
+        [*forward, "--check"],
+        [*reverse, "--check"],
+        reverse,
+        ["legion", "guardian", "wake", "keeper", data["restore"]["repo"], "--account", ACCOUNT, "--report", str(brief.with_name("report.md"))],
+        ["legion", "guardian", "notify", str(brief), "report"],
+    ):
+        assert command in commands
+    for rule in ("retry once", "changed nothing", "confirmed mutation", "bindings still match", "Never stop an unexpected launch", "make a new brief"):
+        assert rule in task
+
+
+def test_task_text_takes_precedence_over_member_flow(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path) -> None:
+    # Contract text evidence that a conductor skips the ordinary member workflow.
+    assert conduct(approved) == 0
+    assert (fake_conductor / "task.md").read_text(encoding="utf-8").splitlines()[0] == TASK_OPENING
+
+
+@contextmanager
+def give_dispatch(approved: tuple[Path, Path, dict[str, Any]], monkeypatch: pytest.MonkeyPatch, *, give: bool) -> Iterator[None]:
+    if not give:
+        yield
+        return
+    home, _, data = approved
+    data.pop("guardian")
+    data.update(operation="give", channel="chat")
+    data["wake"]["repo"] = data["restore"]["repo"]
+    data["wake"]["account"] = "claude-b"
+    account_path = _home.settings_path(home)
+    settings = json.loads(account_path.read_text(encoding="utf-8"))
+    settings["agents"].append(agent("claude-b", home / "config-b", "claude", sys.executable).model_dump(mode="json", by_alias=True, exclude_none=True))
+    account_path.write_text(json.dumps(settings), encoding="utf-8")
+    # The recipient initiates from its own repository and gains the channel on wake.
+    data.update({"from": "recipient", "to": "keeper"})
+    change_rows(home, ROW | {"guardian": "recipient"}, {"id": "spare", "kind": "fixture", "target": "2", "guardian": "keeper"})
+    popen = subprocess.Popen
+
+    def launch(argv: list[str], **options: Any) -> subprocess.Popen[Any]:
+        if argv[:3] == [sys.executable, "-m", "legion.cli"]:
+            # Give the isolated child the same test channel descriptor as preflight.
+            script = (
+                "import runpy; from pathlib import Path; from legion.core import _validate; "
+                f"_validate.PLUGIN_ROOT = Path({str(_validate.PLUGIN_ROOT)!r}); "
+                "runpy.run_module('legion.cli', run_name='__main__')"
+            )
+            argv = [sys.executable, "-c", script, *argv[3:]]
+        return popen(argv, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "Popen", launch)
+        yield
+
+
+@dataclass
+class Rehearsal:
+    # A fake conductor plays scripted decisions using only commands from task.md.
+
+    home: Path
+    folder: Path
+    source: Path
+    destination: Path
+    capture: pytest.CaptureFixture[str]
+    post: FakePost
+    commands: list[list[str]]
+
+    @property
+    def report(self) -> Path:
+        return self.folder / "report.md"
+
+    def execute(self, verb: str, *, check: bool = False, reverse: bool = False) -> tuple[int, str]:
+        if verb == "status":
+            (command,) = [words for words in self.commands if words[1:] == ["status"]]
+        elif verb in ("farewell", "report"):
+            (command,) = [words for words in self.commands if words[1:3] == ["guardian", "notify"] and words[-1] == verb]
+        else:
+            matches = [words for words in self.commands if words[1:3] == ["guardian", verb] and ("--check" in words) == check]
+            command = matches[int(reverse)]
+        code = run(command[1:])
+        output = self.capture.readouterr()
+        return code, (output.out + output.err).strip()
+
+    def require(self, verb: str, prefix: str, **options: bool) -> str:
+        code, result = self.execute(verb, **options)
+        assert code == 0, result
+        assert result.startswith(prefix), result
+        return result
+
+    def record(self, result: str, *details: str) -> None:
+        self.report.write_text("\n".join((result.splitlines()[0], "", "## Result", result, "## Details", *details)) + "\n", encoding="utf-8")
+
+
+@pytest.fixture
+def rehearsal(
+    approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Iterator[Rehearsal]:
+    home, _, data = approved
+    source, destination = Path(data["from"]), Path(data["to"])
+    (_home.run_folder(home) / f"{os.getpid()}.pid").unlink()
+    post = FakePost()
+    monkeypatch.setattr(_telegram, "call_bot", post)
+    # Use the account launcher to dispatch the fake conductor, then play its decisions
+    # in-process so the real CLI uses the fixture's external IO boundaries.
+    script = (
+        "import threading\nfrom pathlib import Path\nfrom legion.core._stop_event import registered\n"
+        "stop = threading.Event()\n"
+        f"with registered(Path({str(home)!r}), stop.set, account=('claude', {ACCOUNT!r}), launch_id={LAUNCH!r}, guardian='keeper', repo={str(source)!r}):\n"
+        f" Path({str(fake_conductor / 'initiator-ready')!r}).write_text('ready')\n"
+        " stop.wait(40)\n"
+    )
+    with subprocess.Popen([sys.executable, "-c", script]) as initiator:
+        try:
+            wait_for_file(fake_conductor / "initiator-ready")
+            with give_dispatch(approved, monkeypatch, give=getattr(request, "param", "move") == "give"):
+                assert conduct(approved, "--check") == 0
+                assert capsys.readouterr().out.startswith("ready:")
+                code = conduct(approved)
+                output = capsys.readouterr()
+                assert code == 0, output.err
+                assert output.out.startswith("conducting:")
+            payload = conductor_payload(fake_conductor)
+            assert payload["environment"]["LEGION_TASK"] == str(fake_conductor / "task.md")
+            assert conduct(approved) == 0
+            assert capsys.readouterr().out == "skip: conductor dispatch (already done)\n"
+            monkeypatch.chdir(fake_conductor)
+            monkeypatch.setenv("LEGION_HOME", str(home))
+            monkeypatch.setenv("LEGION_ROLE", "member")
+            monkeypatch.setenv("LEGION_TASK", payload["environment"]["LEGION_TASK"])
+            monkeypatch.delenv("LEGION_LAUNCH_ID")
+            task = Path(payload["environment"]["LEGION_TASK"]).read_text(encoding="utf-8")
+            yield Rehearsal(home, fake_conductor, source, destination, capsys, post, task_commands(task))
+        finally:
+            if initiator.poll() is None:
+                initiator.terminate()
+            initiator.wait(timeout=10)
+
+
+@pytest.fixture
+def fake_wake(rehearsal: Rehearsal, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[Path, str]]]:
+    # Replace the detached process boundary. The fake Guardian receives the real
+    # launch payload, observes the report at startup and publishes its lease.
+    calls: list[tuple[Path, str]] = []
+    children: list[subprocess.Popen[Any]] = []
+    which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda program: None if program == "wt" else which(program))
+
+    class WakeProcess(subprocess.Popen[bytes]):
+        def __init__(self, command: list[str], **options: Any) -> None:
+            if "legion.services.channels._overseer" not in command:
+                super().__init__(command, **options)
+                return
+            payload = json.loads(base64.urlsafe_b64decode(command[-1]))
+            repo = Path(command[-2])
+            report = rehearsal.report.read_text(encoding="utf-8")
+            assert str(rehearsal.report) in payload["arguments"][-1]
+            assert payload["arguments"][-1].startswith(report.splitlines()[0])
+            calls.append((repo, report))
+            children.append(self)
+            if (repo / "fail-wake").exists():
+                super().__init__([sys.executable, "-c", "raise SystemExit(7)"])
+                return
+            super().__init__([sys.executable, "-c", "import sys; sys.stdin.read(1)"], stdin=subprocess.PIPE)
+            path = lease_path(repo)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(Lease(payload["tool"], payload["account"], payload["launch_id"]).to_json(), encoding="utf-8")
+            registration(rehearsal.home, self.pid, payload["launch_id"], guardian=payload["guardian"], repo=repo)
+
+    monkeypatch.setattr(subprocess, "Popen", WakeProcess)
+    try:
+        yield calls
+    finally:
+        for child in children:
+            child.communicate(b"x" if child.stdin else None, timeout=10)
+
+
+def test_rehearsal_move_success_report_published_before_wake(rehearsal: Rehearsal, fake_wake: list[tuple[Path, str]]) -> None:
+    rehearsal.require("farewell", "sent:")
+    rehearsal.require("sleep", "asleep:")
+    moved = rehearsal.require("transfer", "moved:")
+    rehearsal.record(moved)
+    woke = rehearsal.require("wake", "woke:")
+    assert fake_wake == [(rehearsal.destination, f"{moved}\n\n## Result\n{moved}\n## Details\n")]
+    rehearsal.record(f"{moved}\n{woke}")
+    rehearsal.require("report", "sent:")
+    assert rehearsal.post.calls[-1][2]["text"] == f"{moved}\n{woke}"
+    assert not assignment(rehearsal.source).exists()
+    assert assignment(rehearsal.destination).read_text(encoding="utf-8") == "keeper\n"
+
+
+def test_rehearsal_failed_farewell_stops_before_sleep(rehearsal: Rehearsal) -> None:
+    rehearsal.post.error = _telegram.TelegramError("fixture: delivery unconfirmed")
+    code, message = rehearsal.execute("farewell")
+    assert code == 1
+    assert message.startswith("failed: farewell")
+    rehearsal.record("Transfer stopped before sleep.", message)
+    assert rehearsal.execute("farewell")[0] == 1
+    assert len(rehearsal.post.calls) == 1
+    assert [row[0] for row in _stop_event.awake_launches(rehearsal.home)] == ["keeper"]
+    assert assignment(rehearsal.source).exists()
+    assert not assignment(rehearsal.destination).exists()
+
+
+def test_rehearsal_sleep_refusal_can_retry_after_competing_launch_exits(rehearsal: Rehearsal) -> None:
+    rehearsal.require("farewell", "sent:")
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read(1)"], stdin=subprocess.PIPE) as competing:
+        try:
+            registration(rehearsal.home, competing.pid, "b" * 32, "keeper", rehearsal.destination)
+            code, refusal = rehearsal.execute("sleep")
+            assert code == 1
+            assert "two live launches" in refusal
+            rehearsal.require("status", "accounts\n")
+            assert {row[2] for row in _stop_event.awake_launches(rehearsal.home)} == {LAUNCH, "b" * 32}
+            assert assignment(rehearsal.source).exists()
+            assert not assignment(rehearsal.destination).exists()
+        finally:
+            competing.communicate(b"x", timeout=10)
+    rehearsal.require("status", "accounts\n")
+    rehearsal.require("sleep", "asleep:")
+    rehearsal.require("transfer", "moved:")
+
+
+def test_rehearsal_other_participant_wakes_after_preflight_transfer_refuses(rehearsal: Rehearsal) -> None:
+    rehearsal.require("farewell", "sent:")
+    rehearsal.require("sleep", "asleep:")
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read(1)"], stdin=subprocess.PIPE) as late:
+        try:
+            registration(rehearsal.home, late.pid, "b" * 32, "recipient", rehearsal.destination)
+            code, refusal = rehearsal.execute("transfer")
+            assert code == 1
+            assert "recipient is awake" in refusal
+            status = rehearsal.require("status", "accounts\n")
+            assert "recipient" in status
+            assert str(rehearsal.destination) in status
+            assert not (rehearsal.home / ".legion/version").exists()
+            assert rehearsal.execute("transfer", check=True)[0] == 1
+            assert rehearsal.execute("transfer", check=True, reverse=True)[0] == 1
+            assert late.poll() is None
+            assert assignment(rehearsal.source).exists()
+            assert not assignment(rehearsal.destination).exists()
+        finally:
+            late.communicate(b"x", timeout=10)
+
+
+def test_rehearsal_interrupted_move_then_finish(rehearsal: Rehearsal, monkeypatch: pytest.MonkeyPatch) -> None:
+    rehearsal.require("farewell", "sent:")
+    rehearsal.require("sleep", "asleep:")
+    unlink = Path.unlink
+
+    def interrupt(path: Path, missing_ok: bool = False) -> None:
+        if path == assignment(rehearsal.source):
+            raise PermissionError("fixture interrupted source removal")
+        unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", interrupt)
+        assert rehearsal.execute("transfer") == (1, "fixture interrupted source removal")
+    assert assignment(rehearsal.source).exists()
+    assert assignment(rehearsal.destination).exists()
+    rehearsal.require("status", "accounts\n")
+    rehearsal.require("transfer", "ready:", check=True)
+    rehearsal.require("transfer", "ready:", check=True, reverse=True)
+    rehearsal.require("transfer", "moved:")
+    assert not assignment(rehearsal.source).exists()
+    assert assignment(rehearsal.destination).exists()
+
+
+def test_rehearsal_refused_reversal_reports_state_and_command(rehearsal: Rehearsal) -> None:
+    rehearsal.require("farewell", "sent:")
+    rehearsal.require("sleep", "asleep:")
+    rehearsal.require("transfer", "moved:")
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read(1)"], stdin=subprocess.PIPE) as unexpected:
+        try:
+            registration(rehearsal.home, unexpected.pid, "b" * 32, "keeper", rehearsal.destination)
+            code, refusal = rehearsal.execute("transfer", check=True, reverse=True)
+            assert code == 1
+            assert "keeper is awake" in refusal
+            status = rehearsal.require("status", "accounts\n")
+            recovery = shlex.join([words for words in rehearsal.commands if words[1:3] == ["guardian", "transfer"] and "--check" not in words][1])
+            rehearsal.record("Move complete. Reversal blocked by an unexpected launch.", refusal, status, recovery)
+            rehearsal.require("report", "sent:")
+            assert str(rehearsal.destination) in status
+            assert recovery in rehearsal.report.read_text(encoding="utf-8")
+            assert unexpected.poll() is None
+            assert not assignment(rehearsal.source).exists()
+            assert assignment(rehearsal.destination).exists()
+        finally:
+            unexpected.communicate(b"x", timeout=10)
+
+
+def test_rehearsal_failed_wake_restores_initiator(rehearsal: Rehearsal, fake_wake: list[tuple[Path, str]]) -> None:
+    rehearsal.require("farewell", "sent:")
+    rehearsal.require("sleep", "asleep:")
+    moved = rehearsal.require("transfer", "moved:")
+    rehearsal.record(moved)
+    (rehearsal.destination / "fail-wake").touch()
+    code, refusal = rehearsal.execute("wake")
+    assert code == 1
+    assert "exited with code 7" in refusal
+    rehearsal.require("status", "accounts\n")
+    rehearsal.require("transfer", "skip:", check=True)
+    rehearsal.require("transfer", "ready:", check=True, reverse=True)
+    assert _settings_io.load(rehearsal.home).channels[0].target == "1"
+    reversed_move = rehearsal.require("transfer", "moved:", reverse=True)
+    rehearsal.record("Restored the original assignment.", refusal, reversed_move)
+    rehearsal.require("wake", "woke:", reverse=True)
+    assert [repo for repo, _ in fake_wake] == [rehearsal.destination, rehearsal.source]
+    assert "Restored the original assignment." in fake_wake[-1][1]
+    assert assignment(rehearsal.source).exists()
+    assert not assignment(rehearsal.destination).exists()
+
+
+@pytest.mark.usefixtures("fake_wake")
+def test_rehearsal_failed_report_delivery_still_writes_report(rehearsal: Rehearsal) -> None:
+    rehearsal.require("farewell", "sent:")
+    rehearsal.require("sleep", "asleep:")
+    moved = rehearsal.require("transfer", "moved:")
+    rehearsal.record(moved)
+    woke = rehearsal.require("wake", "woke:")
+    rehearsal.record(f"{moved}\n{woke}")
+    rehearsal.post.error = _telegram.TelegramError("fixture: delivery unconfirmed")
+    code, failure = rehearsal.execute("report")
+    assert code == 1
+    assert failure.startswith("failed: report")
+    rehearsal.record(f"{moved}\n{woke}", failure)
+    assert rehearsal.report.read_text(encoding="utf-8").splitlines() == [moved, "", "## Result", moved, woke, "## Details", failure]
+
+
+@pytest.mark.parametrize("rehearsal", ["give"], indirect=True)
+@pytest.mark.usefixtures("extra_kind")
+def test_other_guardian_stays_asleep(rehearsal: Rehearsal, fake_wake: list[tuple[Path, str]]) -> None:
+    rehearsal.require("farewell", "sent:")
+    rehearsal.require("sleep", "asleep:")
+    rehearsal.record(rehearsal.require("transfer", "gave:"))
+    rehearsal.require("wake", "woke:")
+    assert [row[0] for row in _stop_event.awake_launches(rehearsal.home)] == ["keeper"]
+    assert [repo for repo, _ in fake_wake] == [rehearsal.source]
+    assert _settings_io.load(rehearsal.home).channels[0].guardian == "keeper"

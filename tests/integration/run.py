@@ -1003,6 +1003,31 @@ asyncio.run(main())
         require("ci-bot" not in [channel["id"] for channel in self.settings().get("channels", [])], "ci-bot binding remains")
         return "\n".join(lines)
 
+    def guardian_transfer_check(self, repeat: bool) -> str:
+        source, destination = (self.work / name for name in ("transfer-source", "transfer-destination"))
+        if not repeat:
+            for repo in (source, destination):
+                self.new_repo(repo.name)
+                self.legion("repository", "setup", "--repo", str(repo), owner=True)
+            (source / ".legion/guardian").write_text("ci-guardian\n", encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="transfer-home-", dir=self.work) as folder:
+            home = Path(folder)
+            legion = home / ".legion"
+            profile = legion / "guardians/ci-guardian/profile.md"
+            profile.parent.mkdir(parents=True)
+            profile.write_text("# CI Guardian\n", encoding="utf-8")
+            (legion / "configuration").mkdir()
+            (legion / "configuration/personalisation.json").write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": []}), encoding="utf-8")
+            (legion / "run").mkdir()
+            runtime = [r"\.legion/run/guardians\.lock"]
+            before = snapshot(source), snapshot(destination), snapshot(home, runtime)
+            output = self.legion("--home", str(home), "guardian", "transfer", "ci-guardian", "--from", str(source), "--to", str(destination), "--check", owner=True)
+            require(output.startswith("ready: ci-guardian "), f"move check did not report ready: {output}")
+            after = snapshot(source), snapshot(destination), snapshot(home, runtime)
+            for original, observed in zip(before, after, strict=True):
+                unchanged(original, observed)
+            return output
+
     @contextmanager
     def fake_az(self):
         old = self.env["PATH"]
@@ -1347,6 +1372,7 @@ asyncio.run(main())
             ("repo-private", lambda repeat: self.repository("private", repeat)),
             ("repo-shared", lambda repeat: self.repository("shared", repeat)),
             ("channel", self.channel),
+            ("guardian-transfer-check", self.guardian_transfer_check),
             ("foundry-launch", self.foundry),
             ("no-pwsh", self.no_pwsh),
             ("uninstall", self.uninstall),
