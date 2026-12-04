@@ -325,6 +325,8 @@ def start_bridge(launch: Launch, repo: Path, home: Path, folders: dict[str, Path
             raise OverseerError(_home.link_refusal(path))
     with output_path.open("ab") as output, error_path.open("ab") as error:
         # Inherit the tab's console so closing it also ends the bridge, even without parent cleanup.
+        if _stop_event.stop_raised(home, pid=os.getpid(), launch_id=launch.launch_id):
+            return None
         return subprocess.Popen(command, cwd=repo, env=child_env, stdin=subprocess.DEVNULL, stdout=output, stderr=error)
 
 
