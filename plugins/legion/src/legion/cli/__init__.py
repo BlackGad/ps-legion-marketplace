@@ -888,6 +888,23 @@ def guardian_wake(context: click.Context, guardian_id: str, repo: Path, account:
     )
 
 
+@main.command("wait", help="Collect the result of a dispatched member")
+@click.argument("dispatch_id")
+@click.option("--timeout", type=click.FloatRange(min=0), help="stop waiting after this many seconds")
+@click.pass_context
+def wait_command(context: click.Context, dispatch_id: str, timeout: float | None) -> None:
+    from legion.services.dispatch import DispatchError, wait
+
+    try:
+        result = wait(_home.legion_home(context.meta["session_home"]), dispatch_id, timeout)
+    except (DispatchError, OSError, ValueError) as error:
+        click.echo(" ".join(str(error).split()), err=True)
+        context.exit(2)
+    for line in result.lines:
+        click.echo(line, err=result.code == 2)
+    context.exit(result.code)
+
+
 # Starts an account's program with its config folder: `legion run --account <id> -- <tool arguments>`.
 @main.command("run", hidden=True, context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False})
 @click.option("--account", required=True)
