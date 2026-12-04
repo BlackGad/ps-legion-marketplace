@@ -4,13 +4,13 @@ from pathlib import Path
 from legion.services.dispatch import _journal
 
 
-def reserve(home: Path, id: str = "task-1", *, expected: int | None = None, launch_id: str = "", requested_at: float | None = None, claim_seconds: float = 60) -> bool:
+def reserve(home: Path, id: str = "task-1", *, repo: Path | None = None, expected: int | None = None, launch_id: str = "", requested_at: float | None = None, claim_seconds: float = 60) -> bool:
     worktree = home / "wt"
     temp = worktree / ".legion" / "temp"
     return _journal.reserve(
         home,
         id,
-        repo=str(home / "repo"),
+        repo=str(repo if repo is not None else home / "repo"),
         worktree=str(worktree),
         worktree_key="wt",
         brief=str(temp / "brief.md"),

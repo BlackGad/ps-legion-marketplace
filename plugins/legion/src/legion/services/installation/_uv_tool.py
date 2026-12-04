@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
 
-from legion.core import _settings_io, _stop_event
+import psutil
+
+from legion.core import _process, _settings_io, _stop_event
 from legion.core._home import (
     owner_path_safe,
     path_contains,
@@ -25,6 +27,7 @@ from legion.core._run import (
     run_command,
 )
 from legion.core._settings_models import PluginManifest
+from legion.services.dispatch import DispatchError, read_dispatches, record_update_stop
 from legion.services.installation import _handover, _user_path
 from legion.services.installation._constraints import export_constraints
 
@@ -104,15 +107,56 @@ def running_from_tool(uv: str) -> bool:
     return result.exit_code == 0 and bool(result.output.strip()) and same_path(resolve_directory(Path(sys.prefix)), resolve_directory(Path(result.output.strip()) / TOOL))
 
 
-# Waits for registered processes that can be stopped. On a timeout, lift the stop event before reporting the failure.
+def dispatch_stop_warnings(home: Path) -> list[str]:
+    try:
+        return [
+            f"Warning: dispatch {row.id} ({row.account}, started {row.started or 'pending'}) will be stopped and force-ended if it is still running after {_stop_event.WAIT_SECONDS:g} seconds."
+            for row in read_dispatches(home)
+        ]
+    except (DispatchError, ValueError) as error:
+        raise UvToolError(str(error)) from error
+
+
+# Wait for registered processes and force-end only surviving dispatch runners on update.
 def stop_running(home: Path, *, updating: bool = False) -> None:
     if not owner_path_safe(_stop_event.stop_path(home), home):
         raise UvToolError("The legion stop file path contains a link; resolve it before continuing")
-    remaining = _stop_event.stop_all(home, updating=updating)
-    if remaining:
+    remaining = set(_stop_event.stop_all(home, timeout=_stop_event.WAIT_SECONDS, updating=updating))
+    try:
+        if updating and remaining:
+            _force_stop_dispatches(home, remaining)
+        if remaining:
+            ids = ", ".join(str(pid) for pid in sorted(remaining))
+            raise UvToolError(f"legion is still running after {_stop_event.WAIT_SECONDS:g} seconds (process {ids}); close those sessions and run the command again")
+    except BaseException:
         _stop_event.clear_stop(home)
-        ids = ", ".join(str(pid) for pid in remaining)
-        raise UvToolError(f"legion is still running after {_stop_event.WAIT_SECONDS:g} seconds (process {ids}); close those sessions and run the command again")
+        raise
+
+
+def _force_stop_dispatches(home: Path, remaining: set[int]) -> None:
+    try:
+        for row in read_dispatches(home):
+            pid = row.runner_pid
+            if row.state != "running" or pid is None or pid not in remaining or row.runner_started is None:
+                continue
+            try:
+                runner = psutil.Process(pid)
+                if runner.create_time() != row.runner_started:
+                    continue
+                if not _stop_event.still_running(runner):
+                    remaining.remove(pid)
+                    continue
+                _process.end_tree(runner)
+            except psutil.NoSuchProcess:
+                remaining.remove(pid)
+                continue
+            except psutil.AccessDenied:
+                continue
+            if not _stop_event.still_running(runner):
+                record_update_stop(home, row)
+                remaining.remove(pid)
+    except (DispatchError, ValueError, psutil.Error) as error:
+        raise UvToolError(str(error)) from error
 
 
 def _hand_over(home: Path, command: list[str], cleanup: list[Path], purge: list[Path], receipt: tuple[Path, str] | None = None) -> None:

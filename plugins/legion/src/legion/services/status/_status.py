@@ -57,5 +57,9 @@ def status_lines(report: StatusReport) -> list[str]:
     lines.append(f"assigned Guardian: {report.repository.guardian or 'none'}")
     if report.strategy is not None:
         lines.append(strategy_line(report.strategy))
+    if report.dispatches:
+        lines.append("dispatches")
+        for row in report.dispatches:
+            lines.append(f"  {row.id}  {row.task or 'untitled'}  {row.account}  {row.mode}  {row.state}  started {row.started or 'pending'}  report {row.report}")
     lines.extend(report.warnings)
     return lines

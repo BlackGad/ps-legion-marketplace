@@ -1,14 +1,21 @@
 import json
 import shutil
+import sqlite3
 import subprocess
+import time
+from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from cli_runner import run
+from dispatch_fakes import reserve
 from lease_fakes import register_launch
 from strategy_fixtures import GOAL, seed
 from legion.core._stop_event import registered
 from legion.core._run import RunResult
+from legion.core._home import dispatch_journal
+from legion.services.dispatch import _journal
 
 from legion.services.repository import _lease, _repository
 from legion.services.lifecycle import _targets
@@ -22,6 +29,49 @@ pytest_plugins = ["status_parity"]
 
 REPO = Path(__file__).resolve().parents[3]
 REQUIRED = ("configuration/project.json", "configuration/workflow.md", "scripts/index.md")
+
+
+def test_status_omits_dispatches_text_when_the_journal_is_missing(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _, home = parity_home
+    args = ["--home", str(home), "status"]
+    assert run([*args, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["dispatches"] == []
+    assert run(args) == 0
+    assert "dispatches" not in capsys.readouterr().out.splitlines()
+    assert not dispatch_journal(home).exists()
+
+
+def test_status_reads_active_and_recent_dispatches_for_this_repository(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = parity_home
+    args = ["--home", str(home), "status"]
+    now = time.time()
+    assert reserve(home, "active", repo=repo, requested_at=now - 10)
+    assert _journal.claim(home, "active", 234, now)
+    assert reserve(home, "recent", repo=repo, requested_at=now - 5)
+    assert _journal.claim(home, "recent", 235, now)
+    assert _journal.finish(home, "recent", 235, "done", exit_code=0)
+    assert reserve(home, "old", repo=repo)
+    assert _journal.claim(home, "old", 236, now)
+    assert _journal.finish(home, "old", 236, "done", exit_code=0)
+    assert reserve(home, "elsewhere", repo=repo.with_name("other"))
+    with closing(sqlite3.connect(dispatch_journal(home))) as db, db:
+        db.execute("UPDATE dispatches SET ended_at = ? WHERE id = 'old'", (now - 86_401,))
+    expected = []
+    for id, state in (("active", "running"), ("recent", "done")):
+        stored = _journal.get(home, id)
+        assert stored is not None
+        started = datetime.fromtimestamp(stored["started_at"], UTC).isoformat().replace("+00:00", "Z")
+        expected.append({"id": id, "task": "Task 4 · Journal", "account": "claude-a", "mode": "build", "state": state, "started": started, "report": str(home / "wt/.legion/temp/report.md")})
+    before = snapshot(home)
+    assert run([*args, "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)["dispatches"]
+    assert rows == expected
+    assert run(args) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "dispatches" in lines
+    for row in rows:
+        assert any(all(value in line for value in row.values()) for line in lines)
+    assert snapshot(home) == before
 
 
 def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
