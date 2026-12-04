@@ -376,8 +376,11 @@ def _dispatch(home: Path, agent: Agent, brief: Brief, task: Path) -> None:
     _safe_path(log, home)
     command, environment = conductor_command(home, agent, brief, task)
     windows = sys.platform == "win32"
-    window = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=7) if windows else None
-    flags = subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_BREAKAWAY_FROM_JOB if windows else 0
+    window = None
+    flags = 0
+    if sys.platform == "win32":
+        window = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=7)
+        flags = subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_BREAKAWAY_FROM_JOB
     process = None
     identity = None
     try:
