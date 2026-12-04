@@ -1,4 +1,4 @@
-"""Start a runner through a short-lived spawner that leaves the starter's tree."""
+# Start a runner through a short-lived spawner that leaves the starter's tree.
 
 import json
 import os
@@ -12,8 +12,9 @@ from pathlib import Path
 import psutil
 
 
+# The runner definitively did not start.
 class DetachError(Exception):
-    """The runner definitively did not start."""
+    pass
 
 
 def _flags() -> int:
@@ -29,13 +30,10 @@ def _launch_error(error: Exception, *, starting_process: bool) -> str:
     return message
 
 
+# Wait up to 10 seconds for the spawner's receipt and return its process or None.
+# In a Windows virtual environment, the process may be the interpreter launcher.
+# The runner records its own identity at claim.
 def spawn_detached(command: list[str], *, cwd: Path, stdin: Path | None, stdout: Path, stderr: Path, environment: Mapping[str, str]) -> psutil.Process | None:
-    """
-    Wait up to 10 seconds for the spawner's receipt and return its process or None.
-
-    In a Windows virtual environment, the returned process may be the interpreter
-    launcher. The runner records its own identity at claim.
-    """
     if not command:
         raise DetachError("runner command is empty")
     request = json.dumps([command, str(cwd), str(stdin) if stdin is not None else None, str(stdout), str(stderr), dict(environment)])

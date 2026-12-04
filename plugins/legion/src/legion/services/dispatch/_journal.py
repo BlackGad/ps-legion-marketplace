@@ -4,7 +4,7 @@ import math
 import os
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -39,10 +39,12 @@ class DispatchError(Exception):
     pass
 
 
+# Hand-built, reason: this is the raw SQLite record with heterogeneous column values.
 Row = dict[str, Any]
 
 
 UNREADABLE = "{} is not a readable journal; move it aside"
+BUSY = "dispatch journal is busy; try again"
 
 
 @dataclass(frozen=True)
@@ -72,31 +74,41 @@ def read_dispatches(home: Path, *, repo: Path | None = None, finished_since: flo
                 raise DispatchError(f"{path} has another format; move it aside")
             rows = connection.execute("SELECT * FROM dispatches WHERE state IN ('starting', 'running') OR ended_at >= ? ORDER BY requested_at, id", (finished_since,)).fetchall()
     except sqlite3.DatabaseError as error:
+        # A read-only reader cannot recover a rollback journal left by a crashed writer.
+        if getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY:
+            raise DispatchError(BUSY) from error
         if isinstance(error, sqlite3.OperationalError) and ("locked" in str(error) or "busy" in str(error)):
-            raise DispatchError("dispatch journal is busy; try again") from error
+            raise DispatchError(BUSY) from error
         raise DispatchError(UNREADABLE.format(path)) from error
     except OSError as error:
         raise DispatchError(UNREADABLE.format(path)) from error
     repository = _home.resolve_directory(repo) if repo is not None else None
     dispatches = []
-    for row in rows:
-        request = json.loads(row["request"])
-        if repository is not None and not _home.same_path(repository, _home.resolve_directory(Path(request["repo"]))):
-            continue
-        started = row["started_at"]
-        dispatches.append(
-            Dispatch(
-                id=row["id"],
-                task=request.get("task"),
-                account=request["account"],
-                mode=row["mode"],
-                state=row["state"],
-                started=datetime.fromtimestamp(started, UTC).isoformat().replace("+00:00", "Z") if started is not None else None,
-                report=request["report"],
-                runner_pid=row["runner_pid"],
-                runner_started=row["runner_started"],
+    try:
+        for row in rows:
+            request = json.loads(row["request"])
+            row_repo = Path(request["repo"])
+            if repository is not None and not _home.same_path(repository, _home.resolve_directory(row_repo)):
+                continue
+            task, account, report = request.get("task"), request["account"], request["report"]
+            if not isinstance(account, str) or not isinstance(report, str) or not (task is None or isinstance(task, str)):
+                raise DispatchError(UNREADABLE.format(path))
+            started = row["started_at"]
+            dispatches.append(
+                Dispatch(
+                    id=row["id"],
+                    task=task,
+                    account=account,
+                    mode=row["mode"],
+                    state=row["state"],
+                    started=datetime.fromtimestamp(started, UTC).isoformat().replace("+00:00", "Z") if started is not None else None,
+                    report=report,
+                    runner_pid=row["runner_pid"],
+                    runner_started=row["runner_started"],
+                )
             )
-        )
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise DispatchError(UNREADABLE.format(path)) from error
     return dispatches
 
 
@@ -126,7 +138,7 @@ def _transaction(home: Path, *, create: bool = True) -> Iterator[sqlite3.Connect
                 raise
     except sqlite3.DatabaseError as error:
         if isinstance(error, sqlite3.OperationalError) and ("locked" in str(error) or "busy" in str(error)):
-            raise DispatchError("dispatch journal is busy; try again") from error
+            raise DispatchError(BUSY) from error
         raise DispatchError(UNREADABLE.format(path)) from error
     except OSError:
         raise DispatchError(UNREADABLE.format(path)) from None
@@ -196,7 +208,7 @@ def reserve(
     caller: str,
     launch_id: str,
     expected_minutes: int | None,
-    launch: dict[str, Any] | None = None,
+    launch: Mapping[str, object] | None = None,
     claim_seconds: float = 60,
     requested_at: float | None = None,
 ) -> bool:

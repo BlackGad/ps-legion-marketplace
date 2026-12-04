@@ -1,4 +1,4 @@
-"""Barrier-held runner, dispatcher and independent result collector."""
+# Barrier-held runner, dispatcher and independent result collector.
 
 import json
 import os

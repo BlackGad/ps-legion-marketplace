@@ -1,4 +1,4 @@
-"""Plan scripts of the tool skills: request JSON in, argument list out."""
+# Plan scripts of the tool skills take request JSON and return an argument list.
 
 import json
 import os

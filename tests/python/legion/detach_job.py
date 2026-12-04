@@ -1,4 +1,4 @@
-"""Windows job used by the fake dispatcher shutdown tests."""
+# Windows job used by the fake dispatcher shutdown tests.
 
 import ctypes
 import sys
