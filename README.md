@@ -66,7 +66,9 @@ When planning or finishing a goal or milestone, the overseer checks every parked
 
 Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. A Guardian can have its own Telegram channel. Legion connects that bot only to the admitted Guardian session. Just say "use Telegram" and the overseer walks you through it.
 
-If the terminal warns that the Telegram receiver stopped, close and reopen the session to reconnect.
+A bare `legion` launch connects the Guardian's current channels supported by the account's tool. Use `--no-channel` to start console-only for that launch.
+
+If Claude's Telegram receiver fails, Legion warns in Telegram and the terminal. Close and reopen the session to reconnect. Run `legion status` to find token files in tool-default folders that could let another session poll the same bot.
 
 ## Knowledge
 

@@ -23,7 +23,7 @@ from legion.core._home import (
 )
 from legion.core._launch_record import read_guardian_launch
 from legion.core._stop_event import awake_launches
-from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
+from legion.core._settings_models import ChannelDescriptor, PersonalisationSettings, ToolDescriptor
 from legion.core._validate import (
     OLD_CHANNEL_ROWS,
     load_descriptors,
@@ -111,6 +111,32 @@ def repository_status(repo: Path) -> RepositoryStatus:
     return RepositoryStatus(mode=mode, lease=_lease.state(repo).state, handoff=(repo / ".legion/state/handoff.md").is_file())
 
 
+def channel_token_warnings(home: Path, settings: PersonalisationSettings | None) -> list[str]:
+    try:
+        channels = load_descriptors(ChannelDescriptor, "channel.json")
+        tools = load_descriptors(ToolDescriptor, "tool.json")
+    except (OSError, ValueError):
+        return []
+    config_dirs: dict[str, list[Path]] = {}
+    for tool in tools:
+        if folder := _targets.default_folder(home, tool):
+            config_dirs.setdefault(tool.id, []).append(folder)
+    if settings is not None:
+        for agent in settings.agents:
+            config_dirs.setdefault(agent.tool, []).append(_targets.account_folder(home, agent))
+    seen: set[str] = set()
+    warnings = []
+    for channel in channels:
+        for tool_id, state in (channel.state or {}).items():
+            for config in config_dirs.get(tool_id, []):
+                folder = config / state.folder
+                token = folder / state.token_file
+                if token.is_file() and (key := _targets.folder_key(folder)) not in seen:
+                    seen.add(key)
+                    warnings.append(f"{token} holds a bot token outside Legion's channel folders. A second poller can steal messages. Move it into ~/.legion/channels/{channel.id}/<id>/ or delete it.")
+    return warnings
+
+
 def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     home = legion_home(home)
     file = settings_path(home)
@@ -150,7 +176,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     outlanders = [
         OutlanderStatus(tool=tool.id, config_dir=str(target[0]), legion_version=_targets.installed_version(target[0], tool)) for tool in tools if (target := _targets.outlander(home, tool)) is not None
     ]
-    warnings: list[str] = []
+    warnings = channel_token_warnings(home, settings)
     handover_failure = _uv_tool.handover_failure(home)
     if handover_failure:
         warnings.append(handover_failure)

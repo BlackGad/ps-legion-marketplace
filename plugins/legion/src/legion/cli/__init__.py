@@ -141,7 +141,9 @@ def _launch_command(verb: str) -> click.Command:
 @click.pass_context
 def validate(context: click.Context) -> None:
     from legion.core import _validate
+    from legion.core._settings_models import PersonalisationSettings
     from legion.services.repository import _repository
+    from legion.services.status import channel_token_warnings
 
     home = _home.legion_home(context.meta["session_home"])
     issues = _validate.validate("personalisation", _home.settings_path(home))
@@ -155,7 +157,11 @@ def validate(context: click.Context) -> None:
         project = repo / _repository.PROJECT_FILE
         if project.exists():
             issues.extend(_validate.validate("project", project))
-    for issue in issues:
+    try:
+        settings = PersonalisationSettings.model_validate_json(_validate.read_text(_home.settings_path(home)))
+    except (OSError, ValueError):
+        settings = None
+    for issue in [*issues, *channel_token_warnings(home, settings)]:
         click.echo(issue)
     context.exit(1 if issues else 0)
 

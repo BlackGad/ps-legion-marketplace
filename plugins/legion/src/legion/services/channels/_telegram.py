@@ -289,12 +289,23 @@ def _run(action: Callable[[], None]) -> int:
     try:
         action()
     except TelegramError as error:
-        print(f"telegram: {error}", file=sys.stderr)
+        print(f"telegram: {' '.join(str(error).split())}", file=sys.stderr)
         return 1
     return 0
 
 
-def send(channel: str, chat: str, text: str, text_format: str, reply_to: Optional[int], files: list[Path], *, post: Optional[Post] = None, home: Optional[Path] = None) -> int:
+def send(
+    channel: str,
+    chat: str,
+    text: str,
+    text_format: str,
+    reply_to: Optional[int],
+    files: list[Path],
+    *,
+    post: Optional[Post] = None,
+    home: Optional[Path] = None,
+    quiet: bool = False,
+) -> int:
     def action() -> None:
         call = post or call_bot
         token = read_token(channel, home)
@@ -304,14 +315,16 @@ def send(channel: str, chat: str, text: str, text_format: str, reply_to: Optiona
             if text_format == "markdownv2":
                 fields["parse_mode"] = "MarkdownV2"
             sent = _sent(call(token, "sendMessage", fields | reply, []), "sendMessage")
-            print(sent.message_id, flush=True)
+            if not quiet:
+                print(sent.message_id, flush=True)
             reply = {}
         for path in files:
             photo = path.suffix.lower() in PHOTO_SUFFIXES
             field = "photo" if photo else "document"
             method = "sendPhoto" if photo else "sendDocument"
             sent = _sent(call(token, method, {"chat_id": chat} | reply, [(field, path)]), method)
-            print(sent.message_id, flush=True)
+            if not quiet:
+                print(sent.message_id, flush=True)
             reply = {}
 
     return _run(action)

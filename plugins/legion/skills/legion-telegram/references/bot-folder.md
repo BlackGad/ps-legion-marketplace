@@ -6,7 +6,9 @@ A Guardian can own one Telegram channel. The first `legion --pair <id>` creates 
 
 Before starting Claude or Codex with an admitted channel, Legion checks that the folder has its `.env` and that neither `bot.pid` nor `bridge.pid` names a live receiver. Self-update resume gives the previous receiver up to 15 seconds to stop. If the token file is missing, the owner can restore the same bot's token privately. If a receiver is live, close it or remove the named PID file if no receiver runs.
 
-If a Codex bridge crashes, Legion retries it after five seconds, up to five restarts in any rolling ten minutes. If the retries run out, the terminal says `telegram: the bridge stopped 6 times in 10 minutes; close and reopen this session`. If the Claude receiver fails to start within 60 seconds or the session stays open for three seconds after the receiver exits, the terminal says `telegram receiver for channel <id> stopped; close and reopen this session`. When either warning appears, close and reopen the session.
+If a Codex bridge crashes, Legion retries it after five seconds, up to five restarts in any rolling ten minutes. If the retries run out, the terminal says `telegram: the bridge stopped 6 times in 10 minutes; close and reopen this session`. If the Claude receiver fails to start within 60 seconds or the session stays open for three seconds after the receiver exits, Legion warns once in the terminal and sends the warning to the connected chat. When a warning appears, close and reopen the session.
+
+`legion status` flags token files in tool-default channel folders, such as `~/.claude/channels/telegram/.env`. A session outside Legion can use that token and take messages meant for the Guardian. Move the token into the Guardian's channel folder or delete the extra file.
 
 `legion channel check --kind telegram --account <id>...` also prints `<channel>  bot folder: ready` or reports a missing token and how to set up the bot. It checks each Telegram row using the first requested account with a Telegram bot folder in the descriptor. It checks for the token file without opening it.
 

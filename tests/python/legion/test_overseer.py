@@ -22,7 +22,12 @@ from cli_runner import run
 from launcher_fakes import recording_cli
 from settings_fakes import save_settings
 
-from legion.services.channels import _channel, _overseer, _telegram
+from legion.services.channels import (
+    _channel,
+    _overseer,
+    _receivers,
+    _telegram,
+)
 from legion.services.accounts import _launch
 from legion.services.repository import _lease, _repository
 from legion import cli as _cli
@@ -329,6 +334,57 @@ def test_admitted_folder_reaches_the_claude_child(repo: Path, home: Path, record
     assert record["environment"]["TELEGRAM_STATE_DIR"] == str(folder)
     assert record["receipt"].get("channel") == "main"
     assert not _launch_record.launch_path(home, record["environment"]["LEGION_LAUNCH_ID"]).exists()
+
+
+def test_bare_launch_resumes_on_the_guardians_new_channel(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    settings = _settings_io.load(home)
+    settings.agents = settings.agents[:1]
+    settings.channels = []
+    save_settings(home, settings)
+    monkeypatch.chdir(repo)
+    args = ["--home", str(home), "--guardian", "fixture"]
+    assert run([*args, "--no-channel", "--argument=--verbose"]) == 0
+    first = json.loads(recording_account.read_text(encoding="utf-8"))
+    session = first["argv"][1]
+    project = home / "claude/projects/project"
+    project.mkdir(parents=True)
+    (project / f"{session}.jsonl").touch()
+    assert first["receipt"]["channel"] == ""
+    assert run(["--home", str(home), "channel", "add", "--id", "main", "--kind", "telegram", "--target", "123", "--guardian", "fixture"]) == 0
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / ".env").touch()
+
+    assert run(args) == 0
+    record = json.loads(recording_account.read_text(encoding="utf-8"))
+    assert record["argv"][:3] == ["--resume", session, "--verbose"]
+    assert record["receipt"]["channel"] == "main"
+    assert record["environment"]["TELEGRAM_STATE_DIR"] == str(folder)
+    assert "no longer available" not in capsys.readouterr().err
+
+
+def test_status_warns_once_per_tool_default_token_folder(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    settings = _settings_io.load(home)
+    settings.agents.append(settings.agents[0].model_copy(update={"id": "claude-b", "config_dir": "~/.claude"}))
+    save_settings(home, settings)
+    tokens = [home / name / "channels/telegram/.env" for name in ("claude", ".claude", "codex")]
+    for token in [*tokens, home / ".legion/channels/telegram/main/.env", home / "copilot/channels/telegram/.env"]:
+        token.parent.mkdir(parents=True)
+        token.write_bytes(b"\xff fixture")
+    monkeypatch.chdir(repo)
+    args = ["--home", str(home)]
+
+    assert run([*args, "status", "--json"]) == 0
+    warnings = json.loads(capsys.readouterr().out)["warnings"]
+    token_warnings = [line for line in warnings if "holds a bot token outside Legion" in line]
+    assert len(token_warnings) == len(tokens)
+    assert all(any(line.startswith(str(token)) for line in token_warnings) for token in tokens)
+    assert run([*args, "status"]) == 0
+    output = capsys.readouterr().out
+    assert all(output.count(line) == 1 for line in token_warnings)
+    assert run([*args, "validate"]) == 0
+    output = capsys.readouterr().out
+    assert all(output.count(line) == 1 for line in token_warnings)
 
 
 @pytest.mark.parametrize("mode", ["connected", "console", "resume"])
@@ -952,11 +1008,8 @@ def write_0311_launch(repo: Path, home: Path, *, account: str = "claude-a") -> N
     result.write_text("Update finished.\n", encoding="utf-8")
 
 
-@pytest.mark.parametrize("hidden", [False, True])
 @pytest.mark.parametrize("reassigned", [False, True])
-def test_saved_channel_reassigned_or_removed_is_dropped_with_one_line_not_substituted(
-    home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], hidden: bool, reassigned: bool
-) -> None:
+def test_self_update_drops_a_reassigned_or_removed_channel_with_one_line(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], reassigned: bool) -> None:
     write_0311_launch(repo, home)
     path = _home.settings_path(home)
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -966,7 +1019,7 @@ def test_saved_channel_reassigned_or_removed_is_dropped_with_one_line_not_substi
     path.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.chdir(repo)
     calls = fake_account(monkeypatch, 0)
-    assert run(["--home", str(home), *(["_resume-overseer"] if hidden else [])]) == 0
+    assert run(["--home", str(home), "_resume-overseer"]) == 0
     assert capsys.readouterr().err.splitlines().count("channel main is no longer available to fixture; starting without it") == 1
     assert "--channels" not in calls[0][1]
     assert calls[0][5] == {}
@@ -1150,14 +1203,14 @@ def test_hidden_resume_warns_once_for_the_new_claude_receiver(home: Path, repo: 
     write_0311_launch(repo, home)
     folder = home / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
-    (folder / ".env").touch()
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
     pid_file = folder / "bot.pid"
     old = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1)"])
     receiver = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     pid_file.write_text(str(old.pid), encoding="utf-8")
     seen = threading.Event()
     receiver_checks = 0
-    polls = []
+    sends = []
     warning = "telegram receiver for channel main stopped; close and reopen this session\n"
     output = []
 
@@ -1188,17 +1241,52 @@ def test_hidden_resume_warns_once_for_the_new_claude_receiver(home: Path, repo: 
 
     monkeypatch.setattr(psutil, "Process", ObservedProcess)
     monkeypatch.setattr(_overseer, "run_account", child)
-    monkeypatch.setattr(_telegram, "call_bot", lambda *args: polls.append(args))
+
+    def post(_token, method, fields, files):
+        sends.append((method, fields, files))
+        return {"message_id": 1, "chat": {"id": 123, "type": "private"}}
+
+    monkeypatch.setattr(_telegram, "call_bot", post)
     monkeypatch.chdir(repo)
     try:
         assert run(["--home", str(home), "_resume-overseer"]) == 0
         assert ("".join(output) + capsys.readouterr().err).count(warning) == 1
-        assert polls == []
+        assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session; close and reopen it to hear you again."}, [])]
     finally:
         for process_child in (old, receiver):
             if process_child.poll() is None:
                 process_child.kill()
             process_child.wait(timeout=5)
+
+
+@pytest.mark.parametrize("scenario", ["send-fails", "stopped"])
+def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], scenario: str) -> None:
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    script = recording_account.parent / "bin/record.py"
+    with script.open("a", encoding="utf-8") as stream:
+        stream.write("import time\ntime.sleep(2)\n" if scenario == "send-fails" else "")
+    monkeypatch.setattr(_receivers, "RECEIVER_START_TIMEOUT", 1 if scenario == "send-fails" else 60)
+    sends = []
+
+    def post(_token, method, fields, files):
+        sends.append((method, fields, files))
+        raise _telegram.TelegramError("fixture send failed")
+
+    monkeypatch.setattr(_telegram, "call_bot", post)
+    monkeypatch.chdir(repo)
+    assert run(["--home", str(home), "--account", "claude-a"]) == 0
+    output = capsys.readouterr()
+    if scenario == "stopped":
+        assert sends == []
+        assert output.err == ""
+    else:
+        assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session; close and reopen it to hear you again."}, [])]
+        assert output.err.splitlines() == [
+            "telegram receiver for channel main stopped; close and reopen this session",
+            "telegram: fixture send failed",
+        ]
 
 
 def test_empty_accounts(home: Path, repo: Path, launched: list) -> None:
@@ -1342,6 +1430,9 @@ def test_bare_launch_ignores_history_for_a_different_or_unknown_guardian(home: P
 
 @pytest.mark.parametrize("holds_lease", [True, False])
 def test_codex_saves_only_the_exiting_launchs_thread(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, holds_lease: bool) -> None:
+    settings = _settings_io.load(home)
+    settings.channels = []
+    save_settings(home, settings)
     lease = _lease.lease_path(repo)
     lease.parent.mkdir(parents=True)
     lease.write_text(Lease("codex", "codex-a", "a" * 32, THREAD).to_json(), encoding="utf-8")
@@ -1385,6 +1476,9 @@ def test_child_exit_is_preserved(home: Path, repo: Path, launched: list, monkeyp
 
 
 def test_failed_launch_starts_fresh_next_time(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _settings_io.load(home)
+    settings.channels = []
+    save_settings(home, settings)
     codes = iter([5, 0])
     arguments: list[list[str]] = []
 
