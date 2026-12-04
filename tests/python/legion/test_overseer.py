@@ -1289,6 +1289,34 @@ def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path
         ]
 
 
+@pytest.mark.parametrize("pairing", [False, True])
+def test_intentional_stop_sends_no_receiver_failure_warning(
+    repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], pairing: bool
+) -> None:
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    if pairing:
+        settings = _settings_io.load(home)
+        save_settings(home, settings.model_copy(update={"channels": []}))
+        scripted_input(monkeypatch, "")
+    script = recording_account.parent / "bin/record.py"
+    with script.open("a", encoding="utf-8") as stream:
+        stream.write("import time\nfrom legion.core._stop_event import stop_marker\nstop_marker(Path(environment['LEGION_HOME']), environment['LEGION_LAUNCH_ID']).touch()\ntime.sleep(30)\n")
+    monkeypatch.setattr(_receivers, "RECEIVER_START_TIMEOUT", 1)
+    monkeypatch.setattr(_stop_event, "CHECK_SECONDS", 2)
+    monkeypatch.setattr(_telegram, "call_bot", lambda *_args: pytest.fail("an intentional stop tried to send a receiver warning"))
+    monkeypatch.chdir(repo)
+    args = ["--home", str(home), "--account", "claude-a"]
+    if pairing:
+        args.extend(["--pair", "main"])
+    assert run(args) == 0
+    out = capsys.readouterr()
+    assert out.err.splitlines() == [_launch.TRANSFER_STOP]
+    assert "launched " not in out.out
+    assert "failed with exit code" not in out.err
+
+
 def test_empty_accounts(home: Path, repo: Path, launched: list) -> None:
     save_settings(home, PersonalisationSettings.model_validate_json(_settings_io.EMPTY))
     with pytest.raises(_overseer.OverseerError, match="No accounts yet"):
@@ -1803,7 +1831,8 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
 
 
 @pytest.mark.usefixtures("recording_account")
-def test_supervision_stops_before_the_registration_is_released(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("transfer", [False, True], ids=["normal_close", "transfer_during_restart_delay"])
+def test_supervision_stops_before_the_registration_is_released(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], transfer: bool) -> None:
     folder = home / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
     (folder / ".env").touch()
@@ -1826,6 +1855,9 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
     actual_popen = subprocess.Popen
     stopped = []
     bridge_children = []
+    if transfer:
+        monkeypatch.setattr(_receivers, "RESTART_DELAY", 0.8)
+        monkeypatch.setattr(_stop_event, "CHECK_SECONDS", 2)
 
     def start(words: list[str], **kwargs: Any) -> Any:
         if words[1:3] == ["-m", "legion.cli"] and "bridge" in words:
@@ -1841,6 +1873,24 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
             monkeypatch.setattr(child, "wait", wait)
             return child
         if kwargs.get("cwd") == repo and (kwargs.get("env") or {}).get("LEGION_LAUNCH_ID"):
+            if transfer:
+                code = (
+                    "import os, time\nfrom pathlib import Path\n"
+                    "from legion.core._stop_event import stop_marker\nfrom legion.services.repository import _lease\n"
+                    f"os.environ['CODEX_THREAD_ID'] = {THREAD!r}\n"
+                    "home = Path(os.environ['LEGION_HOME'])\n"
+                    "_lease.take(Path.cwd(), home)\n"
+                    f"crashed = Path({str(crashed)!r})\n"
+                    "for _ in range(100):\n"
+                    "    if crashed.exists():\n"
+                    "        break\n"
+                    "    time.sleep(0.02)\n"
+                    "else:\n"
+                    "    raise SystemExit('bridge never crashed')\n"
+                    "stop_marker(home, os.environ['LEGION_LAUNCH_ID']).touch()\n"
+                    "time.sleep(30)\n"
+                )
+                return actual_popen([sys.executable, "-c", code], **kwargs)
             code = (
                 f"import time\nfrom pathlib import Path\npid_file = Path({str(bridge_pid)!r})\n"
                 "for _ in range(200):\n"
@@ -1857,13 +1907,18 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
     monkeypatch.chdir(repo)
     try:
         assert run(["--home", str(home), "--account", "codex-a"]) == 0
-        assert len(bridge_children) == 2
+        assert len(bridge_children) == (1 if transfer else 2)
         assert stopped
         assert all(registered == [("fixture", _overseer.repo_key(repo))] for _, registered in stopped)
         assert all(worker != threading.get_ident() for worker, _ in stopped)
         assert all(child.poll() is not None for child in bridge_children)
         assert not bridge_pid.exists()
         assert list(_stop_event.awake_guardians(home)) == []
+        if transfer:
+            assert saved_launch(repo, home).session == THREAD
+            output = capsys.readouterr()
+            assert output.err.splitlines() == [_launch.TRANSFER_STOP]
+            assert "launched " not in output.out
     finally:
         for child in bridge_children:
             if child.poll() is None:

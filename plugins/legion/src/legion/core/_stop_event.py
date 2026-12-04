@@ -4,6 +4,7 @@
 
 import contextlib
 import os
+import re
 import sys
 import threading
 import time
@@ -30,7 +31,24 @@ def stop_path(home: Path) -> Path:
     return run_folder(home) / STOP_FILE
 
 
-def stop_raised(home: Path, *, pid: int | None = None) -> bool:
+def stop_marker(home: Path, launch_id: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{32}", launch_id):
+        raise ValueError("invalid launch id; check legion status")
+    return run_folder(home) / f"{launch_id}.stop"
+
+
+def stop_requested(home: Path, launch_id: str) -> bool:
+    if not launch_id:
+        return False
+    try:
+        return stop_marker(home, launch_id).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def stop_raised(home: Path, *, pid: int | None = None, launch_id: str = "") -> bool:
+    if stop_requested(home, launch_id):
+        return True
     path = stop_path(home)
     try:
         if time.time() - path.stat().st_mtime >= STOP_VALID_SECONDS:
@@ -61,7 +79,7 @@ def registered(
         contents += f"\n{guardian}\n{repo}"
     atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
     try:
-        with watching(home, on_stop, wait_for_stop=wait_for_stop) if on_stop else contextlib.nullcontext():
+        with watching(home, on_stop, wait_for_stop=wait_for_stop, launch_id=launch_id) if on_stop else contextlib.nullcontext():
             yield
     finally:
         registration.unlink(missing_ok=True)
@@ -69,13 +87,13 @@ def registered(
 
 # Calls `on_stop` once from a helper thread when the stop file appears.
 @contextlib.contextmanager
-def watching(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool) -> Iterator[None]:
+def watching(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool, launch_id: str = "") -> Iterator[None]:
     pid = os.getpid()
     finished = threading.Event()
 
     def watch() -> None:
         while not finished.wait(CHECK_SECONDS):
-            if stop_raised(home, pid=pid):
+            if stop_raised(home, pid=pid, launch_id=launch_id):
                 on_stop()
                 return
 

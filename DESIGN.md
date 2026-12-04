@@ -70,6 +70,8 @@ Each account is its own config folder under `~/.legion/agents/<id>`, selected th
 
 `legion run --account <id>` starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. For members it also saves usage readings from the output.
 
+The account launcher watches the global update stop and the stop marker for its launch ID. It checks both before starting receivers and again before spawning the client. It emits one stop reason for an update or a Guardian transfer, then uses the same process-tree shutdown path. Receiver supervisors and launch-result reporting observe the launch marker too.
+
 Claude usage readings come from rate-limit events in member streams or explicit pings. The interactive overseer does not write usage. Limits reads return the saved snapshot for the selected account, and the overseer skill uses the handoff to remember which low windows it has already reported.
 
 ### Guardians
@@ -79,6 +81,10 @@ Guardian profiles live in `~/.legion/guardians/<id>/profile.md`. Each directory 
 The repository assignment is one ID line in the local `.legion/guardian` file. Writing an assignment adds a pattern to the inner Git repository’s exclude in Private mode or the common code repository’s exclude in Shared mode. Launch refuses an assignment tracked by either Git repository. Legion also refuses linked assignment files and malformed IDs.
 
 An overseer launch allows one awake Guardian per repository and one repository per awake Guardian in the Legion home. The console checks admission before choosing an account or opening a Terminal tab. The process that runs the session checks again under `~/.legion/run/guardians.lock`, writes any new assignment before creating its profile, and registers the launch. The lock is released before writing launch history or starting a receiver or client. The registration stays live through receiver shutdown. Its lines are PID, tool, account, launch ID, Guardian ID, and resolved repository key. The update reader accepts the first four lines of either format. Member registrations keep their `member` marker on line four, and limits count those members across the home.
+
+`legion guardian sleep` captures one live launcher and its descendants under the admission lock and writes `~/.legion/run/<launch-id>.stop`. It refuses to stop its own launch. The launcher handles shutdown, and sleep releases the lock while waiting for the registration, captured processes, and channel receivers to clear. A confirmed sleep removes only that launch's marker. Transfer can then change ownership while the affected Guardians are asleep.
+
+`legion guardian wake` prepares a fresh session from the destination's assignment and the selected account's saved launch arguments. It connects the Guardian's current supported channels and asks the new session to take the lease and read the destination handoff. The detached opener uses a Windows Terminal tab when it can pass the payload. With a channel, it can also use a minimized Windows console or a POSIX pseudoterminal. The child runs ordinary locked admission. Wake confirms success when the lease names the new launch ID.
 
 ### Lease and handoff
 
