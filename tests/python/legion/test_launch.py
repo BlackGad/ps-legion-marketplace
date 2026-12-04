@@ -1,5 +1,6 @@
 # One account launch for every caller: the program, its config folder and arguments, against fake CLIs only.
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -19,11 +20,13 @@ from launcher_fakes import (
     recording_cli,
 )
 from settings_fakes import save_settings
+from test_foundry_run import Bench
 
 from legion.core import _home, _stop_event, _validate
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._lease_record import lease_path
 from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.services.accounts import _launch
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launch import run_account
 from legion.services.channels._overseer import Launch, start_launch
@@ -465,6 +468,122 @@ raise SystemExit(subprocess.call([{sys.executable!r}, '-c', {RUNNER!r}, 'lease',
 
 
 SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_run_account_result_returns_exit_code_session_and_child_pid(tmp_path: Path, capfd: pytest.CaptureFixture[str], code: int) -> None:
+    python_account(tmp_path)
+    children: list[int] = []
+    script = f"import os, sys; print(os.getpid()); print('thread_id: {SESSION}', file=sys.stderr); sys.exit({code})"
+
+    result = _launch.run_account_result("codex-a", ["-c", script], tmp_path, on_child=children.append)
+
+    assert result == _launch.LaunchResult(code, SESSION, None)
+    captured = capfd.readouterr()
+    assert children == [int(captured.out)]
+    assert captured.err.splitlines() == [f"thread_id: {SESSION}", f"legion: session id {SESSION}"]
+
+
+def test_run_account_result_keeps_the_claude_stream_session_and_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", getattr(sys, "_base_executable", sys.executable)))
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    message = json.dumps({"type": "result", "session_id": SESSION, "result": "report text"})
+
+    result = _launch.run_account_result("claude-a", ["-c", f"print({message!r})", "--output-format", "stream-json"], tmp_path)
+
+    assert result == _launch.LaunchResult(0, SESSION, None)
+    captured = capfd.readouterr()
+    assert captured.out == "report text\n"
+    assert captured.err == f"legion: session id {SESSION}\n"
+
+
+@pytest.mark.parametrize("transfer", [False, True], ids=["update", "transfer"])
+def test_run_account_result_stops_member_before_spawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], transfer: bool) -> None:
+    python_account(tmp_path)
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    launch_id = "a" * 32
+    if transfer:
+        marker = _stop_event.stop_marker(tmp_path, launch_id)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+    else:
+        _stop_event.raise_stop(tmp_path)
+    children: list[int] = []
+
+    result = _launch.run_account_result("codex-a", ["-c", "print('started')"], tmp_path, launch_id=launch_id, on_child=children.append)
+
+    assert result.code == 0
+    assert result.session_id is None
+    assert result.stop_reason == (TRANSFER_STOP if transfer else "legion: stopped for an update; continue from the handoff afterwards")
+    assert children == []
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert captured.err.splitlines() == [result.stop_reason]
+
+
+def test_run_account_result_watches_transfer_during_member_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    python_account(tmp_path)
+    launch_id = "a" * 32
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
+    marker = _stop_event.stop_marker(tmp_path, launch_id)
+    registration = marker.parent / f"{os.getpid()}.pid"
+    script = f"""
+import json, os, time
+from pathlib import Path
+print(json.dumps([os.getpid(), os.environ.get("LEGION_LAUNCH_ID"), Path({str(registration)!r}).read_text().splitlines()]), flush=True)
+print("session id: {SESSION}", flush=True)
+Path({str(marker)!r}).touch()
+time.sleep(6)
+print("finished")
+"""
+    children: list[int] = []
+
+    result = _launch.run_account_result("codex-a", ["-c", script], tmp_path, launch_id=launch_id, on_child=children.append)
+
+    assert result.stop_reason == TRANSFER_STOP
+    assert result.session_id == SESSION
+    captured = capfd.readouterr()
+    observed, session_line = captured.out.splitlines()
+    tool_pid, child_launch, lines = json.loads(observed)
+    assert children == [tool_pid]
+    assert session_line == f"session id: {SESSION}"
+    assert child_launch is None
+    assert lines == [str(os.getpid()), "codex", "codex-a", "member"]
+    assert TRANSFER_STOP in captured.err.splitlines()
+    assert not psutil.pid_exists(tool_pid)
+    assert not registration.exists()
+
+
+def test_run_account_result_cleans_up_when_child_notice_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    python_account(tmp_path)
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    children: list[int] = []
+
+    def refuse(pid: int) -> None:
+        children.append(pid)
+        raise ValueError("could not record child")
+
+    with pytest.raises(ValueError, match="could not record child"):
+        _launch.run_account_result("codex-a", ["-c", "import time; time.sleep(6)"], tmp_path, on_child=refuse)
+
+    [pid] = children
+    assert not psutil.pid_exists(pid)
+    assert _stop_event.running(tmp_path) == []
+
+
+def test_run_account_result_passes_the_foundry_token_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = Bench(tmp_path, monkeypatch)
+    children: list[int] = []
+
+    def refuse() -> AzAccessToken:
+        raise ValueError("foundry sign-in needed: run az login, then dispatch again")
+
+    with pytest.raises(ValueError, match="foundry sign-in needed"):
+        _launch.run_account_result("claude-dev", ["-p", "task"], bench.home, token_check=refuse, on_child=children.append)
+
+    assert bench.calls("az") == bench.calls("claude") == []
+    assert children == []
 
 
 @pytest.mark.parametrize(

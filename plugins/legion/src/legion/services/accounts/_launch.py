@@ -7,7 +7,8 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from contextlib import nullcontext, suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import pairwise, takewhile
 from pathlib import Path
@@ -23,6 +24,7 @@ from legion.core._run import _cmd_line, is_member
 from legion.core._settings_models import Agent
 from legion.services.accounts._account_command import account_command, reported_session_id
 from legion.services.accounts._launchers import LauncherError
+from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.foundry.copilot import write_provider
 from legion.services.limits._readings import save_reading
 from legion.services.limits.limit_probes import claude, codex
@@ -42,6 +44,13 @@ def _foreground() -> bool:
 READER_SECONDS = 5
 TRANSFER_STOP = "legion: stopped for a Guardian transfer; it continues from the handoff where it wakes"
 UPDATE_STOP = "legion: stopped for an update; continue from the handoff afterwards"
+
+
+@dataclass(frozen=True)
+class LaunchResult:
+    code: int
+    session_id: str | None
+    stop_reason: str | None
 
 
 # Copies what the account's program prints to ours unchanged, and keeps the last session id it printed.
@@ -79,6 +88,23 @@ def _end_child(child: psutil.Process | None, reason: str) -> None:
             _process.end_tree(child)
         except psutil.Error as error:
             print(f"legion: could not stop the account process tree: {error}", file=sys.stderr, flush=True)
+
+
+def _notice_child(child: "subprocess.Popen[bytes]", on_child: Callable[[int], None] | None) -> psutil.Process | None:
+    identity: psutil.Process | None = None
+    with suppress(psutil.Error, OSError):
+        identity = psutil.Process(child.pid)
+    if on_child is not None:
+        try:
+            on_child(child.pid)
+        except BaseException:
+            with child:
+                with suppress(psutil.Error):
+                    if identity is not None:
+                        _process.end_tree(identity)
+                child.kill()
+            raise
+    return identity
 
 
 # On POSIX a SIGINT or SIGTERM sent to legion's own process is passed on.
@@ -134,7 +160,7 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     return arguments, launch_path(home, child_env[LAUNCH_ID])
 
 
-def _finish_session(child: "subprocess.Popen[bytes]", home: Path, agent: Agent, started: datetime, claude_stream: claude.ClaudeStream | None, *, read_codex_usage: bool) -> int:
+def _finish_session(child: "subprocess.Popen[bytes]", home: Path, agent: Agent, started: datetime, claude_stream: claude.ClaudeStream | None, *, read_codex_usage: bool) -> tuple[int, str | None]:
     session: list[str] = []
     readers = _start_readers(child, session, claude_stream.read if claude_stream else None)
     code = _wait(child)
@@ -156,7 +182,7 @@ def _finish_session(child: "subprocess.Popen[bytes]", home: Path, agent: Agent, 
         save_reading(home, agent, *reading)
     if session_id:
         print(f"legion: session id {session_id}", file=sys.stderr, flush=True)
-    return code
+    return code, session_id
 
 
 # Runs the account in this terminal and returns its exit code; Ctrl+C goes to the account's program, not to legion.
@@ -174,10 +200,45 @@ def run_account(
     channels: Mapping[str, Path] | None = None,
     before_start: Callable[[dict[str, str]], None] | None = None,
 ) -> int:
+    if guardian or channels is not None or before_start is not None:
+        result = _run_account(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id, guardian=guardian, channels=channels, before_start=before_start)
+    else:
+        result = run_account_result(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id)
+    return 0 if result.stop_reason else result.code
+
+
+def run_account_result(
+    account: str,
+    arguments: list[str],
+    home: Path,
+    *,
+    cwd: Path | None = None,
+    environment: Mapping[str, str] | None = None,
+    launch_id: str = "",
+    on_child: Callable[[int], None] | None = None,
+    token_check: Callable[[], AzAccessToken] | None = None,
+) -> LaunchResult:
+    return _run_account(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id, on_child=on_child, token_check=token_check)
+
+
+def _run_account(
+    account: str,
+    arguments: list[str],
+    home: Path,
+    *,
+    cwd: Path | None,
+    environment: Mapping[str, str] | None,
+    launch_id: str,
+    on_child: Callable[[int], None] | None = None,
+    token_check: Callable[[], AzAccessToken] | None = None,
+    guardian: str = "",
+    channels: Mapping[str, Path] | None = None,
+    before_start: Callable[[dict[str, str]], None] | None = None,
+) -> LaunchResult:
     agent = next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
-    command = account_command(agent, home, channels=channels)
+    command = account_command(agent, home, channels=channels, token_check=check_token if token_check is None else token_check)
     child_env = command.environment(environment)
     member = is_member(child_env)
     arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=bool(guardian), member=member, launch_id=launch_id)
@@ -189,17 +250,16 @@ def run_account(
     ready = threading.Event()
     identity: psutil.Process | None = None
     stop_lock = threading.Lock()
-    stopped = False
+    stop_reason: str | None = None
     launch_id = launch.stem if launch is not None else launch_id
 
     def stop() -> None:
-        nonlocal stopped
+        nonlocal stop_reason
         with stop_lock:
-            if stopped:
+            if stop_reason is not None:
                 return
-            stopped = True
-        reason = TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
-        _end_child(identity, reason)
+            stop_reason = TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
+        _end_child(identity, stop_reason)
 
     def stop_after_start() -> None:
         ready.wait()
@@ -211,13 +271,9 @@ def run_account(
             return True
         return False
 
-    tracking = (
-        _stop_event.watching(home, stop_after_start, wait_for_stop=True, launch_id=launch_id)
-        if guardian
-        else _stop_event.registered(home, stop_after_start, wait_for_stop=True, account=registration, launch_id=launch_id)
-    )
+    tracking = nullcontext() if guardian else _stop_event.registered(home, account=registration, launch_id="" if member else launch_id)
     try:
-        with tracking:
+        with tracking, _stop_event.watching(home, stop_after_start, wait_for_stop=True, launch_id=launch_id):
             try:
                 if command.provider_file:
                     write_provider(*command.provider_file)
@@ -232,18 +288,17 @@ def run_account(
                 if launch is not None and not guardian:
                     publish_launch(launch, agent.tool, agent.id, guardian="", repo=cwd, channel="")
                 if stop_before_start():
-                    return 0
+                    return LaunchResult(0, None, stop_reason)
                 if before_start is not None:
                     before_start(child_env)
                 if stop_before_start():
-                    return 0
+                    return LaunchResult(0, None, stop_reason)
                 child = subprocess.Popen(line, cwd=cwd, env=child_env, stdout=stdout, stderr=stderr)
-                with suppress(psutil.Error, OSError):
-                    identity = psutil.Process(child.pid)
+                identity = _notice_child(child, on_child)
             finally:
                 ready.set()
-            code = _finish_session(child, home, agent, started, claude_stream, read_codex_usage=read_codex_usage)
-        return 0 if stopped else code
+            code, session_id = _finish_session(child, home, agent, started, claude_stream, read_codex_usage=read_codex_usage)
+        return LaunchResult(code, session_id, stop_reason)
     finally:
         if launch is not None and not guardian:
             launch.unlink(missing_ok=True)
