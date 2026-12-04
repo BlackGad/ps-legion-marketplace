@@ -265,3 +265,13 @@ def test_the_mcp_server_registers_and_exits_on_the_stop_event(tmp_path: Path) ->
             if stream:
                 stream.close()
     assert _stop_event.running(tmp_path) == []
+
+
+def test_malformed_registration_names_the_file_and_says_when_to_delete_it(tmp_path: Path) -> None:
+    folder = run_folder(tmp_path)
+    folder.mkdir(parents=True)
+    registration = folder / f"{os.getpid()}.pid"
+    registration.write_text(f"{os.getpid()}\nclaude\n", encoding="ascii")
+    with pytest.raises(OSError) as error:
+        list(_stop_event.registrations(tmp_path))
+    assert str(error.value) == f"{registration} cannot be read; delete it if no legion launch runs"

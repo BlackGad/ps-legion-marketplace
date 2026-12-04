@@ -65,6 +65,7 @@ HANDOFF = Path(".legion/state/handoff.md")
 RESULT = Path(".legion/temp/self-update.log")
 CHANNEL_CHANGED = "channel settings changed since this launch was prepared; run legion again"
 WAKE_CHILD = "LEGION_WAKE_CHILD"
+RESULT_LINE_LIMIT = 300
 
 
 class OverseerError(Exception):
@@ -869,10 +870,14 @@ def fresh_launch(repo: Path, home: Path, settings: PersonalisationSettings, guar
     prompt = f"Continue as the overseer. Run legion lease take and read {HANDOFF.as_posix()}."
     if report is not None:
         with report.open(encoding="utf-8") as stream:
-            first = stream.readline().strip()
+            first = stream.readline().strip()[:RESULT_LINE_LIMIT]
         if not first:
             raise OverseerError(f"{report} has no result line")
-        prompt = f"{first} Continue as the overseer. Run legion lease take, read {HANDOFF.as_posix()} and {report}, then report the transfer result on every connected channel."
+        # Fixed text first keeps model-written result lines out of the option position.
+        prompt = (
+            f"Transfer result: {first} Continue as the overseer. Run legion lease take, read {HANDOFF.as_posix()} and {report}, "
+            "then present the transfer result on the console only. The conductor sends the chat messages."
+        )
     launch.arguments[-1] = prompt
     return launch
 
@@ -882,15 +887,30 @@ def _wake_log(launch: Launch) -> Path:
     return Path(launch.home) / ".legion/temp/wake" / f"{launch.launch_id}.log"
 
 
+def _terminal_tab(command: list[str]) -> str | None:
+    if WINDOWS and _run.terminal_accepts(command):
+        return shutil.which("wt")
+    return None
+
+
+def reachable(repo: Path, launch: Launch) -> bool:
+    # A woken Guardian needs a channel to report through, or a terminal tab that can carry the launch.
+    return bool(launch.channels) or _terminal_tab(_launch_command(repo, launch.model_dump_json())) is not None
+
+
+def unreachable_message(repo: Path, launch: Launch) -> str:
+    return f"{launch.guardian} has no connected channel; run legion in {repo}"
+
+
 def open_detached(repo: Path, launch: Launch) -> subprocess.Popen[bytes] | None:
     command = _launch_command(repo, launch.model_dump_json())
-    if WINDOWS and _run.terminal_accepts(command) and (terminal := shutil.which("wt")):
+    if (terminal := _terminal_tab(command)) is not None:
         code = subprocess.run([terminal, "new-tab", "-d", str(repo), *command], check=False, capture_output=True).returncode
         if code:
             raise OverseerError(f"could not open a terminal tab (exit {code})")
         return None
     if not launch.channels:
-        raise OverseerError(f"{launch.guardian} has no connected channel; run legion in {repo}")
+        raise OverseerError(unreachable_message(repo, launch))
     home = Path(launch.home)
     log = _wake_log(launch)
     if not _home.owner_path_safe(log, home):

@@ -282,4 +282,4 @@ def registrations(home: Path) -> Iterator[tuple[psutil.Process, list[str]]]:
         except (FileNotFoundError, psutil.NoSuchProcess):
             continue
         except (OSError, ValueError, IndexError, OverflowError, psutil.Error):
-            raise OSError(f"{path} cannot be read now; run this again") from None
+            raise OSError(f"{path} cannot be read; delete it if no legion launch runs") from None

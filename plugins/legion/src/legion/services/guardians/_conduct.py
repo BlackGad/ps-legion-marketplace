@@ -2,7 +2,6 @@ import io
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -227,8 +226,8 @@ def _require_wake(home: Path, settings: PersonalisationSettings, guardian: str, 
     if not project.is_file():
         raise ConductError(f"{repo} is not set up; run legion in that repository")
     launch = _overseer.fresh_launch(repo, home, settings, guardian, wake.account, report=None)
-    if not launch.channels and not (sys.platform == "win32" and shutil.which("wt")):
-        raise ConductError(f"{guardian} has no connected channel; run legion in {repo}")
+    if not _overseer.reachable(repo, launch):
+        raise ConductError(_overseer.unreachable_message(repo, launch))
 
 
 def _preflight_locked(home: Path, brief: Brief, account: str, operation: Operation) -> tuple[list[str], Agent | None]:
@@ -579,8 +578,8 @@ def notify(home: Path, brief_path: Path, what: Literal["farewell", "report"]) ->
                 if farewell:
                     lines.append(f"failed: farewell on channel {binding.id}: binding changed")
                     failed = True
-                else:
-                    lines.append(f"skipped: channel {binding.id} (binding changed)")
+                    break
+                lines.append(f"skipped: channel {binding.id} (binding changed)")
                 continue
             if binding not in channels:
                 lines.append(f"skipped: channel {binding.id} (binding changed)")
@@ -597,6 +596,9 @@ def notify(home: Path, brief_path: Path, what: Literal["farewell", "report"]) ->
             except (ConductError, OSError) as error:
                 lines.append(f"failed: {what} on channel {binding.id}: {' '.join(str(error).split())}")
                 failed = True
+                if farewell:
+                    # Stop at the first unconfirmed farewell so the Guardian says goodbye in one chat at most.
+                    break
     if failed:
         raise DeliveryError(lines)
     return lines

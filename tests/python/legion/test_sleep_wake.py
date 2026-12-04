@@ -337,11 +337,24 @@ def test_wake_first_prompt_with_and_without_report(prepared: tuple[Path, Path], 
     launch = _overseer.fresh_launch(repo, home, _settings_io.load(home), GUARDIAN, None, report=report)
     if report is not None:
         assert launch.arguments[-1] == (
-            f"Transfer completed. Continue as the overseer. Run legion lease take, read .legion/state/handoff.md and {report}, then report the transfer result on every connected channel."
+            f"Transfer result: Transfer completed. Continue as the overseer. Run legion lease take, read .legion/state/handoff.md and {report}, "
+            "then present the transfer result on the console only. The conductor sends the chat messages."
         )
         assert report.read_text(encoding="utf-8") == "Transfer completed.\nSecond line.\n"
     else:
         assert launch.arguments[-1] == "Continue as the overseer. Run legion lease take and read .legion/state/handoff.md."
+
+
+def test_wake_prompt_keeps_model_text_out_of_the_option_position(prepared: tuple[Path, Path], tmp_path: Path) -> None:
+    home, repo = prepared
+    report = tmp_path / "transfer report.md"
+    first_line = "- Keeper moved to project-b. " + "x" * 400
+    report.write_text(f"{first_line}\nDetails.\n", encoding="utf-8")
+    prompt = _overseer.fresh_launch(repo, home, _settings_io.load(home), GUARDIAN, None, report=report).arguments[-1]
+    assert prompt.startswith("Transfer result: - Keeper moved to project-b.")
+    assert not prompt.startswith("-")
+    assert prompt.startswith(f"Transfer result: {first_line[:300]} Continue as the overseer.")
+    assert "x" * 301 not in prompt
 
 
 @pytest.mark.parametrize("code", [0, 7])

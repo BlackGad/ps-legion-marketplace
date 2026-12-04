@@ -99,7 +99,7 @@ def test_reused_receiver_pid_still_refuses(tmp_path: Path, sleeper: subprocess.P
 @pytest.mark.parametrize("problem", ["permission", "partial", "link"])
 def test_unreadable_or_linked_registration_refuses(tmp_path: Path, sleeper: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch, problem: str) -> None:
     path = registration(tmp_path, sleeper.pid)
-    message = f"{path} cannot be read now; run this again"
+    message = f"{path} cannot be read; delete it if no legion launch runs"
     if problem == "link":
         path.unlink()
         target = tmp_path / "target"

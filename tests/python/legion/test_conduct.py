@@ -107,6 +107,16 @@ def test_preflight_accepts_only_the_initiator_awake(approved: tuple[Path, Path, 
             child.communicate(b"x", timeout=10)
 
 
+def test_preflight_refuses_a_guardian_with_no_reachable_channel(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, _, data = approved
+    change_rows(home, ROW | {"guardian": "recipient"})
+    data["channels"] = []
+    which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda program: None if program == "wt" else which(program))
+    assert conduct(approved, "--check") == 1
+    assert "keeper has no connected channel; run legion in " in capsys.readouterr().err
+
+
 def test_preflight_refuses_caller_that_is_not_the_initiator_lease_holder(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:
     _, brief, data = approved
     lease_path(Path(data["from"])).unlink()
@@ -395,6 +405,22 @@ def test_notify_failure_of_second_send_reports_per_channel_and_exits_nonzero(app
     assert (path.parent / "farewell-spare.attempt").read_bytes() == b""
     assert notify(approved, "farewell") == 1
     assert len(post.calls) == 1
+
+
+@pytest.mark.usefixtures("extra_kind")
+def test_notify_farewell_stops_at_the_first_failed_send(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, path, data = approved
+    change_rows(home, ROW, {"id": "spare", "kind": "fixture", "target": "2", "guardian": "keeper"})
+    data["channels"].insert(0, {"id": "spare", "kind": "fixture", "target": "2", "farewell": "Leaving"})
+    post = FakePost()
+    monkeypatch.setattr(_telegram, "call_bot", post)
+    monkeypatch.setitem(_conduct.SENDERS, "fixture", lambda *_args, **_kwargs: 1)
+    assert notify(approved, "farewell") == 1
+    captured = capsys.readouterr()
+    assert captured.err == "failed: farewell on channel spare: delivery was not confirmed\n"
+    assert captured.out == ""
+    assert not post.calls
+    assert not (path.parent / "farewell-chat.attempt").exists()
 
 
 def test_notify_report_sends_result_section_to_still_matching_channels(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -747,7 +773,7 @@ def fake_wake(rehearsal: Rehearsal, monkeypatch: pytest.MonkeyPatch) -> Iterator
             repo = Path(command[-2])
             report = rehearsal.report.read_text(encoding="utf-8")
             assert str(rehearsal.report) in payload["arguments"][-1]
-            assert payload["arguments"][-1].startswith(report.splitlines()[0])
+            assert payload["arguments"][-1].startswith(f"Transfer result: {report.splitlines()[0][:300]} Continue as the overseer.")
             calls.append((repo, report))
             children.append(self)
             if (repo / "fail-wake").exists():
