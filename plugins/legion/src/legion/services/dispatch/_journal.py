@@ -1,7 +1,9 @@
 # The dispatch journal: one SQLite file of metadata (no brief text, environment, tokens or tool output).
+import getpass
 import json
 import os
 import sqlite3
+import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -11,7 +13,6 @@ from typing import Any
 import psutil
 
 from legion.core import _home
-from legion.core._process import SAME_START_TOLERANCE
 
 FORMAT_VERSION = 1
 BUSY_SECONDS = 5
@@ -49,9 +50,15 @@ def _transaction(home: Path, *, create: bool = True) -> Iterator[sqlite3.Connect
             yield None
             return
         path.parent.mkdir(parents=True, exist_ok=True)
+    elif not path.is_file():
+        raise DispatchError(f"{path} is not a readable journal; move it aside")
+    _make_private(path)
+    _make_private(_sidecar(path))
     try:
         with closing(sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None)) as connection:
             connection.row_factory = sqlite3.Row
+            # TRUNCATE keeps the private rollback file in place instead of deleting and recreating it.
+            connection.execute("PRAGMA journal_mode = TRUNCATE")
             connection.execute("BEGIN IMMEDIATE")
             try:
                 _check_format(connection, path)
@@ -61,8 +68,35 @@ def _transaction(home: Path, *, create: bool = True) -> Iterator[sqlite3.Connect
                 if connection.in_transaction:
                     connection.execute("ROLLBACK")
                 raise
-    except sqlite3.OperationalError as error:
-        raise DispatchError("dispatch journal is busy; try again") from error
+    except sqlite3.DatabaseError as error:
+        if isinstance(error, sqlite3.OperationalError) and ("locked" in str(error) or "busy" in str(error)):
+            raise DispatchError("dispatch journal is busy; try again") from error
+        raise DispatchError(f"{path} is not a readable journal; move it aside") from error
+
+
+def _sidecar(path: Path) -> Path:
+    return path.with_name(path.name + "-journal")
+
+
+# Owner-only from creation: POSIX opens with mode 0600 and tightens an older file; Windows drops inherited access once per new file.
+def _make_private(path: Path) -> None:
+    created = not path.exists()
+    if created:
+        os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+    if os.name == "posix":
+        path.chmod(0o600)
+    elif created:
+        user = getpass.getuser()
+        result = subprocess.run(
+            [str(Path(os.environ.get("SYSTEMROOT", "C:/Windows")) / "System32" / "icacls.exe"), str(path), "/inheritance:r", "/grant:r", f"{user}:F"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if result.returncode != 0:
+            path.unlink(missing_ok=True)
+            raise DispatchError(f"cannot make {path} private; check the folder permissions")
 
 
 def _check_format(connection: sqlite3.Connection, path: Path) -> None:
@@ -76,8 +110,6 @@ def _check_format(connection: sqlite3.Connection, path: Path) -> None:
         if statement.strip():
             connection.execute(statement)
     connection.execute(f"PRAGMA user_version = {FORMAT_VERSION}")
-    if os.name == "posix":
-        path.chmod(0o600)
 
 
 def get(home: Path, id: str) -> Row | None:
@@ -89,22 +121,66 @@ def get(home: Path, id: str) -> Row | None:
 
 
 # Insert the row `starting`. False when the ID already has a row (the caller then reads it).
-def reserve(home: Path, id: str, *, request: dict[str, Any], launch: dict[str, Any], worktree_key: str, mode: str, caller: str, claim_seconds: float = 60, requested_at: float | None = None) -> bool:
-    now = time.time() if requested_at is None else requested_at
+# The request record carries what a dashboard shows: where the work is, its paths, who runs it and who asked. `launch` adds what the runner needs.
+def reserve(
+    home: Path,
+    id: str,
+    *,
+    repo: str,
+    worktree: str,
+    worktree_key: str,
+    brief: str,
+    task: str | None,
+    report: str,
+    stdout: str,
+    log: str,
+    fallback: str,
+    temp: str,
+    account: str,
+    tool: str,
+    model: str | None,
+    mode: str,
+    caller: str,
+    launch_id: str,
+    expected_minutes: int | None,
+    launch: dict[str, Any] | None = None,
+    claim_seconds: float = 60,
+    requested_at: float | None = None,
+) -> bool:
+    request = {
+        "repo": repo,
+        "worktree": worktree,
+        "brief": brief,
+        "task": task,
+        "report": report,
+        "stdout": stdout,
+        "log": log,
+        "fallback": fallback,
+        "temp": temp,
+        "account": account,
+        "tool": tool,
+        "model": model,
+        "mode": mode,
+        "caller": caller,
+        "expected_minutes": expected_minutes,
+    }
+    frozen = {**(launch or {}), "launch_id": launch_id}
     with _transaction(home) as connection:
         assert connection is not None
+        now = time.time() if requested_at is None else requested_at
         created = connection.execute(
             "INSERT OR IGNORE INTO dispatches (id, request, launch, worktree_key, mode, caller, requested_at, claim_by, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'starting')",
-            (id, json.dumps(request, sort_keys=True), json.dumps(launch, sort_keys=True), worktree_key, mode, caller, now, now + claim_seconds),
+            (id, json.dumps(request, sort_keys=True), json.dumps(frozen, sort_keys=True), worktree_key, mode, caller, now, now + claim_seconds),
         )
         return created.rowcount == 1
 
 
-# starting -> running for the one runner that arrives before claim_by. False: expired, claimed or unknown.
-def claim(home: Path, id: str, runner_pid: int, runner_started: float | None) -> bool:
-    now = time.time()
+# starting -> running for the one runner that arrives before claim_by. The clock is read inside the transaction, after any lock wait.
+# False: expired, claimed or unknown.
+def claim(home: Path, id: str, runner_pid: int, runner_started: float) -> bool:
     with _transaction(home) as connection:
         assert connection is not None
+        now = time.time()
         moved = connection.execute(
             "UPDATE dispatches SET state = 'running', runner_pid = ?, runner_started = ?, started_at = ? WHERE id = ? AND state = 'starting' AND claim_by >= ?",
             (runner_pid, runner_started, now, id, now),
@@ -131,32 +207,28 @@ def finish(home: Path, id: str, runner_pid: int, state: str, *, exit_code: int |
         return moved.rowcount == 1
 
 
-# Admission and wait both call this. Only a runner known to be gone becomes lost; any other error leaves the row.
+# Admission and wait both call this. The process probes run outside the write transaction; each update then names the state, PID and creation time it read.
 def reconcile(home: Path) -> None:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return
-        now = time.time()
-        connection.execute(
-            "UPDATE dispatches SET state = 'failed', ended_at = ?, reason = 'runner did not claim in time' WHERE state = 'starting' AND claim_by < ?",
-            (now, now),
-        )
         running = connection.execute("SELECT id, runner_pid, runner_started FROM dispatches WHERE state = 'running'").fetchall()
-        for row in running:
-            if _runner_gone(row["runner_pid"], row["runner_started"]):
-                connection.execute("UPDATE dispatches SET state = 'lost', ended_at = ? WHERE id = ? AND state = 'running' AND runner_pid = ?", (now, row["id"], row["runner_pid"]))
+    gone = [row for row in running if _runner_gone(row["runner_pid"], row["runner_started"])]
+    with _transaction(home) as connection:
+        assert connection is not None
+        now = time.time()
+        connection.execute("UPDATE dispatches SET state = 'failed', ended_at = ?, reason = 'runner did not claim in time' WHERE state = 'starting' AND claim_by < ?", (now, now))
+        for row in gone:
+            connection.execute(
+                "UPDATE dispatches SET state = 'lost', ended_at = ? WHERE id = ? AND state = 'running' AND runner_pid = ? AND runner_started = ?",
+                (now, row["id"], row["runner_pid"], row["runner_started"]),
+            )
 
 
-def _runner_gone(pid: int | None, started: float | None) -> bool:
-    if pid is None:
-        return False
+# Only NoSuchProcess (ZombieProcess included) or another creation time counts as gone; any other error leaves the row.
+def _runner_gone(pid: int, started: float) -> bool:
     try:
-        process = psutil.Process(pid)
-        if process.status() == psutil.STATUS_ZOMBIE:
-            return True
-        if started is None:
-            return False
-        return abs(process.create_time() - started) >= SAME_START_TOLERANCE.total_seconds()
+        return psutil.Process(pid).create_time() != started
     except psutil.NoSuchProcess:
         return True
     except psutil.Error:

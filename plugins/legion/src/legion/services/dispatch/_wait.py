@@ -20,6 +20,7 @@ class WaitResult:
 
 def wait(home: Path, id: str, timeout: float | None) -> WaitResult:
     began = time.time()
+    began_clock = time.monotonic()
     first = _read(home, id)
     if first is None:
         return WaitResult(UNKNOWN_EXIT, [f"unknown dispatch {id}"])
@@ -31,11 +32,12 @@ def wait(home: Path, id: str, timeout: float | None) -> WaitResult:
             break
         now = time.time()
         end = _expected_end(row)
-        if timeout is not None and now - began >= timeout:
+        elapsed = time.monotonic() - began_clock
+        if timeout is not None and elapsed >= timeout:
             break
         if stop_at_end and end is not None and now >= end:
             break
-        time.sleep(POLL_SECONDS if timeout is None else max(0.0, min(POLL_SECONDS, timeout - (now - began))))
+        time.sleep(POLL_SECONDS if timeout is None else max(0.0, min(POLL_SECONDS, timeout - elapsed)))
         row = _read(home, id) or row
     return _result(row, time.time())
 
@@ -58,7 +60,7 @@ def _minutes(seconds: float) -> int:
 
 def _result(row: _journal.Row, now: float) -> WaitResult:
     id, state = row["id"], row["state"]
-    request, launch = json.loads(row["request"]), json.loads(row["launch"])
+    request = json.loads(row["request"])
     began = row["started_at"] or row["requested_at"]
     reason = row["reason"]
     if state == "done":
@@ -77,8 +79,8 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
         activity = f"running {_minutes(now - began)} min" if state == "running" else "starting"
         lines = [f"{label}: {id} {activity}" + (f" (expected {minutes})" if minutes else "")]
     lines.append(f"report: {_presence(request['report'])}")
-    lines.append(f"fallback: {_presence(launch['fallback'])}")
-    lines.append(f"log: {launch['log']}")
+    lines.append(f"fallback: {_presence(request['fallback'])}")
+    lines.append(f"log: {request['log']}")
     if row["session_id"]:
         lines.append(f"session: {row['session_id']}")
     if row["checkout"]:
