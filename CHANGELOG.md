@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.33.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.32.0...v0.33.0) (2026-12-04)
+
+
+### Features
+
+* transfer Guardians between repositories and give channels ([#181](https://github.com/BlackGad/ps-legion-marketplace/issues/181)) ([97b7499](https://github.com/BlackGad/ps-legion-marketplace/commit/97b7499cc3582b84e5563ec17cdc74dfac645838))
+
+
+### Fixes
+
+* **channels:** connect current channels on a bare launch and warn the owner on the channel ([#179](https://github.com/BlackGad/ps-legion-marketplace/issues/179)) ([bb97d28](https://github.com/BlackGad/ps-legion-marketplace/commit/bb97d284684ec6bba0042dd74058dbc0226de273))
+
 ## [0.32.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.31.2...v0.32.0) (2026-12-03)
 
 
