@@ -801,7 +801,7 @@ class Runner:
         status = json.loads(upgrade.legion("status", "--json", owner=True))
         require(Path(status["settings"]["path"]).resolve() == (upgrade.home / ".legion/configuration/personalisation.json").resolve(), "status used the wrong home")
         missing = subprocess.run([str(upgrade.legion_executable()), "wait", "missing-id", "--timeout", "0"], env=upgrade.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)  # noqa: S603
-        require(missing.returncode == 2, f"legion wait for an unknown dispatch exited {missing.returncode}, not 2")
+        require(missing.returncode == 2 and "unknown dispatch missing-id" in missing.stderr, f"legion wait for an unknown dispatch exited {missing.returncode}: {missing.stderr.strip()}")
 
         # Run the MCP client in the original checkout's project environment.
         client = """

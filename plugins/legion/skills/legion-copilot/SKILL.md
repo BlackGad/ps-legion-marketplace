@@ -11,23 +11,23 @@ Follow [owner notes](../legion-personalisation/references/fields.md) before choo
 
 Use this tool skill for Copilot CLI operations only. Load `legion-personalisation` and its notes first. Pass a model only as the overseer's [model tiers](../legion-overseer/references/task-loop.md#model-tiers) allow. Respect any paid-account approval in notes. The overseer owns account and task selection and the handoff. Speak to the owner in plain words; show commands only when asked or when they must run them themselves.
 
-- Set `LEGION_ROLE=member` and `LEGION_TASK` only for a member task using [run.md](references/run.md).
+- `dispatch` applies the member settings itself; never turn an interactive session into member mode. The tool's wait rule and plan script are in [run.md](references/run.md).
 - Legion runs without a sandbox, with full user rights, so it can use the owner's installed tools; follow the legion safeguards.
-- Read-only reviewers require explicit write and shell tool denials. Never let a review modify the frozen checkout.
+- A dispatched review relies on the read-only brief plus the before and after snapshot checks (the recorded `checkout:` result and the overseer's live checks); per-reviewer write denials come later with Sentinel mode. Never let a review modify the frozen checkout.
 - Resume only on the same account and folder. Never read credentials.
 - Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing.
 - Run long work in the background, wait for completion, and capture the report and exit status; do not poll logs.
 
 ## Operations
 
-1. **Run or resume:** follow [run.md](references/run.md) to supply the task and restrict reviewers to read-only access.
+1. **Run or resume:** follow [run.md](references/run.md) to dispatch the task; a review is dispatched with the read-only brief.
 2. **Limits:** check the account's limits; [limits.md](references/limits.md) explains the readout.
 3. **Accounts:** use [accounts.md](references/accounts.md) for this tool's login and Foundry setup; [create.md](../legion-personalisation/references/create.md) covers add, register, rename and remove. Setup installs legion before the owner logs in.
 4. **Missing CLI:** setup installs it with the owner's yes; use [install.md](references/install.md) only for a CLI-only install the owner asks for.
 
 ## Stop and verification
 
-Stop when the account or report path is missing, a resume would switch accounts, a paid account lacks owner approval, or reviewer tool denials cannot be applied. After a run, inspect exit status and captured report; after account changes, validate personalisation.
+Stop when the account or report path is missing, a resume would switch accounts, a paid account lacks owner approval. After a run, inspect exit status and captured report; after account changes, validate personalisation.
 
 ## Launcher and plugins
 

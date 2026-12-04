@@ -16,7 +16,7 @@ Legion uses `--allow-tool 'write(<absolute report path>)'` for Copilot's file-ed
 
 ## Keep the session responsive
 
-When this tool gives no completion notice, follow the [Codex recipe](../../legion-codex/references/run.md#keep-the-session-responsive). Why and the blocking notice: [Keep the main session responsive](../../legion-overseer/SKILL.md#identity-and-hard-rules).
+When this tool gives no completion notice, follow the [Codex recipe](../../legion-codex/references/run.md#keep-the-session-responsive): the same bounded cycle, `--timeout 60` on the oldest pending dispatch and `--timeout 0` on the others, with the CI watch and inbox check each cycle. Why and the blocking notice: [Keep the main session responsive](../../legion-overseer/SKILL.md#identity-and-hard-rules).
 
 ## Dispatch plan
 

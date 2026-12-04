@@ -18,7 +18,7 @@ The inspected Claude Code 2.1.336 help does not establish full-operand matching,
 
 ## Keep the session responsive
 
-Claude Code offers background shell commands: after `dispatch` returns, start `legion wait <id>` in the background and read its result when the completion notice arrives. An `overdue` answer (exit 5) is not the end: check the member, then start the wait again so a notice is always pending. Start one wait per active dispatch. Why and the blocking notice: [Keep the main session responsive](../../legion-overseer/SKILL.md#identity-and-hard-rules).
+Claude Code offers background shell commands: after `dispatch` returns, start `legion wait <id>` in the background and read its result when the completion notice arrives. An `overdue` answer (exit 5) is not the end: check the member, then start the wait again so a notice is always pending. Start one wait per active dispatch. Exit 2 is not always an unknown ID: read its one stderr line first (see the [wait result lines](../../legion-overseer/references/task-loop.md#dispatch)). Why and the blocking notice: [Keep the main session responsive](../../legion-overseer/SKILL.md#identity-and-hard-rules).
 
 The overseer never ends a turn on a promised result unless a background command is running that will notify on completion for that result. If the result has no process (hosted CI), start a background command that waits for its terminal state, for example `gh run watch <id> --exit-status`, and read the result when notified.
 
