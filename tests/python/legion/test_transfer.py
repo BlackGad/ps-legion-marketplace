@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import subprocess
@@ -254,6 +255,54 @@ def test_competing_creator_is_never_overwritten(home: Path, repos: tuple[Path, P
     assert capsys.readouterr().err == f"{destination} belongs to other; it must be empty\n"
     assert assignment(source).read_bytes() == b"keeper\n"
     assert assignment(destination).read_bytes() == b"other\n"
+    assert list(destination.glob(".legion/guardian.tmp-*")) == []
+
+
+def test_competing_creator_of_the_same_guardian_says_finish(home: Path, repos: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    source, destination = repos
+    assign(source, "keeper\n")
+    hard_link = os.link
+
+    def compete(temp: Path, target: Path) -> None:
+        if target == assignment(destination):
+            target.write_bytes(b"keeper\n")
+        hard_link(temp, target)
+
+    monkeypatch.setattr(os, "link", compete)
+    assert move(home, source, destination) == 1
+    assert capsys.readouterr().err == f"{destination} was just assigned; run this again to finish\n"
+    assert assignment(source).read_bytes() == b"keeper\n"
+    assert assignment(destination).read_bytes() == b"keeper\n"
+    assert list(destination.glob(".legion/guardian.tmp-*")) == []
+
+
+def test_source_edited_after_checks_is_kept(home: Path, repos: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    source, destination = repos
+    assign(source, "keeper\n")
+    hard_link = os.link
+
+    def edit_source(temp: Path, target: Path) -> None:
+        assignment(source).write_bytes(b"other\n")
+        hard_link(temp, target)
+
+    monkeypatch.setattr(os, "link", edit_source)
+    assert move(home, source, destination) == 1
+    assert capsys.readouterr().err == f"{assignment(source)} changed; run this again\n"
+    assert assignment(source).read_bytes() == b"other\n"
+
+
+def test_filesystem_without_hard_links_refuses_in_one_line(home: Path, repos: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    source, destination = repos
+    assign(source, "keeper\n")
+
+    def no_hard_links(_temp: Path, _target: Path) -> None:
+        raise OSError(errno.EPERM, "hard links are not supported")
+
+    monkeypatch.setattr(os, "link", no_hard_links)
+    assert move(home, source, destination) == 1
+    assert capsys.readouterr().err == f"{destination} does not support hard links; move by hand\n"
+    assert assignment(source).read_bytes() == b"keeper\n"
+    assert not assignment(destination).exists()
     assert list(destination.glob(".legion/guardian.tmp-*")) == []
 
 

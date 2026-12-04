@@ -94,9 +94,14 @@ def move(home: Path, guardian: str, source: Path, destination: Path, *, check: b
                 _repository.write_guardian(destination, guardian, exclusive=True)
             except FileExistsError:
                 occupant = _assignment(destination)
+                if occupant == guardian:
+                    raise TransferError(f"{destination} was just assigned; run this again to finish") from None
                 if occupant is not None:
                     raise TransferError(f"{destination} belongs to {occupant}; it must be empty") from None
                 raise TransferError(f"{destination / _repository.GUARDIAN_FILE} changed; run this again") from None
+        remaining = _repository.read_assignment(source)
+        if remaining.unreadable or remaining.guardian != guardian:
+            raise TransferError(f"{source / _repository.GUARDIAN_FILE} changed; run this again")
         _repository.remove_guardian(source)
         return [f"moved: {description}"]
 

@@ -234,7 +234,12 @@ def write_guardian(repo: Path, guardian: str, *, exclusive: bool = False) -> lis
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.link(temporary, path)
+            try:
+                os.link(temporary, path)
+            except FileExistsError:
+                raise
+            except OSError:
+                raise RepositoryError(f"{repo} does not support hard links; move by hand") from None
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
