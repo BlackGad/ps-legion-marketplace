@@ -237,6 +237,7 @@ def _removal_targets(home: Path, catalog: ToolsCatalog, settings: Personalisatio
 
 
 def uninstall(home: Path, *, purge: bool, dry_run: bool, yes: bool) -> int:
+    _uv_tool.require_no_active_dispatches(home)
     changes = Plan("purge" if purge else "uninstall", dry_run=dry_run)
     catalog = load_catalog(DEFAULT_SOURCE, "release")
     settings = _load_settings(home, changes.notices)
@@ -276,13 +277,13 @@ def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings:
         changes.notices.append(f"skip: {changes.name} (already done)")
         return
 
-    stopped = bool(uv_preview) or (owner_path_safe(_stop_event.stop_path(home), home) and run_folder(home).is_dir())
+    stopped = bool(uv_preview) or owner_path_safe(_stop_event.stop_path(home), home)
     if stopped:
 
         def stop(_say: Say) -> str:
             if changes.dry_run:
                 return "previewed"
-            _uv_tool.stop_running(home)
+            _uv_tool.stop_running(home, removing=True)
             stop_cleanup.callback(_stop_event.clear_stop, home)
             return "stopped"
 

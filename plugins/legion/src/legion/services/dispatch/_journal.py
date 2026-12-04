@@ -18,6 +18,7 @@ FORMAT_VERSION = 1
 BUSY_SECONDS = 5
 TERMINAL = ("done", "failed", "stopped", "lost")
 ACTIVE = ("starting", "running")
+UPDATE_FORCE_STOP = "force-stopped by legion update"
 
 SCHEMA = """
 CREATE TABLE dispatches (
@@ -213,9 +214,10 @@ def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None
             return None
         row = connection.execute(
             """SELECT id, state FROM dispatches WHERE worktree_key = ?
-               AND (state = 'lost' OR (state IN ('starting', 'running') AND (? = 'build' OR mode = 'build')))
-               ORDER BY state != 'lost', requested_at, id LIMIT 1""",
-            (key, mode),
+               AND (state = 'lost' OR (state = 'stopped' AND reason = ?)
+                    OR (state IN ('starting', 'running') AND (? = 'build' OR mode = 'build')))
+               ORDER BY state IN ('starting', 'running'), requested_at, id LIMIT 1""",
+            (key, UPDATE_FORCE_STOP, mode),
         ).fetchone()
     return (row["id"], row["state"]) if row else None
 
@@ -337,8 +339,8 @@ def record_update_stop(home: Path, dispatch: Dispatch) -> None:
     with _transaction(home, create=False) as connection:
         if connection is not None:
             connection.execute(
-                "UPDATE dispatches SET state = 'stopped', ended_at = ?, reason = 'force-stopped by legion update' WHERE id = ? AND state = 'running' AND runner_pid = ? AND runner_started = ?",
-                (time.time(), dispatch.id, dispatch.runner_pid, dispatch.runner_started),
+                "UPDATE dispatches SET state = 'stopped', ended_at = ?, reason = ? WHERE id = ? AND state IN ('starting', 'running') AND runner_pid = ? AND runner_started = ?",
+                (time.time(), UPDATE_FORCE_STOP, dispatch.id, dispatch.runner_pid, dispatch.runner_started),
             )
 
 
@@ -347,19 +349,23 @@ def reconcile(home: Path) -> None:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return
-        running = connection.execute("SELECT id, runner_pid, runner_started FROM dispatches WHERE state = 'running'").fetchall()
-    gone = [row for row in running if _runner_gone(row["runner_pid"], row["runner_started"])]
+        candidates = connection.execute(
+            "SELECT id, state, runner_pid, runner_started FROM dispatches WHERE state = 'running' OR (state = 'starting' AND claim_by < ?)",
+            (time.time(),),
+        ).fetchall()
+    gone = [row for row in candidates if _runner_gone(row["runner_pid"], row["runner_started"])]
     with _transaction(home) as connection:
         assert connection is not None
         now = time.time()
-        connection.execute("UPDATE dispatches SET state = 'failed', ended_at = ?, reason = 'runner did not claim in time' WHERE state = 'starting' AND claim_by < ?", (now, now))
-        # A concurrent wait must let the updater record the outcome of a process it ends.
-        if gone and _stop_event.stop_raised(home):
-            return
+        stopping = _stop_event.stop_raised(home)
         for row in gone:
+            # Let an updater record the outcome of a process it ends.
+            if stopping and row["runner_pid"] is not None:
+                continue
+            outcome = ("failed", "runner did not claim in time") if row["state"] == "starting" else ("lost", None)
             connection.execute(
-                "UPDATE dispatches SET state = 'lost', ended_at = ? WHERE id = ? AND state = 'running' AND runner_pid IS ? AND runner_started IS ?",
-                (now, row["id"], row["runner_pid"], row["runner_started"]),
+                "UPDATE dispatches SET state = ?, reason = ?, ended_at = ? WHERE id = ? AND state = ? AND runner_pid IS ? AND runner_started IS ?",
+                (*outcome, now, row["id"], row["state"], row["runner_pid"], row["runner_started"]),
             )
 
 
@@ -378,12 +384,13 @@ def close_dispatch(home: Path, id: str) -> str:
     return f"closed: dispatch {id}"
 
 
-# An identity that was never recorded, NoSuchProcess (ZombieProcess included) or another creation time counts as gone; any other error leaves the row.
+# An absent, reused or zombie process counts as gone. Other probe failures leave the row active.
 def _runner_gone(pid: int | None, started: float | None) -> bool:
     if pid is None or started is None:
         return True
     try:
-        return psutil.Process(pid).create_time() != started
+        runner = psutil.Process(pid)
+        return runner.create_time() != started or runner.status() == psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
         return True
     except psutil.Error:

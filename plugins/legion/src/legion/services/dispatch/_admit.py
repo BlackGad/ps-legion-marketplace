@@ -26,6 +26,8 @@ from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import hidden_creation_flags, is_member, launch_environment
 from legion.core._settings_models import NAME_PATTERN, Agent
+from legion.services.accounts._accounts import AccountError, get_tool
+from legion.services.accounts._launchers import LauncherError, target
 from legion.services.dispatch import _journal
 from legion.services.dispatch._journal import DispatchError
 from legion.services.limits import AccountLimits, limits
@@ -189,6 +191,8 @@ def _git_dirs(worktree: Path) -> tuple[Path, Path, Path]:
 
 
 def review_unchanged(worktree: Path, commit: str) -> bool:
+    if _git(worktree, "symbolic-ref", "-q", "HEAD").returncode != 1:
+        return False
     head = _git(worktree, "rev-parse", "HEAD")
     status = _git(worktree, "status", "--porcelain", "--untracked-files=all")
     return head.returncode == 0 and head.stdout.strip() == commit and status.returncode == 0 and not status.stdout
@@ -206,8 +210,8 @@ def _check_worktree(home: Path, request: Request, key: str) -> str | None:
     _journal.reconcile(home)
     if conflict := _journal.worktree_conflict(home, key, request.mode):
         id, state = conflict
-        if state == "lost":
-            raise _RefusalError(f"{request.worktree} is retired after lost dispatch {id}; recover in a fresh worktree")
+        if state in ("lost", "stopped"):
+            raise _RefusalError(f"{request.worktree} is retired after {state} dispatch {id}; recover in a fresh worktree")
         raise _RefusalError(f"{request.worktree} has active dispatch {id}")
     if request.mode == "build":
         if request.commit is not None:
@@ -217,7 +221,7 @@ def _check_worktree(home: Path, request: Request, key: str) -> str | None:
         raise _RefusalError("review dispatches require commit")
     resolved = _git(request.worktree, "rev-parse", "--verify", "--end-of-options", f"{request.commit}^{{commit}}")
     commit = resolved.stdout.strip()
-    if resolved.returncode or _git(request.worktree, "symbolic-ref", "-q", "HEAD").returncode != 1 or not review_unchanged(request.worktree, commit):
+    if resolved.returncode or not review_unchanged(request.worktree, commit):
         raise _RefusalError("reviews need a clean, detached worktree at the requested commit")
     return commit
 
@@ -355,6 +359,24 @@ def _audit_call(home: Path, id: str, caller: str, outcome: str, reason: str | No
         _journal.append_call(home, id, caller, outcome, reason)
 
 
+def _require_lease(repo: Path, codex_thread: str | None, action: str) -> None:
+    lease = _lease.state(repo, codex_thread=codex_thread or "")
+    if lease.lease is not None and lease.lease.tool == "codex" and not codex_thread:
+        raise _RefusalError("the Codex thread of this call is unknown; retry from a Codex MCP client that sends threadId")
+    if lease.state != "yours":
+        raise _RefusalError(f"{action} requires the overseer lease for the repository")
+
+
+def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
+    row = _journal.get(home, id)
+    if row is None:
+        raise DispatchError(f"unknown dispatch {id}")
+    repo = _home.resolve_directory(Path(json.loads(row["request"])["repo"]))
+    with _lease.guard(repo):
+        _require_lease(repo, codex_thread, "dispatch_close")
+        return _journal.close_dispatch(home, id)
+
+
 def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
     launch_id = os.environ.get(LAUNCH_ID, "")
     caller = ""
@@ -387,18 +409,15 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
             if not (request.repo / ".git").exists():
                 raise _RefusalError(f"{request.repo} is not a Git repository")
             with _lease.guard(request.repo):
-                lease = _lease.state(request.repo, codex_thread=codex_thread or "")
-                if lease.lease is not None and lease.lease.tool == "codex" and not codex_thread:
-                    raise _RefusalError("the Codex thread of this call is unknown; retry from a Codex MCP client that sends threadId")
-                if lease.state != "yours":
-                    raise _RefusalError("dispatch requires the overseer lease for the repository")
+                _require_lease(request.repo, codex_thread, "dispatch")
                 _guardian_state.require_no_update(home)
                 if _stop_event.stop_requested(home, launch_id):
                     raise _RefusalError("this Guardian launch is stopping; dispatch from its next launch")
+                target(agent, get_tool(agent.tool), home)
                 receipt = _reserve_and_spawn(home, request, agent, plan, session, launch_id, caller)
                 _audit_call(home, request.id, caller, "reserved")
                 return receipt
-    except (_RefusalError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, LimitsError, OSError, ValueError) as error:
+    except (_RefusalError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, LimitsError, OSError, ValueError) as error:
         reason = " ".join(str(error).split())
         _audit_call(home, request.id, caller, "refused", reason)
         raise DispatchError(reason) from None

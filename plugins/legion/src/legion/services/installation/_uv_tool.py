@@ -27,7 +27,14 @@ from legion.core._run import (
     run_command,
 )
 from legion.core._settings_models import PluginManifest
-from legion.services.dispatch import DispatchError, read_dispatches, record_update_stop
+from legion.services.dispatch import (
+    DispatchError,
+    dispatch_lock,
+    read_dispatches,
+    reconcile,
+    record_update_stop,
+)
+from legion.services.dispatch._journal import Dispatch
 from legion.services.installation import _handover, _user_path
 from legion.services.installation._constraints import export_constraints
 
@@ -109,28 +116,54 @@ def running_from_tool(uv: str) -> bool:
 
 def dispatch_stop_warnings(home: Path) -> list[str]:
     try:
+        reconcile(home)
         return [
-            f"Warning: dispatch {row.id} ({row.account}, started {row.started or 'pending'}) will be stopped and force-ended if it is still running after {_stop_event.WAIT_SECONDS:g} seconds."
+            f"Warning: dispatch {row.id} ({row.account}, started {row.started or 'pending'}) will be stopped and force-ended "
+            f"if it is still running after {_stop_event.WAIT_SECONDS:g} seconds. Force-ending retires its worktree."
             for row in read_dispatches(home)
         ]
     except (DispatchError, ValueError) as error:
         raise UvToolError(str(error)) from error
 
 
-# Wait for registered processes and force-end only surviving dispatch runners on update.
-def stop_running(home: Path, *, updating: bool = False) -> None:
+def require_no_active_dispatches(home: Path) -> None:
+    try:
+        reconcile(home)
+        active = read_dispatches(home)
+    except (DispatchError, ValueError) as error:
+        raise UvToolError(str(error)) from error
+    if active:
+        ids = ", ".join(row.id for row in active)
+        raise UvToolError(f"uninstall refused while there are active dispatches: {ids}; let them finish and try again")
+
+
+# Raise the stop event in order with dispatch admission, then wait for processes to exit.
+def stop_running(home: Path, *, updating: bool = False, removing: bool = False) -> None:
     if not owner_path_safe(_stop_event.stop_path(home), home):
         raise UvToolError("The legion stop file path contains a link; resolve it before continuing")
-    remaining = set(_stop_event.stop_all(home, timeout=_stop_event.WAIT_SECONDS, updating=updating))
+    stopping = False
     try:
-        if updating and remaining:
-            _force_stop_dispatches(home, remaining)
-            remaining = {pid for pid in remaining if _pid_still_running(pid)}
+        with dispatch_lock(home) if updating or removing else nullcontext():
+            if removing:
+                require_no_active_dispatches(home)
+            if updating:
+                reconcile(home)
+            runners = tuple(runner for _, runner in _dispatch_runners(home)) if updating else ()
+            stopping = True
+            remaining = set(_stop_event.stop_all(home, timeout=_stop_event.WAIT_SECONDS, updating=updating, runners=runners))
+            if updating:
+                remaining.update(_force_stop_dispatches(home))
+                remaining = {pid for pid in remaining if _pid_still_running(pid)}
         if remaining:
             ids = ", ".join(str(pid) for pid in sorted(remaining))
             raise UvToolError(f"legion is still running after {_stop_event.WAIT_SECONDS:g} seconds (process {ids}); close those sessions and run the command again")
+    except (DispatchError, psutil.Error) as error:
+        if stopping:
+            _stop_event.clear_stop(home)
+        raise UvToolError(str(error)) from error
     except BaseException:
-        _stop_event.clear_stop(home)
+        if stopping:
+            _stop_event.clear_stop(home)
         raise
 
 
@@ -140,27 +173,32 @@ def _pid_still_running(pid: int) -> bool:
     return False
 
 
-def _force_stop_dispatches(home: Path, remaining: set[int]) -> None:
-    try:
-        for row in read_dispatches(home):
-            pid = row.runner_pid
-            if row.state != "running" or pid is None or pid not in remaining or row.runner_started is None:
-                continue
-            try:
-                runner = psutil.Process(pid)
-                if runner.create_time() != row.runner_started:
-                    continue
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
-            if not _stop_event.still_running(runner):
-                continue
-            # end_tree can report a failure for a descendant after ending the runner.
-            with suppress(psutil.AccessDenied, psutil.NoSuchProcess):
-                _process.end_tree(runner)
-            if not _stop_event.still_running(runner):
-                record_update_stop(home, row)
-    except (DispatchError, ValueError, psutil.Error) as error:
-        raise UvToolError(str(error)) from error
+def _dispatch_runners(home: Path) -> Iterator[tuple[Dispatch, psutil.Process]]:
+    for row in read_dispatches(home):
+        if row.runner_pid is None or row.runner_started is None:
+            continue
+        with suppress(psutil.NoSuchProcess):
+            runner = psutil.Process(row.runner_pid)
+            if runner.create_time() == row.runner_started and _stop_event.still_running(runner):
+                yield row, runner
+
+
+def _force_stop_dispatches(home: Path) -> set[int]:
+    caller = os.getpid()
+    protected = {caller, *(process.pid for process in _process.ancestors(caller))}
+    remaining = set()
+    for row, runner in _dispatch_runners(home):
+        if runner.pid in protected:
+            remaining.add(runner.pid)
+            continue
+        # A descendant may survive even after the runner ends, so retire that worktree.
+        with suppress(psutil.AccessDenied, psutil.NoSuchProcess):
+            _process.end_tree(runner)
+        if _stop_event.still_running(runner):
+            remaining.add(runner.pid)
+        else:
+            record_update_stop(home, row)
+    return remaining
 
 
 def _hand_over(home: Path, command: list[str], cleanup: list[Path], purge: list[Path], receipt: tuple[Path, str] | None = None) -> None:

@@ -187,12 +187,13 @@ def build(home: Optional[Path] = None) -> FastMCP:
         return await _finish_in_thread(lambda: start(dispatch_home, request, codex_thread=thread))
 
     @server.tool(
-        description="Close a finished dispatch after collecting its result. The journal keeps the closed run.",
+        description="Close a finished dispatch after collecting its result. Requires the repository's overseer lease. The journal keeps the closed run.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
-    async def dispatch_close(id: DispatchId) -> str:
+    async def dispatch_close(id: DispatchId, ctx: Context) -> str:
         _refuse_member("a member cannot close a dispatch")
-        return await _finish_in_thread(lambda: close_dispatch(legion_home(home), id))
+        thread = _request_thread(ctx)
+        return await _finish_in_thread(lambda: close_dispatch(legion_home(home), id, codex_thread=thread))
 
     async def read_strategy(group: str, action: str, identifier: Optional[str], all_items: bool, repo: Optional[str]) -> dict[str, object]:
         if (action == "show") != (identifier is not None):

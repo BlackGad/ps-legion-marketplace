@@ -52,7 +52,7 @@ Add more subscriptions the same way whenever you like.
 
 Run `legion status` to see your Guardians, where they're awake, and which Guardian this repository is assigned to. It also shows the repository's active dispatches and finished dispatches until the overseer closes them.
 
-The overseer starts members with the `dispatch` MCP tool, collects results with `legion wait`, and marks collected dispatches closed with `dispatch_close`. [Member dispatches](docs/reference.md#member-dispatches)
+The overseer uses the repository lease to start members with `dispatch` and close collected results with `dispatch_close`. Collect results with `legion wait`. [Member dispatches](docs/reference.md#member-dispatches)
 
 ## How work flows
 
@@ -80,7 +80,7 @@ Legion can keep a shared memory of lessons that carry from one project to the ne
 
 ## Update and uninstall
 
-Say "Update legion" or run `legion update`. Before you approve a replacement, the update warns about active dispatches it will stop. `legion uninstall` removes Legion and keeps your settings and logins. [Update, uninstall and purge options](docs/reference.md#installer-parameters).
+Say "Update legion" or run `legion update`. Before you approve a replacement, the update warns about active dispatches. If the update has to force-end a runner, restart the task in a fresh worktree. `legion uninstall` removes Legion and keeps your settings and logins. Uninstall and purge refuse and name any active dispatches. Let them finish before retrying. [Update, uninstall and purge options](docs/reference.md#installer-parameters).
 
 ## Security
 
