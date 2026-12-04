@@ -4,7 +4,14 @@
 
 The initiating Guardian's overseer must hold its repository lease. Check the [lease rules](takeover.md#lease-checks) and save the current handoff in the initiating repository. For a move, confirm that the destination repository is prepared and has an empty Guardian assignment. For a give, either the giver or the recipient may initiate. The recipient must have room for the channel kind. Only the initiating launch may be awake at preflight.
 
-Use the [owner question rule](communication.md) to approve the exact operation. Name the move's Guardian and repositories or the give's channel, giver and recipient. Include the verified destinations, the farewell text for each affected chat, and where and on which accounts the initiator will wake or be restored. Read farewell wording from the profile of the Guardian leaving the chat. Check the channel IDs, kinds and targets against the owner settings. Keep tokens in the sender's own files. Save the approval and the exact next action in the initiating handoff.
+Use the [owner question rule](communication.md) to approve the exact operation. Name the move's Guardian and repositories or the give's channel, giver and recipient. Include the verified chat destinations and the farewell text for each affected chat. Read farewell wording from the profile of the Guardian leaving the chat. Check the channel IDs, kinds and targets against the owner settings. Keep tokens in the sender's own files.
+
+Show both launch plans before asking for approval. For a move, use the destination for wake and the source for fallback. For a give, show the initiating repository in both lines. Use wording like the following for a move.
+
+- Wake keeper in project-b using claude-a.
+- If recovery needs the original session, restore keeper in project-a using claude-a.
+
+Save the approval and the exact next action in the initiating handoff.
 
 ## Prepare the brief
 
@@ -35,13 +42,13 @@ The owner approved moving keeper from project-a to project-b.
       "farewell": "I am moving to project-b.\nI will check in from there."
     }
   ],
-  "wake": {"repo": "/repos/project-b", "account": "claude-a"},
-  "restore": {"repo": "/repos/project-a", "account": "claude-a"}
+  "wake": {"account": "claude-a"},
+  "restore": {"account": "claude-a"}
 }
 ```
 ````
 
-For a move, list every channel the Guardian owns, or use an empty list. For a give, set `operation` to `give`, replace `guardian` at the top level with `channel`, put giver and recipient IDs in `from` and `to`, and list only the given channel. Keep the actual initiating Guardian in `initiator.guardian`. For a give, both wake and restore use the initiating repository. Encode any farewell line breaks as JSON `\n`. Keep other values on one line and use plain command operands.
+For a move, list every channel the Guardian owns, or use an empty list. For a give, set `operation` to `give`, replace `guardian` at the top level with `channel`, put giver and recipient IDs in `from` and `to`, and list only the given channel. Record the initiating Guardian and its repository in `initiator`. Give only the approved account in each of `wake` and `restore`. A move uses `to` for wake and `from` for restore. A give uses `initiator.repo` for both. Encode any farewell line breaks as JSON `\n`. Keep other values on one line and use plain command operands.
 
 ## Check and dispatch
 

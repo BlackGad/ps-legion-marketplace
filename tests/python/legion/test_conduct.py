@@ -73,8 +73,8 @@ def approved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Cap
         "to": str(destination),
         "initiator": {"guardian": "keeper", "launch_id": LAUNCH, "repo": str(source), "account": ACCOUNT},
         "channels": [{"id": "chat", "kind": "telegram", "target": "1", "farewell": "Moving"}],
-        "wake": {"repo": str(destination), "account": ACCOUNT},
-        "restore": {"repo": str(source), "account": ACCOUNT},
+        "wake": {"account": ACCOUNT},
+        "restore": {"account": ACCOUNT},
     }
     capsys.readouterr()
     return home, brief, data
@@ -89,6 +89,15 @@ def conduct(approved: tuple[Path, Path, dict[str, Any]], *options: str) -> int:
     write_brief(brief, data)
     subject = [data["guardian"]] if data["operation"] == "move" else ["--channel", data["channel"]]
     return run(["--home", str(home), "guardian", "conduct", str(brief), "--account", ACCOUNT, *subject, "--from", data["from"], "--to", data["to"], *options])
+
+
+@pytest.mark.parametrize("route", ["wake", "restore"])
+def test_preflight_refuses_unknown_route_repository(approved: tuple[Path, Path, dict[str, Any]], route: str, capsys: pytest.CaptureFixture[str]) -> None:
+    _, brief, data = approved
+    data[route]["repo"] = data["to" if route == "wake" else "from"]
+    assert conduct(approved, "--check") == 1
+    assert capsys.readouterr().err == "the transfer brief contains an unknown field\n"
+    assert list(brief.parent.iterdir()) == [brief]
 
 
 def test_preflight_accepts_only_the_initiator_awake(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:
@@ -243,7 +252,6 @@ def test_preflight_ready_for_give_from_either_party(approved: tuple[Path, Path, 
     data.pop("guardian")
     data.update(operation="give", channel="chat", **{"from": "keeper", "to": "recipient"})
     data["initiator"]["guardian"] = initiator
-    data["wake"]["repo"] = str(repo)
     assert conduct(approved, "--check") == 0
     assert capsys.readouterr().out == "ready: channel chat from keeper to recipient\n"
 
@@ -302,12 +310,12 @@ def test_conductor_argv_per_tool(approved: tuple[Path, Path, dict[str, Any]], to
             ["legion", "guardian", "notify", str(path), "farewell"],
             ["legion", "guardian", "sleep", "keeper", "--launch-id", LAUNCH],
             forward,
-            ["legion", "guardian", "wake", "keeper", data["wake"]["repo"], "--account", ACCOUNT, "--report", str(brief.report)],
+            ["legion", "guardian", "wake", "keeper", data["to"], "--account", ACCOUNT, "--report", str(brief.report)],
             ["legion", "status"],
             [*forward, "--check"],
             [*reverse, "--check"],
             reverse,
-            ["legion", "guardian", "wake", "keeper", data["restore"]["repo"], "--account", ACCOUNT, "--report", str(brief.report)],
+            ["legion", "guardian", "wake", "keeper", data["from"], "--account", ACCOUNT, "--report", str(brief.report)],
             ["legion", "guardian", "notify", str(path), "report"],
         ]
         assert allowed == expected
@@ -622,12 +630,19 @@ def test_task_text_recovery_rules_and_exact_recovery_commands_for_move_and_give(
     subject = [data["guardian"]] if operation == "move" else ["--channel", data["channel"]]
     forward = ["legion", "guardian", "transfer", *subject, "--from", data["from"], "--to", data["to"]]
     reverse = ["legion", "guardian", "transfer", *subject, "--from", data["to"], "--to", data["from"]]
+    wake_repo = data["to"] if operation == "move" else data["initiator"]["repo"]
+    restore_repo = data["from"] if operation == "move" else data["initiator"]["repo"]
+    report = ["--report", str(brief.with_name("report.md"))]
+    wakes = [command for command in commands if command[:3] == ["legion", "guardian", "wake"]]
+    assert wakes == [
+        ["legion", "guardian", "wake", "keeper", wake_repo, "--account", data["wake"]["account"], *report],
+        ["legion", "guardian", "wake", "keeper", restore_repo, "--account", data["restore"]["account"], *report],
+    ]
     for command in (
         ["legion", "status"],
         [*forward, "--check"],
         [*reverse, "--check"],
         reverse,
-        ["legion", "guardian", "wake", "keeper", data["restore"]["repo"], "--account", ACCOUNT, "--report", str(brief.with_name("report.md"))],
         ["legion", "guardian", "notify", str(brief), "report"],
     ):
         assert command in commands
@@ -649,7 +664,6 @@ def give_dispatch(approved: tuple[Path, Path, dict[str, Any]], monkeypatch: pyte
     home, _, data = approved
     data.pop("guardian")
     data.update(operation="give", channel="chat")
-    data["wake"]["repo"] = data["restore"]["repo"]
     data["wake"]["account"] = "claude-b"
     account_path = _home.settings_path(home)
     settings = json.loads(account_path.read_text(encoding="utf-8"))

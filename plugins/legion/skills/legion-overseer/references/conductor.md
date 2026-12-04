@@ -26,7 +26,7 @@ Never kill a process, install anything, edit settings or channel files, delete f
 
 4. Publish the transfer result to report.md before waking the initiator. Start the file with a plain summary line that wake can read.
    Make `## Result` the first section and put the owner-facing outcome on its first line, at most 3500 characters. Report delivery sends complete lines up to that limit, so keep the important facts first. Use `## Details` for evidence.
-5. Wake only the initiator in the approved repository.
+5. Wake only the initiator. The command uses the move destination or, for a give, the initiating repository.
 
 ```sh
 {wake}
@@ -55,7 +55,7 @@ Together their outcomes distinguish a pending, completed or partially applied tr
 {reverse}
 ```
 
-- When the original assignment is safe and the initiator is confirmed asleep, publish the recovery result and use the restore wake. Apply the same report ordering as for the forward wake.
+- When the original assignment is safe and the initiator is confirmed asleep, publish the recovery result and use the restore command to wake in the initiating repository. Apply the same report ordering as for the forward wake.
   When a launch timed out without confirming a lease, establish its state before any rollback or further wake.
 
 ```sh

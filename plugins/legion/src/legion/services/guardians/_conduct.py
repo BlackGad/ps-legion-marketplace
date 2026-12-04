@@ -12,7 +12,12 @@ from typing import Annotated, Literal
 
 import psutil
 from filelock import FileLock
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+)
 
 from legion.core import (
     _guardian_state,
@@ -65,14 +70,14 @@ class _BriefFields(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class _Wake(_BriefFields):
-    repo: str
+class _LaunchAccount(_BriefFields):
     account: Name
 
 
-class _Initiator(_Wake):
+class _Initiator(_LaunchAccount):
     guardian: Name
     launch_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+    repo: str
 
 
 class _Binding(_BriefFields):
@@ -90,8 +95,8 @@ class _Approval(_BriefFields):
     destination: str = Field(alias="to")
     initiator: _Initiator
     channels: list[_Binding]
-    wake: _Wake
-    restore: _Wake
+    wake: _LaunchAccount
+    restore: _LaunchAccount
 
 
 @dataclass(frozen=True)
@@ -100,8 +105,8 @@ class Brief:
     operation: Operation
     initiator: _Initiator
     channels: tuple[_Binding, ...]
-    wake: _Wake
-    restore: _Wake
+    wake_account: str
+    restore_account: str
 
     @property
     def folder(self) -> Path:
@@ -114,6 +119,14 @@ class Brief:
     @property
     def giver(self) -> str:
         return self.operation.subject if self.operation.kind == "move" else self.operation.source
+
+    @property
+    def wake_repo(self) -> str:
+        return self.operation.destination if self.operation.kind == "move" else self.initiator.repo
+
+    @property
+    def restore_repo(self) -> str:
+        return self.operation.source if self.operation.kind == "move" else self.initiator.repo
 
 
 def _safe_operand(value: str) -> None:
@@ -153,23 +166,24 @@ def read_brief(home: Path, path: Path) -> Brief:
         if len(blocks) != 1:
             raise ValueError("expected one JSON block")
         approved = _Approval.model_validate_json(blocks[0])
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        if isinstance(error, ValidationError) and any(issue["type"] == "extra_forbidden" for issue in error.errors(include_input=False)):
+            raise ConductError("the transfer brief contains an unknown field") from None
         raise ConductError("the transfer brief cannot be read or is invalid") from None
     initiator = approved.initiator
-    if not _same_repo(initiator.repo, approved.restore.repo):
-        raise ConductError("the restore launch must use the initiating repository")
-    _repo(approved.wake.repo)
     if approved.operation == "move":
         if approved.guardian != initiator.guardian or approved.channel is not None:
             raise ConductError("the approved move must name the initiating Guardian")
-        if not _same_repo(approved.source, initiator.repo) or not _same_repo(approved.destination, approved.wake.repo):
-            raise ConductError("the approved move must match the initiator and wake repositories")
+        if not _same_repo(approved.source, initiator.repo):
+            raise ConductError("the approved move must start in the initiating repository")
+        _repo(approved.destination)
         subject = initiator.guardian
     else:
+        _repo(initiator.repo)
         if approved.channel is None or approved.guardian is not None or not all(re.fullmatch(NAME_PATTERN, value) for value in (approved.source, approved.destination)):
             raise ConductError("the approved give must name a channel, giver and recipient")
-        if initiator.guardian not in (approved.source, approved.destination) or not _same_repo(initiator.repo, approved.wake.repo):
-            raise ConductError("the approved give must wake its initiator in the same repository")
+        if initiator.guardian not in (approved.source, approved.destination):
+            raise ConductError("the approved give must name its initiator as giver or recipient")
         if [row.id for row in approved.channels] != [approved.channel]:
             raise ConductError("the approved give must name its one channel binding")
         subject = approved.channel
@@ -179,7 +193,7 @@ def read_brief(home: Path, path: Path) -> Brief:
         if not row.target.strip() or any(char in row.target for char in "\r\n\0") or not row.farewell.strip() or "\0" in row.farewell:
             raise ConductError(f"channel {row.id} needs a target and farewell text")
     operation = Operation(approved.operation, subject, approved.source, approved.destination)
-    brief = Brief(path, operation, initiator, tuple(approved.channels), approved.wake, approved.restore)
+    brief = Brief(path, operation, initiator, tuple(approved.channels), approved.wake.account, approved.restore.account)
     _safe_path(brief.report, home)
     return brief
 
@@ -220,13 +234,13 @@ def _require_bindings(settings: PersonalisationSettings, brief: Brief, *, comple
         raise ConductError(f"channels for {brief.giver} changed; check the approval")
 
 
-def _require_wake(home: Path, settings: PersonalisationSettings, guardian: str, wake: _Wake) -> None:
-    repo = _repo(wake.repo)
+def _require_wake(home: Path, settings: PersonalisationSettings, guardian: str, repo_value: str, account: str) -> None:
+    repo = _repo(repo_value)
     project = repo / _repository.PROJECT_FILE
     _safe_path(project, repo)
     if not project.is_file():
         raise ConductError(f"{repo} is not set up; run legion in that repository")
-    launch = _overseer.fresh_launch(repo, home, settings, guardian, wake.account, report=None)
+    launch = _overseer.fresh_launch(repo, home, settings, guardian, account, report=None)
     if not _overseer.reachable(repo, launch):
         raise ConductError(_overseer.unreachable_message(repo, launch))
 
@@ -252,7 +266,7 @@ def _preflight_locked(home: Path, brief: Brief, account: str, operation: Operati
     _require_senders(brief.channels)
     selected = _channel.require_agent(settings, account)
     _launchers.target(selected, get_tool(selected.tool), home)
-    _require_wake(home, settings, initiator.guardian, brief.restore)
+    _require_wake(home, settings, initiator.guardian, brief.restore_repo, brief.restore_account)
     if approved.kind == "give":
         forward = settings.model_copy(deep=True)
         for row in forward.channels:
@@ -260,7 +274,7 @@ def _preflight_locked(home: Path, brief: Brief, account: str, operation: Operati
                 row.guardian = approved.destination
     else:
         forward = settings
-    _require_wake(home, forward, initiator.guardian, brief.wake)
+    _require_wake(home, forward, initiator.guardian, brief.wake_repo, brief.wake_account)
     return lines, selected
 
 
@@ -284,12 +298,12 @@ def _commands(brief: Brief) -> dict[str, str]:
         "farewell": [*notify, "farewell"],
         "sleep": [*prefix, "sleep", guardian, "--launch-id", brief.initiator.launch_id],
         "forward": forward,
-        "wake": [*wake, brief.wake.repo, "--account", brief.wake.account, *report],
+        "wake": [*wake, brief.wake_repo, "--account", brief.wake_account, *report],
         "status": ["legion", "status"],
         "check_forward": [*forward, "--check"],
         "check_reverse": [*reverse, "--check"],
         "reverse": reverse,
-        "restore": [*wake, brief.restore.repo, "--account", brief.restore.account, *report],
+        "restore": [*wake, brief.restore_repo, "--account", brief.restore_account, *report],
         "report": [*notify, "report"],
     }
     return {name: shlex.join(argv) for name, argv in commands.items()}
