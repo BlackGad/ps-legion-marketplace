@@ -1,11 +1,12 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psutil
 from filelock import FileLock, Timeout
 
-from legion.core import _home, _stop_event
+from legion.core import _home, _process, _stop_event
 from legion.core._settings_models import Channel, ChannelDescriptor
 from legion.core._validate import load_descriptors
 
@@ -88,15 +89,38 @@ def require_no_update(home: Path) -> None:
         raise GuardianStateError(f"{lock} cannot be read now; run this again") from None
 
 
-def require_clear(home: Path, *, guardians: Iterable[str], repos: Iterable[Path], channels: Iterable[Channel]) -> None:
+def _launch_receiver(path: Path, pid: int, launch: Awake, launchers: set[int]) -> bool:
+    if pid in launchers:
+        return False
+    process = _process.process_info(pid)
+    if process is None:
+        return False
+    try:
+        if process.started_at.timestamp() > path.stat().st_mtime or int(path.read_text(encoding="utf-8")) != pid:
+            return False
+    except (OSError, ValueError):
+        return False
+    started = datetime.fromtimestamp(launch.started, UTC)
+    owner = next((parent for parent in _process.ancestors(pid) if parent.pid in launchers), None)
+    return owner is not None and owner.pid == launch.pid and owner.started_at == started
+
+
+def require_clear(home: Path, *, guardians: Iterable[str], repos: Iterable[Path], channels: Iterable[Channel], allow_launch: str = "") -> None:
     participants = set(guardians)
     endpoints = [_home.resolve_directory(repo) for repo in repos]
     observed = observe(home, channels)
+    allowed = [entry for entry in observed.awake if allow_launch and entry.launch_id == allow_launch]
+    launch = allowed[0] if len(allowed) == 1 else None
     for entry in observed.awake:
+        if entry == launch:
+            continue
         if entry.guardian in participants or any(_home.same_path(_home.resolve_directory(Path(entry.repo_key)), repo) for repo in endpoints):
             launches = [item.launch_id for item in observed.awake if item.guardian == entry.guardian]
             if len(launches) > 1:
                 raise GuardianStateError(f"{entry.guardian} has two live launches ({', '.join(launches[:2])}); check legion status")
             raise GuardianStateError(f"{entry.guardian} is awake in {entry.repo_key}; close it first")
+    launchers = {entry.pid for entry in observed.awake}
     for path, pid in observed.receivers:
+        if launch is not None and _launch_receiver(path, pid, launch, launchers):
+            continue
         raise GuardianStateError(f"{path} names live process {pid}. Close that receiver, or delete the file if none runs.")

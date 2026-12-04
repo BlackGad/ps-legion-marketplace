@@ -69,25 +69,35 @@ def _arm_move(home: Path, guardian: str, repos: tuple[Path, Path], channels: lis
             _settings_io.save_locked(home, settings)
 
 
+def _check_move(home: Path, guardian: str, source: Path, destination: Path, allow_launch: str) -> tuple[str, str, list[Channel]]:
+    _guardian_state.require_no_update(home)
+    _require_profile(home, guardian)
+    left, right = _assignment(source), _assignment(destination)
+    _prepared(source)
+    mode = _prepared(destination)
+    channels = _owned(_settings_io.load(home), guardian)
+    _guardian_state.require_clear(home, guardians=[guardian], repos=(source, destination), channels=channels, allow_launch=allow_launch)
+    action = _move_action(guardian, source, destination, left, right)
+    if action == "create":
+        owner = destination / ".legion" if mode == "Private" else destination
+        _repository.read_optional(_repository.exclude_path(owner))
+    description = f"{guardian} from {source} to {destination}"
+    line = f"skip: move {guardian} (already in {destination})" if action == "skip" else f"ready: {description}"
+    return action, line, channels
+
+
+def check_move(home: Path, guardian: str, source: Path, destination: Path, *, allow_launch: str = "") -> list[str]:
+    # The caller holds guardians.lock.
+    _, line, _ = _check_move(home, guardian, _home.resolve_directory(source), _home.resolve_directory(destination), allow_launch)
+    return [line]
+
+
 def move(home: Path, guardian: str, source: Path, destination: Path, *, check: bool) -> list[str]:
     source, destination = _home.resolve_directory(source), _home.resolve_directory(destination)
     with FileLock(_home.guardians_lock(home)):
-        _guardian_state.require_no_update(home)
-        _require_profile(home, guardian)
-        left, right = _assignment(source), _assignment(destination)
-        _prepared(source)
-        mode = _prepared(destination)
-        channels = _owned(_settings_io.load(home), guardian)
-        _guardian_state.require_clear(home, guardians=[guardian], repos=(source, destination), channels=channels)
-        action = _move_action(guardian, source, destination, left, right)
-        if action == "skip":
-            return [f"skip: move {guardian} (already in {destination})"]
-        description = f"{guardian} from {source} to {destination}"
-        if action == "create":
-            owner = destination / ".legion" if mode == "Private" else destination
-            _repository.read_optional(_repository.exclude_path(owner))
-        if check:
-            return [f"ready: {description}"]
+        action, line, channels = _check_move(home, guardian, source, destination, "")
+        if action == "skip" or check:
+            return [line]
         if action == "create":
             _arm_move(home, guardian, (source, destination), channels)
             try:
@@ -103,7 +113,7 @@ def move(home: Path, guardian: str, source: Path, destination: Path, *, check: b
         if remaining.unreadable or remaining.guardian != guardian:
             raise TransferError(f"{source / _repository.GUARDIAN_FILE} changed; run this again")
         _repository.remove_guardian(source)
-        return [f"moved: {description}"]
+        return [f"moved: {guardian} from {source} to {destination}"]
 
 
 def _channel(settings: PersonalisationSettings, channel_id: str) -> Channel | None:
@@ -116,26 +126,37 @@ def _require_room(channels: list[Channel], kind: str, recipient: str) -> None:
             raise TransferError(f"{recipient} already owns {kind} channel '{row.id}'")
 
 
+def _check_give(home: Path, channel_id: str, giver: str, recipient: str, allow_launch: str) -> tuple[str, Channel]:
+    _guardian_state.require_no_update(home)
+    _require_profile(home, giver)
+    _require_profile(home, recipient)
+    settings = _settings_io.load(home)
+    row = _channel(settings, channel_id)
+    if row is None:
+        raise TransferError(f"channel {channel_id} does not exist")
+    guardians = (giver, recipient)
+    channels = _owned(settings, *guardians)
+    _guardian_state.require_clear(home, guardians=guardians, repos=(), channels=channels, allow_launch=allow_launch)
+    if row.guardian == recipient:
+        return f"skip: give channel {channel_id} (already done)", row
+    if row.guardian != giver:
+        raise TransferError(f"channel {channel_id} belongs to {row.guardian}, not {giver}")
+    _require_room(channels, row.kind, recipient)
+    return f"ready: channel {channel_id} from {giver} to {recipient}", row
+
+
+def check_give(home: Path, channel_id: str, giver: str, recipient: str, *, allow_launch: str = "") -> list[str]:
+    # The caller holds guardians.lock.
+    line, _ = _check_give(home, channel_id, giver, recipient, allow_launch)
+    return [line]
+
+
 def give(home: Path, channel_id: str, giver: str, recipient: str, *, check: bool) -> list[str]:
     guardians = (giver, recipient)
     with FileLock(_home.guardians_lock(home)):
-        _guardian_state.require_no_update(home)
-        _require_profile(home, giver)
-        _require_profile(home, recipient)
-        settings = _settings_io.load(home)
-        row = _channel(settings, channel_id)
-        if row is None:
-            raise TransferError(f"channel {channel_id} does not exist")
-        channels = _owned(settings, *guardians)
-        _guardian_state.require_clear(home, guardians=guardians, repos=(), channels=channels)
-        if row.guardian == recipient:
-            return [f"skip: give channel {channel_id} (already done)"]
-        if row.guardian != giver:
-            raise TransferError(f"channel {channel_id} belongs to {row.guardian}, not {giver}")
-        _require_room(channels, row.kind, recipient)
-        description = f"channel {channel_id} from {giver} to {recipient}"
-        if check:
-            return [f"ready: {description}"]
+        line, row = _check_give(home, channel_id, giver, recipient, "")
+        if line.startswith("skip:") or check:
+            return [line]
         with _settings_io.writer(home):
             settings = _settings_io.load(home)
             current = _channel(settings, channel_id)
@@ -148,4 +169,4 @@ def give(home: Path, channel_id: str, giver: str, recipient: str, *, check: bool
             current.guardian = recipient
             current.greet = True
             _settings_io.save_locked(home, settings)
-        return [f"gave: {description}"]
+        return [f"gave: channel {channel_id} from {giver} to {recipient}"]

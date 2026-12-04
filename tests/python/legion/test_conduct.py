@@ -1,0 +1,538 @@
+import json
+import os
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import psutil
+import pytest
+from cli_runner import run
+from filelock import FileLock
+from launcher_fakes import agent
+from test_guardian_state import receiver, registration
+from test_sleep_wake import wait_for_file
+from test_telegram import FakePost
+from test_transfer import (
+    ROW,
+    assign,
+    assignment,
+    prepare,
+)
+
+from legion.core import (
+    _home,
+    _process,
+    _stop_event,
+    _validate,
+)
+from legion.core._lease_record import Lease, lease_path
+from legion.core._settings_models import Provider
+from legion.services.channels import _telegram
+from legion.services.guardians import _conduct
+
+LAUNCH = "a" * 32
+ACCOUNT = "claude-a"
+
+
+@pytest.fixture
+def approved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> tuple[Path, Path, dict[str, Any]]:
+    home = tmp_path / "home"
+    source, destination = prepare(tmp_path / "source"), prepare(tmp_path / "destination")
+    for guardian in ("keeper", "recipient"):
+        _home.create_guardian(home, guardian, f"# {guardian}")
+    assign(source, "keeper\n")
+    settings = _home.settings_path(home)
+    settings.parent.mkdir(parents=True)
+    selected = agent(ACCOUNT, home / "config", "claude", sys.executable).model_dump(mode="json", by_alias=True, exclude_none=True)
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [selected], "channels": [ROW]}), encoding="utf-8")
+    channel = home / ".legion/channels/telegram/chat"
+    channel.mkdir(parents=True)
+    (channel / ".env").write_text("TELEGRAM_BOT_TOKEN=12345:fixture\n", encoding="utf-8")
+    registration(home, os.getpid(), LAUNCH, repo=source).write_text(f"{os.getpid()}\nclaude\n{ACCOUNT}\n{LAUNCH}\nkeeper\n{source}", encoding="utf-8")
+    lease_path(source).parent.mkdir(parents=True, exist_ok=True)
+    lease_path(source).write_text(Lease("claude", ACCOUNT, LAUNCH).to_json(), encoding="utf-8")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH)
+    brief = home / ".legion/temp/transfers/fixture/brief.md"
+    brief.parent.mkdir(parents=True)
+    data = {
+        "operation": "move",
+        "guardian": "keeper",
+        "from": str(source),
+        "to": str(destination),
+        "initiator": {"guardian": "keeper", "launch_id": LAUNCH, "repo": str(source), "account": ACCOUNT},
+        "channels": [{"id": "chat", "kind": "telegram", "target": "1", "farewell": "Moving"}],
+        "wake": {"repo": str(destination), "account": ACCOUNT},
+        "restore": {"repo": str(source), "account": ACCOUNT},
+    }
+    capsys.readouterr()
+    return home, brief, data
+
+
+def write_brief(path: Path, data: dict[str, Any]) -> None:
+    path.write_text(f"# Approved handover\n\n```json\n{json.dumps(data)}\n```\n", encoding="utf-8")
+
+
+def conduct(approved: tuple[Path, Path, dict[str, Any]], *options: str) -> int:
+    home, brief, data = approved
+    write_brief(brief, data)
+    subject = [data["guardian"]] if data["operation"] == "move" else ["--channel", data["channel"]]
+    return run(["--home", str(home), "guardian", "conduct", str(brief), "--account", ACCOUNT, *subject, "--from", data["from"], "--to", data["to"], *options])
+
+
+def test_preflight_accepts_only_the_initiator_awake(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:
+    home, brief, data = approved
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read(1)"], stdin=subprocess.PIPE) as child:
+        try:
+            path = receiver(home, "bot.pid", child.pid)
+            assert conduct(approved, "--check") == 0
+            assert capsys.readouterr().out.startswith("ready: keeper")
+            os.utime(path, (1, 1))
+            assert conduct(approved, "--check") == 1
+            assert f"{path} names live process {child.pid}" in capsys.readouterr().err
+            assert run(["--home", str(home), "guardian", "transfer", "keeper", "--from", data["from"], "--to", data["to"], "--check"]) == 1
+            assert "keeper is awake" in capsys.readouterr().err
+            assert list(brief.parent.iterdir()) == [brief]
+        finally:
+            child.communicate(b"x", timeout=10)
+
+
+def test_preflight_refuses_caller_that_is_not_the_initiator_lease_holder(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:
+    _, brief, data = approved
+    lease_path(Path(data["from"])).unlink()
+    assert conduct(approved, "--check") == 1
+    assert "lease" in capsys.readouterr().err
+    assert list(brief.parent.iterdir()) == [brief]
+
+
+def test_preflight_skips_completed_operation(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:
+    _, brief, data = approved
+    assignment(Path(data["from"])).unlink()
+    assign(Path(data["to"]), "keeper\n")
+    assert conduct(approved) == 0
+    assert capsys.readouterr().out.startswith("skip: move keeper")
+    assert list(brief.parent.iterdir()) == [brief]
+
+
+def test_preflight_refuses_unrelated_and_other_launch_receivers(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:
+    home, _, _ = approved
+    # A separate launcher owns this receiver. In both cases the PID file is identical.
+    script = (
+        "import subprocess,sys\n"
+        "with subprocess.Popen([sys.executable,'-c','import sys; sys.stdin.read(1)'], stdin=subprocess.PIPE) as receiver:\n"
+        " print(receiver.pid, flush=True); sys.stdin.read(1); receiver.communicate(b'x')\n"
+    )
+    blocker = [sys.executable, "-c", "import sys; sys.stdin.read(1)"]
+    with (
+        subprocess.Popen(blocker, stdin=subprocess.PIPE) as allowed,
+        subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as launcher,
+    ):
+        assert launcher.stdout
+        try:
+            pid = int(launcher.stdout.readline())
+            path = receiver(home, "bridge.pid", pid)
+            expected = f"{path} names live process {pid}. Close that receiver, or delete the file if none runs.\n"
+            # A nested launch owns its receiver even inside the initiator's process tree.
+            registration(home, launcher.pid, "b" * 32, "other")
+            assert conduct(approved, "--check") == 1
+            assert capsys.readouterr().err == expected
+            (_home.run_folder(home) / f"{launcher.pid}.pid").unlink()
+            (_home.run_folder(home) / f"{os.getpid()}.pid").unlink()
+            source = approved[2]["from"]
+            registration(home, allowed.pid, LAUNCH, repo=Path(source)).write_text(f"{allowed.pid}\nclaude\n{ACCOUNT}\n{LAUNCH}\nkeeper\n{source}", encoding="utf-8")
+            assert conduct(approved, "--check") == 1
+            assert capsys.readouterr().err == expected
+        finally:
+            launcher.communicate(b"x", timeout=10)
+            allowed.communicate(b"x", timeout=10)
+
+
+@pytest.mark.parametrize("changed", ["target", "launch", "account", "assignment", "operand", "second"])
+def test_preflight_refuses_changed_target_launch_account_or_assignment(
+    approved: tuple[Path, Path, dict[str, Any]], changed: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, brief, data = approved
+    post = FakePost()
+    monkeypatch.setattr(_telegram, "call_bot", post)
+    if changed == "target":
+        data["channels"][0]["target"] = "2"
+    elif changed == "launch":
+        registration(home, os.getpid(), "b" * 32, repo=Path(data["from"]))
+    elif changed == "account":
+        data["wake"]["account"] = "missing"
+    elif changed == "assignment":
+        assign(Path(data["to"]), "recipient\n")
+    elif changed == "operand":
+        write_brief(brief, data)
+        assert run(["--home", str(home), "guardian", "conduct", str(brief), "--account", ACCOUNT, "keeper", "--from", data["to"], "--to", data["from"]]) == 1
+    else:
+        with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read(1)"], stdin=subprocess.PIPE) as launcher:
+            try:
+                registration(home, launcher.pid, "b" * 32, "recipient", Path(data["to"]))
+                assert conduct(approved, "--check") == 1
+            finally:
+                launcher.communicate(b"x", timeout=10)
+    if changed not in ("operand", "second"):
+        assert conduct(approved) == 1
+    errors = {
+        "target": "binding changed",
+        "launch": "initiating launch has changed",
+        "account": "missing",
+        "assignment": "belongs to recipient",
+        "operand": "does not match",
+        "second": "recipient is awake",
+    }
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert errors[changed] in captured.err
+    assert len(captured.err.splitlines()) == 1
+    assert list(brief.parent.iterdir()) == [brief]
+    assert not post.calls
+
+
+@pytest.fixture
+def extra_kind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "plugin"
+    for name in ("tool.json", "channel.json"):
+        for origin in (_validate.PLUGIN_ROOT / "skills").glob(f"legion-*/{name}"):
+            path = root / "skills" / origin.parent.name / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(origin, path)
+    descriptor = root / "skills/legion-fixture/channel.json"
+    descriptor.parent.mkdir(parents=True)
+    descriptor.write_text(json.dumps({"schemaVersion": 1, "id": "fixture", "launch": {"claude": []}}), encoding="utf-8")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", root)
+
+
+def change_rows(home: Path, *rows: dict[str, Any]) -> None:
+    path = _home.settings_path(home)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["channels"] = rows
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.usefixtures("extra_kind")
+@pytest.mark.parametrize("initiator", ["keeper", "recipient"])
+def test_preflight_ready_for_give_from_either_party(approved: tuple[Path, Path, dict[str, Any]], initiator: str, capsys: pytest.CaptureFixture[str]) -> None:
+    home, _, data = approved
+    repo = Path(data["from"])
+    assign(repo, f"{initiator}\n")
+    registration(home, os.getpid(), LAUNCH, guardian=initiator, repo=repo).write_text(f"{os.getpid()}\nclaude\n{ACCOUNT}\n{LAUNCH}\n{initiator}\n{repo}", encoding="utf-8")
+    change_rows(home, ROW, {"id": "spare", "kind": "fixture", "target": "2", "guardian": initiator})
+    data.pop("guardian")
+    data.update(operation="give", channel="chat", **{"from": "keeper", "to": "recipient"})
+    data["initiator"]["guardian"] = initiator
+    data["wake"]["repo"] = str(repo)
+    assert conduct(approved, "--check") == 0
+    assert capsys.readouterr().out == "ready: channel chat from keeper to recipient\n"
+
+
+@pytest.mark.parametrize("signal", ["worker", "global"])
+def test_transfer_entries_refuse_during_update(approved: tuple[Path, Path, dict[str, Any]], signal: str, capsys: pytest.CaptureFixture[str]) -> None:
+    home, brief, data = approved
+    commands = [
+        ["sleep", "keeper", "--launch-id", LAUNCH],
+        ["transfer", "keeper", "--from", data["from"], "--to", data["to"], "--check"],
+        ["wake", "keeper", data["to"]],
+        ["notify", str(brief), "farewell"],
+    ]
+    if signal == "global":
+        _stop_event.raise_stop(home)
+    lock = _home.run_folder(home) / ("self-update.lock" if signal == "worker" else "unrelated.lock")
+    with FileLock(lock):
+        for verb in commands:
+            assert run(["--home", str(home), "guardian", *verb]) == 1
+            assert capsys.readouterr().err == "an update is running; try again after it\n"
+        assert conduct(approved, "--check") == 1
+        assert capsys.readouterr().err == "an update is running; try again after it\n"
+    assert list(brief.parent.iterdir()) == [brief]
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot", "fixture"])
+def test_conductor_argv_per_tool(approved: tuple[Path, Path, dict[str, Any]], tool: str) -> None:
+    home, path, data = approved
+    write_brief(path, data)
+    brief = _conduct.read_brief(home, path)
+    task = brief.folder / "task.md"
+    command, environment = _conduct.conductor_command(home, agent("conductor", home / "config", tool), brief, task, model="route")
+    assert command[:9] == [sys.executable, "-m", "legion.cli", "--home", str(home), "run", "--account", "conductor", "--"]
+    args = command[9:]
+    prompt = "Read task.md in the working directory and follow the approved Guardian transfer instructions."
+    if tool == "claude":
+        assert args[:14] == [
+            "-p",
+            prompt,
+            "--model",
+            "route",
+            "--restricted",
+            "--safe-mode",
+            "--strict-mcp-config",
+            "--tools",
+            "Bash,Read,Write",
+            "--permission-mode",
+            "dontAsk",
+            "--permission-prompts",
+            "none",
+            "--allowedTools",
+        ]
+        assert args[-2:] == ["Read(./**)", "Write(./report.md)"]
+        allowed = [shlex.split(rule.removeprefix("Bash(").removesuffix(")")) for rule in args[14:-2]]
+        expected = [["legion", "status"], ["legion", "guardian", "sleep", "keeper", "--launch-id", LAUNCH]]
+        for left, right in ((data["from"], data["to"]), (data["to"], data["from"])):
+            transfer = ["legion", "guardian", "transfer", "keeper", "--from", left, "--to", right]
+            expected.extend([transfer, [*transfer, "--check"]])
+        for wake in ("wake", "restore"):
+            expected.append(["legion", "guardian", "wake", "keeper", data[wake]["repo"], "--account", ACCOUNT, "--report", str(brief.report)])
+        expected.extend(["legion", "guardian", "notify", str(path), mode] for mode in ("farewell", "report"))
+        assert allowed == expected
+    elif tool == "codex":
+        assert args == ["--ask-for-approval", "never", "exec", "--ignore-user-config", "--cd", str(brief.folder), "--skip-git-repo-check", "--model", "route", prompt]
+        foundry = Provider.model_validate({"kind": "foundry", "endpoint": "https://example.invalid", "default": "route", "deployments": [{"name": "route"}]})
+        account = agent("conductor", home / "config", tool).model_copy(update={"provider": foundry})
+        routed, _ = _conduct.conductor_command(home, account, brief, task, model="route")
+        assert routed[9:] == [argument for argument in args if argument != "--ignore-user-config"]
+    elif tool == "copilot":
+        assert args[:10] == ["-C", str(brief.folder), "-p", prompt, "-s", "--disable-builtin-mcps", "--no-custom-instructions", "--model", "route", "--allow-tool"]
+        assert list(args[9::2]) == ["--allow-tool"] * 10
+        assert args[10] == "shell(legion status)"
+    else:
+        assert args == [prompt]
+    assert environment["LEGION_ROLE"] == "member"
+    assert environment["LEGION_TASK"] == str(task)
+    assert "LEGION_LAUNCH_ID" not in environment
+
+
+@pytest.mark.parametrize("character", [";", "&&", '"', "\n", "\0", "*"])
+def test_brief_operands_with_shell_metacharacters(approved: tuple[Path, Path, dict[str, Any]], character: str, capsys: pytest.CaptureFixture[str]) -> None:
+    _, brief, data = approved
+    data["to"] += character
+    assert conduct(approved, "--check") == 1
+    assert "transfer operands contain unsupported characters" in capsys.readouterr().err
+    assert list(brief.parent.iterdir()) == [brief]
+
+
+def test_brief_refuses_an_ambiguous_approval(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:
+    home, brief, data = approved
+    write_brief(brief, data)
+    text = brief.read_text(encoding="utf-8")
+    brief.write_text(text + text, encoding="utf-8")
+    assert run(["--home", str(home), "guardian", "notify", str(brief), "farewell"]) == 1
+    assert capsys.readouterr().err == "the transfer brief cannot be read or is invalid\n"
+    assert list(brief.parent.iterdir()) == [brief]
+
+
+def notify(approved: tuple[Path, Path, dict[str, Any]], what: str) -> int:
+    home, brief, data = approved
+    write_brief(brief, data)
+    return run(["--home", str(home), "guardian", "notify", str(brief), what])
+
+
+def test_notify_farewell_sends_brief_text_once_per_channel(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    _, path, data = approved
+    text = "Moved; \"this\" && 'that'\nNext line"
+    data["channels"][0]["farewell"] = text
+    post = FakePost()
+    monkeypatch.setattr(_telegram, "call_bot", post)
+    assert notify(approved, "farewell") == 0
+    assert capsys.readouterr().out == "sent: farewell on channel chat (message 101)\n"
+    assert post.calls[0][1:] == ("sendMessage", {"chat_id": "1", "text": text}, [])
+    assert (path.parent / "farewell-chat.attempt").read_text(encoding="utf-8") == "101\n"
+    assert notify(approved, "farewell") == 1
+    assert "was already attempted; check the chat and the report" in capsys.readouterr().err
+    assert len(post.calls) == 1
+
+
+def test_notify_refuses_changed_binding(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, path, _ = approved
+    assert conduct(approved, "--check") == 0
+    capsys.readouterr()
+    change_rows(home, ROW | {"target": "2"})
+    post = FakePost()
+    monkeypatch.setattr(_telegram, "call_bot", post)
+    assert notify(approved, "farewell") == 1
+    assert capsys.readouterr().err == "channel chat binding changed; check the approval\n"
+    assert not post.calls
+    assert list(path.parent.iterdir()) == [path]
+
+
+@pytest.mark.usefixtures("extra_kind")
+def test_notify_failure_of_second_send_reports_per_channel_and_exits_nonzero(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, path, data = approved
+    change_rows(home, ROW, {"id": "spare", "kind": "fixture", "target": "2", "guardian": "keeper"})
+    data["channels"].append({"id": "spare", "kind": "fixture", "target": "2", "farewell": "Leaving"})
+    post = FakePost()
+    monkeypatch.setattr(_telegram, "call_bot", post)
+
+    def ambiguous(*args: Any, **kwargs: Any) -> int:
+        assert args[:3] == ("spare", "2", "Leaving")
+        assert kwargs["home"] == home
+        assert (path.parent / "farewell-spare.attempt").is_file()
+        return 1
+
+    monkeypatch.setitem(_conduct.SENDERS, "fixture", ambiguous)
+    assert notify(approved, "farewell") == 1
+    captured = capsys.readouterr()
+    assert captured.out == "sent: farewell on channel chat (message 101)\n"
+    assert captured.err == "failed: farewell on channel spare: delivery was not confirmed\n"
+    assert (path.parent / "farewell-chat.attempt").read_text(encoding="utf-8") == "101\n"
+    assert (path.parent / "farewell-spare.attempt").read_bytes() == b""
+    assert notify(approved, "farewell") == 1
+    assert len(post.calls) == 1
+
+
+def test_notify_report_sends_result_section_to_still_matching_channels(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, path, data = approved
+    change_rows(home, ROW | {"guardian": "recipient"})
+    data["channels"].append({"id": "spare", "kind": "telegram", "target": "2", "farewell": "Leaving"})
+    (path.parent / "report.md").write_text("# Handover\n\n## Result\nMoved.\n" + "x" * 3500 + "\n## Notes\nPrivate\n", encoding="utf-8")
+    post = FakePost()
+    monkeypatch.setattr(_telegram, "call_bot", post)
+    assert notify(approved, "report") == 0
+    assert capsys.readouterr().out == "sent: report on channel chat (message 101)\nskipped: channel spare (binding changed)\n"
+    assert post.calls[0][2] == {"chat_id": "1", "text": "Moved."}
+
+
+@pytest.fixture
+def fake_conductor(approved: tuple[Path, Path, dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    home, brief, _ = approved
+    folder = brief.parent
+    code = folder / "fake-tool.py"
+    code.write_text(
+        "import json, os, sys, time\n"
+        "from pathlib import Path\n"
+        "names = ('LEGION_ROLE', 'LEGION_TASK', 'LEGION_LAUNCH_ID', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_STATE_DIR', 'CLAUDE_CONFIG_DIR')\n"
+        "payload = dict(pid=os.getpid(), argv=sys.argv[1:], environment={key: os.environ.get(key) for key in names})\n"
+        "Path('started.tmp').write_text(json.dumps(payload), encoding='utf-8')\n"
+        "Path('started.tmp').rename('started.json')\n"
+        "deadline = time.monotonic() + 40\n"
+        "while not Path('finish').exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.02)\n",
+        encoding="utf-8",
+    )
+    if sys.platform == "win32":
+        program = folder / "fake-tool.cmd"
+        program.write_text(f'@echo off\n"{sys.executable}" "{code}" %*\n', encoding="utf-8")
+    else:
+        program = folder / "fake-tool"
+        program.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(code))} "$@"\n', encoding="utf-8")
+        program.chmod(program.stat().st_mode | stat.S_IXUSR)
+    settings_path = _home.settings_path(home)
+    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    settings["agents"][0]["command"] = str(program)
+    settings_path.write_text(json.dumps(settings), encoding="utf-8")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "fixture")
+    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(home / "foreign-state"))
+    try:
+        yield folder
+    finally:
+        (folder / "finish").touch()
+        deadline = time.monotonic() + 8
+        while _stop_event.running_members(home) and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+
+def test_dispatch_returns_on_ready_registration_and_sanitizes_environment(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home, _, _ = approved
+    assert conduct(approved) == 0
+    assert capsys.readouterr().out == f"conducting: move (report {fake_conductor / 'report.md'})\n"
+    payload = json.loads(wait_for_file(fake_conductor / "started.json"))
+    assert _stop_event.running_members(home) == {("claude", ACCOUNT): 1}
+    assert payload["environment"] == {
+        "LEGION_ROLE": "member",
+        "LEGION_TASK": str(fake_conductor / "task.md"),
+        "LEGION_LAUNCH_ID": None,
+        "TELEGRAM_BOT_TOKEN": None,
+        "TELEGRAM_STATE_DIR": str(home / ".legion/channels/telegram/.none"),
+        "CLAUDE_CONFIG_DIR": str(home / "config"),
+    }
+    assert "--strict-mcp-config" in payload["argv"]
+    assert "--mcp-config" not in payload["argv"]
+    assert not list((home / ".legion/channels/telegram").glob("*/*.pid"))
+    assert not list((home / ".legion/channels/telegram/.none").iterdir())
+
+
+def test_dispatch_without_ready_ends_the_child_and_changes_nothing(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home, _, data = approved
+    # The fake launcher runs the real CLI and fails before it can register if account setup fails.
+    state = home / ".legion/channels/telegram/.none"
+    state.mkdir()
+    (state / "unexpected").touch()
+    assert conduct(approved) == 1
+    assert "the conductor did not start; nothing changed" in capsys.readouterr().err
+    assert not (fake_conductor / "task.md").exists()
+    assert not (fake_conductor / "started.json").exists()
+    assert assignment(Path(data["from"])).read_text(encoding="utf-8") == "keeper\n"
+    assert not _stop_event.running_members(home)
+
+
+def test_ready_conductor_survives_dispatcher_exit_and_initiator_sleep(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home, brief, data = approved
+    (_home.run_folder(home) / f"{os.getpid()}.pid").unlink()
+    write_brief(brief, data)
+    args = ["--home", str(home), "guardian", "conduct", str(brief), "--account", ACCOUNT, "keeper", "--from", data["from"], "--to", data["to"]]
+    script = (
+        "import subprocess, sys, time, threading\nfrom pathlib import Path\n"
+        "from legion.core._stop_event import registered\n"
+        "stop = threading.Event()\n"
+        f"with registered(Path({str(home)!r}), stop.set, account=('claude', {ACCOUNT!r}), launch_id={LAUNCH!r}, guardian='keeper', repo={data['from']!r}):\n"
+        f" result = subprocess.run([sys.executable, '-m', 'legion.cli', *{args!r}], capture_output=True)\n"
+        f" Path({str(fake_conductor / 'dispatcher-result')!r}).write_text(str(result.returncode) + ' ' + result.stdout.decode() + result.stderr.decode(), encoding='utf-8')\n"
+        " stop.wait(35)\n"
+    )
+    with subprocess.Popen([sys.executable, "-c", script]) as initiator:
+        try:
+            assert wait_for_file(fake_conductor / "dispatcher-result").startswith("0 conducting: move")
+            payload = json.loads(wait_for_file(fake_conductor / "started.json"))
+            conductor = psutil.Process(payload["pid"])
+            assert run(["--home", str(home), "guardian", "sleep", "keeper", "--launch-id", LAUNCH]) == 0
+            assert capsys.readouterr().out.startswith("asleep: keeper")
+            initiator.wait(timeout=10)
+            assert _stop_event.still_running(conductor)
+        finally:
+            if initiator.poll() is None:
+                _process.end_tree(psutil.Process(initiator.pid))
+
+
+def test_dispatch_timeout_ends_the_unregistered_process(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, brief, _ = approved
+    children: list[subprocess.Popen[Any]] = []
+    original = subprocess.Popen
+
+    def launcher(args: list[str], *rest: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+        if args[:3] != [sys.executable, "-m", "legion.cli"] or "run" not in args:
+            return original(args, *rest, **kwargs)
+        process = original([sys.executable, "-c", "import time; time.sleep(60)"], *rest, **kwargs)
+        children.append(process)
+        return process
+
+    monkeypatch.setattr(subprocess, "Popen", launcher)
+    monkeypatch.setattr(_stop_event, "WAIT_SECONDS", 0.25)
+    try:
+        assert conduct(approved) == 1
+        assert capsys.readouterr().err == "the conductor did not start; nothing changed\n"
+        (child,) = children
+        assert child.poll() is not None
+        assert not _stop_event.running_members(home)
+        assert {path.name for path in brief.parent.iterdir()} == {"brief.md", "conductor.log"}
+    finally:
+        for child in children:
+            if child.poll() is None:
+                _process.end_tree(psutil.Process(child.pid))
+
+
+def test_ordinary_member_contract_unchanged(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, _, _ = approved
+    monkeypatch.chdir(fake_conductor)
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    monkeypatch.setenv("LEGION_TASK", str(fake_conductor / "ordinary.md"))
+    (fake_conductor / "finish").touch()
+    assert run(["--home", str(home), "run", "--account", ACCOUNT, "--", "-p", "ordinary work"]) == 0
+    payload = json.loads(wait_for_file(fake_conductor / "started.json"))
+    assert payload["argv"] == ["-p", "ordinary work"]
+    assert payload["environment"]["LEGION_TASK"] == str(fake_conductor / "ordinary.md")
+    assert payload["environment"]["LEGION_LAUNCH_ID"] is None

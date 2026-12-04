@@ -924,6 +924,61 @@ def remove(context: click.Context, account_id: str) -> None:
 main.add_command(_launch_command("pick"))
 
 
+@guardian.command("conduct", help="Check or start an approved Guardian transfer")
+@click.argument("brief", type=click.Path(path_type=Path))
+@click.argument("guardian_id", required=False)
+@click.option("--account", required=True)
+@click.option("--channel", "channel_id")
+@click.option("--from", "source", required=True)
+@click.option("--to", "destination", required=True)
+@click.option("--check", is_flag=True)
+@click.pass_context
+def guardian_conduct(context: click.Context, brief: Path, guardian_id: str | None, account: str, channel_id: str | None, source: str, destination: str, check: bool) -> None:
+    from legion.core._guardian_state import GuardianStateError
+    from legion.core._settings_io import SettingsError
+    from legion.services.accounts._accounts import AccountError
+    from legion.services.accounts._launchers import LauncherError
+    from legion.services.channels._channel import ChannelError
+    from legion.services.channels._overseer import OverseerError
+    from legion.services.guardians import _conduct, _transfer
+    from legion.services.repository._repository import RepositoryError
+
+    if guardian_id is not None and channel_id is None:
+        operation = _conduct.Operation("move", guardian_id, source, destination)
+    elif channel_id is not None and guardian_id is None:
+        operation = _conduct.Operation("give", channel_id, source, destination)
+    else:
+        raise click.UsageError("specify a Guardian or --channel <id>")
+    home = _home.legion_home(context.meta["session_home"])
+    _report_lines(
+        context,
+        lambda: _conduct.conduct(home, brief, account, operation, check=check),
+        (_conduct.ConductError, _transfer.TransferError, GuardianStateError, SettingsError, AccountError, LauncherError, ChannelError, OverseerError, RepositoryError, OSError, ValueError),
+    )
+
+
+@guardian.command("notify", help="Send the approved farewell or transfer result")
+@click.argument("brief", type=click.Path(path_type=Path))
+@click.argument("what", type=click.Choice(["farewell", "report"]))
+@click.pass_context
+def guardian_notify(context: click.Context, brief: Path, what: Literal["farewell", "report"]) -> None:
+    from legion.core._guardian_state import GuardianStateError
+    from legion.core._settings_io import SettingsError
+    from legion.services.guardians import _conduct
+
+    home = _home.legion_home(context.meta["session_home"])
+
+    def send() -> list[str]:
+        try:
+            return _conduct.notify(home, brief, what)
+        except _conduct.DeliveryError as error:
+            for line in error.lines:
+                click.echo(line, err=line.startswith("failed:"))
+            context.exit(1)
+
+    _report_lines(context, send, (_conduct.ConductError, GuardianStateError, SettingsError, OSError, ValueError))
+
+
 @main.command("_resume-overseer", hidden=True)
 @click.pass_context
 def resume_overseer(context: click.Context) -> None:

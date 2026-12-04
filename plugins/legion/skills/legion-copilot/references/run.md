@@ -25,6 +25,12 @@ For a legion follow-up after a question, use `--resume=<session-id> -p "<follow-
 
 For interactive overseer launches with explicit account/model/argument choices and selected channels, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [takeover](../../legion-overseer/references/takeover.md) to take the lease. Install and account login steps stay in [accounts.md](accounts.md).
 
+## Guardian conductor
+
+Legion starts `copilot -C "<brief folder>" -p "<task pointer>" -s --disable-builtin-mcps --no-custom-instructions` and supplies one `--allow-tool` shell rule for each approved command. The prompt directs Copilot to `task.md`. An explicit model route uses `--model`. Prompt mode denies actions that need approval unless a permission rule or assisted approval covers them. The MCP flag disables the built-ins, and the instructions flag suppresses custom instruction files.
+
+The inspected Copilot CLI 1.0.118 help offers per-name MCP disabling and general permission rules. It does not establish global isolation from configured MCP servers and installed plugins, exact full-operand matching, rejection of chains of approved commands, brief-only reads, or report-only writes alongside legitimate transfer writes. The task specifies the exact operands and report scope, and Guardian commands apply their own launch, stopped-state and wake checks.
+
 ## Keep the session responsive
 
 When this tool gives no completion notice, follow the [Codex recipe](../../legion-codex/references/run.md#keep-the-session-responsive). Why and the blocking notice: [Keep the main session responsive](../../legion-overseer/SKILL.md#identity-and-hard-rules).
