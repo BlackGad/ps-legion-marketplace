@@ -35,6 +35,7 @@ printf '%s' '<plain text>' | uv run --quiet speak_piper.py en_GB-alan-medium pip
 # ///
 """Offline speech with Kokoro. Usage: speak_kokoro.py <voice> <out.ogg> [pitch] [speed] [extra ffmpeg filter] < text
 pitch: <1 lowers the voice (0.89 is about two semitones); speed: <1 speaks slower."""
+
 import subprocess
 import sys
 from pathlib import Path
@@ -68,6 +69,7 @@ wav.unlink()
 # ///
 """Offline speech with Piper. Usage: speak_piper.py <voice> <out.ogg> [pitch] [pace] < text
 pitch: <1 lowers the voice (0.89 is about two semitones); pace: >1 speaks slower."""
+
 import subprocess
 import sys
 import wave
