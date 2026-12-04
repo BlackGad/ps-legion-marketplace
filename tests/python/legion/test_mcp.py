@@ -12,6 +12,7 @@ from typing import Any
 import anyio
 import pytest
 from cli_runner import run
+from dispatch_fakes import reserve
 from launcher_fakes import only_on_path, write_executable
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -121,6 +122,7 @@ def test_all_hosts_register_same_installed_command() -> None:
 
 def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
+    assert reserve(home, "pending", repo=repo)
     git = shutil.which("git")
     assert git is not None
     only_on_path(monkeypatch, tmp_path, Path(git).parent)
@@ -129,6 +131,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     assert expected["repository"]["mode"] == "Shared"
     assert expected["repository"]["lease"] == "free"
     assert expected["repository"]["handoff"] is True
+    assert [row["id"] for row in expected["dispatches"]] == ["pending"]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
 
     async def check() -> None:

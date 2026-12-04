@@ -6,12 +6,14 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import psutil
 
-from legion.core import _home
+from legion.core import _home, _stop_event
 
 FORMAT_VERSION = 1
 BUSY_SECONDS = 5
@@ -41,6 +43,61 @@ Row = dict[str, Any]
 
 
 UNREADABLE = "{} is not a readable journal; move it aside"
+
+
+@dataclass(frozen=True)
+class Dispatch:
+    id: str
+    task: str | None
+    account: str
+    mode: str
+    state: str
+    started: str | None
+    report: str
+    runner_pid: int | None
+    runner_started: float | None
+
+
+def read_dispatches(home: Path, *, repo: Path | None = None, finished_since: float | None = None) -> list[Dispatch]:
+    path = _home.dispatch_journal(home)
+    if not path.exists():
+        return []
+    try:
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=BUSY_SECONDS)) as connection:
+            connection.row_factory = sqlite3.Row
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0 and not connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+                return []
+            if version != FORMAT_VERSION:
+                raise DispatchError(f"{path} has another format; move it aside")
+            rows = connection.execute("SELECT * FROM dispatches WHERE state IN ('starting', 'running') OR ended_at >= ? ORDER BY requested_at, id", (finished_since,)).fetchall()
+    except sqlite3.DatabaseError as error:
+        if isinstance(error, sqlite3.OperationalError) and ("locked" in str(error) or "busy" in str(error)):
+            raise DispatchError("dispatch journal is busy; try again") from error
+        raise DispatchError(UNREADABLE.format(path)) from error
+    except OSError as error:
+        raise DispatchError(UNREADABLE.format(path)) from error
+    repository = _home.resolve_directory(repo) if repo is not None else None
+    dispatches = []
+    for row in rows:
+        request = json.loads(row["request"])
+        if repository is not None and not _home.same_path(repository, _home.resolve_directory(Path(request["repo"]))):
+            continue
+        started = row["started_at"]
+        dispatches.append(
+            Dispatch(
+                id=row["id"],
+                task=request.get("task"),
+                account=request["account"],
+                mode=row["mode"],
+                state=row["state"],
+                started=datetime.fromtimestamp(started, UTC).isoformat().replace("+00:00", "Z") if started is not None else None,
+                report=request["report"],
+                runner_pid=row["runner_pid"],
+                runner_started=row["runner_started"],
+            )
+        )
+    return dispatches
 
 
 # One short immediate transaction. Without create, a missing journal reads as no rows (None).
@@ -205,6 +262,15 @@ def finish(home: Path, id: str, runner_pid: int, state: str, *, exit_code: int |
         return moved.rowcount == 1
 
 
+def record_update_stop(home: Path, dispatch: Dispatch) -> None:
+    with _transaction(home, create=False) as connection:
+        if connection is not None:
+            connection.execute(
+                "UPDATE dispatches SET state = 'stopped', ended_at = ?, reason = 'force-stopped by legion update' WHERE id = ? AND state = 'running' AND runner_pid = ? AND runner_started = ?",
+                (time.time(), dispatch.id, dispatch.runner_pid, dispatch.runner_started),
+            )
+
+
 # Admission and wait both call this. The process probes run outside the write transaction; each update then names the state, PID and creation time it read.
 def reconcile(home: Path) -> None:
     with _transaction(home, create=False) as connection:
@@ -216,6 +282,9 @@ def reconcile(home: Path) -> None:
         assert connection is not None
         now = time.time()
         connection.execute("UPDATE dispatches SET state = 'failed', ended_at = ?, reason = 'runner did not claim in time' WHERE state = 'starting' AND claim_by < ?", (now, now))
+        # A concurrent wait must let the updater record the outcome of a process it ends.
+        if gone and _stop_event.stop_raised(home):
+            return
         for row in gone:
             connection.execute(
                 "UPDATE dispatches SET state = 'lost', ended_at = ? WHERE id = ? AND state = 'running' AND runner_pid IS ? AND runner_started IS ?",

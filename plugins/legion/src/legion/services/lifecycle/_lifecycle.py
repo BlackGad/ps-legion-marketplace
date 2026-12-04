@@ -178,6 +178,7 @@ def _source_label(source: _plugins.Source) -> str:
 def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, updating: bool, rollback: bool) -> None:
     dry_run = changes.dry_run
     copies: list[Copy] = []
+    plugins_may_change = False
     release = cache(stable_version) if rollback else None
     for entry in catalog.tools:
         folders = _targets.folders(home, entry, settings.agents)
@@ -198,6 +199,7 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
                 changes.steps.append(Step(line, entry.id, folder, partial(_removal_error, error)))
                 continue
             before, arguments = prepared
+            plugins_may_change = plugins_may_change or bool(arguments)
             if before:
                 copies.append(before)
             action = partial(_install_plugin, target, folder, source, roots, dry_run=dry_run, updating=updating, prepared=prepared)
@@ -214,6 +216,8 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
     expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
     receipt = f"{checkout_root}\n{source.digest}" if checkout_root else None
     command_needed = uv is None or _uv_tool.replacement_needed(uv, expected_root, home, receipt) or (not updating and _uv_tool.path_repair_needed(uv))
+    if updating and not rollback and uv is not None and (command_needed or plugins_may_change):
+        changes.notices.extend(_uv_tool.dispatch_stop_warnings(home))
     changes.steps.append(_command_step(home, roots, changes, fallback=fallback, checkout_root=checkout_root, receipt=receipt, needed=command_needed, updating=updating, rollback=rollback))
     if not any(step.needs_yes for step in changes.steps):
         changes.steps.clear()

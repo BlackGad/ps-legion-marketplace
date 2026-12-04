@@ -50,7 +50,7 @@ The installer shows its plan and asks before it changes anything. Then:
 
 Add more subscriptions the same way whenever you like.
 
-Run `legion status` to see your Guardians, where they're awake, and which Guardian this repository is assigned to.
+Run `legion status` to see your Guardians, where they're awake, and which Guardian this repository is assigned to. It also shows the repository's active dispatches and those that finished in the last 24 hours.
 
 ## How work flows
 
@@ -78,7 +78,7 @@ Legion can keep a shared memory of lessons that carry from one project to the ne
 
 ## Update and uninstall
 
-Say "Update legion" or run `legion update`. `legion uninstall` removes Legion and keeps your settings and logins. [Update, uninstall and purge options](docs/reference.md#installer-parameters).
+Say "Update legion" or run `legion update`. Before you approve a replacement, the update warns about active dispatches it will stop. `legion uninstall` removes Legion and keeps your settings and logins. [Update, uninstall and purge options](docs/reference.md#installer-parameters).
 
 ## Security
 

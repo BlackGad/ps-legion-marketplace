@@ -21,6 +21,7 @@ from filelock import FileLock
 
 from app_fakes import make_link
 from cli_runner import run
+from dispatch_fakes import reserve
 import fake_cli
 from fake_cli import (
     CONFIG,
@@ -32,8 +33,9 @@ from fake_cli import (
 from launcher_fakes import only_on_path
 from lease_fakes import register_launch
 from legion.cli import main
-from legion.core import _process
+from legion.core import _process, _stop_event
 from legion.core._home import create_guardian
+from legion.services.dispatch import _journal
 from legion.services.repository._repository import write_guardian
 
 REPO = Path(__file__).resolve().parents[3]
@@ -253,6 +255,88 @@ def test_uv_export_failure_stops_before_installing(lifecycle: Lifecycle, monkeyp
     assert "failed: uv export failed" in result.output
     assert not any(command[:2] == ["tool", "install"] for command in calls(lifecycle.uv.with_suffix(".log")))
     assert not (lifecycle.home / ".legion/run/stop").exists()
+
+
+def test_update_warns_about_each_active_dispatch_before_asking(lifecycle: Lifecycle) -> None:
+    assert reserve(lifecycle.home, "waiting")
+    assert reserve(lifecycle.home, "working")
+    assert _journal.claim(lifecycle.home, "working", 234, time.time())
+    assert reserve(lifecycle.home, "finished")
+    assert _journal.claim(lifecycle.home, "finished", 235, time.time())
+    assert _journal.finish(lifecycle.home, "finished", 235, "done", exit_code=0)
+    result = lifecycle.invoke("update", "--source", str(lifecycle.source), answer="n\n")
+    warnings = [line for line in result.output.split(QUESTION)[0].splitlines() if "force-ended" in line]
+    assert len(warnings) == 2
+    for warning, id in zip(warnings, ("waiting", "working"), strict=True):
+        assert all(value in warning for value in (id, "claude-a", "started", "stopped", "30 seconds"))
+    assert not _stop_event.stop_path(lifecycle.home).exists()
+
+
+@pytest.mark.parametrize("reused_pid", [False, True])
+def test_update_force_stops_only_the_recorded_dispatch_process_tree(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, reused_pid: bool) -> None:
+    home = lifecycle.home
+    worktree = home / "wt"
+    worktree.mkdir()
+    ready = worktree / "ready"
+    observed = worktree / "stop-observed"
+    script = """
+import os, subprocess, sys, time
+from pathlib import Path
+from legion.core import _stop_event
+
+home, ready, observed = map(Path, sys.argv[1:])
+with _stop_event.registered(home, account=('claude-a', 'claude', 'member')):
+    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(90)'])
+    marker = ready.with_suffix('.tmp')
+    marker.write_text(f'{os.getpid()} {child.pid}', encoding='utf-8')
+    marker.replace(ready)
+    while not ready.with_name('release').exists():
+        if _stop_event.stop_raised(home) and not observed.exists():
+            observed.touch()
+        time.sleep(0.01)
+    child.terminate()
+    child.wait()
+"""
+    runner = subprocess.Popen([sys.executable, "-c", script, str(home), str(ready), str(observed)])
+    dispatch_process = child = None
+    try:
+        deadline = time.monotonic() + 15
+        while not ready.is_file():
+            assert runner.poll() is None
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        pid, child_pid = map(int, ready.read_text(encoding="utf-8").split())
+        dispatch_process = psutil.Process(pid)
+        child = psutil.Process(child_pid)
+        assert reserve(home, "working")
+        started = dispatch_process.create_time()
+        assert _journal.claim(home, "working", pid, started - 10 if reused_pid else started)
+        monkeypatch.setattr(_stop_event, "WAIT_SECONDS", 0.5)
+        result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes", code=1 if reused_pid else 0)
+        assert observed.exists()
+        row = _journal.get(home, "working")
+        assert row is not None
+        if reused_pid:
+            assert "legion is still running" in result.output
+            assert _stop_event.still_running(dispatch_process)
+            assert _stop_event.still_running(child)
+            assert row["state"] == "running"
+        else:
+            runner.wait(timeout=5)
+            assert not _stop_event.still_running(dispatch_process)
+            assert not _stop_event.still_running(child)
+            assert (row["state"], row["reason"]) == ("stopped", "force-stopped by legion update")
+            assert read_json(lifecycle.uv)["version"] == lifecycle.version
+        assert worktree.is_dir()
+        assert not _stop_event.stop_path(home).exists()
+    finally:
+        if dispatch_process is not None:
+            with suppress(psutil.NoSuchProcess):
+                _process.end_tree(dispatch_process)
+        elif runner.poll() is None:
+            with suppress(psutil.NoSuchProcess):
+                _process.end_tree(psutil.Process(runner.pid))
+        runner.wait(timeout=5)
 
 
 def test_install_previews_uv_and_changes_nothing(lifecycle: Lifecycle) -> None:
@@ -922,11 +1006,13 @@ def installed_accounts(lifecycle: Lifecycle) -> Lifecycle:
 def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) -> None:
     env = installed_accounts
     env.publish_update()
+    assert reserve(env.home, "working")
     count = len(calls(env.uv.with_suffix(".log")))
     result = env.invoke("update", answer="y\n")
     targets = [(tool, folder) for tool in ("claude", "codex") for folder in (env.outlander(tool), env.account(tool))]
     ordered(
         result.output,
+        "Warning: dispatch working (claude-a, started pending)",
         "Update plan:",
         *(f"Update legion for {tool} in {folder} ({env.version})" for tool, folder in targets),
         QUESTION + "\n",
