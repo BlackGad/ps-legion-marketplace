@@ -4,12 +4,11 @@ import math
 import os
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import psutil
 
@@ -39,7 +38,7 @@ class DispatchError(Exception):
     pass
 
 
-Row = dict[str, Any]
+Row = sqlite3.Row
 
 
 UNREADABLE = "{} is not a readable journal; move it aside"
@@ -58,8 +57,19 @@ class Dispatch:
     runner_started: float | None
 
 
+# A regular file where the journal folder should be is unreadable, not a link; real links keep their refusal.
+def _journal_path(home: Path) -> Path:
+    try:
+        return _home.dispatch_journal(home)
+    except ValueError:
+        folder = home / ".legion"
+        if folder.is_file() and not _home.is_reparse(folder):
+            raise DispatchError(UNREADABLE.format(folder / "dispatch.sqlite3")) from None
+        raise
+
+
 def read_dispatches(home: Path, *, repo: Path | None = None, finished_since: float | None = None) -> list[Dispatch]:
-    path = _home.dispatch_journal(home)
+    path = _journal_path(home)
     if not path.exists():
         return []
     try:
@@ -103,7 +113,7 @@ def read_dispatches(home: Path, *, repo: Path | None = None, finished_since: flo
 # One short immediate transaction. Without create, a missing journal reads as no rows (None).
 @contextmanager
 def _transaction(home: Path, *, create: bool = True) -> Iterator[sqlite3.Connection | None]:
-    path = _home.dispatch_journal(home)
+    path = _journal_path(home)
     try:
         if not _prepare(home, path, create=create):
             yield None
@@ -170,7 +180,7 @@ def get(home: Path, id: str) -> Row | None:
         if connection is None:
             return None
         row = connection.execute("SELECT * FROM dispatches WHERE id = ?", (id,)).fetchone()
-    return dict(row) if row else None
+    return row
 
 
 # Insert the row `starting`. False when the ID already has a row (the caller then reads it).
@@ -196,7 +206,7 @@ def reserve(
     caller: str,
     launch_id: str,
     expected_minutes: int | None,
-    launch: dict[str, Any] | None = None,
+    launch: Mapping[str, str | int | float | bool | None] | None = None,
     claim_seconds: float = 60,
     requested_at: float | None = None,
 ) -> bool:
