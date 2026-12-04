@@ -23,6 +23,7 @@ from legion.core import (
     _stop_event,
 )
 from legion.core._launch_record import LAUNCH_ID
+from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import NAME_PATTERN, Agent, PersonalisationSettings
 from legion.services.accounts import _launchers
 from legion.services.accounts._accounts import get_tool
@@ -295,85 +296,11 @@ def _commands(brief: Brief) -> dict[str, str]:
 
 
 def _render_task(brief: Brief) -> str:
-    commands = _commands(brief)
-    fence = "```"
-    return f"""This is a conductor task. It replaces the routine member flow: write no code, tests or commits, read only this folder, and write only report.md.
-
-Read brief.md. Use only the commands below with their exact operands, one command at a time. Use no MCP, channel plugins or receivers.
-Never kill a process, install anything, edit settings or channel files, delete folders, or access secrets.
-
-## Cutover
-
-1. Send the approved farewell. Record the outcome for every channel. If the command fails or delivery is unconfirmed, stop the cutover before sleep and finish the report.
-   Never automatically resend an ambiguous farewell.
-
-{fence}sh
-{commands["farewell"]}
-{fence}
-
-2. Sleep only the approved initiating launch. If sleep refuses or fails, inspect state before doing anything else.
-
-{fence}sh
-{commands["sleep"]}
-{fence}
-
-3. Apply the approved transfer. If it refuses or fails, follow Recovery.
-
-{fence}sh
-{commands["forward"]}
-{fence}
-
-4. Publish the transfer result to report.md before waking the initiator. Start the file with a plain summary line that wake can read.
-   Make `## Result` the first section and put the owner-facing outcome on its first line, at most 3500 characters. Keep the next result lines short. Use `## Details` for evidence.
-5. Wake only the initiator in the approved repository.
-
-{fence}sh
-{commands["wake"]}
-{fence}
-
-Append the wake outcome to the result after wake returns. If wake fails, follow Recovery and record the final outcome.
-
-## Recovery
-
-Inspect awake states with status, then run the forward and reverse checks from this folder. The checks use the named repositories or Guardians directly.
-Together their outcomes distinguish a pending, completed or partially applied transfer when the participants are asleep and the checks succeed.
-
-{fence}sh
-{commands["status"]}
-{commands["check_forward"]}
-{commands["check_reverse"]}
-{fence}
-
-- For a refusal that changed nothing, retry once only after inspecting state and confirming that the exact command is now safe. Stop if the refusal repeats.
-- When both repositories still hold the Guardian after an interrupted move, both checks can be ready.
-  If the approved move can safely finish with the participants asleep and the bindings still match, use the same forward command to finish the partial move.
-- Reverse only a confirmed mutation, with all participants asleep and independent evidence that the approved bindings still match. The checks alone do not verify chat targets.
-  If the state or bindings are uncertain, record the next command for the overseer. Never stop an unexpected launch for rollback.
-
-{fence}sh
-{commands["reverse"]}
-{fence}
-
-- When the original assignment is safe and the initiator is confirmed asleep, publish the recovery result and use the restore wake. Apply the same report ordering as for the forward wake.
-  When a launch timed out without confirming a lease, establish its state before any rollback or further wake.
-
-{fence}sh
-{commands["restore"]}
-{fence}
-
-Record actual assignments or channel ownership, awake states, the refusal, and the exact recovery command. Name anything you could not confirm.
-A dispatched brief cannot be dispatched again. If conduct says `skip: conductor dispatch (already done)` and a new dispatch is needed,
-the overseer must make a new brief after checking the state and approval.
-
-## Finish
-
-Write the final `## Result` before sending it to the approved chats whose bindings still match. Record per-channel delivery results in `## Details`.
-If delivery fails, preserve the report and include the failure in the console result. Finish on the conductor console with the actual outcome and any recovery still needed.
-
-{fence}sh
-{commands["report"]}
-{fence}
-"""
+    template = PLUGIN_ROOT / "skills/legion-overseer/references/conductor.md"
+    try:
+        return template.read_text(encoding="utf-8").format_map(_commands(brief))
+    except (KeyError, ValueError) as error:
+        raise ConductError(f"invalid packaged conductor instructions: {error}") from None
 
 
 def conductor_command(home: Path, agent: Agent, brief: Brief, task: Path) -> tuple[list[str], dict[str, str]]:
@@ -494,7 +421,7 @@ def conduct(home: Path, brief_path: Path, account: str, operation: Operation, *,
         try:
             with output:
                 output.write(_render_task(brief))
-        except OSError:
+        except (ConductError, OSError):
             task.unlink(missing_ok=True)
             raise
     try:

@@ -37,6 +37,7 @@ from legion.core import (
     _validate,
 )
 from legion.core._lease_record import Lease, lease_path
+from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import Provider
 from legion.services.channels import _telegram
 from legion.services.guardians import _conduct
@@ -599,6 +600,9 @@ def test_task_text_orders_farewell_sleep_transfer_result_wake(approved: tuple[Pa
     # Contract text evidence for report publication and the ordered cutover.
     assert conduct(approved) == 0
     task = (fake_conductor / "task.md").read_text(encoding="utf-8")
+    guide = (PLUGIN_ROOT / "skills/legion-overseer/references/conductor.md").read_text(encoding="utf-8")
+    # Compare the prose outside the fenced command blocks.
+    assert task.split("```")[::2] == guide.split("```")[::2]
     assert [command[2] for command in task_commands(task)[:4]] == ["notify", "sleep", "transfer", "wake"]
     assert task.index("Publish the transfer result") < task.index("legion guardian wake") < task.index("Append the wake outcome")
     assert "3500 characters" in task
@@ -627,7 +631,7 @@ def test_task_text_recovery_rules_and_exact_recovery_commands_for_move_and_give(
         ["legion", "guardian", "notify", str(brief), "report"],
     ):
         assert command in commands
-    for rule in ("retry once", "changed nothing", "confirmed mutation", "bindings still match", "Never stop an unexpected launch", "make a new brief"):
+    for rule in ("retry once", "changed nothing", "confirmed mutation", "bindings still match", "Never stop an unexpected launch", "Leave any need for a new dispatch to the overseer"):
         assert rule in task
 
 
