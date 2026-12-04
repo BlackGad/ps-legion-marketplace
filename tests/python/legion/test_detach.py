@@ -29,6 +29,49 @@ def test_spawn_refuses_invalid_command(tmp_path: Path, missing_executable: bool)
         assert str(error.value) == "runner command is empty"
 
 
+@pytest.mark.skipif(not WINDOWS, reason="WinError 5 when a directory is passed as the executable")
+def test_access_denied_starting_runner_is_not_reported_as_denied_breakaway(tmp_path: Path) -> None:
+    with pytest.raises(DetachError, match=r"^\[WinError 5\]"):
+        spawn_detached([str(tmp_path)], cwd=tmp_path, stdin=None, stdout=tmp_path / "stdout", stderr=tmp_path / "stderr", environment=os.environ)
+
+
+def _replace_spawner(monkeypatch: pytest.MonkeyPatch, script: str) -> None:
+    popen = subprocess.Popen
+    python = getattr(sys, "_base_executable", sys.executable)
+    monkeypatch.setattr(subprocess, "Popen", lambda _command, **options: popen([python, "-c", script], **options))
+
+
+def test_spawn_reports_last_stderr_line_when_spawner_exits_without_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _replace_spawner(monkeypatch, "import sys; print('first line', file=sys.stderr); print('spawner import failed', file=sys.stderr); sys.exit(7)")
+
+    with pytest.raises(DetachError, match=r"^spawner import failed$"):
+        spawn_detached([sys.executable], cwd=tmp_path, stdin=None, stdout=tmp_path / "stdout", stderr=tmp_path / "stderr", environment=os.environ)
+
+
+def test_spawn_returns_unknown_if_spawner_stops_responding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    release = tmp_path / "release-spawner"
+    finished = tmp_path / "finished-spawner"
+    _replace_spawner(
+        monkeypatch,
+        f"""
+import sys, time
+from pathlib import Path
+deadline = time.monotonic() + 15
+while not Path({str(release)!r}).exists() and time.monotonic() < deadline:
+    time.sleep(0.02)
+sys.stdin.buffer.read()
+print("failed late receipt", flush=True)
+Path({str(finished)!r}).touch()
+""",
+    )
+    try:
+        # A request larger than a pipe buffer also blocks the write on Windows.
+        assert spawn_detached([sys.executable], cwd=tmp_path, stdin=None, stdout=tmp_path / "stdout", stderr=tmp_path / "stderr", environment={"VALUE": "x" * 65536}) is None
+    finally:
+        release.touch()
+        wait_for(finished)
+
+
 def test_spawn_with_unreadable_identity_still_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def deny_identity(pid: int) -> psutil.Process:
         raise psutil.AccessDenied(pid)

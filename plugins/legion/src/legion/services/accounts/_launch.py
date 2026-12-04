@@ -200,10 +200,7 @@ def run_account(
     channels: Mapping[str, Path] | None = None,
     before_start: Callable[[dict[str, str]], None] | None = None,
 ) -> int:
-    if guardian or channels is not None or before_start is not None:
-        result = _run_account(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id, guardian=guardian, channels=channels, before_start=before_start)
-    else:
-        result = run_account_result(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id)
+    result = run_account_result(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id, guardian=guardian, channels=channels, before_start=before_start)
     return 0 if result.stop_reason else result.code
 
 
@@ -216,21 +213,7 @@ def run_account_result(
     environment: Mapping[str, str] | None = None,
     launch_id: str = "",
     on_child: Callable[[int], None] | None = None,
-    token_check: Callable[[], AzAccessToken] | None = None,
-) -> LaunchResult:
-    return _run_account(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id, on_child=on_child, token_check=token_check)
-
-
-def _run_account(
-    account: str,
-    arguments: list[str],
-    home: Path,
-    *,
-    cwd: Path | None,
-    environment: Mapping[str, str] | None,
-    launch_id: str,
-    on_child: Callable[[int], None] | None = None,
-    token_check: Callable[[], AzAccessToken] | None = None,
+    token_check: Callable[[], AzAccessToken] = check_token,
     guardian: str = "",
     channels: Mapping[str, Path] | None = None,
     before_start: Callable[[dict[str, str]], None] | None = None,
@@ -238,7 +221,7 @@ def _run_account(
     agent = next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
-    command = account_command(agent, home, channels=channels, token_check=check_token if token_check is None else token_check)
+    command = account_command(agent, home, channels=channels, token_check=token_check)
     child_env = command.environment(environment)
     member = is_member(child_env)
     arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=bool(guardian), member=member, launch_id=launch_id)

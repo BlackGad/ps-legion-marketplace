@@ -11,6 +11,7 @@ import psutil
 import pytest
 from app_fakes import make_link
 from cli_runner import run
+from foundry_fakes import Bench
 from launcher_fakes import (
     WINDOWS,
     agent,
@@ -20,7 +21,6 @@ from launcher_fakes import (
     recording_cli,
 )
 from settings_fakes import save_settings
-from test_foundry_run import Bench
 
 from legion.core import _home, _stop_event, _validate
 from legion.core._launch_record import launch_path, publish_launch
@@ -495,6 +495,23 @@ def test_run_account_result_keeps_the_claude_stream_session_and_report(tmp_path:
     captured = capfd.readouterr()
     assert captured.out == "report text\n"
     assert captured.err == f"legion: session id {SESSION}\n"
+
+
+def test_run_account_result_checks_stop_after_guardian_setup(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    python_account(tmp_path)
+    launch_id = "a" * 32
+    marker = _stop_event.stop_marker(tmp_path, launch_id)
+    marker.parent.mkdir(parents=True)
+
+    def start_receivers(environment: dict[str, str]) -> None:
+        assert environment["LEGION_LAUNCH_ID"] == launch_id
+        marker.touch()
+
+    result = _launch.run_account_result("codex-a", [], tmp_path, launch_id=launch_id, guardian="fixture-guardian", before_start=start_receivers)
+
+    assert result == _launch.LaunchResult(0, None, TRANSFER_STOP)
+    captured = capfd.readouterr()
+    assert (captured.out, captured.err.splitlines()) == ("", [TRANSFER_STOP])
 
 
 @pytest.mark.parametrize("transfer", [False, True], ids=["update", "transfer"])

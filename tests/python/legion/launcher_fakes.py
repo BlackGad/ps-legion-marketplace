@@ -12,6 +12,7 @@ from legion.core._settings_models import Agent, ToolDescriptor
 from legion.core._validate import load_descriptors
 
 WINDOWS = sys.platform == "win32"
+LIMITS_FAKE_CLI = Path(__file__).with_name("limits_fake_cli.py")
 
 # Prints the account variable and each argument on a line, then exits 3. cmd.exe needs the quotes around & in a path.
 CMD_CLI = '@echo off\r\necho "var=%{variable}%"\r\nfor %%a in (%*) do echo "arg=%%~a"\r\nexit /b 3\r\n'
@@ -85,3 +86,18 @@ def only_on_path(monkeypatch: pytest.MonkeyPatch, *folders: Path) -> None:
     monkeypatch.setenv("PATH", os.pathsep.join(str(folder) for folder in folders))
     if WINDOWS:
         monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+
+
+# A fake executable that names itself to the fake CLI: <name>.cmd on Windows, a shell script elsewhere.
+def write_executable(folder: Path, name: str, environment: dict[str, str]) -> Path:
+    environment = {"LEGION_FAKE_NAME": name.split("-", maxsplit=1)[0], **environment}
+    if sys.platform == "win32":
+        path = folder / f"{name}.cmd"
+        lines = ["@echo off", *(f'set "{key}={value}"' for key, value in environment.items()), f'"{sys.executable}" "{LIMITS_FAKE_CLI}" %*', "exit /b %ERRORLEVEL%"]
+        path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+    else:
+        path = folder / name
+        lines = ["#!/bin/sh", *(f"export {key}='{value}'" for key, value in environment.items()), f"exec '{sys.executable}' '{LIMITS_FAKE_CLI}' \"$@\""]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path

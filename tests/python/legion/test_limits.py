@@ -3,7 +3,6 @@ import json
 import os
 import shutil
 import subprocess
-import stat
 import sys
 import tempfile
 import time
@@ -19,6 +18,7 @@ import psutil
 import pytest
 from cli_runner import run
 from conftest import REPO, Fence
+from launcher_fakes import LIMITS_FAKE_CLI, write_executable
 
 from legion.core._home import create_guardian, home_path
 from legion.core._process import process_started_at
@@ -36,7 +36,6 @@ from legion.services.limits import limits
 from legion.services.limits.limit_probes._ping import format_used_percent
 
 FIXTURES = REPO / "tests" / "fixtures" / "limits"
-FAKE_CLI = Path(__file__).with_name("limits_fake_cli.py")
 ACCESS_VALUE = "fake-access-value"
 SESSION_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 TOKEN_ARGUMENTS = ["account", "get-access-token", "--resource", "https://cognitiveservices.azure.com", "-o", "json"]
@@ -46,21 +45,6 @@ FOUNDRY = {"kind": "foundry", "endpoint": "https://my-resource.cognitiveservices
 
 def reset_time(seconds: int) -> str:
     return datetime.fromtimestamp(seconds, UTC).astimezone().strftime("%Y-%m-%d %H:%M")
-
-
-# A fake executable that names itself to the fake CLI: <name>.cmd on Windows, a shell script elsewhere.
-def write_executable(folder: Path, name: str, environment: dict[str, str]) -> Path:
-    environment = {"LEGION_FAKE_NAME": name.split("-", maxsplit=1)[0], **environment}
-    if sys.platform == "win32":
-        path = folder / f"{name}.cmd"
-        lines = ["@echo off", *(f'set "{key}={value}"' for key, value in environment.items()), f'"{sys.executable}" "{FAKE_CLI}" %*', "exit /b %ERRORLEVEL%"]
-        path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
-    else:
-        path = folder / name
-        lines = ["#!/bin/sh", *(f"export {key}='{value}'" for key, value in environment.items()), f"exec '{sys.executable}' '{FAKE_CLI}' \"$@\""]
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        path.chmod(path.stat().st_mode | stat.S_IXUSR)
-    return path
 
 
 class Bench:
@@ -231,7 +215,7 @@ def test_fake_cli_does_not_log_inherited_secret_or_read_external_provider(bench:
     monkeypatch.setenv("COPILOT_PROVIDERS_CONFIG", str(external))
     monkeypatch.setenv("UNRELATED_SECRET", "private-environment-content")
     monkeypatch.setenv("LEGION_FAKE_NAME", "copilot")
-    subprocess.run([sys.executable, str(FAKE_CLI)], input="", text=True, check=True)
+    subprocess.run([sys.executable, str(LIMITS_FAKE_CLI)], input="", text=True, check=True)
     [call] = bench.calls("copilot")
     assert "private-environment-content" not in json.dumps(call)
     assert call["providers"] is None

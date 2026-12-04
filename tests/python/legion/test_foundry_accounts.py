@@ -5,12 +5,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from test_foundry_run import (
-    ENDPOINT,
-    ACCESS_CALL,
-    TOKEN_ANSWER,
-    Bench,
-)
+from foundry_fakes import ACCESS_CALL, ENDPOINT, TOKEN_ANSWER, Bench
 
 from legion.services.accounts import _accounts
 from legion.cli import main
