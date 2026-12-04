@@ -1,4 +1,5 @@
 # Reserve a dispatch the way admission will: every field the request record carries.
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -45,7 +46,9 @@ def serve(home: Path, action: str, value: str) -> None:
 
     def planner(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
         if str(command[-1]).endswith("plan.py"):
-            assert command[1] == "-I"
+            assert command[1:4] == ["-I", "-X", "utf8"]
+            expected = {"SYSTEMROOT": os.environ["SYSTEMROOT"]} if sys.platform == "win32" and "SYSTEMROOT" in os.environ else {}
+            assert kwargs["env"] == expected
             command = [*command[:-1], value]
         return real_run(command, **kwargs)
 

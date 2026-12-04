@@ -4,10 +4,11 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -124,7 +125,7 @@ def _plan(agent: Agent, request: Request, session: str | None) -> _Plan:
     script = PLUGIN_ROOT / "skills" / f"legion-{agent.tool}" / "plan.py"
     if not script.is_file():
         raise _RefusalError(f"{agent.tool} plan is missing")
-    environment = {"PYTHONUTF8": "1"}
+    environment = {}
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     payload = request.model_dump(mode="json", include={"brief", "report", "worktree", "model"})
@@ -132,7 +133,7 @@ def _plan(agent: Agent, request: Request, session: str | None) -> _Plan:
     failure = f"{agent.tool} plan failed"
     try:
         result = subprocess.run(
-            [sys.executable, "-I", str(script)],
+            [sys.executable, "-I", "-X", "utf8", str(script)],
             input=json.dumps(payload).encode("ascii"),
             capture_output=True,
             cwd=request.worktree,
@@ -193,7 +194,7 @@ def review_unchanged(worktree: Path, commit: str) -> bool:
     return head.returncode == 0 and head.stdout.strip() == commit and status.returncode == 0 and not status.stdout
 
 
-def _check_worktree(home: Path, request: Request, key: str) -> None:
+def _check_worktree(home: Path, request: Request, key: str) -> str | None:
     top, common, git_dir = _git_dirs(request.worktree)
     if not _home.same_path(top, request.worktree):
         raise _RefusalError(f"{request.worktree} is not the Git worktree root")
@@ -208,13 +209,17 @@ def _check_worktree(home: Path, request: Request, key: str) -> None:
         if state == "lost":
             raise _RefusalError(f"{request.worktree} is retired after lost dispatch {id}; recover in a fresh worktree")
         raise _RefusalError(f"{request.worktree} has active dispatch {id}")
-    if request.mode == "review":
-        if not request.commit:
-            raise _RefusalError("review dispatches require commit")
-        if _git(request.worktree, "symbolic-ref", "-q", "HEAD").returncode != 1 or not review_unchanged(request.worktree, request.commit):
-            raise _RefusalError("reviews need a clean, detached worktree at the requested commit")
-    elif request.commit is not None:
-        raise _RefusalError("build dispatches do not accept commit")
+    if request.mode == "build":
+        if request.commit is not None:
+            raise _RefusalError("build dispatches do not accept commit")
+        return None
+    if not request.commit:
+        raise _RefusalError("review dispatches require commit")
+    resolved = _git(request.worktree, "rev-parse", "--verify", "--end-of-options", f"{request.commit}^{{commit}}")
+    commit = resolved.stdout.strip()
+    if resolved.returncode or _git(request.worktree, "symbolic-ref", "-q", "HEAD").returncode != 1 or not review_unchanged(request.worktree, commit):
+        raise _RefusalError("reviews need a clean, detached worktree at the requested commit")
+    return commit
 
 
 def _outputs(home: Path, request: Request, plan: _Plan) -> tuple[Path, Path, Path, Path]:
@@ -241,38 +246,29 @@ def _outputs(home: Path, request: Request, plan: _Plan) -> tuple[Path, Path, Pat
     return outputs
 
 
-def _receipt(row: _journal.Row, *, skip: bool) -> Receipt:
-    request, launch = json.loads(row["request"]), json.loads(row["launch"])
-    metadata = {key: request[key] for key in ("account", "tool", "model", "report", "fallback", "stdout", "log")}
-    return Receipt.model_validate({**metadata, "id": row["id"], "state": row["state"], "runner_pid": row["runner_pid"], "limits": launch["limits"], "skip": skip})
-
-
 def _repeat(request: Request, row: _journal.Row) -> Receipt:
     previous = json.loads(row["request"])
     launch = json.loads(row["launch"])
+    previous["commit"] = launch.get("requested_commit", launch.get("commit"))
+    previous["resume"] = launch.get("resume")
     for key, value in request.model_dump(exclude={"id"}).items():
-        stored = launch.get(key) if key in ("resume", "commit") else previous.get(key)
+        stored = previous.get(key)
         if isinstance(value, Path) and isinstance(stored, str) and _home.same_path(value, Path(stored)):
             continue
         if value != stored:
             raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
-    return _receipt(row, skip=True)
+    metadata = {key: previous[key] for key in ("account", "tool", "model", "report", "fallback", "stdout", "log")}
+    return Receipt.model_validate({**metadata, "id": row["id"], "state": row["state"], "runner_pid": row["runner_pid"], "limits": launch["limits"], "skip": True})
 
 
-def _spawn(home: Path, request: Request, plan: _Plan, stdout: Path, log: Path) -> None:
-    for path in (stdout, log):
-        try:
-            with path.open("xb"):
-                pass
-        except FileExistsError:
-            reason = f"output exists: {path}"
-        except OSError as error:
-            reason = f"runner did not start: could not open output {path}: {error}"
-        else:
-            continue
-        _journal.fail_unclaimed(home, request.id, reason)
-        raise _RefusalError(reason)
+def _spawn(home: Path, request: Request, plan: _Plan, stdout: Path, log: Path) -> int | None:
+    created: list[tuple[Path, os.stat_result]] = []
+    opening: Path | None = None
     try:
+        for opening in (stdout, log):
+            with opening.open("xb") as stream:
+                created.append((opening, os.fstat(stream.fileno())))
+        opening = None
         runner = spawn_detached(
             [sys.executable, "-I", "-m", "legion.cli", "--home", str(home), "_dispatch-run", request.id],
             cwd=request.worktree,
@@ -282,17 +278,29 @@ def _spawn(home: Path, request: Request, plan: _Plan, stdout: Path, log: Path) -
             environment=member_environment(request.brief),
         )
     except (DetachError, OSError) as error:
-        detail = str(error)
-        reason = detail if detail.startswith("this host does not let a run outlive it:") else f"runner did not start: {detail}"
-        _journal.fail_unclaimed(home, request.id, reason)
+        if opening is not None:
+            reason = f"output exists: {opening}" if isinstance(error, FileExistsError) else f"runner did not start: could not open output {opening}: {error}"
+        else:
+            detail = str(error)
+            reason = detail if detail.startswith("this host does not let a run outlive it:") else f"runner did not start: {detail}"
+        for path, original in created:
+            with suppress(OSError):
+                current = path.stat(follow_symlinks=False)
+                if stat.S_ISREG(current.st_mode) and current.st_size == 0 and os.path.samestat(original, current):
+                    path.unlink()
+        with suppress(DispatchError, OSError, ValueError):
+            _journal.fail_unclaimed(home, request.id, reason)
         raise _RefusalError(reason) from None
-    if runner is not None:
+    if runner is None:
+        return None
+    with suppress(DispatchError, OSError, ValueError):
         _journal.record_spawn_identity(home, request.id, runner.pid, runner.create_time())
+    return runner.pid
 
 
 def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, session: str | None, launch_id: str, caller: str) -> Receipt:
     key = os.path.normcase(str(request.worktree))
-    _check_worktree(home, request, key)
+    commit = _check_worktree(home, request, key)
     bound_account = fingerprint(home, agent)
     if request.resume:
         prior = _journal.get(home, request.resume)
@@ -300,7 +308,10 @@ def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, 
             raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account and worktree")
     report, stdout, log, fallback = _outputs(home, request, plan)
     (reading,) = limits(home, [request.account], ping=False)
-    created = _journal.reserve(
+    launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "limits": reading.model_dump(mode="json")}
+    if request.commit != commit:
+        launch["requested_commit"] = request.commit
+    _journal.reserve(
         home,
         request.id,
         repo=str(request.repo),
@@ -320,20 +331,36 @@ def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, 
         caller=caller,
         launch_id=launch_id,
         expected_minutes=request.expected_minutes,
-        launch={"args": plan.args, "fingerprint": bound_account, "commit": request.commit, "resume": request.resume, "limits": reading.model_dump(mode="json")},
+        launch=launch,
     )
-    if created:
-        _spawn(home, request, plan, stdout, log)
-    row = _journal.get(home, request.id)
-    assert row is not None
-    return _receipt(row, skip=False) if created else _repeat(request, row)
+    pid = _spawn(home, request, plan, stdout, log)
+    return Receipt(
+        id=request.id,
+        state="starting",
+        runner_pid=pid,
+        account=agent.id,
+        tool=agent.tool,
+        model=request.model,
+        report=str(report),
+        fallback=str(fallback),
+        stdout=str(stdout),
+        log=str(log),
+        limits=reading,
+        skip=False,
+    )
+
+
+def _audit_call(home: Path, id: str, caller: str, outcome: str, reason: str | None = None) -> None:
+    with suppress(DispatchError, OSError, ValueError):
+        _journal.append_call(home, id, caller, outcome, reason)
 
 
 def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
     launch_id = os.environ.get(LAUNCH_ID, "")
-    launch = read_guardian_launch(home, launch_id)
-    caller = launch.guardian if launch else ""
+    caller = ""
     try:
+        launch = read_guardian_launch(home, launch_id)
+        caller = launch.guardian if launch else ""
         if is_member(os.environ):
             raise _RefusalError("a member cannot dispatch another member")
         request = _normalize(request)
@@ -351,14 +378,14 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
         with dispatch_lock(home):
             if row := _journal.get(home, request.id):
                 receipt = _repeat(request, row)
-                _journal.append_call(home, request.id, caller, "skip")
+                _audit_call(home, request.id, caller, "skip")
                 return receipt
             if preflight_error is not None:
                 raise preflight_error
             assert plan is not None
             assert agent is not None
             if not (request.repo / ".git").exists():
-                raise _RefusalError("dispatch requires the overseer lease for the repository")
+                raise _RefusalError(f"{request.repo} is not a Git repository")
             with _lease.guard(request.repo):
                 lease = _lease.state(request.repo, codex_thread=codex_thread or "")
                 if lease.lease is not None and lease.lease.tool == "codex" and not codex_thread:
@@ -369,9 +396,9 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
                 if _stop_event.stop_requested(home, launch_id):
                     raise _RefusalError("this Guardian launch is stopping; dispatch from its next launch")
                 receipt = _reserve_and_spawn(home, request, agent, plan, session, launch_id, caller)
-                _journal.append_call(home, request.id, caller, "skip" if receipt.skip else "reserved")
+                _audit_call(home, request.id, caller, "reserved")
                 return receipt
     except (_RefusalError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, LimitsError, OSError, ValueError) as error:
         reason = " ".join(str(error).split())
-        _journal.append_call(home, request.id, caller, "refused", reason)
+        _audit_call(home, request.id, caller, "refused", reason)
         raise DispatchError(reason) from None

@@ -341,15 +341,15 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
 
 
 def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    plan = tmp_path / "check-plan.py"
+    plan = tmp_path / "check-plan-é.py"
     plan.write_text(
         "import json, os, sys\n"
         "from pathlib import Path\n"
         'request = json.loads(sys.stdin.buffer.read().decode("utf-8"))\n'
-        'assert set(os.environ) <= {"PYTHONUTF8", "SYSTEMROOT", "LC_CTYPE"}, sorted(os.environ)\n'
-        'assert os.environ["PYTHONUTF8"] == "1"\n'
-        'assert Path.cwd() == Path(request["worktree"])\n'
-        'assert Path(request["brief"]).name == "brief-é.md"\n'
+        'if sys.flags.utf8_mode != 1: raise SystemExit("planner Python must use UTF-8 mode")\n'
+        'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'
+        'if not Path.cwd().samefile(request["worktree"]): raise SystemExit("planner ran outside its worktree")\n'
+        'if not Path(request["brief"]).samefile(".legion/temp/brief-é.md"): raise SystemExit("planner received the wrong brief path")\n'
         'sys.stdout.buffer.write(json.dumps(dict(args=["modèle"], stdin="none", fallback=request["report"]), ensure_ascii=False).encode("utf-8"))\n',
         encoding="utf-8",
     )
@@ -373,6 +373,30 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
 
 
+@pytest.mark.parametrize("write", ["spawn identity", "audit"])
+def test_journal_write_failure_keeps_the_started_and_repeat_receipts(dispatch: DispatchBench, write: str) -> None:
+    dispatch.refuse("seed", "lease", thread="other-thread")
+    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
+        if write == "spawn identity":
+            db.execute("CREATE TRIGGER deny_identity BEFORE UPDATE OF runner_started ON dispatches WHEN NEW.state = 'starting' BEGIN SELECT RAISE(ABORT, 'denied'); END")
+        else:
+            db.execute("CREATE TRIGGER deny_audit BEFORE INSERT ON calls BEGIN SELECT RAISE(ABORT, 'denied'); END")
+    pid = os.getpid()
+    receipt = dispatch.start("first", server=dispatch.fake_server("spawner", f"started {pid}"))
+    assert receipt["runner_pid"] == pid
+    assert not receipt["skip"]
+    assert invoke(dispatch.cli("_dispatch-run", "first")).returncode == 0
+    repeated = dispatch.start("first")
+    assert repeated["skip"]
+    assert repeated["state"] == "done"
+
+
+def test_unreadable_audit_journal_keeps_member_refusal(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    _home.dispatch_journal(dispatch.home).mkdir()
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    dispatch.refuse("member", "a member cannot dispatch another member")
+
+
 def test_admission_refuses_in_order_and_audits(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as changed:
         changed.setenv("LEGION_ROLE", "member")
@@ -383,13 +407,15 @@ def test_admission_refuses_in_order_and_audits(dispatch: DispatchBench, monkeypa
     dispatch.refuse("stop", "stop")
     marker.unlink()
     dispatch.refuse("main", "builds run in a linked worktree", worktree=dispatch.repo)
+    invalid_repo = dispatch.repo / "missing"
+    dispatch.refuse("non-git", f"{invalid_repo} is not a Git repository", repo=str(invalid_repo))
     log = dispatch.temp / "existing.md.log"
     log.write_bytes(b"untouched")
     dispatch.refuse("existing", "output exists")
     assert log.read_bytes() == b"untouched"
     assert not (dispatch.temp / "starts").exists()
     with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-        assert db.execute("SELECT id, outcome FROM calls ORDER BY seq").fetchall() == [(id, "refused") for id in ("member", "thread", "stop", "main", "existing")]
+        assert db.execute("SELECT id, outcome FROM calls ORDER BY seq").fetchall() == [(id, "refused") for id in ("member", "thread", "stop", "main", "non-git", "existing")]
         assert db.execute("SELECT id FROM dispatches").fetchall() == []
 
 
@@ -420,7 +446,12 @@ def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: Disp
     git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
     (dispatch.temp / "hold").touch()
     (dispatch.temp / "dirty").touch()
-    dispatch.start("first", commit=commit, mode="review")
+    short_commit = commit[:12]
+    dispatch.start("first", commit=short_commit, mode="review")
+    assert dispatch.start("first", commit=short_commit, mode="review")["skip"]
+    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
+        (launch,) = db.execute("SELECT launch FROM dispatches WHERE id = 'first'").fetchone()
+    assert json.loads(launch)["commit"] == commit
     dispatch.refuse("collision", "output is reserved by an active dispatch", commit=commit, report=str(dispatch.temp / "first.md"), mode="review")
     dispatch.start("second", commit=commit, mode="review")
     (dispatch.temp / "hold").unlink()
@@ -468,7 +499,9 @@ def test_failed_start_is_terminal_and_leaves_worktree_available(dispatch: Dispat
     assert result.returncode == 1
     assert reason in result.stdout
     assert not (dispatch.temp / "starts").exists()
-    dispatch.start("next")
+    assert not (dispatch.temp / "first.md.stdout.md").exists()
+    assert not (dispatch.temp / "first.md.log").exists()
+    dispatch.start("next", report=str(dispatch.temp / "first.md"))
     assert dispatch.wait("next").returncode == 0
 
 

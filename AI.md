@@ -87,7 +87,9 @@ For status and strategy tools, `repo` defaults to the server's working directory
 
 Dispatch admission requires the repository's overseer lease. A Codex lease requires `_meta.threadId` on the call. Members cannot dispatch or close runs. An interrupted dispatch call can be retried with the same ID and inputs. The existing receipt returns with `skip: true`. Different inputs return `dispatch <id> exists with other inputs; choose a new id`. Close refuses with `unknown dispatch <id>` or `dispatch <id> is still <state>` for a run that is starting or running. Closing a lost dispatch keeps its worktree path retired.
 
-Once the dispatch service is entered, the writable journal at `<home>/.legion/dispatch.sqlite3` records each call in `calls` as `reserved`, `skip`, or `refused`. MCP schema validation errors and errors from a busy or unreadable journal are returned to the caller only.
+A new dispatch returns a `starting` receipt once the spawner has responded. A repeat reports the journaled state. For reviews, Legion resolves `commit` to a full hash and uses that hash to check the snapshot before and after the run. You can supply an unambiguous abbreviated hash.
+
+Once the dispatch service is entered, the writable journal at `<home>/.legion/dispatch.sqlite3` records each call in `calls` as `reserved`, `skip`, or `refused`. Legion preserves the receipt or refusal if that audit write fails. MCP schema validation errors are returned directly to the caller.
 
 | Action | Required payload and effect |
 | --- | --- |
