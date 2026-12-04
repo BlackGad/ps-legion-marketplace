@@ -888,9 +888,15 @@ def guardian_wake(context: click.Context, guardian_id: str, repo: Path, account:
     )
 
 
+def _finite_seconds(_context: click.Context, _parameter: click.Parameter, value: float | None) -> float | None:
+    if value is not None and not math.isfinite(value):
+        raise click.BadParameter("must be a finite number of seconds")
+    return value
+
+
 @main.command("wait", help="Collect the result of a dispatched member")
 @click.argument("dispatch_id")
-@click.option("--timeout", type=click.FloatRange(min=0), help="stop waiting after this many seconds")
+@click.option("--timeout", type=click.FloatRange(min=0), callback=_finite_seconds, help="stop waiting after this many seconds")
 @click.pass_context
 def wait_command(context: click.Context, dispatch_id: str, timeout: float | None) -> None:
     from legion.services.dispatch import DispatchError, wait

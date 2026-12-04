@@ -21,7 +21,9 @@ def read_request() -> dict:
         if not isinstance(request.get(name), str) or not request[name]:
             sys.exit(f"{name} must be a non-empty string")
     for name in ("model", "resume"):
-        value = request.get(name)
+        if name not in request:
+            sys.exit(f"{name} is required (a non-empty string or null)")
+        value = request[name]
         if value is not None and (not isinstance(value, str) or not value):
             sys.exit(f"{name} must be a non-empty string or null")
     return request

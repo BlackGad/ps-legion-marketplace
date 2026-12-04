@@ -138,6 +138,9 @@ def test_awkward_values_stay_one_argument(tool):
         "{}",
         json.dumps({"brief": "/b", "report": "/r", "worktree": "/w", "model": 5, "resume": None}),
         json.dumps({"brief": "/b", "report": "/r", "worktree": "/w", "model": "", "resume": None}),
+        json.dumps({"brief": "/b", "report": "/r", "worktree": "/w"}),
+        json.dumps({"brief": "/b", "report": "/r", "worktree": "/w", "model": None}),
+        json.dumps({"brief": "/b", "report": "/r", "worktree": "/w", "resume": None}),
     ],
 )
 def test_bad_input_exits_with_one_stderr_line(tool, raw):
