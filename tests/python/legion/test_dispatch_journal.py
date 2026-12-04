@@ -1,8 +1,10 @@
 # The dispatch journal and `legion wait`, with real SQLite files and real processes as runners.
+import json
 import os
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -10,6 +12,7 @@ import psutil
 import pytest
 
 from cli_runner import run
+from dispatch_fakes import reserve
 from legion.services.dispatch import _journal, active_for_launch, wait
 
 RUNNER = """
@@ -29,27 +32,15 @@ _journal.finish(home, id, me.pid, "done", exit_code=0, session_id="s-1")
 RESERVER = """
 import sys
 from pathlib import Path
-from legion.services.dispatch import _journal
-home, id = Path(sys.argv[1]), sys.argv[2]
-print(_journal.reserve(home, id, request=REQUEST, launch=LAUNCH, worktree_key="w", mode="build", caller=sys.argv[3]))
-""".replace("REQUEST", "{'worktree': 'w', 'report': 'r'}").replace("LAUNCH", "{'fallback': 'f', 'log': 'l'}")
+from dispatch_fakes import reserve
+print(reserve(Path(sys.argv[1]), "same-id"))
+"""
+
+HERE = str(Path(__file__).parent)
 
 
-def reserve(home: Path, id: str = "task-1", *, report: Path | None = None, expected: int | None = None, launch_id: str = "", requested_at: float | None = None, claim_seconds: float = 60) -> bool:
-    request: dict[str, object] = {"worktree": str(home / "wt"), "report": str(report or home / "report.md")}
-    if expected:
-        request["expected_minutes"] = expected
-    return _journal.reserve(
-        home,
-        id,
-        request=request,
-        launch={"fallback": str(home / "fallback.md"), "log": str(home / "run.log"), "launch_id": launch_id},
-        worktree_key="wt",
-        mode="build",
-        caller="test",
-        requested_at=requested_at,
-        claim_seconds=claim_seconds,
-    )
+def temp_file(home: Path, name: str) -> Path:
+    return home / "wt" / ".legion" / "temp" / name
 
 
 def start_runner(home: Path, id: str, flag: Path) -> subprocess.Popen[bytes]:
@@ -76,11 +67,40 @@ def test_wait_for_an_unknown_id_exits_2_and_creates_no_journal(tmp_path: Path, c
 
 
 def test_concurrent_reservations_of_one_id_make_one_row(tmp_path: Path) -> None:
-    runners = [subprocess.Popen([sys.executable, "-c", RESERVER, str(tmp_path), "same-id", f"caller-{n}"], stdout=subprocess.PIPE, text=True) for n in range(4)]
+    environment = {**os.environ, "PYTHONPATH": HERE}
+    runners = [subprocess.Popen([sys.executable, "-c", RESERVER, str(tmp_path)], stdout=subprocess.PIPE, text=True, env=environment) for _ in range(4)]
     answers = [process.communicate(timeout=60)[0].strip() for process in runners]
     assert sorted(answers) == ["False", "False", "False", "True"]
     with sqlite3.connect(tmp_path / ".legion" / "dispatch.sqlite3") as connection:
         assert connection.execute("SELECT count(*) FROM dispatches").fetchone() == (1,)
+
+
+def test_the_request_record_carries_the_fields_a_dashboard_shows(tmp_path: Path) -> None:
+    assert reserve(tmp_path, launch_id="launch-a", expected=30)
+    saved = _journal.get(tmp_path, "task-1")
+    assert saved is not None
+    request = json.loads(saved["request"])
+    temp = temp_file(tmp_path, "")
+    assert request == {
+        "repo": str(tmp_path / "repo"),
+        "worktree": str(tmp_path / "wt"),
+        "brief": str(temp_file(tmp_path, "brief.md")),
+        "task": "Task 4 · Journal",
+        "report": str(temp_file(tmp_path, "report.md")),
+        "stdout": str(temp_file(tmp_path, "report.md.stdout.md")),
+        "log": str(temp_file(tmp_path, "report.md.log")),
+        "fallback": str(temp_file(tmp_path, "report.md.last.md")),
+        "temp": str(temp),
+        "account": "claude-a",
+        "tool": "claude",
+        "model": None,
+        "mode": "build",
+        "caller": "guardian-a",
+        "expected_minutes": 30,
+    }
+    assert json.loads(saved["launch"])["launch_id"] == "launch-a"
+    assert saved["requested_at"] > 0
+    assert saved["claim_by"] > saved["requested_at"]
 
 
 def test_a_reserved_dispatch_waits_as_pending_with_exit_5(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -88,17 +108,20 @@ def test_a_reserved_dispatch_waits_as_pending_with_exit_5(tmp_path: Path, capsys
     code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
     assert code == 5
     assert lines[0] == "pending: task-1 starting (expected 30)"
-    assert lines[1] == f"report: {tmp_path / 'report.md'} (missing)"
-    assert lines[2] == f"fallback: {tmp_path / 'fallback.md'} (missing)"
-    assert lines[3] == f"log: {tmp_path / 'run.log'}"
+    assert lines[1] == f"report: {temp_file(tmp_path, 'report.md')} (missing)"
+    assert lines[2] == f"fallback: {temp_file(tmp_path, 'report.md.last.md')} (missing)"
+    assert lines[3] == f"log: {temp_file(tmp_path, 'report.md.log')}"
 
 
 def test_an_unclaimed_row_past_its_deadline_fails_and_a_late_claim_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     reserve(tmp_path, claim_seconds=-1)
+    me = psutil.Process()
+    assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
+    assert _journal.get(tmp_path, "task-1")["state"] == "starting"  # type: ignore[index]
     code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
     assert code == 1
     assert lines[0] == "failed: task-1: runner did not claim in time"
-    assert not _journal.claim(tmp_path, "task-1", os.getpid(), None)
+    assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
     assert _journal.get(tmp_path, "task-1")["state"] == "failed"  # type: ignore[index]
 
 
@@ -115,11 +138,13 @@ def test_a_claim_before_the_deadline_runs_and_the_runner_finish_reads_done(tmp_p
         runner.wait(timeout=30)
     finally:
         runner.kill()
-    (tmp_path / "report.md").write_text("done", encoding="utf-8")
+    report = temp_file(tmp_path, "report.md")
+    report.parent.mkdir(parents=True)
+    report.write_text("done", encoding="utf-8")
     code, lines = collect(tmp_path, "task-1", capsys)
     assert code == 0
     assert lines[0] == "done: task-1 exit 0 after 0 min"
-    assert lines[1] == f"report: {tmp_path / 'report.md'} (present)"
+    assert lines[1] == f"report: {report} (present)"
     assert "session: s-1" in lines
     assert active_for_launch(tmp_path, "launch-a") == []
 
@@ -135,10 +160,11 @@ def test_a_killed_claimed_runner_makes_the_dispatch_lost(tmp_path: Path, capsys:
     assert not _journal.finish(tmp_path, "task-1", runner.pid, "done", exit_code=0)
 
 
-def test_a_live_process_with_another_start_time_reads_as_a_gone_runner(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("offset", [3600, 0.1])
+def test_a_live_process_with_another_start_time_reads_as_a_gone_runner(tmp_path: Path, capsys: pytest.CaptureFixture[str], offset: float) -> None:
     reserve(tmp_path)
     me = psutil.Process()
-    assert _journal.claim(tmp_path, "task-1", me.pid, me.create_time() - 3600)
+    assert _journal.claim(tmp_path, "task-1", me.pid, me.create_time() - offset)
     assert collect(tmp_path, "task-1", capsys, "--timeout", "0")[0] == 4
 
 
@@ -169,7 +195,7 @@ def test_failed_and_stopped_runs_read_with_their_reason_and_exit_code(tmp_path: 
 def test_a_first_wait_returns_overdue_at_the_expected_end_then_a_fresh_wait_blocks(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     reserve(tmp_path, expected=1, requested_at=time.time() - 59, claim_seconds=3600)
     began = time.monotonic()
-    code, lines = collect(tmp_path, "task-1", capsys)
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "30")
     assert (code, lines[0]) == (5, "overdue: task-1 starting (expected 1)")
     assert time.monotonic() - began < 30
     began = time.monotonic()
@@ -190,9 +216,8 @@ def test_a_journal_with_another_format_is_refused_untouched(tmp_path: Path, caps
     assert path.read_bytes() == before
 
 
-def test_a_journal_locked_by_another_connection_reads_busy(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_journal_locked_past_the_busy_wait_reads_busy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     reserve(tmp_path)
-    monkeypatch.setattr(_journal, "BUSY_SECONDS", 0.2)
     holder = sqlite3.connect(tmp_path / ".legion" / "dispatch.sqlite3", isolation_level=None)
     holder.execute("BEGIN IMMEDIATE")
     try:
@@ -200,6 +225,60 @@ def test_a_journal_locked_by_another_connection_reads_busy(tmp_path: Path, capsy
     finally:
         holder.close()
     assert (code, lines) == (2, ["dispatch journal is busy; try again"])
+
+
+def test_a_claim_waiting_on_a_lock_past_its_deadline_fails(tmp_path: Path) -> None:
+    reserve(tmp_path, claim_seconds=1)
+    me = psutil.Process()
+    holder = sqlite3.connect(tmp_path / ".legion" / "dispatch.sqlite3", isolation_level=None, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")
+    releaser = threading.Timer(2, lambda: holder.execute("COMMIT"))
+    releaser.start()
+    try:
+        assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
+    finally:
+        releaser.join()
+        holder.close()
+    assert _journal.get(tmp_path, "task-1")["state"] == "starting"  # type: ignore[index]
+
+
+def test_a_corrupt_journal_is_one_distinct_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / ".legion" / "dispatch.sqlite3"
+    path.parent.mkdir()
+    path.write_bytes(b"this is not a database" * 100)
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert (code, lines) == (2, [f"{path} is not a readable journal; move it aside"])
+
+
+def test_a_folder_at_the_journal_path_is_not_a_busy_journal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / ".legion" / "dispatch.sqlite3"
+    path.mkdir(parents=True)
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert (code, lines) == (2, [f"{path} is not a readable journal; move it aside"])
+
+
+def access_text(path: Path) -> str:
+    return subprocess.run([str(Path(os.environ["SYSTEMROOT"]) / "System32" / "icacls.exe"), str(path)], capture_output=True, text=True, check=True).stdout
+
+
+def test_the_journal_and_its_rollback_file_are_owner_only(tmp_path: Path) -> None:
+    reserve(tmp_path)
+    journal = tmp_path / ".legion" / "dispatch.sqlite3"
+    for path in (journal, journal.with_name(journal.name + "-journal")):
+        if os.name == "posix":
+            assert path.stat().st_mode & 0o077 == 0
+        else:
+            assert "Everyone" not in access_text(path)
+            assert "Users:" not in access_text(path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_an_accessible_journal_is_tightened_on_the_next_use(tmp_path: Path) -> None:
+    reserve(tmp_path)
+    journal = tmp_path / ".legion" / "dispatch.sqlite3"
+    journal.chmod(0o644)
+    assert wait(tmp_path, "task-1", 0).code == 5
+    assert journal.stat().st_mode & 0o077 == 0
 
 
 def test_the_journal_stores_no_brief_text_and_is_a_real_file_under_the_home(tmp_path: Path) -> None:

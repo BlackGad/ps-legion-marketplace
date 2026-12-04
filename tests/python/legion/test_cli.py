@@ -152,3 +152,8 @@ def test_update_help_lists_its_options(capsys: pytest.CaptureFixture[str]) -> No
     assert "Usage: legion update [OPTIONS]" in output
     for option in ("--check", "--force", "--yes", "--help"):
         assert option in output
+
+
+@pytest.mark.parametrize("seconds", ["nan", "inf", "-1"])
+def test_wait_rejects_a_timeout_that_is_not_a_finite_count(tmp_path: Path, seconds: str) -> None:
+    assert run(["--home", str(tmp_path), "wait", "task-1", "--timeout", seconds]) == 2
