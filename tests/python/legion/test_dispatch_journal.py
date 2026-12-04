@@ -260,7 +260,8 @@ def test_a_journal_with_another_format_is_refused_untouched(tmp_path: Path, caps
     assert path.read_bytes() == before
 
 
-def test_a_journal_locked_past_the_busy_wait_reads_busy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_journal_locked_past_the_busy_wait_reads_busy(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_journal, "BUSY_SECONDS", 0.2)
     reserve(tmp_path)
     holder = sqlite3.connect(tmp_path / ".legion" / "dispatch.sqlite3", isolation_level=None)
     holder.execute("BEGIN IMMEDIATE")

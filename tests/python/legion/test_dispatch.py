@@ -26,7 +26,7 @@ from mcp_protocol_fake import Connection
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._stop_event import stop_marker, stop_path
-from legion.services.dispatch import _journal
+from legion.services.dispatch import _journal, _wait
 
 if sys.platform == "win32":
     import _winapi
@@ -44,6 +44,25 @@ def git(repo: Path, *args: str) -> str:
 
 def invoke(command: list[str], timeout: int = 20) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, capture_output=True, encoding="utf-8", timeout=timeout, check=False)
+
+
+def unlink_when_released(path: Path) -> None:
+    # Windows keeps the brief locked for a moment after the finished runner's tool exits.
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            path.unlink()
+            return
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+
+
+@dataclass(frozen=True)
+class Result:
+    returncode: int
+    stdout: str
 
 
 @dataclass(frozen=True)
@@ -80,10 +99,13 @@ class DispatchBench:
         finally:
             connection.close()
 
-    def call(self, id: str, *, server: list[str] | None = None, thread: str | None = SESSION, **options: Any) -> dict[str, Any]:
-        with self.connect(server) as connection:
+    def call(self, id: str, *, server: list[str] | None = None, thread: str | None = SESSION, connection: Connection | None = None, **options: Any) -> dict[str, Any]:
+        # A caller that makes several calls passes one connection and skips a server start-up per call.
+        if connection is not None:
             send_dispatch(connection, self.arguments(id, **options), 3, thread=thread)
             return connection.receive(3, timeout=25)["result"]
+        with self.connect(server) as opened:
+            return self.call(id, thread=thread, connection=opened, **options)
 
     def start(self, id: str, **options: Any) -> dict[str, Any]:
         result = self.call(id, **options)
@@ -105,8 +127,10 @@ class DispatchBench:
     def cli(self, *args: str) -> list[str]:
         return [sys.executable, "-I", "-m", "legion.cli", "--home", str(self.home), *args]
 
-    def wait(self, id: str, timeout: str = "15") -> subprocess.CompletedProcess[str]:
-        return invoke(self.cli("wait", id, "--timeout", timeout))
+    def wait(self, id: str, timeout: str = "15") -> Result:
+        # In process with a short poll: the runner stays a real process, only the reader skips interpreter start-up.
+        result = CliRunner().invoke(main, ["--home", str(self.home), "wait", id, "--timeout", timeout])
+        return Result(result.exit_code, result.output)
 
     def wait_for_start(self) -> None:
         self.wait_for_file(self.temp / "starts")
@@ -167,6 +191,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": []}), encoding="utf-8")
     launch = register_launch(home, "codex", "owner", repo=repo)
+    monkeypatch.setattr(_wait, "POLL_SECONDS", 0.05)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     monkeypatch.delenv("LEGION_TASK", raising=False)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
@@ -231,7 +256,8 @@ def test_mcp_close_reconciles_and_remembers_closure(dispatch: DispatchBench) -> 
         assert not close_dispatch(connection, "first", 8)["isError"]
         assert close_dispatch(connection, "first", 9)["content"][0]["text"] == "skip: dispatch first (already closed)"
     assert dispatch.wait("first").returncode == 0
-    assert dispatch.start("first")["skip"]
+    with dispatch.connect() as connection:
+        assert dispatch.start("first", connection=connection)["skip"]
 
 
 def test_mcp_close_refuses_starting_then_reconciles_an_expired_claim(dispatch: DispatchBench) -> None:
@@ -388,7 +414,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
     assert not receipt["skip"]
     assert receipt["limits"]["account"] == f"{tool}-a"
     result = dispatch.wait("first")
-    assert result.returncode == 0, result.stderr + result.stdout
+    assert result.returncode == 0, result.stdout
     assert f"session: {SESSION}" in result.stdout
     record = json.loads((dispatch.temp / "starts").read_text(encoding="utf-8"))
     assert Path(record["cwd"]) == dispatch.worktree
@@ -460,10 +486,11 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     assert sorted(result["skip"] for result in results) == [False, True]
     (dispatch.temp / "hold").unlink()
     assert dispatch.wait("same").returncode == 0
-    (dispatch.temp / "brief-é.md").unlink()
+    unlink_when_released(dispatch.temp / "brief-é.md")
     _home.settings_path(dispatch.home).unlink()
-    assert dispatch.start("same")["skip"]
-    dispatch.refuse("same", "exists with other inputs", model="other")
+    with dispatch.connect() as connection:
+        assert dispatch.start("same", connection=connection)["skip"]
+        dispatch.refuse("same", "exists with other inputs", model="other", connection=connection)
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
 
 
@@ -486,17 +513,18 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
     with monkeypatch.context() as changed:
         changed.setenv("LEGION_ROLE", "member")
         dispatch.refuse("member", "member")
-    dispatch.refuse("thread", "lease", thread="other-thread")
     marker = stop_marker(dispatch.home, dispatch.launch)
-    marker.touch()
-    dispatch.refuse("stop", "stop")
-    marker.unlink()
-    dispatch.refuse("main", "builds run in a linked worktree", worktree=dispatch.repo)
     invalid_repo = dispatch.repo / "missing"
-    dispatch.refuse("non-git", f"{invalid_repo} is not a Git repository", repo=str(invalid_repo))
     log = dispatch.temp / "existing.md.log"
-    log.write_bytes(b"untouched")
-    dispatch.refuse("existing", "output exists")
+    with dispatch.connect() as connection:
+        dispatch.refuse("thread", "lease", thread="other-thread", connection=connection)
+        marker.touch()
+        dispatch.refuse("stop", "stop", connection=connection)
+        marker.unlink()
+        dispatch.refuse("main", "builds run in a linked worktree", worktree=dispatch.repo, connection=connection)
+        dispatch.refuse("non-git", f"{invalid_repo} is not a Git repository", repo=str(invalid_repo), connection=connection)
+        log.write_bytes(b"untouched")
+        dispatch.refuse("existing", "output exists", connection=connection)
     assert log.read_bytes() == b"untouched"
     assert not (dispatch.temp / "starts").exists()
     assert not _home.dispatch_journal(dispatch.home).exists()
@@ -504,9 +532,10 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
 
 def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench) -> None:
     (dispatch.temp / "hold").touch()
-    assert dispatch.start("first")["state"] in {"starting", "running"}
-    assert dispatch.wait("first", "0").returncode == 5
-    dispatch.refuse("blocked", "first")
+    with dispatch.connect() as connection:
+        assert dispatch.start("first", connection=connection)["state"] in {"starting", "running"}
+        assert dispatch.wait("first", "0").returncode == 5
+        dispatch.refuse("blocked", "first", connection=connection)
     dispatch.wait_for_start()
     second = invoke(dispatch.cli("_dispatch-run", "first"), timeout=10)
     assert second.returncode == 0
@@ -525,18 +554,19 @@ def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench) -> 
 
 def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: DispatchBench) -> None:
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
-    dispatch.refuse("attached", "clean, detached", commit=commit, mode="review")
-    git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
-    (dispatch.temp / "hold").touch()
-    (dispatch.temp / "dirty").touch()
     short_commit = commit[:12]
-    dispatch.start("first", commit=short_commit, mode="review")
-    assert dispatch.start("first", commit=short_commit, mode="review")["skip"]
-    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-        (launch,) = db.execute("SELECT launch FROM dispatches WHERE id = 'first'").fetchone()
-    assert json.loads(launch)["commit"] == commit
-    dispatch.refuse("collision", "output is reserved by an active dispatch", commit=commit, report=str(dispatch.temp / "first.md"), mode="review")
-    dispatch.start("second", commit=commit, mode="review")
+    with dispatch.connect() as connection:
+        dispatch.refuse("attached", "clean, detached", commit=commit, mode="review", connection=connection)
+        git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
+        (dispatch.temp / "hold").touch()
+        (dispatch.temp / "dirty").touch()
+        dispatch.start("first", commit=short_commit, mode="review", connection=connection)
+        assert dispatch.start("first", commit=short_commit, mode="review", connection=connection)["skip"]
+        with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
+            (launch,) = db.execute("SELECT launch FROM dispatches WHERE id = 'first'").fetchone()
+        assert json.loads(launch)["commit"] == commit
+        dispatch.refuse("collision", "output is reserved by an active dispatch", commit=commit, report=str(dispatch.temp / "first.md"), mode="review", connection=connection)
+        dispatch.start("second", commit=commit, mode="review", connection=connection)
     (dispatch.temp / "hold").unlink()
     result = dispatch.wait("first")
     assert result.returncode == 0
