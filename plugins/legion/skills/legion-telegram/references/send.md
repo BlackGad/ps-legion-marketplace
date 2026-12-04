@@ -38,3 +38,5 @@ legion --home <session home> telegram react --channel <id> --chat <chat id> --me
 ```
 
 `send` prints the sent message IDs and splits text over 4096 characters. Confirm delivery for each destination from those IDs and a successful exit, or from the plugin's returned message IDs. Record any failed or partial delivery using the available result and tell the owner on the console or another authorized channel that works.
+
+When the session hook lists an owed greeting, take the lease and greet the owner in that chat in the Guardian's voice. After confirming delivery, run `legion channel greeted <id>` from the live owning session. If delivery fails, leave the greeting pending.

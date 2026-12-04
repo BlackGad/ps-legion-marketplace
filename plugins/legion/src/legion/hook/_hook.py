@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional, TextIO
 
 from legion.core._home import (
+    check_guardian_id,
     guardian_profile,
     home_path,
     resolve_directory,
@@ -113,7 +114,20 @@ def guardian_note(repo: Path, configured_home: str | None, launch_id: str, pairi
                     channel = f"Pairing channel {pairing}: run /telegram:access, then send the bot a message. Use legion-telegram to save the verified chat."
                 else:
                     channel = "Console only: no channel connected."
-                return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
+                note = f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
+                if launch.channel:
+                    try:
+                        path = settings_path(home)
+                        if path.stat().st_size <= 1024 * 1024:
+                            rows = read_json(path).get("channels")
+                            if isinstance(rows, list):
+                                row = next((row for row in rows if isinstance(row, dict) and row.get("id") == launch.channel), {})
+                                if row.get("greet") is True and row.get("guardian") == launch.guardian:
+                                    check_guardian_id(launch.channel)
+                                    note += f"\nOwed greeting on channel {launch.channel}: after legion lease take, greet in that chat in your voice, then run legion channel greeted {launch.channel}."
+                    except (OSError, RuntimeError, TypeError, ValueError):
+                        pass  # Keep launch identity when settings cannot be read.
+                return note
         except (OSError, RuntimeError, ValueError):
             pass  # Keep the mode guidance if the home or Guardian path is unavailable.
     return NO_GUARDIAN

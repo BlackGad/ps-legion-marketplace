@@ -305,6 +305,50 @@ assert not banned.intersection(sys.modules), banned.intersection(sys.modules)
     assert result.returncode == 0, result.stderr
 
 
+def greeting_note(repo: Path, home: Path, channel: str, settings: str) -> str:
+    path = home / ".legion/configuration/personalisation.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(settings, encoding="utf-8")
+    launch_id = channel_receipt(home, repo, "keeper", channel)
+    return mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id})
+
+
+def test_hook_lists_owed_greeting_for_the_receipt_channel(repo: Path, tmp_path: Path) -> None:
+    settings = json.dumps({"channels": [{"id": row, "guardian": "keeper", "greet": True} for row in ("first", "chat")]})
+    text = greeting_note(repo, tmp_path / "home", "chat", settings)
+    assert text.splitlines()[-2:] == [
+        "Connected channel: chat.",
+        "Owed greeting on channel chat: after legion lease take, greet in that chat in your voice, then run legion channel greeted chat.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("channel", "owner", "greet"),
+    [("", "keeper", True), ("chat", "other", True), ("chat", "keeper", False)],
+)
+def test_hook_silent_for_console_only_unowned_or_acknowledged_row(repo: Path, tmp_path: Path, channel: str, owner: str, greet: bool) -> None:
+    settings = json.dumps({"channels": [{"id": "chat", "guardian": owner, "greet": greet}]})
+    text = greeting_note(repo, tmp_path / "home", channel, settings)
+    assert "You are Guardian keeper" in text
+    assert "Owed greeting" not in text
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        "{bad json",
+        '{"channels":[{"id":"chat","guardian":"keeper","greet":"yes"}]}',
+        '{"channels":[{"id":"Chat","guardian":"keeper","greet":true}]}',
+        '{"channels":[{"id":"chat","guardian":"keeper","greet":true}]}' + " " * (1024 * 1024),
+    ],
+    ids=["invalid-json", "non-boolean", "invalid-id", "oversize"],
+)
+def test_malformed_settings_keep_guardian_identity(repo: Path, tmp_path: Path, settings: str) -> None:
+    text = greeting_note(repo, tmp_path / "home", "chat", settings)
+    assert "You are Guardian keeper" in text
+    assert "Owed greeting" not in text
+
+
 def test_nothing_to_say_prints_nothing_or_an_empty_object(tmp_path: Path) -> None:
     assert run_hook(stdin="", cwd=tmp_path).stdout == ""
     assert run_hook("--format", "context-json", stdin="", cwd=tmp_path).stdout == "{}\n"

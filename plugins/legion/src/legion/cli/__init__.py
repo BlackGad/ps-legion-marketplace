@@ -612,6 +612,29 @@ def guardian() -> None:
     pass
 
 
+@guardian.command("transfer", help="Move a sleeping Guardian or give its channel to another sleeping Guardian")
+@click.argument("guardian_id", required=False)
+@click.option("--channel", "channel_id", help="give this channel")
+@click.option("--from", "source", required=True)
+@click.option("--to", "destination", required=True)
+@click.option("--check", is_flag=True, help="check the transfer without applying it")
+@click.pass_context
+def guardian_transfer(context: click.Context, guardian_id: str | None, channel_id: str | None, source: str, destination: str, check: bool) -> None:
+    from legion.core._guardian_state import GuardianStateError
+    from legion.core._settings_io import SettingsError
+    from legion.services.guardians import _transfer
+    from legion.services.repository._repository import RepositoryError
+
+    home = _home.legion_home(context.meta["session_home"])
+    errors = (_transfer.TransferError, GuardianStateError, SettingsError, RepositoryError, OSError, ValueError)
+    if channel_id is not None and guardian_id is None:
+        _report_lines(context, lambda: _transfer.give(home, channel_id, source, destination, check=check), errors)
+    elif guardian_id is not None and channel_id is None:
+        _report_lines(context, lambda: _transfer.move(home, guardian_id, Path(source), Path(destination), check=check), errors)
+    else:
+        raise click.UsageError("specify a Guardian or --channel <id>")
+
+
 @main.group(help="Set up this repository for legion orchestration")
 def repository() -> None:
     pass
@@ -664,6 +687,17 @@ def channel_remove(context: click.Context, channel_id: str) -> None:
     from legion.services.channels import _channel
 
     _report_channel(context, lambda: [_channel.remove(_home.legion_home(context.obj), channel_id)])
+
+
+@channel.command("greeted", help="Acknowledge a greeting sent on this channel")
+@click.argument("channel_id")
+@click.pass_context
+def channel_greeted(context: click.Context, channel_id: str) -> None:
+    from legion.core._launch_record import LAUNCH_ID
+    from legion.services.channels import _channel
+
+    home = _home.legion_home(context.meta["session_home"])
+    _report_channel(context, lambda: [_channel.greeted(home, channel_id, os.environ.get(LAUNCH_ID, ""))])
 
 
 @channel.command("check", help="Show what a channel needs for each account, without starting any CLI")

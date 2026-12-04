@@ -1,6 +1,9 @@
 import os
 import shutil
+import stat
+from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -157,11 +160,11 @@ def _add_ignore(path: Path, lines: tuple[str, ...]) -> ExternalEdit | None:
     return _append(path, read_optional(path), "\n".join(missing) + "\n")
 
 
-def _guardian_path(repo: Path) -> Path:
+def _guardian_path(repo: Path, *, allow_nonfile: bool = False) -> Path:
     path = repo / GUARDIAN_FILE
     if not owner_path_safe(path, repo):
         raise RepositoryError(f"{GUARDIAN_FILE} is linked; use a real file and folder")
-    if path.exists() and not path.is_file():
+    if not allow_nonfile and path.exists() and not path.is_file():
         raise RepositoryError(f"{GUARDIAN_FILE} must be a file")
     return path
 
@@ -184,7 +187,33 @@ def read_guardian(repo: Path, home: Path) -> str | None:
         raise RepositoryError(f"{GUARDIAN_FILE}: {error}") from None
 
 
-def write_guardian(repo: Path, guardian: str) -> list[str]:
+@dataclass(frozen=True)
+class Assignment:
+    guardian: str | None
+    unreadable: bool
+
+
+def read_assignment(repo: Path) -> Assignment:
+    path = _guardian_path(repo, allow_nonfile=True)
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return Assignment(None, True)
+        guardian = path.read_text(encoding="utf-8").removesuffix("\n")
+        check_guardian_id(guardian)
+    except FileNotFoundError:
+        return Assignment(None, False)
+    except (OSError, ValueError):
+        return Assignment(None, True)
+    return Assignment(guardian, False)
+
+
+def remove_guardian(repo: Path) -> None:
+    path = _guardian_path(repo)
+    check_guardian_untracked(repo)
+    path.unlink(missing_ok=True)
+
+
+def write_guardian(repo: Path, guardian: str, *, exclusive: bool = False) -> list[str]:
     check_guardian_id(guardian)
     path = _guardian_path(repo)
     check_guardian_untracked(repo)
@@ -197,7 +226,19 @@ def write_guardian(repo: Path, guardian: str) -> list[str]:
     if _add_ignore(exclude_path(owner), (pattern,)) is None:
         lines.append("skip: guardian ignore (already done)")
     data = f"{guardian}\n".encode()
-    if not path.is_file() or path.read_bytes() != data:
+    if exclusive:
+        temporary = None
+        try:
+            with NamedTemporaryFile(dir=path.parent, prefix=f"guardian.tmp-{os.getpid()}-", delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.link(temporary, path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+    elif not path.is_file() or path.read_bytes() != data:
         atomic_write_bytes(path, data)
     return lines
 
