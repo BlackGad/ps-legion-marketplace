@@ -9,6 +9,7 @@ from pydantic import (
 
 from legion.core._schemas import generated_schemas
 from legion.core._settings_models import (
+    Channel,
     ChannelDescriptor,
     PersonalisationSettings,
     ProjectSettings,
@@ -105,7 +106,8 @@ def test_channel_row_requires_one_guardian_and_rejects_accounts() -> None:
     with pytest.raises(ValidationError) as error:
         PersonalisationSettings.model_validate_json(text)
     assert problems(error) == ["channels.0.guardian: Field required", "channels.0.accounts: Extra inputs are not permitted"]
-    assert PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [row | {"guardian": "keeper"}]}).channels[0].model_dump() == row | {"guardian": "keeper"}
+    valid = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [row | {"guardian": "keeper"}]})
+    assert valid.channels[0].model_dump(exclude_none=True) == row | {"guardian": "keeper"}
 
 
 def test_lts_index_zip_download_is_accepted() -> None:
@@ -172,6 +174,15 @@ def test_committed_schemas_match_generated_output() -> None:
     assert committed == generated_schemas()
     strategy = {"goal", "milestone", "task", "backlog-item", "closed-item", "goal-list", "goal-show", "backlog-list"}
     assert {f"{name}.schema.json" for name in strategy} <= set(committed)
+
+
+def test_channel_greet_is_optional_and_requires_a_boolean() -> None:
+    row = {"id": "chat", "kind": "telegram", "target": "1", "guardian": "keeper"}
+    assert "greet" not in Channel.model_validate(row).model_dump(exclude_none=True)
+    assert Channel.model_validate(row | {"greet": True}).greet is True
+    for invalid in ("yes", 1, None):
+        with pytest.raises(ValidationError, match="greet"):
+            Channel.model_validate(row | {"greet": invalid})
 
 
 def test_agent_command_is_a_non_empty_text_and_stays_in_field_order() -> None:

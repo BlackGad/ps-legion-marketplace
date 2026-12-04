@@ -317,9 +317,13 @@ def mcp_command(context: click.Context) -> None:
 
 @main.command("status", help="Show accounts, commands, channels, Guardians and this repository")
 @click.option("--json", "as_json", is_flag=True, help="Print the typed status report as JSON.")
-@click.pass_obj
-def status(home: Optional[Path], as_json: bool) -> None:
-    if not as_json:
+@click.pass_context
+def status(context: click.Context, as_json: bool) -> None:
+    from legion.core._run import is_member
+
+    member = is_member(os.environ)
+    home = context.meta["session_home"] if member else context.obj
+    if not as_json and not member:
         from legion.services.lifecycle._lifecycle import first_run
 
         first_run(_home.legion_home(home))
@@ -607,6 +611,34 @@ def dismiss(context: click.Context, yes: bool) -> None:
         context.exit(1)
 
 
+@main.group("guardian", help="Manage Guardian transfers.")
+def guardian() -> None:
+    pass
+
+
+@guardian.command("transfer", help="Move a sleeping Guardian or give its channel to another sleeping Guardian")
+@click.argument("guardian_id", required=False)
+@click.option("--channel", "channel_id", help="give this channel")
+@click.option("--from", "source", required=True)
+@click.option("--to", "destination", required=True)
+@click.option("--check", is_flag=True, help="check the transfer without applying it")
+@click.pass_context
+def guardian_transfer(context: click.Context, guardian_id: str | None, channel_id: str | None, source: str, destination: str, check: bool) -> None:
+    from legion.core._guardian_state import GuardianStateError
+    from legion.core._settings_io import SettingsError
+    from legion.services.guardians import _transfer
+    from legion.services.repository._repository import RepositoryError
+
+    home = _home.legion_home(context.meta["session_home"])
+    errors = (_transfer.TransferError, GuardianStateError, SettingsError, RepositoryError, OSError, ValueError)
+    if channel_id is not None and guardian_id is None:
+        _report_lines(context, lambda: _transfer.give(home, channel_id, source, destination, check=check), errors)
+    elif guardian_id is not None and channel_id is None:
+        _report_lines(context, lambda: _transfer.move(home, guardian_id, Path(source), Path(destination), check=check), errors)
+    else:
+        raise click.UsageError("specify a Guardian or --channel <id>")
+
+
 @main.group(help="Set up this repository for legion orchestration")
 def repository() -> None:
     pass
@@ -659,6 +691,17 @@ def channel_remove(context: click.Context, channel_id: str) -> None:
     from legion.services.channels import _channel
 
     _report_channel(context, lambda: [_channel.remove(_home.legion_home(context.obj), channel_id)])
+
+
+@channel.command("greeted", help="Acknowledge a greeting sent on this channel")
+@click.argument("channel_id")
+@click.pass_context
+def channel_greeted(context: click.Context, channel_id: str) -> None:
+    from legion.core._launch_record import LAUNCH_ID
+    from legion.services.channels import _channel
+
+    home = _home.legion_home(context.meta["session_home"])
+    _report_channel(context, lambda: [_channel.greeted(home, channel_id, os.environ.get(LAUNCH_ID, ""))])
 
 
 @channel.command("check", help="Show what a channel needs for each account, without starting any CLI")
@@ -811,6 +854,40 @@ def tool_install(context: click.Context, tool_id: str, yes: bool, method: Option
         context.exit(1)
 
 
+@guardian.command("sleep", help="Stop one Guardian launch and wait for it to close")
+@click.argument("guardian_id")
+@click.option("--launch-id")
+@click.pass_context
+def guardian_sleep(context: click.Context, guardian_id: str, launch_id: str | None) -> None:
+    from legion.core._guardian_state import GuardianStateError
+    from legion.core._settings_io import SettingsError
+    from legion.services.guardians import _sleep
+
+    _report_lines(context, lambda: _sleep.sleep(_home.legion_home(context.meta["session_home"]), guardian_id, launch_id=launch_id), (GuardianStateError, SettingsError, OSError, ValueError))
+
+
+@guardian.command("wake", help="Start a fresh Guardian launch in its assigned repository")
+@click.argument("guardian_id")
+@click.argument("repo", type=click.Path(path_type=Path))
+@click.option("--account")
+@click.option("--report", type=click.Path(path_type=Path))
+@click.pass_context
+def guardian_wake(context: click.Context, guardian_id: str, repo: Path, account: str | None, report: Path | None) -> None:
+    from legion.core._guardian_state import GuardianStateError
+    from legion.core._settings_io import SettingsError
+    from legion.services.accounts._launchers import LauncherError
+    from legion.services.channels._channel import ChannelError
+    from legion.services.channels._overseer import OverseerError
+    from legion.services.guardians import _wake
+    from legion.services.repository._repository import RepositoryError
+
+    _report_lines(
+        context,
+        lambda: _wake.wake(_home.legion_home(context.meta["session_home"]), guardian_id, repo, account=account, report=report),
+        (GuardianStateError, SettingsError, LauncherError, ChannelError, OverseerError, RepositoryError, OSError, ValueError),
+    )
+
+
 # Starts an account's program with its config folder: `legion run --account <id> -- <tool arguments>`.
 @main.command("run", hidden=True, context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False})
 @click.option("--account", required=True)
@@ -851,6 +928,61 @@ def remove(context: click.Context, account_id: str) -> None:
 main.add_command(_launch_command("pick"))
 
 
+@guardian.command("conduct", help="Check or start an approved Guardian transfer")
+@click.argument("brief", type=click.Path(path_type=Path))
+@click.argument("guardian_id", required=False)
+@click.option("--account", required=True)
+@click.option("--channel", "channel_id")
+@click.option("--from", "source", required=True)
+@click.option("--to", "destination", required=True)
+@click.option("--check", is_flag=True)
+@click.pass_context
+def guardian_conduct(context: click.Context, brief: Path, guardian_id: str | None, account: str, channel_id: str | None, source: str, destination: str, check: bool) -> None:
+    from legion.core._guardian_state import GuardianStateError
+    from legion.core._settings_io import SettingsError
+    from legion.services.accounts._accounts import AccountError
+    from legion.services.accounts._launchers import LauncherError
+    from legion.services.channels._channel import ChannelError
+    from legion.services.channels._overseer import OverseerError
+    from legion.services.guardians import _conduct, _transfer
+    from legion.services.repository._repository import RepositoryError
+
+    if guardian_id is not None and channel_id is None:
+        operation = _conduct.Operation("move", guardian_id, source, destination)
+    elif channel_id is not None and guardian_id is None:
+        operation = _conduct.Operation("give", channel_id, source, destination)
+    else:
+        raise click.UsageError("specify a Guardian or --channel <id>")
+    home = _home.legion_home(context.meta["session_home"])
+    _report_lines(
+        context,
+        lambda: _conduct.conduct(home, brief, account, operation, check=check),
+        (_conduct.ConductError, _transfer.TransferError, GuardianStateError, SettingsError, AccountError, LauncherError, ChannelError, OverseerError, RepositoryError, OSError, ValueError),
+    )
+
+
+@guardian.command("notify", help="Send the approved farewell or transfer result")
+@click.argument("brief", type=click.Path(path_type=Path))
+@click.argument("what", type=click.Choice(["farewell", "report"]))
+@click.pass_context
+def guardian_notify(context: click.Context, brief: Path, what: Literal["farewell", "report"]) -> None:
+    from legion.core._guardian_state import GuardianStateError
+    from legion.core._settings_io import SettingsError
+    from legion.services.guardians import _conduct
+
+    home = _home.legion_home(context.meta["session_home"])
+
+    def send() -> list[str]:
+        try:
+            return _conduct.notify(home, brief, what)
+        except _conduct.DeliveryError as error:
+            for line in error.lines:
+                click.echo(line, err=line.startswith("failed:"))
+            context.exit(1)
+
+    _report_lines(context, send, (_conduct.ConductError, GuardianStateError, SettingsError, OSError, ValueError))
+
+
 @main.command("_resume-overseer", hidden=True)
 @click.pass_context
 def resume_overseer(context: click.Context) -> None:
@@ -868,4 +1000,12 @@ def resume_overseer(context: click.Context) -> None:
 @main.command("help", help="Show the legion commands")
 @click.pass_context
 def help_command(context: click.Context) -> None:
-    click.echo(context.parent.get_help() if context.parent else "")
+    if context.parent is None:
+        return
+    click.echo(context.parent.get_help())
+    formatter = context.make_formatter()
+    with formatter.section("Guardian transfers"):
+        commands = [(f"guardian {name}", command.get_short_help_str()) for name, command in sorted(guardian.commands.items())]
+        commands.append(("channel greeted", channel_greeted.get_short_help_str()))
+        formatter.write_dl(commands)
+    click.echo("\n" + formatter.getvalue().rstrip())

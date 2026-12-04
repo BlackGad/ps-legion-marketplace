@@ -216,6 +216,12 @@ These are the main commands; `legion help` lists all of them:
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the repository's Guardian session. Choose a Guardian on first launch, or pass `--guardian` to assign an existing one. A bare launch connects the Guardian's current channels supported by the selected tool. `--channel` confirms a channel the Guardian owns and the tool supports. `--no-channel` starts console-only for that launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md) |
 | `legion --guardian <g> --pair <id> [--kind <kind>]` | Pair a new channel for a Guardian with an interactive Claude account. `--kind` defaults to `telegram`. Use the repository's existing assignment to omit `--guardian`. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose which account leads the overseer. Use only one channel selector form. |
+| `legion guardian transfer <g> --from <repo> --to <repo> [--check]` | Move a sleeping Guardian to an empty assignment in a prepared repository. |
+| `legion guardian transfer --channel <id> --from <giver> --to <recipient> [--check]` | Give a channel between sleeping Guardians. The recipient must have room for that kind. |
+| `legion guardian sleep <g> [--launch-id <id>]` | Stop one Guardian launch and wait for its processes and receivers to clear. |
+| `legion guardian wake <g> <repo> [--account <id>] [--report <path>]` | Launch the assigned Guardian fresh and wait for that launch to take the lease. |
+| `legion guardian conduct <brief> --account <id> <g> --from <repo> --to <repo> [--check]` | Check or dispatch an approved move from the initiating lease holder. For a give, use `--channel <id>` in place of `<g>` and pass Guardian IDs to `--from` and `--to`. |
+| `legion guardian notify <brief> farewell\|report` | Send the approved farewell once per channel attempt or the report's Result section to still-matching bindings. |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
 | `legion limits [--id <id>] [--json]` | Show live members and the last usage reading with its age. Repeat `--id` to select accounts. JSON requires explicit IDs |
 | `legion limits --id <id> --ping [--timeout <seconds>]` | Check one account. Sends a real prompt in a disposable working folder that Legion cleans up when the probe ends, or checks the Azure token for Foundry. The prompt can consume quota |
@@ -225,7 +231,15 @@ These are the main commands; `legion help` lists all of them:
 | `legion update --check [--force]` | Check for a newer release; `--force` refreshes the cached result |
 | `legion update --self --yes [--source <source>] [--ref release\|main] [--session-id <id>]` | Stop, update and resume the launched overseer. Supply the conversation ID for Copilot |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove legion (running sessions are stopped first); purge also removes settings, notes and legion-made logins |
-| `legion help` | Show this list |
+| `legion help` | List commands, including Guardian transfer commands |
+
+#### Guardian transfers
+
+An active overseer saves its handoff and asks you to approve the exact move or give, including where and with which accounts the initiator wakes or is restored. For a move, the initiator wakes in the destination and can be restored in the source. For a give, both use the initiating repository. The brief records both account choices. Conduct preflight checks the brief against the initiating launch, lease, ownership, verified channels and both launch plans. It permits only the initiator to be awake. On readiness the overseer announces on the console and dispatches a detached conductor. A `conducting:` result means the conductor registered. The report is written during the cutover. [Approval and dispatch](../plugins/legion/skills/legion-overseer/references/transfer.md)
+
+The conductor confirms the farewell before sleeping the initiator. Direct transfer requires all affected Guardians and receivers to be stopped. `transfer --check` reports readiness, a completed operation or a refusal without changing ownership. A move uses both explicit repository paths. A give updates the channel's owner and keeps its bot folder, token and verified target. The conductor writes the transfer result before waking only the initiator. The new session takes the lease, reads the destination's handoff and the report, and presents the result on its console. The conductor appends the wake outcome and sends the result to the approved chats whose bindings still match. [Conductor cutover and recovery](../plugins/legion/skills/legion-overseer/references/conductor.md)
+
+Moved channels and a given channel carry an owed greeting. The hook names the pending greeting for the channel in the launch receipt. When the greeting is delivered, `legion channel greeted <id>` clears it from the live Guardian's owning session. Leave it pending if delivery fails.
 
 #### Account limits
 
@@ -265,6 +279,7 @@ The owner command also accepts these account, channel and repository verbs:
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
 | `legion channel check --kind telegram --account <account>` | Show channel prerequisites without launching a tool |
 | `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
+| `legion channel greeted <id>` | Clear an owed greeting after confirming delivery from the owner's live launch |
 | `legion telegram menu --channel <id>` | Set the selected channel bot's command menu |
 | `legion repository setup --repo <path> [--mode shared] [--gate <command>] [--rules-file <file>]` | Set up repository orchestration |
 | `legion dismiss [--yes]` | Release this repository from the legion and report the results |
@@ -362,6 +377,7 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 | Strategy and history | `<repo>/.legion/state/goals/`, `backlog/`, `history/` | inner for Private; code repo for Shared |
 | Local specs and plans | `<repo>/.legion/docs/specs/`, `plans/` | no |
 | Agent scratch files | `<repo>/.legion/temp/` | no |
+| Transfer brief, generated task, report, dispatch log and farewell attempt records | `~/.legion/temp/transfers/<stamp>/` | no |
 
 The [repository layout](../plugins/legion/skills/legion-repository/references/layout.md) defines ignores and Git ownership. Private uses `.legion/.git`, with an outer ignore local to Git and shared across worktrees. Shared uses the code repo's `.gitignore` and rules file. Setup seeds new handoffs with LF line endings. The lease guard lives in the code repository's Git directory so it can protect the lease while dismiss removes `.legion/`.
 

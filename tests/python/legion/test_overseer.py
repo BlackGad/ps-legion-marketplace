@@ -1289,6 +1289,34 @@ def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path
         ]
 
 
+@pytest.mark.parametrize("pairing", [False, True])
+def test_intentional_stop_sends_no_receiver_failure_warning(
+    repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], pairing: bool
+) -> None:
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    if pairing:
+        settings = _settings_io.load(home)
+        save_settings(home, settings.model_copy(update={"channels": []}))
+        scripted_input(monkeypatch, "")
+    script = recording_account.parent / "bin/record.py"
+    with script.open("a", encoding="utf-8") as stream:
+        stream.write("import time\nfrom legion.core._stop_event import stop_marker\nstop_marker(Path(environment['LEGION_HOME']), environment['LEGION_LAUNCH_ID']).touch()\ntime.sleep(30)\n")
+    monkeypatch.setattr(_receivers, "RECEIVER_START_TIMEOUT", 15)
+    monkeypatch.setattr(_stop_event, "CHECK_SECONDS", 2)
+    monkeypatch.setattr(_telegram, "call_bot", lambda *_args: pytest.fail("an intentional stop tried to send a receiver warning"))
+    monkeypatch.chdir(repo)
+    args = ["--home", str(home), "--account", "claude-a"]
+    if pairing:
+        args.extend(["--pair", "main"])
+    assert run(args) == 0
+    out = capsys.readouterr()
+    assert out.err.splitlines() == [_launch.TRANSFER_STOP]
+    assert "launched " not in out.out
+    assert "failed with exit code" not in out.err
+
+
 def test_empty_accounts(home: Path, repo: Path, launched: list) -> None:
     save_settings(home, PersonalisationSettings.model_validate_json(_settings_io.EMPTY))
     with pytest.raises(_overseer.OverseerError, match="No accounts yet"):
@@ -1803,7 +1831,8 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
 
 
 @pytest.mark.usefixtures("recording_account")
-def test_supervision_stops_before_the_registration_is_released(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("stop_at", ["", "delay", "log_open"], ids=["normal_close", "transfer_during_restart_delay", "transfer_while_opening_restart_logs"])
+def test_supervision_stops_before_the_registration_is_released(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], stop_at: str) -> None:
     folder = home / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
     (folder / ".env").touch()
@@ -1826,8 +1855,40 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
     actual_popen = subprocess.Popen
     stopped = []
     bridge_children = []
+    client_ready = threading.Event()
+    marker: Path | None = None
+
+    def request_transfer_stop() -> None:
+        assert client_ready.wait(10), "fake client never took the lease"
+        assert marker is not None
+        marker.touch()
+
+    if stop_at == "delay":
+        restart_delay = 99.0
+        actual_wait_for_event = threading.Event.wait
+
+        def wait_for_event(event: threading.Event, timeout: float | None = None) -> bool:
+            if timeout == restart_delay:
+                request_transfer_stop()
+                # Finish the delay so the supervisor has to observe the marker itself.
+                return False
+            return actual_wait_for_event(event, timeout)
+
+        monkeypatch.setattr(_receivers, "RESTART_DELAY", restart_delay)
+        monkeypatch.setattr(threading.Event, "wait", wait_for_event)
+    elif stop_at == "log_open":
+        actual_open = Path.open
+
+        def open_path(path: Path, *args: Any, **kwargs: Any) -> Any:
+            if bridge_children and path == folder / "bridge.err":
+                request_transfer_stop()
+            return actual_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(_receivers, "RESTART_DELAY", 0)
+        monkeypatch.setattr(Path, "open", open_path)
 
     def start(words: list[str], **kwargs: Any) -> Any:
+        nonlocal marker
         if words[1:3] == ["-m", "legion.cli"] and "bridge" in words:
             child = actual_popen([words[0], str(bridge_script)], **kwargs)
             bridge_children.append(child)
@@ -1841,6 +1902,16 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
             monkeypatch.setattr(child, "wait", wait)
             return child
         if kwargs.get("cwd") == repo and (kwargs.get("env") or {}).get("LEGION_LAUNCH_ID"):
+            if stop_at:
+                launch_id = kwargs["env"]["LEGION_LAUNCH_ID"]
+                with monkeypatch.context() as child_environment:
+                    child_environment.setenv("LEGION_LAUNCH_ID", launch_id)
+                    child_environment.setenv("CODEX_THREAD_ID", THREAD)
+                    _lease.take(repo, home)
+                child = actual_popen([sys.executable, "-c", "from threading import Event; Event().wait(15)"], **kwargs)
+                marker = _stop_event.stop_marker(home, launch_id)
+                client_ready.set()
+                return child
             code = (
                 f"import time\nfrom pathlib import Path\npid_file = Path({str(bridge_pid)!r})\n"
                 "for _ in range(200):\n"
@@ -1857,18 +1928,22 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
     monkeypatch.chdir(repo)
     try:
         assert run(["--home", str(home), "--account", "codex-a"]) == 0
-        assert len(bridge_children) == 2
+        assert len(bridge_children) == (1 if stop_at else 2)
         assert stopped
         assert all(registered == [("fixture", _overseer.repo_key(repo))] for _, registered in stopped)
         assert all(worker != threading.get_ident() for worker, _ in stopped)
         assert all(child.poll() is not None for child in bridge_children)
         assert not bridge_pid.exists()
         assert list(_stop_event.awake_guardians(home)) == []
+        if stop_at:
+            assert saved_launch(repo, home).session == THREAD
+            output = capsys.readouterr()
+            assert output.err.splitlines() == [_launch.TRANSFER_STOP]
+            assert "launched " not in output.out
     finally:
         for child in bridge_children:
-            if child.poll() is None:
-                child.kill()
-                child.wait(timeout=5)
+            child.kill()
+            child.wait(timeout=5)
 
 
 @pytest.mark.parametrize("pid", [123, 456])

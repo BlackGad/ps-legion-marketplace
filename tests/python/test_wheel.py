@@ -65,7 +65,7 @@ import sys
 import legion
 from legion.services.lifecycle._lifecycle import NOTES_TEMPLATE
 from legion.services.installation._tool_install import find_recipe, load_tools
-from legion.core._plugin import DEFAULT_SOURCE
+from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
 from legion.services.lifecycle._catalog import load_catalog
 from legion.services.repository._repository import _check_templates
 
@@ -75,6 +75,7 @@ assert {tool.id for tool in load_catalog(DEFAULT_SOURCE, "release").tools} == {"
 assert {tool.id for tool in load_tools()} == {"claude", "codex", "copilot"}
 assert find_recipe("uv").check == ["uv", "--version"]
 assert NOTES_TEMPLATE.read_text(encoding="utf-8").strip()
+assert (PLUGIN_ROOT / "skills/legion-overseer/references/conductor.md").is_file()
 _check_templates()
 import mcp.server
 """

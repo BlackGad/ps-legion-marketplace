@@ -12,8 +12,12 @@ from legion.core._home import (
     guardian_profile,
     guardians_lock,
     home_path,
+    owner_path_safe,
+    resolve_directory,
+    same_path,
     settings_path,
 )
+from legion.core._launch_record import launch_path, read_guardian_launch
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -87,6 +91,27 @@ def remove(home: Path, channel_id: str) -> str:
                 raise ChannelError(f"Guardian {channel.guardian} is awake in {awake[channel.guardian]}; close that session first")
         _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
         return f"removed: channel {channel_id}"
+
+
+def greeted(home: Path, channel_id: str, launch_id: str) -> str:
+    with _settings_io.writer(home):
+        settings = _settings_io.load(home)
+        row = next((channel for channel in settings.channels if channel.id == channel_id), None)
+        if row is None:
+            raise ChannelError(f"channel {channel_id} does not exist")
+        refusal = f"channel {channel_id} must be acknowledged from its owner's live launch"
+        registered = _stop_event.guardian_registration(home, launch_id)
+        if registered is None or not owner_path_safe(launch_path(home, launch_id), home):
+            raise ChannelError(refusal)
+        _, tool, guardian, repo = registered
+        receipt = read_guardian_launch(home, launch_id)
+        if receipt is None or receipt.guardian != guardian or guardian != row.guardian or receipt.lease.tool != tool or not same_path(receipt.repo, resolve_directory(Path(repo))):
+            raise ChannelError(refusal)
+        if row.greet is not True:
+            return f"skip: greeted channel {channel_id} (already done)"
+        row.greet = None
+        _settings_io.save_locked(home, settings)
+        return f"greeted: channel {channel_id}"
 
 
 # Reads files only and starts no CLI. A bot folder's token file is looked for, never opened.

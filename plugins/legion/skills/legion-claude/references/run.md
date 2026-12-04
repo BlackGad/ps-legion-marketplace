@@ -26,6 +26,12 @@ For the Judge, read-only reviews and reviewer follow-ups, use the normal member 
 
 For interactive overseer launches with explicit account/model/argument choices and selected channels, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [takeover](../../legion-overseer/references/takeover.md) to take the lease. Install and account login steps stay in [accounts.md](accounts.md).
 
+## Guardian conductor
+
+Legion starts a fresh `-p` run in the brief folder and directs Claude to `task.md`. It passes `--restricted --safe-mode --strict-mcp-config`, supplies no MCP config, and selects `--tools Bash,Read,Write`. The `dontAsk` permission mode and `--permission-prompts none` deny requests that would prompt. The allow rules name each approved Bash command in full, plus `Read(./**)` and `Write(./report.md)`.
+
+The inspected Claude Code 2.1.336 help does not establish full-operand matching, rejection of chains made entirely of allowed commands, or confinement of Bash writes to the report. File-tool directory restrictions apply to file tools. Admin-managed settings and managed plugin hooks are exceptions to the startup isolation. The task lists the exact operands and requires one command at a time. Guardian commands still apply their own launch, stopped-state and wake checks.
+
 ## Keep the session responsive
 
 Claude Code offers background shell commands: start long steps in the background and read the output when the completion notice arrives. Why and the blocking notice: [Keep the main session responsive](../../legion-overseer/SKILL.md#identity-and-hard-rules).

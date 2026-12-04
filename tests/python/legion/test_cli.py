@@ -122,6 +122,13 @@ def test_help_verb_lists_every_verb_and_exits_zero(capsys: pytest.CaptureFixture
         assert f"  {verb} " in output
 
 
+def test_help_lists_guardian_transfer_commands(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["help"]) == 0
+    output = capsys.readouterr().out
+    for command in ("guardian transfer", "guardian sleep", "guardian wake", "guardian conduct", "guardian notify", "channel greeted"):
+        assert f"  {command} " in output
+
+
 @pytest.mark.parametrize(
     ("words", "message"),
     [

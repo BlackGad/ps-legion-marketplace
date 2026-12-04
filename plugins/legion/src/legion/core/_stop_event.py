@@ -4,6 +4,7 @@
 
 import contextlib
 import os
+import re
 import sys
 import threading
 import time
@@ -17,7 +18,7 @@ import psutil
 
 from legion.core import _process
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import owner_path_safe, run_folder
+from legion.core._home import link_refusal, owner_path_safe, run_folder
 
 STOP_FILE = "stop"
 CHECK_SECONDS = 1.0
@@ -30,7 +31,24 @@ def stop_path(home: Path) -> Path:
     return run_folder(home) / STOP_FILE
 
 
-def stop_raised(home: Path, *, pid: int | None = None) -> bool:
+def stop_marker(home: Path, launch_id: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{32}", launch_id):
+        raise ValueError("invalid launch id; check legion status")
+    return run_folder(home) / f"{launch_id}.stop"
+
+
+def stop_requested(home: Path, launch_id: str) -> bool:
+    if not launch_id:
+        return False
+    try:
+        return stop_marker(home, launch_id).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def stop_raised(home: Path, *, pid: int | None = None, launch_id: str = "") -> bool:
+    if stop_requested(home, launch_id):
+        return True
     path = stop_path(home)
     try:
         if time.time() - path.stat().st_mtime >= STOP_VALID_SECONDS:
@@ -61,7 +79,7 @@ def registered(
         contents += f"\n{guardian}\n{repo}"
     atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
     try:
-        with watching(home, on_stop, wait_for_stop=wait_for_stop) if on_stop else contextlib.nullcontext():
+        with watching(home, on_stop, wait_for_stop=wait_for_stop, launch_id=launch_id) if on_stop else contextlib.nullcontext():
             yield
     finally:
         registration.unlink(missing_ok=True)
@@ -69,13 +87,13 @@ def registered(
 
 # Calls `on_stop` once from a helper thread when the stop file appears.
 @contextlib.contextmanager
-def watching(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool) -> Iterator[None]:
+def watching(home: Path, on_stop: Callable[[], None], *, wait_for_stop: bool, launch_id: str = "") -> Iterator[None]:
     pid = os.getpid()
     finished = threading.Event()
 
     def watch() -> None:
         while not finished.wait(CHECK_SECONDS):
-            if stop_raised(home, pid=pid):
+            if stop_raised(home, pid=pid, launch_id=launch_id):
                 on_stop()
                 return
 
@@ -231,3 +249,37 @@ def stop_all(home: Path, timeout: float = WAIT_SECONDS, poll: float = 0.2, *, up
             if alive:
                 time.sleep(min(poll, remaining))
         registered_processes = _registered_processes(home)
+
+
+# Read live Guardian registrations without pruning or hiding read failures.
+def registrations(home: Path) -> Iterator[tuple[psutil.Process, list[str]]]:
+    folder = run_folder(home)
+    if not owner_path_safe(folder, home):
+        raise OSError(link_refusal(folder))
+    try:
+        paths = sorted(folder.iterdir())
+    except FileNotFoundError:
+        return
+    except OSError:
+        raise OSError(f"{folder} cannot be read now; run this again") from None
+    for path in paths:
+        if path.suffix != ".pid":
+            continue
+        if not owner_path_safe(path, home):
+            raise OSError(link_refusal(path))
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            pid = int(lines[0])
+            if pid <= 0 or path.stem != str(pid) or len(lines) not in (1, 3, 4, 6) or not all(lines):
+                raise ValueError
+            if len(lines) != 6 or lines[3] == "member":
+                continue
+            written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+            process = psutil.Process(pid)
+            started = datetime.fromtimestamp(process.create_time(), UTC)
+            if (started <= written or _process.same_start_time(started, written)) and still_running(process):
+                yield process, lines
+        except (FileNotFoundError, psutil.NoSuchProcess):
+            continue
+        except (OSError, ValueError, IndexError, OverflowError, psutil.Error):
+            raise OSError(f"{path} cannot be read; delete it if no legion launch runs") from None

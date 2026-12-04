@@ -60,7 +60,8 @@ def test_cli_lists_every_command_from_cli_package() -> None:
     assert result.exit_code == 0, result.output
     names = {name for name, command in main.commands.items() if not command.hidden}
     assert {"install", "uninstall", "status", "setup", "help"} <= names
-    assert {line.split()[0] for line in result.output.split("Commands:")[1].splitlines() if line.strip()} == names
+    command_section = result.output.partition("Commands:\n")[2].partition("\n\n")[0]
+    assert {line.split()[0] for line in command_section.splitlines()} == names
 
 
 # repository/test_manifests.py::test_hook_commands_use_the_required_root_and_format asserts each full command line and its event; here only the exact script path must exist.

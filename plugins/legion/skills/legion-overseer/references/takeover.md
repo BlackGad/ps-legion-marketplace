@@ -18,6 +18,8 @@ If the repository has no Guardian, ask the owner to run `legion` in a terminal a
 
 If two Codex conversations share a launch, explicitly taking the lease moves it to the calling conversation. Release, dismiss and self-update require the conversation that currently owns it. If the previous overseer is still polling the same Telegram bot, the new Codex launch starts receiving Telegram messages after the previous poller stops.
 
+On a fresh wake after a [Guardian transfer](transfer.md), take the lease and read this repository's handoff and the conductor's report before continuing. If the session hook names an owed greeting, greet in that verified chat in the Guardian's voice and acknowledge it only after confirmed delivery. Follow the channel skill's sending reference for that acknowledgement.
+
 ## Lease checks
 
 Run `legion lease status` once after taking the lease at takeover and once immediately before launching a member. Continue only if it prints `yours`. Goals and backlog writes check the lease themselves.

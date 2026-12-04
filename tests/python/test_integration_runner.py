@@ -227,6 +227,7 @@ def test_steps_keep_first_repeat_order(tmp_path: Path) -> None:
         "repo-private",
         "repo-shared",
         "channel",
+        "guardian-transfer-check",
         "foundry-launch",
         "no-pwsh",
         "uninstall",

@@ -65,6 +65,36 @@ def test_a_stop_file_left_by_a_dead_update_stops_nothing(tmp_path: Path) -> None
     assert stopped == []
 
 
+def test_marker_raises_stop_only_for_its_launch_id(tmp_path: Path) -> None:
+    target = "a" * 32
+    marker = _stop_event.stop_marker(tmp_path, target)
+    assert marker == run_folder(tmp_path) / f"{target}.stop"
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    assert _stop_event.stop_requested(tmp_path, target)
+    assert _stop_event.stop_raised(tmp_path, pid=os.getpid(), launch_id=target)
+    assert not _stop_event.stop_raised(tmp_path, pid=os.getpid(), launch_id="b" * 32)
+    assert not _stop_event.stop_raised(tmp_path)
+
+
+def test_marker_of_a_dead_launch_stops_nothing_new(tmp_path: Path) -> None:
+    stopped: list[bool] = []
+    with _stop_event.registered(tmp_path, lambda: stopped.append(True), launch_id="b" * 32):
+        _stop_event.stop_marker(tmp_path, "a" * 32).touch()
+        time.sleep(0.2)
+        assert not stopped
+        _stop_event.stop_marker(tmp_path, "b" * 32).touch()
+        assert wait_for(lambda: stopped)
+
+
+def test_global_stop_still_honours_protected_pids(tmp_path: Path) -> None:
+    _stop_event.raise_stop(tmp_path, {os.getpid()})
+    assert _stop_event.stop_raised(tmp_path)
+    assert not _stop_event.stop_raised(tmp_path, pid=os.getpid(), launch_id="a" * 32)
+    _stop_event.stop_marker(tmp_path, "a" * 32).touch()
+    assert _stop_event.stop_raised(tmp_path, pid=os.getpid(), launch_id="a" * 32)
+
+
 def test_clearing_the_stop_event_twice_is_fine(tmp_path: Path) -> None:
     _stop_event.raise_stop(tmp_path)
     _stop_event.clear_stop(tmp_path)
@@ -235,3 +265,13 @@ def test_the_mcp_server_registers_and_exits_on_the_stop_event(tmp_path: Path) ->
             if stream:
                 stream.close()
     assert _stop_event.running(tmp_path) == []
+
+
+def test_malformed_registration_names_the_file_and_says_when_to_delete_it(tmp_path: Path) -> None:
+    folder = run_folder(tmp_path)
+    folder.mkdir(parents=True)
+    registration = folder / f"{os.getpid()}.pid"
+    registration.write_text(f"{os.getpid()}\nclaude\n", encoding="ascii")
+    with pytest.raises(OSError) as error:
+        list(_stop_event.registrations(tmp_path))
+    assert str(error.value) == f"{registration} cannot be read; delete it if no legion launch runs"
