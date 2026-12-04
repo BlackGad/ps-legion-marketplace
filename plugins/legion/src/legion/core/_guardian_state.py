@@ -96,13 +96,14 @@ def _launch_receiver(path: Path, pid: int, launch: Awake, launchers: set[int]) -
     if process is None:
         return False
     try:
-        if process.started_at.timestamp() > path.stat().st_mtime or int(path.read_text(encoding="utf-8")) != pid:
+        written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+        if not (process.started_at <= written or _process.same_start_time(process.started_at, written)) or int(path.read_text(encoding="utf-8")) != pid:
             return False
     except (OSError, ValueError):
         return False
     started = datetime.fromtimestamp(launch.started, UTC)
     owner = next((parent for parent in _process.ancestors(pid) if parent.pid in launchers), None)
-    return owner is not None and owner.pid == launch.pid and owner.started_at == started
+    return owner is not None and owner.pid == launch.pid and _process.same_start_time(owner.started_at, started)
 
 
 def require_clear(home: Path, *, guardians: Iterable[str], repos: Iterable[Path], channels: Iterable[Channel], allow_launch: str = "") -> None:

@@ -117,6 +117,23 @@ def test_preflight_accepts_only_the_initiator_awake(approved: tuple[Path, Path, 
             child.communicate(b"x", timeout=10)
 
 
+def test_preflight_accepts_a_receiver_written_within_clock_tolerance_of_its_start(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:
+    home, _, _ = approved
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read(1)"], stdin=subprocess.PIPE) as child:
+        try:
+            path = receiver(home, "bot.pid", child.pid)
+            started = _process.process_started_at(child.pid)
+            assert started is not None
+            os.utime(path, (started.timestamp() - 0.005, started.timestamp() - 0.005))
+            assert conduct(approved, "--check") == 0
+            assert capsys.readouterr().out.startswith("ready: keeper")
+            os.utime(path, (started.timestamp() - 5, started.timestamp() - 5))
+            assert conduct(approved, "--check") == 1
+            assert f"{path} names live process {child.pid}" in capsys.readouterr().err
+        finally:
+            child.communicate(b"x", timeout=10)
+
+
 def test_preflight_refuses_a_guardian_with_no_reachable_channel(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     home, _, data = approved
     change_rows(home, ROW | {"guardian": "recipient"})

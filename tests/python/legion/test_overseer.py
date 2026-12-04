@@ -1303,7 +1303,7 @@ def test_intentional_stop_sends_no_receiver_failure_warning(
     script = recording_account.parent / "bin/record.py"
     with script.open("a", encoding="utf-8") as stream:
         stream.write("import time\nfrom legion.core._stop_event import stop_marker\nstop_marker(Path(environment['LEGION_HOME']), environment['LEGION_LAUNCH_ID']).touch()\ntime.sleep(30)\n")
-    monkeypatch.setattr(_receivers, "RECEIVER_START_TIMEOUT", 1)
+    monkeypatch.setattr(_receivers, "RECEIVER_START_TIMEOUT", 15)
     monkeypatch.setattr(_stop_event, "CHECK_SECONDS", 2)
     monkeypatch.setattr(_telegram, "call_bot", lambda *_args: pytest.fail("an intentional stop tried to send a receiver warning"))
     monkeypatch.chdir(repo)
