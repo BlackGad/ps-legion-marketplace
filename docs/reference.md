@@ -218,7 +218,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose which account leads the overseer. Use only one channel selector form. |
 | `legion guardian transfer <g> --from <repo> --to <repo> [--check]` | Move a sleeping Guardian to an empty assignment in a prepared repository. |
 | `legion guardian transfer --channel <id> --from <giver> --to <recipient> [--check]` | Give a channel between sleeping Guardians. The recipient must have room for that kind. |
-| `legion guardian sleep <g> [--launch-id <id>]` | Stop one Guardian launch and wait for its processes and receivers to clear. |
+| `legion guardian sleep <g> [--launch-id <id>]` | Stop one Guardian launch and wait for its processes and receivers to clear. If the launch has active dispatches, it stays awake and Legion lists their IDs. |
 | `legion guardian wake <g> <repo> [--account <id>] [--report <path>]` | Launch the assigned Guardian fresh and wait for that launch to take the lease. |
 | `legion guardian conduct <brief> --account <id> <g> --from <repo> --to <repo> [--check]` | Check or dispatch an approved move from the initiating lease holder. For a give, use `--channel <id>` in place of `<g>` and pass Guardian IDs to `--from` and `--to`. |
 | `legion guardian notify <brief> farewell\|report` | Send the approved farewell once per channel attempt or the report's Result section to still-matching bindings. |

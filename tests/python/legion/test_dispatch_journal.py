@@ -151,13 +151,23 @@ def test_a_claim_before_the_deadline_runs_and_the_runner_finish_reads_done(tmp_p
 
 def test_a_killed_claimed_runner_makes_the_dispatch_lost(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     reserve(tmp_path)
-    runner = start_runner(tmp_path, "task-1", tmp_path / "never")
-    runner.kill()
-    runner.wait(timeout=30)
+    release = tmp_path / "never"
+    runner = start_runner(tmp_path, "task-1", release)
+    try:
+        row = _journal.get(tmp_path, "task-1")
+        assert row is not None
+        # On Windows the Popen PID can belong to the virtual environment's launcher.
+        claimed = psutil.Process(row["runner_pid"])
+        assert claimed.create_time() == row["runner_started"]
+        claimed.kill()
+        claimed.wait(timeout=30)
+    finally:
+        release.touch()
+        runner.wait(timeout=30)
     code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
     assert code == 4
     assert lines[0] == f"lost: task-1: runner ended without a finish; {tmp_path / 'wt'} is retired"
-    assert not _journal.finish(tmp_path, "task-1", runner.pid, "done", exit_code=0)
+    assert not _journal.finish(tmp_path, "task-1", claimed.pid, "done", exit_code=0)
 
 
 @pytest.mark.parametrize("offset", [3600, 0.1])
