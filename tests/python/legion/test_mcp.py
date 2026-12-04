@@ -12,7 +12,7 @@ from typing import Any
 import anyio
 import pytest
 from cli_runner import run
-from launcher_fakes import only_on_path
+from launcher_fakes import only_on_path, write_executable
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -26,7 +26,6 @@ from strategy_fixtures import (
 from test_limits import (
     ACCOUNTS,
     Bench,
-    write_executable,
     write_settings,
 )
 

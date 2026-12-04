@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import Mapping
 from contextlib import ExitStack
 from pathlib import Path
@@ -29,7 +30,12 @@ def _launch_error(error: Exception, *, starting_process: bool) -> str:
 
 
 def spawn_detached(command: list[str], *, cwd: Path, stdin: Path | None, stdout: Path, stderr: Path, environment: Mapping[str, str]) -> psutil.Process | None:
-    """Wait for the spawner's receipt, with None when the runner's identity is unreadable."""
+    """
+    Wait up to 10 seconds for the spawner's receipt and return its process or None.
+
+    In a Windows virtual environment, the returned process may be the interpreter
+    launcher. The runner records its own identity at claim.
+    """
     if not command:
         raise DetachError("runner command is empty")
     request = json.dumps([command, str(cwd), str(stdin) if stdin is not None else None, str(stdout), str(stderr), dict(environment)])
@@ -38,19 +44,31 @@ def spawn_detached(command: list[str], *, cwd: Path, stdin: Path | None, stdout:
             [sys.executable, "-I", "-m", "legion.core._detach"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             close_fds=True,
             creationflags=_flags(),
         )
     except (OSError, ValueError) as error:
         raise DetachError(_launch_error(error, starting_process=True)) from error
 
-    # A lost receipt leaves the runner free to report its own identity.
-    try:
-        with spawner:
-            receipt, _ = spawner.communicate(request.encode("ascii"))
-    except OSError:
+    # Windows can block while writing the request before communicate checks its timeout.
+    # Let the exchange finish in the background if the caller has to return first.
+    received: list[tuple[bytes, bytes]] = []
+
+    def read_receipt() -> None:
+        try:
+            with spawner:
+                result = spawner.communicate(request.encode("ascii"))
+        except OSError:
+            return
+        received.append(result)
+
+    reader = threading.Thread(target=read_receipt, daemon=True)
+    reader.start()
+    reader.join(10)
+    if reader.is_alive() or not received:
         return None
+    receipt, errors = received[0]
     kind, _, value = receipt.decode("utf-8", errors="replace").strip().partition(" ")
     if kind == "failed":
         raise DetachError(value)
@@ -61,6 +79,8 @@ def spawn_detached(command: list[str], *, cwd: Path, stdin: Path | None, stdout:
             return identity
         except (ValueError, psutil.Error):
             pass
+    if not kind and (spawner.returncode or 0) > 0 and (lines := errors.decode("utf-8", errors="replace").strip().splitlines()):
+        raise DetachError(lines[-1].strip())
     return None
 
 
@@ -87,7 +107,7 @@ def _spawn() -> None:
                     start_new_session=sys.platform != "win32",
                 )
             except (OSError, ValueError) as error:
-                receipt = f"failed {_launch_error(error, starting_process=True)}"
+                receipt = f"failed {_launch_error(error, starting_process=False)}"
             else:
                 receipt = f"started {runner.pid}"
     sys.stdout.buffer.write(receipt.encode("utf-8"))
