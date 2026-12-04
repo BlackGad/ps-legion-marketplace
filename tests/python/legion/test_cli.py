@@ -118,8 +118,16 @@ def test_help_verb_lists_every_verb_and_exits_zero(capsys: pytest.CaptureFixture
     assert run(["help"]) == 0
     output = capsys.readouterr().out
     assert "--home" in output
-    for verb in ("inbox", "telegram", "validate", "setup", "add", "remove", "status", "limits", "update", "uninstall", "pick", "help"):
+    for verb in ("inbox", "telegram", "validate", "setup", "add", "remove", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
         assert f"  {verb} " in output
+
+
+def test_help_offers_wait_but_no_dispatch_command(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["help"]) == 0
+    output = capsys.readouterr().out
+    assert "Wait for a dispatched member and print its result" in output
+    assert "  dispatch " not in output
+    assert "_dispatch-run" not in output
 
 
 def test_help_lists_guardian_transfer_commands(capsys: pytest.CaptureFixture[str]) -> None:

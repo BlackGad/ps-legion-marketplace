@@ -1,28 +1,12 @@
 # Run Claude Code
 
-Pass a model (`--model <named-model>`) only as [model tiers](../../legion-overseer/references/task-loop.md#model-tiers) allow; for Foundry, pass the deployment name as [Foundry routing](../../legion-overseer/references/task-loop.md#foundry-runs) says.
+Pass `model` to `dispatch` only as [model tiers](../../legion-overseer/references/task-loop.md#model-tiers) allow; for Foundry, pass the deployment name as [Foundry routing](../../legion-overseer/references/task-loop.md#foundry-runs) says.
 
-`<command>` is the [run command](../../legion-overseer/references/task-loop.md#run-command). The overseer supplies `<repo>`, `<prompt file>`, and `<report>`, all within the assigned repository or worktree. Start there and inherit the owner's environment, including user PATH and installed tools. Use a fresh process for each task; set `LEGION_ROLE=member` and `LEGION_TASK=<prompt file>` for that process only. Use the worker profile below. From `<repo>`:
+`dispatch` starts members with the plan script below; the overseer builds no command and sets no member environment. The overseer supplies the brief, report, repository and worktree, all inside the assigned repository or worktree, and the member runs unsandboxed with the owner's installed tools. Collect the result with `legion wait <id>` and close it with `dispatch_close` as [the dispatch guide](../../legion-overseer/references/task-loop.md#dispatch) says. Legion keeps the member's host boundary: follow the [member host boundary](../../legion-member/SKILL.md#host-safety), keep credentials out of briefs and logs, and stop if the unsandboxed profile cannot be applied; never fall back to a sandbox or provision tools.
 
-```sh
-LEGION_ROLE=member LEGION_TASK="<prompt file>" <command> -p --permission-mode bypassPermissions --strict-mcp-config --output-format stream-json --verbose < "<prompt file>" > "<report>.stdout.md"
-```
+`--strict-mcp-config` with no MCP config makes the member load no MCP servers: only the overseer connects channels, and a member must never start a channel plugin or any other MCP server, or two programs poll one bot and the run swallows the owner's messages. The member writes `<report>`. When it is missing, `legion wait` names the fallback file holding the member's last response. To continue after a question, dispatch again with `resume` set to that dispatch's ID, on the same account and worktree. Never resume a Claude session with another account.
 
-PowerShell 7: set `$dotLegionParent` to the overseer's [`<home>`](../../legion-overseer/references/task-loop.md#run-command). Set `$account`, `$promptText`, `$repoPath` and `$report` from the assigned task. Keep the same process environment and capture stdout in `<report>.stdout.md`.
-
-```powershell
-$promptText | & legion --home $dotLegionParent run --account $account -- -p --permission-mode bypassPermissions --strict-mcp-config --output-format stream-json --verbose > "${report}.stdout.md"
-```
-
-`--strict-mcp-config` (with no `--mcp-config`) makes the run load no MCP servers: only the overseer connects channels, and a legion run must never start a channel plugin or any other MCP server, or two programs poll one bot and the run swallows the owner's messages.
-
-Legion uses this unsandboxed profile so the member can edit, run checks and commit with the installed tools. Follow the [member host boundary](../../legion-member/SKILL.md#host-safety). Host restrictions are in the skill. Keep the account's config folder in use so Claude can load its plugin skills. Stop if the profile cannot be applied. Do not fall back to a sandbox or provision tools.
-
-The member writes `<report>`. Legion saves the usage reading from the event stream and writes the final response text to stdout. The overseer reads `<report>.stdout.md` when `<report>` is missing. For a background launch, redirect stdin from the prompt file, stdout to the fallback file and stderr to a separate task log. Close unused stdin and wait for completion. Keep credentials out of the prompt and logs.
-
-To continue a legion task after a question, use the same account and folder and add `--resume <session-id>` to the worker arguments above. Use `--continue` only when the latest session is certainly the task session. Keep the task environment and output flags, and append stdout to `<report>.stdout.md`. Never resume a Claude session with another account.
-
-For the Judge, read-only reviews and reviewer follow-ups, use the normal member recipe above from the frozen detached worktree with the read-only brief. The reviewer may run repository gates there and writes its report under ignored scratch. The brief governs reviewer conduct. The overseer verifies the checkout after the run using the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route).
+For the Judge, read-only reviews and reviewer follow-ups, dispatch with `mode` `review` from the frozen detached worktree with the read-only brief. The reviewer may run repository gates there and writes its report under ignored scratch. The brief governs reviewer conduct. The overseer verifies the checkout after the run using the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route).
 
 For interactive overseer launches with explicit account/model/argument choices and selected channels, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [takeover](../../legion-overseer/references/takeover.md) to take the lease. Install and account login steps stay in [accounts.md](accounts.md).
 
@@ -34,7 +18,7 @@ The inspected Claude Code 2.1.336 help does not establish full-operand matching,
 
 ## Keep the session responsive
 
-Claude Code offers background shell commands: start long steps in the background and read the output when the completion notice arrives. Why and the blocking notice: [Keep the main session responsive](../../legion-overseer/SKILL.md#identity-and-hard-rules).
+Claude Code offers background shell commands: after `dispatch` returns, start `legion wait <id>` in the background and read its result when the completion notice arrives. An `overdue` answer (exit 5) is not the end: check the member, then start the wait again so a notice is always pending. Start one wait per active dispatch. Exit 2 is not always an unknown ID: read its one stderr line first (see the [wait result lines](../../legion-overseer/references/task-loop.md#dispatch)). Why and the blocking notice: [Keep the main session responsive](../../legion-overseer/SKILL.md#identity-and-hard-rules).
 
 The overseer never ends a turn on a promised result unless a background command is running that will notify on completion for that result. If the result has no process (hosted CI), start a background command that waits for its terminal state, for example `gh run watch <id> --exit-status`, and read the result when notified.
 
