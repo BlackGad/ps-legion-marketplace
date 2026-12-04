@@ -5,7 +5,7 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
@@ -125,12 +125,19 @@ def stop_running(home: Path, *, updating: bool = False) -> None:
     try:
         if updating and remaining:
             _force_stop_dispatches(home, remaining)
+            remaining = {pid for pid in remaining if _pid_still_running(pid)}
         if remaining:
             ids = ", ".join(str(pid) for pid in sorted(remaining))
             raise UvToolError(f"legion is still running after {_stop_event.WAIT_SECONDS:g} seconds (process {ids}); close those sessions and run the command again")
     except BaseException:
         _stop_event.clear_stop(home)
         raise
+
+
+def _pid_still_running(pid: int) -> bool:
+    with suppress(psutil.NoSuchProcess):
+        return _stop_event.still_running(psutil.Process(pid))
+    return False
 
 
 def _force_stop_dispatches(home: Path, remaining: set[int]) -> None:
@@ -143,18 +150,15 @@ def _force_stop_dispatches(home: Path, remaining: set[int]) -> None:
                 runner = psutil.Process(pid)
                 if runner.create_time() != row.runner_started:
                     continue
-                if not _stop_event.still_running(runner):
-                    remaining.remove(pid)
-                    continue
-                _process.end_tree(runner)
-            except psutil.NoSuchProcess:
-                remaining.remove(pid)
-                continue
-            except psutil.AccessDenied:
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
             if not _stop_event.still_running(runner):
+                continue
+            # end_tree can report a failure for a descendant after ending the runner.
+            with suppress(psutil.AccessDenied, psutil.NoSuchProcess):
+                _process.end_tree(runner)
+            if not _stop_event.still_running(runner):
                 record_update_stop(home, row)
-                remaining.remove(pid)
     except (DispatchError, ValueError, psutil.Error) as error:
         raise UvToolError(str(error)) from error
 
@@ -272,7 +276,7 @@ def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, up
     if detached and rollback:
         raise UvToolError("Self-update requires a separate uv environment")
     progress("Waiting for running Legion sessions to exit...")
-    stop_running(home, updating=updating)
+    stop_running(home, updating=updating and not rollback)
     folder: Optional[Path] = None
     handed_over = False
     try:

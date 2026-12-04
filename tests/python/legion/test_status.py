@@ -41,6 +41,35 @@ def test_status_omits_dispatches_text_when_the_journal_is_missing(parity_home: t
     assert not dispatch_journal(home).exists()
 
 
+@pytest.mark.parametrize("request_json", ["{}", "[]", "{broken"])
+def test_status_reports_a_malformed_dispatch_without_losing_the_report(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str], request_json: str) -> None:
+    repo, home = parity_home
+    assert reserve(home, repo=repo)
+    path = dispatch_journal(home)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE dispatches SET request = ?", (request_json,))
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["dispatches"] == []
+    assert report["warnings"] == [f"{path} is not a readable journal; move it aside"]
+
+
+def test_status_reports_busy_when_sqlite_needs_write_access_to_recover(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = parity_home
+    assert reserve(home, repo=repo)
+
+    def recovery_required(*_args: object, **_options: object) -> sqlite3.Connection:
+        error = sqlite3.OperationalError("attempt to write a readonly database")
+        error.sqlite_errorcode = sqlite3.SQLITE_READONLY_ROLLBACK
+        raise error
+
+    monkeypatch.setattr(sqlite3, "connect", recovery_required)
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["dispatches"] == []
+    assert report["warnings"] == ["dispatch journal is busy; try again"]
+
+
 def test_status_reads_active_and_recent_dispatches_for_this_repository(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
     args = ["--home", str(home), "status"]

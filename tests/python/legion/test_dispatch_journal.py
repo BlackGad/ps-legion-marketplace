@@ -124,7 +124,8 @@ def test_an_unclaimed_row_past_its_deadline_fails_and_a_late_claim_fails(tmp_pat
     assert code == 1
     assert lines[0] == "failed: task-1: runner did not claim in time"
     assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
-    assert _journal.get(tmp_path, "task-1")["state"] == "failed"  # type: ignore[index]
+    assert (row := _journal.get(tmp_path, "task-1")) is not None
+    assert row["state"] == "failed"
 
 
 def test_a_claim_before_the_deadline_runs_and_the_runner_finish_reads_done(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

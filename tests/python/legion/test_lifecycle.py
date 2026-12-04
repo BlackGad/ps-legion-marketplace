@@ -34,8 +34,10 @@ from launcher_fakes import only_on_path
 from lease_fakes import register_launch
 from legion.cli import main
 from legion.core import _process, _stop_event
+from legion.core._apply import apply
 from legion.core._home import create_guardian
 from legion.services.dispatch import _journal
+from legion.services.lifecycle import _lifecycle
 from legion.services.repository._repository import write_guardian
 
 REPO = Path(__file__).resolve().parents[3]
@@ -272,8 +274,8 @@ def test_update_warns_about_each_active_dispatch_before_asking(lifecycle: Lifecy
     assert not _stop_event.stop_path(lifecycle.home).exists()
 
 
-@pytest.mark.parametrize("reused_pid", [False, True])
-def test_update_force_stops_only_the_recorded_dispatch_process_tree(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, reused_pid: bool) -> None:
+@pytest.mark.parametrize("scenario", ["plain", "reused-pid", "self-update", "denied-child"])
+def test_update_force_stops_only_the_recorded_dispatch_process_tree(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
     home = lifecycle.home
     worktree = home / "wt"
     worktree.mkdir()
@@ -286,9 +288,21 @@ from legion.core import _stop_event
 
 home, ready, observed = map(Path, sys.argv[1:])
 with _stop_event.registered(home, account=('claude-a', 'claude', 'member')):
-    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(90)'])
+    child_script = '''
+import os, sys, time
+from pathlib import Path
+from legion.core import _stop_event
+with _stop_event.registered(Path(sys.argv[1])):
+    flag = Path(sys.argv[2])
+    flag.write_text(str(os.getpid()), encoding='utf-8')
+    time.sleep(90)
+'''
+    child_ready = ready.with_suffix('.child')
+    child = subprocess.Popen([sys.executable, '-c', child_script, str(home), str(child_ready)])
+    while not child_ready.is_file() or not child_ready.stat().st_size:
+        time.sleep(0.01)
     marker = ready.with_suffix('.tmp')
-    marker.write_text(f'{os.getpid()} {child.pid}', encoding='utf-8')
+    marker.write_text(f'{os.getpid()} {child_ready.read_text(encoding="utf-8")}', encoding='utf-8')
     marker.replace(ready)
     while not ready.with_name('release').exists():
         if _stop_event.stop_raised(home) and not observed.exists():
@@ -310,22 +324,42 @@ with _stop_event.registered(home, account=('claude-a', 'claude', 'member')):
         child = psutil.Process(child_pid)
         assert reserve(home, "working")
         started = dispatch_process.create_time()
-        assert _journal.claim(home, "working", pid, started - 10 if reused_pid else started)
+        assert _journal.claim(home, "working", pid, started - 10 if scenario == "reused-pid" else started)
+        before = _journal.get(home, "working")
         monkeypatch.setattr(_stop_event, "WAIT_SECONDS", 0.5)
-        result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes", code=1 if reused_pid else 0)
+        if scenario == "denied-child":
+            terminate = psutil.Process.terminate
+
+            def deny_child(process: psutil.Process) -> None:
+                if process == child:
+                    raise psutil.AccessDenied(process.pid)
+                terminate(process)
+
+            monkeypatch.setattr(psutil.Process, "terminate", deny_child)
+            monkeypatch.setattr(_process, "STOP_SECONDS", 0.2)
+
+        if scenario == "self-update":
+            # Exercise replacement with a runner that appeared after the worker's session preflight.
+            output: list[str] = []
+            plan = _lifecycle.plan(home, "update", source=str(lifecycle.source), self_update=True)
+            assert apply(plan, yes=True, say=output.append, errors=_lifecycle.ERRORS).exit_code == 1
+            assert any("legion is still running after 0.5 seconds (process" in line and str(pid) in line for line in output)
+        else:
+            result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes", code=int(scenario == "reused-pid"))
+            if scenario == "reused-pid":
+                assert "legion is still running" in result.output
         assert observed.exists()
         row = _journal.get(home, "working")
-        assert row is not None
-        if reused_pid:
-            assert "legion is still running" in result.output
+        if scenario in ("reused-pid", "self-update"):
+            assert row == before
             assert _stop_event.still_running(dispatch_process)
             assert _stop_event.still_running(child)
-            assert row["state"] == "running"
         else:
             runner.wait(timeout=5)
             assert not _stop_event.still_running(dispatch_process)
             assert not _stop_event.still_running(child)
-            assert (row["state"], row["reason"]) == ("stopped", "force-stopped by legion update")
+            result = lifecycle.invoke("wait", "working", "--timeout", "0", code=3)
+            assert "stopped: working: force-stopped by legion update" in result.output
             assert read_json(lifecycle.uv)["version"] == lifecycle.version
         assert worktree.is_dir()
         assert not _stop_event.stop_path(home).exists()

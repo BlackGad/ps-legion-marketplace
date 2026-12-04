@@ -21,7 +21,6 @@ from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.services.lifecycle._catalog import load_catalog
 from legion.core._home import (
-    dispatch_journal,
     legion_home,
     same_path,
     scan_guardians,
@@ -158,8 +157,6 @@ def channel_token_warnings(home: Path, settings: PersonalisationSettings | None)
 
 def _dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[DispatchStatus]:
     try:
-        if not dispatch_journal(home).exists():
-            return []
         if shutil.which("git") is not None:
             with suppress(OSError, RepositoryError):
                 repo = code_root(repo)
