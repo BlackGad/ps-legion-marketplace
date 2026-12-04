@@ -26,6 +26,7 @@ from mcp_protocol_fake import Connection
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._stop_event import stop_marker, stop_path
+from legion.services.dispatch import _journal
 
 if sys.platform == "win32":
     import _winapi
@@ -260,29 +261,48 @@ def test_mcp_dispatch_refuses_a_missing_account_executable(dispatch: DispatchBen
     assert "target needed: claude-a" in reason
 
 
-def test_approved_update_force_stops_an_unregistered_runner_and_retires_its_worktree(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("finishes_during_stop", [False, True], ids=["unregistered", "finishes-during-stop"])
+def test_approved_update_force_stops_an_unregistered_runner_and_retires_its_worktree(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, finishes_during_stop: bool) -> None:
     ready = dispatch.temp / "unregistered-runner"
     release = dispatch.temp / "release"
     script = """
 import os, sys, time
 from pathlib import Path
 
-ready, release = map(Path, sys.argv[1:])
+ready, release, *finish_home = map(Path, sys.argv[1:])
 marker = ready.with_suffix('.tmp')
 marker.write_text(str(os.getpid()), encoding='utf-8')
 marker.replace(ready)
 while not release.exists():
     time.sleep(0.02)
+if finish_home:
+    from legion.services.dispatch import _journal
+
+    _journal.finish(finish_home[0], "first", os.getpid(), "done", exit_code=0)
 """
-    with subprocess.Popen([sys.executable, "-c", script, str(ready), str(release)]) as barrier:
+    command = [sys.executable, "-c", script, str(ready), str(release)]
+    if finishes_during_stop:
+        command.append(str(dispatch.home))
+    with subprocess.Popen(command) as barrier:
         try:
             dispatch.wait_for_file(ready)
             pid = int(ready.read_text(encoding="utf-8"))
             receipt = dispatch.start("first", server=dispatch.fake_server("spawner", f"started {pid}"))
             assert receipt["state"] == "starting"
             assert not (_home.run_folder(dispatch.home) / f"{pid}.pid").exists()
-            with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-                db.execute("UPDATE dispatches SET claim_by = 0 WHERE id = 'first'")
+            if finishes_during_stop:
+                assert _journal.claim(dispatch.home, "first", pid, psutil.Process(pid).create_time())
+
+                def finish_runner(process: psutil.Process) -> None:
+                    # Let the runner attempt its journal write during termination.
+                    assert process.pid == pid
+                    release.touch()
+                    assert barrier.wait(timeout=5) == 0
+
+                monkeypatch.setattr(psutil.Process, "terminate", finish_runner)
+            else:
+                with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
+                    db.execute("UPDATE dispatches SET claim_by = 0 WHERE id = 'first'")
 
             source = dispatch.repo.parent / "source"
             root = Path(__file__).resolve().parents[3]
@@ -313,9 +333,9 @@ while not release.exists():
 
             barrier.wait(timeout=5)
             result = dispatch.wait("first", "0")
-            assert result.returncode == 3
+            assert result.returncode == 3, result.stdout
             assert "stopped: first: force-stopped by legion update" in result.stdout
-            dispatch.refuse("next", "is retired after")
+            dispatch.refuse("next", "is retired after stopped dispatch first")
         finally:
             release.touch()
 

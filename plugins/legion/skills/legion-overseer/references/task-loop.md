@@ -54,7 +54,7 @@ Call `dispatch` with `id` (a new name for each run), `account`, `mode` (`build` 
 
 ## Dispatches and updates
 
-Each dispatch registers its runner, so an update's global stop reaches it. Run `legion update --dry-run` first: it is the preview that names every active dispatch, and it carries those warnings whenever the update plan has changes (an up-to-date Legion prints none). Relay the warnings to the owner and ask for the yes, because the approved update force-ends runners that do not stop in time and records them `stopped`. The approved update runs as [the update skill](../../legion-update/SKILL.md) says; on Windows the owner runs it in a terminal outside the session. A dispatch force-stopped by an update retires its worktree: at [takeover](takeover.md#reconcile-running-work), collect its evidence and dispatch afresh in a new worktree from the task file under a new ID. An overseer restart never stops members.
+Each dispatch registers its runner, so an update's global stop reaches it. Run `legion update --dry-run` first: it is the preview that names every active dispatch, and it carries those warnings whenever the update plan has changes (an up-to-date Legion prints none). Relay the warnings to the owner and ask for the yes, because the approved update records surviving dispatches as `stopped` before attempting to end their runner trees. The approved update runs as [the update skill](../../legion-update/SKILL.md) says; on Windows the owner runs it in a terminal outside the session. A dispatch force-stopped by an update retires its worktree: at [takeover](takeover.md#reconcile-running-work), collect its evidence and dispatch afresh in a new worktree from the task file under a new ID. An overseer restart never stops members.
 
 ## Default routing
 

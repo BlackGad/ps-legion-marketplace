@@ -191,13 +191,12 @@ def _force_stop_dispatches(home: Path) -> set[int]:
         if runner.pid in protected:
             remaining.add(runner.pid)
             continue
-        # A descendant may survive even after the runner ends, so retire that worktree.
+        # Record the stop before signalling so the runner cannot overwrite the outcome.
+        record_update_stop(home, row)
         with suppress(psutil.AccessDenied, psutil.NoSuchProcess):
             _process.end_tree(runner)
         if _stop_event.still_running(runner):
             remaining.add(runner.pid)
-        else:
-            record_update_stop(home, row)
     return remaining
 
 
