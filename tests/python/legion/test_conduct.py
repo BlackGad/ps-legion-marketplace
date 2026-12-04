@@ -1,3 +1,4 @@
+import inspect
 import json
 import os
 import shlex
@@ -259,16 +260,14 @@ def test_conductor_argv_per_tool(approved: tuple[Path, Path, dict[str, Any]], to
     write_brief(path, data)
     brief = _conduct.read_brief(home, path)
     task = brief.folder / "task.md"
-    command, environment = _conduct.conductor_command(home, agent("conductor", home / "config", tool), brief, task, model="route")
+    command, environment = _conduct.conductor_command(home, agent("conductor", home / "config", tool), brief, task)
     assert command[:9] == [sys.executable, "-m", "legion.cli", "--home", str(home), "run", "--account", "conductor", "--"]
     args = command[9:]
     prompt = "Read task.md in the working directory and follow the approved Guardian transfer instructions."
     if tool == "claude":
-        assert args[:14] == [
+        assert args[:12] == [
             "-p",
             prompt,
-            "--model",
-            "route",
             "--restricted",
             "--safe-mode",
             "--strict-mcp-config",
@@ -281,7 +280,7 @@ def test_conductor_argv_per_tool(approved: tuple[Path, Path, dict[str, Any]], to
             "--allowedTools",
         ]
         assert args[-2:] == ["Read(./**)", "Write(./report.md)"]
-        allowed = [shlex.split(rule.removeprefix("Bash(").removesuffix(")")) for rule in args[14:-2]]
+        allowed = [shlex.split(rule.removeprefix("Bash(").removesuffix(")")) for rule in args[12:-2]]
         expected = [["legion", "status"], ["legion", "guardian", "sleep", "keeper", "--launch-id", LAUNCH]]
         for left, right in ((data["from"], data["to"]), (data["to"], data["from"])):
             transfer = ["legion", "guardian", "transfer", "keeper", "--from", left, "--to", right]
@@ -291,20 +290,22 @@ def test_conductor_argv_per_tool(approved: tuple[Path, Path, dict[str, Any]], to
         expected.extend(["legion", "guardian", "notify", str(path), mode] for mode in ("farewell", "report"))
         assert allowed == expected
     elif tool == "codex":
-        assert args == ["--ask-for-approval", "never", "exec", "--ignore-user-config", "--cd", str(brief.folder), "--skip-git-repo-check", "--model", "route", prompt]
+        assert args == ["exec", "--dangerously-bypass-approvals-and-sandbox", "--ignore-user-config", "--cd", str(brief.folder), "--skip-git-repo-check", prompt]
         foundry = Provider.model_validate({"kind": "foundry", "endpoint": "https://example.invalid", "default": "route", "deployments": [{"name": "route"}]})
         account = agent("conductor", home / "config", tool).model_copy(update={"provider": foundry})
-        routed, _ = _conduct.conductor_command(home, account, brief, task, model="route")
+        routed, _ = _conduct.conductor_command(home, account, brief, task)
         assert routed[9:] == [argument for argument in args if argument != "--ignore-user-config"]
     elif tool == "copilot":
-        assert args[:10] == ["-C", str(brief.folder), "-p", prompt, "-s", "--disable-builtin-mcps", "--no-custom-instructions", "--model", "route", "--allow-tool"]
-        assert list(args[9::2]) == ["--allow-tool"] * 10
-        assert args[10] == "shell(legion status)"
+        assert args[:7] == ["-C", str(brief.folder), "-p", prompt, "-s", "--disable-builtin-mcps", "--no-custom-instructions"]
+        assert args[7::2] == ["--allow-tool"] * 11
+        assert args[8] == "shell(legion status)"
+        assert args[-1] == f"write({brief.report.as_posix()})"
     else:
         assert args == [prompt]
     assert environment["LEGION_ROLE"] == "member"
     assert environment["LEGION_TASK"] == str(task)
     assert "LEGION_LAUNCH_ID" not in environment
+    assert "model" not in inspect.signature(_conduct.conductor_command).parameters
 
 
 @pytest.mark.parametrize("character", [";", "&&", '"', "\n", "\0", "*"])

@@ -26,9 +26,9 @@ For interactive overseer launches with explicit account/model/argument choices a
 
 ## Guardian conductor
 
-Legion starts `codex --ask-for-approval never exec --cd "<brief folder>" --skip-git-repo-check` with a prompt directing Codex to `task.md`. An explicit model route uses `--model`. Approval prompts are disabled subject to sandbox and policy. Subscription launches add `--ignore-user-config`, which skips the user config while retaining the authentication home. Foundry launches need the account config for provider routing and authentication. Project and managed settings may still apply.
+Legion starts `codex exec --dangerously-bypass-approvals-and-sandbox --cd "<brief folder>" --skip-git-repo-check` and directs Codex to `task.md`. The launch runs unsandboxed with approval prompts disabled. Subscription launches add `--ignore-user-config` while retaining the authentication home. Foundry launches need the account config for provider routing and authentication. Project and managed settings may still apply.
 
-The inspected Codex CLI 0.172.0 help does not provide invocation-wide MCP or plugin isolation, an exact command allow list, unconditional chaining refusal, brief-only reads, or report-only writes. The available read-only sandbox blocks the state changes, and writable-root options grant whole directories. The final-message option writes at exit and cannot supply the in-session report that wake reads. The task specifies the exact operands and report scope, and Guardian commands apply their own launch, stopped-state and wake checks.
+Codex enforces no conductor controls. The conductor relies on the task contract for tool use, exact commands, and file access. Guardian commands independently apply their launch, stopped-state and wake checks.
 
 ## Keep the session responsive
 

@@ -27,9 +27,9 @@ For interactive overseer launches with explicit account/model/argument choices a
 
 ## Guardian conductor
 
-Legion starts `copilot -C "<brief folder>" -p "<task pointer>" -s --disable-builtin-mcps --no-custom-instructions` and supplies one `--allow-tool` shell rule for each approved command. The prompt directs Copilot to `task.md`. An explicit model route uses `--model`. Prompt mode denies actions that need approval unless a permission rule or assisted approval covers them. The MCP flag disables the built-ins, and the instructions flag suppresses custom instruction files.
+Legion starts `copilot -C "<brief folder>" -p "<task pointer>" -s --disable-builtin-mcps --no-custom-instructions` and supplies one `--allow-tool` shell rule for each approved command. The prompt directs Copilot to `task.md`. Prompt mode denies actions that need approval unless a permission rule or assisted approval covers them. The MCP flag disables the built-ins, and the instructions flag suppresses custom instruction files.
 
-The inspected Copilot CLI 1.0.118 help offers per-name MCP disabling and general permission rules. It does not establish global isolation from configured MCP servers and installed plugins, exact full-operand matching, rejection of chains of approved commands, brief-only reads, or report-only writes alongside legitimate transfer writes. The task specifies the exact operands and report scope, and Guardian commands apply their own launch, stopped-state and wake checks.
+Legion uses `--allow-tool 'write(<absolute report path>)'` for Copilot's file-edit tools. The unscoped `write` rule covers all file writes. The inspected help does not establish global isolation from configured MCP servers and installed plugins, exact full-operand matching, rejection of chains of approved commands, brief-only reads, or a shell write restriction. The task supplies the exact operands and limits writes to the report. Guardian commands apply their launch, stopped-state and wake checks.
 
 ## Keep the session responsive
 

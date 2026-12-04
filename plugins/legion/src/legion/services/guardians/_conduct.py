@@ -297,15 +297,13 @@ def _render_task(brief: Brief) -> str:
     )
 
 
-def conductor_command(home: Path, agent: Agent, brief: Brief, task: Path, *, model: str | None = None) -> tuple[list[str], dict[str, str]]:
+def conductor_command(home: Path, agent: Agent, brief: Brief, task: Path) -> tuple[list[str], dict[str, str]]:
     prompt = "Read task.md in the working directory and follow the approved Guardian transfer instructions."
-    model_args = ["--model", model] if model else []
     if agent.tool == "claude":
         rules = [*(f"Bash({command})" for command in _commands(brief)), "Read(./**)", "Write(./report.md)"]
         args = [
             "-p",
             prompt,
-            *model_args,
             "--restricted",
             "--safe-mode",
             "--strict-mcp-config",
@@ -321,10 +319,10 @@ def conductor_command(home: Path, agent: Agent, brief: Brief, task: Path, *, mod
     elif agent.tool == "codex":
         # Foundry's provider and authentication command live in the account config.
         config = ["--ignore-user-config"] if agent.provider is None else []
-        args = ["--ask-for-approval", "never", "exec", *config, "--cd", str(brief.folder), "--skip-git-repo-check", *model_args, prompt]
+        args = ["exec", "--dangerously-bypass-approvals-and-sandbox", *config, "--cd", str(brief.folder), "--skip-git-repo-check", prompt]
     elif agent.tool == "copilot":
         rules = [word for command in _commands(brief) for word in ("--allow-tool", f"shell({command})")]
-        args = ["-C", str(brief.folder), "-p", prompt, "-s", "--disable-builtin-mcps", "--no-custom-instructions", *model_args, *rules]
+        args = ["-C", str(brief.folder), "-p", prompt, "-s", "--disable-builtin-mcps", "--no-custom-instructions", *rules, "--allow-tool", f"write({brief.report.as_posix()})"]
     else:
         args = [prompt]
     command = [sys.executable, "-m", "legion.cli", "--home", str(home), "run", "--account", agent.id, "--", *args]

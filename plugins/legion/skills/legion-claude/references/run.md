@@ -28,7 +28,7 @@ For interactive overseer launches with explicit account/model/argument choices a
 
 ## Guardian conductor
 
-Legion starts a fresh `-p` run in the brief folder and directs Claude to `task.md`. It passes `--restricted --safe-mode --strict-mcp-config`, supplies no MCP config, and selects `--tools Bash,Read,Write`. The `dontAsk` permission mode and `--permission-prompts none` deny requests that would prompt. The allow rules name each approved Bash command in full, plus `Read(./**)` and `Write(./report.md)`. An explicit model route uses `--model`.
+Legion starts a fresh `-p` run in the brief folder and directs Claude to `task.md`. It passes `--restricted --safe-mode --strict-mcp-config`, supplies no MCP config, and selects `--tools Bash,Read,Write`. The `dontAsk` permission mode and `--permission-prompts none` deny requests that would prompt. The allow rules name each approved Bash command in full, plus `Read(./**)` and `Write(./report.md)`.
 
 The inspected Claude Code 2.1.336 help does not establish full-operand matching, rejection of chains made entirely of allowed commands, or confinement of Bash writes to the report. File-tool directory restrictions apply to file tools. Admin-managed settings and managed plugin hooks are exceptions to the startup isolation. The task lists the exact operands and requires one command at a time. Guardian commands still apply their own launch, stopped-state and wake checks.
 
