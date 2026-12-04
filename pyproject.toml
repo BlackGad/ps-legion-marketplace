@@ -182,7 +182,7 @@ suppress-none-returning = true
 [tool.pyright]
 typeCheckingMode = "standard"
 pythonVersion = "3.12"
-include = ["plugins/legion/src", "plugins/legion/hooks", "tests/python", "tests/integration", "tools"]
+include = ["plugins/legion/src", "plugins/legion/hooks", "tests/python", "tests/integration", "tools", "plugins/legion/skills"]
 extraPaths = ["plugins/legion/src"]
 exclude = ["**/__pycache__", "**/node_modules", "**/.*"]
 
