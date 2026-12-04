@@ -37,3 +37,7 @@ Codex gets no completion notice, so ending the turn ends the watch. Before waiti
 ## Taking the overseer lease
 
 Open the repository with `legion`, then follow [takeover](../../legion-overseer/references/takeover.md). Legion checks the launch and conversation together, including when shell commands run through a shared app server.
+
+## Dispatch plan
+
+`plan.py` in this skill folder holds the words of a Codex member run. Legion runs it with `python -I`, the request JSON `{brief, report, worktree, model, resume}` on stdin (absolute paths) and the worktree as working folder, and reads `{args, stdin, fallback}` from stdout. It uses the standard library only, never starts the tool and never sees credentials; bad input exits nonzero with one stderr line. Change the run's arguments there and in `tests/python/legion/test_dispatch_plans.py`.
