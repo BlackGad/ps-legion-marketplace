@@ -183,6 +183,49 @@ def get(home: Path, id: str) -> Row | None:
     return row
 
 
+def append_call(home: Path, id: str, caller: str, outcome: str, reason: str | None = None) -> None:
+    with _transaction(home) as connection:
+        assert connection is not None
+        connection.execute("INSERT INTO calls (at, id, caller, outcome, reason) VALUES (?, ?, ?, ?, ?)", (time.time(), id, caller, outcome, reason))
+
+
+def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return None
+        row = connection.execute(
+            """SELECT id, state FROM dispatches WHERE worktree_key = ?
+               AND (state = 'lost' OR (state IN ('starting', 'running') AND (? = 'build' OR mode = 'build')))
+               ORDER BY state != 'lost', requested_at, id LIMIT 1""",
+            (key, mode),
+        ).fetchone()
+    return (row["id"], row["state"]) if row else None
+
+
+def reserved_outputs(home: Path) -> set[Path]:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return set()
+        rows = connection.execute("SELECT request FROM dispatches WHERE state IN ('starting', 'running')").fetchall()
+    outputs = set()
+    for row in rows:
+        request = json.loads(row["request"])
+        outputs.update(Path(request[key]) for key in ("report", "stdout", "log", "fallback"))
+    return outputs
+
+
+def fail_unclaimed(home: Path, id: str, reason: str) -> None:
+    with _transaction(home) as connection:
+        assert connection is not None
+        connection.execute("UPDATE dispatches SET state = 'failed', ended_at = ?, reason = ? WHERE id = ? AND state = 'starting'", (time.time(), reason, id))
+
+
+def record_spawn_identity(home: Path, id: str, pid: int, started: float) -> None:
+    with _transaction(home) as connection:
+        assert connection is not None
+        connection.execute("UPDATE dispatches SET runner_pid = ?, runner_started = ? WHERE id = ? AND state = 'starting'", (pid, started, id))
+
+
 # Insert the row `starting`. False when the ID already has a row (the caller then reads it).
 # The request record carries what a dashboard shows: where the work is, its paths, who runs it and who asked. `launch` adds what the runner needs.
 def reserve(

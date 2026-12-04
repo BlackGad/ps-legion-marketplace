@@ -117,16 +117,12 @@ def test_an_unclaimed_row_past_its_deadline_fails_and_a_late_claim_fails(tmp_pat
     reserve(tmp_path, claim_seconds=-1)
     me = psutil.Process()
     assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
-    row = _journal.get(tmp_path, "task-1")
-    assert row is not None
-    assert row["state"] == "starting"
+    assert _journal.get(tmp_path, "task-1")["state"] == "starting"  # type: ignore[index]
     code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
     assert code == 1
     assert lines[0] == "failed: task-1: runner did not claim in time"
     assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
-    row = _journal.get(tmp_path, "task-1")
-    assert row is not None
-    assert row["state"] == "failed"
+    assert _journal.get(tmp_path, "task-1")["state"] == "failed"  # type: ignore[index]
 
 
 def test_a_claim_before_the_deadline_runs_and_the_runner_finish_reads_done(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -155,18 +151,23 @@ def test_a_claim_before_the_deadline_runs_and_the_runner_finish_reads_done(tmp_p
 
 def test_a_killed_claimed_runner_makes_the_dispatch_lost(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     reserve(tmp_path)
-    runner = start_runner(tmp_path, "task-1", tmp_path / "never")
-    # On Windows the spawned PID can be the venv launcher, so kill the runner identity recorded at claim.
-    row = _journal.get(tmp_path, "task-1")
-    assert row is not None
-    recorded = psutil.Process(row["runner_pid"])
-    recorded.kill()
-    recorded.wait(timeout=30)
-    runner.wait(timeout=30)
+    release = tmp_path / "never"
+    runner = start_runner(tmp_path, "task-1", release)
+    try:
+        row = _journal.get(tmp_path, "task-1")
+        assert row is not None
+        # On Windows the Popen PID can belong to the virtual environment's launcher.
+        claimed = psutil.Process(row["runner_pid"])
+        assert claimed.create_time() == row["runner_started"]
+        claimed.kill()
+        claimed.wait(timeout=30)
+    finally:
+        release.touch()
+        runner.wait(timeout=30)
     code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
     assert code == 4
     assert lines[0] == f"lost: task-1: runner ended without a finish; {tmp_path / 'wt'} is retired"
-    assert not _journal.finish(tmp_path, "task-1", runner.pid, "done", exit_code=0)
+    assert not _journal.finish(tmp_path, "task-1", claimed.pid, "done", exit_code=0)
 
 
 @pytest.mark.parametrize("offset", [3600, 0.1])
@@ -248,9 +249,7 @@ def test_a_claim_waiting_on_a_lock_past_its_deadline_fails(tmp_path: Path) -> No
     finally:
         releaser.join()
         holder.close()
-    row = _journal.get(tmp_path, "task-1")
-    assert row is not None
-    assert row["state"] == "starting"
+    assert _journal.get(tmp_path, "task-1")["state"] == "starting"  # type: ignore[index]
 
 
 def test_a_corrupt_journal_is_one_distinct_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -308,9 +307,7 @@ def test_a_claim_without_a_usable_start_time_is_refused_before_any_change(tmp_pa
     reserve(tmp_path)
     with pytest.raises(_journal.DispatchError, match="start time is unreadable"):
         _journal.claim(tmp_path, "task-1", os.getpid(), started)
-    row = _journal.get(tmp_path, "task-1")
-    assert row is not None
-    assert row["state"] == "starting"
+    assert _journal.get(tmp_path, "task-1")["state"] == "starting"  # type: ignore[index]
 
 
 def test_a_running_row_with_no_recorded_identity_reads_as_lost(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

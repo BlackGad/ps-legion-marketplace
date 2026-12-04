@@ -1,0 +1,366 @@
+"""Plan a member run, then admit and start it under the dispatch and lease locks."""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Literal
+
+from filelock import FileLock, Timeout
+from pydantic import BaseModel, Field
+
+from legion.core import _guardian_state, _home, _settings_io, _stop_event
+from legion.core._detach import DetachError, spawn_detached
+from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
+from legion.core._plugin import PLUGIN_ROOT
+from legion.core._run import hidden_creation_flags, is_member, launch_environment
+from legion.core._settings_models import NAME_PATTERN, Agent
+from legion.services.dispatch import _journal
+from legion.services.dispatch._journal import DispatchError
+from legion.services.limits import AccountLimits, limits
+from legion.services.limits.limit_probes import LimitsError
+from legion.services.repository import _lease
+
+
+class Request(BaseModel):
+    id: str = Field(pattern=f"^{NAME_PATTERN}$", max_length=64)
+    account: str = Field(pattern=f"^{NAME_PATTERN}$")
+    mode: Literal["build", "review"]
+    brief: Path
+    report: Path
+    repo: Path
+    worktree: Path
+    model: str | None = None
+    commit: str | None = None
+    resume: str | None = Field(default=None, pattern=f"^{NAME_PATTERN}$", max_length=64)
+    expected_minutes: int | None = Field(default=None, gt=0)
+    task: str | None = Field(default=None, pattern=r"^[^\r\n]+$")
+
+
+class Receipt(BaseModel):
+    id: str
+    state: str
+    runner_pid: int | None
+    account: str
+    tool: str
+    model: str | None
+    report: str
+    fallback: str
+    stdout: str
+    log: str
+    limits: AccountLimits
+    skip: bool
+
+
+class _Plan(BaseModel, extra="forbid", strict=True):
+    args: list[str]
+    stdin: Literal["brief", "none"]
+    fallback: str
+
+
+class _RefusalError(DispatchError):
+    """A dispatch call that can still be audited in the journal."""
+
+
+@contextmanager
+def dispatch_lock(home: Path) -> Iterator[None]:
+    path = _home.run_folder(home) / "dispatch.lock"
+    if not _home.owner_path_safe(path, home):
+        raise _RefusalError(_home.link_refusal(path))
+    try:
+        with FileLock(path, timeout=10):
+            yield
+    except Timeout:
+        raise _RefusalError("another dispatch is being admitted; try again") from None
+
+
+def selected_account(home: Path, id: str) -> Agent | None:
+    return next((agent for agent in _settings_io.load(home).agents if agent.id == id), None)
+
+
+def fingerprint(home: Path, agent: Agent) -> list[str | None]:
+    folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
+    provider = hashlib.sha256(agent.provider.model_dump_json().encode("utf-8")).hexdigest() if agent.provider else None
+    return [agent.tool, provider, os.path.normcase(str(folder))]
+
+
+def member_environment(brief: Path) -> dict[str, str]:
+    environment = launch_environment()
+    environment.pop(LAUNCH_ID, None)
+    environment.pop("CODEX_THREAD_ID", None)
+    environment.update(LEGION_ROLE="member", LEGION_TASK=str(brief))
+    return environment
+
+
+def _normalize(request: Request) -> Request:
+    lexical_root = _home.full_path(request.worktree)
+    worktree = _home.resolve_directory(lexical_root)
+    paths = {"repo": _home.resolve_directory(request.repo), "worktree": worktree}
+    for name, path in (("brief", request.brief), ("report", request.report)):
+        absolute = _home.full_path(path)
+        # Resolve the worktree alias while keeping every component beneath it for the link check.
+        paths[name] = worktree / absolute.relative_to(lexical_root) if _home.is_under(absolute, lexical_root) else absolute
+    return request.model_copy(update=paths)
+
+
+def _plan(agent: Agent, request: Request, session: str | None) -> _Plan:
+    script = PLUGIN_ROOT / "skills" / f"legion-{agent.tool}" / "plan.py"
+    if not script.is_file():
+        raise _RefusalError(f"{agent.tool} plan is missing")
+    environment = {"PYTHONUTF8": "1"}
+    if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
+        environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    payload = request.model_dump(mode="json", include={"brief", "report", "worktree", "model"})
+    payload["resume"] = session
+    failure = f"{agent.tool} plan failed"
+    try:
+        result = subprocess.run(
+            [sys.executable, "-I", str(script)],
+            input=json.dumps(payload).encode("ascii"),
+            capture_output=True,
+            cwd=request.worktree,
+            env=environment,
+            timeout=10,
+            creationflags=hidden_creation_flags(),
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise _RefusalError(f"{failure}: timed out") from None
+    except OSError as error:
+        raise _RefusalError(f"{failure}: {error}") from None
+    if result.returncode:
+        lines = result.stderr.decode("utf-8", errors="replace").splitlines()
+        detail = "".join(char if char.isprintable() else " " for char in lines[0][:200]) if lines else f"exit {result.returncode}"
+        raise _RefusalError(f"{failure}: {detail}")
+    try:
+        return _Plan.model_validate_json(result.stdout)
+    except ValueError:
+        raise _RefusalError(f"{failure}: invalid plan") from None
+
+
+def _git(worktree: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    command = shutil.which("git")
+    if command is None:
+        raise _RefusalError("Git is needed to check the dispatch worktree")
+    environment = os.environ.copy()
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX"):
+        environment.pop(name, None)
+    try:
+        return subprocess.run(
+            [command, "-C", str(worktree), *arguments],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            env=environment,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=10,
+            creationflags=hidden_creation_flags(),
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise _RefusalError(f"could not check Git worktree {worktree}") from None
+
+
+def _git_dirs(worktree: Path) -> tuple[Path, Path, Path]:
+    result = _git(worktree, "rev-parse", "--show-toplevel", "--git-common-dir", "--absolute-git-dir")
+    lines = result.stdout.splitlines()
+    if result.returncode or len(lines) != 3:
+        raise _RefusalError(f"{worktree} is not a Git worktree")
+    top, common, git_dir = (_home.resolve_directory(worktree / line) for line in lines)
+    return top, common, git_dir
+
+
+def review_unchanged(worktree: Path, commit: str) -> bool:
+    head = _git(worktree, "rev-parse", "HEAD")
+    status = _git(worktree, "status", "--porcelain", "--untracked-files=all")
+    return head.returncode == 0 and head.stdout.strip() == commit and status.returncode == 0 and not status.stdout
+
+
+def _check_worktree(home: Path, request: Request, key: str) -> None:
+    top, common, git_dir = _git_dirs(request.worktree)
+    if not _home.same_path(top, request.worktree):
+        raise _RefusalError(f"{request.worktree} is not the Git worktree root")
+    _, repo_common, _ = _git_dirs(request.repo)
+    if not _home.same_path(common, repo_common):
+        raise _RefusalError(f"{request.worktree} is not a worktree of {request.repo}")
+    if request.mode == "build" and _home.same_path(git_dir, common):
+        raise _RefusalError("builds run in a linked worktree; create one with git worktree add")
+    _journal.reconcile(home)
+    if conflict := _journal.worktree_conflict(home, key, request.mode):
+        id, state = conflict
+        if state == "lost":
+            raise _RefusalError(f"{request.worktree} is retired after lost dispatch {id}; recover in a fresh worktree")
+        raise _RefusalError(f"{request.worktree} has active dispatch {id}")
+    if request.mode == "review":
+        if not request.commit:
+            raise _RefusalError("review dispatches require --commit")
+        if _git(request.worktree, "symbolic-ref", "-q", "HEAD").returncode != 1 or not review_unchanged(request.worktree, request.commit):
+            raise _RefusalError("reviews need a clean, detached worktree at the requested commit")
+    elif request.commit is not None:
+        raise _RefusalError("build dispatches do not accept --commit")
+
+
+def _outputs(home: Path, request: Request, plan: _Plan) -> tuple[Path, Path, Path, Path]:
+    temp = request.worktree / ".legion" / "temp"
+    report = request.report
+    stdout, log, last = (report.with_name(report.name + suffix) for suffix in (".stdout.md", ".log", ".last.md"))
+    fallback = Path(plan.fallback)
+    if fallback not in (report, stdout, last) or any("\0" in arg for arg in plan.args):
+        raise _RefusalError("invalid dispatch plan")
+    outputs = (report, stdout, log, fallback)
+    for path in dict.fromkeys((request.brief, *outputs)):
+        if not _home.is_under(path, temp):
+            raise _RefusalError(f"{path} must be inside {temp}")
+        if not _home.owner_path_safe(path, request.worktree):
+            raise _RefusalError(_home.link_refusal(path))
+    if not request.brief.is_file():
+        raise _RefusalError(f"brief is not a file: {request.brief}")
+    reserved = _journal.reserved_outputs(home)
+    for path in dict.fromkeys(outputs):
+        if _home.same_path(path, request.brief) or path.exists():
+            raise _RefusalError(f"output exists: {path}")
+        if path in reserved:
+            raise _RefusalError(f"output is reserved by an active dispatch: {path}")
+    return outputs
+
+
+def _receipt(row: _journal.Row, *, skip: bool) -> Receipt:
+    request, launch = json.loads(row["request"]), json.loads(row["launch"])
+    metadata = {key: request[key] for key in ("account", "tool", "model", "report", "fallback", "stdout", "log")}
+    return Receipt.model_validate({**metadata, "id": row["id"], "state": row["state"], "runner_pid": row["runner_pid"], "limits": launch["limits"], "skip": skip})
+
+
+def _repeat(request: Request, row: _journal.Row) -> Receipt:
+    previous = json.loads(row["request"])
+    launch = json.loads(row["launch"])
+    for key, value in request.model_dump(exclude={"id"}).items():
+        stored = launch.get(key) if key in ("resume", "commit") else previous.get(key)
+        if isinstance(value, Path) and isinstance(stored, str) and _home.same_path(value, Path(stored)):
+            continue
+        if value != stored:
+            raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
+    return _receipt(row, skip=True)
+
+
+def _spawn(home: Path, request: Request, plan: _Plan, stdout: Path, log: Path) -> None:
+    for path in (stdout, log):
+        try:
+            with path.open("xb"):
+                pass
+        except FileExistsError:
+            reason = f"output exists: {path}"
+        except OSError as error:
+            reason = f"runner did not start: could not open output {path}: {error}"
+        else:
+            continue
+        _journal.fail_unclaimed(home, request.id, reason)
+        raise _RefusalError(reason)
+    try:
+        runner = spawn_detached(
+            [sys.executable, "-I", "-m", "legion.cli", "--home", str(home), "_dispatch-run", request.id],
+            cwd=request.worktree,
+            stdin=request.brief if plan.stdin == "brief" else None,
+            stdout=stdout,
+            stderr=log,
+            environment=member_environment(request.brief),
+        )
+    except (DetachError, OSError) as error:
+        detail = str(error)
+        reason = detail if detail.startswith("this host does not let a run outlive it:") else f"runner did not start: {detail}"
+        _journal.fail_unclaimed(home, request.id, reason)
+        raise _RefusalError(reason) from None
+    if runner is not None:
+        _journal.record_spawn_identity(home, request.id, runner.pid, runner.create_time())
+
+
+def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, session: str | None, launch_id: str, caller: str) -> Receipt:
+    key = os.path.normcase(str(request.worktree))
+    _check_worktree(home, request, key)
+    bound_account = fingerprint(home, agent)
+    if request.resume:
+        prior = _journal.get(home, request.resume)
+        if prior is None or not session or prior["session_id"] != session or prior["worktree_key"] != key or json.loads(prior["launch"]).get("fingerprint") != bound_account:
+            raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account and worktree")
+    report, stdout, log, fallback = _outputs(home, request, plan)
+    (reading,) = limits(home, [request.account], ping=False)
+    created = _journal.reserve(
+        home,
+        request.id,
+        repo=str(request.repo),
+        worktree=str(request.worktree),
+        worktree_key=key,
+        brief=str(request.brief),
+        task=request.task,
+        report=str(report),
+        stdout=str(stdout),
+        log=str(log),
+        fallback=str(fallback),
+        temp=str(request.worktree / ".legion" / "temp"),
+        account=request.account,
+        tool=agent.tool,
+        model=request.model,
+        mode=request.mode,
+        caller=caller,
+        launch_id=launch_id,
+        expected_minutes=request.expected_minutes,
+        launch={"args": plan.args, "fingerprint": bound_account, "commit": request.commit, "resume": request.resume, "limits": reading.model_dump(mode="json")},
+    )
+    if created:
+        _spawn(home, request, plan, stdout, log)
+    row = _journal.get(home, request.id)
+    assert row is not None
+    return _receipt(row, skip=False) if created else _repeat(request, row)
+
+
+def start(home: Path, request: Request, *, codex_thread: str | None, transport: Literal["mcp", "cli"]) -> Receipt:
+    launch_id = os.environ.get(LAUNCH_ID, "")
+    launch = read_guardian_launch(home, launch_id)
+    caller = launch.guardian if launch else ""
+    try:
+        if is_member(os.environ):
+            raise _RefusalError("a member cannot dispatch another member")
+        request = _normalize(request)
+        preflight_error: Exception | None = None
+        plan, agent, session = None, None, None
+        try:
+            agent = selected_account(home, request.account)
+            if agent is None:
+                raise _RefusalError(f"unknown account '{request.account}'")
+            if request.resume and (prior := _journal.get(home, request.resume)):
+                session = prior["session_id"]
+            plan = _plan(agent, request, session)
+        except (DispatchError, _settings_io.SettingsError, OSError, ValueError) as error:
+            preflight_error = error
+        with dispatch_lock(home):
+            if row := _journal.get(home, request.id):
+                receipt = _repeat(request, row)
+                _journal.append_call(home, request.id, caller, "skip")
+                return receipt
+            if preflight_error is not None:
+                raise preflight_error
+            assert plan is not None
+            assert agent is not None
+            if not (request.repo / ".git").exists():
+                raise _RefusalError("dispatch requires the overseer lease for the repository")
+            with _lease.guard(request.repo):
+                thread = codex_thread or (os.environ.get("CODEX_THREAD_ID") if transport == "cli" else None)
+                lease = _lease.state(request.repo, codex_thread=thread, require_codex_thread=True)
+                if transport == "mcp" and lease.lease is not None and lease.lease.tool == "codex" and not thread:
+                    raise _RefusalError("the Codex thread of this call is unknown; use legion dispatch from the shell")
+                if lease.state != "yours":
+                    raise _RefusalError("dispatch requires the overseer lease for the repository")
+                _guardian_state.require_no_update(home)
+                if _stop_event.stop_requested(home, launch_id):
+                    raise _RefusalError("this Guardian launch is stopping; dispatch from its next launch")
+                receipt = _reserve_and_spawn(home, request, agent, plan, session, launch_id, caller)
+                _journal.append_call(home, request.id, caller, "skip" if receipt.skip else "reserved")
+                return receipt
+    except (_RefusalError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, LimitsError, OSError, ValueError) as error:
+        reason = " ".join(str(error).split())
+        _journal.append_call(home, request.id, caller, "refused", reason)
+        raise DispatchError(reason) from None

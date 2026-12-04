@@ -15,6 +15,7 @@ from typing import Any
 import psutil
 import pytest
 from cli_runner import run
+from dispatch_fakes import reserve
 from filelock import FileLock
 from launcher_fakes import agent
 from settings_fakes import save_settings
@@ -28,6 +29,7 @@ from legion.core import (
 from legion.core._lease_record import Lease, lease_path
 from legion.core._settings_models import Channel, PersonalisationSettings
 from legion.services.channels import _overseer
+from legion.services.dispatch import _journal
 from legion.services.repository import _lease, _repository
 
 GUARDIAN = "fixture"
@@ -123,6 +125,20 @@ def test_sleep_repeat_skips(prepared: tuple[Path, Path], capsys: pytest.CaptureF
     for _ in range(2):
         assert guardian(home, "sleep", GUARDIAN) == 0
         assert capsys.readouterr().out == f"skip: sleep {GUARDIAN} (already asleep)\n"
+
+
+@pytest.mark.parametrize("claimed", [False, True])
+def test_sleep_refuses_active_dispatch_without_writing_stop_marker(prepared: tuple[Path, Path], capsys: pytest.CaptureFixture[str], claimed: bool) -> None:
+    home, repo = prepared
+    with running_guardian(home, repo) as (launcher, _, launch_id):
+        assert reserve(home, "active-dispatch", repo=repo, launch_id=launch_id)
+        if claimed:
+            runner = psutil.Process()
+            assert _journal.claim(home, "active-dispatch", runner.pid, runner.create_time())
+        assert guardian(home, "sleep", GUARDIAN) == 1
+        assert capsys.readouterr().err == f"{GUARDIAN} has active dispatches (active-dispatch); wait for them, then run this again\n"
+        assert launcher.poll() is None
+        assert not _stop_event.stop_marker(home, launch_id).exists()
 
 
 def test_sleep_refuses_other_launch_id_and_leaves_replacement_running(prepared: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
