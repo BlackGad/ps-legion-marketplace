@@ -34,7 +34,7 @@ Suggest a goal once if a milestone needs several specs, parts that could ship se
 
 For any agent tool operation, read the selected account's tool skill. Stop if that tool skill is missing; do not guess commands or capabilities. Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)); every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 
-This planner owns the tracked workflow. Activate only on the owner's request in an orchestrated repo; member mode disables this skill. Load `legion-personalisation` and notes, then repository context using [takeover.md](references/takeover.md). Use installed method skills for design, TDD, debugging, and review content when present. Dispatch through the selected tool skill; legion members follow `legion-member` and its report format.
+This planner owns the tracked workflow. Activate only on the owner's request in an orchestrated repo; member mode disables this skill. Load `legion-personalisation` and notes, then repository context using [takeover.md](references/takeover.md). Use installed method skills for design, TDD, debugging, and review content when present. Dispatch with the `dispatch` MCP tool, wait with `legion wait` as the selected tool skill's "Keep the session responsive" says, and close the dispatch once collected; legion members follow `legion-member` and its report format.
 
 Follow [pending results](references/pending-results.md) for every promised future outcome, including workers, hosted checks and external jobs.
 
@@ -55,7 +55,7 @@ Follow [pending results](references/pending-results.md) for every promised futur
 ## Take over and advance
 
 1. Check the mode. A Legion-launched session may oversee on request, with or without a channel. For a requested destination, follow [communication.md](references/communication.md). Name the chosen account before an authorized relaunch.
-2. Take the lease, then read the handoff and recent commits and reconcile running legion rows using [takeover.md](references/takeover.md). Report status after checking every row. Save the reconciled handoff before new dispatch or milestone questions.
+2. Take the lease, then read the handoff and recent commits and reconcile the status dispatches list and the running legion rows using [takeover.md](references/takeover.md). Report status after checking every row. Save the reconciled handoff before new dispatch or milestone questions.
 3. Follow the chosen work size above. Use [task-loop.md](references/task-loop.md) for tasks, [lanes.md](references/lanes.md) for independent milestone work, [reviews.md](references/reviews.md) for independent reviews, and [communication.md](references/communication.md) for updates and questions (a stop for the owner opens with its [waiting gate](references/communication.md#waiting-gate)). Prompt templates live in [prompts/](references/prompts/).
 4. Consult `legion-knowledge` at research, when planning, when a backlog item is added or a milestone is named or started, after two failed attempts or a familiar failure. Reflect uses only its own row in [milestone-flow.md](references/milestone-flow.md), never this consultation. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
 5. Before ending, confirm the handoff reflects the actual stage, no completed row remains “running,” fixed steps used indexed scripts, and the lease is released only when the owner ends overseer work or hands over, not while waiting for the owner.
@@ -75,4 +75,4 @@ If repo configuration is missing, load `legion-repository`; if owner personalisa
 - [ ] Lease and all running rows were checked; the handoff records the exact next action.
 - [ ] Milestone stages and questions have write-ahead records. Ad hoc records hold only durable information. Pre-lease questions wrote nothing.
 - [ ] I [read the owner notes and the Guardian's profile again](#reread-notes) before each dispatch, resume and review round, and wrote the routing line.
-- [ ] Dispatch uses routing and tool skills; reports are reviewed before delivery.
+- [ ] Dispatch uses routing and the `dispatch` tool; reports are reviewed before delivery, and each collected dispatch is closed.

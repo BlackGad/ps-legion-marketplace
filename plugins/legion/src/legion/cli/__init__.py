@@ -899,7 +899,7 @@ def _finite_seconds(_context: click.Context, _parameter: click.Parameter, value:
     return value
 
 
-@main.command("wait", help="Collect the result of a dispatched member")
+@main.command("wait", help="Wait for a dispatched member and print its result")
 @click.argument("dispatch_id")
 @click.option("--timeout", type=click.FloatRange(min=0), callback=_finite_seconds, help="stop waiting after this many seconds")
 @click.pass_context

@@ -20,7 +20,7 @@ flowchart LR
         Hook["Session-start hook"] -.->|mode and context| Overseer["Overseer agent<br/>follows skills"]
     end
 
-    Overseer -->|legion run --account| Members["Member sessions<br/>other accounts and CLIs"]
+    Overseer -->|dispatch MCP tool| Members["Member sessions<br/>other accounts and CLIs"]
     Members -->|commits in a worktree| Repo[("Code repository")]
     Members -->|report file| Overseer
     Overseer -->|review, then pull request| Repo
@@ -68,7 +68,7 @@ What must stay true: members can read goals and backlog. The strategy service re
 
 Each account is its own config folder under `~/.legion/agents/<id>`, selected through the CLI's config variable, so several logins of one CLI live side by side. Each CLI is described by a `tool.json` next to its skill (command, config variable, plugin commands, install hints), which is how the Python code stays the same for every host.
 
-`legion run --account <id>` starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. For members it also saves usage readings from the output.
+The account launcher (`legion run --account <id>`) starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. For members it also saves usage readings from the output. Member work reaches it through the `dispatch` tool, whose detached runner uses the same launcher with the arguments from the tool skill's plan script; overseers do not build these commands.
 
 The account launcher watches the global update stop and the stop marker for its launch ID. It checks both before starting receivers and again before spawning the client. It emits one stop reason for an update or a Guardian transfer, then uses the same process-tree shutdown path. Receiver supervisors and launch-result reporting observe the launch marker too.
 
@@ -130,7 +130,7 @@ Why: one code path for every platform, and each host keeps owning its plugin reg
 
 The MCP `dispatch` tool runs admission in a worker thread in the server process. After the worker starts, admission continues through call cancellation. The detached runner owns execution and records its outcome in the home journal. A Codex lease uses the request's thread ID.
 
-`legion wait` collects the result. The MCP `dispatch_close` tool reconciles the run and records `closed_at` for terminal rows in a transaction. Status reads active and unclosed finished dispatches for the repository without reconciling the journal. Closed rows retain their outcomes, and a lost run still retires its worktree path. [Running sessions and the stop event](docs/reference.md#running-sessions-and-the-stop-event)
+`legion wait` collects the result and stays a command because a background command is the only way a host tells the overseer a run ended. The MCP `dispatch_close` tool reconciles the run and records `closed_at` for terminal rows in a transaction. It is open to any overseer session and refuses members, by design: closing only marks a collected result, so it needs no lease. Status reads active and unclosed finished dispatches for the repository without reconciling the journal, so a restarted overseer finds its running dispatches there. Closed rows retain their outcomes, and a lost run still retires its worktree path. Dispatch routing stays with the overseer under the owner's notes; code checks only the account, lease and paths. Timeouts, the update's force-stop of active dispatches and recovery are in the reference under [running sessions and the stop event](docs/reference.md#running-sessions-and-the-stop-event).
 
 ## Key decisions and trade-offs
 

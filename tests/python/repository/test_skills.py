@@ -73,12 +73,13 @@ def test_tool_skills_keep_owner_approval_and_resume_constraints(tool: str) -> No
     run = read(f"{folder}/run.md")
     install = read(f"{folder}/install.md")
     assert re.search(r"owner.*log in|owner.*login", accounts, re.IGNORECASE)
-    assert re.search(r"same account and folder|same account.*repository folder", run, re.IGNORECASE)
+    assert re.search(r"same account and worktree", run, re.IGNORECASE)
     assert "--yes" in install
     if tool != "copilot":
         assert "SHA-256" in install
         assert re.search(r"vendor|checksum|integrity", install, re.IGNORECASE)
-    assert "normal member recipe" in run
+    assert "dispatch with `mode` `review`" in run
+    assert "legion wait <id>" in run
     assert "reviews.md#frozen-review-route" in run
 
 
