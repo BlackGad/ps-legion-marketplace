@@ -28,7 +28,7 @@ If Legion reports an unreadable lease, run `legion lease take` and check the lea
 
 ## Reconcile running work
 
-Start with the `dispatches` list from status. For each active dispatch, resume waiting with `legion wait <id>` without launching it again. For recently finished dispatches, check the handoff for results already collected and use the journal ID to collect any outstanding result. A dispatch force-stopped by an update keeps its worktree available for resuming work.
+Start with the `dispatches` list from status. For each active dispatch, resume waiting with `legion wait <id>` without launching it again. For finished dispatches that are still open, check the handoff and use the journal ID to collect any outstanding result. Once the result is collected, call `dispatch_close` with its ID. A dispatch force-stopped by an update keeps its worktree available for resuming work.
 
 For each `Legion running` row, check in this order:
 

@@ -43,7 +43,8 @@ def _is_holder(lease: Lease, codex_thread: str | None, *, require_codex_thread: 
         return False
     if lease.tool != "codex":
         return True
-    thread = codex_thread or os.environ.get("CODEX_THREAD_ID")
+    # An empty string explicitly says the caller has no request thread.
+    thread = os.environ.get("CODEX_THREAD_ID") if codex_thread is None else codex_thread
     if not thread:
         return not require_codex_thread
     return lease.session == thread

@@ -9,7 +9,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, Field
@@ -32,9 +32,15 @@ from legion.services.limits.limit_probes import LimitsError
 from legion.services.repository import _lease
 
 
+DispatchId = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$", max_length=64)]
+AccountName = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
+ExpectedMinutes = Annotated[int, Field(gt=0)]
+TaskTitle = Annotated[str, Field(pattern=r"^[^\r\n]+$")]
+
+
 class Request(BaseModel):
-    id: str = Field(pattern=f"^{NAME_PATTERN}$", max_length=64)
-    account: str = Field(pattern=f"^{NAME_PATTERN}$")
+    id: DispatchId
+    account: AccountName
     mode: Literal["build", "review"]
     brief: Path
     report: Path
@@ -42,9 +48,9 @@ class Request(BaseModel):
     worktree: Path
     model: str | None = None
     commit: str | None = None
-    resume: str | None = Field(default=None, pattern=f"^{NAME_PATTERN}$", max_length=64)
-    expected_minutes: int | None = Field(default=None, gt=0)
-    task: str | None = Field(default=None, pattern=r"^[^\r\n]+$")
+    resume: DispatchId | None = None
+    expected_minutes: ExpectedMinutes | None = None
+    task: TaskTitle | None = None
 
 
 class Receipt(BaseModel):
@@ -204,11 +210,11 @@ def _check_worktree(home: Path, request: Request, key: str) -> None:
         raise _RefusalError(f"{request.worktree} has active dispatch {id}")
     if request.mode == "review":
         if not request.commit:
-            raise _RefusalError("review dispatches require --commit")
+            raise _RefusalError("review dispatches require commit")
         if _git(request.worktree, "symbolic-ref", "-q", "HEAD").returncode != 1 or not review_unchanged(request.worktree, request.commit):
             raise _RefusalError("reviews need a clean, detached worktree at the requested commit")
     elif request.commit is not None:
-        raise _RefusalError("build dispatches do not accept --commit")
+        raise _RefusalError("build dispatches do not accept commit")
 
 
 def _outputs(home: Path, request: Request, plan: _Plan) -> tuple[Path, Path, Path, Path]:
@@ -323,7 +329,7 @@ def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, 
     return _receipt(row, skip=False) if created else _repeat(request, row)
 
 
-def start(home: Path, request: Request, *, codex_thread: str | None, transport: Literal["mcp", "cli"]) -> Receipt:
+def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
     launch_id = os.environ.get(LAUNCH_ID, "")
     launch = read_guardian_launch(home, launch_id)
     caller = launch.guardian if launch else ""
@@ -354,10 +360,9 @@ def start(home: Path, request: Request, *, codex_thread: str | None, transport: 
             if not (request.repo / ".git").exists():
                 raise _RefusalError("dispatch requires the overseer lease for the repository")
             with _lease.guard(request.repo):
-                thread = codex_thread or (os.environ.get("CODEX_THREAD_ID") if transport == "cli" else None)
-                lease = _lease.state(request.repo, codex_thread=thread, require_codex_thread=True)
-                if transport == "mcp" and lease.lease is not None and lease.lease.tool == "codex" and not thread:
-                    raise _RefusalError("the Codex thread of this call is unknown; use legion dispatch from the shell")
+                lease = _lease.state(request.repo, codex_thread=codex_thread or "")
+                if lease.lease is not None and lease.lease.tool == "codex" and not codex_thread:
+                    raise _RefusalError("the Codex thread of this call is unknown; retry from a Codex MCP client that sends threadId")
                 if lease.state != "yours":
                     raise _RefusalError("dispatch requires the overseer lease for the repository")
                 _guardian_state.require_no_update(home)

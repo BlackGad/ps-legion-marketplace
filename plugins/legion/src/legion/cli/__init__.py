@@ -302,7 +302,7 @@ def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> 
     _run_lifecycle(context, "purge" if purge else "uninstall", yes, dry_run=dry_run)
 
 
-@main.command("mcp", help="Serve status, saved account limits, goals and backlog over MCP stdio; goals and backlog can also be changed there")
+@main.command("mcp", help="Serve status, limits, strategy and member dispatch tools over MCP stdio")
 @click.pass_context
 def mcp_command(context: click.Context) -> None:
     try:
@@ -1009,42 +1009,6 @@ def guardian_notify(context: click.Context, brief: Path, what: Literal["farewell
             context.exit(1)
 
     _report_lines(context, send, (_conduct.ConductError, GuardianStateError, SettingsError, OSError, ValueError))
-
-
-@main.command("dispatch", help="Start a member in a detached runner")
-@click.argument("dispatch_id")
-@click.option("--account", required=True)
-@click.option("--mode", type=click.Choice(["build", "review"]), required=True)
-@click.option("--repo", type=click.Path(path_type=Path), required=True)
-@click.option("--worktree", type=click.Path(path_type=Path), required=True)
-@click.option("--brief", type=click.Path(path_type=Path), required=True)
-@click.option("--report", type=click.Path(path_type=Path), required=True)
-@click.option("--model")
-@click.option("--commit")
-@click.option("--resume")
-@click.option("--expected-minutes", type=click.IntRange(min=1))
-@click.option("--task", help="one-line task title for the journal")
-@click.option("--json", "as_json", is_flag=True)
-@click.pass_context
-def dispatch_command(context: click.Context, dispatch_id: str, as_json: bool, **inputs: Any) -> None:
-    from legion.services.dispatch import DispatchError, Request, start
-    from legion.services.limits import report_lines
-
-    try:
-        request = Request(id=dispatch_id, **inputs)
-        receipt = start(_home.legion_home(context.meta["session_home"]), request, codex_thread=None, transport="cli")
-    except (DispatchError, ValueError, OSError) as error:
-        click.echo(" ".join(str(error).split()), err=True)
-        context.exit(2)
-        return
-    if as_json:
-        click.echo(receipt.model_dump_json())
-    elif receipt.skip:
-        click.echo(f"skip: dispatch {receipt.id} (already done)")
-    else:
-        click.echo(f"starting: {receipt.id} on {receipt.account} (runner {receipt.runner_pid or 'pending'}, log {receipt.log})")
-        for line in report_lines([receipt.limits]):
-            click.echo(line)
 
 
 @main.command("_dispatch-run", hidden=True)

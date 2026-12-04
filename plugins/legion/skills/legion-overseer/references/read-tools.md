@@ -4,6 +4,8 @@ Use the `status` and `limits` tools on the plugin's `legion` MCP server for stru
 
 Status shows `accounts` and `outlanders` separately. Outlanders are the default folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
 
+Status lists this repository's active dispatches and finished dispatches until you close them. Start a member with the `dispatch` MCP tool while holding the repository lease. If the call disconnects, repeat it with the same ID and inputs. Collect the result with `legion wait <id>`, then call `dispatch_close` with its ID. [Dispatch inputs and results](../../../../../AI.md#mcp-tools)
+
 Read `legion limits` before dispatch. It shows live members per account, how much of each window was left at the last reading, and the age of that reading. JSON and MCP return `running`, `observed_at`, and each window's `used` and `left`. Pass an explicit, nonempty account list for JSON and MCP. For ordinary limits requests, infer the intended account scope from the request, the roster and the owner's notes so the owner can ask in plain words. Honor exclusions and ask only about scope or consent that remains unresolved. Unknown readings stay unknown.
 
 Follow the [dispatch checklist](task-loop.md#dispatch-checklist) before using `legion limits --id <id> --ping`. Its default timeout is 120 seconds. The ping sends a real prompt in a disposable folder, consumes quota and may be billable. Legion cleans up the working folder when the probe ends. Codex leaves a session record. Foundry's explicit check runs `az account get-access-token` and tests authentication only.

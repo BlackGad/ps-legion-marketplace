@@ -27,7 +27,7 @@ CREATE TABLE dispatches (
   worktree_key TEXT NOT NULL, mode TEXT NOT NULL, caller TEXT NOT NULL,
   requested_at REAL NOT NULL, claim_by REAL NOT NULL, state TEXT NOT NULL,
   runner_pid INTEGER, runner_started REAL, child_pid INTEGER,
-  started_at REAL, ended_at REAL, exit_code INTEGER, reason TEXT, session_id TEXT, checkout TEXT
+  started_at REAL, ended_at REAL, exit_code INTEGER, reason TEXT, session_id TEXT, checkout TEXT, closed_at REAL
 );
 CREATE INDEX dispatches_worktree ON dispatches (worktree_key, state);
 CREATE TABLE calls (seq INTEGER PRIMARY KEY, at REAL NOT NULL, id TEXT, caller TEXT, outcome TEXT NOT NULL, reason TEXT);
@@ -69,7 +69,7 @@ def _journal_path(home: Path) -> Path:
         raise
 
 
-def read_dispatches(home: Path, *, repo: Path | None = None, finished_since: float | None = None) -> list[Dispatch]:
+def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: bool = False) -> list[Dispatch]:
     path = _journal_path(home)
     if not path.exists():
         return []
@@ -79,9 +79,12 @@ def read_dispatches(home: Path, *, repo: Path | None = None, finished_since: flo
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version == 0 and not connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
                 return []
-            if version != FORMAT_VERSION:
+            if not _current_format(connection, version):
                 raise DispatchError(f"{path} has another format; move it aside")
-            rows = connection.execute("SELECT * FROM dispatches WHERE state IN ('starting', 'running') OR ended_at >= ? ORDER BY requested_at, id", (finished_since,)).fetchall()
+            query = "SELECT * FROM dispatches WHERE state IN ('starting', 'running')"
+            if include_finished:
+                query += " OR closed_at IS NULL"
+            rows = connection.execute(query + " ORDER BY requested_at, id").fetchall()
     except sqlite3.DatabaseError as error:
         # A read-only reader cannot recover a rollback journal left by a crashed writer.
         if getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY:
@@ -173,9 +176,13 @@ def _prepare(home: Path, path: Path, *, create: bool) -> bool:
     return True
 
 
+def _current_format(connection: sqlite3.Connection, version: int) -> bool:
+    return version == FORMAT_VERSION and connection.execute("SELECT 1 FROM pragma_table_info('dispatches') WHERE name = 'closed_at'").fetchone() is not None
+
+
 def _check_format(connection: sqlite3.Connection, path: Path) -> None:
     version = connection.execute("PRAGMA user_version").fetchone()[0]
-    if version == FORMAT_VERSION:
+    if _current_format(connection, version):
         return
     has_tables = connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
     if version != 0 or has_tables:
@@ -335,7 +342,7 @@ def record_update_stop(home: Path, dispatch: Dispatch) -> None:
             )
 
 
-# Admission and wait both call this. The process probes run outside the write transaction; each update then names the state, PID and creation time it read.
+# Process probes run outside the write transaction; each update names the state, PID and creation time it read.
 def reconcile(home: Path) -> None:
     with _transaction(home, create=False) as connection:
         if connection is None:
@@ -354,6 +361,21 @@ def reconcile(home: Path) -> None:
                 "UPDATE dispatches SET state = 'lost', ended_at = ? WHERE id = ? AND state = 'running' AND runner_pid IS ? AND runner_started IS ?",
                 (now, row["id"], row["runner_pid"], row["runner_started"]),
             )
+
+
+def close_dispatch(home: Path, id: str) -> str:
+    reconcile(home)
+    with _transaction(home, create=False) as connection:
+        row = connection.execute("SELECT state, closed_at FROM dispatches WHERE id = ?", (id,)).fetchone() if connection is not None else None
+        if row is None:
+            raise DispatchError(f"unknown dispatch {id}")
+        if row["state"] in ACTIVE:
+            raise DispatchError(f"dispatch {id} is still {row['state']}")
+        if row["closed_at"] is not None:
+            return f"skip: dispatch {id} (already closed)"
+        assert connection is not None
+        connection.execute("UPDATE dispatches SET closed_at = ? WHERE id = ?", (time.time(), id))
+    return f"closed: dispatch {id}"
 
 
 # An identity that was never recorded, NoSuchProcess (ZombieProcess included) or another creation time counts as gone; any other error leaves the row.

@@ -1,5 +1,4 @@
 import shutil
-import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Literal, Optional
@@ -160,7 +159,7 @@ def _dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[Dispat
         if shutil.which("git") is not None:
             with suppress(OSError, RepositoryError):
                 repo = code_root(repo)
-        rows = read_dispatches(home, repo=repo, finished_since=time.time() - 24 * 60 * 60)
+        rows = read_dispatches(home, repo=repo, include_finished=True)
     except (OSError, ValueError, DispatchError) as error:
         warnings.append(str(error))
         return []

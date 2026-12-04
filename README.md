@@ -50,7 +50,9 @@ The installer shows its plan and asks before it changes anything. Then:
 
 Add more subscriptions the same way whenever you like.
 
-Run `legion status` to see your Guardians, where they're awake, and which Guardian this repository is assigned to. It also shows the repository's active dispatches and those that finished in the last 24 hours.
+Run `legion status` to see your Guardians, where they're awake, and which Guardian this repository is assigned to. It also shows the repository's active dispatches and finished dispatches until the overseer closes them.
+
+The overseer starts members with the `dispatch` MCP tool, collects results with `legion wait`, and marks collected dispatches closed with `dispatch_close`. [Member dispatches](docs/reference.md#member-dispatches)
 
 ## How work flows
 
