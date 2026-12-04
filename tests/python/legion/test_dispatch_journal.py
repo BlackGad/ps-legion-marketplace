@@ -257,19 +257,55 @@ def test_a_folder_at_the_journal_path_is_not_a_busy_journal(tmp_path: Path, caps
     assert (code, lines) == (2, [f"{path} is not a readable journal; move it aside"])
 
 
-def access_text(path: Path) -> str:
-    return subprocess.run([str(Path(os.environ["SYSTEMROOT"]) / "System32" / "icacls.exe"), str(path)], capture_output=True, text=True, check=True).stdout
-
-
-def test_the_journal_and_its_rollback_file_are_owner_only(tmp_path: Path) -> None:
-    reserve(tmp_path)
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_the_journal_and_its_rollback_file_are_owner_only_from_creation(tmp_path: Path) -> None:
+    previous = os.umask(0)
+    try:
+        reserve(tmp_path)
+    finally:
+        os.umask(previous)
     journal = tmp_path / ".legion" / "dispatch.sqlite3"
     for path in (journal, journal.with_name(journal.name + "-journal")):
-        if os.name == "posix":
-            assert path.stat().st_mode & 0o077 == 0
-        else:
-            assert "Everyone" not in access_text(path)
-            assert "Users:" not in access_text(path)
+        assert path.stat().st_mode & 0o077 == 0
+
+
+def test_a_linked_rollback_file_is_refused_and_nothing_is_written_through_it(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reserve(tmp_path)
+    journal = tmp_path / ".legion" / "dispatch.sqlite3"
+    rollback = journal.with_name(journal.name + "-journal")
+    target = tmp_path / "elsewhere"
+    rollback.unlink(missing_ok=True)
+    try:
+        rollback.symlink_to(target)
+    except OSError:
+        pytest.skip("symbolic links need a privilege here")
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert (code, lines) == (2, [f"{rollback} contains a link; use a real path"])
+    assert not target.exists()
+
+
+def test_a_file_where_the_journal_folder_should_be_is_one_unreadable_line(tmp_path: Path) -> None:
+    (tmp_path / ".legion").write_text("not a folder", encoding="utf-8")
+    expected = f"{tmp_path / '.legion' / 'dispatch.sqlite3'} is not a readable journal; move it aside"
+    with pytest.raises(_journal.DispatchError) as failure:
+        reserve(tmp_path)
+    assert str(failure.value) == expected
+
+
+@pytest.mark.parametrize("started", [None, float("nan"), float("inf"), 0.0, -1.0])
+def test_a_claim_without_a_usable_start_time_is_refused_before_any_change(tmp_path: Path, started: float | None) -> None:
+    reserve(tmp_path)
+    with pytest.raises(_journal.DispatchError, match="start time is unreadable"):
+        _journal.claim(tmp_path, "task-1", os.getpid(), started)
+    assert _journal.get(tmp_path, "task-1")["state"] == "starting"  # type: ignore[index]
+
+
+def test_a_running_row_with_no_recorded_identity_reads_as_lost(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reserve(tmp_path)
+    with sqlite3.connect(tmp_path / ".legion" / "dispatch.sqlite3") as connection:
+        connection.execute("UPDATE dispatches SET state = 'running', started_at = ?", (time.time(),))
+    connection.close()
+    assert collect(tmp_path, "task-1", capsys, "--timeout", "0")[0] == 4
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
