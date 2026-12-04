@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import runpy
@@ -51,8 +52,8 @@ def gate_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GateTools:
 def test_gate_runs_ci_commands_in_order(gate_tools: GateTools, capsys: pytest.CaptureFixture[str]) -> None:
     run_gate, calls, environments, pwsh = gate_tools
     jobs = job_blocks((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))
-    python_commands = re.findall(r"(?m)^      - run: (\S[^\n]+)$", jobs["python"])
-    expected = [shlex.split(command) for command in python_commands]
+    python_commands = re.findall(r"(?m)^ +(?:- )?(?:run: )?(uv run [^\n]+)$", jobs["python"])
+    expected = [shlex.split(command.removesuffix(" @pytestArgs")) for command in python_commands]
     assert len(expected) == 4
     assert run_gate() == 0
     assert calls == expected
@@ -78,6 +79,52 @@ def test_gate_passes_pytest_arguments_and_stops_on_failure(gate_tools: GateTools
     assert all(all(env[name] == value for name, value in custom_env.items()) for env in environments)
     assert all(os.environ[name] == value for name, value in custom_env.items())
     assert capsys.readouterr().out.splitlines()[-1] == f"FAILED at pytest (exit 17) in {REPO}"
+
+
+def test_python_matrix_has_two_windows_shards_and_distinct_artifacts() -> None:
+    jobs = job_blocks((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))
+    python = jobs["python"]
+    assert re.findall(r"(?m)^          - os: (\S+)(?:\n            shard: (\d+))?$", python) == [
+        ("ubuntu-24.04", ""),
+        ("macos-15", ""),
+        ("windows-2025", "1"),
+        ("windows-2025", "2"),
+    ]
+    assert "fail-fast: false" in python
+    assert re.findall(r"(?m)^      - if: matrix\.shard != 2\n        run: uv run .*? (ruff check|ruff format|pyright)\b", python) == [
+        "ruff check",
+        "ruff format",
+        "pyright",
+    ]
+    assert "name: python-${{ runner.os }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}" in python
+    assert "pattern: python-*" in jobs["report"]
+    assert "report_paths: results/*/junit.xml" in jobs["report"]
+
+
+def test_python_shards_use_one_file_list(pwsh_path: Path) -> None:
+    python = job_blocks((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))["python"]
+    files = [
+        "tests/python/legion/test_lifecycle.py",
+        "tests/python/legion/test_strategy_writes.py",
+        "tests/python/legion/test_sleep_wake.py",
+    ]
+    assert all(python.count(path) == 1 for path in files)
+    assert "PYTEST_SHARD: ${{ matrix.shard }}" in python
+    scripts = re.findall(r"(?m)^        run: \|\n((?:^          [^\n]*\n)+)", python)
+    (script,) = [textwrap.dedent(body) for body in scripts if " pytest" in body]
+    command = "function uv { ConvertTo-Json -InputObject $args -Compress }\n" + script
+    for shard, expected in [("", []), ("1", files), ("2", ["tests/python", *[f"--ignore={path}" for path in files]])]:
+        result = subprocess.run(
+            [str(pwsh_path), "-NoProfile", "-NonInteractive", "-Command", command],
+            env={**os.environ, "PYTEST_SHARD": shard},
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        args = json.loads(result.stdout)
+        assert args[args.index("pytest") + 1 :] == expected
 
 
 def job_blocks(workflow: str) -> dict[str, str]:
