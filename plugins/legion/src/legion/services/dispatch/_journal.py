@@ -249,7 +249,7 @@ def reserve(
     caller: str,
     launch_id: str,
     expected_minutes: int | None,
-    launch: Mapping[str, str | int | float | bool | None] | None = None,
+    launch: Mapping[str, object] | None = None,
     claim_seconds: float = 60,
     requested_at: float | None = None,
 ) -> bool:

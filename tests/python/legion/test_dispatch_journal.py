@@ -117,7 +117,9 @@ def test_an_unclaimed_row_past_its_deadline_fails_and_a_late_claim_fails(tmp_pat
     reserve(tmp_path, claim_seconds=-1)
     me = psutil.Process()
     assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
-    assert _journal.get(tmp_path, "task-1")["state"] == "starting"  # type: ignore[index]
+    row = _journal.get(tmp_path, "task-1")
+    assert row is not None
+    assert row["state"] == "starting"
     code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
     assert code == 1
     assert lines[0] == "failed: task-1: runner did not claim in time"
@@ -249,7 +251,9 @@ def test_a_claim_waiting_on_a_lock_past_its_deadline_fails(tmp_path: Path) -> No
     finally:
         releaser.join()
         holder.close()
-    assert _journal.get(tmp_path, "task-1")["state"] == "starting"  # type: ignore[index]
+    row = _journal.get(tmp_path, "task-1")
+    assert row is not None
+    assert row["state"] == "starting"
 
 
 def test_a_corrupt_journal_is_one_distinct_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -307,7 +311,9 @@ def test_a_claim_without_a_usable_start_time_is_refused_before_any_change(tmp_pa
     reserve(tmp_path)
     with pytest.raises(_journal.DispatchError, match="start time is unreadable"):
         _journal.claim(tmp_path, "task-1", os.getpid(), started)
-    assert _journal.get(tmp_path, "task-1")["state"] == "starting"  # type: ignore[index]
+    row = _journal.get(tmp_path, "task-1")
+    assert row is not None
+    assert row["state"] == "starting"
 
 
 def test_a_running_row_with_no_recorded_identity_reads_as_lost(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -1,4 +1,4 @@
-"""Plan a member run, then admit and start it under the dispatch and lease locks."""
+# Plan a member run, then admit and start it under the dispatch and lease locks.
 
 import hashlib
 import json
@@ -14,7 +14,12 @@ from typing import Literal
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, Field
 
-from legion.core import _guardian_state, _home, _settings_io, _stop_event
+from legion.core import (
+    _guardian_state,
+    _home,
+    _settings_io,
+    _stop_event,
+)
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
 from legion.core._plugin import PLUGIN_ROOT

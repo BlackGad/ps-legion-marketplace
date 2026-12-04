@@ -1,4 +1,4 @@
-"""Claim and finish a member dispatch using the detached runner's identity."""
+# Claim and finish a member dispatch using the detached runner's identity.
 
 import json
 import os
