@@ -1,9 +1,8 @@
 # The dispatch journal: one SQLite file of metadata (no brief text, environment, tokens or tool output).
-import getpass
 import json
+import math
 import os
 import sqlite3
-import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -41,23 +40,23 @@ class DispatchError(Exception):
 Row = dict[str, Any]
 
 
+UNREADABLE = "{} is not a readable journal; move it aside"
+
+
 # One short immediate transaction. Without create, a missing journal reads as no rows (None).
 @contextmanager
 def _transaction(home: Path, *, create: bool = True) -> Iterator[sqlite3.Connection | None]:
     path = _home.dispatch_journal(home)
-    if not path.exists():
-        if not create:
+    try:
+        if not _prepare(home, path, create=create):
             yield None
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
-    elif not path.is_file():
-        raise DispatchError(f"{path} is not a readable journal; move it aside")
-    _make_private(path)
-    _make_private(_sidecar(path))
+    except OSError:
+        raise DispatchError(UNREADABLE.format(path)) from None
     try:
         with closing(sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None)) as connection:
             connection.row_factory = sqlite3.Row
-            # TRUNCATE keeps the private rollback file in place instead of deleting and recreating it.
+            # TRUNCATE keeps the rollback file in place instead of deleting and recreating it.
             connection.execute("PRAGMA journal_mode = TRUNCATE")
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -71,32 +70,29 @@ def _transaction(home: Path, *, create: bool = True) -> Iterator[sqlite3.Connect
     except sqlite3.DatabaseError as error:
         if isinstance(error, sqlite3.OperationalError) and ("locked" in str(error) or "busy" in str(error)):
             raise DispatchError("dispatch journal is busy; try again") from error
-        raise DispatchError(f"{path} is not a readable journal; move it aside") from error
+        raise DispatchError(UNREADABLE.format(path)) from error
+    except OSError:
+        raise DispatchError(UNREADABLE.format(path)) from None
 
 
-def _sidecar(path: Path) -> Path:
-    return path.with_name(path.name + "-journal")
-
-
-# Owner-only from creation: POSIX opens with mode 0600 and tightens an older file; Windows drops inherited access once per new file.
-def _make_private(path: Path) -> None:
-    created = not path.exists()
-    if created:
-        os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+# False when there is no journal and none should be made. Links are refused lexically before any file is touched.
+def _prepare(home: Path, path: Path, *, create: bool) -> bool:
+    rollback = path.with_name(path.name + "-journal")
+    if not _home.owner_path_safe(rollback, home):
+        raise DispatchError(_home.link_refusal(rollback))
+    if not path.exists():
+        if not create:
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+    elif not path.is_file():
+        raise DispatchError(UNREADABLE.format(path))
+    # Like the other files in the home, the journal is protected by the home's own permissions; POSIX also keeps both files owner-only.
     if os.name == "posix":
-        path.chmod(0o600)
-    elif created:
-        user = getpass.getuser()
-        result = subprocess.run(
-            [str(Path(os.environ.get("SYSTEMROOT", "C:/Windows")) / "System32" / "icacls.exe"), str(path), "/inheritance:r", "/grant:r", f"{user}:F"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        if result.returncode != 0:
-            path.unlink(missing_ok=True)
-            raise DispatchError(f"cannot make {path} private; check the folder permissions")
+        for file in (path, rollback):
+            if not file.exists():
+                os.close(os.open(file, os.O_CREAT | os.O_RDWR, 0o600))
+            file.chmod(0o600)
+    return True
 
 
 def _check_format(connection: sqlite3.Connection, path: Path) -> None:
@@ -177,7 +173,9 @@ def reserve(
 
 # starting -> running for the one runner that arrives before claim_by. The clock is read inside the transaction, after any lock wait.
 # False: expired, claimed or unknown.
-def claim(home: Path, id: str, runner_pid: int, runner_started: float) -> bool:
+def claim(home: Path, id: str, runner_pid: int, runner_started: float | None) -> bool:
+    if runner_started is None or not math.isfinite(runner_started) or runner_started <= 0:
+        raise DispatchError("the runner's start time is unreadable; cannot claim")
     with _transaction(home) as connection:
         assert connection is not None
         now = time.time()
@@ -220,13 +218,15 @@ def reconcile(home: Path) -> None:
         connection.execute("UPDATE dispatches SET state = 'failed', ended_at = ?, reason = 'runner did not claim in time' WHERE state = 'starting' AND claim_by < ?", (now, now))
         for row in gone:
             connection.execute(
-                "UPDATE dispatches SET state = 'lost', ended_at = ? WHERE id = ? AND state = 'running' AND runner_pid = ? AND runner_started = ?",
+                "UPDATE dispatches SET state = 'lost', ended_at = ? WHERE id = ? AND state = 'running' AND runner_pid IS ? AND runner_started IS ?",
                 (now, row["id"], row["runner_pid"], row["runner_started"]),
             )
 
 
-# Only NoSuchProcess (ZombieProcess included) or another creation time counts as gone; any other error leaves the row.
-def _runner_gone(pid: int, started: float) -> bool:
+# An identity that was never recorded, NoSuchProcess (ZombieProcess included) or another creation time counts as gone; any other error leaves the row.
+def _runner_gone(pid: int | None, started: float | None) -> bool:
+    if pid is None or started is None:
+        return True
     try:
         return psutil.Process(pid).create_time() != started
     except psutil.NoSuchProcess:

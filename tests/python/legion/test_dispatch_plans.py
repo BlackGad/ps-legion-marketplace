@@ -109,6 +109,16 @@ def test_copilot_new_run_and_resume():
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
+@pytest.mark.parametrize("model", [None, "m-1"])
+@pytest.mark.parametrize("resume", [None, "s-1"])
+def test_every_model_and_resume_combination_plans_once_with_both_values_used(tool, model, resume):
+    args = plan(tool, model=model, resume=resume)["args"]
+    assert (model in args) == (model is not None)
+    assert (resume is not None and any(resume in argument for argument in args)) == (resume is not None)
+    assert args.count("m-1") == (1 if model else 0)
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
 def test_awkward_values_stay_one_argument(tool):
     folder = "/w x/a&b;c/ünï"
     model = "m\"o 'd;el"
