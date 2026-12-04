@@ -800,8 +800,6 @@ class Runner:
         require(upgrade.installed_click() == updated_pin, f"legion {version} did not install Click {updated_pin}")
         status = json.loads(upgrade.legion("status", "--json", owner=True))
         require(Path(status["settings"]["path"]).resolve() == (upgrade.home / ".legion/configuration/personalisation.json").resolve(), "status used the wrong home")
-        missing = subprocess.run([str(upgrade.legion_executable()), "wait", "missing-id", "--timeout", "0"], env=upgrade.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)  # noqa: S603
-        require(missing.returncode == 2 and "unknown dispatch missing-id" in missing.stderr, f"legion wait for an unknown dispatch exited {missing.returncode}: {missing.stderr.strip()}")
 
         # Run the MCP client in the original checkout's project environment.
         client = """
@@ -858,6 +856,8 @@ asyncio.run(main())
         unchanged(before, self.uv_tool_snapshot())
         require(not (self.home / ".legion/run/stop").exists(), "the repeat started a detached replacement")
 
+        missing = subprocess.run([str(self.legion_executable()), "wait", "missing-id", "--timeout", "0"], env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)  # noqa: S603
+        require(missing.returncode == 2 and "unknown dispatch missing-id" in missing.stderr, f"legion wait for an unknown dispatch exited {missing.returncode}: {missing.stderr.strip()}")
         self.legion("uninstall", "--purge", "--yes", owner=True)
         wait_gone(self.home / ".legion")
         self.check_tool_removed()

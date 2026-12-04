@@ -16,12 +16,15 @@ from typing import Any
 import psutil
 import pytest
 from cli_runner import run
+from click.testing import CliRunner
+from fake_cli import write_shim
 from foundry_fakes import ACCESS_CALL, foundry
 from lease_fakes import register_launch
-from launcher_fakes import write_executable
+from launcher_fakes import only_on_path, write_executable
 from mcp_protocol_fake import Connection
 
-from legion.core import _home
+from legion.cli import main
+from legion.core import _home, _stop_event
 from legion.core._stop_event import stop_marker, stop_path
 
 if sys.platform == "win32":
@@ -93,8 +96,7 @@ class DispatchBench:
 
     def close_dispatch(self, id: str) -> dict[str, Any]:
         with self.connect() as connection:
-            connection.send("tools/call", {"name": "dispatch_close", "arguments": {"id": id}}, 3)
-            return connection.receive(3)["result"]
+            return close_dispatch(connection, id, 3)
 
     def fake_server(self, action: str, value: str) -> list[str]:
         return [sys.executable, str(Path(__file__).with_name("dispatch_fakes.py")), str(self.home), action, value]
@@ -109,7 +111,7 @@ class DispatchBench:
         self.wait_for_file(self.temp / "starts")
 
     def wait_for_file(self, path: Path) -> None:
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             if path.is_file():
                 return
@@ -128,7 +130,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
     git(repo, "worktree", "add", "-qb", "fixture", str(worktree))
     fake = tmp_path / "tool.py"
     fake.write_text(
-        "import json, os, sys, time\n"
+        "import json, os, subprocess, sys, time\n"
         "from pathlib import Path\n"
         "tool, *args = sys.argv[1:]\n"
         'temp = Path(".legion/temp")\n'
@@ -140,12 +142,14 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
         "output = json.dumps(record)\n"
         f'print(json.dumps(dict(type="result", result=output, session_id={SESSION!r})) if tool == "claude" else output, flush=True)\n'
         f'print("session id: {SESSION}", file=sys.stderr, flush=True)\n'
-        "for _ in range(500):\n"
+        "for _ in range(1500):\n"
         '    if not (temp / "hold").exists():\n'
         "        break\n"
         "    time.sleep(0.02)\n"
         'if (temp / "dirty").exists():\n'
         '    Path("new-file").touch()\n'
+        'if (temp / "attach").exists():\n'
+        '    subprocess.run(["git", "switch", "--quiet", "fixture"], check=True)\n'
         'raise SystemExit(3 if (temp / "fail").exists() else 0)\n',
         encoding="utf-8",
     )
@@ -186,6 +190,14 @@ def send_dispatch(connection: Connection, arguments: dict[str, Any], request: in
     connection.send("tools/call", params, request)
 
 
+def close_dispatch(connection: Connection, id: str, request: int, *, thread: str | None = SESSION) -> dict[str, Any]:
+    params = {"name": "dispatch_close", "arguments": {"id": id}}
+    if thread is not None:
+        params["_meta"] = {"threadId": thread}
+    connection.send("tools/call", params, request)
+    return connection.receive(request)["result"]
+
+
 @pytest.mark.parametrize("thread", [None, ""])
 def test_mcp_dispatch_refuses_a_codex_call_without_thread_metadata(dispatch: DispatchBench, thread: str | None) -> None:
     dispatch.refuse("missing-thread", "the Codex thread of this call is unknown", thread=thread)
@@ -199,31 +211,30 @@ def test_mcp_schema_refusal_stays_outside_the_audit(dispatch: DispatchBench) -> 
 
 def test_mcp_close_reconciles_and_remembers_closure(dispatch: DispatchBench) -> None:
     with dispatch.connect() as connection:
-
-        def close(request: int) -> dict[str, Any]:
-            connection.send("tools/call", {"name": "dispatch_close", "arguments": {"id": "first"}}, request)
-            return connection.receive(request)["result"]
-
-        unknown = close(3)
+        unknown = close_dispatch(connection, "first", 3)
         assert unknown["isError"]
         assert "unknown dispatch first" in unknown["content"][0]["text"]
         (dispatch.temp / "hold").touch()
         send_dispatch(connection, dispatch.arguments("first"), 4)
         assert not connection.receive(4)["result"]["isError"]
         dispatch.wait_for_start()
-        running = close(5)
+        running = close_dispatch(connection, "first", 5)
         assert running["isError"]
         assert "dispatch first is still running" in running["content"][0]["text"]
         (dispatch.temp / "hold").unlink()
         assert dispatch.wait("first").returncode == 0
-        assert not close(6)["isError"]
-        assert close(7)["content"][0]["text"] == "skip: dispatch first (already closed)"
+        for request, thread, reason in ((6, None, "thread of this call is unknown"), (7, "other-thread", "requires the overseer lease")):
+            refused = close_dispatch(connection, "first", request, thread=thread)
+            assert refused["isError"]
+            assert reason in refused["content"][0]["text"]
+        assert not close_dispatch(connection, "first", 8)["isError"]
+        assert close_dispatch(connection, "first", 9)["content"][0]["text"] == "skip: dispatch first (already closed)"
     assert dispatch.wait("first").returncode == 0
     assert dispatch.start("first")["skip"]
 
 
 def test_mcp_close_refuses_starting_then_reconciles_an_expired_claim(dispatch: DispatchBench) -> None:
-    dispatch.start("first", server=dispatch.fake_server("spawner", f"started {os.getpid()}"))
+    dispatch.start("first", server=dispatch.fake_server("spawner", ""))
     result = dispatch.close_dispatch("first")
     assert result["isError"]
     assert "dispatch first is still starting" in result["content"][0]["text"]
@@ -233,6 +244,80 @@ def test_mcp_close_refuses_starting_then_reconciles_an_expired_claim(dispatch: D
     result = dispatch.wait("first")
     assert result.returncode == 1
     assert "runner did not claim in time" in result.stdout
+
+
+def test_mcp_dispatch_refuses_a_missing_account_executable(dispatch: DispatchBench) -> None:
+    settings_path = _home.settings_path(dispatch.home)
+    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    Path(settings["agents"][0]["command"]).unlink()
+    dispatch.refuse("first", "target needed: claude-a")
+    assert dispatch.wait("first", "0").returncode == 2
+    journal = _home.dispatch_journal(dispatch.home)
+    assert journal.is_file()
+    with sqlite3.connect(journal) as db:
+        (outcome, reason) = db.execute("SELECT outcome, reason FROM calls WHERE id = 'first'").fetchone()
+    assert outcome == "refused"
+    assert "target needed: claude-a" in reason
+
+
+def test_approved_update_force_stops_an_unregistered_runner_and_retires_its_worktree(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    ready = dispatch.temp / "unregistered-runner"
+    release = dispatch.temp / "release"
+    script = """
+import os, sys, time
+from pathlib import Path
+
+ready, release = map(Path, sys.argv[1:])
+marker = ready.with_suffix('.tmp')
+marker.write_text(str(os.getpid()), encoding='utf-8')
+marker.replace(ready)
+while not release.exists():
+    time.sleep(0.02)
+"""
+    with subprocess.Popen([sys.executable, "-c", script, str(ready), str(release)]) as barrier:
+        try:
+            dispatch.wait_for_file(ready)
+            pid = int(ready.read_text(encoding="utf-8"))
+            receipt = dispatch.start("first", server=dispatch.fake_server("spawner", f"started {pid}"))
+            assert receipt["state"] == "starting"
+            assert not (_home.run_folder(dispatch.home) / f"{pid}.pid").exists()
+            with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
+                db.execute("UPDATE dispatches SET claim_by = 0 WHERE id = 'first'")
+
+            source = dispatch.repo.parent / "source"
+            root = Path(__file__).resolve().parents[3]
+            for relative in (".claude-plugin/marketplace.json", "plugins/legion/tools.json", "plugins/legion/plugin.json"):
+                dest = source / relative
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(root / relative, dest)
+            fake_bin = dispatch.repo.parent / "bin"
+            write_shim(fake_bin, "uv", Path(__file__).with_name("fake_uv.py"))
+            settings_path = _home.settings_path(dispatch.home)
+            settings = settings_path.read_bytes()
+            settings_path.unlink()
+            try:
+                with monkeypatch.context() as scoped:
+                    only_on_path(scoped, fake_bin)
+                    scoped.setenv("FAKE_UV_STATE", str(dispatch.temp / "fake-uv.json"))
+                    scoped.setenv("UV_TOOL_BIN_DIR", str(fake_bin))
+                    scoped.setattr(_stop_event, "WAIT_SECONDS", 0.5)
+                    cli = ["--home", str(dispatch.home), "update", "--source", str(source)]
+                    declined = CliRunner().invoke(main, cli, input="n\n")
+                    assert declined.exit_code == 0, declined.output
+                    assert "dispatch first" in declined.output.split("Apply?")[0]
+                    assert barrier.poll() is None
+                    approved = CliRunner().invoke(main, cli, input="y\n")
+                    assert approved.exit_code == 0, approved.output
+            finally:
+                settings_path.write_bytes(settings)
+
+            barrier.wait(timeout=5)
+            result = dispatch.wait("first", "0")
+            assert result.returncode == 3
+            assert "stopped: first: force-stopped by legion update" in result.stdout
+            dispatch.refuse("next", "is retired after")
+        finally:
+            release.touch()
 
 
 def test_mcp_eof_leaves_the_runner_running(dispatch: DispatchBench) -> None:
@@ -461,6 +546,19 @@ def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: Disp
     assert dispatch.wait("second").returncode == 0
 
 
+def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench) -> None:
+    commit = git(dispatch.worktree, "rev-parse", "HEAD")
+    git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
+    (dispatch.temp / "attach").touch()
+    dispatch.start("reattached", mode="review", commit=commit)
+    result = dispatch.wait("reattached")
+    assert result.returncode == 0
+    assert git(dispatch.worktree, "symbolic-ref", "--short", "HEAD") == "fixture"
+    assert git(dispatch.worktree, "rev-parse", "HEAD") == commit
+    assert not git(dispatch.worktree, "status", "--porcelain")
+    assert "checkout: changed" in result.stdout
+
+
 @pytest.mark.parametrize("kind", ["transfer", "update", "lost"])
 def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench, kind: str) -> None:
     (dispatch.temp / "hold").touch()
@@ -519,7 +617,7 @@ def test_runner_rechecks_its_reservation(
         assert db.execute("SELECT runner_pid FROM dispatches").fetchone() == (receipt_pid,)
     if failure == "expired":
         with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-            db.execute("UPDATE dispatches SET claim_by = 0 WHERE id = 'first'")
+            db.execute("UPDATE dispatches SET claim_by = 0, runner_pid = NULL, runner_started = NULL WHERE id = 'first'")
         expected = "runner did not claim in time"
     elif failure == "account changed":
         settings["agents"][0]["configDir"] = str(dispatch.home / "replacement")

@@ -262,7 +262,8 @@ def test_uv_export_failure_stops_before_installing(lifecycle: Lifecycle, monkeyp
 def test_update_warns_about_each_active_dispatch_before_asking(lifecycle: Lifecycle) -> None:
     assert reserve(lifecycle.home, "waiting")
     assert reserve(lifecycle.home, "working")
-    assert _journal.claim(lifecycle.home, "working", 234, time.time())
+    me = psutil.Process()
+    assert _journal.claim(lifecycle.home, "working", me.pid, me.create_time())
     assert reserve(lifecycle.home, "finished")
     assert _journal.claim(lifecycle.home, "finished", 235, time.time())
     assert _journal.finish(lifecycle.home, "finished", 235, "done", exit_code=0)
@@ -272,6 +273,30 @@ def test_update_warns_about_each_active_dispatch_before_asking(lifecycle: Lifecy
     for warning, id in zip(warnings, ("waiting", "working"), strict=True):
         assert all(value in warning for value in (id, "claude-a", "started", "stopped", "30 seconds"))
     assert not _stop_event.stop_path(lifecycle.home).exists()
+
+
+@pytest.mark.parametrize("purge", [False, True])
+def test_uninstall_and_dry_run_refuse_active_dispatches(lifecycle: Lifecycle, purge: bool) -> None:
+    home = lifecycle.home
+    assert reserve(home, "waiting")
+    assert reserve(home, "running")
+    pid = os.getpid()
+    assert _journal.claim(home, "running", pid, psutil.Process(pid).create_time())
+    assert reserve(home, "expired", claim_seconds=-1)
+    args = ["uninstall", *(["--purge"] if purge else [])]
+    reason = "active dispatches: waiting, running"
+    for option in ("--dry-run", "--yes"):
+        result = lifecycle.invoke(*args, option, code=1)
+        assert reason in result.output
+        assert "expired" not in result.output
+        assert not _stop_event.stop_path(home).exists()
+    expired = _journal.get(home, "expired")
+    assert expired is not None
+    assert expired["state"] == "failed"
+    _journal.fail_unclaimed(home, "waiting", "fixture finished")
+    assert _journal.finish(home, "running", pid, "done", exit_code=0)
+    result = lifecycle.invoke(*args, "--dry-run")
+    assert reason not in result.output
 
 
 @pytest.mark.parametrize("scenario", ["plain", "reused-pid", "self-update", "denied-child"])
@@ -351,7 +376,11 @@ with _stop_event.registered(Path(sys.argv[1])):
         assert observed.exists()
         row = _journal.get(home, "working")
         if scenario in ("reused-pid", "self-update"):
-            assert row == before
+            if scenario == "reused-pid":
+                assert row is not None
+                assert row["state"] == "lost"
+            else:
+                assert row == before
             assert _stop_event.still_running(dispatch_process)
             assert _stop_event.still_running(child)
         else:

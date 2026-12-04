@@ -51,7 +51,7 @@ def run_dispatch(home: Path, id: str) -> int:
             reason = f"account {account} changed since dispatch; dispatch again"
         else:
             result = run_account_result(
-                account,
+                agent,
                 launch["args"],
                 home,
                 cwd=worktree,

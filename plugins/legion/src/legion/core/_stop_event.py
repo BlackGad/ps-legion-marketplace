@@ -225,12 +225,12 @@ def _stop_targets(registered: list[psutil.Process], protected: set[int]) -> set[
 
 
 # Keep waiting for processes that remove their registration while shutting down.
-def stop_all(home: Path, timeout: float = WAIT_SECONDS, poll: float = 0.2, *, updating: bool = False) -> list[int]:
+def stop_all(home: Path, timeout: float = WAIT_SECONDS, poll: float = 0.2, *, updating: bool = False, runners: tuple[psutil.Process, ...] = ()) -> list[int]:
     caller = os.getpid()
     ancestors = {process.pid for process in _process.ancestors(caller)}
     protected = {caller, *ancestors}
     registered_processes = _registered_processes(home)
-    alive = _stop_targets(registered_processes, protected)
+    alive = _stop_targets([*registered_processes, *runners], protected)
     raise_stop(home, protected)
     deadline = time.monotonic() + timeout
     registered_processes += _registered_processes(home)

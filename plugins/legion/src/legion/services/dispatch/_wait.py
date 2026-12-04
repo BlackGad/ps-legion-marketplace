@@ -70,6 +70,8 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
         lines = [f"failed: {id}{took}: {reason}" if reason else f"failed: {id}{took}"]
     elif state == "stopped":
         lines = [f"stopped: {id}: {reason}"]
+        if reason == _journal.UPDATE_FORCE_STOP:
+            lines.append(f"worktree: {request['worktree']} is retired")
     elif state == "lost":
         lines = [f"lost: {id}: runner ended without a finish; {request['worktree']} is retired"]
     else:

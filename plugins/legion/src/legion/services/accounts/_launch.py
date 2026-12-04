@@ -205,7 +205,7 @@ def run_account(
 
 
 def run_account_result(
-    account: str,
+    account: str | Agent,
     arguments: list[str],
     home: Path,
     *,
@@ -218,7 +218,7 @@ def run_account_result(
     channels: Mapping[str, Path] | None = None,
     before_start: Callable[[dict[str, str]], None] | None = None,
 ) -> LaunchResult:
-    agent = next((item for item in _settings_io.load(home).agents if item.id == account), None)
+    agent = account if isinstance(account, Agent) else next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
     command = account_command(agent, home, channels=channels, token_check=token_check)
