@@ -70,7 +70,7 @@ def test_status_reports_busy_when_sqlite_needs_write_access_to_recover(parity_ho
     assert report["warnings"] == ["dispatch journal is busy; try again"]
 
 
-def test_status_reads_active_and_recent_dispatches_for_this_repository(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+def test_status_reads_active_and_unclosed_dispatches_for_this_repository(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
     args = ["--home", str(home), "status"]
     now = time.time()
@@ -82,11 +82,15 @@ def test_status_reads_active_and_recent_dispatches_for_this_repository(parity_ho
     assert reserve(home, "old", repo=repo)
     assert _journal.claim(home, "old", 236, now)
     assert _journal.finish(home, "old", 236, "done", exit_code=0)
+    assert reserve(home, "closed", repo=repo)
+    assert _journal.claim(home, "closed", 237, now)
+    assert _journal.finish(home, "closed", 237, "done", exit_code=0)
     assert reserve(home, "elsewhere", repo=repo.with_name("other"))
     with closing(sqlite3.connect(dispatch_journal(home))) as db, db:
         db.execute("UPDATE dispatches SET ended_at = ? WHERE id = 'old'", (now - 86_401,))
+        db.execute("UPDATE dispatches SET closed_at = ? WHERE id = 'closed'", (now,))
     expected = []
-    for id, state in (("active", "running"), ("recent", "done")):
+    for id, state in (("active", "running"), ("recent", "done"), ("old", "done")):
         stored = _journal.get(home, id)
         assert stored is not None
         started = datetime.fromtimestamp(stored["started_at"], UTC).isoformat().replace("+00:00", "Z")

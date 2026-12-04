@@ -8,6 +8,7 @@ import sys
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from cli_runner import run
 from foundry_fakes import ACCESS_CALL, foundry
 from lease_fakes import register_launch
 from launcher_fakes import write_executable
+from mcp_protocol_fake import Connection
 
 from legion.core import _home
 from legion.core._stop_event import stop_marker, stop_path
@@ -51,29 +53,51 @@ class DispatchBench:
     def temp(self) -> Path:
         return self.worktree / ".legion" / "temp"
 
-    def command(self, id: str, *args: str, tool: str = "claude", mode: str = "build", worktree: Path | None = None) -> list[str]:
-        worktree = self.worktree if worktree is None else worktree
-        return [
-            "--home",
-            str(self.home),
-            "dispatch",
-            id,
-            "--repo",
-            str(self.repo),
-            "--worktree",
-            str(worktree),
-            "--account",
-            f"{tool}-a",
-            "--mode",
-            mode,
-            "--brief",
-            str(worktree / ".legion/temp/brief-é.md"),
-            "--report",
-            str(worktree / f".legion/temp/{id}.md"),
-            "--task",
-            TASK,
-            *args,
-        ]
+    def arguments(self, id: str, *, tool: str = "claude", worktree: Path | None = None, **options: Any) -> dict[str, Any]:
+        root = self.worktree if worktree is None else worktree
+        return {
+            "id": id,
+            "repo": str(self.repo),
+            "worktree": str(root),
+            "account": f"{tool}-a",
+            "mode": "build",
+            "brief": str(root / ".legion/temp/brief-é.md"),
+            "report": str(root / f".legion/temp/{id}.md"),
+            "task": TASK,
+            **options,
+        }
+
+    @contextmanager
+    def connect(self, command: list[str] | None = None) -> Iterator[Connection]:
+        connection = Connection(self.home, command)
+        try:
+            connection.ready()
+            yield connection
+        finally:
+            connection.close()
+
+    def call(self, id: str, *, server: list[str] | None = None, thread: str | None = SESSION, **options: Any) -> dict[str, Any]:
+        with self.connect(server) as connection:
+            send_dispatch(connection, self.arguments(id, **options), 3, thread=thread)
+            return connection.receive(3, timeout=25)["result"]
+
+    def start(self, id: str, **options: Any) -> dict[str, Any]:
+        result = self.call(id, **options)
+        assert not result["isError"], result["content"]
+        return result["structuredContent"]
+
+    def refuse(self, id: str, reason: str, **options: Any) -> None:
+        result = self.call(id, **options)
+        assert result["isError"]
+        assert reason in result["content"][0]["text"]
+
+    def close_dispatch(self, id: str) -> dict[str, Any]:
+        with self.connect() as connection:
+            connection.send("tools/call", {"name": "dispatch_close", "arguments": {"id": id}}, 3)
+            return connection.receive(3)["result"]
+
+    def fake_server(self, action: str, value: str) -> list[str]:
+        return [sys.executable, str(Path(__file__).with_name("dispatch_fakes.py")), str(self.home), action, value]
 
     def cli(self, *args: str) -> list[str]:
         return [sys.executable, "-I", "-m", "legion.cli", "--home", str(self.home), *args]
@@ -82,12 +106,15 @@ class DispatchBench:
         return invoke(self.cli("wait", id, "--timeout", timeout))
 
     def wait_for_start(self) -> None:
+        self.wait_for_file(self.temp / "starts")
+
+    def wait_for_file(self, path: Path) -> None:
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
-            if (self.temp / "starts").is_file():
+            if path.is_file():
                 return
             time.sleep(0.02)
-        pytest.fail("fake member did not start")
+        pytest.fail(f"fake did not create {path}")
 
 
 @pytest.fixture
@@ -135,6 +162,8 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": []}), encoding="utf-8")
     launch = register_launch(home, "codex", "owner", repo=repo)
+    monkeypatch.delenv("LEGION_ROLE", raising=False)
+    monkeypatch.delenv("LEGION_TASK", raising=False)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     monkeypatch.setenv("CODEX_THREAD_ID", SESSION)
     assert run(["--home", str(home), "lease", "take", "--repo", str(repo)]) == 0
@@ -150,11 +179,114 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
             bench.wait(id, "12")
 
 
+def send_dispatch(connection: Connection, arguments: dict[str, Any], request: int, *, thread: str | None = SESSION) -> None:
+    params = {"name": "dispatch", "arguments": arguments}
+    if thread is not None:
+        params["_meta"] = {"threadId": thread}
+    connection.send("tools/call", params, request)
+
+
+@pytest.mark.parametrize("thread", [None, ""])
+def test_mcp_dispatch_refuses_a_codex_call_without_thread_metadata(dispatch: DispatchBench, thread: str | None) -> None:
+    dispatch.refuse("missing-thread", "the Codex thread of this call is unknown", thread=thread)
+    assert not (dispatch.temp / "starts").exists()
+
+
+def test_mcp_schema_refusal_stays_outside_the_audit(dispatch: DispatchBench) -> None:
+    dispatch.refuse("invalid", "Input validation error", expected_minutes=0)
+    assert not _home.dispatch_journal(dispatch.home).exists()
+
+
+def test_mcp_close_reconciles_and_remembers_closure(dispatch: DispatchBench) -> None:
+    with dispatch.connect() as connection:
+
+        def close(request: int) -> dict[str, Any]:
+            connection.send("tools/call", {"name": "dispatch_close", "arguments": {"id": "first"}}, request)
+            return connection.receive(request)["result"]
+
+        unknown = close(3)
+        assert unknown["isError"]
+        assert "unknown dispatch first" in unknown["content"][0]["text"]
+        (dispatch.temp / "hold").touch()
+        send_dispatch(connection, dispatch.arguments("first"), 4)
+        assert not connection.receive(4)["result"]["isError"]
+        dispatch.wait_for_start()
+        running = close(5)
+        assert running["isError"]
+        assert "dispatch first is still running" in running["content"][0]["text"]
+        (dispatch.temp / "hold").unlink()
+        assert dispatch.wait("first").returncode == 0
+        assert not close(6)["isError"]
+        assert close(7)["content"][0]["text"] == "skip: dispatch first (already closed)"
+    assert dispatch.wait("first").returncode == 0
+    assert dispatch.start("first")["skip"]
+
+
+def test_mcp_close_refuses_starting_then_reconciles_an_expired_claim(dispatch: DispatchBench) -> None:
+    dispatch.start("first", server=dispatch.fake_server("spawner", f"started {os.getpid()}"))
+    result = dispatch.close_dispatch("first")
+    assert result["isError"]
+    assert "dispatch first is still starting" in result["content"][0]["text"]
+    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
+        db.execute("UPDATE dispatches SET claim_by = 0 WHERE id = 'first'")
+    assert not dispatch.close_dispatch("first")["isError"]
+    result = dispatch.wait("first")
+    assert result.returncode == 1
+    assert "runner did not claim in time" in result.stdout
+
+
+def test_mcp_eof_leaves_the_runner_running(dispatch: DispatchBench) -> None:
+    hold = dispatch.temp / "hold"
+    hold.touch()
+    with dispatch.connect() as connection:
+        send_dispatch(connection, dispatch.arguments("disconnected"), 3)
+        receipt = connection.receive(3, timeout=25)["result"]
+        assert not receipt["isError"], receipt["content"]
+        dispatch.wait_for_start()
+        connection.eof()
+        assert connection.process.wait(timeout=8) == 0
+    assert dispatch.wait("disconnected", "0").returncode == 5
+    hold.unlink()
+    assert dispatch.wait("disconnected").returncode == 0
+
+
+def test_mcp_cancelled_admission_can_be_retried_with_the_same_id(dispatch: DispatchBench) -> None:
+    plan = dispatch.temp / "hold-plan.py"
+    plan.write_text(
+        "import json, sys, time\n"
+        "from pathlib import Path\n"
+        "request = json.load(sys.stdin)\n"
+        "temp = Path('.legion/temp')\n"
+        "(temp / 'planner-started').touch()\n"
+        "while (temp / 'hold-plan').exists():\n"
+        "    time.sleep(0.01)\n"
+        "print(json.dumps(dict(args=[], stdin='brief', fallback=request['report'])))\n",
+        encoding="utf-8",
+    )
+    barrier = dispatch.temp / "hold-plan"
+    barrier.touch()
+    with dispatch.connect(dispatch.fake_server("planner", str(plan))) as connection:
+        arguments = dispatch.arguments("cancelled")
+        send_dispatch(connection, arguments, 3)
+        try:
+            dispatch.wait_for_file(dispatch.temp / "planner-started")
+            connection.send("notifications/cancelled", {"requestId": 3, "reason": "fixture cancellation"})
+            assert connection.receive(3)["error"]["message"] == "Request cancelled"
+        finally:
+            barrier.unlink()
+        # Collect first so this proves the cancelled admission started the runner.
+        dispatch.wait_for_start()
+        assert dispatch.wait("cancelled").returncode == 0
+        send_dispatch(connection, arguments, 4)
+        receipt = connection.receive(4)["result"]
+        assert not receipt["isError"], receipt["content"]
+        assert receipt["structuredContent"]["skip"]
+    assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
+
+
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
-def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, capsys: pytest.CaptureFixture[str], tool: str) -> None:
-    capsys.readouterr()
-    assert run(dispatch.command("first", "--json", "--expected-minutes", "15", "--model", "fixture-model", tool=tool)) == 0
-    receipt = json.loads(capsys.readouterr().out)
+def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, tool: str) -> None:
+    receipt = dispatch.start("first", expected_minutes=15, model="fixture-model", tool=tool)
     assert receipt["id"] == "first"
     assert receipt["tool"] == tool
     assert not receipt["skip"]
@@ -208,7 +340,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
         assert db.execute("SELECT outcome FROM calls").fetchall() == [("reserved",)]
 
 
-def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     plan = tmp_path / "check-plan.py"
     plan.write_text(
         "import json, os, sys\n"
@@ -221,63 +353,39 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         'sys.stdout.buffer.write(json.dumps(dict(args=["modèle"], stdin="none", fallback=request["report"]), ensure_ascii=False).encode("utf-8"))\n',
         encoding="utf-8",
     )
-    real_run = subprocess.run
-
-    def substitute(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
-        if str(command[-1]).endswith("plan.py"):
-            assert command[1] == "-I"
-            command = [*command[:-1], str(plan)]
-        return real_run(command, **kwargs)
-
     monkeypatch.setenv("FIXTURE_PARENT_ONLY", "private")
-    monkeypatch.setattr(subprocess, "run", substitute)
-    capsys.readouterr()
-    assert run(dispatch.command("isolation", "--json", tool="copilot")) == 0
+    dispatch.start("isolation", tool="copilot", server=dispatch.fake_server("planner", str(plan)))
     assert dispatch.wait("isolation").returncode == 0
     assert json.loads((dispatch.temp / "starts").read_text(encoding="utf-8"))["args"] == ["modèle"]
 
 
 def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
-    command = [sys.executable, "-I", "-m", "legion.cli", *dispatch.command("same", "--json")]
     (dispatch.temp / "hold").touch()
     with ThreadPoolExecutor(max_workers=2) as executor:
-        results = list(executor.map(invoke, [command, command]))
-    assert all(result.returncode == 0 for result in results), results
-    assert sorted(json.loads(result.stdout)["skip"] for result in results) == [False, True]
+        results = list(executor.map(dispatch.start, ["same", "same"]))
+    assert sorted(result["skip"] for result in results) == [False, True]
     (dispatch.temp / "hold").unlink()
     assert dispatch.wait("same").returncode == 0
     (dispatch.temp / "brief-é.md").unlink()
     _home.settings_path(dispatch.home).unlink()
-    result = invoke(command)
-    assert result.returncode == 0
-    assert json.loads(result.stdout)["skip"]
-    changed = invoke([*command, "--model", "other"])
-    assert changed.returncode != 0
-    assert "exists with other inputs" in changed.stderr
+    assert dispatch.start("same")["skip"]
+    dispatch.refuse("same", "exists with other inputs", model="other")
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
 
 
-def test_admission_refuses_in_order_and_audits(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    capsys.readouterr()
+def test_admission_refuses_in_order_and_audits(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as changed:
         changed.setenv("LEGION_ROLE", "member")
-        assert run(dispatch.command("member")) != 0
-        assert "member" in capsys.readouterr().err
-        changed.delenv("LEGION_ROLE")
-        changed.setenv("CODEX_THREAD_ID", "other-thread")
-        assert run(dispatch.command("thread")) != 0
-        assert "lease" in capsys.readouterr().err
+        dispatch.refuse("member", "member")
+    dispatch.refuse("thread", "lease", thread="other-thread")
     marker = stop_marker(dispatch.home, dispatch.launch)
     marker.touch()
-    assert run(dispatch.command("stop")) != 0
-    assert "stop" in capsys.readouterr().err
+    dispatch.refuse("stop", "stop")
     marker.unlink()
-    assert run(dispatch.command("main", worktree=dispatch.repo)) != 0
-    assert "builds run in a linked worktree" in capsys.readouterr().err
+    dispatch.refuse("main", "builds run in a linked worktree", worktree=dispatch.repo)
     log = dispatch.temp / "existing.md.log"
     log.write_bytes(b"untouched")
-    assert run(dispatch.command("existing")) != 0
-    assert "output exists" in capsys.readouterr().err
+    dispatch.refuse("existing", "output exists")
     assert log.read_bytes() == b"untouched"
     assert not (dispatch.temp / "starts").exists()
     with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
@@ -285,14 +393,11 @@ def test_admission_refuses_in_order_and_audits(dispatch: DispatchBench, monkeypa
         assert db.execute("SELECT id FROM dispatches").fetchall() == []
 
 
-def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench, capsys: pytest.CaptureFixture[str]) -> None:
+def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench) -> None:
     (dispatch.temp / "hold").touch()
-    capsys.readouterr()
-    assert run(dispatch.command("first")) == 0
-    assert "starting: first" in capsys.readouterr().out
+    assert dispatch.start("first")["state"] in {"starting", "running"}
     assert dispatch.wait("first", "0").returncode == 5
-    assert run(dispatch.command("blocked")) != 0
-    assert "first" in capsys.readouterr().err
+    dispatch.refuse("blocked", "first")
     dispatch.wait_for_start()
     second = invoke(dispatch.cli("_dispatch-run", "first"), timeout=10)
     assert second.returncode == 0
@@ -300,7 +405,7 @@ def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench, cap
     (dispatch.temp / "hold").unlink()
     assert dispatch.wait("first").returncode == 0
     (dispatch.temp / "fail").touch()
-    assert run(dispatch.command("resume", "--resume", "first")) == 0
+    dispatch.start("resume", resume="first")
     result = dispatch.wait("resume")
     assert result.returncode == 1
     assert "exit 3" in result.stdout
@@ -309,18 +414,15 @@ def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench, cap
     assert resumed["args"][-2:] == ["--resume", SESSION]
 
 
-def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: DispatchBench, capsys: pytest.CaptureFixture[str]) -> None:
+def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: DispatchBench) -> None:
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
-    capsys.readouterr()
-    assert run(dispatch.command("attached", "--commit", commit, mode="review")) != 0
-    assert "clean, detached" in capsys.readouterr().err
+    dispatch.refuse("attached", "clean, detached", commit=commit, mode="review")
     git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
     (dispatch.temp / "hold").touch()
     (dispatch.temp / "dirty").touch()
-    assert run(dispatch.command("first", "--commit", commit, mode="review")) == 0
-    assert run(dispatch.command("collision", "--commit", commit, "--report", str(dispatch.temp / "first.md"), mode="review")) != 0
-    assert "output is reserved by an active dispatch" in capsys.readouterr().err
-    assert run(dispatch.command("second", "--commit", commit, mode="review")) == 0
+    dispatch.start("first", commit=commit, mode="review")
+    dispatch.refuse("collision", "output is reserved by an active dispatch", commit=commit, report=str(dispatch.temp / "first.md"), mode="review")
+    dispatch.start("second", commit=commit, mode="review")
     (dispatch.temp / "hold").unlink()
     result = dispatch.wait("first")
     assert result.returncode == 0
@@ -329,9 +431,9 @@ def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: Disp
 
 
 @pytest.mark.parametrize("kind", ["transfer", "update", "lost"])
-def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench, capsys: pytest.CaptureFixture[str], kind: str) -> None:
+def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench, kind: str) -> None:
     (dispatch.temp / "hold").touch()
-    assert run(dispatch.command("first")) == 0
+    dispatch.start("first")
     dispatch.wait_for_start()
     with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
         pid, started = db.execute("SELECT runner_pid, runner_started FROM dispatches").fetchone()
@@ -341,11 +443,11 @@ def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench,
         runner.kill()
         runner.wait(timeout=8)
         (dispatch.temp / "hold").unlink()
+        assert not dispatch.close_dispatch("first")["isError"]
         result = dispatch.wait("first")
         assert result.returncode == 4
         assert "is retired" in result.stdout
-        assert run(dispatch.command("retired")) != 0
-        assert "retired after lost dispatch first" in capsys.readouterr().err
+        dispatch.refuse("retired", "retired after lost dispatch first")
     else:
         marker = stop_marker(dispatch.home, dispatch.launch) if kind == "transfer" else stop_path(dispatch.home)
         marker.touch()
@@ -357,59 +459,26 @@ def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench,
             marker.unlink()
 
 
-def fake_spawner(monkeypatch: pytest.MonkeyPatch, receipt: str) -> None:
-    popen = subprocess.Popen
-
-    def spawn(command: list[str], *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
-        if command[1:] == ["-I", "-m", "legion.core._detach"]:
-            command = [sys.executable, "-I", "-c", f"import sys; sys.stdin.buffer.read(); print({receipt!r})"]
-        return popen(command, *args, **kwargs)
-
-    monkeypatch.setattr(subprocess, "Popen", spawn)
-
-
 @pytest.mark.parametrize("failure", ["open", "spawn"])
-def test_failed_start_is_terminal_and_leaves_worktree_available(
-    dispatch: DispatchBench,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    failure: str,
-) -> None:
-    capsys.readouterr()
-    with monkeypatch.context() as patched:
-        if failure == "open":
-            open_path = Path.open
-
-            def deny_open(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
-                if mode == "xb" and path == dispatch.temp / "first.md.log":
-                    raise FileExistsError(path)
-                return open_path(path, mode, *args, **kwargs)
-
-            patched.setattr(Path, "open", deny_open)
-        else:
-            # Use the external spawner protocol, with a definite failure after reservation.
-            fake_spawner(patched, "failed fake spawn failure")
-        assert run(dispatch.command("first")) != 0
-        reason = "output exists" if failure == "open" else "runner did not start: fake spawn failure"
-        assert reason in capsys.readouterr().err
-        result = dispatch.wait("first")
-        assert result.returncode == 1
-        assert reason in result.stdout
+def test_failed_start_is_terminal_and_leaves_worktree_available(dispatch: DispatchBench, failure: str) -> None:
+    server = dispatch.fake_server("deny-open", str(dispatch.temp / "first.md.log")) if failure == "open" else dispatch.fake_server("spawner", "failed fake spawn failure")
+    reason = "output exists" if failure == "open" else "runner did not start: fake spawn failure"
+    dispatch.refuse("first", reason, server=server)
+    result = dispatch.wait("first")
+    assert result.returncode == 1
+    assert reason in result.stdout
     assert not (dispatch.temp / "starts").exists()
-    assert run(dispatch.command("next")) == 0
+    dispatch.start("next")
     assert dispatch.wait("next").returncode == 0
 
 
 @pytest.mark.parametrize("failure", ["expired", "account changed", "launcher error", "os error", "before-start stop"])
 def test_runner_rechecks_its_reservation(
     dispatch: DispatchBench,
-    monkeypatch: pytest.MonkeyPatch,
     failure: str,
 ) -> None:
     receipt_pid = os.getpid()
-    with monkeypatch.context() as patched:
-        fake_spawner(patched, f"started {receipt_pid}")
-        assert run(dispatch.command("first")) == 0
+    dispatch.start("first", server=dispatch.fake_server("spawner", f"started {receipt_pid}"))
     assert dispatch.wait("first", "0").returncode == 5
     settings_file = _home.settings_path(dispatch.home)
     settings = json.loads(settings_file.read_text(encoding="utf-8"))
@@ -448,7 +517,7 @@ def test_runner_rechecks_its_reservation(
         assert identity[1] is not None
 
 
-def test_admission_refuses_a_linked_temp_folder(dispatch: DispatchBench, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_admission_refuses_a_linked_temp_folder(dispatch: DispatchBench, tmp_path: Path) -> None:
     target = tmp_path / "outside"
     dispatch.temp.rename(target)
     if sys.platform == "win32":
@@ -456,8 +525,7 @@ def test_admission_refuses_a_linked_temp_folder(dispatch: DispatchBench, tmp_pat
     else:
         dispatch.temp.symlink_to(target, target_is_directory=True)
     try:
-        assert run(dispatch.command("unsafe")) != 0
-        assert "contains a link" in capsys.readouterr().err
+        dispatch.refuse("unsafe", "contains a link")
         assert sorted(path.name for path in target.iterdir()) == ["brief-é.md"]
     finally:
         if sys.platform == "win32":
@@ -466,7 +534,7 @@ def test_admission_refuses_a_linked_temp_folder(dispatch: DispatchBench, tmp_pat
             dispatch.temp.unlink()
 
 
-def test_admission_refuses_a_dangling_output(dispatch: DispatchBench, capsys: pytest.CaptureFixture[str]) -> None:
+def test_admission_refuses_a_dangling_output(dispatch: DispatchBench) -> None:
     link = dispatch.temp / "unsafe.md.log"
     target = dispatch.temp / "missing"
     try:
@@ -475,8 +543,7 @@ def test_admission_refuses_a_dangling_output(dispatch: DispatchBench, capsys: py
         if sys.platform != "win32":
             raise
         pytest.skip("Windows requires symlink privileges")
-    assert run(dispatch.command("unsafe")) != 0
-    assert "contains a link" in capsys.readouterr().err
+    dispatch.refuse("unsafe", "contains a link")
     assert not target.exists()
     assert not (dispatch.temp / "unsafe.md.stdout.md").exists()
 
@@ -497,7 +564,7 @@ def test_foundry_runner_fails_without_interactive_login(dispatch: DispatchBench,
     answers = tmp_path / "answers.json"
     answers.write_text(json.dumps({ACCESS_CALL: {"exit": 1, "stderr": "fake sign-in required"}}), encoding="utf-8")
     monkeypatch.setenv("LEGION_FAKE_AZ_ANSWERS", str(answers))
-    assert run(dispatch.command("foundry", "--account", "foundry-a", tool="copilot")) == 0
+    dispatch.start("foundry", account="foundry-a", tool="copilot")
     result = dispatch.wait("foundry")
     assert result.returncode == 1
     assert "foundry sign-in needed: run az login, then dispatch again" in result.stdout

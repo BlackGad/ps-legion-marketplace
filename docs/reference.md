@@ -210,7 +210,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion add <tool> [--id <id>] [--yes]` | Create a subscription account and show its login command |
 | `legion add <tool> --id <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion remove --id <id>` | Remove an account; keep its folder |
-| `legion status` | Show accounts, outlanders, channels, Guardians and their connected channel, knowledge, repository and strategy. For this repository, show active dispatches and dispatches that finished in the past 24 hours, with their ID, task title, account, mode, state, start time and report path. With no dispatches to show, JSON returns `dispatches: []` and text omits the section. JSON marks settings that still have account-bound channel rows as `outdated`. |
+| `legion status` | Show accounts, outlanders, channels, Guardians and their connected channel, knowledge, repository and strategy. For this repository, show active dispatches and finished dispatches that are still open, with their ID, task title, account, mode, state, start time and report path. With no dispatches to show, JSON returns `dispatches: []` and text omits the section. JSON marks settings that still have account-bound channel rows as `outdated`. |
 | `legion goals list` / `legion goals show <id-or-title-part>` | List goals with the current goal and milestone expanded, or show one goal with its milestones and queue. Both accept `--json` and `--all` |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests, ordered first, or show one. Both accept `--json` and `--all` |
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the repository's Guardian session. Choose a Guardian on first launch, or pass `--guardian` to assign an existing one. A bare launch connects the Guardian's current channels supported by the selected tool. `--channel` confirms a channel the Guardian owns and the tool supports. `--no-channel` starts console-only for that launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md) |
@@ -226,6 +226,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion limits [--id <id>] [--json]` | Show live members and the last usage reading with its age. Repeat `--id` to select accounts. JSON requires explicit IDs |
 | `legion limits --id <id> --ping [--timeout <seconds>]` | Check one account. Sends a real prompt in a disposable working folder that Legion cleans up when the probe ends, or checks the Azure token for Foundry. The prompt can consume quota |
 | `legion lease take\|status\|release` | Take, check or release this repository's overseer lease; the overseer skill runs it |
+| `legion wait <id> [--timeout <seconds>]` | Collect a dispatched member's result or poll with `--timeout 0`. |
 | `legion install [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Install legion in the available CLI targets and set up the legion command with uv |
 | `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update every listed target along the registered marketplace track (release or `main`). On Windows, run from a terminal after closing the Legion session. Registered processes exit before uv replaces the command |
 | `legion update --check [--force]` | Check for a newer release; `--force` refreshes the cached result |
@@ -233,7 +234,13 @@ These are the main commands; `legion help` lists all of them:
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove legion (running sessions are stopped first); purge also removes settings, notes and legion-made logins |
 | `legion help` | List commands, including Guardian transfer commands |
 
-#### Guardian transfers
+#### Member dispatches
+
+The overseer holds the repository lease and calls the `dispatch` MCP tool with the account, repository, worktree, instruction and report paths, and a chosen dispatch ID. A Codex client supplies its thread ID in the request metadata. The receipt gives the runner PID when available, the evidence paths and the account's last saved limits. The runner continues after MCP stdin closes. After a cancelled or disconnected call, repeat with the same ID and inputs to recover the receipt.
+
+Run `legion wait <id>` to collect the result. After collecting it, call `dispatch_close` with the ID. Status lists active dispatches and finished dispatches that are still open. Closing preserves the journal record and evidence. A lost dispatch's worktree path stays retired. [Dispatch tool inputs and results](../AI.md#mcp-tools)
+
+## Guardian transfers
 
 An active overseer saves its handoff and asks you to approve the exact move or give, including where and with which accounts the initiator wakes or is restored. For a move, the initiator wakes in the destination and can be restored in the source. For a give, both use the initiating repository. The brief records both account choices. Conduct preflight checks the brief against the initiating launch, lease, ownership, verified channels and both launch plans. It permits only the initiator to be awake. On readiness the overseer announces on the console and dispatches a detached conductor. A `conducting:` result means the conductor registered. The report is written during the cutover. [Approval and dispatch](../plugins/legion/skills/legion-overseer/references/transfer.md)
 

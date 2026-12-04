@@ -32,7 +32,7 @@ flowchart LR
     CLI["legion CLI"] -->|install, setup, launch, lease, status| Session
 ```
 
-The owner starts `legion` in a repository. The CLI picks an account, prepares the repository and starts the overseer, with the Guardian’s channels supported by the chosen tool. The hook tells the session which mode it is in. The overseer splits the request into tasks, starts each member through `legion run`, waits in the background, reads the report, reviews the diff with a different agent and delivers through a pull request.
+The owner starts `legion` in a repository. The CLI picks an account, prepares the repository and starts the overseer, with the Guardian’s channels supported by the chosen tool. The hook tells the session which mode it is in. The overseer splits the request into tasks, starts members with the `dispatch` MCP tool, collects and closes each dispatch, reviews the diff with a different agent and delivers through a pull request.
 
 ## The parts
 
@@ -128,7 +128,9 @@ The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legio
 
 Why: one code path for every platform, and each host keeps owning its plugin registry. The cost is process care: before replacing the command, update and uninstall stop the sessions registered in the home, and on Windows the command hands its own replacement to a helper so the executable can be released. After a self-update, the worker runs Legion from uv's tool bin directory. The installed launcher checks that the repository still names the saved Guardian and reads the first line of the self-update log to resume the conversation and supply the lease prompt. Timeouts, logs and recovery are in the reference under [running sessions](docs/reference.md#running-sessions-and-the-stop-event) and [overseer self-update](docs/reference.md#overseer-self-update).
 
-Status reads the dispatch journal without reconciling it so an overseer can find dispatches across restarts. For dispatch shutdown during a plain update, see [running sessions and the stop event](docs/reference.md#running-sessions-and-the-stop-event).
+The MCP `dispatch` tool runs admission in a worker thread in the server process. After the worker starts, admission continues through call cancellation. The detached runner owns execution and records its outcome in the home journal. A Codex lease uses the request's thread ID.
+
+`legion wait` collects the result. The MCP `dispatch_close` tool reconciles the run and records `closed_at` for terminal rows in a transaction. Status reads active and unclosed finished dispatches for the repository without reconciling the journal. Closed rows retain their outcomes, and a lost run still retires its worktree path. [Running sessions and the stop event](docs/reference.md#running-sessions-and-the-stop-event)
 
 ## Key decisions and trade-offs
 

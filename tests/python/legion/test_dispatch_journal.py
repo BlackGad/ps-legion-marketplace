@@ -340,4 +340,14 @@ def test_the_journal_stores_no_brief_text_and_is_a_real_file_under_the_home(tmp_
         columns = [row[1] for row in connection.execute("PRAGMA table_info(dispatches)")]
         assert connection.execute("PRAGMA user_version").fetchone() == (1,)
     assert "brief" not in columns
+    assert "closed_at" in columns
     assert wait(tmp_path, "task-1", 0).code == 5
+
+
+def test_journal_without_closure_column_refuses_without_migrating(tmp_path: Path) -> None:
+    reserve(tmp_path)
+    path = tmp_path / ".legion" / "dispatch.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.execute("ALTER TABLE dispatches DROP COLUMN closed_at")
+    with pytest.raises(_journal.DispatchError, match="has another format"):
+        wait(tmp_path, "task-1", 0)
