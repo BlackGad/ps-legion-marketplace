@@ -105,6 +105,13 @@ def guardians_lock(home: Path) -> Path:
     return lock
 
 
+def dispatch_journal(home: Path) -> Path:
+    journal = home / ".legion" / "dispatch.sqlite3"
+    if not owner_path_safe(journal, home):
+        raise ValueError("dispatch.sqlite3 is linked; use a real file and folder")
+    return journal
+
+
 def check_guardian_id(guardian: str) -> None:
     # Match the account ID pattern without pulling settings dependencies into the session hook.
     pattern = r"[a-z][a-z0-9-]*"
