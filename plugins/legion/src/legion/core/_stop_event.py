@@ -17,7 +17,7 @@ import psutil
 
 from legion.core import _process
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import owner_path_safe, run_folder
+from legion.core._home import link_refusal, owner_path_safe, run_folder
 
 STOP_FILE = "stop"
 CHECK_SECONDS = 1.0
@@ -231,3 +231,37 @@ def stop_all(home: Path, timeout: float = WAIT_SECONDS, poll: float = 0.2, *, up
             if alive:
                 time.sleep(min(poll, remaining))
         registered_processes = _registered_processes(home)
+
+
+# Read live Guardian registrations without pruning or hiding read failures.
+def registrations(home: Path) -> Iterator[tuple[psutil.Process, list[str]]]:
+    folder = run_folder(home)
+    if not owner_path_safe(folder, home):
+        raise OSError(link_refusal(folder))
+    try:
+        paths = sorted(folder.iterdir())
+    except FileNotFoundError:
+        return
+    except OSError:
+        raise OSError(f"{folder} cannot be read now; run this again") from None
+    for path in paths:
+        if path.suffix != ".pid":
+            continue
+        if not owner_path_safe(path, home):
+            raise OSError(link_refusal(path))
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            pid = int(lines[0])
+            if pid <= 0 or path.stem != str(pid) or len(lines) not in (1, 3, 4, 6) or not all(lines):
+                raise ValueError
+            if len(lines) != 6 or lines[3] == "member":
+                continue
+            written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+            process = psutil.Process(pid)
+            started = datetime.fromtimestamp(process.create_time(), UTC)
+            if (started <= written or _process.same_start_time(started, written)) and still_running(process):
+                yield process, lines
+        except (FileNotFoundError, psutil.NoSuchProcess):
+            continue
+        except (OSError, ValueError, IndexError, OverflowError, psutil.Error):
+            raise OSError(f"{path} cannot be read now; run this again") from None

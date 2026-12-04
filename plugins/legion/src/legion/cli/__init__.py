@@ -607,6 +607,11 @@ def dismiss(context: click.Context, yes: bool) -> None:
         context.exit(1)
 
 
+@main.group("guardian", help="Manage Guardian transfers.")
+def guardian() -> None:
+    pass
+
+
 @main.group(help="Set up this repository for legion orchestration")
 def repository() -> None:
     pass
