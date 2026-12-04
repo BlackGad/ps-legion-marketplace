@@ -10,6 +10,7 @@ import sys
 import time
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import partialmethod
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -299,7 +300,36 @@ def test_uninstall_and_dry_run_refuse_active_dispatches(lifecycle: Lifecycle, pu
     assert reason not in result.output
 
 
-@pytest.mark.parametrize("scenario", ["plain", "reused-pid", "self-update", "denied-child"])
+def assert_update_refuses_surviving_runner(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, runner: psutil.Process) -> None:
+    home = lifecycle.home
+    attempts = 0
+    original_signals = {"terminate": psutil.Process.terminate, "kill": psutil.Process.kill}
+
+    def deny_runner(process: psutil.Process, *, action: str) -> None:
+        nonlocal attempts
+        if process == runner:
+            attempts += 1
+            raise psutil.AccessDenied(process.pid)
+        original_signals[action](process)
+
+    args = ("update", "--source", str(lifecycle.source), "--yes")
+    with monkeypatch.context() as denial:
+        denial.setattr(_process, "STOP_SECONDS", 0.2)
+        for action in original_signals:
+            denial.setattr(psutil.Process, action, partialmethod(deny_runner, action=action))
+        first = lifecycle.invoke(*args, code=1)
+        assert not lifecycle.uv.exists()
+        assert _journal.worktree_conflict(home, "wt", "build") == ("working", "stopped")
+        assert _journal.close_dispatch(home, "working") == "closed: dispatch working"
+        retry = lifecycle.invoke(*args, code=1)
+    for result in (first, retry):
+        ordered(result.output, "Warning: dispatch working", f"process {runner.pid} (dispatch working)")
+    assert attempts == 4
+    assert not lifecycle.uv.exists()
+    assert _journal.worktree_conflict(home, "wt", "build") == ("working", "stopped")
+
+
+@pytest.mark.parametrize("scenario", ["plain", "reused-pid", "self-update", "denied-child", "denied-runner"])
 def test_update_force_stops_only_the_recorded_dispatch_process_tree(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
     home = lifecycle.home
     worktree = home / "wt"
@@ -308,11 +338,13 @@ def test_update_force_stops_only_the_recorded_dispatch_process_tree(lifecycle: L
     observed = worktree / "stop-observed"
     script = """
 import os, subprocess, sys, time
+from contextlib import nullcontext
 from pathlib import Path
 from legion.core import _stop_event
 
-home, ready, observed = map(Path, sys.argv[1:])
-with _stop_event.registered(home, account=('claude-a', 'claude', 'member')):
+home, ready, observed = map(Path, sys.argv[1:4])
+registration = nullcontext() if sys.argv[4] == 'denied-runner' else _stop_event.registered(home, account=('claude-a', 'claude', 'member'))
+with registration:
     child_script = '''
 import os, sys, time
 from pathlib import Path
@@ -336,15 +368,18 @@ with _stop_event.registered(Path(sys.argv[1])):
     child.terminate()
     child.wait()
 """
-    runner = subprocess.Popen([sys.executable, "-c", script, str(home), str(ready), str(observed)])
+    runner = subprocess.Popen([sys.executable, "-c", script, str(home), str(ready), str(observed), scenario])
     dispatch_process = child = None
     try:
         deadline = time.monotonic() + 15
-        while not ready.is_file():
+        while True:
+            with suppress(FileNotFoundError, PermissionError):
+                if content := ready.read_text(encoding="utf-8"):
+                    break
             assert runner.poll() is None
             assert time.monotonic() < deadline
             time.sleep(0.01)
-        pid, child_pid = map(int, ready.read_text(encoding="utf-8").split())
+        pid, child_pid = map(int, content.split())
         dispatch_process = psutil.Process(pid)
         child = psutil.Process(child_pid)
         assert reserve(home, "working")
@@ -369,6 +404,8 @@ with _stop_event.registered(Path(sys.argv[1])):
             plan = _lifecycle.plan(home, "update", source=str(lifecycle.source), self_update=True)
             assert apply(plan, yes=True, say=output.append, errors=_lifecycle.ERRORS).exit_code == 1
             assert any("legion is still running after 0.5 seconds (process" in line and str(pid) in line for line in output)
+        elif scenario == "denied-runner":
+            assert_update_refuses_surviving_runner(lifecycle, monkeypatch, dispatch_process)
         else:
             result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes", code=int(scenario == "reused-pid"))
             if scenario == "reused-pid":
@@ -383,6 +420,9 @@ with _stop_event.registered(Path(sys.argv[1])):
                 assert row == before
             assert _stop_event.still_running(dispatch_process)
             assert _stop_event.still_running(child)
+        elif scenario == "denied-runner":
+            assert _stop_event.still_running(dispatch_process)
+            assert not _stop_event.still_running(child)
         else:
             runner.wait(timeout=5)
             assert not _stop_event.still_running(dispatch_process)

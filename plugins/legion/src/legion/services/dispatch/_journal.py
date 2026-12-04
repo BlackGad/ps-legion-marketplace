@@ -69,7 +69,7 @@ def _journal_path(home: Path) -> Path:
         raise
 
 
-def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: bool = False) -> list[Dispatch]:
+def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: bool = False, include_update_stopped: bool = False) -> list[Dispatch]:
     path = _journal_path(home)
     if not path.exists():
         return []
@@ -84,7 +84,11 @@ def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: b
             query = "SELECT * FROM dispatches WHERE state IN ('starting', 'running')"
             if include_finished:
                 query += " OR closed_at IS NULL"
-            rows = connection.execute(query + " ORDER BY requested_at, id").fetchall()
+            parameters = ()
+            if include_update_stopped:
+                query += " OR (state = 'stopped' AND reason = ?)"
+                parameters = (UPDATE_FORCE_STOP,)
+            rows = connection.execute(query + " ORDER BY requested_at, id", parameters).fetchall()
     except sqlite3.DatabaseError as error:
         # A read-only reader cannot recover a rollback journal left by a crashed writer.
         if getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY:

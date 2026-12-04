@@ -120,9 +120,10 @@ def dispatch_stop_warnings(home: Path) -> list[str]:
         return [
             f"Warning: dispatch {row.id} ({row.account}, started {row.started or 'pending'}) will be stopped and force-ended "
             f"if it is still running after {_stop_event.WAIT_SECONDS:g} seconds. Force-ending retires its worktree."
-            for row in read_dispatches(home)
+            for row in read_dispatches(home, include_update_stopped=True)
+            if row.state != "stopped" or _dispatch_runner(row) is not None
         ]
-    except (DispatchError, ValueError) as error:
+    except (DispatchError, ValueError, psutil.Error) as error:
         raise UvToolError(str(error)) from error
 
 
@@ -151,11 +152,13 @@ def stop_running(home: Path, *, updating: bool = False, removing: bool = False) 
             runners = tuple(runner for _, runner in _dispatch_runners(home)) if updating else ()
             stopping = True
             remaining = set(_stop_event.stop_all(home, timeout=_stop_event.WAIT_SECONDS, updating=updating, runners=runners))
+            dispatch_survivors: dict[int, str] = {}
             if updating:
-                remaining.update(_force_stop_dispatches(home))
+                dispatch_survivors = _force_stop_dispatches(home)
+                remaining.update(dispatch_survivors)
                 remaining = {pid for pid in remaining if _pid_still_running(pid)}
         if remaining:
-            ids = ", ".join(str(pid) for pid in sorted(remaining))
+            ids = ", ".join(f"{pid} (dispatch {dispatch_survivors[pid]})" if pid in dispatch_survivors else str(pid) for pid in sorted(remaining))
             raise UvToolError(f"legion is still running after {_stop_event.WAIT_SECONDS:g} seconds (process {ids}); close those sessions and run the command again")
     except (DispatchError, psutil.Error) as error:
         if stopping:
@@ -173,30 +176,36 @@ def _pid_still_running(pid: int) -> bool:
     return False
 
 
+def _dispatch_runner(row: Dispatch) -> psutil.Process | None:
+    if row.runner_pid is None or row.runner_started is None:
+        return None
+    with suppress(psutil.NoSuchProcess):
+        runner = psutil.Process(row.runner_pid)
+        if runner.create_time() == row.runner_started and _stop_event.still_running(runner):
+            return runner
+    return None
+
+
 def _dispatch_runners(home: Path) -> Iterator[tuple[Dispatch, psutil.Process]]:
-    for row in read_dispatches(home):
-        if row.runner_pid is None or row.runner_started is None:
-            continue
-        with suppress(psutil.NoSuchProcess):
-            runner = psutil.Process(row.runner_pid)
-            if runner.create_time() == row.runner_started and _stop_event.still_running(runner):
-                yield row, runner
+    for row in read_dispatches(home, include_update_stopped=True):
+        if (runner := _dispatch_runner(row)) is not None:
+            yield row, runner
 
 
-def _force_stop_dispatches(home: Path) -> set[int]:
+def _force_stop_dispatches(home: Path) -> dict[int, str]:
     caller = os.getpid()
     protected = {caller, *(process.pid for process in _process.ancestors(caller))}
-    remaining = set()
+    remaining = {}
     for row, runner in _dispatch_runners(home):
         if runner.pid in protected:
-            remaining.add(runner.pid)
+            remaining[runner.pid] = row.id
             continue
         # Record the stop before signalling so the runner cannot overwrite the outcome.
         record_update_stop(home, row)
         with suppress(psutil.AccessDenied, psutil.NoSuchProcess):
             _process.end_tree(runner)
         if _stop_event.still_running(runner):
-            remaining.add(runner.pid)
+            remaining[runner.pid] = row.id
     return remaining
 
 
