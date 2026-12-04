@@ -61,7 +61,6 @@ jobs:
         run: |
           $windowsShardFiles = @(
             'tests/python/legion/test_lifecycle.py'
-            'tests/python/legion/test_strategy_writes.py'
             'tests/python/legion/test_sleep_wake.py'
           )
           $pytestArgs = @()

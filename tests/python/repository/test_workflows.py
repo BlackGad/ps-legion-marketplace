@@ -105,7 +105,6 @@ def test_python_shards_use_one_file_list(pwsh_path: Path) -> None:
     python = job_blocks((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))["python"]
     files = [
         "tests/python/legion/test_lifecycle.py",
-        "tests/python/legion/test_strategy_writes.py",
         "tests/python/legion/test_sleep_wake.py",
     ]
     assert all(python.count(path) == 1 for path in files)
