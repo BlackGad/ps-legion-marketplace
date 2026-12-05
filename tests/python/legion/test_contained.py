@@ -362,7 +362,6 @@ def test_definition_missing_a_required_value_is_refused(tmp_path: Path, change: 
     assert any(reason in issue for issue in _contained.definition_issues(folder))
 
 
-@pytest.mark.xfail(strict=True, reason="the shipped base digest is a placeholder until it is filled in with network access")
 def test_packaged_base_digest_is_not_a_placeholder() -> None:
     assert "sha256:" + "0" * 64 not in (_contained.DEFINITION / "Dockerfile").read_text(encoding="utf-8")
 

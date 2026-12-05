@@ -1,7 +1,6 @@
 # The image Contained members run in. Legion builds it locally on first use; nothing is published.
-# The base image is pinned by digest. The digest below is a placeholder that no engine can resolve: replace it with the
-# manifest digest of this tag (docker buildx imagetools inspect python:3.12-slim-bookworm) before the first build.
-FROM python:3.12-slim-bookworm@sha256:0000000000000000000000000000000000000000000000000000000000000000
+# The base image is pinned by the manifest digest of its tag (docker buildx imagetools inspect python:3.12-slim-bookworm).
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
 RUN apt-get update \
     && apt-get install --no-install-recommends --yes ca-certificates git nodejs npm \
