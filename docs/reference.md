@@ -252,7 +252,7 @@ Moved channels and a given channel carry an owed greeting. The hook names the pe
 
 The normal `legion limits` check sends no prompt.
 
-Interactive Claude sessions leave no saved usage of their own. If the account shows unknown usage, a completed Claude member run with limit data or a named ping can supply a reading for that account. At takeover, after each finished task and after each owner message, the overseer checks its own account (pinging it at most once an hour when the reading is missing or older than an hour and the owner's notes allow it) and warns on the console and every connected channel once per low window, with the reset time if available. The default threshold is 30% left; the owner's notes can set another. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
+Interactive Claude sessions leave no saved usage of their own. If the account shows unknown usage, a completed Claude member run with limit data or a named ping can supply a reading for that account. At takeover and after each finished task, when an hour has passed since the last automatic check recorded in the handoff, the overseer checks its own account (pinging it at most once an hour when the reading is missing or older than an hour and the owner's notes allow it) and warns on the console and every connected channel once per low window, with the reset time if available. The default threshold is 30% left; the owner's notes can set another. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
 
 #### Strategy commands and tools
 
