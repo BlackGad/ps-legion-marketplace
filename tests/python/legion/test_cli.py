@@ -118,8 +118,16 @@ def test_help_verb_lists_every_verb_and_exits_zero(capsys: pytest.CaptureFixture
     assert run(["help"]) == 0
     output = capsys.readouterr().out
     assert "--home" in output
-    for verb in ("inbox", "telegram", "validate", "setup", "add", "remove", "status", "limits", "update", "uninstall", "pick", "help"):
+    for verb in ("inbox", "telegram", "validate", "setup", "add", "remove", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
         assert f"  {verb} " in output
+
+
+def test_help_offers_wait_but_no_dispatch_command(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["help"]) == 0
+    output = capsys.readouterr().out
+    assert "Wait for a dispatched member and print its result" in output
+    assert "  dispatch " not in output
+    assert "_dispatch-run" not in output
 
 
 def test_help_lists_guardian_transfer_commands(capsys: pytest.CaptureFixture[str]) -> None:
@@ -152,3 +160,8 @@ def test_update_help_lists_its_options(capsys: pytest.CaptureFixture[str]) -> No
     assert "Usage: legion update [OPTIONS]" in output
     for option in ("--check", "--force", "--yes", "--help"):
         assert option in output
+
+
+@pytest.mark.parametrize("seconds", ["nan", "inf", "-1"])
+def test_wait_rejects_a_timeout_that_is_not_a_finite_count(tmp_path: Path, seconds: str) -> None:
+    assert run(["--home", str(tmp_path), "wait", "task-1", "--timeout", seconds]) == 2

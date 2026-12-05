@@ -36,8 +36,8 @@ class Connection:
         self.process.stdin.write((json.dumps(message) + "\n").encode())
         self.process.stdin.flush()
 
-    def receive(self, request: int) -> dict[str, Any]:
-        deadline = time.monotonic() + 30
+    def receive(self, request: int, timeout: float = 30) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
         while True:
             message = self.messages.get(timeout=max(0.01, deadline - time.monotonic()))
             if message.get("id") == request:
@@ -48,7 +48,7 @@ class Connection:
         assert "result" in self.receive(1)
         self.send("notifications/initialized")
         self.send("tools/list", request=2)
-        assert {tool["name"] for tool in self.receive(2)["result"]["tools"]} == {"status", "limits", "goals", "backlog", "goals_write", "backlog_write"}
+        assert {tool["name"] for tool in self.receive(2)["result"]["tools"]} == {"status", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close"}
 
     def eof(self) -> None:
         assert self.process.stdin is not None

@@ -1,12 +1,16 @@
+import shutil
+from contextlib import suppress
 from pathlib import Path
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict
 
+from legion.services.dispatch import DispatchError, read_dispatches
 from legion.services.repository import _lease
 from legion.services.repository._repository import (
     RepositoryError,
     RepositoryMode,
+    code_root,
     read_guardian,
     repository_mode,
 )
@@ -90,6 +94,18 @@ class KnowledgeStatus(BaseModel):
     missing_accounts: list[str]
 
 
+class DispatchStatus(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    task: str | None
+    account: str
+    mode: str
+    state: str
+    started: str | None
+    report: str
+
+
 class StatusReport(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -101,6 +117,7 @@ class StatusReport(BaseModel):
     repository: RepositoryStatus
     knowledge: KnowledgeStatus
     strategy: Optional[StrategySummary] = None
+    dispatches: list[DispatchStatus]
     warnings: list[str]
 
 
@@ -135,6 +152,18 @@ def channel_token_warnings(home: Path, settings: PersonalisationSettings | None)
                     seen.add(key)
                     warnings.append(f"{token} holds a bot token outside Legion's channel folders. A second poller can steal messages. Move it into ~/.legion/channels/{channel.id}/<id>/ or delete it.")
     return warnings
+
+
+def _dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[DispatchStatus]:
+    try:
+        if shutil.which("git") is not None:
+            with suppress(OSError, RepositoryError):
+                repo = code_root(repo)
+        rows = read_dispatches(home, repo=repo, include_finished=True)
+    except (OSError, ValueError, DispatchError) as error:
+        warnings.append(str(error))
+        return []
+    return [DispatchStatus(id=row.id, task=row.task, account=row.account, mode=row.mode, state=row.state, started=row.started, report=row.report) for row in rows]
 
 
 def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
@@ -215,5 +244,6 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
             missing_accounts=missing_wiki,
         ),
         strategy=summary(repo) if repository.mode != "none" else None,
+        dispatches=_dispatch_status(repo, home, warnings),
         warnings=warnings,
     )

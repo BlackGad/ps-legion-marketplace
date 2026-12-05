@@ -1,0 +1,385 @@
+# The dispatch journal and `legion wait`, with real SQLite files and real processes as runners.
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import psutil
+import pytest
+
+from cli_runner import run
+from dispatch_fakes import reserve
+from legion.core import _stop_event
+from legion.services.dispatch import _journal, active_for_launch, wait
+
+RUNNER = """
+import sys, time
+from pathlib import Path
+from legion.services.dispatch import _journal
+home, id, flag = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+import psutil
+me = psutil.Process()
+assert _journal.claim(home, id, me.pid, me.create_time())
+Path(str(flag) + ".claimed").write_text(str(me.pid))
+while not flag.exists():
+    time.sleep(0.05)
+_journal.finish(home, id, me.pid, "done", exit_code=0, session_id="s-1")
+"""
+
+RESERVER = """
+import sys
+from pathlib import Path
+from dispatch_fakes import reserve
+print(reserve(Path(sys.argv[1]), "same-id"))
+"""
+
+HERE = str(Path(__file__).parent)
+
+
+def temp_file(home: Path, name: str) -> Path:
+    return home / "wt" / ".legion" / "temp" / name
+
+
+def start_runner(home: Path, id: str, flag: Path) -> subprocess.Popen[bytes]:
+    runner = subprocess.Popen([sys.executable, "-c", RUNNER, str(home), id, str(flag)])
+    deadline = time.monotonic() + 30
+    while not Path(str(flag) + ".claimed").exists():
+        assert time.monotonic() < deadline, "runner did not claim"
+        assert runner.poll() is None
+        time.sleep(0.05)
+    return runner
+
+
+def collect(home: Path, id: str, capsys: pytest.CaptureFixture[str], *extra: str) -> tuple[int, list[str]]:
+    capsys.readouterr()
+    code = run(["--home", str(home), "wait", id, *extra])
+    captured = capsys.readouterr()
+    return code, (captured.out + captured.err).splitlines()
+
+
+def test_wait_for_an_unknown_id_exits_2_and_creates_no_journal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, lines = collect(tmp_path, "missing-id", capsys, "--timeout", "0")
+    assert (code, lines) == (2, ["unknown dispatch missing-id"])
+    assert not (tmp_path / ".legion" / "dispatch.sqlite3").exists()
+
+
+def test_concurrent_reservations_of_one_id_make_one_row(tmp_path: Path) -> None:
+    environment = {**os.environ, "PYTHONPATH": HERE}
+    runners = [subprocess.Popen([sys.executable, "-c", RESERVER, str(tmp_path)], stdout=subprocess.PIPE, text=True, env=environment) for _ in range(4)]
+    answers = [process.communicate(timeout=60)[0].strip() for process in runners]
+    assert sorted(answers) == ["False", "False", "False", "True"]
+    with sqlite3.connect(tmp_path / ".legion" / "dispatch.sqlite3") as connection:
+        assert connection.execute("SELECT count(*) FROM dispatches").fetchone() == (1,)
+
+
+def test_the_request_record_carries_the_fields_a_dashboard_shows(tmp_path: Path) -> None:
+    assert reserve(tmp_path, launch_id="launch-a", expected=30)
+    saved = _journal.get(tmp_path, "task-1")
+    assert saved is not None
+    request = json.loads(saved["request"])
+    temp = temp_file(tmp_path, "")
+    assert request == {
+        "repo": str(tmp_path / "repo"),
+        "worktree": str(tmp_path / "wt"),
+        "brief": str(temp_file(tmp_path, "brief.md")),
+        "task": "Task 4 · Journal",
+        "report": str(temp_file(tmp_path, "report.md")),
+        "stdout": str(temp_file(tmp_path, "report.md.stdout.md")),
+        "log": str(temp_file(tmp_path, "report.md.log")),
+        "fallback": str(temp_file(tmp_path, "report.md.last.md")),
+        "temp": str(temp),
+        "account": "claude-a",
+        "tool": "claude",
+        "model": None,
+        "mode": "build",
+        "caller": "guardian-a",
+        "expected_minutes": 30,
+    }
+    assert json.loads(saved["launch"])["launch_id"] == "launch-a"
+    assert saved["requested_at"] > 0
+    assert saved["claim_by"] > saved["requested_at"]
+
+
+def test_a_reserved_dispatch_waits_as_pending_with_exit_5(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reserve(tmp_path, expected=30)
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert code == 5
+    assert lines[0] == "pending: task-1 starting (expected 30)"
+    assert lines[1] == f"report: {temp_file(tmp_path, 'report.md')} (missing)"
+    assert lines[2] == f"fallback: {temp_file(tmp_path, 'report.md.last.md')} (missing)"
+    assert lines[3] == f"log: {temp_file(tmp_path, 'report.md.log')}"
+
+
+@pytest.mark.parametrize("recorded_spawn", [False, True], ids=["no-identity", "live-spawn-identity"])
+def test_an_unclaimed_row_past_its_deadline_fails_and_a_late_claim_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str], recorded_spawn: bool) -> None:
+    reserve(tmp_path, claim_seconds=-1)
+    me = psutil.Process()
+    if recorded_spawn:
+        _journal.record_spawn_identity(tmp_path, "task-1", me.pid, me.create_time())
+    assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
+    row = _journal.get(tmp_path, "task-1")
+    assert row is not None
+    assert row["state"] == "starting"
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert code == 1
+    assert lines[0] == "failed: task-1: runner did not claim in time"
+    assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
+    assert (row := _journal.get(tmp_path, "task-1")) is not None
+    assert row["state"] == "failed"
+    assert _journal.worktree_conflict(tmp_path, "wt", "build") is None
+
+
+def test_wait_leaves_an_expired_identified_reservation_to_an_active_update(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reserve(tmp_path, claim_seconds=-1)
+    me = psutil.Process()
+    _journal.record_spawn_identity(tmp_path, "task-1", me.pid, me.create_time())
+    _stop_event.raise_stop(tmp_path)
+
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert (code, lines[0]) == (5, "pending: task-1 starting")
+
+
+def test_a_claim_before_the_deadline_runs_and_the_runner_finish_reads_done(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reserve(tmp_path, launch_id="launch-a")
+    flag = tmp_path / "release"
+    runner = start_runner(tmp_path, "task-1", flag)
+    try:
+        code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+        assert (code, lines[0]) == (5, "pending: task-1 running 0 min")
+        assert active_for_launch(tmp_path, "launch-a") == ["task-1"]
+        assert active_for_launch(tmp_path, "launch-b") == []
+        flag.touch()
+        runner.wait(timeout=30)
+    finally:
+        runner.kill()
+    report = temp_file(tmp_path, "report.md")
+    report.parent.mkdir(parents=True)
+    report.write_text("done", encoding="utf-8")
+    code, lines = collect(tmp_path, "task-1", capsys)
+    assert code == 0
+    assert lines[0] == "done: task-1 exit 0 after 0 min"
+    assert lines[1] == f"report: {report} (present)"
+    assert "session: s-1" in lines
+    assert active_for_launch(tmp_path, "launch-a") == []
+
+
+def test_a_killed_claimed_runner_makes_the_dispatch_lost(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reserve(tmp_path)
+    release = tmp_path / "never"
+    runner = start_runner(tmp_path, "task-1", release)
+    try:
+        row = _journal.get(tmp_path, "task-1")
+        assert row is not None
+        # On Windows the Popen PID can belong to the virtual environment's launcher.
+        claimed = psutil.Process(row["runner_pid"])
+        assert claimed.create_time() == row["runner_started"]
+        claimed.kill()
+        claimed.wait(timeout=30)
+    finally:
+        release.touch()
+        runner.wait(timeout=30)
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert code == 4
+    assert lines[0] == f"lost: task-1: runner ended without a finish; {tmp_path / 'wt'} is retired"
+    assert not _journal.finish(tmp_path, "task-1", claimed.pid, "done", exit_code=0)
+
+
+@pytest.mark.parametrize("offset", [3600, 0.1])
+def test_a_live_process_with_another_start_time_reads_as_a_gone_runner(tmp_path: Path, capsys: pytest.CaptureFixture[str], offset: float) -> None:
+    reserve(tmp_path)
+    me = psutil.Process()
+    assert _journal.claim(tmp_path, "task-1", me.pid, me.create_time() - offset)
+    assert collect(tmp_path, "task-1", capsys, "--timeout", "0")[0] == 4
+
+
+def test_a_live_runner_with_the_recorded_start_time_stays_running(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reserve(tmp_path)
+    me = psutil.Process()
+    assert _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
+    assert collect(tmp_path, "task-1", capsys, "--timeout", "0")[0] == 5
+
+
+@pytest.mark.parametrize(("status", "code"), [(psutil.STATUS_ZOMBIE, 4), ("denied", 5)])
+def test_wait_treats_zombie_runners_as_gone_and_keeps_unreadable_runners_active(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, status: str, code: int) -> None:
+    reserve(tmp_path)
+    me = psutil.Process()
+    assert _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
+
+    def probe(process: psutil.Process) -> str:
+        assert process.pid == me.pid
+        if status == "denied":
+            raise psutil.AccessDenied(process.pid)
+        return status
+
+    monkeypatch.setattr(psutil.Process, "status", probe)
+    assert collect(tmp_path, "task-1", capsys, "--timeout", "0")[0] == code
+
+
+@pytest.mark.parametrize(
+    ("state", "reason", "code", "first"),
+    [
+        ("failed", "tool exited", 1, "failed: task-1 exit 3 after 0 min: tool exited"),
+        ("stopped", "stopped by an update", 3, "stopped: task-1: stopped by an update"),
+    ],
+)
+def test_failed_and_stopped_runs_read_with_their_reason_and_exit_code(tmp_path: Path, capsys: pytest.CaptureFixture[str], state: str, reason: str, code: int, first: str) -> None:
+    reserve(tmp_path)
+    me = psutil.Process()
+    assert _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
+    assert _journal.finish(tmp_path, "task-1", me.pid, state, exit_code=3 if state == "failed" else None, reason=reason, checkout="changed")
+    result_code, lines = collect(tmp_path, "task-1", capsys)
+    assert (result_code, lines[0]) == (code, first)
+    assert lines[-1] == "checkout: changed"
+
+
+def test_a_first_wait_returns_overdue_at_the_expected_end_then_a_fresh_wait_blocks(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reserve(tmp_path, expected=1, requested_at=time.time() - 59, claim_seconds=3600)
+    began = time.monotonic()
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "30")
+    assert (code, lines[0]) == (5, "overdue: task-1 starting (expected 1)")
+    assert time.monotonic() - began < 30
+    began = time.monotonic()
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "2")
+    assert (code, lines[0]) == (5, "overdue: task-1 starting (expected 1)")
+    assert time.monotonic() - began >= 1.5
+
+
+def test_a_journal_with_another_format_is_refused_untouched(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / ".legion" / "dispatch.sqlite3"
+    path.parent.mkdir()
+    with sqlite3.connect(path) as connection:
+        connection.execute("PRAGMA user_version = 7")
+    connection.close()
+    before = path.read_bytes()
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert (code, lines) == (2, [f"{path} has another format; move it aside"])
+    assert path.read_bytes() == before
+
+
+def test_a_journal_locked_past_the_busy_wait_reads_busy(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_journal, "BUSY_SECONDS", 0.2)
+    reserve(tmp_path)
+    holder = sqlite3.connect(tmp_path / ".legion" / "dispatch.sqlite3", isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    finally:
+        holder.close()
+    assert (code, lines) == (2, ["dispatch journal is busy; try again"])
+
+
+def test_a_claim_waiting_on_a_lock_past_its_deadline_fails(tmp_path: Path) -> None:
+    reserve(tmp_path, claim_seconds=1)
+    me = psutil.Process()
+    holder = sqlite3.connect(tmp_path / ".legion" / "dispatch.sqlite3", isolation_level=None, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")
+    releaser = threading.Timer(2, lambda: holder.execute("COMMIT"))
+    releaser.start()
+    try:
+        assert not _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
+    finally:
+        releaser.join()
+        holder.close()
+    row = _journal.get(tmp_path, "task-1")
+    assert row is not None
+    assert row["state"] == "starting"
+
+
+def test_a_corrupt_journal_is_one_distinct_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / ".legion" / "dispatch.sqlite3"
+    path.parent.mkdir()
+    path.write_bytes(b"this is not a database" * 100)
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert (code, lines) == (2, [f"{path} is not a readable journal; move it aside"])
+
+
+def test_a_folder_at_the_journal_path_is_not_a_busy_journal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / ".legion" / "dispatch.sqlite3"
+    path.mkdir(parents=True)
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert (code, lines) == (2, [f"{path} is not a readable journal; move it aside"])
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_the_journal_and_its_rollback_file_are_owner_only_from_creation(tmp_path: Path) -> None:
+    previous = os.umask(0)
+    try:
+        reserve(tmp_path)
+    finally:
+        os.umask(previous)
+    journal = tmp_path / ".legion" / "dispatch.sqlite3"
+    for path in (journal, journal.with_name(journal.name + "-journal")):
+        assert path.stat().st_mode & 0o077 == 0
+
+
+def test_a_linked_rollback_file_is_refused_and_nothing_is_written_through_it(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reserve(tmp_path)
+    journal = tmp_path / ".legion" / "dispatch.sqlite3"
+    rollback = journal.with_name(journal.name + "-journal")
+    target = tmp_path / "elsewhere"
+    rollback.unlink(missing_ok=True)
+    try:
+        rollback.symlink_to(target)
+    except OSError:
+        pytest.skip("symbolic links need a privilege here")
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert (code, lines) == (2, [f"{rollback} contains a link; use a real path"])
+    assert not target.exists()
+
+
+def test_a_file_where_the_journal_folder_should_be_is_one_unreadable_line(tmp_path: Path) -> None:
+    (tmp_path / ".legion").write_text("not a folder", encoding="utf-8")
+    expected = f"{tmp_path / '.legion' / 'dispatch.sqlite3'} is not a readable journal; move it aside"
+    with pytest.raises(_journal.DispatchError) as failure:
+        reserve(tmp_path)
+    assert str(failure.value) == expected
+
+
+@pytest.mark.parametrize("started", [None, float("nan"), float("inf"), 0.0, -1.0])
+def test_a_claim_without_a_usable_start_time_is_refused_before_any_change(tmp_path: Path, started: float | None) -> None:
+    reserve(tmp_path)
+    with pytest.raises(_journal.DispatchError, match="start time is unreadable"):
+        _journal.claim(tmp_path, "task-1", os.getpid(), started)
+    row = _journal.get(tmp_path, "task-1")
+    assert row is not None
+    assert row["state"] == "starting"
+
+
+def test_a_running_row_with_no_recorded_identity_reads_as_lost(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reserve(tmp_path)
+    with sqlite3.connect(tmp_path / ".legion" / "dispatch.sqlite3") as connection:
+        connection.execute("UPDATE dispatches SET state = 'running', started_at = ?", (time.time(),))
+    connection.close()
+    assert collect(tmp_path, "task-1", capsys, "--timeout", "0")[0] == 4
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_an_accessible_journal_is_tightened_on_the_next_use(tmp_path: Path) -> None:
+    reserve(tmp_path)
+    journal = tmp_path / ".legion" / "dispatch.sqlite3"
+    journal.chmod(0o644)
+    assert wait(tmp_path, "task-1", 0).code == 5
+    assert journal.stat().st_mode & 0o077 == 0
+
+
+def test_the_journal_stores_no_brief_text_and_is_a_real_file_under_the_home(tmp_path: Path) -> None:
+    reserve(tmp_path)
+    with sqlite3.connect(tmp_path / ".legion" / "dispatch.sqlite3") as connection:
+        columns = [row[1] for row in connection.execute("PRAGMA table_info(dispatches)")]
+        assert connection.execute("PRAGMA user_version").fetchone() == (1,)
+    assert "brief" not in columns
+    assert "closed_at" in columns
+    assert wait(tmp_path, "task-1", 0).code == 5
+
+
+def test_journal_without_closure_column_refuses_without_migrating(tmp_path: Path) -> None:
+    reserve(tmp_path)
+    path = tmp_path / ".legion" / "dispatch.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.execute("ALTER TABLE dispatches DROP COLUMN closed_at")
+    with pytest.raises(_journal.DispatchError, match="has another format"):
+        wait(tmp_path, "task-1", 0)

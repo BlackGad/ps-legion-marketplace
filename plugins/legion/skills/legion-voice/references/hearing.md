@@ -16,6 +16,7 @@ The printed score measures language detection. Check the wording for gaps or gar
 # dependencies = ["faster-whisper>=1.2", "requests", "numpy"]
 # ///
 """Offline voice transcription: ffmpeg decodes, faster-whisper (small, CPU) transcribes."""
+
 import subprocess
 import sys
 from pathlib import Path

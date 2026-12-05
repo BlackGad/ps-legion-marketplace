@@ -50,7 +50,9 @@ The installer shows its plan and asks before it changes anything. Then:
 
 Add more subscriptions the same way whenever you like.
 
-Run `legion status` to see your Guardians, where they're awake, and which Guardian this repository is assigned to.
+Run `legion status` to see your Guardians, where they're awake, and which Guardian this repository is assigned to. It also shows the repository's active dispatches and finished dispatches until the overseer closes them.
+
+The overseer uses the repository lease to start members with `dispatch` and close collected results with `dispatch_close`. Collect results with `legion wait`. [Member dispatches](docs/reference.md#member-dispatches)
 
 ## How work flows
 
@@ -68,7 +70,7 @@ Optional, for when you step away: keep talking to the overseer from your phone, 
 
 A bare `legion` launch connects the Guardian's current channels supported by the account's tool. Use `--no-channel` to start console-only for that launch.
 
-Ask your overseer to move its Guardian to another prepared repository or give a channel to another Guardian. After you approve, `legion guardian conduct` starts a conductor. It sends the approved farewell with `legion guardian notify`, stops the initiating launch with `legion guardian sleep`, changes ownership with `legion guardian transfer`, and starts the initiator fresh with `legion guardian wake`. The conductor reports the outcome. When the new owning session owes a greeting, it sends it and confirms delivery with `legion channel greeted`. [Guardian transfers](docs/reference.md#guardian-transfers)
+Ask your overseer to move its Guardian to another prepared repository or give a channel to another Guardian. The initiating launch must let its active member dispatches finish before it can sleep. After you approve, `legion guardian conduct` starts a conductor. It sends the approved farewell with `legion guardian notify`, stops the initiating launch with `legion guardian sleep`, changes ownership with `legion guardian transfer`, and starts the initiator fresh with `legion guardian wake`. The conductor reports the outcome. When the new owning session owes a greeting, it sends it and confirms delivery with `legion channel greeted`. [Guardian transfers](docs/reference.md#guardian-transfers)
 
 If Claude's Telegram receiver fails, Legion warns in Telegram and the terminal. Close and reopen the session to reconnect. Run `legion status` to find token files in tool-default folders that could let another session poll the same bot.
 
@@ -78,7 +80,7 @@ Legion can keep a shared memory of lessons that carry from one project to the ne
 
 ## Update and uninstall
 
-Say "Update legion" or run `legion update`. `legion uninstall` removes Legion and keeps your settings and logins. [Update, uninstall and purge options](docs/reference.md#installer-parameters).
+Say "Update legion" or run `legion update`. Before you approve a replacement, the update warns about active dispatches. If the update has to force-end a runner, restart the task in a fresh worktree. `legion uninstall` removes Legion and keeps your settings and logins. Uninstall and purge refuse and name any active dispatches. Let them finish before retrying. [Update, uninstall and purge options](docs/reference.md#installer-parameters).
 
 ## Security
 

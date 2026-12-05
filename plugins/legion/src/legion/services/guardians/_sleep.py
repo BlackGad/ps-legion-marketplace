@@ -14,6 +14,7 @@ from legion.core import (
 )
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._guardian_state import Awake, GuardianStateError
+from legion.services.dispatch import active_for_launch, dispatch_lock
 
 SLEEP_SECONDS = 30.0
 
@@ -70,12 +71,16 @@ def sleep(home: Path, guardian: str, *, launch_id: str | None) -> list[str]:
         (launch,) = launches
         if launch_id is not None and launch_id != launch.launch_id:
             raise GuardianStateError(f"{guardian} is awake in {launch.repo_key} with launch {launch.launch_id}; check legion status and use that launch id")
-        captured = _capture(launch)
         marker = _stop_event.stop_marker(home, launch.launch_id)
-        if not _home.owner_path_safe(marker, home):
-            raise GuardianStateError(_home.link_refusal(marker))
-        if not marker.exists():
-            atomic_write_bytes(marker, b"", keep_mode=False)
+        with dispatch_lock(home):
+            if active := active_for_launch(home, launch.launch_id):
+                ids = ", ".join(active)
+                raise GuardianStateError(f"{guardian} has active dispatches ({ids}); wait for them, then run this again")
+            captured = _capture(launch)
+            if not _home.owner_path_safe(marker, home):
+                raise GuardianStateError(_home.link_refusal(marker))
+            if not marker.exists():
+                atomic_write_bytes(marker, b"", keep_mode=False)
 
     deadline = time.monotonic() + _timeout()
     while True:

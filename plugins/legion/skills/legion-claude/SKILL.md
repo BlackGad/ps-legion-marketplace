@@ -11,7 +11,7 @@ Follow [owner notes](../legion-personalisation/references/fields.md) before choo
 
 Use this tool skill for Claude Code operations only. Load `legion-personalisation` and its notes first. Pass a model only as the overseer's [model tiers](../legion-overseer/references/task-loop.md#model-tiers) allow. The overseer chooses the account and task and writes the handoff; this skill only runs the chosen tool. Speak to the owner in plain words; show commands only when asked or when they must run them themselves.
 
-- Set `LEGION_ROLE=member` and `LEGION_TASK` only for a member task using [run.md](references/run.md). Do not turn an interactive session into member mode.
+- `dispatch` applies the member settings itself; never turn an interactive session into member mode. The tool's wait rule and plan script are in [run.md](references/run.md).
 - Legion runs without a sandbox, with full user rights, so it can use the owner's installed tools; follow the legion safeguards.
 - Resume only with the same account, config directory, and repository folder. Never read credential files.
 - Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing.

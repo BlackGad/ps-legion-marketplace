@@ -13,6 +13,7 @@ Never kill a process, install anything, edit settings or channel files, delete f
 ```
 
 2. Sleep only the approved initiating launch. If sleep refuses or fails, follow Recovery immediately.
+   If sleep lists active dispatch IDs, include them in the report so the overseer can wait for them before retrying.
 
 ```sh
 {sleep}

@@ -20,7 +20,7 @@ flowchart LR
         Hook["Session-start hook"] -.->|mode and context| Overseer["Overseer agent<br/>follows skills"]
     end
 
-    Overseer -->|legion run --account| Members["Member sessions<br/>other accounts and CLIs"]
+    Overseer -->|dispatch MCP tool| Members["Member sessions<br/>other accounts and CLIs"]
     Members -->|commits in a worktree| Repo[("Code repository")]
     Members -->|report file| Overseer
     Overseer -->|review, then pull request| Repo
@@ -32,7 +32,7 @@ flowchart LR
     CLI["legion CLI"] -->|install, setup, launch, lease, status| Session
 ```
 
-The owner starts `legion` in a repository. The CLI picks an account, prepares the repository and starts the overseer, with the Guardian’s channels supported by the chosen tool. The hook tells the session which mode it is in. The overseer splits the request into tasks, starts each member through `legion run`, waits in the background, reads the report, reviews the diff with a different agent and delivers through a pull request.
+The owner starts `legion` in a repository. The CLI picks an account, prepares the repository and starts the overseer, with the Guardian’s channels supported by the chosen tool. The hook tells the session which mode it is in. The overseer splits the request into tasks, starts members with the `dispatch` MCP tool, collects and closes each dispatch, reviews the diff with a different agent and delivers through a pull request.
 
 ## The parts
 
@@ -68,7 +68,7 @@ What must stay true: members can read goals and backlog. The strategy service re
 
 Each account is its own config folder under `~/.legion/agents/<id>`, selected through the CLI's config variable, so several logins of one CLI live side by side. Each CLI is described by a `tool.json` next to its skill (command, config variable, plugin commands, install hints), which is how the Python code stays the same for every host.
 
-`legion run --account <id>` starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. For members it also saves usage readings from the output.
+The account launcher (`legion run --account <id>`) starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. For members it also saves usage readings from the output. Member work reaches it through the `dispatch` tool, whose detached runner uses the same launcher with the arguments from the tool skill's plan script; overseers do not build these commands.
 
 The account launcher watches the global update stop and the stop marker for its launch ID. It checks both before starting receivers and again before spawning the client. It emits one stop reason for an update or a Guardian transfer, then uses the same process-tree shutdown path. Receiver supervisors and launch-result reporting observe the launch marker too.
 
@@ -82,7 +82,7 @@ The repository assignment is one ID line in the local `.legion/guardian` file. W
 
 An overseer launch allows one awake Guardian per repository and one repository per awake Guardian in the Legion home. The console checks admission before choosing an account or opening a Terminal tab. The process that runs the session checks again under `~/.legion/run/guardians.lock`, writes any new assignment before creating its profile, and registers the launch. The lock is released before writing launch history or starting a receiver or client. The registration stays live through receiver shutdown. Its lines are PID, tool, account, launch ID, Guardian ID, and resolved repository key. The update reader accepts the first four lines of either format. Member registrations keep their `member` marker on line four, and limits count those members across the home.
 
-`legion guardian sleep` captures one live launcher and its descendants under the admission lock and writes `~/.legion/run/<launch-id>.stop`. It refuses to stop its own launch. The launcher handles shutdown, and sleep releases the lock while waiting for the registration, captured processes, and channel receivers to clear. A confirmed sleep removes only that launch's marker. Transfer can then change ownership while the affected Guardians are asleep.
+`legion guardian sleep` holds the Guardian and dispatch locks while it checks for active dispatches from the launch, captures the live launcher and its descendants, and writes `~/.legion/run/<launch-id>.stop`. It refuses to stop the caller's launch or a launch with active dispatches. Dispatch admission checks the marker under the same dispatch lock. The launcher handles shutdown, and sleep releases the locks while waiting for the registration, captured processes, and channel receivers to clear. A confirmed sleep removes only that launch's marker. Transfer can then change ownership while the affected Guardians are asleep.
 
 `legion guardian wake` prepares a fresh session from the destination's assignment and the selected account's saved launch arguments. It connects the Guardian's current supported channels and asks the new session to take the lease, read the destination handoff and the report, and present the result on its console; the conductor alone sends chat messages. The detached opener uses a Windows Terminal tab when it can pass the payload. With a channel, it can also use a minimized Windows console or a POSIX pseudoterminal. The child runs ordinary locked admission. Wake confirms success when the lease names the new launch ID.
 
@@ -126,7 +126,13 @@ Public methods and lessons are written under `docs/knowledge-sources/legion-base
 
 The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legion install`, `update` or `uninstall`; everything else is Python. Legion installs the plugin into each CLI through that CLI's own plugin commands, and installs the `legion` command as a uv tool pinned to the plugin's lockfile.
 
-Why: one code path for every platform, and each host keeps owning its plugin registry. The cost is process care: before replacing the command, update and uninstall stop the sessions registered in the home, and on Windows the command hands its own replacement to a helper so the executable can be released. After a self-update, the worker runs Legion from uv's tool bin directory. The installed launcher checks that the repository still names the saved Guardian and reads the first line of the self-update log to resume the conversation and supply the lease prompt. Timeouts, logs and recovery are in the reference under [running sessions](docs/reference.md#running-sessions-and-the-stop-event) and [overseer self-update](docs/reference.md#overseer-self-update).
+Each host owns its plugin registry. Update stops registered sessions before replacing the command. An approved plain update reconciles the dispatch journal under the admission lock, waits for registered sessions and verified dispatch runners, then records `stopped` for each surviving active runner whose PID and creation time match the journal before attempting to end its process tree. A retry warns about and attempts to stop any runner that still matches a force-stopped row, including closed rows. Update refuses while a verified runner survives and reports its dispatch ID and PID. The journal entry retires the worktree even if termination fails because a descendant could still write to it. Uninstall and purge refuse while reconciled dispatches are active, including in dry runs. Before removal they recheck under the admission lock and signal registered sessions to stop. On Windows a helper releases the command executable for replacement or removal. After a self-update, the worker runs Legion from uv's tool bin directory. The installed launcher checks that the repository still names the saved Guardian and reads the first line of the self-update log to resume the conversation and supply the lease prompt. Timeouts, logs and recovery are in the references for [running sessions](docs/reference.md#running-sessions-and-the-stop-event) and [overseer self-update](docs/reference.md#overseer-self-update).
+
+The MCP `dispatch` tool runs admission in a worker thread in the server process. After the worker starts, admission continues through call cancellation. Admission reserves one journal row per accepted dispatch and returns refusal reasons to the caller. The detached runner claims the row and records its outcome in the home journal. A Codex lease uses the request's thread ID.
+
+Reconciliation fails expired, unclaimed reservations by their claim deadline and frees their worktrees. It checks the runner's process identity for claimed runs and records a disappeared runner as `lost`. While the update stop marker is active, the updater owns the outcome for rows with a recorded runner PID.
+
+`legion wait` collects the result and stays a command because a background command is the only way a host tells the overseer a run ended. The MCP `dispatch_close` tool requires the current lease of the repository recorded in the row, including the request thread for Codex. It reconciles the run and records `closed_at` for terminal rows in a transaction. Status reads active and unclosed finished dispatches for the repository without reconciling the journal, so a restarted overseer finds its running dispatches there. Closed rows retain their outcomes and any worktree retirement. Admission resolves the account and its executable, validates the tool's plan and the worktree, and requires the repository lease and absence of a stop marker. Reviews use the same clean, detached snapshot check at admission and after the run. Model routing and limit decisions stay with the overseer under the owner's notes. Timeouts and recovery are in the reference under [running sessions and the stop event](docs/reference.md#running-sessions-and-the-stop-event).
 
 ## Key decisions and trade-offs
 

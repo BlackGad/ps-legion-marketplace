@@ -12,7 +12,8 @@ from typing import Any
 import anyio
 import pytest
 from cli_runner import run
-from launcher_fakes import only_on_path
+from dispatch_fakes import reserve
+from launcher_fakes import only_on_path, write_executable
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -26,7 +27,6 @@ from strategy_fixtures import (
 from test_limits import (
     ACCOUNTS,
     Bench,
-    write_executable,
     write_settings,
 )
 
@@ -71,10 +71,10 @@ def assert_dead(pid: int) -> None:
         time.sleep(0.01)
 
 
-def test_mcp_lists_exactly_status_limits_and_strategy_tools(connection: Connection) -> None:
+def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connection) -> None:
     connection.send("tools/list", request=3)
     tools = connection.receive(3)["result"]["tools"]
-    assert {tool["name"] for tool in tools} == {"status", "limits", "goals", "backlog", "goals_write", "backlog_write"}
+    assert {tool["name"] for tool in tools} == {"status", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close"}
     assert all(tool["description"] and "\n" not in tool["description"] for tool in tools)
     assert all(tool["outputSchema"] for tool in tools)
     limits = next(tool for tool in tools if tool["name"] == "limits")
@@ -83,6 +83,13 @@ def test_mcp_lists_exactly_status_limits_and_strategy_tools(connection: Connecti
     assert limits["annotations"]["readOnlyHint"] is True
     assert limits["annotations"]["openWorldHint"] is False
     assert status["annotations"]["readOnlyHint"] is True
+    dispatch = next(tool for tool in tools if tool["name"] == "dispatch")
+    assert set(dispatch["inputSchema"]["required"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree"}
+    assert set(dispatch["inputSchema"]["properties"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree", "model", "commit", "resume", "expected_minutes", "task"}
+    assert dispatch["annotations"] == {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
+    close = next(tool for tool in tools if tool["name"] == "dispatch_close")
+    assert close["inputSchema"]["required"] == ["id"]
+    assert close["annotations"] == {**dispatch["annotations"], "openWorldHint": False}
     for name in ("goals", "backlog"):
         reads = next(tool for tool in tools if tool["name"] == name)
         assert reads["inputSchema"]["required"] == ["action"]
@@ -103,7 +110,7 @@ def test_all_hosts_register_same_installed_command() -> None:
             "command": "legion",
             "args": ["mcp"],
             "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "limits", "goals", "backlog", "goals_write", "backlog_write"],
+            "tools": ["status", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close"],
         }
     }
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"
@@ -122,6 +129,7 @@ def test_all_hosts_register_same_installed_command() -> None:
 
 def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
+    assert reserve(home, "pending", repo=repo)
     git = shutil.which("git")
     assert git is not None
     only_on_path(monkeypatch, tmp_path, Path(git).parent)
@@ -130,6 +138,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     assert expected["repository"]["mode"] == "Shared"
     assert expected["repository"]["lease"] == "free"
     assert expected["repository"]["handoff"] is True
+    assert [row["id"] for row in expected["dispatches"]] == ["pending"]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
 
     async def check() -> None:

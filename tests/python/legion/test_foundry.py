@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from cli_runner import run
+from launcher_fakes import write_executable
 
 from legion.services.accounts import _accounts
 from legion.core import _settings_io
@@ -26,7 +27,6 @@ from legion.services.foundry import _discovery, claude, codex
 from legion.services.foundry._az import AzAccessToken
 from legion.services.foundry import _az, copilot
 from legion.services.foundry._types import ProviderFile
-from test_limits import write_executable
 from legion.services.foundry._discovery import (
     DiscoveredDeployment,
     FoundryDiscovery,

@@ -7,8 +7,8 @@ Read [owner notes](../../legion-personalisation/references/fields.md) again befo
 ## Frozen review route
 
 1. Give the reviewer a fixed snapshot so its evidence applies to the reviewed commit and the working branch stays untouched. Create a dedicated worktree with `git worktree add --detach <review-path> <review-commit>` under `.legion/temp/`. Before dispatch, prepare the worktree's configuration and scripts using [lanes.md](lanes.md), including the Private copies. Keep briefs, logs, reports and gate output in ignored scratch. Confirm that HEAD is the reviewed commit and `git status --porcelain` is empty.
-2. Follow the [dispatch checklist](task-loop.md#dispatch-checklist) and launch from that worktree with the selected tool's normal member recipe. Give a read-only brief that permits the repository's gates and report writing in ignored scratch and forbids editing the checkout or changing Git state.
-3. After each run, check that `git status --porcelain` is empty and `git rev-parse HEAD` still returns the reviewed commit before using its result. Discard the result if either check fails. If a gate could not run in the member session, the overseer runs it on the same verified snapshot and records the result.
+2. Follow the [dispatch checklist](task-loop.md#dispatch-checklist) and call `dispatch` with `mode` `review`, that worktree and the reviewed `commit`, then wait and collect as [task-loop](task-loop.md#dispatch) says. Give a read-only brief that permits the repository's gates and report writing in ignored scratch and forbids editing the checkout or changing Git state.
+3. After each run, reject the result at once if `legion wait` records `checkout: changed`, report and fallback included, even when the checkout looks restored. Otherwise check that `git status --porcelain` is empty and `git rev-parse HEAD` still returns the reviewed commit before using its result. Discard the result if either check fails. Record the outcome in the handoff, then close the dispatch. If a gate could not run in the member session, the overseer runs it on the same verified snapshot and records the result.
 
 ## Ad hoc and task reviews
 

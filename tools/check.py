@@ -6,7 +6,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 UV = ["uv", "run", "--project", "plugins/legion", "--frozen", "--extra", "mcp", "--group", "dev"]
-RUFF_PATHS = ["plugins/legion/src", "tests/python", "tests/integration", "tools", "tests/playground"]
+RUFF_PATHS = ["plugins/legion/src", "tests/python", "tests/integration", "tools", "tests/playground", "plugins/legion/skills"]
 
 
 def main(pytest_args: list[str]) -> int:

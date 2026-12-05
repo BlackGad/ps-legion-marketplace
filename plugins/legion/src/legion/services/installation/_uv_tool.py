@@ -5,12 +5,14 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
 
-from legion.core import _settings_io, _stop_event
+import psutil
+
+from legion.core import _process, _settings_io, _stop_event
 from legion.core._home import (
     owner_path_safe,
     path_contains,
@@ -25,6 +27,14 @@ from legion.core._run import (
     run_command,
 )
 from legion.core._settings_models import PluginManifest
+from legion.services.dispatch import (
+    DispatchError,
+    dispatch_lock,
+    read_dispatches,
+    reconcile,
+    record_update_stop,
+)
+from legion.services.dispatch._journal import Dispatch
 from legion.services.installation import _handover, _user_path
 from legion.services.installation._constraints import export_constraints
 
@@ -104,15 +114,99 @@ def running_from_tool(uv: str) -> bool:
     return result.exit_code == 0 and bool(result.output.strip()) and same_path(resolve_directory(Path(sys.prefix)), resolve_directory(Path(result.output.strip()) / TOOL))
 
 
-# Waits for registered processes that can be stopped. On a timeout, lift the stop event before reporting the failure.
-def stop_running(home: Path, *, updating: bool = False) -> None:
+def dispatch_stop_warnings(home: Path) -> list[str]:
+    try:
+        reconcile(home)
+        return [
+            f"Warning: dispatch {row.id} ({row.account}, started {row.started or 'pending'}) will be stopped and force-ended "
+            f"if it is still running after {_stop_event.WAIT_SECONDS:g} seconds. Force-ending retires its worktree."
+            for row in read_dispatches(home, include_update_stopped=True)
+            if row.state != "stopped" or _dispatch_runner(row) is not None
+        ]
+    except (DispatchError, ValueError, psutil.Error) as error:
+        raise UvToolError(str(error)) from error
+
+
+def require_no_active_dispatches(home: Path) -> None:
+    try:
+        reconcile(home)
+        active = read_dispatches(home)
+    except (DispatchError, ValueError) as error:
+        raise UvToolError(str(error)) from error
+    if active:
+        ids = ", ".join(row.id for row in active)
+        raise UvToolError(f"uninstall refused while there are active dispatches: {ids}; let them finish and try again")
+
+
+# Raise the stop event in order with dispatch admission, then wait for processes to exit.
+def stop_running(home: Path, *, updating: bool = False, removing: bool = False) -> None:
     if not owner_path_safe(_stop_event.stop_path(home), home):
         raise UvToolError("The legion stop file path contains a link; resolve it before continuing")
-    remaining = _stop_event.stop_all(home, updating=updating)
-    if remaining:
-        _stop_event.clear_stop(home)
-        ids = ", ".join(str(pid) for pid in remaining)
-        raise UvToolError(f"legion is still running after {_stop_event.WAIT_SECONDS:g} seconds (process {ids}); close those sessions and run the command again")
+    stopping = False
+    try:
+        with dispatch_lock(home) if updating or removing else nullcontext():
+            if removing:
+                require_no_active_dispatches(home)
+            if updating:
+                reconcile(home)
+            runners = tuple(runner for _, runner in _dispatch_runners(home)) if updating else ()
+            stopping = True
+            remaining = set(_stop_event.stop_all(home, timeout=_stop_event.WAIT_SECONDS, updating=updating, runners=runners))
+            dispatch_survivors: dict[int, str] = {}
+            if updating:
+                dispatch_survivors = _force_stop_dispatches(home)
+                remaining.update(dispatch_survivors)
+                remaining = {pid for pid in remaining if _pid_still_running(pid)}
+        if remaining:
+            ids = ", ".join(f"{pid} (dispatch {dispatch_survivors[pid]})" if pid in dispatch_survivors else str(pid) for pid in sorted(remaining))
+            raise UvToolError(f"legion is still running after {_stop_event.WAIT_SECONDS:g} seconds (process {ids}); close those sessions and run the command again")
+    except (DispatchError, psutil.Error) as error:
+        if stopping:
+            _stop_event.clear_stop(home)
+        raise UvToolError(str(error)) from error
+    except BaseException:
+        if stopping:
+            _stop_event.clear_stop(home)
+        raise
+
+
+def _pid_still_running(pid: int) -> bool:
+    with suppress(psutil.NoSuchProcess):
+        return _stop_event.still_running(psutil.Process(pid))
+    return False
+
+
+def _dispatch_runner(row: Dispatch) -> psutil.Process | None:
+    if row.runner_pid is None or row.runner_started is None:
+        return None
+    with suppress(psutil.NoSuchProcess):
+        runner = psutil.Process(row.runner_pid)
+        if runner.create_time() == row.runner_started and _stop_event.still_running(runner):
+            return runner
+    return None
+
+
+def _dispatch_runners(home: Path) -> Iterator[tuple[Dispatch, psutil.Process]]:
+    for row in read_dispatches(home, include_update_stopped=True):
+        if (runner := _dispatch_runner(row)) is not None:
+            yield row, runner
+
+
+def _force_stop_dispatches(home: Path) -> dict[int, str]:
+    caller = os.getpid()
+    protected = {caller, *(process.pid for process in _process.ancestors(caller))}
+    remaining = {}
+    for row, runner in _dispatch_runners(home):
+        if runner.pid in protected:
+            remaining[runner.pid] = row.id
+            continue
+        # Record the stop before signalling so the runner cannot overwrite the outcome.
+        record_update_stop(home, row)
+        with suppress(psutil.AccessDenied, psutil.NoSuchProcess):
+            _process.end_tree(runner)
+        if _stop_event.still_running(runner):
+            remaining[runner.pid] = row.id
+    return remaining
 
 
 def _hand_over(home: Path, command: list[str], cleanup: list[Path], purge: list[Path], receipt: tuple[Path, str] | None = None) -> None:
@@ -228,7 +322,7 @@ def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, up
     if detached and rollback:
         raise UvToolError("Self-update requires a separate uv environment")
     progress("Waiting for running Legion sessions to exit...")
-    stop_running(home, updating=updating)
+    stop_running(home, updating=updating and not rollback)
     folder: Optional[Path] = None
     handed_over = False
     try:

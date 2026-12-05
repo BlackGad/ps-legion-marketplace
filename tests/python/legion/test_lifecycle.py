@@ -10,6 +10,7 @@ import sys
 import time
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import partialmethod
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,6 +22,7 @@ from filelock import FileLock
 
 from app_fakes import make_link
 from cli_runner import run
+from dispatch_fakes import reserve
 import fake_cli
 from fake_cli import (
     CONFIG,
@@ -32,8 +34,11 @@ from fake_cli import (
 from launcher_fakes import only_on_path
 from lease_fakes import register_launch
 from legion.cli import main
-from legion.core import _process
+from legion.core import _process, _stop_event
+from legion.core._apply import apply
 from legion.core._home import create_guardian
+from legion.services.dispatch import _journal
+from legion.services.lifecycle import _lifecycle
 from legion.services.repository._repository import write_guardian
 
 REPO = Path(__file__).resolve().parents[3]
@@ -253,6 +258,188 @@ def test_uv_export_failure_stops_before_installing(lifecycle: Lifecycle, monkeyp
     assert "failed: uv export failed" in result.output
     assert not any(command[:2] == ["tool", "install"] for command in calls(lifecycle.uv.with_suffix(".log")))
     assert not (lifecycle.home / ".legion/run/stop").exists()
+
+
+def test_update_warns_about_each_active_dispatch_before_asking(lifecycle: Lifecycle) -> None:
+    assert reserve(lifecycle.home, "waiting")
+    assert reserve(lifecycle.home, "working")
+    me = psutil.Process()
+    assert _journal.claim(lifecycle.home, "working", me.pid, me.create_time())
+    assert reserve(lifecycle.home, "finished")
+    assert _journal.claim(lifecycle.home, "finished", 235, time.time())
+    assert _journal.finish(lifecycle.home, "finished", 235, "done", exit_code=0)
+    result = lifecycle.invoke("update", "--source", str(lifecycle.source), answer="n\n")
+    warnings = [line for line in result.output.split(QUESTION)[0].splitlines() if "force-ended" in line]
+    assert len(warnings) == 2
+    for warning, id in zip(warnings, ("waiting", "working"), strict=True):
+        assert all(value in warning for value in (id, "claude-a", "started", "stopped", "30 seconds"))
+    assert not _stop_event.stop_path(lifecycle.home).exists()
+
+
+@pytest.mark.parametrize("purge", [False, True])
+def test_uninstall_and_dry_run_refuse_active_dispatches(lifecycle: Lifecycle, purge: bool) -> None:
+    home = lifecycle.home
+    assert reserve(home, "waiting")
+    assert reserve(home, "running")
+    pid = os.getpid()
+    assert _journal.claim(home, "running", pid, psutil.Process(pid).create_time())
+    assert reserve(home, "expired", claim_seconds=-1)
+    args = ["uninstall", *(["--purge"] if purge else [])]
+    reason = "active dispatches: waiting, running"
+    for option in ("--dry-run", "--yes"):
+        result = lifecycle.invoke(*args, option, code=1)
+        assert reason in result.output
+        assert "expired" not in result.output
+        assert not _stop_event.stop_path(home).exists()
+    expired = _journal.get(home, "expired")
+    assert expired is not None
+    assert expired["state"] == "failed"
+    _journal.fail_unclaimed(home, "waiting", "fixture finished")
+    assert _journal.finish(home, "running", pid, "done", exit_code=0)
+    result = lifecycle.invoke(*args, "--dry-run")
+    assert reason not in result.output
+
+
+def assert_update_refuses_surviving_runner(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, runner: psutil.Process) -> None:
+    home = lifecycle.home
+    attempts = 0
+    original_signals = {"terminate": psutil.Process.terminate, "kill": psutil.Process.kill}
+
+    def deny_runner(process: psutil.Process, *, action: str) -> None:
+        nonlocal attempts
+        if process == runner:
+            attempts += 1
+            raise psutil.AccessDenied(process.pid)
+        original_signals[action](process)
+
+    args = ("update", "--source", str(lifecycle.source), "--yes")
+    with monkeypatch.context() as denial:
+        denial.setattr(_process, "STOP_SECONDS", 0.2)
+        for action in original_signals:
+            denial.setattr(psutil.Process, action, partialmethod(deny_runner, action=action))
+        first = lifecycle.invoke(*args, code=1)
+        assert not lifecycle.uv.exists()
+        assert _journal.worktree_conflict(home, "wt", "build") == ("working", "stopped")
+        assert _journal.close_dispatch(home, "working") == "closed: dispatch working"
+        retry = lifecycle.invoke(*args, code=1)
+    for result in (first, retry):
+        ordered(result.output, "Warning: dispatch working", f"process {runner.pid} (dispatch working)")
+    assert attempts == 4
+    assert not lifecycle.uv.exists()
+    assert _journal.worktree_conflict(home, "wt", "build") == ("working", "stopped")
+
+
+@pytest.mark.parametrize("scenario", ["plain", "reused-pid", "self-update", "denied-child", "denied-runner"])
+def test_update_force_stops_only_the_recorded_dispatch_process_tree(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
+    home = lifecycle.home
+    worktree = home / "wt"
+    worktree.mkdir()
+    ready = worktree / "ready"
+    observed = worktree / "stop-observed"
+    script = """
+import os, subprocess, sys, time
+from contextlib import nullcontext
+from pathlib import Path
+from legion.core import _stop_event
+
+home, ready, observed = map(Path, sys.argv[1:4])
+registration = nullcontext() if sys.argv[4] == 'denied-runner' else _stop_event.registered(home, account=('claude-a', 'claude', 'member'))
+with registration:
+    child_script = '''
+import os, sys, time
+from pathlib import Path
+from legion.core import _stop_event
+with _stop_event.registered(Path(sys.argv[1])):
+    flag = Path(sys.argv[2])
+    flag.write_text(str(os.getpid()), encoding='utf-8')
+    time.sleep(90)
+'''
+    child_ready = ready.with_suffix('.child')
+    child = subprocess.Popen([sys.executable, '-c', child_script, str(home), str(child_ready)])
+    while not child_ready.is_file() or not child_ready.stat().st_size:
+        time.sleep(0.01)
+    marker = ready.with_suffix('.tmp')
+    marker.write_text(f'{os.getpid()} {child_ready.read_text(encoding="utf-8")}', encoding='utf-8')
+    marker.replace(ready)
+    while not ready.with_name('release').exists():
+        if _stop_event.stop_raised(home) and not observed.exists():
+            observed.touch()
+        time.sleep(0.01)
+    child.terminate()
+    child.wait()
+"""
+    runner = subprocess.Popen([sys.executable, "-c", script, str(home), str(ready), str(observed), scenario])
+    dispatch_process = child = None
+    try:
+        deadline = time.monotonic() + 15
+        while True:
+            with suppress(FileNotFoundError, PermissionError):
+                if content := ready.read_text(encoding="utf-8"):
+                    break
+            assert runner.poll() is None
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        pid, child_pid = map(int, content.split())
+        dispatch_process = psutil.Process(pid)
+        child = psutil.Process(child_pid)
+        assert reserve(home, "working")
+        started = dispatch_process.create_time()
+        assert _journal.claim(home, "working", pid, started - 10 if scenario == "reused-pid" else started)
+        before = _journal.get(home, "working")
+        monkeypatch.setattr(_stop_event, "WAIT_SECONDS", 0.5)
+        if scenario == "denied-child":
+            terminate = psutil.Process.terminate
+
+            def deny_child(process: psutil.Process) -> None:
+                if process == child:
+                    raise psutil.AccessDenied(process.pid)
+                terminate(process)
+
+            monkeypatch.setattr(psutil.Process, "terminate", deny_child)
+            monkeypatch.setattr(_process, "STOP_SECONDS", 0.2)
+
+        if scenario == "self-update":
+            # Exercise replacement with a runner that appeared after the worker's session preflight.
+            output: list[str] = []
+            plan = _lifecycle.plan(home, "update", source=str(lifecycle.source), self_update=True)
+            assert apply(plan, yes=True, say=output.append, errors=_lifecycle.ERRORS).exit_code == 1
+            assert any("legion is still running after 0.5 seconds (process" in line and str(pid) in line for line in output)
+        elif scenario == "denied-runner":
+            assert_update_refuses_surviving_runner(lifecycle, monkeypatch, dispatch_process)
+        else:
+            result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes", code=int(scenario == "reused-pid"))
+            if scenario == "reused-pid":
+                assert "legion is still running" in result.output
+        assert observed.exists()
+        row = _journal.get(home, "working")
+        if scenario in ("reused-pid", "self-update"):
+            if scenario == "reused-pid":
+                assert row is not None
+                assert row["state"] == "lost"
+            else:
+                assert row == before
+            assert _stop_event.still_running(dispatch_process)
+            assert _stop_event.still_running(child)
+        elif scenario == "denied-runner":
+            assert _stop_event.still_running(dispatch_process)
+            assert not _stop_event.still_running(child)
+        else:
+            runner.wait(timeout=5)
+            assert not _stop_event.still_running(dispatch_process)
+            assert not _stop_event.still_running(child)
+            result = lifecycle.invoke("wait", "working", "--timeout", "0", code=3)
+            assert "stopped: working: force-stopped by legion update" in result.output
+            assert read_json(lifecycle.uv)["version"] == lifecycle.version
+        assert worktree.is_dir()
+        assert not _stop_event.stop_path(home).exists()
+    finally:
+        if dispatch_process is not None:
+            with suppress(psutil.NoSuchProcess):
+                _process.end_tree(dispatch_process)
+        elif runner.poll() is None:
+            with suppress(psutil.NoSuchProcess):
+                _process.end_tree(psutil.Process(runner.pid))
+        runner.wait(timeout=5)
 
 
 def test_install_previews_uv_and_changes_nothing(lifecycle: Lifecycle) -> None:
@@ -922,11 +1109,13 @@ def installed_accounts(lifecycle: Lifecycle) -> Lifecycle:
 def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) -> None:
     env = installed_accounts
     env.publish_update()
+    assert reserve(env.home, "working")
     count = len(calls(env.uv.with_suffix(".log")))
     result = env.invoke("update", answer="y\n")
     targets = [(tool, folder) for tool in ("claude", "codex") for folder in (env.outlander(tool), env.account(tool))]
     ordered(
         result.output,
+        "Warning: dispatch working (claude-a, started pending)",
         "Update plan:",
         *(f"Update legion for {tool} in {folder} ({env.version})" for tool, folder in targets),
         QUESTION + "\n",

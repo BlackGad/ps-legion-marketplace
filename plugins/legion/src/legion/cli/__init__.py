@@ -302,7 +302,7 @@ def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> 
     _run_lifecycle(context, "purge" if purge else "uninstall", yes, dry_run=dry_run)
 
 
-@main.command("mcp", help="Serve status, saved account limits, goals and backlog over MCP stdio; goals and backlog can also be changed there")
+@main.command("mcp", help="Serve status, limits, strategy and member dispatch tools over MCP stdio")
 @click.pass_context
 def mcp_command(context: click.Context) -> None:
     try:
@@ -861,9 +861,14 @@ def tool_install(context: click.Context, tool_id: str, yes: bool, method: Option
 def guardian_sleep(context: click.Context, guardian_id: str, launch_id: str | None) -> None:
     from legion.core._guardian_state import GuardianStateError
     from legion.core._settings_io import SettingsError
+    from legion.services.dispatch import DispatchError
     from legion.services.guardians import _sleep
 
-    _report_lines(context, lambda: _sleep.sleep(_home.legion_home(context.meta["session_home"]), guardian_id, launch_id=launch_id), (GuardianStateError, SettingsError, OSError, ValueError))
+    _report_lines(
+        context,
+        lambda: _sleep.sleep(_home.legion_home(context.meta["session_home"]), guardian_id, launch_id=launch_id),
+        (DispatchError, GuardianStateError, SettingsError, OSError, ValueError),
+    )
 
 
 @guardian.command("wake", help="Start a fresh Guardian launch in its assigned repository")
@@ -886,6 +891,29 @@ def guardian_wake(context: click.Context, guardian_id: str, repo: Path, account:
         lambda: _wake.wake(_home.legion_home(context.meta["session_home"]), guardian_id, repo, account=account, report=report),
         (GuardianStateError, SettingsError, LauncherError, ChannelError, OverseerError, RepositoryError, OSError, ValueError),
     )
+
+
+def _finite_seconds(_context: click.Context, _parameter: click.Parameter, value: float | None) -> float | None:
+    if value is not None and not math.isfinite(value):
+        raise click.BadParameter("must be a finite number of seconds")
+    return value
+
+
+@main.command("wait", help="Wait for a dispatched member and print its result")
+@click.argument("dispatch_id")
+@click.option("--timeout", type=click.FloatRange(min=0), callback=_finite_seconds, help="stop waiting after this many seconds")
+@click.pass_context
+def wait_command(context: click.Context, dispatch_id: str, timeout: float | None) -> None:
+    from legion.services.dispatch import DispatchError, wait
+
+    try:
+        result = wait(_home.legion_home(context.meta["session_home"]), dispatch_id, timeout)
+    except (DispatchError, OSError, ValueError) as error:
+        click.echo(" ".join(str(error).split()), err=True)
+        context.exit(2)
+    for line in result.lines:
+        click.echo(line, err=result.code == 2)
+    context.exit(result.code)
 
 
 # Starts an account's program with its config folder: `legion run --account <id> -- <tool arguments>`.
@@ -981,6 +1009,21 @@ def guardian_notify(context: click.Context, brief: Path, what: Literal["farewell
             context.exit(1)
 
     _report_lines(context, send, (_conduct.ConductError, GuardianStateError, SettingsError, OSError, ValueError))
+
+
+@main.command("_dispatch-run", hidden=True)
+@click.argument("dispatch_id")
+@click.pass_context
+def dispatch_runner(context: click.Context, dispatch_id: str) -> None:
+    import psutil
+
+    from legion.services.dispatch import DispatchError, run_dispatch
+
+    try:
+        context.exit(run_dispatch(_home.legion_home(context.meta["session_home"]), dispatch_id))
+    except (DispatchError, OSError, ValueError, psutil.Error) as error:
+        click.echo(" ".join(str(error).split()), err=True)
+        context.exit(1)
 
 
 @main.command("_resume-overseer", hidden=True)

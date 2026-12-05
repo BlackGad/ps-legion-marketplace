@@ -856,6 +856,8 @@ asyncio.run(main())
         unchanged(before, self.uv_tool_snapshot())
         require(not (self.home / ".legion/run/stop").exists(), "the repeat started a detached replacement")
 
+        missing = subprocess.run([str(self.legion_executable()), "wait", "missing-id", "--timeout", "0"], env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)  # noqa: S603
+        require(missing.returncode == 2 and "unknown dispatch missing-id" in missing.stderr, f"legion wait for an unknown dispatch exited {missing.returncode}: {missing.stderr.strip()}")
         self.legion("uninstall", "--purge", "--yes", owner=True)
         wait_gone(self.home / ".legion")
         self.check_tool_removed()

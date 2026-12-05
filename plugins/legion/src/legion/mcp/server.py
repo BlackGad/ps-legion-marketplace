@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -23,6 +24,18 @@ from pydantic import TypeAdapter
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
 from legion.core._run import hidden_creation_flags, is_member
+from legion.services.dispatch import (
+    Receipt,
+    Request,
+    close_dispatch,
+    start,
+)
+from legion.services.dispatch._admit import (
+    AccountName,
+    DispatchId,
+    ExpectedMinutes,
+    TaskTitle,
+)
 from legion.services.limits import AccountLimits
 from legion.services.status import StatusReport
 from legion.services.strategy import StrategyError, Target
@@ -98,6 +111,20 @@ async def _start(command: list[str], cwd: Optional[Path], environment: dict[str,
     raise AssertionError("unreachable: the shielded start always returns")  # pyright cannot see that a shield never swallows
 
 
+def _request_thread(ctx: Context) -> str | None:
+    meta = ctx.request_context.meta
+    thread = (meta.model_extra or {}).get("threadId") if meta is not None else None
+    return thread if isinstance(thread, str) and thread else None
+
+
+async def _finish_in_thread[T](operation: Callable[[], T]) -> T:
+    try:
+        return await anyio.to_thread.run_sync(operation, abandon_on_cancel=False)
+    finally:
+        # The operation must finish, but the SDK already answered a cancelled request.
+        await anyio.lowlevel.checkpoint_if_cancelled()
+
+
 def build(home: Optional[Path] = None) -> FastMCP:
     server = FastMCP("legion", log_level="ERROR")
     # FastMCP disables this SDK validator to permit coercion (including JSON strings
@@ -120,6 +147,53 @@ def build(home: Optional[Path] = None) -> FastMCP:
         for account in accounts:
             arguments += ["--id", account]
         return TypeAdapter(list[AccountLimits]).validate_json(await _run_cli(arguments, home))
+
+    @server.tool(
+        description="Start a detached member and return its receipt. Repeat an interrupted call with the same ID and inputs.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
+    )
+    async def dispatch(
+        id: DispatchId,
+        account: AccountName,
+        mode: Literal["build", "review"],
+        brief: Path,
+        report: Path,
+        repo: Path,
+        worktree: Path,
+        ctx: Context,
+        model: str | None = None,
+        commit: str | None = None,
+        resume: DispatchId | None = None,
+        expected_minutes: ExpectedMinutes | None = None,
+        task: TaskTitle | None = None,
+    ) -> Receipt:
+        request = Request(
+            id=id,
+            account=account,
+            mode=mode,
+            brief=brief,
+            report=report,
+            repo=repo,
+            worktree=worktree,
+            model=model,
+            commit=commit,
+            resume=resume,
+            expected_minutes=expected_minutes,
+            task=task,
+        )
+        dispatch_home = legion_home(home)
+        thread = _request_thread(ctx)
+        # Keep admission running if the caller cancels after the worker starts.
+        return await _finish_in_thread(lambda: start(dispatch_home, request, codex_thread=thread))
+
+    @server.tool(
+        description="Close a finished dispatch after collecting its result. Requires the repository's overseer lease. The journal keeps the closed run.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+    )
+    async def dispatch_close(id: DispatchId, ctx: Context) -> str:
+        _refuse_member("a member cannot close a dispatch")
+        thread = _request_thread(ctx)
+        return await _finish_in_thread(lambda: close_dispatch(legion_home(home), id, codex_thread=thread))
 
     async def read_strategy(group: str, action: str, identifier: Optional[str], all_items: bool, repo: Optional[str]) -> dict[str, object]:
         if (action == "show") != (identifier is not None):
@@ -153,9 +227,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
         ctx: Context,
     ) -> dict[str, object]:
         root = Path(repo) if repo is not None else Path.cwd()
-        meta = ctx.request_context.meta
-        thread = (meta.model_extra or {}).get("threadId") if meta is not None else None
-        codex_thread = thread if isinstance(thread, str) and thread else None
+        codex_thread = _request_thread(ctx)
         try:
             return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent, codex_thread=codex_thread))
         except StrategyError as error:

@@ -1,0 +1,398 @@
+# The dispatch journal: one SQLite file of metadata (no brief text, environment, tokens or tool output).
+import json
+import math
+import os
+import sqlite3
+import time
+from collections.abc import Iterator, Mapping
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+import psutil
+
+from legion.core import _home, _stop_event
+
+FORMAT_VERSION = 1
+BUSY_SECONDS = 5
+TERMINAL = ("done", "failed", "stopped", "lost")
+ACTIVE = ("starting", "running")
+UPDATE_FORCE_STOP = "force-stopped by legion update"
+
+SCHEMA = """
+CREATE TABLE dispatches (
+  id TEXT PRIMARY KEY,
+  request TEXT NOT NULL,
+  launch TEXT NOT NULL,
+  worktree_key TEXT NOT NULL, mode TEXT NOT NULL, caller TEXT NOT NULL,
+  requested_at REAL NOT NULL, claim_by REAL NOT NULL, state TEXT NOT NULL,
+  runner_pid INTEGER, runner_started REAL,
+  started_at REAL, ended_at REAL, exit_code INTEGER, reason TEXT, session_id TEXT, checkout TEXT, closed_at REAL
+);
+CREATE INDEX dispatches_worktree ON dispatches (worktree_key, state);
+"""
+
+
+class DispatchError(Exception):
+    pass
+
+
+Row = sqlite3.Row
+
+
+UNREADABLE = "{} is not a readable journal; move it aside"
+BUSY = "dispatch journal is busy; try again"
+
+
+@dataclass(frozen=True)
+class Dispatch:
+    id: str
+    task: str | None
+    account: str
+    mode: str
+    state: str
+    started: str | None
+    report: str
+    runner_pid: int | None
+    runner_started: float | None
+
+
+# A regular file where the journal folder should be is unreadable, not a link; real links keep their refusal.
+def _journal_path(home: Path) -> Path:
+    try:
+        return _home.dispatch_journal(home)
+    except ValueError:
+        folder = home / ".legion"
+        if folder.is_file() and not _home.is_reparse(folder):
+            raise DispatchError(UNREADABLE.format(folder / "dispatch.sqlite3")) from None
+        raise
+
+
+def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: bool = False, include_update_stopped: bool = False) -> list[Dispatch]:
+    path = _journal_path(home)
+    if not path.exists():
+        return []
+    try:
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=BUSY_SECONDS)) as connection:
+            connection.row_factory = sqlite3.Row
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0 and not connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+                return []
+            if not _current_format(connection, version):
+                raise DispatchError(f"{path} has another format; move it aside")
+            query = "SELECT * FROM dispatches WHERE state IN ('starting', 'running')"
+            if include_finished:
+                query += " OR closed_at IS NULL"
+            parameters = ()
+            if include_update_stopped:
+                query += " OR (state = 'stopped' AND reason = ?)"
+                parameters = (UPDATE_FORCE_STOP,)
+            rows = connection.execute(query + " ORDER BY requested_at, id", parameters).fetchall()
+    except sqlite3.DatabaseError as error:
+        # A read-only reader cannot recover a rollback journal left by a crashed writer.
+        if getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY:
+            raise DispatchError(BUSY) from error
+        if isinstance(error, sqlite3.OperationalError) and ("locked" in str(error) or "busy" in str(error)):
+            raise DispatchError(BUSY) from error
+        raise DispatchError(UNREADABLE.format(path)) from error
+    except OSError as error:
+        raise DispatchError(UNREADABLE.format(path)) from error
+    repository = _home.resolve_directory(repo) if repo is not None else None
+    dispatches = []
+    try:
+        for row in rows:
+            request = json.loads(row["request"])
+            row_repo = Path(request["repo"])
+            if repository is not None and not _home.same_path(repository, _home.resolve_directory(row_repo)):
+                continue
+            task, account, report = request.get("task"), request["account"], request["report"]
+            if not isinstance(account, str) or not isinstance(report, str) or not (task is None or isinstance(task, str)):
+                raise DispatchError(UNREADABLE.format(path))
+            started = row["started_at"]
+            dispatches.append(
+                Dispatch(
+                    id=row["id"],
+                    task=task,
+                    account=account,
+                    mode=row["mode"],
+                    state=row["state"],
+                    started=datetime.fromtimestamp(started, UTC).isoformat().replace("+00:00", "Z") if started is not None else None,
+                    report=report,
+                    runner_pid=row["runner_pid"],
+                    runner_started=row["runner_started"],
+                )
+            )
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise DispatchError(UNREADABLE.format(path)) from error
+    return dispatches
+
+
+# One short immediate transaction. Without create, a missing journal reads as no rows (None).
+@contextmanager
+def _transaction(home: Path, *, create: bool = True) -> Iterator[sqlite3.Connection | None]:
+    path = _journal_path(home)
+    try:
+        if not _prepare(home, path, create=create):
+            yield None
+            return
+    except OSError:
+        raise DispatchError(UNREADABLE.format(path)) from None
+    try:
+        with closing(sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None)) as connection:
+            connection.row_factory = sqlite3.Row
+            # TRUNCATE keeps the rollback file in place instead of deleting and recreating it.
+            connection.execute("PRAGMA journal_mode = TRUNCATE")
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                _check_format(connection, path)
+                yield connection
+                connection.execute("COMMIT")
+            except BaseException:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+    except sqlite3.DatabaseError as error:
+        if isinstance(error, sqlite3.OperationalError) and ("locked" in str(error) or "busy" in str(error)):
+            raise DispatchError(BUSY) from error
+        raise DispatchError(UNREADABLE.format(path)) from error
+    except OSError:
+        raise DispatchError(UNREADABLE.format(path)) from None
+
+
+# False when there is no journal and none should be made. Links are refused lexically before any file is touched.
+def _prepare(home: Path, path: Path, *, create: bool) -> bool:
+    rollback = path.with_name(path.name + "-journal")
+    if not _home.owner_path_safe(rollback, home):
+        raise DispatchError(_home.link_refusal(rollback))
+    if not path.exists():
+        if not create:
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+    elif not path.is_file():
+        raise DispatchError(UNREADABLE.format(path))
+    # Like the other files in the home, the journal is protected by the home's own permissions; POSIX also keeps both files owner-only.
+    if os.name == "posix":
+        for file in (path, rollback):
+            if not file.exists():
+                os.close(os.open(file, os.O_CREAT | os.O_RDWR, 0o600))
+            file.chmod(0o600)
+    return True
+
+
+def _current_format(connection: sqlite3.Connection, version: int) -> bool:
+    return version == FORMAT_VERSION and connection.execute("SELECT 1 FROM pragma_table_info('dispatches') WHERE name = 'closed_at'").fetchone() is not None
+
+
+def _check_format(connection: sqlite3.Connection, path: Path) -> None:
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if _current_format(connection, version):
+        return
+    has_tables = connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+    if version != 0 or has_tables:
+        raise DispatchError(f"{path} has another format; move it aside")
+    for statement in SCHEMA.split(";\n"):
+        if statement.strip():
+            connection.execute(statement)
+    connection.execute(f"PRAGMA user_version = {FORMAT_VERSION}")
+
+
+def get(home: Path, id: str) -> Row | None:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return None
+        row = connection.execute("SELECT * FROM dispatches WHERE id = ?", (id,)).fetchone()
+    return row
+
+
+def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return None
+        row = connection.execute(
+            """SELECT id, state FROM dispatches WHERE worktree_key = ?
+               AND (state = 'lost' OR (state = 'stopped' AND reason = ?)
+                    OR (state IN ('starting', 'running') AND (? = 'build' OR mode = 'build')))
+               ORDER BY state IN ('starting', 'running'), requested_at, id LIMIT 1""",
+            (key, UPDATE_FORCE_STOP, mode),
+        ).fetchone()
+    return (row["id"], row["state"]) if row else None
+
+
+def reserved_outputs(home: Path) -> set[Path]:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return set()
+        rows = connection.execute("SELECT request FROM dispatches WHERE state IN ('starting', 'running')").fetchall()
+    outputs = set()
+    for row in rows:
+        request = json.loads(row["request"])
+        outputs.update(Path(request[key]) for key in ("report", "stdout", "log", "fallback"))
+    return outputs
+
+
+def fail_unclaimed(home: Path, id: str, reason: str) -> None:
+    with _transaction(home) as connection:
+        assert connection is not None
+        connection.execute("UPDATE dispatches SET state = 'failed', ended_at = ?, reason = ? WHERE id = ? AND state = 'starting'", (time.time(), reason, id))
+
+
+def record_spawn_identity(home: Path, id: str, pid: int, started: float) -> None:
+    with _transaction(home) as connection:
+        assert connection is not None
+        connection.execute("UPDATE dispatches SET runner_pid = ?, runner_started = ? WHERE id = ? AND state = 'starting'", (pid, started, id))
+
+
+# Insert the row `starting`. False when the ID already has a row (the caller then reads it).
+# The request record carries what a dashboard shows: where the work is, its paths, who runs it and who asked. `launch` adds what the runner needs.
+def reserve(
+    home: Path,
+    id: str,
+    *,
+    repo: str,
+    worktree: str,
+    worktree_key: str,
+    brief: str,
+    task: str | None,
+    report: str,
+    stdout: str,
+    log: str,
+    fallback: str,
+    temp: str,
+    account: str,
+    tool: str,
+    model: str | None,
+    mode: str,
+    caller: str,
+    launch_id: str,
+    expected_minutes: int | None,
+    launch: Mapping[str, object] | None = None,
+    claim_seconds: float = 60,
+    requested_at: float | None = None,
+) -> bool:
+    request = {
+        "repo": repo,
+        "worktree": worktree,
+        "brief": brief,
+        "task": task,
+        "report": report,
+        "stdout": stdout,
+        "log": log,
+        "fallback": fallback,
+        "temp": temp,
+        "account": account,
+        "tool": tool,
+        "model": model,
+        "mode": mode,
+        "caller": caller,
+        "expected_minutes": expected_minutes,
+    }
+    frozen = {**(launch or {}), "launch_id": launch_id}
+    with _transaction(home) as connection:
+        assert connection is not None
+        now = time.time() if requested_at is None else requested_at
+        created = connection.execute(
+            "INSERT OR IGNORE INTO dispatches (id, request, launch, worktree_key, mode, caller, requested_at, claim_by, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'starting')",
+            (id, json.dumps(request, sort_keys=True), json.dumps(frozen, sort_keys=True), worktree_key, mode, caller, now, now + claim_seconds),
+        )
+        return created.rowcount == 1
+
+
+# starting -> running for the one runner that arrives before claim_by. The clock is read inside the transaction, after any lock wait.
+# False: expired, claimed or unknown.
+def claim(home: Path, id: str, runner_pid: int, runner_started: float | None) -> bool:
+    if runner_started is None or not math.isfinite(runner_started) or runner_started <= 0:
+        raise DispatchError("the runner's start time is unreadable; cannot claim")
+    with _transaction(home) as connection:
+        assert connection is not None
+        now = time.time()
+        moved = connection.execute(
+            "UPDATE dispatches SET state = 'running', runner_pid = ?, runner_started = ?, started_at = ? WHERE id = ? AND state = 'starting' AND claim_by >= ?",
+            (runner_pid, runner_started, now, id, now),
+        )
+        return moved.rowcount == 1
+
+
+# running -> a terminal state, only for the runner that holds the claim.
+def finish(home: Path, id: str, runner_pid: int, state: str, *, exit_code: int | None, session_id: str | None = None, reason: str | None = None, checkout: str | None = None) -> bool:
+    if state not in ("done", "failed", "stopped"):
+        raise ValueError(f"a runner cannot finish as {state}")
+    with _transaction(home) as connection:
+        assert connection is not None
+        moved = connection.execute(
+            "UPDATE dispatches SET state = ?, ended_at = ?, exit_code = ?, session_id = ?, reason = ?, checkout = ? WHERE id = ? AND state = 'running' AND runner_pid = ?",
+            (state, time.time(), exit_code, session_id, reason, checkout, id, runner_pid),
+        )
+        return moved.rowcount == 1
+
+
+def record_update_stop(home: Path, dispatch: Dispatch) -> None:
+    with _transaction(home, create=False) as connection:
+        if connection is not None:
+            connection.execute(
+                "UPDATE dispatches SET state = 'stopped', ended_at = ?, reason = ? WHERE id = ? AND state IN ('starting', 'running') AND runner_pid = ? AND runner_started = ?",
+                (time.time(), UPDATE_FORCE_STOP, dispatch.id, dispatch.runner_pid, dispatch.runner_started),
+            )
+
+
+# Process probes run outside the write transaction; each update names the state, PID and creation time it read.
+def reconcile(home: Path) -> None:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return
+        candidates = connection.execute(
+            "SELECT id, state, runner_pid, runner_started FROM dispatches WHERE state = 'running' OR (state = 'starting' AND claim_by < ?)",
+            (time.time(),),
+        ).fetchall()
+    expired_or_gone = [row for row in candidates if row["state"] == "starting" or _runner_gone(row["runner_pid"], row["runner_started"])]
+    with _transaction(home) as connection:
+        assert connection is not None
+        now = time.time()
+        stopping = _stop_event.stop_raised(home)
+        for row in expired_or_gone:
+            # Let an updater record the outcome of a process it ends.
+            if stopping and row["runner_pid"] is not None:
+                continue
+            outcome = ("failed", "runner did not claim in time") if row["state"] == "starting" else ("lost", None)
+            connection.execute(
+                "UPDATE dispatches SET state = ?, reason = ?, ended_at = ? WHERE id = ? AND state = ? AND runner_pid IS ? AND runner_started IS ?",
+                (*outcome, now, row["id"], row["state"], row["runner_pid"], row["runner_started"]),
+            )
+
+
+def close_dispatch(home: Path, id: str) -> str:
+    reconcile(home)
+    with _transaction(home, create=False) as connection:
+        row = connection.execute("SELECT state, closed_at FROM dispatches WHERE id = ?", (id,)).fetchone() if connection is not None else None
+        if row is None:
+            raise DispatchError(f"unknown dispatch {id}")
+        if row["state"] in ACTIVE:
+            raise DispatchError(f"dispatch {id} is still {row['state']}")
+        if row["closed_at"] is not None:
+            return f"skip: dispatch {id} (already closed)"
+        assert connection is not None
+        connection.execute("UPDATE dispatches SET closed_at = ? WHERE id = ?", (time.time(), id))
+    return f"closed: dispatch {id}"
+
+
+# An absent, reused or zombie process counts as gone. Other probe failures leave the row active.
+def _runner_gone(pid: int | None, started: float | None) -> bool:
+    if pid is None or started is None:
+        return True
+    try:
+        runner = psutil.Process(pid)
+        return runner.create_time() != started or runner.status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+    except psutil.Error:
+        return False
+
+
+# IDs of the active dispatches that a launch started.
+def active_for_launch(home: Path, launch_id: str) -> list[str]:
+    reconcile(home)
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return []
+        rows = connection.execute("SELECT id, launch FROM dispatches WHERE state IN ('starting', 'running') ORDER BY requested_at, id").fetchall()
+    return [row["id"] for row in rows if json.loads(row["launch"]).get("launch_id") == launch_id]

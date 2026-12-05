@@ -341,7 +341,7 @@ def test_published_source_repeat_uses_documented_owner_command(tmp_path: Path) -
     assert instance.check_tool.call_args_list == [call(expected), call(expected)]
 
 
-def test_update_uv_tool_repeats_on_the_upgraded_fixture_then_purges(tmp_path: Path) -> None:
+def test_update_uv_tool_repeats_on_the_upgraded_fixture_then_purges(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     instance = make_runner(tmp_path)
     root = instance.work / "p3"
     release = root / "release"
@@ -394,9 +394,20 @@ def test_update_uv_tool_repeats_on_the_upgraded_fixture_then_purges(tmp_path: Pa
         return child
 
     instance.nested = Mock(side_effect=prepare_child)
+
+    def run_wait(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        (child,) = children
+        assert call("uninstall", "--purge", "--yes", owner=True) not in child.legion.call_args_list
+        assert argv == [str(child.legion_executable.return_value), "wait", "missing-id", "--timeout", "0"]
+        assert kwargs["env"] == child.env
+        return subprocess.CompletedProcess(argv, 2, "", "unknown dispatch missing-id\n")
+
+    wait = Mock(side_effect=run_wait)
+    monkeypatch.setattr(subprocess, "run", wait)
     instance.update_uv_tool(False)
     children[0].check_tool_removed.assert_not_called()
     instance.update_uv_tool(True)
+    wait.assert_called_once()
 
     [child] = children
     assert instance.run.call_args_list == [call(clone), call(branch)]

@@ -1,5 +1,6 @@
 # One account launch for every caller: the program, its config folder and arguments, against fake CLIs only.
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import psutil
 import pytest
 from app_fakes import make_link
 from cli_runner import run
+from foundry_fakes import Bench
 from launcher_fakes import (
     WINDOWS,
     agent,
@@ -24,6 +26,7 @@ from legion.core import _home, _stop_event, _validate
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._lease_record import lease_path
 from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.services.accounts import _launch
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launch import run_account
 from legion.services.channels._overseer import Launch, start_launch
@@ -465,6 +468,112 @@ raise SystemExit(subprocess.call([{sys.executable!r}, '-c', {RUNNER!r}, 'lease',
 
 
 SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_run_account_result_returns_exit_code_and_session(tmp_path: Path, capfd: pytest.CaptureFixture[str], code: int) -> None:
+    python_account(tmp_path)
+    script = f"import sys; print('thread_id: {SESSION}', file=sys.stderr); sys.exit({code})"
+
+    result = _launch.run_account_result("codex-a", ["-c", script], tmp_path)
+
+    assert result == _launch.LaunchResult(code, SESSION, None)
+    captured = capfd.readouterr()
+    assert captured.err.splitlines() == [f"thread_id: {SESSION}", f"legion: session id {SESSION}"]
+
+
+def test_run_account_result_keeps_the_claude_stream_session_and_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", getattr(sys, "_base_executable", sys.executable)))
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    message = json.dumps({"type": "result", "session_id": SESSION, "result": "report text"})
+
+    result = _launch.run_account_result("claude-a", ["-c", f"print({message!r})", "--output-format", "stream-json"], tmp_path)
+
+    assert result == _launch.LaunchResult(0, SESSION, None)
+    captured = capfd.readouterr()
+    assert captured.out == "report text\n"
+    assert captured.err == f"legion: session id {SESSION}\n"
+
+
+def test_run_account_result_checks_stop_after_guardian_setup(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    python_account(tmp_path)
+    launch_id = "a" * 32
+    marker = _stop_event.stop_marker(tmp_path, launch_id)
+    marker.parent.mkdir(parents=True)
+
+    def start_receivers(environment: dict[str, str]) -> None:
+        assert environment["LEGION_LAUNCH_ID"] == launch_id
+        marker.touch()
+
+    result = _launch.run_account_result("codex-a", [], tmp_path, launch_id=launch_id, guardian="fixture-guardian", before_start=start_receivers)
+
+    assert result == _launch.LaunchResult(0, None, TRANSFER_STOP)
+    captured = capfd.readouterr()
+    assert (captured.out, captured.err.splitlines()) == ("", [TRANSFER_STOP])
+
+
+@pytest.mark.parametrize("transfer", [False, True], ids=["update", "transfer"])
+def test_run_account_result_stops_member_before_spawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], transfer: bool) -> None:
+    python_account(tmp_path)
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    launch_id = "a" * 32
+    if transfer:
+        marker = _stop_event.stop_marker(tmp_path, launch_id)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+    else:
+        _stop_event.raise_stop(tmp_path)
+    result = _launch.run_account_result("codex-a", ["-c", "print('started')"], tmp_path, launch_id=launch_id)
+
+    assert result.code == 0
+    assert result.session_id is None
+    assert result.stop_reason == (TRANSFER_STOP if transfer else "legion: stopped for an update; continue from the handoff afterwards")
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert captured.err.splitlines() == [result.stop_reason]
+
+
+def test_run_account_result_watches_transfer_during_member_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    python_account(tmp_path)
+    launch_id = "a" * 32
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
+    marker = _stop_event.stop_marker(tmp_path, launch_id)
+    registration = marker.parent / f"{os.getpid()}.pid"
+    script = f"""
+import json, os, time
+from pathlib import Path
+print(json.dumps([os.getpid(), os.environ.get("LEGION_LAUNCH_ID"), Path({str(registration)!r}).read_text().splitlines()]), flush=True)
+print("session id: {SESSION}", flush=True)
+Path({str(marker)!r}).touch()
+time.sleep(6)
+print("finished")
+"""
+    result = _launch.run_account_result("codex-a", ["-c", script], tmp_path, launch_id=launch_id)
+
+    assert result.stop_reason == TRANSFER_STOP
+    assert result.session_id == SESSION
+    captured = capfd.readouterr()
+    observed, session_line = captured.out.splitlines()
+    tool_pid, child_launch, lines = json.loads(observed)
+    assert session_line == f"session id: {SESSION}"
+    assert child_launch is None
+    assert lines == [str(os.getpid()), "codex", "codex-a", "member"]
+    assert TRANSFER_STOP in captured.err.splitlines()
+    assert not psutil.pid_exists(tool_pid)
+    assert not registration.exists()
+
+
+def test_run_account_result_passes_the_foundry_token_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = Bench(tmp_path, monkeypatch)
+
+    def refuse() -> AzAccessToken:
+        raise ValueError("foundry sign-in needed: run az login, then dispatch again")
+
+    with pytest.raises(ValueError, match="foundry sign-in needed"):
+        _launch.run_account_result("claude-dev", ["-p", "task"], bench.home, token_check=refuse)
+
+    assert bench.calls("az") == bench.calls("claude") == []
 
 
 @pytest.mark.parametrize(
