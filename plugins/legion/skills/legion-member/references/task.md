@@ -4,6 +4,18 @@ Activate only when the hook declares member mode or `LEGION_ROLE=member` and `LE
 
 If the generated task starts with “This is a conductor task”, follow that task in full. It replaces the routine member flow below. Read only the task's folder, write only `report.md`, and run only the listed commands with their exact operands. The task includes the cutover, recovery and owner report.
 
+## Contained members
+
+The task brief is at `/work/in/brief.md`. Work in `/work/repo` and write the report to `/work/out/report.md`. The brief supplies the owner's instructions and any inputs that were outside Git. If a required input is missing from the clone and the brief, report the missing input. The dedicated account is at `/member/account`. Leave its login files and session history alone.
+
+For a build, commit on `legion-result` in the private clone. Before finishing, package that branch in `/work/out/result.bundle` so Legion can check and apply it to the host worktree. The same command can package the admitted commit for a build that needs no changes.
+
+```text
+git bundle create /work/out/result.bundle refs/heads/legion-result
+```
+
+A review uses a read-only detached snapshot. Write its findings or evidence into the report; the review has no Git bundle to import.
+
 ## Machine and folder safeguards
 
 - Never start an interactive program such as a REPL, editor, or pager. Never start a real agent CLI, including `claude`, `codex`, `copilot`, and `legion`.

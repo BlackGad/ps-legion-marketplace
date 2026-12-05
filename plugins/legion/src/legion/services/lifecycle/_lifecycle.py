@@ -127,7 +127,7 @@ def plan(
     changes.source_label = _source_label(origin)
     roots: list[Copy] = []
     if intent == "setup":
-        agents = list(settings.agents)
+        agents = [agent for agent in settings.agents if not agent.guest]
         requested = None
         if account_tool is not None:
             catalog_tool(catalog, account_tool)
@@ -229,7 +229,7 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
 
 
 def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
-    wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents} if settings.knowledge_enabled else set()
+    wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if not agent.guest} if settings.knowledge_enabled else set()
     for entry in catalog.tools:
         for folder, command in _targets.folders(home, entry, settings.agents):
             with_wiki = (entry.id, _targets.folder_key(folder)) in wiki_folders and not _targets.is_default_folder(home, entry, folder)

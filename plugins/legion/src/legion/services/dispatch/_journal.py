@@ -11,8 +11,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import psutil
+from filelock import Timeout
 
 from legion.core import _home, _stop_event
+from legion.services.dispatch._contained_engine import Owner
+from legion.services.dispatch._security import SecurityError
 
 FORMAT_VERSION = 1
 BUSY_SECONDS = 5
@@ -219,6 +222,28 @@ def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None
     return (row["id"], row["state"]) if row else None
 
 
+# The active dispatch that holds an account's folder, if any.
+def account_dispatch(home: Path, account: str, folder: Path, *, contained_only: bool = False) -> str | None:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return None
+        rows = connection.execute(
+            "SELECT id, request, launch FROM dispatches WHERE state IN ('starting', 'running') OR json_extract(launch, '$.container_pending') = 1 ORDER BY requested_at, id"
+        ).fetchall()
+    for row in rows:
+        launch = json.loads(row["launch"])
+        contained = launch.get("security") == "contained"
+        if contained_only and not contained:
+            continue
+        if json.loads(row["request"])["account"] == account:
+            return row["id"]
+        if held_folder := launch.get("fingerprint", [None, None, None])[2]:
+            held = Path(held_folder)
+            if _home.is_under(folder, held, allow_equal=True) or _home.is_under(held, folder):
+                return row["id"]
+    return None
+
+
 def reserved_outputs(home: Path) -> set[Path]:
     with _transaction(home, create=False) as connection:
         if connection is None:
@@ -335,8 +360,53 @@ def record_update_stop(home: Path, dispatch: Dispatch) -> None:
             )
 
 
+def record_container(home: Path, id: str, container_id: str | None = None) -> bool:
+    # Set the cleanup obligation before up. Keep the exact ID once the runner receives it.
+    with _transaction(home) as connection:
+        assert connection is not None
+        moved = connection.execute(
+            "UPDATE dispatches SET launch = json_set(launch, '$.container_pending', 1, '$.container_id', ?) WHERE id = ? AND state = 'running' AND json_extract(launch, '$.container_abort') IS NULL",
+            (container_id, id),
+        )
+    return moved.rowcount == 1
+
+
+def cancel_container_start(home: Path, id: str) -> None:
+    with _transaction(home) as connection:
+        assert connection is not None
+        connection.execute("UPDATE dispatches SET launch = json_set(launch, '$.container_abort', 1) WHERE id = ?", (id,))
+
+
+def remove_container(home: Path, id: str, owner: Owner) -> None:
+    with owner.lock(home):
+        row = get(home, id)
+        if row is None or not json.loads(row["launch"]).get("container_pending"):
+            return
+        owner.remove()
+        with _transaction(home) as connection:
+            assert connection is not None
+            connection.execute("UPDATE dispatches SET launch = json_remove(launch, '$.container_pending') WHERE id = ?", (id,))
+
+
+def pending_containers(home: Path) -> list[Row]:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return []
+        return connection.execute("SELECT id, launch, state FROM dispatches WHERE json_extract(launch, '$.container_pending') = 1 ORDER BY requested_at").fetchall()
+
+
+def _recover_containers(home: Path, dispatch_id: str | None) -> None:
+    for row in pending_containers(home):
+        if row["state"] in TERMINAL and (dispatch_id is None or row["id"] == dispatch_id):
+            try:
+                remove_container(home, row["id"], Owner.from_launch(json.loads(row["launch"])))
+            except (OSError, SecurityError, Timeout, ValueError):
+                # An in-flight up or an unavailable daemon keeps the account reserved.
+                continue
+
+
 # Process probes run outside the write transaction; each update names the state, PID and creation time it read.
-def reconcile(home: Path) -> None:
+def reconcile(home: Path, *, after_update_stop: bool = False, recover_contained: bool = True, dispatch_id: str | None = None) -> None:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return
@@ -351,23 +421,27 @@ def reconcile(home: Path) -> None:
         stopping = _stop_event.stop_raised(home)
         for row in expired_or_gone:
             # Let an updater record the outcome of a process it ends.
-            if stopping and row["runner_pid"] is not None:
+            if stopping and row["runner_pid"] is not None and not after_update_stop:
                 continue
             outcome = ("failed", "runner did not claim in time") if row["state"] == "starting" else ("lost", None)
             connection.execute(
                 "UPDATE dispatches SET state = ?, reason = ?, ended_at = ? WHERE id = ? AND state = ? AND runner_pid IS ? AND runner_started IS ?",
                 (*outcome, now, row["id"], row["state"], row["runner_pid"], row["runner_started"]),
             )
+    if recover_contained:
+        _recover_containers(home, dispatch_id)
 
 
 def close_dispatch(home: Path, id: str) -> str:
-    reconcile(home)
+    reconcile(home, dispatch_id=id)
     with _transaction(home, create=False) as connection:
-        row = connection.execute("SELECT state, closed_at FROM dispatches WHERE id = ?", (id,)).fetchone() if connection is not None else None
+        row = connection.execute("SELECT state, closed_at, launch FROM dispatches WHERE id = ?", (id,)).fetchone() if connection is not None else None
         if row is None:
             raise DispatchError(f"unknown dispatch {id}")
         if row["state"] in ACTIVE:
             raise DispatchError(f"dispatch {id} is still {row['state']}")
+        if json.loads(row["launch"]).get("container_pending"):
+            raise DispatchError(f"dispatch {id} is waiting for Docker to confirm container removal")
         if row["closed_at"] is not None:
             return f"skip: dispatch {id} (already closed)"
         assert connection is not None

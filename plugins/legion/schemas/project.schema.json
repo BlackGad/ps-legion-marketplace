@@ -8,6 +8,14 @@
     "schemaVersion": {
       "const": 1,
       "type": "integer"
+    },
+    "securityLevel": {
+      "description": "How members run: standard (default) on the host, contained in a container.",
+      "enum": [
+        "standard",
+        "contained"
+      ],
+      "type": "string"
     }
   },
   "required": [

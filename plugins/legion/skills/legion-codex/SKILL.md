@@ -14,7 +14,7 @@ Use this tool skill for Codex CLI operations only. Load `legion-personalisation`
 - `dispatch` applies the member settings itself; never turn an interactive session into member mode. The tool's wait rule and plan script are in [run.md](references/run.md).
 - Resume only on the same account and in the same repository folder. Never read credential files.
 - Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing.
-- Legion runs without a sandbox, with full user rights, so it can use the owner's installed tools; follow the legion safeguards.
+- Standard members use the owner's installed tools and host rights. Contained members use the image's Codex and a dedicated guest account. Follow the [member safeguards](../legion-member/SKILL.md#host-safety).
 - Launch long work in the background and wait for completion rather than polling logs. Capture exit status and report.
 
 ## Operations

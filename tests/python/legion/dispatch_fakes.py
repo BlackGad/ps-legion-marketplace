@@ -10,7 +10,18 @@ from legion.cli import main
 from legion.services.dispatch import _journal
 
 
-def reserve(home: Path, id: str = "task-1", *, repo: Path | None = None, expected: int | None = None, launch_id: str = "", requested_at: float | None = None, claim_seconds: float = 60) -> bool:
+def reserve(
+    home: Path,
+    id: str = "task-1",
+    *,
+    account: str = "claude-a",
+    repo: Path | None = None,
+    expected: int | None = None,
+    launch_id: str = "",
+    requested_at: float | None = None,
+    claim_seconds: float = 60,
+    launch: dict[str, object] | None = None,
+) -> bool:
     worktree = home / "wt"
     temp = worktree / ".legion" / "temp"
     return _journal.reserve(
@@ -26,7 +37,7 @@ def reserve(home: Path, id: str = "task-1", *, repo: Path | None = None, expecte
         log=str(temp / "report.md.log"),
         fallback=str(temp / "report.md.last.md"),
         temp=str(temp),
-        account="claude-a",
+        account=account,
         tool="claude",
         model=None,
         mode="build",
@@ -35,6 +46,7 @@ def reserve(home: Path, id: str = "task-1", *, repo: Path | None = None, expecte
         expected_minutes=expected,
         requested_at=requested_at,
         claim_seconds=claim_seconds,
+        launch=launch,
     )
 
 

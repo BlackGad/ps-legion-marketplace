@@ -54,7 +54,7 @@ def outlander(home: Path, tool: CatalogTool | ToolDescriptor) -> tuple[Path, str
 
 
 def folders(home: Path, tool: CatalogTool, agents: list[Agent]) -> list[tuple[Path, str | None]]:
-    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in agents if agent.tool == tool.id]
+    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in agents if agent.tool == tool.id and not agent.guest]
     targets: dict[str, tuple[Path, str | None]] = {}
     stock = outlander(home, tool)
     for folder, command in ([stock] if stock else []) + accounts:

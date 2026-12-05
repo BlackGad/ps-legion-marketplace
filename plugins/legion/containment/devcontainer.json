@@ -1,0 +1,9 @@
+{
+  "name": "legion-member",
+  "image": "legion-member",
+  "remoteUser": "member",
+  "containerUser": "member",
+  "updateRemoteUserUID": false,
+  "overrideCommand": true,
+  "runArgs": ["--cap-drop=ALL", "--security-opt=no-new-privileges"]
+}

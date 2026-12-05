@@ -9,6 +9,7 @@ from legion.services.dispatch._admit import (
 from legion.services.dispatch._journal import (
     DispatchError,
     active_for_launch,
+    pending_containers,
     read_dispatches,
     reconcile,
     record_update_stop,
@@ -24,6 +25,7 @@ __all__ = [
     "active_for_launch",
     "close_dispatch",
     "dispatch_lock",
+    "pending_containers",
     "read_dispatches",
     "reconcile",
     "record_update_stop",
