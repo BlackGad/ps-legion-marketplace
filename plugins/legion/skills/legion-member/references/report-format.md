@@ -24,6 +24,10 @@ Write this report to the `{REPORT_FILE}` named by the overseer's task prompt, ev
 ## Open questions
 
 - The precise scope, API, or plan question; or "None".
+
+## Owner choices to remember
+
+- The owner's words and the scope you propose (repository, personal or lesson); or "None". The overseer saves them.
 ```
 
 Never include credentials, token contents, or sensitive logs. The overseer reviews this report and updates the handoff.
