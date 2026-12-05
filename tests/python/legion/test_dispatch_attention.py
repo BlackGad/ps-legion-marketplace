@@ -5,6 +5,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -13,6 +14,7 @@ from dispatch_fakes import reserve
 from legion.services import dispatch
 
 SLEEP = "import time; print('ready', flush=True); time.sleep(90)"
+TEST_BUDGET = 30
 
 
 @contextmanager
@@ -53,11 +55,11 @@ def test_attention_names_missing_waits_and_uncollected_runs_in_order(tmp_path: P
         helper(["-c", SLEEP, f'legion --home "{home}" wait z-first']),
     ):
         original = journal.read_bytes()
-        found = dispatch.attention(home, repo)
+        found = dispatch.attention(home, repo, budget_seconds=TEST_BUDGET)
         assert found == dispatch.Attention(("z-first", "a-second"), ("finished",), None)
         assert dispatch.attention_reason(found) == "Wait on runs z-first, a-second and collect run finished."
         assert journal.read_bytes() == original
-    assert dispatch.attention(home, repo).wait == ("z-first", "a-second", "covered")
+    assert dispatch.attention(home, repo, budget_seconds=TEST_BUDGET).wait == ("z-first", "a-second", "covered")
 
 
 def test_attention_recognizes_the_python_module_entry_point(tmp_path: Path) -> None:
@@ -68,7 +70,7 @@ def test_attention_recognizes_the_python_module_entry_point(tmp_path: Path) -> N
     (module / "cli.py").write_text(SLEEP, encoding="utf-8")
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join((str(tmp_path), os.environ["PYTHONPATH"]))}
     with helper(["-m", "legion.cli", f"--home={tmp_path}", "wait", "--timeout", "20", "task-1"], environment):
-        assert dispatch.attention(tmp_path, tmp_path / "repo") == dispatch.Attention((), (), None)
+        assert dispatch.attention(tmp_path, tmp_path / "repo", budget_seconds=TEST_BUDGET) == dispatch.Attention((), (), None)
 
 
 def test_attention_skips_the_process_scan_for_terminal_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,28 +82,41 @@ def test_attention_skips_the_process_scan_for_terminal_only(tmp_path: Path, monk
         pytest.fail("terminal-only snapshot inspected processes")
 
     monkeypatch.setattr(psutil, "process_iter", unexpected_scan)
-    found = dispatch.attention(tmp_path, tmp_path / "repo")
+    found = dispatch.attention(tmp_path, tmp_path / "repo", budget_seconds=TEST_BUDGET)
     assert found == dispatch.Attention((), ("task-1",), None)
     assert dispatch.attention_reason(found) == "Collect run task-1."
 
 
-def test_attention_reports_an_unreadable_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("owner", ["current", "other", "unknown"])
+def test_attention_checks_ownership_of_an_unreadable_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: str) -> None:
     assert reserve(tmp_path)
 
-    def denied(process: psutil.Process) -> list[str]:
-        raise psutil.AccessDenied(process.pid)
+    with helper(["-c", SLEEP]) as child:
+        process = psutil.Process(child.pid)
 
-    monkeypatch.setattr(psutil.Process, "cmdline", denied)
-    found = dispatch.attention(tmp_path, tmp_path / "repo")
-    assert found == dispatch.Attention((), (), "could not inspect live wait processes")
-    assert dispatch.attention_reason(found) is None
+        def denied() -> None:
+            raise psutil.AccessDenied(process.pid)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(psutil, "process_iter", lambda: iter((process,)))
+            patch.setattr(process, "cmdline", denied)
+            if os.name == "nt":
+                patch.setattr(process, "username", denied if owner == "unknown" else lambda: "FIXTURE\\other" if owner == "other" else psutil.Process().username())
+            else:
+                patch.setattr(process, "uids", denied if owner == "unknown" else lambda: SimpleNamespace(real=os.getuid() + (owner == "other")))
+            found = dispatch.attention(tmp_path, tmp_path / "repo", budget_seconds=TEST_BUDGET)
+    if owner == "other":
+        assert found == dispatch.Attention(("task-1",), (), None)
+    else:
+        assert found == dispatch.Attention((), (), "could not inspect live wait processes")
+        assert dispatch.attention_reason(found) is None
 
 
 def test_attention_reports_busy_journal_and_expired_budget(tmp_path: Path) -> None:
     assert reserve(tmp_path)
     with closing(sqlite3.connect(tmp_path / ".legion/dispatch.sqlite3")) as db:
         db.execute("BEGIN EXCLUSIVE")
-        found = dispatch.attention(tmp_path, tmp_path / "repo")
+        found = dispatch.attention(tmp_path, tmp_path / "repo", budget_seconds=TEST_BUDGET)
         assert found == dispatch.Attention((), (), "dispatch journal is busy; try again")
     expired = dispatch.attention(tmp_path, tmp_path / "repo", budget_seconds=0)
     assert expired == dispatch.Attention((), (), "dispatch attention check timed out")

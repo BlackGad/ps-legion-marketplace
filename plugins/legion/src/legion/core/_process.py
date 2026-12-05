@@ -6,6 +6,7 @@ import re
 import sys
 import time
 from collections.abc import Callable, Collection
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -125,7 +126,7 @@ def _wait_arguments(args: list[str]) -> tuple[str, str | None] | None:
     words = iter(args)
     home = None
     for word in words:
-        if word == "wait" or (word == "--" and next(words, None) == "wait"):
+        if word == "wait":
             break
         option, equals, value = word.partition("=")
         if option != "--home":
@@ -195,6 +196,15 @@ def live_legion_waits(home: Path, ids: Collection[str], *, deadline: float) -> s
                     waiting.add(id)
         except psutil.NoSuchProcess:
             continue
+        except psutil.AccessDenied:
+            # An unreadable candidate owned by this user could be a wait. If ownership is unreadable too, coverage is unknown.
+            with suppress(psutil.NoSuchProcess):
+                if sys.platform == "win32":
+                    same_user = process.username().casefold() == psutil.Process().username().casefold()
+                else:
+                    same_user = process.uids().real == os.getuid()
+                if same_user:
+                    raise
     return waiting
 
 

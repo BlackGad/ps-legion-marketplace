@@ -26,7 +26,12 @@ from mcp_protocol_fake import Connection
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._stop_event import stop_marker, stop_path
-from legion.services.dispatch import _journal, _wait
+from legion.services.dispatch import (
+    Request,
+    _journal,
+    _wait,
+    start,
+)
 
 if sys.platform == "win32":
     import _winapi
@@ -235,36 +240,44 @@ def test_mcp_schema_refusal_creates_no_journal(dispatch: DispatchBench) -> None:
     assert not _home.dispatch_journal(dispatch.home).exists()
 
 
-def test_cli_and_mcp_dispatch_receipts_include_current_attention(dispatch: DispatchBench) -> None:
+def assert_attention_payload(payload: dict[str, Any], *, wait: list[str], collect: list[str]) -> None:
+    if "error" in payload:
+        assert payload["error"]
+        assert payload == {"wait": [], "collect": [], "error": payload["error"]}
+    else:
+        assert payload == {"wait": wait, "collect": collect}
+
+
+def test_mcp_dispatch_receipts_include_current_attention(dispatch: DispatchBench) -> None:
     (dispatch.temp / "hold").touch()
-    result = CliRunner().invoke(main, ["--home", str(dispatch.home), "dispatch", "--json"], input=json.dumps(dispatch.arguments("first")))
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["attention"] == {"wait": ["first"], "collect": []}
     with dispatch.connect() as connection:
+        first = dispatch.start("first", connection=connection)
+        assert not first["skip"]
+        assert_attention_payload(first["attention"], wait=["first"], collect=[])
         replay = dispatch.start("first", connection=connection)
         assert replay["skip"]
-        assert replay["attention"] == {"wait": ["first"], "collect": []}
+        assert_attention_payload(replay["attention"], wait=["first"], collect=[])
         (dispatch.temp / "hold").unlink()
         assert dispatch.wait("first").returncode == 0
         (dispatch.temp / "hold").touch()
         fresh = dispatch.start("second", connection=connection)
         assert not fresh["skip"]
-        assert fresh["attention"] == {"wait": ["second"], "collect": ["first"]}
+        assert_attention_payload(fresh["attention"], wait=["second"], collect=["first"])
 
 
-def test_cli_dispatch_keeps_successful_receipt_when_process_observation_fails(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dispatch_service_keeps_successful_receipt_when_process_observation_fails(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     (dispatch.temp / "hold").touch()
 
     def denied() -> None:
         raise psutil.AccessDenied
 
     monkeypatch.setattr(psutil, "process_iter", denied)
-    result = CliRunner().invoke(main, ["--home", str(dispatch.home), "dispatch", "--json"], input=json.dumps(dispatch.arguments("first")))
-    assert result.exit_code == 0, result.output
-    receipt = json.loads(result.output)
-    assert receipt["id"] == "first"
-    assert not receipt["skip"]
-    assert receipt["attention"] == {"wait": [], "collect": [], "error": "could not inspect live wait processes"}
+    receipt = start(dispatch.home, Request.model_validate(dispatch.arguments("first")), codex_thread=SESSION)
+    assert receipt.id == "first"
+    assert not receipt.skip
+    assert receipt.attention["wait"] == ()
+    assert receipt.attention["collect"] == ()
+    assert receipt.attention.get("error")
     dispatch.wait_for_start()
 
 

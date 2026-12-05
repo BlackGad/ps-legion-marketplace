@@ -62,7 +62,6 @@ An ordinary limits read uses the last saved reading for each account. `running` 
 | `legion channel greeted <id>` | Acknowledges delivery of the owed greeting from the live owning Guardian. The hook prompts only for the receipt channel. |
 | `legion lease status [--repo <path>]` | Prints `yours`, `free`, `unreadable`, or a message naming the other holder. Follow the [overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks). |
 | `legion lease take [--repo <path>]` | Repeating from the holder skips. A new take requires a Guardian launch receipt for the target repository. |
-| `legion dispatch --json` | Reads the MCP `dispatch` arguments as a JSON object from stdin and prints the same JSON receipt. For a Codex lease it uses `CODEX_THREAD_ID`. |
 | `legion lease release [--repo <path>]` | Releases the calling session's lease. |
 | `legion wait <id> [--timeout <seconds>]` | Collects a dispatch by ID, including after an overseer restart or closure of the dispatch. Reports its state, evidence paths, and session ID when known. Use `--timeout 0` to poll. Exit codes are 0 done, 1 failed, 2 unknown ID or bad usage, 3 stopped, 4 lost, and 5 pending or overdue. |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Checks commits after the base and optionally the proposed PR body. Requires Git `user.email`. |
