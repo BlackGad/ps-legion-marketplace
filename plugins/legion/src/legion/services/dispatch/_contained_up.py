@@ -34,7 +34,7 @@ def up(home: Path, id: str) -> None:
         result = {"error": "the Contained launch stopped before startup"}
         with owner.lock(home):
             if not _stop_event.stop_raised(home, launch_id=launch["launch_id"]) and _journal.record_container(home, id):
-                result = _start(root, launch["devcontainer"], owner, launch.get("warm_key", ""))
+                result = _start(root, launch["devcontainer"], owner, launch["warm_key"])
     except (OSError, SecurityError, Timeout, ValueError) as error:
         result = {"error": str(error)}
     atomic_write_bytes(root / UP_RESULT, json.dumps(result).encode("utf-8"))
@@ -55,12 +55,12 @@ def _start(root: Path, devcontainer: str, owner: Owner, warm: str) -> dict[str, 
         str(root / "devcontainer.json"),
         "--id-label",
         owner.label,
+        "--id-label",
+        f"{WARM_LABEL}={warm}",
         "--default-user-env-probe",
         "none",
         "--skip-post-create",
     ]
-    if warm:
-        command += ["--id-label", f"{WARM_LABEL}={warm}"]
     # Keep the ownership lock until the CLI has finished issuing Docker requests.
     started = _contained.run(command, UP_SECONDS, env=env, cwd=root)
     try:

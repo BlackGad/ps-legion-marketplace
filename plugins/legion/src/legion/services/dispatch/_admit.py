@@ -389,7 +389,7 @@ def _reserve_and_spawn(
             stdin=plan.stdin,
             container_owner=uuid4().hex,
             run_token=guest.token,
-            warm_key=warm_key(request.repo, folder, container.tag, container.image) if guest.token else "",
+            warm_key=warm_key(request.repo, folder, container.tag, container.image),
             idle_seconds=project.contained_idle_seconds,
             docker=str(container.docker),
             devcontainer=str(container.devcontainer),
@@ -469,7 +469,7 @@ def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contain
         _journal.reconcile(home, dispatch_id=busy)
         if _journal.account_dispatch(home, agent.id, folder):
             raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
-    idle = _journal.idle_container(home, request.repo, folder) if request.mode == "build" else None
+    idle = _journal.idle_container(home, request.repo, folder)
     previous = json.loads(idle["launch"]) if idle is not None else None
     return _contained.preflight(previous=(previous["tag"], previous["image"]) if previous else None)
 
@@ -486,7 +486,7 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
         # The level and a matching earlier request come first: an invalid project file stops a repeat as it stops a new call, and
         # a repeat never starts an image build.
         level = _security.security_level(request.repo)
-        guest = GuestPaths(uuid4().hex if request.mode == "build" else "") if level == "contained" else None
+        guest = GuestPaths(uuid4().hex) if level == "contained" else None
         if row := _journal.get(home, request.id):
             return _repeat(request, row, level)
         try:

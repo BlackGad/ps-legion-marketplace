@@ -65,7 +65,6 @@ def run_dispatch(home: Path, id: str) -> int:
         elif level == "contained":
             repo = Path(request["repo"])
             folder = guest_account(home, agent, repo, worktree)
-            bundle: bool | SecurityError = False
             with _contained_run.ready(home, id, request, launch, folder) as guest:
                 begun = datetime.now(UTC)
                 with guest.stdin(launch["stdin"]) as source:
@@ -79,12 +78,9 @@ def run_dispatch(home: Path, id: str) -> int:
                         launch_id=launch["launch_id"],
                     )
                 exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
-                bundle = _guest_bundle(guest, exit_code, reason)
-                _finish_guest(guest, request, repo, bundle, exit_code, reason)
+                _finish_guest(guest, request, repo, exit_code, reason)
             if agent.tool == "codex" and session_id and (reading := codex.member_reading(folder, session_id, begun)):
                 save_reading(home, agent, *reading)
-            if not guest.paths.token:
-                _collect_contained(guest, request, repo, bundle)
             _discard_staging(guest.exchange.root, guest.target.worktree)
             state = "stopped" if reason else "failed" if exit_code else "done"
         elif level == "standard":
@@ -125,30 +121,25 @@ def run_dispatch(home: Path, id: str) -> int:
     return exit_code or (1 if state == "failed" else 0)
 
 
-def _guest_bundle(guest: _contained_run.Guest, exit_code: int, reason: str | None) -> bool | SecurityError:
+def _finish_guest(guest: _contained_run.Guest, request: _contained_run.RecordedRequest, repo: Path, exit_code: int, reason: str | None) -> None:
+    if reason:
+        guest.stop()
+        return
+    failure = None
+    bundle = False
     try:
-        return guest.target.ref is not None and exit_code == 0 and not reason and guest.bundle_result()
+        bundle = guest.target.ref is not None and exit_code == 0 and guest.bundle_result()
     except SecurityError as error:
-        return error
-
-
-def _collect_contained(guest: _contained_run.Guest, request: _contained_run.RecordedRequest, repo: Path, bundle: bool | SecurityError) -> None:
+        failure = error
+    reusable = exit_code == 0 and failure is None
+    guest.receive(bundle, clean=reusable)
     guest.collect(request)
-    if isinstance(bundle, SecurityError):
-        raise bundle
+    if failure is not None:
+        raise failure
     if bundle:
         # Separate guest accounts can finish builds on different worktrees together.
         with _lease.guard(repo, timeout=30):
             _contained_git.import_result(guest.target, guest.exchange)
-
-
-def _finish_guest(guest: _contained_run.Guest, request: _contained_run.RecordedRequest, repo: Path, bundle: bool | SecurityError, exit_code: int, reason: str | None) -> None:
-    if not guest.paths.token or reason:
-        guest.stop()
-        return
-    reusable = exit_code == 0 and not isinstance(bundle, SecurityError)
-    guest.receive(bundle is True, clean=reusable)
-    _collect_contained(guest, request, repo, bundle)
     guest.reusable = reusable
 
 

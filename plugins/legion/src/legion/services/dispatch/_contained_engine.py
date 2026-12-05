@@ -15,9 +15,6 @@ from legion.services.dispatch import _contained
 from legion.services.dispatch._contained import GUEST_USER
 from legion.services.dispatch._security import SecurityError
 
-GUEST_REPO = "/work/repo"
-GUEST_OUT = "/work/out"
-GUEST_BRIEF = "/work/in/brief.md"
 GUEST_ACCOUNT = "/member/account"
 GUEST_TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex"}
 OWNER_LABEL = "org.legion.dispatch"
@@ -54,11 +51,11 @@ def warm_key(repo: Path, account: Path, tag: str, image: str) -> str:
 
 @dataclass(frozen=True)
 class GuestPaths:
-    token: str = ""
+    token: str
 
     @property
     def root(self) -> str:
-        return f"/work/runs/{self.token}" if self.token else "/work"
+        return f"/work/runs/{self.token}"
 
     @property
     def repo(self) -> str:
@@ -70,7 +67,7 @@ class GuestPaths:
 
     @property
     def brief(self) -> str:
-        return f"{self.root}/brief.md" if self.token else GUEST_BRIEF
+        return f"{self.root}/brief.md"
 
     @property
     def report(self) -> str:
@@ -78,24 +75,21 @@ class GuestPaths:
 
 
 @dataclass(frozen=True)
-class Mount:
+class AccountMount:
     source: Path
-    target: str
-    writable: bool
 
     def argument(self) -> str:
         source = str(self.source)
         if any(char in source for char in ',"$\r\n'):
             raise SecurityError("a Contained bind source has characters the Docker mount syntax cannot safely pass")
-        mode = "" if self.writable else ",readonly"
-        return f"type=bind,source={source},target={self.target}{mode}"
+        return f"type=bind,source={source},target={GUEST_ACCOUNT}"
 
     def matches(self, actual: dict[str, object]) -> bool:
         source = actual.get("Source")
         return (
             actual.get("Type") == "bind"
-            and actual.get("Destination") == self.target
-            and actual.get("RW") is self.writable
+            and actual.get("Destination") == GUEST_ACCOUNT
+            and actual.get("RW") is True
             and actual.get("Propagation") == "rprivate"
             and isinstance(source, str)
             and Path(source).is_absolute()
@@ -171,7 +165,7 @@ def _closed_profile(host: dict[str, object], network: dict[str, object]) -> bool
     )
 
 
-def verify(owner: Owner, id: str, image: str, mounts: tuple[Mount, ...], *, warm: str = "", running: bool = True) -> None:
+def verify(owner: Owner, id: str, image: str, mount: AccountMount, *, warm: str, running: bool = True) -> None:
     owner.require_engine()
     checked = _contained.run(owner.docker_command("inspect", "--type", "container", id), env=owner.environment())
     if checked.exit_code:
@@ -184,13 +178,13 @@ def verify(owner: Owner, id: str, image: str, mounts: tuple[Mount, ...], *, warm
         matches = (
             container["Id"] == id
             and labels.get(OWNER_LABEL) == owner.token
-            and labels.get(WARM_LABEL, "") == warm
+            and labels.get(WARM_LABEL) == warm
             and container["Image"] == image
             and config["User"] == GUEST_USER
             and container["State"]["Running"] is running
             and _closed_profile(container["HostConfig"], container["NetworkSettings"])
-            and len(actual) == len(mounts)
-            and all(any(mount.matches(entry) for entry in actual) for mount in mounts)
+            and len(actual) == 1
+            and mount.matches(actual[0])
         )
     except (AttributeError, KeyError, OSError, TypeError, ValueError):
         matches = False

@@ -23,12 +23,9 @@ from legion.services.dispatch import _contained, _contained_git, _journal
 from legion.services.dispatch._contained import GUEST_USER
 from legion.services.dispatch._contained_engine import (
     GUEST_ACCOUNT,
-    GUEST_BRIEF,
-    GUEST_OUT,
-    GUEST_REPO,
     GUEST_TOOLS,
+    AccountMount,
     GuestPaths,
-    Mount,
     Owner,
     RecordedLaunch,
     UP_RESULT,
@@ -95,15 +92,12 @@ class Guest:
             "LEGION_CONTAINED": "1",
             "LEGION_TASK": self.paths.brief,
             "LEGION_HOME": "/home/member",
+            "UV_PROJECT_ENVIRONMENT": "/home/member/.legion-venv",
             account_variable: GUEST_ACCOUNT,
         }
-        if self.paths.token:
-            environment["UV_PROJECT_ENVIRONMENT"] = "/home/member/.legion-venv"
         flags = [flag for name, value in environment.items() for flag in ("--env", f"{name}={value}")]
-        command = self.owner.docker_command("exec", "--interactive", "--user", GUEST_USER, "--workdir", "/work" if self.paths.token else GUEST_REPO, *flags, self.id)
-        if self.paths.token:
-            command += ["python3", "-I", GUEST_HELPER, "member", self.paths.token, self.target.commit, *_contained_git.author(self.target)]
-        return [*command, GUEST_TOOLS[tool], *args]
+        command = self.owner.docker_command("exec", "--interactive", "--user", GUEST_USER, "--workdir", "/work", *flags, self.id)
+        return [*command, "python3", "-I", GUEST_HELPER, "member", self.paths.token, self.target.commit, *_contained_git.author(self.target), GUEST_TOOLS[tool], *args]
 
     def stdin(self, plan: str) -> AbstractContextManager[IO[bytes] | int]:
         return self.brief.open("rb") if plan == "brief" else nullcontext(subprocess.DEVNULL)
@@ -195,11 +189,11 @@ class Guest:
             raise SecurityError("Docker could not stop the Contained container")
 
 
-def _render(root: Path, image: str, mounts: tuple[Mount, ...], *, workspace: str) -> None:
+def _render(root: Path, image: str, mount: AccountMount) -> None:
     config = json.loads((_contained.DEFINITION / "devcontainer.json").read_text(encoding="utf-8"))
     if issues := _contained.definition_profile_issues(config):
         raise SecurityError("; ".join(issues))
-    config.update(image=image, workspaceFolder=workspace, workspaceMount=mounts[0].argument(), mounts=[mount.argument() for mount in mounts[1:]])
+    config.update(image=image, workspaceFolder="/work", workspaceMount=mount.argument())
     (root / "devcontainer.json").write_text(json.dumps(config), encoding="utf-8")
 
 
@@ -231,11 +225,10 @@ def _start(home: Path, id: str, root: Path) -> str:
             return reply["id"]
 
 
-def _check_tool(owner: Owner, container_id: str, tool: str, *, warm: bool) -> None:
+def _check_tool(owner: Owner, container_id: str, tool: str) -> None:
     # Check the actual uid and the image's stock tool without running the tool.
-    tools = list(GUEST_TOOLS.values()) if warm else [GUEST_TOOLS[tool]]
     check = 'uid=$(id -u) && test "$uid" -gt 0 || exit 1; for tool in "$@"; do test -x "$tool" || exit 1; done'
-    command = owner.docker_command("exec", "--user", GUEST_USER, container_id, "/bin/sh", "-c", check, "sh", *tools)
+    command = owner.docker_command("exec", "--user", GUEST_USER, container_id, "/bin/sh", "-c", check, "sh", *GUEST_TOOLS.values())
     if _contained.run(command, env=owner.environment()).exit_code:
         raise SecurityError(f"the Contained image cannot run {tool} as its non-root member")
 
@@ -244,31 +237,21 @@ def _check_tool(owner: Owner, container_id: str, tool: str, *, warm: bool) -> No
 def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch, account: Path) -> Iterator[Guest]:
     owner = Owner.from_launch(launch)
     target = _contained_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
-    paths = GuestPaths(launch.get("run_token", ""))
+    paths = GuestPaths(launch["run_token"])
     repo = Path(request["repo"])
-    if paths.token and warm_key(repo, account, launch["tag"], launch["image"]) != launch["warm_key"]:
+    if warm_key(repo, account, launch["tag"], launch["image"]) != launch["warm_key"]:
         raise SecurityError("the Contained repository or account folder changed during admission")
     root = Path(request["temp"]) / f"contained-{owner.token}"
-    exchange = _contained_git.staging(target, root) if paths.token else _contained_git.snapshot(target, root)
+    exchange = _contained_git.staging(target, root)
     (root / "workspace").mkdir()
     (root / "docker-config").mkdir()
     brief = root / "brief.md"
     _copy(Path(request["brief"]), target.worktree, brief, root)
-    account_mount = Mount(account, GUEST_ACCOUNT, True)
-    mounts = (
-        (account_mount,)
-        if paths.token
-        else (
-            Mount(exchange.repo, GUEST_REPO, target.ref is not None),
-            Mount(exchange.out, GUEST_OUT, True),
-            Mount(brief, GUEST_BRIEF, False),
-            account_mount,
-        )
-    )
-    _render(root, launch["image"], mounts, workspace="/work" if paths.token else GUEST_REPO)
+    mount = AccountMount(account)
+    _render(root, launch["image"], mount)
     parked = False
     try:
-        reused = _reuse(home, id, launch, repo, account, mounts) if paths.token else None
+        reused = _reuse(home, id, launch, repo, mount)
         if reused:
             owner, container_id, previous = reused
             if _contained.run(owner.docker_command("start", container_id), env=owner.environment()).exit_code:
@@ -282,11 +265,10 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
                 raise
             if not _journal.record_container(home, id, container_id):
                 raise SecurityError("the runner no longer holds the Contained dispatch")
-            verify(owner, container_id, launch["image"], mounts, warm=launch.get("warm_key", ""))
-            _check_tool(owner, container_id, request["tool"], warm=bool(paths.token))
+            verify(owner, container_id, launch["image"], mount, warm=launch["warm_key"])
+            _check_tool(owner, container_id, request["tool"])
         guest = Guest(owner, container_id, exchange, target, brief, paths)
-        if paths.token:
-            guest.stage(previous)
+        guest.stage(previous)
         yield guest
         if guest.reusable and not _stop_event.stop_raised(home, launch_id=launch["launch_id"]):
             spawn_detached(
@@ -308,8 +290,8 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
                 raise SecurityError("the guest account stays reserved until Docker confirms removal of the Contained container") from error
 
 
-def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, account: Path, mounts: tuple[Mount, ...]) -> tuple[Owner, str, str] | None:
-    row = _journal.idle_container(home, repo, account)
+def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, mount: AccountMount) -> tuple[Owner, str, str] | None:
+    row = _journal.idle_container(home, repo, mount.source)
     if row is None:
         return None
     previous = json.loads(row["launch"])
@@ -325,7 +307,7 @@ def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, account: Pat
             if deadline > time.time() and compatible:
                 container_id = previous["container_id"]
                 try:
-                    verify(owner, container_id, launch["image"], mounts, warm=launch["warm_key"], running=False)
+                    verify(owner, container_id, launch["image"], mount, warm=launch["warm_key"], running=False)
                 except SecurityError:
                     pass
                 else:

@@ -1,4 +1,4 @@
-# The stock helper for the warm build exchange inside the Linux image.
+# The stock helper for the Contained exchange inside the Linux image.
 
 import ctypes
 import os
@@ -48,7 +48,7 @@ def stage(root: Path, commit: str) -> None:
             MIRROR.mkdir(0o755)
             git(MIRROR, "init", "--quiet", "--bare", "--template=", "--object-format=" + ("sha1" if len(commit) == 40 else "sha256"))
         advertised = git(MIRROR, "bundle", "list-heads", str(bundle)).split()
-        if len(advertised) != 2 or advertised[0] != commit or not advertised[1].startswith("refs/heads/"):
+        if len(advertised) != 2 or advertised[0] != commit or not (advertised[1] == "HEAD" or advertised[1].startswith("refs/heads/")):
             raise ValueError("unexpected Contained input commit")
         git(MIRROR, "fetch", "--no-tags", "--no-auto-maintenance", str(bundle), f"+{advertised[1]}:{MIRROR_REF}")
         bundle.unlink()

@@ -33,10 +33,6 @@ class Exchange:
     root: Path
 
     @property
-    def repo(self) -> Path:
-        return self.root / "repo"
-
-    @property
     def out(self) -> Path:
         return self.root / "out"
 
@@ -161,36 +157,25 @@ def staging(target: Target, root: Path) -> Exchange:
 
 
 def author(target: Target) -> tuple[str, str]:
+    if target.ref is None:
+        return "Legion Member", "member@example.invalid"
     identity = _checked(target.worktree, "var", "GIT_AUTHOR_IDENT", failure="contained builds need a Git author name and email")
     name, address = identity.rsplit(" <", 1)
     return name, address.split(">", 1)[0]
 
 
-def snapshot(target: Target, root: Path) -> Exchange:
-    # A review binds this detached snapshot and out only. The root stays private.
-    if target.ref is not None:
-        raise DispatchError("contained snapshots are for reviews only")
-    exchange = staging(target, root)
-    try:
-        _init(exchange.repo, target)
-        _checked(exchange.repo, "switch", "--quiet", "--detach", target.commit, failure="could not check out the admitted commit", isolated=True)
-    except OSError as error:
-        raise DispatchError("could not create the contained exchange in worktree temp") from error
-    return exchange
-
-
 def mirror_bundle(target: Target, path: Path, previous: str | None) -> bool:
     if previous == target.commit:
         return False
-    assert target.ref is not None
+    ref = target.ref or "HEAD"
     base = []
     if previous and _git(target.worktree, "merge-base", "--is-ancestor", previous, target.commit).returncode == 0:
         base = [f"^{previous}"]
     failure = "could not package the admitted Contained commit"
-    _checked(target.worktree, "bundle", "create", str(path), target.ref, *base, failure=failure)
+    _checked(target.worktree, "bundle", "create", str(path), ref, *base, failure=failure)
     advertised = _checked(target.worktree, "bundle", "list-heads", str(path), failure=failure).split()
-    if advertised != [target.commit, target.ref]:
-        raise DispatchError("the Contained branch moved while packaging the admitted commit")
+    if advertised != [target.commit, ref]:
+        raise DispatchError("the Contained checkout moved while packaging the admitted commit")
     return True
 
 
@@ -338,7 +323,7 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
 def import_result(target: Target, exchange: Exchange) -> str:
     # The runner calls this after guest writers have stopped, under the repository guard.
     if target.ref is None:
-        raise DispatchError("contained review snapshots do not accept Git results")
+        raise DispatchError("contained reviews do not accept Git results")
     bundle = exchange.root / RESULT_BUNDLE
     staging = exchange.root / "import"
     _copy_bundle(exchange, bundle)

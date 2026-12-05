@@ -687,6 +687,46 @@ def test_contained_idle_container_stops_on_request(dispatch: DispatchBench, cont
     assert list(containers.state.glob("*.container")) == [sibling]
 
 
+def test_contained_second_review_reuses_container_and_only_imports_report(dispatch: DispatchBench, containers: Containers) -> None:
+    configure_guest(dispatch)
+    git(dispatch.worktree, "switch", "--detach")
+    commit = git(dispatch.worktree, "rev-parse", "HEAD")
+    options = {"mode": "review", "commit": commit, "account": "claude-g"}
+    (containers.state / "review-writes").touch()
+    dispatch.start("first", **options)
+    first = dispatch.wait("first", CONTAINED_WAIT)
+    assert first.returncode == 0, first.stdout
+    first_calls = len(containers.calls())
+    first_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
+
+    assert git(dispatch.worktree, "rev-parse", "HEAD") == commit
+    assert git(dispatch.worktree, "status", "--porcelain") == ""
+    git(dispatch.worktree, "commit", "--allow-empty", "-qm", "second review target")
+    next_commit = git(dispatch.worktree, "rev-parse", "HEAD")
+    dispatch.start("second", **(options | {"commit": next_commit}))
+    second = dispatch.wait("second", CONTAINED_WAIT)
+    assert second.returncode == 0, second.stdout
+    calls = containers.calls()[first_calls:]
+    assert not any(call[:2] == ["devcontainer", "up"] for call in calls)
+    assert len(containers.builds()) == 1
+    operations = [call[3] for call in calls if call[:2] == ["docker", "--host"]]
+    assert operations.count("start") == operations.count("stop") == 1
+    assert operations.index("inspect") < operations.index("start") < operations.index("exec") < operations.index("stop")
+    second_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
+    assert second_member["container"] == first_member["container"]
+    assert second_member["workdir"] != first_member["workdir"]
+    assert first_member["commit"] == commit
+    assert second_member["commit"] == next_commit
+    assert not any("result.bundle" in word for call in containers.calls() for word in call)
+    assert git(dispatch.worktree, "rev-parse", "HEAD") == next_commit
+    assert git(dispatch.worktree, "status", "--porcelain") == ""
+    assert not (dispatch.worktree / "review-commit.txt").exists()
+    assert not (dispatch.worktree / "review-untracked.txt").exists()
+    assert not (dispatch.temp / "extra.txt").exists()
+    for run in ("first", "second"):
+        assert (dispatch.temp / f"{run}.md").read_text(encoding="utf-8") == "guest report\n"
+
+
 def test_contained_codex_review_uses_guest_paths_and_can_resume(dispatch: DispatchBench, containers: Containers) -> None:
     agent = configure_guest(dispatch, tool="codex")
     git(dispatch.worktree, "switch", "--detach")
@@ -698,9 +738,10 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(dispatch: Dispat
     assert "checkout: unchanged" in result.stdout
     assert (dispatch.temp / "review.md.last.md").read_text(encoding="utf-8") == "guest fallback\n"
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
-    assert member["argv"][-6:] == ["--dangerously-bypass-approvals-and-sandbox", "-C", "/work/repo", "-o", "/work/out/report.md.last.md", "-"]
+    root = member["workdir"].removesuffix("/repo")
+    assert member["argv"][-6:] == ["--dangerously-bypass-approvals-and-sandbox", "-C", f"{root}/repo", "-o", f"{root}/out/report.md.last.md", "-"]
     assert "CODEX_HOME=/member/account" in member["argv"]
-    assert {mount["Destination"]: mount["RW"] for mount in member["mounts"]} == {"/work/repo": False, "/work/out": True, "/work/in/brief.md": False, "/member/account": True}
+    assert {mount["Destination"]: mount["RW"] for mount in member["mounts"]} == {"/member/account": True}
     reading = last_reading(dispatch.home, agent)
     assert reading is not None
     assert reading.rows[0].used == "12%"
@@ -708,7 +749,9 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(dispatch: Dispat
     result = dispatch.wait("again", CONTAINED_WAIT)
     assert result.returncode == 0, result.stdout
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
-    assert member["argv"][-7:] == ["exec", "resume", "--dangerously-bypass-approvals-and-sandbox", "-o", "/work/out/report.md.last.md", SESSION, "-"]
+    resumed_root = member["workdir"].removesuffix("/repo")
+    assert resumed_root != root
+    assert member["argv"][-7:] == ["exec", "resume", "--dangerously-bypass-approvals-and-sandbox", "-o", f"{resumed_root}/out/report.md.last.md", SESSION, "-"]
     assert git(dispatch.worktree, "rev-parse", "HEAD") == commit
 
 
@@ -770,10 +813,15 @@ def test_contained_records_the_first_codex_session(dispatch: DispatchBench, cont
     assert row["session_id"] == SESSION
 
 
-def test_contained_preserves_tool_failure_and_does_not_import(dispatch: DispatchBench, containers: Containers) -> None:
+@pytest.mark.parametrize("mode", ["build", "review"])
+def test_contained_preserves_tool_failure_and_does_not_import(dispatch: DispatchBench, containers: Containers, mode: str) -> None:
     configure_guest(dispatch)
+    options = {"account": "claude-g", "mode": mode}
+    if mode == "review":
+        git(dispatch.worktree, "switch", "--detach")
+        options["commit"] = git(dispatch.worktree, "rev-parse", "HEAD")
     (containers.state / "fail-member").touch()
-    dispatch.start("boxed", account="claude-g")
+    dispatch.start("boxed", **options)
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     assert result.returncode == 1, result.stdout
     assert "exit 7" in result.stdout
@@ -781,9 +829,10 @@ def test_contained_preserves_tool_failure_and_does_not_import(dispatch: Dispatch
     assert (dispatch.temp / "boxed.md").is_file()
     assert not any("git" in call for call in containers.calls())
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
+    assert sum(call[3:4] == ["stop"] for call in containers.calls()) == 1
     assert not list(containers.state.glob("*.container"))
     (containers.state / "fail-member").unlink()
-    dispatch.start("again", account="claude-g")
+    dispatch.start("again", **options)
     assert dispatch.wait("again", CONTAINED_WAIT).returncode == 0
     assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 2
 
@@ -833,6 +882,7 @@ def test_contained_startup_times_out_and_releases_its_cleanup_lock(tmp_path: Pat
         "endpoint": checked.endpoint,
         "engine": checked.engine,
         "launch_id": "",
+        "warm_key": "a" * 64,
     }
     assert reserve(home, "boxed", launch=launch)
     pid = os.getpid()
