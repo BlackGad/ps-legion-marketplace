@@ -238,7 +238,9 @@ These are the main commands; `legion help` lists all of them:
 
 #### Member dispatches
 
-The overseer holds the repository lease and calls the `dispatch` MCP tool with the account, repository, worktree, instruction and report paths, and a chosen dispatch ID. A Codex client supplies its thread ID in the request metadata. The receipt gives the runner PID when available, the evidence paths and the account's last saved limits. The runner continues after MCP stdin closes. After a cancelled or disconnected call, repeat with the same ID and inputs to recover the receipt. If dispatch refuses, the call returns the reason.
+The overseer holds the repository lease and calls the `dispatch` MCP tool with the account, repository, worktree, instruction and report paths, and a chosen dispatch ID. A Codex client supplies its thread ID in the request metadata. The receipt gives the runner PID when available, the evidence paths and the account's limits at admission. The runner continues after MCP stdin closes. After a cancelled or disconnected call, repeat with the same ID and inputs to recover the receipt. If dispatch refuses, the call returns the reason.
+
+Standard dispatch checks the selected account for each new run, including a resume. Contained dispatch uses saved evidence at admission and the receipt marks the guest check as pending. The runner checks live after verifying the container and before starting the member. A whole-account block with a future reset returns `limit reached on <account>, resets <time>`. A block at admission prevents reservation. A block found in the guest fails the reserved run and shows the line in `wait`. Unknown capacity or an unknown reset permits ordinary admission.
 
 Run `legion wait <id>` to collect the result. A background command is how the overseer's tool is told the run ended. Claude Code overseers run it in the background and run it again after an `overdue` answer. Codex and Copilot overseers run bounded `--timeout 60` cycles and check the inbox between them. After a restart, the overseer reconciles the dispatch IDs from the takeover brief and the handoff. After collecting the result, call `dispatch_close` with the ID while holding the dispatch repository's current lease. A Codex client must send the request's thread ID. Status lists active dispatches and finished dispatches that are still open. Closing preserves the journal record, evidence and any worktree retirement. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
@@ -252,7 +254,7 @@ Moved channels and a given channel carry an owed greeting. The hook names the pe
 
 #### Account limits
 
-Use `legion limits --id codex-a` to check one account. Legion gives each account up to five seconds for a metadata check. The check sends no model prompt. Foundry shows `pay per use · current deployment headroom unknown`. If a guest check is unavailable, Legion shows that reason with any history or known reset.
+Use `legion limits --id codex-a` to check one account. Legion gives each account up to five seconds for a metadata check. The check sends no model prompt. Foundry shows `pay per use · current deployment headroom unknown`. Explicit limits shows `guest check unavailable` with any history or known reset for a guest account.
 
 At takeover and after each finished task, the overseer checks its own account for low usage capacity if an hour has passed since its last automatic check. The warning uses the console and connected channels and includes the reset when available. The default threshold is 30% left. The owner's notes can set another. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
 

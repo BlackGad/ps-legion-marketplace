@@ -15,6 +15,7 @@ from legion.core._validate import read_text
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.limits._models import (
+    CheckFailure,
     LimitRow,
     LimitSnapshot,
     limit_reached_line,
@@ -34,12 +35,13 @@ from legion.services.limits._readings import (
 from legion.services.limits.limit_probes import (
     PROBE_SECONDS,
     LimitsError,
+    Measurement,
     ProbeError,
     ThrottledError,
     probe,
 )
 
-__all__ = ["AccountLimits", "active_block", "account_snapshot", "configured_accounts", "limit_reached_line", "limits", "record_hit", "report_lines", "save_reading", "snapshot"]
+__all__ = ["AccountLimits", "active_block", "account_snapshot", "check_account", "configured_accounts", "limit_reached_line", "limits", "record_hit", "report_lines", "save_reading", "snapshot"]
 
 
 class AccountLimits(LimitSnapshot):
@@ -93,7 +95,7 @@ def limits(home: Optional[Path], accounts: Sequence[str], *, progress: Callable[
         if agent.id not in checked:
             if progress is not None:
                 progress(agent.id)
-            checked[agent.id] = _check_account(home, agent)
+            checked[agent.id] = check_account(home, agent)
         reading = checked[agent.id]
         reports.append(AccountLimits(account=agent.id, tool=agent.tool, running=running[agent.tool, agent.id], **reading.model_dump()))
     return reports
@@ -103,24 +105,28 @@ def _foundry_snapshot() -> LimitSnapshot:
     return LimitSnapshot(state="unknown", rows=[LimitRow(used="-", resets="-", status="pay per use · current deployment headroom unknown")])
 
 
-def account_snapshot(home: Path, agent: Agent) -> AccountLimits:
-    reading = _foundry_snapshot() if agent.provider else snapshot(home, agent)
+def account_snapshot(home: Path, agent: Agent, *, reason: CheckFailure | None = None) -> AccountLimits:
+    reading = _foundry_snapshot() if agent.provider else snapshot(home, agent, reason=reason)
     running = _stop_event.running_members(home)[agent.tool, agent.id]
     return AccountLimits(account=agent.id, tool=agent.tool, running=running, **reading.model_dump())
 
 
-def _check_account(home: Path, agent: Agent) -> LimitSnapshot:
+def check_account(home: Path, agent: Agent, *, guest_probe: Callable[[float], Measurement] | None = None) -> LimitSnapshot:
     if agent.provider:
         return _foundry_snapshot()
-    if agent.guest:
+    if agent.guest and guest_probe is None:
+        # The runner alone owns a verified running container. Idle containers are stopped.
         return snapshot(home, agent, reason="guest check unavailable")
     if retry_deadline(home, agent) is not None:
         return snapshot(home, agent, reason="check throttled")
     deadline = time.monotonic() + PROBE_SECONDS
     try:
-        command = account_command(agent, home)
-        with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
-            reading = probe(agent.tool, command, Path(folder), deadline)
+        if guest_probe is not None:
+            reading = guest_probe(deadline)
+        else:
+            command = account_command(agent, home)
+            with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
+                reading = probe(agent.tool, command, Path(folder), deadline)
         if time.monotonic() >= deadline:
             return snapshot(home, agent, reason="check timed out")
     except ThrottledError as error:

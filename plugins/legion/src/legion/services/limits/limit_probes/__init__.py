@@ -1,8 +1,16 @@
 from legion.services.limits._models import LimitRow
-from legion.services.limits.limit_probes._native import PROBE_SECONDS, ThrottledError, probe
-from legion.services.limits.limit_probes._stdio import ProbeError
+from legion.services.limits.limit_probes._native import (
+    ARGUMENTS,
+    PROBE_SECONDS,
+    Measurement,
+    ThrottledError,
+    probe,
+    probe_environment,
+    probe_stdio,
+)
+from legion.services.limits.limit_probes._stdio import CLEANUP_SECONDS, ProbeError
 
-__all__ = ["LimitRow", "LimitsError", "PROBE_SECONDS", "ProbeError", "ThrottledError", "probe"]
+__all__ = ["ARGUMENTS", "CLEANUP_SECONDS", "LimitRow", "LimitsError", "Measurement", "PROBE_SECONDS", "ProbeError", "ThrottledError", "probe", "probe_environment", "probe_stdio"]
 
 
 class LimitsError(Exception):

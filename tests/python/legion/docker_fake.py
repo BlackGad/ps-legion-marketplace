@@ -252,6 +252,15 @@ elif args[:1] == ["rm"]:
         shutil.rmtree(state / args[-1][:8], onexc=remove_readonly)
 elif args[:1] == ["exec"] and "/bin/sh" in args:
     raise SystemExit(1 if (state / "missing-guest-tool").exists() else 0)
+elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args and "probe" in args:
+    from limits_fake_cli import metadata
+
+    fixture = state / "probe.json"
+    if not fixture.is_file():
+        raise SystemExit(1)
+    tool = "codex" if "/usr/local/bin/codex" in args else "claude"
+    os.environ["LEGION_FAKE_LOG"] = str(state)
+    raise SystemExit(metadata(tool, str(fixture)))
 elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args:
     helper()
 elif args[:3] == ["exec", "--user", "member"] and args[4:6] == ["git", "-C"]:

@@ -11,7 +11,7 @@ import time
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO, TypedDict
 
 from filelock import Timeout
@@ -34,6 +34,13 @@ from legion.services.dispatch._contained_engine import (
     warm_key,
 )
 from legion.services.dispatch._security import SecurityError
+from legion.services.limits.limit_probes import (
+    ARGUMENTS,
+    CLEANUP_SECONDS,
+    Measurement,
+    probe_environment,
+    probe_stdio,
+)
 
 MAX_REPORT_BYTES = 8 * 1024 * 1024
 GUEST_HELPER = "/opt/legion/guest.py"
@@ -83,6 +90,37 @@ class Guest:
     brief: Path
     paths: GuestPaths
     reusable: bool = False
+
+    def probe(self, tool: str, deadline: float) -> Measurement:
+        directory = PurePosixPath("/")
+        account_variable = "CLAUDE_CONFIG_DIR" if tool == "claude" else "CODEX_HOME"
+        environment = probe_environment(directory) | {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "HOME": "/home/member",
+            account_variable: GUEST_ACCOUNT,
+        }
+        cutoff = time.time() + (deadline - time.monotonic()) - CLEANUP_SECONDS
+        command = self.owner.docker_command(
+            "exec",
+            "--interactive",
+            "--user",
+            GUEST_USER,
+            "--workdir",
+            str(directory),
+            self.id,
+            "/usr/bin/env",
+            "-i",
+            *(f"{key}={value}" for key, value in environment.items()),
+            "python3",
+            "-I",
+            GUEST_HELPER,
+            "probe",
+            self.paths.token,
+            str(cutoff),
+            GUEST_TOOLS[tool],
+            *ARGUMENTS[tool],
+        )
+        return probe_stdio(tool, command, self.owner.environment(), self.exchange.root, deadline, wait_for_exit=True)
 
     def command(self, tool: str, args: list[str]) -> list[str]:
         account_variable = "CLAUDE_CONFIG_DIR" if tool == "claude" else "CODEX_HOME"
@@ -266,8 +304,8 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
                 raise
             if not _journal.record_container(home, id, container_id):
                 raise SecurityError("the runner no longer holds the Contained dispatch")
-            verify(owner, container_id, launch["image"], mount, warm=launch["warm_key"])
-            _check_tool(owner, container_id, request["tool"])
+        verify(owner, container_id, launch["image"], mount, warm=launch["warm_key"])
+        _check_tool(owner, container_id, request["tool"])
         guest = Guest(owner, container_id, exchange, target, brief, paths)
         guest.stage(previous)
         yield guest

@@ -15,6 +15,7 @@ import psutil
 from legion.core import _home
 from legion.core._detach import DetachError
 from legion.core._settings_io import SettingsError
+from legion.core._settings_models import Agent
 from legion.services.accounts._launch import run_account_result, run_guest_member
 from legion.services.accounts._launchers import LauncherError
 from legion.services.dispatch import _contained_git, _contained_run, _journal
@@ -28,7 +29,12 @@ from legion.services.dispatch._admit import (
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.foundry._az import AzAccessToken, check_token
-from legion.services.limits._readings import save_reading
+from legion.services.limits import (
+    active_block,
+    check_account,
+    limit_reached_line,
+    save_reading,
+)
 from legion.services.limits.limit_probes import codex
 from legion.services.repository import _lease
 
@@ -68,22 +74,25 @@ def run_dispatch(home: Path, id: str) -> int:
             repo = Path(request["repo"])
             folder = guest_account(home, agent, repo, worktree)
             with _contained_run.ready(home, id, request, launch, folder) as guest:
+                reset = _guest_block(home, agent, guest)
                 begun = datetime.now(UTC)
-                with guest.stdin(launch["stdin"]) as source:
-                    result = run_guest_member(
-                        guest.command(agent.tool, launch["args"]),
-                        home,
-                        agent,
-                        cwd=guest.exchange.root,
-                        environment=guest.owner.environment(),
-                        stdin=source,
-                        launch_id=launch["launch_id"],
-                        on_hit=hit,
-                    )
-                exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
-                _finish_guest(guest, request, repo, exit_code == 0 and not _terminal(hits), reason)
-            if agent.tool == "codex" and session_id and (reading := codex.member_reading(folder, session_id, begun)):
-                save_reading(home, agent, *reading)
+                if reset:
+                    hit(limit_reached_line(account, reset), True)
+                else:
+                    with guest.stdin(launch["stdin"]) as source:
+                        result = run_guest_member(
+                            guest.command(agent.tool, launch["args"]),
+                            home,
+                            agent,
+                            cwd=guest.exchange.root,
+                            environment=guest.owner.environment(),
+                            stdin=source,
+                            launch_id=launch["launch_id"],
+                            on_hit=hit,
+                        )
+                    exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
+                    _finish_guest(guest, request, repo, exit_code == 0 and not _terminal(hits), reason)
+            _save_guest_reading(home, agent, folder, session_id, begun)
             _discard_staging(guest.exchange.root, guest.target.worktree)
             state = _end_state(reason, exit_code, hits)
         elif level == "standard":
@@ -123,6 +132,21 @@ def run_dispatch(home: Path, id: str) -> int:
     if reason and state == "failed":
         print(reason, file=sys.stderr, flush=True)
     return exit_code or (1 if state == "failed" else 0)
+
+
+def _guest_block(home: Path, agent: Agent, guest: _contained_run.Guest) -> datetime | None:
+    if selected_account(home, agent.id) != agent:
+        raise SecurityError(f"account {agent.id} changed since dispatch; dispatch again")
+    print(f"Checking limits on {agent.id} in the Contained guest...", file=sys.stderr, flush=True)
+    check_account(home, agent, guest_probe=partial(guest.probe, agent.tool))
+    if selected_account(home, agent.id) != agent:
+        raise SecurityError(f"account {agent.id} changed since dispatch; dispatch again")
+    return active_block(home, agent)
+
+
+def _save_guest_reading(home: Path, agent: Agent, folder: Path, session_id: str | None, begun: datetime) -> None:
+    if agent.tool == "codex" and session_id and (reading := codex.member_reading(folder, session_id, begun)):
+        save_reading(home, agent, *reading)
 
 
 # The hit line is kept on the run while it works; the finish keeps it as the reason unless a stop or failure explains more.

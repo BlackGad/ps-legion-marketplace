@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
-from pathlib import Path
+from collections.abc import Mapping, Sequence
+from pathlib import Path, PurePath
 
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits._models import LimitRow
@@ -248,20 +249,25 @@ def _claude(pipe: Stdio) -> Measurement:
 def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Measurement:
     config_variable = {"codex": "CODEX_HOME", "copilot": "COPILOT_HOME", "claude": "CLAUDE_CONFIG_DIR"}[tool]
     environment = {key: value for key, value in command.environment().items() if key == config_variable or (not key.upper().startswith(AUTH_PREFIXES) and key.upper() not in AMBIENT_HOOKS)}
-    environment.update(
-        {
-            "CI": "1",
-            "GIT_TERMINAL_PROMPT": "0",
-            "GH_PROMPT_DISABLED": "1",
-            "GH_CONFIG_DIR": str(cwd),
-            "GIT_CEILING_DIRECTORIES": str(cwd.parent),
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "DISABLE_AUTOUPDATER": "1",
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-        }
-    )
+    return probe_stdio(tool, command.words(ARGUMENTS[tool]), environment | probe_environment(cwd), cwd, deadline)
+
+
+def probe_environment(cwd: PurePath) -> dict[str, str]:
+    return {
+        "CI": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GH_PROMPT_DISABLED": "1",
+        "GH_CONFIG_DIR": str(cwd),
+        "GIT_CEILING_DIRECTORIES": str(cwd.parent),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "DISABLE_AUTOUPDATER": "1",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    }
+
+
+def probe_stdio(tool: str, words: Sequence[str], environment: Mapping[str, str], cwd: Path, deadline: float, *, wait_for_exit: bool = False) -> Measurement:
     readers = {"codex": _codex, "copilot": _copilot, "claude": _claude}
-    with open_stdio(command.words(ARGUMENTS[tool]), environment, cwd, deadline, framed=tool == "copilot") as pipe:
+    with open_stdio(words, environment, cwd, deadline, framed=tool == "copilot", wait_for_exit=wait_for_exit) as pipe:
         measurement = readers[tool](pipe)
     if time.monotonic() >= deadline:
         raise ProbeError("check timed out")

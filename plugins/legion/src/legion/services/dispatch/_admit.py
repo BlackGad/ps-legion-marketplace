@@ -43,7 +43,14 @@ from legion.services.dispatch import (
 from legion.services.dispatch._contained_engine import GuestPaths, warm_key
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
-from legion.services.limits import AccountLimits, account_snapshot
+from legion.services.limits import (
+    AccountLimits,
+    account_snapshot,
+    active_block,
+    check_account,
+    limit_reached_line,
+)
+from legion.services.limits._models import CheckFailure
 from legion.services.repository import _lease
 
 
@@ -80,6 +87,7 @@ class Receipt(BaseModel):
     stdout: str
     log: str
     limits: AccountLimits
+    guest_check_pending: bool
     skip: bool
 
 
@@ -216,7 +224,7 @@ def review_unchanged(worktree: Path, commit: str) -> bool:
     return head.returncode == 0 and head.stdout.strip() == commit and status.returncode == 0 and not status.stdout
 
 
-def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) -> str | None:
+def _check_worktree_identity(request: Request) -> None:
     top, common, git_dir = _git_dirs(request.worktree)
     if not _home.same_path(top, request.worktree):
         raise _RefusalError(f"{request.worktree} is not the Git worktree root")
@@ -225,6 +233,10 @@ def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) 
         raise _RefusalError(f"{request.worktree} is not a worktree of {request.repo}")
     if request.mode == "build" and _home.same_path(git_dir, common):
         raise _RefusalError("builds run in a linked worktree; create one with git worktree add")
+
+
+def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) -> str | None:
+    _check_worktree_identity(request)
     _journal.reconcile(home, recover_contained=contained)
     if conflict := _journal.worktree_conflict(home, key, request.mode):
         id, state = conflict
@@ -293,7 +305,17 @@ def _repeat(request: Request, row: _journal.Row, level: str) -> Receipt:
         if value != stored:
             raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     metadata = {key: previous[key] for key in ("account", "tool", "model", "report", "fallback", "stdout", "log")}
-    return Receipt.model_validate({**metadata, "id": row["id"], "state": row["state"], "runner_pid": row["runner_pid"], "limits": launch["limits"], "skip": True})
+    return Receipt.model_validate(
+        {
+            **metadata,
+            "id": row["id"],
+            "state": row["state"],
+            "runner_pid": row["runner_pid"],
+            "limits": launch["limits"],
+            "guest_check_pending": launch.get("guest_check_pending", False),
+            "skip": True,
+        }
+    )
 
 
 def _spawn(home: Path, request: Request, *, stdin: Path | None, stdout: Path, log: Path) -> int | None:
@@ -339,6 +361,23 @@ def guest_account(home: Path, agent: Agent, repo: Path, worktree: Path) -> Path:
     return _security.guest_folder(home, agent, _settings_io.load(home).agents, (repo, worktree, common, worktree_common, git_dir))
 
 
+def _check_resume(home: Path, request: Request, session: str | None, bound_account: list[str | None], level: str) -> None:
+    if not request.resume:
+        return
+    prior = _journal.get(home, request.resume)
+    previous = json.loads(prior["launch"]) if prior else {}
+    if (
+        prior is None
+        or not session
+        or (level == "contained" and not valid_session_id(session))
+        or prior["session_id"] != session
+        or prior["worktree_key"] != os.path.normcase(str(request.worktree))
+        or previous.get("fingerprint") != bound_account
+        or _recorded_level(previous) != level
+    ):
+        raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account and worktree")
+
+
 def _reserve_and_spawn(
     home: Path,
     request: Request,
@@ -350,11 +389,12 @@ def _reserve_and_spawn(
     project: ProjectSettings,
     container: _contained.Container | None,
     guest: GuestPaths | None,
+    bound_account: list[str | None],
+    check_failure: CheckFailure | None,
 ) -> Receipt:
     level = project.security_level or "standard"
     key = os.path.normcase(str(request.worktree))
     commit = _check_worktree(home, request, key, contained=container is not None)
-    bound_account = fingerprint(home, agent)
     folder = _account_folder(home, agent) if container is None else guest_account(home, agent, request.repo, request.worktree)
     if busy := _journal.account_dispatch(home, agent.id, folder, contained_only=container is None):
         raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
@@ -362,22 +402,9 @@ def _reserve_and_spawn(
     if container is not None:
         captured = _contained_git.capture(request.worktree, review_commit=commit)
         commit = captured.commit
-    if request.resume:
-        prior = _journal.get(home, request.resume)
-        previous = json.loads(prior["launch"]) if prior else {}
-        if (
-            prior is None
-            or not session
-            or (level == "contained" and not valid_session_id(session))
-            or prior["session_id"] != session
-            or prior["worktree_key"] != key
-            or previous.get("fingerprint") != bound_account
-            or _recorded_level(previous) != level
-        ):
-            raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account and worktree")
+    _check_resume(home, request, session, bound_account, level)
     report, stdout, log, fallback = _outputs(home, request, plan, guest)
-    reading = account_snapshot(home, agent)
-    launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "limits": reading.model_dump(mode="json"), "security": level}
+    launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "security": level, "guest_check_pending": guest is not None}
     if container is not None:
         assert captured is not None
         assert guest is not None
@@ -397,28 +424,36 @@ def _reserve_and_spawn(
         )
     if request.commit != commit:
         launch["requested_commit"] = request.commit
-    _journal.reserve(
-        home,
-        request.id,
-        repo=str(request.repo),
-        worktree=str(request.worktree),
-        worktree_key=key,
-        brief=str(request.brief),
-        task=request.task,
-        report=str(report),
-        stdout=str(stdout),
-        log=str(log),
-        fallback=str(fallback),
-        temp=str(request.worktree / ".legion" / "temp"),
-        account=request.account,
-        tool=agent.tool,
-        model=request.model,
-        mode=request.mode,
-        caller=caller,
-        launch_id=launch_id,
-        expected_minutes=request.expected_minutes,
-        launch=launch,
-    )
+    # Bind the final decision and reservation against concurrent settings and limit writes.
+    with _settings_io.writer(home):
+        if selected_account(home, request.account) != agent or fingerprint(home, agent) != bound_account:
+            raise _RefusalError("the account changed during admission; dispatch again")
+        if reset := active_block(home, agent):
+            raise _RefusalError(limit_reached_line(agent.id, reset))
+        reading = account_snapshot(home, agent, reason=check_failure)
+        launch["limits"] = reading.model_dump(mode="json")
+        _journal.reserve(
+            home,
+            request.id,
+            repo=str(request.repo),
+            worktree=str(request.worktree),
+            worktree_key=key,
+            brief=str(request.brief),
+            task=request.task,
+            report=str(report),
+            stdout=str(stdout),
+            log=str(log),
+            fallback=str(fallback),
+            temp=str(request.worktree / ".legion" / "temp"),
+            account=request.account,
+            tool=agent.tool,
+            model=request.model,
+            mode=request.mode,
+            caller=caller,
+            launch_id=launch_id,
+            expected_minutes=request.expected_minutes,
+            launch=launch,
+        )
     stdin = request.brief if container is None and plan.stdin == "brief" else None
     pid = _spawn(home, request, stdin=stdin, stdout=stdout, log=log)
     return Receipt(
@@ -433,6 +468,7 @@ def _reserve_and_spawn(
         stdout=str(stdout),
         log=str(log),
         limits=reading,
+        guest_check_pending=guest is not None,
         skip=False,
     )
 
@@ -450,6 +486,17 @@ def _require_active_dispatch(home: Path, repo: Path, codex_thread: str | None, l
     _guardian_state.require_no_update(home)
     if _stop_event.stop_requested(home, launch_id):
         raise _RefusalError("this Guardian launch is stopping; dispatch from its next launch")
+
+
+def _require_repository(repo: Path) -> None:
+    if not (repo / ".git").exists():
+        raise _RefusalError(f"{repo} is not a Git repository")
+
+
+def _check_standard_target(home: Path, agent: Agent) -> None:
+    if agent.guest:
+        raise _RefusalError(f"account '{agent.id}' is for Contained members only")
+    target(agent, get_tool(agent.tool), home)
 
 
 def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
@@ -481,6 +528,8 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
         request = _normalize(request)
         preflight_error: Exception | None = None
         plan, agent, session = None, None, None
+        bound_account = None
+        check_failure = None
         container = None
         # The level and a matching earlier request come first: an invalid project file stops a repeat as it stops a new call, and
         # a repeat never starts an image build.
@@ -492,10 +541,18 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
             agent = selected_account(home, request.account)
             if agent is None:
                 raise _RefusalError(f"unknown account '{request.account}'")
+            bound_account = fingerprint(home, agent)
             if request.resume and (prior := _journal.get(home, request.resume)):
                 session = prior["session_id"]
             plan = _plan(agent, request, session, guest)
-        except (DispatchError, SecurityError, _settings_io.SettingsError, OSError, ValueError) as error:
+            if level == "standard":
+                _require_repository(request.repo)
+                _require_active_dispatch(home, request.repo, codex_thread, launch_id)
+                _check_worktree_identity(request)
+                _check_standard_target(home, agent)
+                _check_resume(home, request, session, bound_account, level)
+                check_failure = check_account(home, agent).reason
+        except (DispatchError, SecurityError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, OSError, ValueError) as error:
             preflight_error = error
         if level == "contained" and preflight_error is None and agent is not None:
             _require_active_dispatch(home, request.repo, codex_thread, launch_id)
@@ -511,17 +568,26 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
                 raise preflight_error
             assert plan is not None
             assert agent is not None
-            if not (request.repo / ".git").exists():
-                raise _RefusalError(f"{request.repo} is not a Git repository")
+            assert bound_account is not None
+            _require_repository(request.repo)
             with _lease.guard(request.repo):
                 _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                 if container is None:
-                    if agent.guest:
-                        raise _RefusalError(f"account '{agent.id}' is for Contained members only")
-                    target(agent, get_tool(agent.tool), home)
-                elif selected_account(home, request.account) != agent:
-                    raise _RefusalError("the guest account changed during admission; dispatch again")
+                    _check_standard_target(home, agent)
                 launch = read_guardian_launch(home, launch_id)
-                return _reserve_and_spawn(home, request, agent, plan, session, launch_id, launch.guardian if launch else "", project, container, guest)
+                return _reserve_and_spawn(
+                    home,
+                    request,
+                    agent,
+                    plan,
+                    session,
+                    launch_id,
+                    launch.guardian if launch else "",
+                    project,
+                    container,
+                    guest,
+                    bound_account,
+                    check_failure,
+                )
     except (_RefusalError, SecurityError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, OSError, ValueError) as error:
         raise DispatchError(" ".join(str(error).split())) from None

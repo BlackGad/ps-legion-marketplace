@@ -85,7 +85,7 @@ class Stdio:
 
 
 @contextmanager
-def open_stdio(words: Sequence[str], env: Mapping[str, str], cwd: Path, deadline: float, *, framed: bool = False) -> Iterator[Stdio]:
+def open_stdio(words: Sequence[str], env: Mapping[str, str], cwd: Path, deadline: float, *, framed: bool = False, wait_for_exit: bool = False) -> Iterator[Stdio]:
     exchange_deadline = deadline - CLEANUP_SECONDS
     if time.monotonic() >= exchange_deadline:
         raise ProbeError("check timed out")
@@ -114,8 +114,14 @@ def open_stdio(words: Sequence[str], env: Mapping[str, str], cwd: Path, deadline
         yield Stdio(process.stdin, replies, exchange_deadline, framed)
     finally:
         try:
-            _run._kill_tree(process, job)
-            process.wait(timeout=max(0, deadline - time.monotonic()))
+            try:
+                if wait_for_exit and process.stdin is not None:
+                    # Close the Docker input so the guest client can exit before the guest deadline.
+                    process.stdin.close()
+                    process.wait(timeout=max(0, deadline - time.monotonic() - CLEANUP_SECONDS / 2))
+            finally:
+                _run._kill_tree(process, job)
+                process.wait(timeout=max(0, deadline - time.monotonic()))
         finally:
             if job:
                 _run._close_job(job)
