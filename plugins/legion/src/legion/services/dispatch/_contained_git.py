@@ -17,7 +17,7 @@ from legion.services.dispatch._journal import DispatchError
 
 RESULT_REF = "refs/heads/legion-result"
 RESULT_BUNDLE = "result.bundle"
-_MAX_BUNDLE_SIZE = 256 * 1024 * 1024
+MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 _GIT_CONFIG_ENV = {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"}
 
 
@@ -41,7 +41,7 @@ class Exchange:
         return self.root / "out"
 
 
-def result_bundle_args(base: str, *, destination: str = f"/work/out/{RESULT_BUNDLE}") -> list[str]:
+def result_bundle_args(base: str, destination: str) -> list[str]:
     # The runner uses these arguments in the guest only when the result ref differs from the admitted SHA.
     return ["bundle", "create", destination, RESULT_REF, f"^{base}"]
 
@@ -204,7 +204,7 @@ def _copy_bundle(exchange: Exchange, destination: Path) -> None:
     except OSError:
         raise DispatchError(refusal) from None
     try:
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= _MAX_BUNDLE_SIZE:
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= MAX_BUNDLE_BYTES:
             raise DispatchError(refusal)
         with source.open("rb") as incoming, destination.open("xb") as bundle:
             opened = os.fstat(incoming.fileno())

@@ -39,7 +39,6 @@ from legion.services.dispatch._contained_engine import (
 from legion.services.dispatch._security import SecurityError
 
 MAX_REPORT_BYTES = 8 * 1024 * 1024
-MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 GUEST_HELPER = "/opt/legion/guest.py"
 # Allow for the engine check, the timed startup and process teardown.
 UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
@@ -120,7 +119,7 @@ class Guest:
             return False
         print("Packaging the Contained build result...", file=sys.stderr, flush=True)
         destination = f"{self.paths.out}/{_contained_git.RESULT_BUNDLE}"
-        result = _contained.run([*command, *_contained_git.result_bundle_args(self.target.commit, destination=destination)], env=env)
+        result = _contained.run([*command, *_contained_git.result_bundle_args(self.target.commit, destination)], env=env)
         if result.exit_code:
             raise SecurityError("the Contained build could not create its Git bundle")
         return True
@@ -149,7 +148,7 @@ class Guest:
     def receive(self, bundle: bool, *, clean: bool) -> None:
         limits = {"report.md": MAX_REPORT_BYTES, "report.md.last.md": MAX_REPORT_BYTES}
         if bundle:
-            limits[_contained_git.RESULT_BUNDLE] = MAX_BUNDLE_BYTES
+            limits[_contained_git.RESULT_BUNDLE] = _contained_git.MAX_BUNDLE_BYTES
         archive = self.exchange.root / "output.tar"
         with archive.open("xb") as target:
             self.transfer(self.helper("collect", *limits), stdout=target)
@@ -196,7 +195,7 @@ class Guest:
             raise SecurityError("Docker could not stop the Contained container")
 
 
-def _render(root: Path, image: str, mounts: tuple[Mount, ...], *, workspace: str = GUEST_REPO) -> None:
+def _render(root: Path, image: str, mounts: tuple[Mount, ...], *, workspace: str) -> None:
     config = json.loads((_contained.DEFINITION / "devcontainer.json").read_text(encoding="utf-8"))
     if issues := _contained.definition_profile_issues(config):
         raise SecurityError("; ".join(issues))
