@@ -19,6 +19,8 @@ COPY --from=plugin skills /opt/legion/plugin/skills
 COPY --from=plugin hooks /opt/legion/plugin/hooks
 COPY --from=plugin plugin.json /opt/legion/plugin/plugin.json
 COPY --from=legion . /opt/legion/plugin/src/legion
+COPY guest.py /opt/legion/guest.py
+RUN mkdir -p /work/runs
 
 LABEL devcontainer.metadata='[{"remoteUser": "member"}]'
 USER member

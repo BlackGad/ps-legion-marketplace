@@ -19,19 +19,23 @@ class SecurityError(Exception):
 
 
 # Read from the host repository, never from a worktree, so a member cannot change its own level.
-def security_level(repo: Path) -> str:
+def project_settings(repo: Path) -> ProjectSettings:
     path = repo / PROJECT_FILE
     if not _home.owner_path_safe(path, repo):
         raise SecurityError(_home.link_refusal(path))
     if not path.exists():
-        return "standard"
+        return ProjectSettings.model_validate({"schemaVersion": 1})
     try:
         text = _validate.read_text(path)
     except (OSError, ValueError) as error:
         raise SecurityError(" ".join(str(error).split())) from None
     if issues := _validate.validate_text("project", text):
         raise SecurityError("project.json is not valid: " + "; ".join(issues))
-    return ProjectSettings.model_validate_json(text).security_level or "standard"
+    return ProjectSettings.model_validate_json(text)
+
+
+def security_level(repo: Path) -> str:
+    return project_settings(repo).security_level or "standard"
 
 
 def _overlap(left: Path, right: Path) -> bool:

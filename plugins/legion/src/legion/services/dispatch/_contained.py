@@ -161,9 +161,20 @@ def _required(name: str) -> Path:
     return found
 
 
-# Refuses before any container exists. Every preflight builds from the packaged inputs (Docker's layer cache keeps a repeat quick)
-# and checks the image by the immutable ID that build returns, so a stale or retagged local image is never trusted.
-def preflight(definition: Path | None = None) -> Container:
+def _definition_tag(definition: Path) -> str:
+    digest = hashlib.sha256()
+    for folder in (definition, PLUGIN_ROOT / "skills", PLUGIN_ROOT / "hooks", PACKAGE):
+        for path in sorted(folder.rglob("*")):
+            relative = path.relative_to(folder)
+            if path.is_file() and "__pycache__" not in relative.parts:
+                digest.update(relative.as_posix().encode("utf-8") + b"\0")
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+    digest.update((PLUGIN_ROOT / "plugin.json").read_bytes())
+    return f"legion-member:{digest.hexdigest()[:16]}"
+
+
+# A warm run can reuse the previously built image while the definition and local tag still name it.
+def preflight(definition: Path | None = None, *, previous: tuple[str, str] | None = None) -> Container:
     definition = DEFINITION if definition is None else definition
     if issues := definition_issues(definition):
         raise SecurityError("; ".join(issues))
@@ -171,12 +182,13 @@ def preflight(definition: Path | None = None) -> Container:
     endpoint = _local_endpoint(docker)
     env = docker_environment(endpoint)
     engine = engine_id(docker, endpoint)
+    tag = _definition_tag(definition)
+    if previous and previous[0] == tag:
+        cached = _inspect(docker, endpoint, tag, env)
+        if cached and cached.get("Id") == previous[1]:
+            return Container(docker, devcontainer, tag, previous[1], endpoint, engine)
     if run([str(devcontainer), "--version"], env=env).exit_code:
         raise SecurityError("the devcontainer command does not run")
-    digest = hashlib.sha256()
-    for path in (definition / "Dockerfile", definition / "devcontainer.json", PLUGIN_ROOT / "plugin.json"):
-        digest.update(path.read_bytes())
-    tag = f"legion-member:{digest.hexdigest()[:16]}"
     print("Preparing the Legion member image...", file=sys.stderr, flush=True)
     with tempfile.TemporaryDirectory() as scratch:
         id_file = Path(scratch) / "image-id"

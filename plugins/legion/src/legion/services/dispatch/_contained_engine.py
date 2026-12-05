@@ -1,6 +1,8 @@
 # Check and remove only the container that carries a host-generated dispatch label.
 
+import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,11 +17,11 @@ from legion.services.dispatch._security import SecurityError
 
 GUEST_REPO = "/work/repo"
 GUEST_OUT = "/work/out"
-GUEST_REPORT = f"{GUEST_OUT}/report.md"
 GUEST_BRIEF = "/work/in/brief.md"
 GUEST_ACCOUNT = "/member/account"
 GUEST_TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex"}
 OWNER_LABEL = "org.legion.dispatch"
+WARM_LABEL = "org.legion.warm"
 UP_RESULT = "up.json"
 UP_SECONDS = 60
 CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
@@ -35,6 +37,44 @@ class RecordedLaunch(TypedDict):
     commit: str
     ref: str | None
     launch_id: str
+    run_token: str
+    tag: str
+    warm_key: str
+    idle_seconds: float
+
+
+def warm_key(repo: Path, account: Path, tag: str, image: str) -> str:
+    identity = []
+    for path in (repo, account):
+        resolved = _home.resolve_directory(path)
+        info = resolved.stat()
+        identity.append((os.path.normcase(str(resolved)), info.st_dev, info.st_ino))
+    return hashlib.sha256(json.dumps([*identity, tag, image]).encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class GuestPaths:
+    token: str = ""
+
+    @property
+    def root(self) -> str:
+        return f"/work/runs/{self.token}" if self.token else "/work"
+
+    @property
+    def repo(self) -> str:
+        return f"{self.root}/repo"
+
+    @property
+    def out(self) -> str:
+        return f"{self.root}/out"
+
+    @property
+    def brief(self) -> str:
+        return f"{self.root}/brief.md" if self.token else GUEST_BRIEF
+
+    @property
+    def report(self) -> str:
+        return f"{self.out}/report.md"
 
 
 @dataclass(frozen=True)
@@ -128,24 +168,25 @@ def _closed_profile(host: dict[str, object], ports: dict[str, object]) -> bool:
     )
 
 
-def verify(owner: Owner, id: str, image: str, mounts: tuple[Mount, ...]) -> None:
+def verify(owner: Owner, id: str, image: str, mounts: tuple[Mount, ...], *, warm: str = "", quick: bool = False) -> None:
     owner.require_engine()
     checked = _contained.run(owner.docker_command("inspect", "--type", "container", id), env=owner.environment())
     if checked.exit_code:
         raise SecurityError("Docker could not inspect the Contained container")
     try:
         (container,) = json.loads(checked.output)
-        config, host = container["Config"], container["HostConfig"]
+        config = container["Config"]
+        labels = config["Labels"] or {}
         actual = container["Mounts"]
-        ports = container["NetworkSettings"]["Ports"] or {}
         running = container["State"]["Running"] is True
         matches = (
             container["Id"] == id
-            and (config["Labels"] or {}).get(OWNER_LABEL) == owner.token
+            and labels.get(OWNER_LABEL) == owner.token
+            and labels.get(WARM_LABEL, "") == warm
             and container["Image"] == image
             and config["User"] == GUEST_USER
             and running
-            and _closed_profile(host, ports)
+            and (quick or _closed_profile(container["HostConfig"], container["NetworkSettings"]["Ports"] or {}))
             and len(actual) == len(mounts)
             and all(any(mount.matches(entry) for entry in actual) for mount in mounts)
         )

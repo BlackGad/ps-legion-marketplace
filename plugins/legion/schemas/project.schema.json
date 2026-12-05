@@ -16,6 +16,12 @@
         "contained"
       ],
       "type": "string"
+    },
+    "containedIdleSeconds": {
+      "default": 1800.0,
+      "description": "Idle time in seconds before Legion stops a warm Contained build container.",
+      "exclusiveMinimum": 0,
+      "type": "number"
     }
   },
   "required": [

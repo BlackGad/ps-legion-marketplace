@@ -48,7 +48,7 @@ For a Foundry agent, resolve a requested tier word against separate tokens in di
 
 ## Dispatch
 
-For Contained, use a dedicated guest account. Put any needed ignored material in the brief and use the guest paths for member instructions. The dispatch request still uses the host paths so the overseer can collect the result. Wait for container cleanup before reusing the guest account, and review the host worktree after a build imports its result. [Contained task inputs and outputs](../../legion-member/references/task.md#contained-members)
+For Contained, use a dedicated guest account. Put any needed ignored material in the brief and use the guest paths for member instructions. The dispatch request uses host paths so the overseer can collect the result. A build runs in a fresh checkout inside the account's warm container. Reviews use a fresh container with a read-only checkout. Set the project’s `containedIdleSeconds` when the owner wants a different idle period. Review the host worktree after a build imports its result. [Contained task inputs and outputs](../../legion-member/references/task.md#contained-members)
 
 If closure reports pending container cleanup, retry shortly while startup finishes or once the same Docker engine is available. If the recorded engine and its containers are permanently gone, ask the owner to clear the named dispatch from a host terminal with `legion forget-container <id> --engine-gone`, then retry closure.
 

@@ -4,6 +4,7 @@ import shutil
 import sqlite3
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import psutil
@@ -73,10 +74,16 @@ def guest(home: Path, account: str = "claude-g", tool: str = "claude", **options
 
 
 @pytest.fixture
-def containers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Containers:
+def containers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Containers]:
     fakes = Containers(tmp_path / "fakes")
     fakes.on_path(monkeypatch)
-    return fakes
+    yield fakes
+    home = tmp_path / "home"
+    _journal.stop_idle_containers(home)
+    deadline = time.monotonic() + 10
+    while any(pid != os.getpid() for pid in _stop_event.running(home)):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
 
 
 # --- Settings ---------------------------------------------------------------------------------------------------
@@ -481,11 +488,14 @@ def test_contained_dispatch_checks_the_container_before_running_the_guest(dispat
     endpoint = "unix:///var/run/docker.sock"
     assert all(call[1:3] == ["--host", endpoint] for call in calls if call[0] == "docker" and call[1] != "context")
     operations = [call[3] if call[0] == "docker" and call[1] == "--host" else call[1] for call in calls]
-    assert operations.index("up") < operations.index("inspect") < operations.index("exec") < operations.index("rm")
+    assert operations.index("up") < operations.index("inspect") < operations.index("exec")
     member_call = next(index for index, call in enumerate(calls) if call[3:5] == ["exec", "--interactive"] and "/usr/local/bin/claude" in call)
     bundle_call = next(index for index, call in enumerate(calls) if "bundle" in call)
-    assert calls[bundle_call][7:] == ["git", "-C", "/work/repo", "bundle", "create", "/work/out/result.bundle", "refs/heads/legion-result", f"^{base}"]
-    assert member_call < bundle_call < operations.index("rm")
+    member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
+    root = member["workdir"].removesuffix("/repo")
+    assert calls[bundle_call][7:] == ["git", "-C", member["workdir"], "bundle", "create", f"{root}/out/result.bundle", "refs/heads/legion-result", f"^{base}"]
+    cleanup_call = next(index for index, call in enumerate(calls) if "discard" in call)
+    assert member_call < bundle_call < cleanup_call
     assert (containers.state / "up-endpoint").read_text(encoding="utf-8") == endpoint
     assert not (dispatch.temp / "starts").exists()
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "guest result"
@@ -494,14 +504,14 @@ def test_contained_dispatch_checks_the_container_before_running_the_guest(dispat
     assert report == "guest report\n"
     assert "guest fallback" in (dispatch.temp / "boxed.md.stdout.md").read_text(encoding="utf-8")
     assert f"session: {SESSION}" in result.stdout
-    member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     assert member["stdin"] == member["brief"] == BRIEF_TEXT
-    assert "LEGION_TASK=/work/in/brief.md" in member["argv"]
+    assert f"LEGION_TASK={root}/brief.md" in member["argv"]
     assert "CLAUDE_CONFIG_DIR=/member/account" in member["argv"]
     assert str(dispatch.worktree) not in " ".join(member["argv"])
     assert dispatch.start("boxed", account="claude-g")["skip"]
     assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 1
-    assert list(containers.state.glob("*.container")) == []
+    assert len(list(containers.state.glob("*.container"))) == 1
+    assert {mount["Destination"]: mount["RW"] for mount in member["mounts"]} == {"/member/account": True}
     assert list(dispatch.temp.glob("contained-*")) == []
 
 
@@ -515,6 +525,156 @@ def test_contained_build_with_no_commit_collects_report_without_import(dispatch:
     assert (dispatch.temp / "boxed.md").is_file()
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
     assert not any("bundle" in call for call in containers.calls())
+
+
+def test_contained_second_build_reuses_its_account_container(dispatch: DispatchBench, containers: Containers) -> None:
+    configure_guest(dispatch)
+    dispatch.start("first", account="claude-g")
+    first = dispatch.wait("first", CONTAINED_WAIT)
+    assert first.returncode == 0, first.stdout
+    first_calls = len(containers.calls())
+    first_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
+
+    dispatch.start("second", account="claude-g")
+    second = dispatch.wait("second", CONTAINED_WAIT)
+    assert second.returncode == 0, second.stdout
+    calls = containers.calls()[first_calls:]
+    assert not any(call[:2] == ["devcontainer", "up"] for call in calls)
+    assert not containers.builds()[1:]
+    second_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
+    assert second_member["container"] == first_member["container"]
+    assert second_member["workdir"] != first_member["workdir"]
+    assert sum("member" in call and "/usr/local/bin/claude" in call and "--interactive" in call for call in calls) == 1
+    assert not any("rm" in call for call in calls)
+    assert git(dispatch.worktree, "log", "-2", "--format=%s") == "guest result\nguest result"
+    assert (dispatch.temp / "second.md").read_text(encoding="utf-8") == "guest report\n"
+
+
+@pytest.mark.parametrize("reason", ["new-image", "changed-mount", "missing", "new-account-folder"])
+def test_contained_replaces_an_unusable_warm_container(dispatch: DispatchBench, containers: Containers, reason: str) -> None:
+    agent = configure_guest(dispatch)
+    dispatch.start("first", account="claude-g")
+    assert dispatch.wait("first", CONTAINED_WAIT).returncode == 0
+    (old,) = containers.state.glob("*.container")
+    if reason == "new-image":
+        image = containers.state / "image.json"
+        data = json.loads(image.read_text(encoding="utf-8"))
+        data["Id"] = "sha256:" + "ab" * 32
+        image.write_text(json.dumps(data), encoding="utf-8")
+    elif reason == "changed-mount":
+        data = json.loads(old.read_text(encoding="utf-8"))
+        data["Mounts"][0]["RW"] = False
+        old.write_text(json.dumps(data), encoding="utf-8")
+    elif reason == "missing":
+        old.unlink()
+    else:
+        folder = Path(agent.config_dir)
+        folder.rename(folder.with_name("former-folder"))
+        guest(dispatch.home)
+    first_calls = len(containers.calls())
+    dispatch.start("second", account="claude-g")
+    result = dispatch.wait("second", CONTAINED_WAIT)
+    assert result.returncode == 0, result.stdout
+    (new,) = containers.state.glob("*.container")
+    assert old != new
+    assert not old.exists()
+    second_calls = containers.calls()[first_calls:]
+    assert sum(call[:2] == ["devcontainer", "up"] for call in second_calls) == 1
+    assert not any("exec" in call and old.stem in call for call in second_calls)
+
+
+def second_worktree(bench: DispatchBench) -> Path:
+    worktree = bench.worktree.parent / "second"
+    git(bench.repo, "worktree", "add", "-qb", "second", str(worktree))
+    temp = worktree / ".legion" / "temp"
+    temp.mkdir(parents=True)
+    (temp / "brief-é.md").write_text(BRIEF_TEXT, encoding="utf-8")
+    return worktree
+
+
+def test_contained_parallel_builds_use_separate_account_containers(dispatch: DispatchBench, containers: Containers) -> None:
+    claude = configure_guest(dispatch)
+    codex = configure_guest(dispatch, tool="codex")
+    worktree = second_worktree(dispatch)
+    hold = containers.state / "hold-member"
+    hold.touch()
+    try:
+        dispatch.start("first", account=claude.id)
+        dispatch.wait_for_file(containers.state / "member-entered")
+        dispatch.refuse("busy", "already in use by dispatch first", worktree=worktree, account=claude.id)
+        (containers.state / "member-entered").unlink()
+        dispatch.start("second", worktree=worktree, account=codex.id)
+        dispatch.wait_for_file(containers.state / "member-entered")
+        mounts = [json.loads(path.read_text(encoding="utf-8"))["Mounts"] for path in containers.state.glob("*.container")]
+        assert all(len(item) == 1 and item[0]["Destination"] == "/member/account" for item in mounts)
+        assert {item[0]["Source"] for item in mounts} == {claude.config_dir, codex.config_dir}
+    finally:
+        hold.unlink(missing_ok=True)
+    assert dispatch.wait("first", CONTAINED_WAIT).returncode == 0
+    assert dispatch.wait("second", CONTAINED_WAIT).returncode == 0
+
+
+def test_contained_idle_timeout_removes_only_its_container(dispatch: DispatchBench, containers: Containers) -> None:
+    configure_guest(dispatch)
+    write_project(dispatch.repo, '{"schemaVersion": 1, "securityLevel": "contained", "containedIdleSeconds": 2}')
+    sibling = _sibling(containers)
+    dispatch.start("boxed", account="claude-g")
+    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
+    deadline = time.monotonic() + 25
+    while list(containers.state.glob("*.container")) != [sibling]:
+        assert time.monotonic() < deadline
+        time.sleep(0.1)
+
+
+def test_contained_recovery_discards_a_warm_container_after_runner_loss(dispatch: DispatchBench, containers: Containers) -> None:
+    configure_guest(dispatch)
+    dispatch.start("first", account="claude-g")
+    assert dispatch.wait("first", CONTAINED_WAIT).returncode == 0
+    (old,) = containers.state.glob("*.container")
+    entered = containers.state / "member-entered"
+    entered.unlink()
+    hold = containers.state / "hold-member"
+    hold.touch()
+    try:
+        dispatch.start("second", account="claude-g")
+        dispatch.wait_for_file(entered)
+        row = _journal.get(dispatch.home, "second")
+        assert row is not None
+        runner = psutil.Process(row["runner_pid"])
+        runner.kill()
+        runner.wait(10)
+        assert dispatch.wait("second", CONTAINED_WAIT).returncode == 4
+        assert not old.exists()
+    finally:
+        hold.unlink(missing_ok=True)
+    worktree = second_worktree(dispatch)
+    dispatch.start("third", worktree=worktree, account="claude-g")
+    result = dispatch.wait("third", CONTAINED_WAIT)
+    assert result.returncode == 0, result.stdout
+    assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 2
+
+
+@pytest.mark.parametrize("action", ["owner", "update", "uninstall"])
+def test_contained_idle_container_stops_on_request(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    configure_guest(dispatch)
+    sibling = _sibling(containers)
+    dispatch.start("boxed", account="claude-g")
+    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
+    assert len(list(containers.state.glob("*.container"))) == 2
+    if action == "owner":
+        monkeypatch.delenv("LEGION_ROLE", raising=False)
+        monkeypatch.delenv("LEGION_TASK", raising=False)
+        command = ["--home", str(dispatch.home), "stop-container", "boxed"]
+        stopped = CliRunner().invoke(main, command)
+        assert stopped.exit_code == 0, stopped.output
+        assert "stopped:" in stopped.output
+        assert "already stopped" in CliRunner().invoke(main, command).output
+    else:
+        try:
+            _uv_tool.stop_running(dispatch.home, updating=action == "update", removing=action == "uninstall")
+        finally:
+            _stop_event.clear_stop(dispatch.home)
+    assert list(containers.state.glob("*.container")) == [sibling]
 
 
 def test_contained_codex_review_uses_guest_paths_and_can_resume(dispatch: DispatchBench, containers: Containers) -> None:
@@ -546,9 +706,9 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(dispatch: Dispat
     ("field", "value"),
     [
         ("Mounts.0.Source", "/wrong"),
-        ("Mounts.1.RW", False),
-        ("Mounts.2.Type", "volume"),
-        ("Mounts.3.Destination", "/host"),
+        ("Mounts.0.RW", False),
+        ("Mounts.0.Type", "volume"),
+        ("Mounts.0.Destination", "/host"),
         ("Image", "sha256:" + "0" * 64),
         ("Config.User", "root"),
         ("HostConfig.CapAdd", ["SYS_ADMIN"]),

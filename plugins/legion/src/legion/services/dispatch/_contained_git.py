@@ -143,8 +143,7 @@ def _init(folder: Path, target: Target) -> None:
     )
 
 
-def seed(target: Target, root: Path) -> Exchange:
-    # The runner mounts repo and out only. The root and any import staging stay private.
+def staging(target: Target, root: Path) -> Exchange:
     root = _home.full_path(root)
     temp = target.worktree / ".legion" / "temp"
     if not _home.is_under(root, temp) or not _home.owner_path_safe(root, target.worktree):
@@ -153,20 +152,48 @@ def seed(target: Target, root: Path) -> Exchange:
         root.mkdir(parents=True)
         exchange = Exchange(root)
         exchange.out.mkdir()
+    except OSError as error:
+        raise DispatchError("could not create the contained exchange in worktree temp") from error
+    return exchange
+
+
+def author(target: Target) -> tuple[str, str]:
+    identity = _checked(target.worktree, "var", "GIT_AUTHOR_IDENT", failure="contained builds need a Git author name and email")
+    name, address = identity.rsplit(" <", 1)
+    return name, address.split(">", 1)[0]
+
+
+def seed(target: Target, root: Path) -> Exchange:
+    # Review binds the snapshot and out only. The root stays private.
+    exchange = staging(target, root)
+    try:
         _init(exchange.repo, target)
         if target.ref is None:
             checkout = ("--detach",)
         else:
             checkout = ("-c", RESULT_REF.removeprefix("refs/heads/"))
             # Copy only the author name and email from the host's Git configuration.
-            identity = _checked(target.worktree, "var", "GIT_AUTHOR_IDENT", failure="contained builds need a Git author name and email")
-            name, address = identity.rsplit(" <", 1)
-            for key, value in (("user.name", name), ("user.email", address.split(">", 1)[0])):
+            for key, value in zip(("user.name", "user.email"), author(target), strict=True):
                 _checked(exchange.repo, "config", key, value, failure="could not set the contained Git author identity", isolated=True)
         _checked(exchange.repo, "switch", "--quiet", *checkout, target.commit, failure="could not check out the admitted commit", isolated=True)
     except OSError as error:
         raise DispatchError("could not create the contained exchange in worktree temp") from error
     return exchange
+
+
+def mirror_bundle(target: Target, path: Path, previous: str | None) -> bool:
+    if previous == target.commit:
+        return False
+    assert target.ref is not None
+    base = []
+    if previous and _git(target.worktree, "merge-base", "--is-ancestor", previous, target.commit).returncode == 0:
+        base = [f"^{previous}"]
+    failure = "could not package the admitted Contained commit"
+    _checked(target.worktree, "bundle", "create", str(path), target.ref, *base, failure=failure)
+    advertised = _checked(target.worktree, "bundle", "list-heads", str(path), failure=failure).split()
+    if advertised != [target.commit, target.ref]:
+        raise DispatchError("the Contained branch moved while packaging the admitted commit")
+    return True
 
 
 def _copy_bundle(exchange: Exchange, destination: Path, *, allow_missing: bool) -> bool:

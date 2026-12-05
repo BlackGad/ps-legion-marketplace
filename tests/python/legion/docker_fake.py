@@ -5,7 +5,9 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -38,10 +40,11 @@ def up() -> None:
         time.sleep(5)
     config = json.loads(Path(value("--config")).read_text(encoding="utf-8"))
     image = json.loads((state / "image.json").read_text(encoding="utf-8"))
+    labels = dict(args[index + 1].split("=", 1) for index, word in enumerate(args) if word == "--id-label")
     record = {
         "Id": id,
         "Image": config["image"],
-        "Config": {"User": config["containerUser"], "Labels": {label: token}},
+        "Config": {"User": config["containerUser"], "Labels": labels},
         "HostConfig": {
             "CapDrop": ["ALL"],
             "SecurityOpt": ["no-new-privileges"],
@@ -82,21 +85,42 @@ def inspect() -> None:
     print(json.dumps([record]))
 
 
-def member() -> None:
+def guest_paths(id: str, token: str) -> Path:
+    # Keep the fake's host Git paths short enough for Git for Windows.
+    return state / id[:8] / token[:8]
+
+
+def member(*, warm: list[str] | None = None) -> None:
     tool = next(word for word in args if word.startswith("/usr/local/bin/"))
     position = args.index(tool)
-    record = json.loads((state / f"{args[position - 1]}.container").read_text(encoding="utf-8"))
+    id = args[args.index("python3") - 1] if warm else args[position - 1]
+    record = json.loads((state / f"{id}.container").read_text(encoding="utf-8"))
     mounts = {item["Destination"]: Path(item["Source"]) for item in record["Mounts"]}
+    workdir = "/work/repo"
+    root = None
+    if warm:
+        token, commit, name, email = warm[:4]
+        root = guest_paths(id, token)
+        repo, out, brief = root / "repo", root / "out", root / "brief.md"
+        repo.mkdir()
+        out.mkdir()
+        git(repo, "init", "--quiet", "--object-format=" + ("sha1" if len(commit) == 40 else "sha256"))
+        git(repo, "fetch", "--quiet", str(root.parent / "mirror"), "refs/heads/admitted")
+        git(repo, "switch", "--quiet", "-c", "legion-result", commit)
+        git(repo, "config", "user.name", name)
+        git(repo, "config", "user.email", email)
+        workdir = f"/work/runs/{token}/repo"
+    else:
+        repo, out, brief = (mounts[path] for path in ("/work/repo", "/work/out", "/work/in/brief.md"))
     stdin = sys.stdin.buffer.read()
     (state / "member.json").write_text(
-        json.dumps({"argv": args, "stdin": stdin.decode("utf-8"), "brief": mounts["/work/in/brief.md"].read_text(encoding="utf-8"), "mounts": record["Mounts"]}),
+        json.dumps({"argv": args, "stdin": stdin.decode("utf-8"), "brief": brief.read_text(encoding="utf-8"), "mounts": record["Mounts"], "container": id, "workdir": workdir}),
         encoding="utf-8",
     )
     print(json.dumps({"type": "result", "session_id": SESSION, "result": "guest fallback"}) if tool.endswith("/claude") else "guest stdout", flush=True)
     print(f"session id: {SESSION}", file=sys.stderr, flush=True)
     (state / "member-entered").touch()
     wait_for_release("hold-member")
-    out = mounts["/work/out"]
     (out / "report.md").write_text("guest report\n", encoding="utf-8")
     if (state / "hardlink-report").exists():
         (out / "report-alias.md").hardlink_to(out / "report.md")
@@ -107,9 +131,10 @@ def member() -> None:
         metadata = {"type": "session_meta", "payload": {"id": SESSION}}
         reading = {"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": 12, "window_minutes": 300}}}}
         (sessions / f"rollout-0-{SESSION}.jsonl").write_text(json.dumps(metadata) + "\n" + json.dumps(reading) + "\n", encoding="utf-8")
-    repo = mounts["/work/repo"]
-    if not (state / "no-commit").exists() and any(item["Destination"] == "/work/repo" and item["RW"] for item in record["Mounts"]):
+    if not (state / "no-commit").exists() and (warm or any(item["Destination"] == "/work/repo" and item["RW"] for item in record["Mounts"])):
         git(repo, "commit", "--quiet", "--allow-empty", "-m", "guest result")
+    if root is not None:
+        (root / ".exited").touch()
     if (state / "fail-member").exists():
         raise SystemExit(7)
 
@@ -118,6 +143,53 @@ def git(repo: Path, *words: str) -> None:
     program = shutil.which("git")
     assert program is not None
     subprocess.run([program, "-C", str(repo), "-c", "core.longpaths=true", *words], stdin=subprocess.DEVNULL, check=True)
+
+
+def remove_readonly(function: Callable[[str], object], path: str, error: BaseException) -> None:
+    if function is not os.unlink or not isinstance(error, PermissionError):
+        raise error
+    Path(path).chmod(0o600)
+    function(path)
+
+
+def helper() -> None:
+    index = args.index("/opt/legion/guest.py")
+    id = args[index - 3]
+    action, token, *options = args[index + 1 :]
+    root = guest_paths(id, token)
+    if action == "stage":
+        root.mkdir(parents=True)
+        with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as incoming:
+            incoming.extractall(root, filter="data")
+        mirror = root.parent / "mirror"
+        bundle = root / "input.bundle"
+        if bundle.is_file():
+            if not mirror.exists():
+                mirror.mkdir()
+                git(mirror, "init", "--quiet", "--bare", "--object-format=" + ("sha1" if len(options[0]) == 40 else "sha256"))
+            # Like the real helper, fetch the sole advertised ref under the stable mirror name.
+            program = shutil.which("git")
+            assert program is not None
+            ref = subprocess.check_output([program, "bundle", "list-heads", str(bundle)], text=True).split()[1]
+            git(mirror, "fetch", "--quiet", str(bundle), f"+{ref}:refs/heads/admitted")
+            bundle.unlink()
+    elif action == "member":
+        member(warm=[token, *options])
+    elif action == "collect":
+        assert (root / ".exited").is_file()
+        with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+            for filename in options:
+                path = root / "out" / filename
+                if path.is_file():
+                    if path.stat().st_nlink != 1:
+                        sys.exit("the Contained output is not a bounded regular file")
+                    archive.add(path, arcname=filename)
+    elif action == "cleanup":
+        pass
+    elif action == "discard":
+        shutil.rmtree(root, onexc=remove_readonly)
+    else:
+        raise SystemExit(2)
 
 
 with (state / "calls.jsonl").open("a", encoding="utf-8") as log:
@@ -136,7 +208,7 @@ elif args[:2] == ["context", "inspect"]:
 elif args[:1] == ["info"]:
     print("replacement-engine" if (state / "engine-replaced").exists() else "fixture-engine")
 elif args[:2] == ["image", "inspect"]:
-    if args[2] != image["Id"]:
+    if args[2] != image["Id"] and not (state / args[2].replace(":", "-")).is_file():
         print("Error: No such image", file=sys.stderr)
         raise SystemExit(1)
     print(json.dumps([image]))
@@ -145,6 +217,7 @@ elif args[:1] == ["build"]:
         print("build failed", file=sys.stderr)
         raise SystemExit(1)
     Path(value("--iidfile")).write_text(image["Id"], encoding="utf-8")
+    (state / value("--tag").replace(":", "-")).touch()
 elif args[:1] == ["inspect"]:
     inspect()
 elif args[:1] == ["ps"]:
@@ -154,13 +227,20 @@ elif args[:1] == ["ps"]:
             print(path.stem)
 elif args[:1] == ["rm"]:
     (state / f"{args[-1]}.container").unlink()
+    if (state / args[-1][:8]).is_dir():
+        shutil.rmtree(state / args[-1][:8], onexc=remove_readonly)
 elif args[:1] == ["exec"] and "/bin/sh" in args:
     raise SystemExit(1 if (state / "missing-guest-tool").exists() else 0)
-elif args[:3] == ["exec", "--user", "member"] and args[4:7] == ["git", "-C", "/work/repo"]:
+elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args:
+    helper()
+elif args[:3] == ["exec", "--user", "member"] and args[4:6] == ["git", "-C"]:
     record = json.loads((state / f"{args[3]}.container").read_text(encoding="utf-8"))
     mounts = {item["Destination"]: Path(item["Source"]) for item in record["Mounts"]}
-    words = [str(mounts["/work/out"] / "result.bundle") if word == "/work/out/result.bundle" else word for word in args[7:]]
-    git(mounts["/work/repo"], *words)
+    root = guest_paths(args[3], args[6].split("/")[3]) if args[6].startswith("/work/runs/") else None
+    repo = root / "repo" if root else mounts["/work/repo"]
+    out = root / "out" if root else mounts["/work/out"]
+    words = [str(out / "result.bundle") if word.endswith("/out/result.bundle") else word for word in args[7:]]
+    git(repo, *words)
 elif args[:1] == ["exec"]:
     member()
 else:

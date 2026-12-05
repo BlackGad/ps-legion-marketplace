@@ -26,7 +26,11 @@ from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import hidden_creation_flags, is_member, launch_environment
-from legion.core._settings_models import NAME_PATTERN, Agent
+from legion.core._settings_models import (
+    NAME_PATTERN,
+    Agent,
+    ProjectSettings,
+)
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
 from legion.services.dispatch import (
@@ -35,7 +39,7 @@ from legion.services.dispatch import (
     _journal,
     _security,
 )
-from legion.services.dispatch._contained_engine import GUEST_BRIEF, GUEST_REPO, GUEST_REPORT
+from legion.services.dispatch._contained_engine import GuestPaths, warm_key
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.limits import AccountLimits, limits
@@ -135,7 +139,7 @@ def _normalize(request: Request) -> Request:
     return request.model_copy(update=paths)
 
 
-def _plan(agent: Agent, request: Request, session: str | None, *, contained: bool) -> _Plan:
+def _plan(agent: Agent, request: Request, session: str | None, guest: GuestPaths | None) -> _Plan:
     script = PLUGIN_ROOT / "skills" / f"legion-{agent.tool}" / "plan.py"
     if not script.is_file():
         raise _RefusalError(f"{agent.tool} plan is missing")
@@ -143,8 +147,8 @@ def _plan(agent: Agent, request: Request, session: str | None, *, contained: boo
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     payload = request.model_dump(mode="json", include={"brief", "report", "worktree", "model"})
-    if contained:
-        payload.update(brief=GUEST_BRIEF, report=GUEST_REPORT, worktree=GUEST_REPO)
+    if guest is not None:
+        payload.update(brief=guest.brief, report=guest.report, worktree=guest.repo)
     payload["resume"] = session
     failure = f"{agent.tool} plan failed"
     try:
@@ -240,12 +244,12 @@ def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) 
     return commit
 
 
-def _outputs(home: Path, request: Request, plan: _Plan, *, contained: bool) -> tuple[Path, Path, Path, Path]:
+def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | None) -> tuple[Path, Path, Path, Path]:
     temp = request.worktree / ".legion" / "temp"
     report = request.report
     stdout, log, last = (report.with_name(report.name + suffix) for suffix in (".stdout.md", ".log", ".last.md"))
-    if contained:
-        guest_outputs = {GUEST_REPORT: report, GUEST_REPORT + ".stdout.md": stdout, GUEST_REPORT + ".last.md": last}
+    if guest is not None:
+        guest_outputs = {guest.report: report, guest.report + ".stdout.md": stdout, guest.report + ".last.md": last}
         if plan.fallback not in guest_outputs:
             raise _RefusalError("invalid Contained dispatch plan")
         fallback = guest_outputs[plan.fallback]
@@ -335,7 +339,19 @@ def guest_account(home: Path, agent: Agent, repo: Path, worktree: Path) -> Path:
     return _security.guest_folder(home, agent, _settings_io.load(home).agents, (repo, worktree, common, worktree_common, git_dir))
 
 
-def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, session: str | None, launch_id: str, caller: str, level: str, container: _contained.Container | None) -> Receipt:
+def _reserve_and_spawn(
+    home: Path,
+    request: Request,
+    agent: Agent,
+    plan: _Plan,
+    session: str | None,
+    launch_id: str,
+    caller: str,
+    project: ProjectSettings,
+    container: _contained.Container | None,
+    guest: GuestPaths | None,
+) -> Receipt:
+    level = project.security_level or "standard"
     key = os.path.normcase(str(request.worktree))
     commit = _check_worktree(home, request, key, contained=container is not None)
     bound_account = fingerprint(home, agent)
@@ -351,17 +367,21 @@ def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, 
         previous = json.loads(prior["launch"]) if prior else {}
         if prior is None or not session or prior["session_id"] != session or prior["worktree_key"] != key or previous.get("fingerprint") != bound_account or _recorded_level(previous) != level:
             raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account and worktree")
-    report, stdout, log, fallback = _outputs(home, request, plan, contained=container is not None)
+    report, stdout, log, fallback = _outputs(home, request, plan, guest)
     (reading,) = limits(home, [request.account], ping=False)
     launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "limits": reading.model_dump(mode="json"), "security": level}
     if container is not None:
         assert captured is not None
+        assert guest is not None
         launch.update(
             image=container.image,
             tag=container.tag,
             ref=captured.ref,
             stdin=plan.stdin,
             container_owner=uuid4().hex,
+            run_token=guest.token,
+            warm_key=warm_key(request.repo, folder, container.tag, container.image) if guest.token else "",
+            idle_seconds=project.contained_idle_seconds,
             docker=str(container.docker),
             devcontainer=str(container.devcontainer),
             endpoint=container.endpoint,
@@ -434,6 +454,17 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
         return _journal.close_dispatch(home, id)
 
 
+def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contained.Container:
+    folder = guest_account(home, agent, request.repo, request.worktree)
+    if busy := _journal.account_dispatch(home, agent.id, folder):
+        _journal.reconcile(home, dispatch_id=busy)
+        if _journal.account_dispatch(home, agent.id, folder):
+            raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
+    idle = _journal.idle_container(home, request.repo, folder) if request.mode == "build" else None
+    previous = json.loads(idle["launch"]) if idle is not None else None
+    return _contained.preflight(previous=(previous["tag"], previous["image"]) if previous else None)
+
+
 def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
     launch_id = os.environ.get(LAUNCH_ID, "")
     try:
@@ -446,6 +477,7 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
         # The level and a matching earlier request come first: an invalid project file stops a repeat as it stops a new call, and
         # a repeat never starts an image build.
         level = _security.security_level(request.repo)
+        guest = GuestPaths(uuid4().hex if request.mode == "build" else "") if level == "contained" else None
         if row := _journal.get(home, request.id):
             return _repeat(request, row, level)
         try:
@@ -454,15 +486,15 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
                 raise _RefusalError(f"unknown account '{request.account}'")
             if request.resume and (prior := _journal.get(home, request.resume)):
                 session = prior["session_id"]
-            plan = _plan(agent, request, session, contained=level == "contained")
+            plan = _plan(agent, request, session, guest)
         except (DispatchError, SecurityError, _settings_io.SettingsError, OSError, ValueError) as error:
             preflight_error = error
         if level == "contained" and preflight_error is None and agent is not None:
             _require_active_dispatch(home, request.repo, codex_thread, launch_id)
-            guest_account(home, agent, request.repo, request.worktree)
-            container = _contained.preflight()
+            container = _preflight_contained(home, request, agent)
         with dispatch_lock(home):
-            current_level = _security.security_level(request.repo)
+            project = _security.project_settings(request.repo)
+            current_level = project.security_level or "standard"
             if row := _journal.get(home, request.id):
                 return _repeat(request, row, current_level)
             if current_level != level:
@@ -482,6 +514,6 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
                 elif selected_account(home, request.account) != agent:
                     raise _RefusalError("the guest account changed during admission; dispatch again")
                 launch = read_guardian_launch(home, launch_id)
-                return _reserve_and_spawn(home, request, agent, plan, session, launch_id, launch.guardian if launch else "", level, container)
+                return _reserve_and_spawn(home, request, agent, plan, session, launch_id, launch.guardian if launch else "", project, container, guest)
     except (_RefusalError, SecurityError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, LimitsError, OSError, ValueError) as error:
         raise DispatchError(" ".join(str(error).split())) from None

@@ -6,7 +6,7 @@ If the generated task starts with “This is a conductor task”, follow that ta
 
 ## Contained members
 
-The task brief is at `/work/in/brief.md`. Work in `/work/repo` and write the report to `/work/out/report.md`. The brief supplies the owner's instructions and any inputs that were outside Git. If a required input is missing from the clone and the brief, report the missing input. The dedicated account is at `/member/account`. Leave its login files and session history alone.
+Read the brief at the path in `LEGION_TASK`. A build runs in `/work/runs/<token>/repo` and writes `out/report.md` beside its checkout. Use the run folder containing the brief to locate `out`. A review runs in `/work/repo` and writes `/work/out/report.md`. If a required input is missing from the clone and the brief, report it. The dedicated account is at `/member/account`. Leave its login files and session history alone.
 
 For a build, commit on `legion-result` in the private clone. Legion packages that branch after a successful build. If the task needs no changes, leave the branch at the admitted commit and explain the result in your report.
 

@@ -33,10 +33,11 @@ def _launch_error(error: Exception, *, starting_process: bool) -> str:
 # Wait up to 10 seconds for the spawner's receipt and return its process or None.
 # In a Windows virtual environment, the process may be the interpreter launcher.
 # The runner records its own identity at claim.
-def spawn_detached(command: list[str], *, cwd: Path, stdin: Path | None, stdout: Path, stderr: Path, environment: Mapping[str, str]) -> psutil.Process | None:
+def spawn_detached(command: list[str], *, cwd: Path, stdin: Path | None, stdout: Path | None, stderr: Path | None, environment: Mapping[str, str]) -> psutil.Process | None:
     if not command:
         raise DetachError("runner command is empty")
-    request = json.dumps([command, str(cwd), str(stdin) if stdin is not None else None, str(stdout), str(stderr), dict(environment)])
+    streams = [str(path) if path is not None else None for path in (stdin, stdout, stderr)]
+    request = json.dumps([command, str(cwd), *streams, dict(environment)])
     try:
         spawner = subprocess.Popen(
             [sys.executable, "-I", "-m", "legion.core._detach"],
@@ -87,8 +88,8 @@ def _spawn() -> None:
     with ExitStack() as streams:
         try:
             source = streams.enter_context(open(stdin or os.devnull, "rb"))
-            output = streams.enter_context(open(stdout, "ab"))
-            errors = streams.enter_context(open(stderr, "ab"))
+            output = streams.enter_context(open(stdout, "ab")) if stdout is not None else subprocess.DEVNULL
+            errors = streams.enter_context(open(stderr, "ab")) if stderr is not None else subprocess.DEVNULL
         except (OSError, ValueError) as error:
             receipt = f"failed {_launch_error(error, starting_process=False)}"
         else:
