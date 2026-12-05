@@ -34,8 +34,6 @@ def attention(home: Path, repo: Path, *, budget_seconds: float = 3.0) -> Attenti
     active = tuple(row.id for row in rows if row.state in ACTIVE)
     collect = tuple(row.id for row in rows if row.state in TERMINAL)
     try:
-        if time.monotonic() >= deadline:
-            raise TimeoutError
         waiting = live_legion_waits(home, set(active), deadline=deadline) if active else set()
         if time.monotonic() >= deadline:
             raise TimeoutError
