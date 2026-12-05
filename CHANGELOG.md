@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.35.0...v0.35.1) (2026-12-05)
+
+
+### Documentation
+
+* **agents:** keep tracked GitHub issues in step with the roadmap ([#192](https://github.com/BlackGad/ps-legion-marketplace/issues/192)) ([09ee662](https://github.com/BlackGad/ps-legion-marketplace/commit/09ee6628494457736ea1de850d8508dbd559f48f))
+
 ## [0.35.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.34.0...v0.35.0) (2026-12-05)
 
 
