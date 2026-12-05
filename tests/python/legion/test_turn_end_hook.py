@@ -26,11 +26,20 @@ AGENT_STOP = {"hook_event_name": "agentStop", "stop_hook_active": False}
 TOOLS = {"command": ("claude", STOP), "commandWindows": ("claude", STOP), "bash": ("copilot", AGENT_STOP), "powershell": ("copilot", AGENT_STOP)}
 
 
+# The hook child reads the bytecode cache this test process already wrote, so it does not recompile every import inside the hook's budget.
+def warm_cache_environment(env: dict[str, str]) -> dict[str, str]:
+    env = {name: value for name, value in env.items() if name != "PYTHONPYCACHEPREFIX"}
+    if sys.pycache_prefix:
+        env["PYTHONPYCACHEPREFIX"] = sys.pycache_prefix
+    return env
+
+
 def run_command(key: str, home: Path, repo: Path, event: dict[str, object], environment: dict[str, str] | None = None, *, delay: float = 0) -> subprocess.CompletedProcess[str]:
     env = {name: value for name, value in os.environ.items() if not name.startswith("LEGION_") and name != "CODEX_THREAD_ID"}
     # The manifests run Legion from the plugin folder with uv, never from PATH, so the test points uv at the test environment.
     env.update({"CLAUDE_PLUGIN_ROOT": str(PLUGIN), "COPILOT_PLUGIN_ROOT": str(PLUGIN), "UV_PROJECT_ENVIRONMENT": sys.prefix})
     env.update({"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": LAUNCH, **(environment or {})})
+    env = warm_cache_environment(env)
     if key in ("commandWindows", "powershell"):
         if sys.platform != "win32":
             pytest.skip("Windows manifest command")
@@ -152,7 +161,7 @@ def test_stop_allows_when_the_journal_cannot_be_read(tmp_path: Path) -> None:
 def test_stop_allows_for_input_that_is_not_json(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
-    env = {**os.environ, "LEGION_HOME": str(home), "LEGION_LAUNCH_ID": LAUNCH}
+    env = warm_cache_environment({**os.environ, "LEGION_HOME": str(home), "LEGION_LAUNCH_ID": LAUNCH})
     result = subprocess.run([str(Path(sys.executable).parent / "legion"), "_turn-end"], input="oops", capture_output=True, text=True, cwd=repo, env=env, timeout=60, check=False)
     assert decision(result) == {}
 
