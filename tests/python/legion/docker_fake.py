@@ -121,6 +121,9 @@ def member(*, warm: list[str] | None = None) -> None:
     session = invalid.read_text(encoding="utf-8") if invalid.exists() else SESSION
     print(json.dumps({"type": "result", "session_id": session, "result": "guest fallback"}) if tool.endswith("/claude") else "guest stdout", flush=True)
     print(f"session id: {session}", file=sys.stderr, flush=True)
+    later = state / "later-session"
+    if later.is_file():
+        print(f"session id: {later.read_text(encoding='utf-8')}", file=sys.stderr, flush=True)
     (state / "member-entered").touch()
     wait_for_release("hold-member")
     (out / "report.md").write_text("guest report\n", encoding="utf-8")

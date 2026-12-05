@@ -760,6 +760,16 @@ def test_contained_does_not_record_an_invalid_guest_session(dispatch: DispatchBe
     dispatch.refuse("again", "cannot resume", account=agent.id, resume="boxed")
 
 
+def test_contained_records_the_first_codex_session(dispatch: DispatchBench, containers: Containers) -> None:
+    agent = configure_guest(dispatch, tool="codex")
+    (containers.state / "later-session").write_text("14141414-1414-1414-1414-141414141414", encoding="utf-8")
+    dispatch.start("boxed", account=agent.id)
+    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
+    row = _journal.get(dispatch.home, "boxed")
+    assert row is not None
+    assert row["session_id"] == SESSION
+
+
 def test_contained_preserves_tool_failure_and_does_not_import(dispatch: DispatchBench, containers: Containers) -> None:
     configure_guest(dispatch)
     (containers.state / "fail-member").touch()

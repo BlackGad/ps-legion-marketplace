@@ -92,19 +92,22 @@ def test_independent_clone_and_checked_out_fast_forward(worktree: Path) -> None:
     assert (worktree / ".legion/temp/host-only.txt").read_text(encoding="utf-8") == "host"
 
 
-@pytest.mark.parametrize("name", ["ignored.txt", ".legion/configuration/example.txt", "local-cache/new.txt"])
-def test_import_refuses_new_ignored_or_legion_paths(worktree: Path, name: str) -> None:
+@pytest.mark.parametrize("name", ["ignored.txt", ".legion/configuration/example.txt", "local-cache/new.txt", "LEGION~1/configuration/example.txt"])
+def test_import_refuses_new_ignored_or_legion_paths(worktree: Path, name: str, capsys: pytest.CaptureFixture[str]) -> None:
     if name.startswith("local-cache/"):
         git(worktree, "config", "core.excludesFile", str(worktree.parent / "excludes"))
         (worktree.parent / "excludes").write_text("/local-cache/\n", encoding="utf-8")
         (worktree / "local-cache").mkdir()
     target, exchange = stage(worktree)
-    (exchange.repo / name).parent.mkdir(parents=True, exist_ok=True)
-    commit_result(exchange.repo, name)
+    blob = git(exchange.repo, "rev-parse", "HEAD:tracked.txt")
+    git(exchange.repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
+    git(exchange.repo, "commit", "-qm", "member result")
     git(exchange.repo, *_contained_git.result_bundle_args(target.commit, destination=str(exchange.out / "result.bundle")))
     before = host_state(worktree)
-    with pytest.raises(DispatchError, match=r"ignored|Legion"):
+    with pytest.raises(DispatchError, match=r"ignored|Legion|short name") as refusal:
         _contained_git.import_result(target, exchange)
+    assert name not in str(refusal.value)
+    assert name in capsys.readouterr().err
     assert host_state(worktree) == before
     assert not (worktree / name).exists()
 

@@ -1,11 +1,14 @@
 # Host-side Git exchange for a contained dispatch.
 
 import os
+import re
 import shutil
 import stat
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
 from legion.core import _home
 from legion.core._atomic_write import atomic_write_bytes
@@ -227,6 +230,11 @@ def _copy_bundle(exchange: Exchange, destination: Path, *, allow_missing: bool) 
     return True
 
 
+def _refuse_path(reason: str, name: str) -> NoReturn:
+    print(f"{reason}: {name!r}", file=sys.stderr, flush=True)
+    raise DispatchError(reason)
+
+
 def _check_result_paths(target: Target, staging: Path, tip: str) -> list[Path]:
     diff = _checked(staging, "diff", "--raw", "--no-renames", "-z", target.commit, tip, failure="could not check contained result paths", isolated=True)
     fields = diff.split("\0")[:-1]
@@ -236,10 +244,13 @@ def _check_result_paths(target: Target, staging: Path, tip: str) -> list[Path]:
     worktree = target.worktree
     for header, name in zip(fields[::2], fields[1::2], strict=True):
         _, mode, _, _, status = header.split()
-        if name.split("/", 1)[0].rstrip(" .").casefold() == ".legion":
-            raise DispatchError(f"contained result changes a Legion path: {name}")
+        parts = name.split("/")
+        if parts[0].rstrip(" .").casefold() == ".legion":
+            _refuse_path("contained result changes a Legion path", name)
+        if any(re.search(r"~\d", part) for part in parts):
+            _refuse_path("contained result changes a path with a short name", name)
         if mode == "120000":
-            raise DispatchError(f"contained result adds or changes a symbolic link: {name}")
+            _refuse_path("contained result adds or changes a symbolic link", name)
         if status == "D":
             deleted.add(worktree / name)
         else:
@@ -251,7 +262,7 @@ def _check_result_paths(target: Target, staging: Path, tip: str) -> list[Path]:
     if added:
         ignored = _git(worktree, "check-ignore", "--no-index", "-z", "--stdin", input="\0".join([*added, ""]))
         if ignored.returncode == 0:
-            raise DispatchError("contained result adds a path ignored by the host worktree")
+            _refuse_path("contained result adds a path ignored by the host worktree", ignored.stdout.split("\0", 1)[0])
         if ignored.returncode != 1:
             raise DispatchError("could not check contained result paths against host Git ignore rules")
     paths = []
@@ -260,9 +271,9 @@ def _check_result_paths(target: Target, staging: Path, tip: str) -> list[Path]:
         # Git can replace a deleted tracked file with a directory. Walk links up to that file.
         existing = next((parent for parent in path.parents if parent in deleted), path)
         if not _home.is_under(path, worktree) or not _home.owner_path_safe(existing, worktree) or (existing == path and path.exists()):
-            raise DispatchError(f"contained result would overwrite an existing checkout path: {name}")
+            _refuse_path("contained result would overwrite an existing checkout path", name)
         if any(parent.is_file() for parent in existing.parents if _home.is_under(parent, worktree)):
-            raise DispatchError(f"contained result needs a directory at an existing checkout file: {name}")
+            _refuse_path("contained result needs a directory at an existing checkout file", name)
         paths.append(path)
     return paths
 

@@ -129,20 +129,11 @@ A Contained account is Claude Code or Codex with `"guest": true`, a file-backed 
 
 The request and receipt paths stay on the host. Admission renders the plan with guest paths and records the clean target and full commit. Each build uses `/work/runs/<token>/repo`, a read-only `brief.md`, and writable `out/report.md` under the run folder. Its sole host bind mount is the selected account at `/member/account`. Reviews use short-lived containers with a read-only `/work/repo` and `/work/in/brief.md`, writable `/work/out`, and the selected account. Startup checks the container ID, image, user, labels, exact mounts, capabilities, ports and attached networks before exec and then checks the stock guest executable. Reuse checks the same profile on the stopped container before starting it with `docker start`.
 
-After an unstopped build exits zero, Legion packages changed `refs/heads/legion-result` commits into `out/result.bundle`, excluding objects reachable from the admitted commit. Legion stages the output and removes the guest run folder on success, then stops the container before reading the staged archive and importing the bundle. Import requires the admitted clean target and refuses new ignored paths, changes under `.legion/`, and changed files with Git filters. Exchange diagnostics go to the run log and the journal records a fixed reason. Claude Code and Codex session IDs must have UUID format. Standard fallback and resume fields keep their meanings.
+After an unstopped build exits zero, Legion packages changed `refs/heads/legion-result` commits into `out/result.bundle`, excluding objects reachable from the admitted commit. Legion stages the output and removes the guest run folder on success, then stops the container before reading the staged archive and importing the bundle. Import requires the admitted clean target and refuses new ignored paths, changes under `.legion/`, changed files with Git filters, and changes to paths with `~` followed by a digit in any component. Exchange diagnostics go to the run log and the journal records a fixed reason. Legion takes the first reported Codex session ID and reads Claude Code session IDs from the JSON stream. Guest session IDs must have UUID format. Standard fallback and resume fields keep their meanings.
 
 The journal records a cleanup obligation before startup, which has a 60-second limit. A stopped idle build container belongs to a repository and selected account and serves one run at a time. An idle timer using `containedIdleSeconds` in the project settings (default 1800), `legion stop-container <id>`, update and uninstall remove idle containers. A changed definition, image or failed inspection causes replacement, and Legion discards the container after a failed run or runner loss. Pending cleanup on the recorded engine reserves the account and can block closure, update or uninstall. For permanent engine loss use `legion forget-container <id> --engine-gone`. Guardian conduct requires Standard.
 
-Treat the imported branch as untrusted code, review the diff before running it on the host, and run member reviews in Contained.
-The warm home, caches, uv environment and guest account folder can affect later runs, so use a separate guest account for each repository and for reviews.
-Keep the guest flag on these accounts and sign in to them only inside Contained.
-The Docker bridge can reach private services, the LAN, the host gateway and metadata endpoints depending on the host network.
-Legion trusts the host Git and Docker executables it finds by name.
-The base image is pinned by digest, while image builds use the latest released coding CLIs and resolve uv and apt packages without pins.
-Expanded Git bundles, logs and the output tar stream can exhaust host resources, and Legion sets no container memory or process limits.
-Retire the task worktree after a lost build because a runner can die partway through updating it.
-Treat run logs as sensitive and use revocable guest logins, since the guest can print or send its credentials.
-Choose a folder dedicated to the guest account, since Legion checks the path to it and leaves links inside it uninspected.
+See [Contained risks](docs/reference.md#contained-risks) in the reference.
 
 The journal at `<home>/.legion/dispatch.sqlite3` keeps one row per reservation, including startup failures. The MCP call returns refusal reasons to the caller.
 

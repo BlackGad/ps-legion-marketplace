@@ -58,13 +58,13 @@ class LaunchResult:
     stop_reason: str | None
 
 
-# Copies what the account's program prints to ours unchanged, and keeps the last session id it printed.
+# Copies what the account's program prints to ours unchanged, and keeps the first session id it printed.
 def _copy(stream: IO[bytes], sink: IO[bytes], session: list[str]) -> None:
     for line in stream:
         sink.write(line)
         sink.flush()
-        if session_id := reported_session_id(line.decode("utf-8", errors="replace")):
-            session[:] = [session_id]
+        if not session and (session_id := reported_session_id(line.decode("utf-8", errors="replace"))):
+            session.append(session_id)
 
 
 # A terminal stays attached to the program itself; a redirected stream passes through legion, which reads the session id from it.
@@ -162,8 +162,7 @@ def _finish_session(child: "subprocess.Popen[bytes]", home: Path, agent: Agent, 
             sys.stdout.buffer.write((result if result.endswith("\n") else result + "\n").encode("utf-8"))
             sys.stdout.buffer.flush()
         reported = claude_stream.session_id
-        if reported and (not agent.guest or valid_session_id(reported)):
-            session_id = reported
+        session_id = reported if reported and (not agent.guest or valid_session_id(reported)) else None
         reading = claude_stream.reading
     elif read_codex_usage and session_id:
         folder = home_path(agent.config_dir, home)
