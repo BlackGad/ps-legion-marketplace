@@ -172,6 +172,7 @@ def test_import_refuses_a_locked_host_ref_without_modifying_checkout(worktree: P
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows sharing modes can block the checkout while allowing reads")
 @pytest.mark.parametrize("blocked", ["checkout file", "ref file"])
 def test_failed_checkout_or_ref_commit_restores_host(worktree: Path, blocked: str) -> None:
+    assert sys.platform == "win32"
     tracked = worktree / "z-locked.txt"
     tracked.write_text("host data\n", encoding="utf-8")
     git(worktree, "add", ".")
