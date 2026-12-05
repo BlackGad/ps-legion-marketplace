@@ -122,6 +122,10 @@ def member(id: str, token: str, commit: str, name: str, email: str) -> None:
     later = state / "later-session"
     if later.is_file():
         print(f"session id: {later.read_text(encoding='utf-8')}", file=sys.stderr, flush=True)
+    for name, stream in (("emit-out", sys.stdout), ("emit-err", sys.stderr)):
+        if (state / name).exists():
+            stream.write((state / name).read_text(encoding="utf-8"))
+            stream.flush()
     (state / "member-entered").touch()
     wait_for_release("hold-member")
     (out / "report.md").write_text("guest report\n", encoding="utf-8")

@@ -167,6 +167,10 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
         "output = json.dumps(record)\n"
         f'print(json.dumps(dict(type="result", result=output, session_id={SESSION!r})) if tool == "claude" else output, flush=True)\n'
         f'print("session id: {SESSION}", file=sys.stderr, flush=True)\n'
+        'for name, stream in (("emit-out", sys.stdout), ("emit-err", sys.stderr)):\n'
+        "    if (temp / name).exists():\n"
+        '        stream.write((temp / name).read_text(encoding="utf-8"))\n'
+        "        stream.flush()\n"
         "for _ in range(1500):\n"
         '    if not (temp / "hold").exists():\n'
         "        break\n"

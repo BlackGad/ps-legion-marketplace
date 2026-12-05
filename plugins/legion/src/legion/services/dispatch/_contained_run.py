@@ -90,6 +90,7 @@ class Guest:
             "HOME": "/home/member",
             "LEGION_ROLE": "member",
             "LEGION_CONTAINED": "1",
+            "TZ": "UTC",
             "LEGION_TASK": self.paths.brief,
             "LEGION_HOME": "/home/member",
             "UV_PROJECT_ENVIRONMENT": "/home/member/.legion-venv",
