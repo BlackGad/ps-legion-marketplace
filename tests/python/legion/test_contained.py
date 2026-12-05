@@ -540,6 +540,9 @@ def test_contained_second_build_reuses_its_account_container(dispatch: DispatchB
     assert second.returncode == 0, second.stdout
     calls = containers.calls()[first_calls:]
     assert not any(call[:2] == ["devcontainer", "up"] for call in calls)
+    operations = [call[3] for call in calls if call[:2] == ["docker", "--host"]]
+    assert operations.count("start") == operations.count("stop") == 1
+    assert operations.index("inspect") < operations.index("start") < operations.index("exec") < operations.index("stop")
     assert not containers.builds()[1:]
     second_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     assert second_member["container"] == first_member["container"]
@@ -550,7 +553,7 @@ def test_contained_second_build_reuses_its_account_container(dispatch: DispatchB
     assert (dispatch.temp / "second.md").read_text(encoding="utf-8") == "guest report\n"
 
 
-@pytest.mark.parametrize("reason", ["new-image", "changed-mount", "missing", "new-account-folder"])
+@pytest.mark.parametrize("reason", ["new-image", "changed-mount", "extra-network", "changed-profile", "running", "missing", "new-account-folder"])
 def test_contained_replaces_an_unusable_warm_container(dispatch: DispatchBench, containers: Containers, reason: str) -> None:
     agent = configure_guest(dispatch)
     dispatch.start("first", account="claude-g")
@@ -561,9 +564,16 @@ def test_contained_replaces_an_unusable_warm_container(dispatch: DispatchBench, 
         data = json.loads(image.read_text(encoding="utf-8"))
         data["Id"] = "sha256:" + "ab" * 32
         image.write_text(json.dumps(data), encoding="utf-8")
-    elif reason == "changed-mount":
+    elif reason in {"changed-mount", "extra-network", "changed-profile", "running"}:
         data = json.loads(old.read_text(encoding="utf-8"))
-        data["Mounts"][0]["RW"] = False
+        if reason == "changed-mount":
+            data["Mounts"][0]["RW"] = False
+        elif reason == "extra-network":
+            data["NetworkSettings"]["Networks"]["sibling"] = {}
+        elif reason == "changed-profile":
+            data["HostConfig"]["CapDrop"] = []
+        else:
+            data["State"]["Running"] = True
         old.write_text(json.dumps(data), encoding="utf-8")
     elif reason == "missing":
         old.unlink()
@@ -738,6 +748,18 @@ def test_contained_checks_the_guest_tool_without_running_it(dispatch: DispatchBe
     assert list(containers.state.glob("*.container")) == []
 
 
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_contained_does_not_record_an_invalid_guest_session(dispatch: DispatchBench, containers: Containers, tool: str) -> None:
+    agent = configure_guest(dispatch, tool=tool)
+    (containers.state / "invalid-session").write_text(f"{SESSION}-invalid", encoding="utf-8")
+    dispatch.start("boxed", account=agent.id)
+    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
+    row = _journal.get(dispatch.home, "boxed")
+    assert row is not None
+    assert row["session_id"] is None
+    dispatch.refuse("again", "cannot resume", account=agent.id, resume="boxed")
+
+
 def test_contained_preserves_tool_failure_and_does_not_import(dispatch: DispatchBench, containers: Containers) -> None:
     configure_guest(dispatch)
     (containers.state / "fail-member").touch()
@@ -749,6 +771,23 @@ def test_contained_preserves_tool_failure_and_does_not_import(dispatch: Dispatch
     assert (dispatch.temp / "boxed.md").is_file()
     assert not any("git" in call for call in containers.calls())
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
+    assert not list(containers.state.glob("*.container"))
+    (containers.state / "fail-member").unlink()
+    dispatch.start("again", account="claude-g")
+    assert dispatch.wait("again", CONTAINED_WAIT).returncode == 0
+    assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 2
+
+
+def test_contained_stop_failure_prevents_host_collection(dispatch: DispatchBench, containers: Containers) -> None:
+    configure_guest(dispatch)
+    (containers.state / "fail-stop").touch()
+    dispatch.start("boxed", account="claude-g")
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
+    assert result.returncode == 1, result.stdout
+    assert "could not stop" in result.stdout
+    assert not (dispatch.temp / "boxed.md").exists()
+    assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
+    assert not list(containers.state.glob("*.container"))
 
 
 def test_contained_refuses_hardlinked_guest_report(dispatch: DispatchBench, containers: Containers) -> None:
@@ -757,7 +796,9 @@ def test_contained_refuses_hardlinked_guest_report(dispatch: DispatchBench, cont
     dispatch.start("boxed", account="claude-g")
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     assert result.returncode == 1, result.stdout
-    assert "bounded regular file" in result.stdout
+    assert "the Contained exchange failed" in result.stdout
+    assert "bounded regular file" not in result.stdout
+    assert "bounded regular file" in (dispatch.temp / "boxed.md.log").read_text(encoding="utf-8")
     assert not (dispatch.temp / "boxed.md").exists()
     assert list(containers.state.glob("*.container")) == []
 
@@ -970,7 +1011,7 @@ def test_resume_across_levels_is_refused(dispatch: DispatchBench) -> None:
     dispatch.refuse("next", "cannot resume", resume="plain")
 
 
-def test_rejected_and_repeated_requests_build_nothing(dispatch: DispatchBench, containers: Containers) -> None:
+def test_rejected_and_repeated_requests_build_nothing(containers: Containers, dispatch: DispatchBench) -> None:
     configure_guest(dispatch)
     dispatch.refuse("other-thread", "overseer lease", account="claude-g", thread="another-thread")
     dispatch.refuse("not-guest", "not a guest account", account="claude-a")
@@ -979,6 +1020,7 @@ def test_rejected_and_repeated_requests_build_nothing(dispatch: DispatchBench, c
     assert len(containers.builds()) == 1
     assert dispatch.start("boxed", account="claude-g")["skip"]
     assert len(containers.builds()) == 1
+    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
 
 
 def test_invalid_project_file_stops_a_repeat_too(dispatch: DispatchBench) -> None:
@@ -1042,6 +1084,18 @@ def test_setup_and_install_never_run_the_host_cli_on_a_guest_folder(lifecycle: L
     lifecycle.install()
     assert sorted(path.name for path in guest_folder.iterdir()) == []
     assert (lifecycle.account("claude") / "fake-cli.log").exists()
+
+
+def test_explicit_setup_refuses_a_guest_account(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    lifecycle.add("claude")
+    agent = guest(lifecycle.home)
+    data = json.loads(lifecycle.settings.read_text(encoding="utf-8"))
+    data["agents"].append(agent.model_dump(by_alias=True, exclude_none=True))
+    lifecycle.settings.write_text(json.dumps(data), encoding="utf-8")
+    result = lifecycle.invoke("add", "claude", "--id", agent.id, "--source", str(lifecycle.source), "--yes", code=1)
+    assert "Contained members only" in result.output
+    assert not (Path(agent.config_dir) / "fake-cli.log").exists()
 
 
 def test_host_launch_of_a_guest_account_is_refused(dispatch: DispatchBench) -> None:

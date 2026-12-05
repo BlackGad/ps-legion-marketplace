@@ -92,6 +92,45 @@ def test_independent_clone_and_checked_out_fast_forward(worktree: Path) -> None:
     assert (worktree / ".legion/temp/host-only.txt").read_text(encoding="utf-8") == "host"
 
 
+@pytest.mark.parametrize("name", ["ignored.txt", ".legion/configuration/example.txt", "local-cache/new.txt"])
+def test_import_refuses_new_ignored_or_legion_paths(worktree: Path, name: str) -> None:
+    if name.startswith("local-cache/"):
+        git(worktree, "config", "core.excludesFile", str(worktree.parent / "excludes"))
+        (worktree.parent / "excludes").write_text("/local-cache/\n", encoding="utf-8")
+        (worktree / "local-cache").mkdir()
+    target, exchange = stage(worktree)
+    (exchange.repo / name).parent.mkdir(parents=True, exist_ok=True)
+    commit_result(exchange.repo, name)
+    git(exchange.repo, *_contained_git.result_bundle_args(target.commit, destination=str(exchange.out / "result.bundle")))
+    before = host_state(worktree)
+    with pytest.raises(DispatchError, match=r"ignored|Legion"):
+        _contained_git.import_result(target, exchange)
+    assert host_state(worktree) == before
+    assert not (worktree / name).exists()
+
+
+def test_import_can_replace_a_tracked_file_with_a_directory(worktree: Path) -> None:
+    target, exchange = stage(worktree)
+    git(exchange.repo, "rm", "tracked.txt")
+    (exchange.repo / "tracked.txt").mkdir()
+    tip = commit_result(exchange.repo, "tracked.txt/example.txt")
+    git(exchange.repo, *_contained_git.result_bundle_args(target.commit, destination=str(exchange.out / "result.bundle")))
+    assert _contained_git.import_result(target, exchange) == tip
+    assert (worktree / "tracked.txt/example.txt").is_file()
+
+
+def test_import_rechecks_host_filters_for_changed_files(worktree: Path) -> None:
+    target, exchange = stage(worktree)
+    commit_result(exchange.repo)
+    git(exchange.repo, *_contained_git.result_bundle_args(target.commit, destination=str(exchange.out / "result.bundle")))
+    attributes = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/attributes"))
+    attributes.write_text("tracked.txt filter=example\n", encoding="utf-8")
+    before = host_state(worktree)
+    with pytest.raises(DispatchError, match="Git filters"):
+        _contained_git.import_result(target, exchange)
+    assert host_state(worktree) == before
+
+
 @pytest.mark.parametrize("change", ["detached", "untracked", "staged", "unstaged", "sparse", "hidden", "signing", "submodule", "lfs"])
 def test_admission_refuses_unreproducible_build(worktree: Path, change: str) -> None:
     if change == "detached":

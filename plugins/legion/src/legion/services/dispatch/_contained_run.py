@@ -146,13 +146,18 @@ class Guest:
         with archive.open("rb") as source:
             self.transfer(self.helper("stage", self.target.commit, user="root", interactive=True), stdin=source, timeout=900)
 
-    def receive(self, bundle: bool) -> None:
+    def receive(self, bundle: bool, *, clean: bool) -> None:
         limits = {"report.md": MAX_REPORT_BYTES, "report.md.last.md": MAX_REPORT_BYTES}
         if bundle:
             limits[_contained_git.RESULT_BUNDLE] = MAX_BUNDLE_BYTES
         archive = self.exchange.root / "output.tar"
         with archive.open("xb") as target:
             self.transfer(self.helper("collect", *limits), stdout=target)
+        if clean:
+            self.transfer(self.helper("cleanup"))
+            self.transfer(self.helper("discard", user="root"))
+        # Treat the archive as guest data and open it only after Docker has stopped its writers.
+        self.stop()
         try:
             with tarfile.open(archive, "r:") as incoming:
                 for entry in incoming:
@@ -182,11 +187,13 @@ class Guest:
             raise SecurityError("the Contained exchange did not finish") from None
         if result.returncode:
             detail = " ".join(result.stderr.decode("utf-8", "replace").split())[-300:]
-            raise SecurityError(f"the Contained exchange failed: {detail}")
+            print(detail, file=sys.stderr, flush=True)
+            raise SecurityError("the Contained exchange failed")
 
-    def clean_run(self) -> None:
-        self.transfer(self.helper("cleanup"))
-        self.transfer(self.helper("discard", user="root"))
+    def stop(self) -> None:
+        command = self.owner.docker_command("stop", "--time", "0", self.id)
+        if _contained.run(command, env=self.owner.environment()).exit_code:
+            raise SecurityError("Docker could not stop the Contained container")
 
 
 def _render(root: Path, image: str, mounts: tuple[Mount, ...], *, workspace: str = GUEST_REPO) -> None:
@@ -265,6 +272,8 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
         reused = _reuse(home, id, launch, repo, account, mounts) if paths.token else None
         if reused:
             owner, container_id, previous = reused
+            if _contained.run(owner.docker_command("start", container_id), env=owner.environment()).exit_code:
+                raise SecurityError("Docker could not start the idle Contained container")
         else:
             previous = None
             try:
@@ -281,7 +290,6 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
             guest.stage(previous)
         yield guest
         if guest.reusable and not _stop_event.stop_raised(home, launch_id=launch["launch_id"]):
-            guest.clean_run()
             spawn_detached(
                 [sys.executable, "-I", "-B", "-m", "legion.services.dispatch._contained_up", str(home), id, "idle"],
                 cwd=home.parent,
@@ -318,7 +326,7 @@ def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, account: Pat
             if deadline > time.time() and compatible:
                 container_id = previous["container_id"]
                 try:
-                    verify(owner, container_id, launch["image"], mounts, warm=launch["warm_key"], quick=True)
+                    verify(owner, container_id, launch["image"], mounts, warm=launch["warm_key"], running=False)
                 except SecurityError:
                     pass
                 else:

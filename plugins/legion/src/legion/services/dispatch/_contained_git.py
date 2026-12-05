@@ -231,19 +231,37 @@ def _check_result_paths(target: Target, staging: Path, tip: str) -> list[Path]:
     diff = _checked(staging, "diff", "--raw", "--no-renames", "-z", target.commit, tip, failure="could not check contained result paths", isolated=True)
     fields = diff.split("\0")[:-1]
     added = []
+    changed = []
+    deleted = set()
+    worktree = target.worktree
     for header, name in zip(fields[::2], fields[1::2], strict=True):
         _, mode, _, _, status = header.split()
+        if name.split("/", 1)[0].rstrip(" .").casefold() == ".legion":
+            raise DispatchError(f"contained result changes a Legion path: {name}")
         if mode == "120000":
             raise DispatchError(f"contained result adds or changes a symbolic link: {name}")
+        if status == "D":
+            deleted.add(worktree / name)
+        else:
+            changed.append(name)
         if status == "A":
             added.append(name)
-    _check_filters(target.worktree, "\0".join([*added, ""]))
+    if changed:
+        _check_filters(worktree, "\0".join([*changed, ""]))
+    if added:
+        ignored = _git(worktree, "check-ignore", "--no-index", "-z", "--stdin", input="\0".join([*added, ""]))
+        if ignored.returncode == 0:
+            raise DispatchError("contained result adds a path ignored by the host worktree")
+        if ignored.returncode != 1:
+            raise DispatchError("could not check contained result paths against host Git ignore rules")
     paths = []
     for name in added:
-        path = target.worktree / name
-        if not _home.is_under(path, target.worktree) or not _home.owner_path_safe(path, target.worktree) or path.exists():
+        path = worktree / name
+        # Git can replace a deleted tracked file with a directory. Walk links up to that file.
+        existing = next((parent for parent in path.parents if parent in deleted), path)
+        if not _home.is_under(path, worktree) or not _home.owner_path_safe(existing, worktree) or (existing == path and path.exists()):
             raise DispatchError(f"contained result would overwrite an existing checkout path: {name}")
-        if any(parent.is_file() for parent in path.parents if _home.is_under(parent, target.worktree)):
+        if any(parent.is_file() for parent in existing.parents if _home.is_under(parent, worktree)):
             raise DispatchError(f"contained result needs a directory at an existing checkout file: {name}")
         paths.append(path)
     return paths
@@ -254,7 +272,8 @@ def _restore_checkout(target: Target, index: Path, original_index: bytes, added:
     try:
         _checked(target.worktree, "read-tree", "--reset", "-u", target.commit, failure=failure)
         for path in added:
-            path.unlink(missing_ok=True)
+            if path.is_file():
+                path.unlink()
         for folder in sorted(directories, key=lambda path: len(path.parts), reverse=True):
             if directories[folder]:
                 folder.mkdir(parents=True, exist_ok=True)

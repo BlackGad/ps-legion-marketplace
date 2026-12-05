@@ -152,7 +152,7 @@ class Owner:
         return ids
 
 
-def _closed_profile(host: dict[str, object], ports: dict[str, object]) -> bool:
+def _closed_profile(host: dict[str, object], network: dict[str, object]) -> bool:
     forbidden = ("Privileged", "CapAdd", "Devices", "DeviceRequests", "DeviceCgroupRules", "PortBindings", "PublishAllPorts", "VolumesFrom", "Tmpfs", "GroupAdd", "Links")
     return (
         not any(host.get(name) for name in forbidden)
@@ -164,11 +164,14 @@ def _closed_profile(host: dict[str, object], ports: dict[str, object]) -> bool:
         and host.get("UTSMode") in ("", "private")
         and host.get("UsernsMode") in ("", "private")
         and host.get("CgroupnsMode") in ("", "private")
+        and isinstance(ports := network["Ports"] or {}, dict)
         and not any(ports.values())
+        and isinstance(attached := network["Networks"], dict)
+        and set(attached) <= {"bridge"}
     )
 
 
-def verify(owner: Owner, id: str, image: str, mounts: tuple[Mount, ...], *, warm: str = "", quick: bool = False) -> None:
+def verify(owner: Owner, id: str, image: str, mounts: tuple[Mount, ...], *, warm: str = "", running: bool = True) -> None:
     owner.require_engine()
     checked = _contained.run(owner.docker_command("inspect", "--type", "container", id), env=owner.environment())
     if checked.exit_code:
@@ -178,15 +181,14 @@ def verify(owner: Owner, id: str, image: str, mounts: tuple[Mount, ...], *, warm
         config = container["Config"]
         labels = config["Labels"] or {}
         actual = container["Mounts"]
-        running = container["State"]["Running"] is True
         matches = (
             container["Id"] == id
             and labels.get(OWNER_LABEL) == owner.token
             and labels.get(WARM_LABEL, "") == warm
             and container["Image"] == image
             and config["User"] == GUEST_USER
-            and running
-            and (quick or _closed_profile(container["HostConfig"], container["NetworkSettings"]["Ports"] or {}))
+            and container["State"]["Running"] is running
+            and _closed_profile(container["HostConfig"], container["NetworkSettings"])
             and len(actual) == len(mounts)
             and all(any(mount.matches(entry) for entry in actual) for mount in mounts)
         )

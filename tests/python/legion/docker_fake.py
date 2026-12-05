@@ -56,7 +56,7 @@ def up() -> None:
             "CgroupnsMode": "private",
         },
         "State": {"Running": True},
-        "NetworkSettings": {"Ports": {}},
+        "NetworkSettings": {"Ports": {}, "Networks": {"bridge": {}}},
         "Mounts": [mount(item) for item in [config["workspaceMount"], *config["mounts"]]],
     }
     assert record["Image"] == image["Id"]
@@ -117,8 +117,10 @@ def member(*, warm: list[str] | None = None) -> None:
         json.dumps({"argv": args, "stdin": stdin.decode("utf-8"), "brief": brief.read_text(encoding="utf-8"), "mounts": record["Mounts"], "container": id, "workdir": workdir}),
         encoding="utf-8",
     )
-    print(json.dumps({"type": "result", "session_id": SESSION, "result": "guest fallback"}) if tool.endswith("/claude") else "guest stdout", flush=True)
-    print(f"session id: {SESSION}", file=sys.stderr, flush=True)
+    invalid = state / "invalid-session"
+    session = invalid.read_text(encoding="utf-8") if invalid.exists() else SESSION
+    print(json.dumps({"type": "result", "session_id": session, "result": "guest fallback"}) if tool.endswith("/claude") else "guest stdout", flush=True)
+    print(f"session id: {session}", file=sys.stderr, flush=True)
     (state / "member-entered").touch()
     wait_for_release("hold-member")
     (out / "report.md").write_text("guest report\n", encoding="utf-8")
@@ -220,6 +222,15 @@ elif args[:1] == ["build"]:
     (state / value("--tag").replace(":", "-")).touch()
 elif args[:1] == ["inspect"]:
     inspect()
+elif args[:1] in (["start"], ["stop"]):
+    operation, id = args[0], args[-1]
+    path = state / f"{id}.container"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if (state / f"fail-{operation}").exists():
+        raise SystemExit(1)
+    assert record["State"]["Running"] == (operation == "stop")
+    record["State"]["Running"] = operation == "start"
+    path.write_text(json.dumps(record), encoding="utf-8")
 elif args[:1] == ["ps"]:
     label, token = value("--filter").removeprefix("label=").split("=", 1)
     for path in state.glob("*.container"):

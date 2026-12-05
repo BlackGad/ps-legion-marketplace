@@ -80,7 +80,7 @@ def run_dispatch(home: Path, id: str) -> int:
                     )
                 exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
                 bundle = _guest_bundle(guest, exit_code, reason)
-                _finish_warm_guest(guest, request, repo, bundle, reason)
+                _finish_guest(guest, request, repo, bundle, exit_code, reason)
             if agent.tool == "codex" and session_id and (reading := codex.member_reading(folder, session_id, begun)):
                 save_reading(home, agent, *reading)
             if not guest.paths.token:
@@ -142,11 +142,14 @@ def _collect_contained(guest: _contained_run.Guest, request: _contained_run.Reco
             _contained_git.import_result(guest.target, guest.exchange)
 
 
-def _finish_warm_guest(guest: _contained_run.Guest, request: _contained_run.RecordedRequest, repo: Path, bundle: bool | SecurityError, reason: str | None) -> None:
-    if guest.paths.token and not reason:
-        guest.receive(bundle is True)
-        _collect_contained(guest, request, repo, bundle)
-        guest.reusable = True
+def _finish_guest(guest: _contained_run.Guest, request: _contained_run.RecordedRequest, repo: Path, bundle: bool | SecurityError, exit_code: int, reason: str | None) -> None:
+    if not guest.paths.token or reason:
+        guest.stop()
+        return
+    reusable = exit_code == 0 and not isinstance(bundle, SecurityError)
+    guest.receive(bundle is True, clean=reusable)
+    _collect_contained(guest, request, repo, bundle)
+    guest.reusable = reusable
 
 
 def _discard_staging(root: Path, worktree: Path) -> None:

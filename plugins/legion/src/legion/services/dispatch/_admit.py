@@ -31,6 +31,7 @@ from legion.core._settings_models import (
     Agent,
     ProjectSettings,
 )
+from legion.services.accounts._account_command import valid_session_id
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
 from legion.services.dispatch import (
@@ -365,7 +366,15 @@ def _reserve_and_spawn(
     if request.resume:
         prior = _journal.get(home, request.resume)
         previous = json.loads(prior["launch"]) if prior else {}
-        if prior is None or not session or prior["session_id"] != session or prior["worktree_key"] != key or previous.get("fingerprint") != bound_account or _recorded_level(previous) != level:
+        if (
+            prior is None
+            or not session
+            or (level == "contained" and not valid_session_id(session))
+            or prior["session_id"] != session
+            or prior["worktree_key"] != key
+            or previous.get("fingerprint") != bound_account
+            or _recorded_level(previous) != level
+        ):
             raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account and worktree")
     report, stdout, log, fallback = _outputs(home, request, plan, guest)
     (reading,) = limits(home, [request.account], ping=False)

@@ -27,7 +27,7 @@ from legion.core._run import (
     is_member,
 )
 from legion.core._settings_models import Agent
-from legion.services.accounts._account_command import account_command, reported_session_id
+from legion.services.accounts._account_command import account_command, reported_session_id, valid_session_id
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.foundry.copilot import write_provider
@@ -161,7 +161,9 @@ def _finish_session(child: "subprocess.Popen[bytes]", home: Path, agent: Agent, 
             result = claude_stream.result
             sys.stdout.buffer.write((result if result.endswith("\n") else result + "\n").encode("utf-8"))
             sys.stdout.buffer.flush()
-        session_id = claude_stream.session_id or session_id
+        reported = claude_stream.session_id
+        if reported and (not agent.guest or valid_session_id(reported)):
+            session_id = reported
         reading = claude_stream.reading
     elif read_codex_usage and session_id:
         folder = home_path(agent.config_dir, home)

@@ -706,6 +706,20 @@ def test_repeat_knowledge_setup_reports_the_hub_and_pinned_wiki_already_done(kno
     assert all("list" in args for args in calls(log)[before:])
 
 
+def test_knowledge_update_skips_guest_accounts(knowledge_ready: Lifecycle) -> None:
+    env = knowledge_ready
+    env.install()
+    folder = env.home / ".legion/agents/claude-g"
+    folder.mkdir()
+    settings = read_json(env.settings)
+    settings["agents"].append({"id": "claude-g", "tool": "claude", "configDir": str(folder), "guest": True})
+    env.settings.write_text(json.dumps(settings), encoding="utf-8")
+    env.publish_update()
+    result = env.invoke("update", answer="y\n")
+    assert "claude-g knowledge" not in result.output
+    assert not (folder / "fake-cli.log").exists()
+
+
 @pytest.mark.parametrize("missing", [None, "legion", "wiki"], ids=["ready", "legion-missing", "wiki-missing"])
 def test_status_after_version_change_reports_pending_work(knowledge_ready: Lifecycle, missing: str | None) -> None:
     lifecycle = knowledge_ready
