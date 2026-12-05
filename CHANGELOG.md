@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.35.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.34.0...v0.35.0) (2026-12-05)
+
+
+### Features
+
+* **memory:** remember facts where every tool reads them ([#187](https://github.com/BlackGad/ps-legion-marketplace/issues/187)) ([07dcaf4](https://github.com/BlackGad/ps-legion-marketplace/commit/07dcaf43d5e9a32a244fd7ac29aba6364395b0e1))
+* **overseer:** re-plan when work drifts past its expected time ([#189](https://github.com/BlackGad/ps-legion-marketplace/issues/189)) ([b4403ce](https://github.com/BlackGad/ps-legion-marketplace/commit/b4403ce3161a775b7745ede4cc1325fb11ac636b))
+
 ## [0.34.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.33.0...v0.34.0) (2026-12-05)
 
 
