@@ -37,18 +37,21 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     # A missing or non-boolean guard allows, so only an explicit first stop can block.
     if event.get("stop_hook_active") is not False or event.get("agent_id"):
         return {}
+    # Launch markers come first: a session Legion did not launch never makes the hook read repository files.
+    launch_id = environment.get(LAUNCH_ID, "")
+    launch = read_guardian_launch(home, launch_id)
+    if launch is None or stop_raised(home, launch_id=launch_id):
+        return {}
     cwd = event.get("cwd")
     repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
+    # Only the session Legion launched for this repository is held, and not while its launch is shutting down.
+    if not same_path(launch.repo, resolve_directory(repo)):
+        return {}
     session = event.get("session_id")
     holder = _lease.state(repo, codex_thread=session if isinstance(session, str) else "")
     if holder.state != "yours" or holder.lease is None:
         return {}
     if event.get("hook_event_name") != TURN_END_EVENT.get(holder.lease.tool):
-        return {}
-    # Only the session Legion launched for this repository is held, and not while its launch is shutting down.
-    launch_id = environment.get(LAUNCH_ID, "")
-    launch = read_guardian_launch(home, launch_id)
-    if launch is None or not same_path(launch.repo, resolve_directory(repo)) or stop_raised(home, launch_id=launch_id):
         return {}
     remaining = deadline - time.monotonic()
     if remaining <= 0:

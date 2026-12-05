@@ -350,7 +350,7 @@ A hook at session start gives the session context for its mode:
 
 A session you start yourself is never a legion member.
 
-When the overseer ends a turn while a run has no wait or an unclosed result, a turn-end hook (Claude Code `Stop`, Codex `Stop`, Copilot `agentStop`) holds the turn once and names the runs. The overseer then starts the waits or collects the results; nothing reaches you. The hook lets the turn end when it cannot tell, for example on a busy journal. Codex needs the one-time hook trust again after an update that adds it.
+When the overseer ends a turn while a run has no wait or an unclosed result, a turn-end hook (Claude Code `Stop`, Codex `Stop`, Copilot `agentStop`) holds the turn once and names the runs. The overseer then starts the waits or collects the results; nothing reaches you. The hook lets the turn end when it cannot tell, for example on a busy journal, under heavy load or when a path alias hides a run; then there is no reminder, never a wrong hold. It starts from the plugin folder with uv, not from a `legion` on PATH. Codex needs the one-time hook trust again after an update that adds it.
 
 If startup asks you to run the Legion installer, install the missing prerequisite and reopen the session. With knowledge on and a hub present, the overseer gets a topic list and sees `Legion baseline <id> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".` when it needs to import the shipped baseline.
 

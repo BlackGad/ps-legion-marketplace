@@ -6,7 +6,6 @@ import re
 import sys
 import time
 from collections.abc import Callable, Collection
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -172,7 +171,20 @@ def _wait_home(process: psutil.Process, explicit: str | None) -> Path:
     if home is None:
         raise LookupError("cannot determine the wait process home")
     path = Path(home)
-    return resolve_directory(path if path.is_absolute() else Path(process.cwd()) / path)
+    # Lexical on purpose: a path taken from another process is never resolved, so it cannot reach a link or a remote share.
+    return Path(os.path.normpath(path if path.is_absolute() else Path(process.cwd()) / path))
+
+
+def _owned_and_alive(process: psutil.Process) -> bool:
+    # An owner that cannot be read is not shown to be this user.
+    try:
+        if sys.platform == "win32":
+            mine = process.username().casefold() == psutil.Process().username().casefold()
+        else:
+            mine = process.uids().real == os.getuid()
+        return mine and process.is_running()
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return False
 
 
 def live_legion_waits(home: Path, ids: Collection[str], *, deadline: float) -> set[str]:
@@ -188,23 +200,16 @@ def live_legion_waits(home: Path, ids: Collection[str], *, deadline: float) -> s
         if name != "legion" and not PYTHON_NAME.fullmatch(name):
             continue
         try:
+            if not _owned_and_alive(process):
+                continue
             if not WINDOWS and process.status() == psutil.STATUS_ZOMBIE:
                 continue
             if match := _wait_arguments(_legion_arguments(process.cmdline())):
                 id, explicit_home = match
-                if id in ids and same_path(home, _wait_home(process, explicit_home)) and process.is_running():
+                if id in ids and same_path(home, _wait_home(process, explicit_home)):
                     waiting.add(id)
         except psutil.NoSuchProcess:
             continue
-        except psutil.AccessDenied:
-            # An unreadable candidate owned by this user could be a wait. If ownership is unreadable too, coverage is unknown.
-            with suppress(psutil.NoSuchProcess):
-                if sys.platform == "win32":
-                    same_user = process.username().casefold() == psutil.Process().username().casefold()
-                else:
-                    same_user = process.uids().real == os.getuid()
-                if same_user:
-                    raise
     return waiting
 
 

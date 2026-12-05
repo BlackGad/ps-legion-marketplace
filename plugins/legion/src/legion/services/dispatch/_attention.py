@@ -1,8 +1,10 @@
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._process import live_legion_waits
+from legion.core._settings_models import NAME_PATTERN
 from legion.services.dispatch._journal import (
     ACTIVE,
     TERMINAL,
@@ -12,6 +14,8 @@ from legion.services.dispatch._journal import (
 
 JOURNAL_BUSY_SECONDS = 0.25
 TIMEOUT = "dispatch attention check timed out"
+# Only an ID that looks like a dispatch ID goes into the reason; the journal is data, not a message.
+DISPATCH_ID = re.compile(NAME_PATTERN)
 
 
 @dataclass(frozen=True)
@@ -50,8 +54,11 @@ def attention_reason(found: Attention) -> str | None:
     actions = []
     for verb, ids in (("wait on", found.wait), ("collect", found.collect)):
         if ids:
-            noun = "run" if len(ids) == 1 else "runs"
-            actions.append(f"{verb} {noun} {', '.join(ids)}")
+            named = [id for id in ids if len(id) <= 64 and DISPATCH_ID.fullmatch(id)]
+            others = len(ids) - len(named)
+            names = [*named, f"{others} other{'s' if others > 1 else ''}"] if others else named
+            noun = "run" if len(ids) == 1 and not others else "runs"
+            actions.append(f"{verb} {noun} {', '.join(names)}")
     if not actions:
         return None
     reason = " and ".join(actions)
