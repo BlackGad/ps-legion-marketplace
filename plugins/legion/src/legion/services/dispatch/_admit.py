@@ -10,6 +10,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from uuid import uuid4
 from typing import Annotated, Literal
 
 from filelock import FileLock, Timeout
@@ -28,7 +29,13 @@ from legion.core._run import hidden_creation_flags, is_member, launch_environmen
 from legion.core._settings_models import NAME_PATTERN, Agent
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
-from legion.services.dispatch import _contained, _journal, _security
+from legion.services.dispatch import (
+    _contained,
+    _contained_git,
+    _journal,
+    _security,
+)
+from legion.services.dispatch._contained_engine import GUEST_BRIEF, GUEST_REPO, GUEST_REPORT
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.limits import AccountLimits, limits
@@ -98,8 +105,12 @@ def selected_account(home: Path, id: str) -> Agent | None:
     return next((agent for agent in _settings_io.load(home).agents if agent.id == id), None)
 
 
+def _account_folder(home: Path, agent: Agent) -> Path:
+    return _home.resolve_directory(_home.home_path(agent.config_dir, home))
+
+
 def fingerprint(home: Path, agent: Agent) -> list[str | None]:
-    folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
+    folder = _account_folder(home, agent)
     provider = hashlib.sha256(agent.provider.model_dump_json().encode("utf-8")).hexdigest() if agent.provider else None
     return [agent.tool, provider, os.path.normcase(str(folder))]
 
@@ -108,6 +119,7 @@ def member_environment(brief: Path) -> dict[str, str]:
     environment = launch_environment()
     environment.pop(LAUNCH_ID, None)
     environment.pop("CODEX_THREAD_ID", None)
+    environment.pop("LEGION_CONTAINED", None)
     environment.update(LEGION_ROLE="member", LEGION_TASK=str(brief))
     return environment
 
@@ -123,7 +135,7 @@ def _normalize(request: Request) -> Request:
     return request.model_copy(update=paths)
 
 
-def _plan(agent: Agent, request: Request, session: str | None) -> _Plan:
+def _plan(agent: Agent, request: Request, session: str | None, *, contained: bool) -> _Plan:
     script = PLUGIN_ROOT / "skills" / f"legion-{agent.tool}" / "plan.py"
     if not script.is_file():
         raise _RefusalError(f"{agent.tool} plan is missing")
@@ -131,6 +143,8 @@ def _plan(agent: Agent, request: Request, session: str | None) -> _Plan:
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     payload = request.model_dump(mode="json", include={"brief", "report", "worktree", "model"})
+    if contained:
+        payload.update(brief=GUEST_BRIEF, report=GUEST_REPORT, worktree=GUEST_REPO)
     payload["resume"] = session
     failure = f"{agent.tool} plan failed"
     try:
@@ -198,7 +212,7 @@ def review_unchanged(worktree: Path, commit: str) -> bool:
     return head.returncode == 0 and head.stdout.strip() == commit and status.returncode == 0 and not status.stdout
 
 
-def _check_worktree(home: Path, request: Request, key: str) -> str | None:
+def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) -> str | None:
     top, common, git_dir = _git_dirs(request.worktree)
     if not _home.same_path(top, request.worktree):
         raise _RefusalError(f"{request.worktree} is not the Git worktree root")
@@ -207,7 +221,7 @@ def _check_worktree(home: Path, request: Request, key: str) -> str | None:
         raise _RefusalError(f"{request.worktree} is not a worktree of {request.repo}")
     if request.mode == "build" and _home.same_path(git_dir, common):
         raise _RefusalError("builds run in a linked worktree; create one with git worktree add")
-    _journal.reconcile(home)
+    _journal.reconcile(home, recover_contained=contained)
     if conflict := _journal.worktree_conflict(home, key, request.mode):
         id, state = conflict
         if state in ("lost", "stopped"):
@@ -226,11 +240,17 @@ def _check_worktree(home: Path, request: Request, key: str) -> str | None:
     return commit
 
 
-def _outputs(home: Path, request: Request, plan: _Plan) -> tuple[Path, Path, Path, Path]:
+def _outputs(home: Path, request: Request, plan: _Plan, *, contained: bool) -> tuple[Path, Path, Path, Path]:
     temp = request.worktree / ".legion" / "temp"
     report = request.report
     stdout, log, last = (report.with_name(report.name + suffix) for suffix in (".stdout.md", ".log", ".last.md"))
-    fallback = Path(plan.fallback)
+    if contained:
+        guest_outputs = {GUEST_REPORT: report, GUEST_REPORT + ".stdout.md": stdout, GUEST_REPORT + ".last.md": last}
+        if plan.fallback not in guest_outputs:
+            raise _RefusalError("invalid Contained dispatch plan")
+        fallback = guest_outputs[plan.fallback]
+    else:
+        fallback = Path(plan.fallback)
     if fallback not in (report, stdout, last) or any("\0" in arg for arg in plan.args):
         raise _RefusalError("invalid dispatch plan")
     outputs = (report, stdout, log, fallback)
@@ -272,7 +292,7 @@ def _repeat(request: Request, row: _journal.Row, level: str | None) -> Receipt:
     return Receipt.model_validate({**metadata, "id": row["id"], "state": row["state"], "runner_pid": row["runner_pid"], "limits": launch["limits"], "skip": True})
 
 
-def _spawn(home: Path, request: Request, plan: _Plan, stdout: Path, log: Path) -> int | None:
+def _spawn(home: Path, request: Request, *, stdin: Path | None, stdout: Path, log: Path) -> int | None:
     created: list[tuple[Path, os.stat_result]] = []
     opening: Path | None = None
     try:
@@ -283,7 +303,7 @@ def _spawn(home: Path, request: Request, plan: _Plan, stdout: Path, log: Path) -
         runner = spawn_detached(
             [sys.executable, "-I", "-m", "legion.cli", "--home", str(home), "_dispatch-run", request.id],
             cwd=request.worktree,
-            stdin=request.brief if plan.stdin == "brief" else None,
+            stdin=stdin,
             stdout=stdout,
             stderr=log,
             environment=member_environment(request.brief),
@@ -309,28 +329,46 @@ def _spawn(home: Path, request: Request, plan: _Plan, stdout: Path, log: Path) -
     return runner.pid
 
 
-def _check_guest(home: Path, agent: Agent) -> None:
-    _security.guest_folder(home, agent, _settings_io.load(home).agents)
-    if busy := _journal.account_dispatch(home, agent.id):
-        raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
+def guest_account(home: Path, agent: Agent, repo: Path, worktree: Path) -> Path:
+    folder = _security.guest_folder(home, agent, _settings_io.load(home).agents)
+    for checkout in (repo, worktree, _git_dirs(repo)[1]):
+        if _home.is_under(folder, checkout, allow_equal=True) or _home.is_under(checkout, folder):
+            raise _RefusalError("the Contained account folder overlaps the host repository or worktree")
+    return folder
 
 
 def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, session: str | None, launch_id: str, caller: str, level: str, container: _contained.Container | None) -> Receipt:
     key = os.path.normcase(str(request.worktree))
-    commit = _check_worktree(home, request, key)
-    if container is not None:
-        _check_guest(home, agent)
+    commit = _check_worktree(home, request, key, contained=container is not None)
     bound_account = fingerprint(home, agent)
+    folder = _account_folder(home, agent) if container is None else guest_account(home, agent, request.repo, request.worktree)
+    if busy := _journal.account_dispatch(home, agent.id, folder, contained_only=container is None):
+        raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
+    captured = None
+    if container is not None:
+        captured = _contained_git.capture(request.worktree, review_commit=commit)
+        commit = captured.commit
     if request.resume:
         prior = _journal.get(home, request.resume)
         previous = json.loads(prior["launch"]) if prior else {}
         if prior is None or not session or prior["session_id"] != session or prior["worktree_key"] != key or previous.get("fingerprint") != bound_account or _recorded_level(previous) != level:
             raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account and worktree")
-    report, stdout, log, fallback = _outputs(home, request, plan)
+    report, stdout, log, fallback = _outputs(home, request, plan, contained=container is not None)
     (reading,) = limits(home, [request.account], ping=False)
     launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "limits": reading.model_dump(mode="json"), "security": level}
     if container is not None:
-        launch.update(image=container.image, tag=container.tag)
+        assert captured is not None
+        launch.update(
+            image=container.image,
+            tag=container.tag,
+            ref=captured.ref,
+            stdin=plan.stdin,
+            container_owner=uuid4().hex,
+            docker=str(container.docker),
+            devcontainer=str(container.devcontainer),
+            endpoint=container.endpoint,
+            engine=container.engine,
+        )
     if request.commit != commit:
         launch["requested_commit"] = request.commit
     _journal.reserve(
@@ -355,7 +393,8 @@ def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, 
         expected_minutes=request.expected_minutes,
         launch=launch,
     )
-    pid = _spawn(home, request, plan, stdout, log)
+    stdin = request.brief if container is None and plan.stdin == "brief" else None
+    pid = _spawn(home, request, stdin=stdin, stdout=stdout, log=log)
     return Receipt(
         id=request.id,
         state="starting",
@@ -408,7 +447,7 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
                 container = _contained.preflight()
             if request.resume and (prior := _journal.get(home, request.resume)):
                 session = prior["session_id"]
-            plan = _plan(agent, request, session)
+            plan = _plan(agent, request, session, contained=container is not None)
         except (DispatchError, SecurityError, _settings_io.SettingsError, OSError, ValueError) as error:
             preflight_error = error
         with dispatch_lock(home):

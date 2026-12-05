@@ -4,18 +4,16 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._plugin import PLUGIN_ROOT
-from legion.core._run import hidden_creation_flags
+from legion.core._run import RunResult, run_command
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch._security import SecurityError
 
 DEFINITION = PLUGIN_ROOT / "containment"
-LOCAL_ENDPOINTS = ("unix://", "npipe://")
 BUILD_SECONDS = 1800
 CHECK_SECONDS = 60
 # The only keys a Legion definition uses. The runner adds the keys that carry per-run paths and names them in `rendered`.
@@ -30,6 +28,8 @@ class Container:
     devcontainer: Path
     tag: str
     image: str
+    endpoint: str
+    engine: str
 
 
 def profile_issues(config: object, rendered: frozenset[str] = frozenset()) -> list[str]:
@@ -55,34 +55,50 @@ def definition_issues(folder: Path) -> list[str]:
     return issues
 
 
-def _run(command: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+def run(command: list[str], timeout: int | None = CHECK_SECONDS, *, env: dict[str, str] | None = None, cwd: Path | None = None) -> RunResult:
     try:
-        return subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            creationflags=hidden_creation_flags(),
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
+        result = run_command(command[0], command[1:], timeout, env, cwd)
+    except OSError as error:
         raise SecurityError(f"{Path(command[0]).stem} {command[1]} did not finish: {error}") from None
+    if result.timed_out:
+        raise SecurityError(f"{Path(command[0]).stem} {command[1]} timed out")
+    return result
 
 
-def _require_local_endpoint(docker: Path) -> None:
-    endpoint = os.environ.get("DOCKER_HOST") or _run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], CHECK_SECONDS).stdout.strip()
-    if not endpoint.startswith(LOCAL_ENDPOINTS):
+def _local_endpoint(docker: Path) -> str:
+    endpoint = None if os.environ.get("DOCKER_CONTEXT") else os.environ.get("DOCKER_HOST")
+    if not endpoint:
+        result = run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"])
+        endpoint = result.output.strip() if result.exit_code == 0 else ""
+    if not local_endpoint(endpoint):
         raise SecurityError("Contained members need a local Docker engine; the configured Docker endpoint is not local")
+    return endpoint
 
 
-def _inspect(docker: Path, tag: str) -> dict[str, object] | None:
-    result = _run([str(docker), "image", "inspect", tag], CHECK_SECONDS)
-    if result.returncode:
+def local_endpoint(endpoint: str) -> bool:
+    return endpoint.startswith(("unix:///", "npipe:////./pipe/")) and not any(char.isspace() for char in endpoint)
+
+
+def docker_environment(endpoint: str) -> dict[str, str]:
+    env = os.environ.copy()
+    env.pop("DOCKER_CONTEXT", None)
+    env["DOCKER_HOST"] = endpoint
+    return env
+
+
+def engine_id(docker: Path, env: dict[str, str]) -> str:
+    result = run([str(docker), "info", "--format", "{{.ID}}"], env=env)
+    if result.exit_code or not result.output.strip():
+        raise SecurityError("the Contained Docker engine is unavailable")
+    return result.output.strip()
+
+
+def _inspect(docker: Path, tag: str, env: dict[str, str]) -> dict[str, object] | None:
+    result = run([str(docker), "image", "inspect", tag], env=env)
+    if result.exit_code:
         return None
     try:
-        (image,) = json.loads(result.stdout)
+        (image,) = json.loads(result.output)
     except ValueError:
         raise SecurityError("docker returned an unreadable image description") from None
     return image
@@ -93,6 +109,8 @@ def _image_issues(image: dict[str, object]) -> list[str]:
     if not isinstance(config, dict):
         return ["the image has no configuration"]
     issues = []
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", str(image.get("Id", ""))):
+        issues.append("the Docker image ID is not a full digest")
     if str(config.get("User") or "root").split(":")[0] in ("root", "0"):
         issues.append("the image does not run as a non-root user")
     if config.get("Volumes"):
@@ -119,21 +137,23 @@ def preflight(definition: Path = DEFINITION) -> Container:
     if issues := definition_issues(definition):
         raise SecurityError("; ".join(issues))
     docker, devcontainer = _required("docker"), _required("devcontainer")
-    _require_local_endpoint(docker)
-    if _run([str(devcontainer), "--version"], CHECK_SECONDS).returncode:
+    endpoint = _local_endpoint(docker)
+    env = docker_environment(endpoint)
+    engine = engine_id(docker, env)
+    if run([str(devcontainer), "--version"], env=env).exit_code:
         raise SecurityError("the devcontainer command does not run")
     digest = hashlib.sha256()
     for path in (definition / "Dockerfile", definition / "devcontainer.json", PLUGIN_ROOT / "plugin.json"):
         digest.update(path.read_bytes())
     tag = f"legion-member:{digest.hexdigest()[:16]}"
-    image = _inspect(docker, tag)
+    image = _inspect(docker, tag, env)
     if image is None:
         print("Building the Legion member image (first use only)...", file=sys.stderr, flush=True)
-        built = _run([str(docker), "build", "--tag", tag, "--build-context", f"plugin={PLUGIN_ROOT}", "--file", str(definition / "Dockerfile"), str(definition)], BUILD_SECONDS)
-        image = _inspect(docker, tag) if not built.returncode else None
+        built = run([str(docker), "build", "--tag", tag, "--build-context", f"plugin={PLUGIN_ROOT}", "--file", str(definition / "Dockerfile"), str(definition)], BUILD_SECONDS, env=env)
+        image = _inspect(docker, tag, env) if not built.exit_code else None
         if image is None:
-            detail = " ".join(built.stderr.split())[-300:] or "the image is missing after the build"
+            detail = " ".join(built.error.split())[-300:] or "the image is missing after the build"
             raise SecurityError(f"docker build of the Legion member image failed: {detail}")
     if issues := _image_issues(image):
         raise SecurityError("; ".join(issues))
-    return Container(docker, devcontainer, tag, str(image["Id"]))
+    return Container(docker, devcontainer, tag, str(image["Id"]), endpoint, engine)

@@ -4,7 +4,7 @@ Run as many lanes as there is independent work (owner notes may set a cap), each
 
 By default, allow two lanes to run the full test suite at once, or divide the test workers among the lanes to stay within the same worker budget.
 
-Dispatch only planned tasks with the lane worktree as the dispatch's `worktree`; a build refuses the repository's main checkout. Before dispatch, copy any needed ignored specs and plans into that worktree and put its prompt, report, and logs under its own `.legion/temp/`. Legion runs without a sandbox but may work only inside that assigned worktree. The overseer copies needed evidence out before cleanup; workers never access sibling lanes or the main working tree.
+Dispatch planned tasks with the lane worktree as the dispatch's `worktree`. A build needs a linked worktree. Put its brief, report and logs under its own `.legion/temp/`. For Standard, place any needed ignored specs and plans in that worktree. For Contained, include the needed ignored input in the brief because only the Git clone and staged brief carry repository inputs into the guest. Copy evidence out before removing the worktree.
 
 In Private mode, a new lane or review worktree has no `.legion/`. Before dispatch, the overseer copies `.legion/configuration/` and `.legion/scripts/` from the main tree into the same paths in the worktree. Workers treat these copies as read-only; script or rules changes go through the main tree. Shared mode needs no copy. Git shares `info/exclude` across worktrees, so its `.legion/` entry keeps the copies and scratch ignored.
 

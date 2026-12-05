@@ -33,6 +33,7 @@ from legion.core._settings_models import NAME_PATTERN, Agent, PersonalisationSet
 from legion.services.accounts import _launchers
 from legion.services.accounts._accounts import get_tool
 from legion.services.channels import _channel, _overseer, _telegram
+from legion.services.dispatch import _security
 from legion.services.guardians import _transfer
 from legion.services.repository import _lease, _repository
 
@@ -250,6 +251,12 @@ def _preflight_locked(home: Path, brief: Brief, account: str, operation: Operati
     _require_operation(brief, operation)
     initiator = brief.initiator
     _require_initiator(home, initiator)
+    try:
+        for repo in dict.fromkeys((initiator.repo, brief.wake_repo, brief.restore_repo)):
+            if _security.security_level(_repo(repo)) == "contained":
+                raise ConductError("Guardian conduct is unavailable for Contained repositories")
+    except _security.SecurityError as error:
+        raise ConductError(str(error)) from None
     approved = brief.operation
     if approved.kind == "move":
         lines = _transfer.check_move(home, approved.subject, _repo(approved.source), _repo(approved.destination), allow_launch=initiator.launch_id)

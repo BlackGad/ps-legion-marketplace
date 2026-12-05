@@ -67,7 +67,7 @@ def guest_folder(home: Path, agent: Agent, agents: list[Agent]) -> Path:
     if agent.command is not None:
         raise SecurityError(f"account '{agent.id}' has a custom command, which does not run in a container")
     configured = _home.full_path(_home.home_path(agent.config_dir, home))
-    stop = home if _home.is_under(configured, home) else configured.parent
+    stop = Path(configured.anchor)
     if not _home.owner_path_safe(configured, stop):
         raise SecurityError(_home.link_refusal(configured))
     folder = _folder(home, agent)

@@ -58,6 +58,15 @@ class Containers:
     def on_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
         git = shutil.which("git")
         assert git is not None
-        # Only these folders: a real docker on the host PATH must stay out of reach.
-        only_on_path(monkeypatch, self.bin, Path(sys.executable).parent, Path(git).parent)
+        if sys.platform == "win32":
+            program = Path(git)
+            # Git for Windows needs its bundled sh when fetching a private clone.
+            shell = next((parent / "usr/bin" for parent in program.parents if (parent / "usr/bin/sh.exe").is_file()), program.parent)
+            only_on_path(monkeypatch, self.bin, program.parent, shell)
+        else:
+            program = self.bin / "git"
+            if not program.exists():
+                program.symlink_to(Path(git).resolve())
+            only_on_path(monkeypatch, self.bin)
         monkeypatch.delenv("DOCKER_HOST", raising=False)
+        monkeypatch.delenv("DOCKER_CONTEXT", raising=False)

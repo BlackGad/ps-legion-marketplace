@@ -43,7 +43,7 @@ def wait(home: Path, id: str, timeout: float | None) -> WaitResult:
 
 
 def _read(home: Path, id: str) -> _journal.Row | None:
-    _journal.reconcile(home)
+    _journal.reconcile(home, dispatch_id=id)
     return _journal.get(home, id)
 
 

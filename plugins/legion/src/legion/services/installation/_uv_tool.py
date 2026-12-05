@@ -30,6 +30,7 @@ from legion.core._settings_models import PluginManifest
 from legion.services.dispatch import (
     DispatchError,
     dispatch_lock,
+    pending_containers,
     read_dispatches,
     reconcile,
     record_update_stop,
@@ -131,11 +132,19 @@ def require_no_active_dispatches(home: Path) -> None:
     try:
         reconcile(home)
         active = read_dispatches(home)
+        _require_container_cleanup(home)
     except (DispatchError, ValueError) as error:
         raise UvToolError(str(error)) from error
     if active:
         ids = ", ".join(row.id for row in active)
         raise UvToolError(f"uninstall refused while there are active dispatches: {ids}; let them finish and try again")
+
+
+def _require_container_cleanup(home: Path) -> None:
+    pending = pending_containers(home)
+    if pending:
+        ids = ", ".join(row["id"] for row in pending)
+        raise UvToolError(f"Docker has not confirmed removal of the containers for dispatches {ids}; restore Docker and try again")
 
 
 # Raise the stop event in order with dispatch admission, then wait for processes to exit.
@@ -157,6 +166,8 @@ def stop_running(home: Path, *, updating: bool = False, removing: bool = False) 
                 dispatch_survivors = _force_stop_dispatches(home)
                 remaining.update(dispatch_survivors)
                 remaining = {pid for pid in remaining if _pid_still_running(pid)}
+                reconcile(home, after_update_stop=True)
+                _require_container_cleanup(home)
         if remaining:
             ids = ", ".join(f"{pid} (dispatch {dispatch_survivors[pid]})" if pid in dispatch_survivors else str(pid) for pid in sorted(remaining))
             raise UvToolError(f"legion is still running after {_stop_event.WAIT_SECONDS:g} seconds (process {ids}); close those sessions and run the command again")
