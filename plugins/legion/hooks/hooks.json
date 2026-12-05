@@ -16,8 +16,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --project \"${CLAUDE_PLUGIN_ROOT}\" --frozen --offline --no-python-downloads --quiet legion _turn-end || echo '{}'",
-            "commandWindows": "uv run --project \"$env:CLAUDE_PLUGIN_ROOT\" --frozen --offline --no-python-downloads --quiet legion _turn-end; if (-not $?) { '{}' }",
+            "command": "legion _turn-end || echo '{}'",
+            "commandWindows": "legion _turn-end; if (-not $?) { '{}' }",
             "timeout": 5
           }
         ]

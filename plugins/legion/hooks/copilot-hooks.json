@@ -12,8 +12,8 @@
     "agentStop": [
       {
         "type": "command",
-        "powershell": "uv run --project \"$env:COPILOT_PLUGIN_ROOT\" --frozen --offline --no-python-downloads --quiet legion _turn-end; if (-not $?) { '{}' }",
-        "bash": "uv run --project \"$COPILOT_PLUGIN_ROOT\" --frozen --offline --no-python-downloads --quiet legion _turn-end || echo '{}'",
+        "powershell": "legion _turn-end; if (-not $?) { '{}' }",
+        "bash": "legion _turn-end || echo '{}'",
         "timeoutSec": 5
       }
     ]

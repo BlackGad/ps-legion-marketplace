@@ -148,11 +148,13 @@ def test_attention_reads_nothing_from_processes_of_other_users(tmp_path: Path, m
 
     read = psutil.Process.cmdline
 
-    def command_line(process: psutil.Process) -> list[str]:
-        assert process.pid == os.getpid(), "read the command line of a process of another user"
-        return read(process)
+    with helper([str(script), "--home", str(tmp_path), "wait", "task-1"]) as other:
 
-    with helper([str(script), "--home", str(tmp_path), "wait", "task-1"]):
+        def command_line(process: psutil.Process) -> list[str]:
+            # psutil itself reads the command line of any process whose name is cut at 15 characters, so only the look-alike counts.
+            assert process.pid != other.pid, "read the command line of a process of another user"
+            return read(process)
+
         monkeypatch.setattr(psutil.Process, "username" if os.name == "nt" else "uids", foreign)
         monkeypatch.setattr(psutil.Process, "cmdline", command_line)
         assert dispatch.attention(tmp_path, tmp_path / "repo", budget_seconds=TEST_BUDGET) == dispatch.Attention(("task-1",), (), None)

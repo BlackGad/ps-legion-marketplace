@@ -36,8 +36,7 @@ def warm_cache_environment(env: dict[str, str]) -> dict[str, str]:
 
 def run_command(key: str, home: Path, repo: Path, event: dict[str, object], environment: dict[str, str] | None = None, *, delay: float = 0) -> subprocess.CompletedProcess[str]:
     env = {name: value for name, value in os.environ.items() if not name.startswith("LEGION_") and name != "CODEX_THREAD_ID"}
-    # The manifests run Legion from the plugin folder with uv, never from PATH, so the test points uv at the test environment.
-    env.update({"CLAUDE_PLUGIN_ROOT": str(PLUGIN), "COPILOT_PLUGIN_ROOT": str(PLUGIN), "UV_PROJECT_ENVIRONMENT": sys.prefix})
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
     env.update({"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": LAUNCH, **(environment or {})})
     env = warm_cache_environment(env)
     if key in ("commandWindows", "powershell"):
@@ -164,28 +163,6 @@ def test_stop_allows_for_input_that_is_not_json(tmp_path: Path) -> None:
     env = warm_cache_environment({**os.environ, "LEGION_HOME": str(home), "LEGION_LAUNCH_ID": LAUNCH})
     result = subprocess.run([str(Path(sys.executable).parent / "legion"), "_turn-end"], input="oops", capture_output=True, text=True, cwd=repo, env=env, timeout=60, check=False)
     assert decision(result) == {}
-
-
-def test_manifests_run_legion_from_the_plugin_folder_not_from_path() -> None:
-    for command in COMMANDS.values():
-        assert command.startswith("uv run --project ")
-        assert "PLUGIN_ROOT" in command
-        assert "--offline" in command
-
-
-def test_stop_ignores_a_legion_found_on_path(tmp_path: Path) -> None:
-    home, repo = make_repo(tmp_path)
-    open_runs(home, repo)
-    # A look-alike earlier on PATH, such as one a repository could drop in, must not run.
-    fake = tmp_path / "bin"
-    fake.mkdir()
-    marker = tmp_path / "ran"
-    (fake / "legion").write_text("#!/bin/sh\ntouch '" + marker.as_posix() + "'\necho '{}'\n", encoding="utf-8")
-    (fake / "legion").chmod(0o755)
-    (fake / "legion.cmd").write_text('@echo off\r\ntype nul > "' + str(marker) + '"\r\necho {}\r\n', encoding="utf-8")
-    path = str(fake) + os.pathsep + os.environ["PATH"]
-    assert decision(run_command("command", home, repo, STOP, {"PATH": path}))["decision"] == "block"
-    assert not marker.exists()
 
 
 def test_manifests_stop_a_stalled_turn_end_command() -> None:
