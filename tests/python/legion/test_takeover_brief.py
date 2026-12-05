@@ -64,8 +64,6 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     reading.parent.mkdir(parents=True)
     reading.write_text('{"observed_at":12345,"rows":[{"window":"weekly","used":"15%"}]}', encoding="utf-8")
     reading_path(home, "claude-a").write_text('{"observed_at":67890,"rows":[]}', encoding="utf-8")
-    assert run(["--home", str(home), "limits", "--id", "codex-a", "--json"]) == 0
-    (saved_limits,) = json.loads(capsys.readouterr().out)
     monkeypatch.chdir(repo / ".legion/configuration")
     before = snapshot(repo.parent)
 
@@ -82,8 +80,10 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
         assert brief["files"][name]["text"] == "fixture"
     assert brief["strategy"]["backlog"] == 0
     assert [row["id"] for row in brief["dispatches"]["items"]] == ["pending"]
-    assert brief["limits"] == saved_limits
-    assert brief["limits"]["observed_at"] == 12345
+    assert brief["limits"] == {
+        "observed_at": 12345,
+        "rows": [{"window": "weekly", "used": "15%", "resets": "unknown", "status": "unknown", "left": "85%"}],
+    }
     assert brief["knowledge"] is None
     assert brief["inbox_pending"] is False
 
@@ -120,6 +120,7 @@ def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Pat
     brief = json.loads(capsys.readouterr().out)
     assert brief["settings"] == settings
     assert brief["files"]["profile"] == {"path": None, "state": "unreadable", "text": None, "truncated": False}
+    assert brief["limits"] is None
 
 
 @pytest.mark.parametrize("case", ["free", "unreadable", "other-launch", "other-thread", "no-thread", "role", "task", "no-receipt", "wrong-repo"])

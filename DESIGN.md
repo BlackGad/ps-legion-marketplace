@@ -68,7 +68,7 @@ What must stay true: members can read goals and backlog. The strategy service re
 
 After an explicit lease take, the overseer reads one brief through the CLI or MCP. The collector verifies the repository-matched launch receipt and strict lease state before reading context and rechecks the lease before returning. MCP sends the request's Codex thread to the isolated CLI child and clears any inherited thread when the request has none.
 
-The collector shares the settings, strategy, dispatch and limits readers, the hook's bounded knowledge block and the inbox's pending-file predicate. It checks pending files without draining the inbox and uses `AccountLimits` for saved usage without a ping. File previews are bounded at 16 KiB apiece. Accounts, dispatches and strategy lists have `partial` and `full_read` fields for continuing a capped read. The knowledge block points to the hub index. Ordinary status remains the account and repository inventory. [CLI and MCP contract](AI.md#takeover-brief)
+The collector shares the settings, strategy and dispatch readers, the hook's bounded knowledge block and the inbox's pending-file predicate. It checks pending files without draining the inbox and reads the launch account's saved usage and observation time directly. The standalone limits command counts running members. File previews are bounded at 16 KiB apiece. Accounts, dispatches and strategy lists have `partial` and `full_read` fields for continuing a capped read. The knowledge block points to the hub index. Ordinary status remains the account and repository inventory. [CLI and MCP contract](AI.md#takeover-brief)
 
 ### Accounts and `legion run`
 

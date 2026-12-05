@@ -19,7 +19,7 @@ from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import is_member
 from legion.services.channels._inbox import has_pending
-from legion.services.limits import AccountLimits, LimitsError, limits
+from legion.services.limits._readings import Reading, last_reading
 from legion.services.repository import _lease
 from legion.services.repository._repository import (
     PROJECT_FILE,
@@ -92,7 +92,7 @@ class TakeoverBrief(BaseModel):
     dispatches: BriefCollection[DispatchStatus]
     knowledge: BriefKnowledge | None
     inbox_pending: bool
-    limits: AccountLimits | None
+    limits: Reading | None
     warnings: list[str]
 
 
@@ -131,14 +131,6 @@ def _strategy(repo: Path) -> BriefStrategy:
     )
 
 
-def _limits(home: Path, account: str) -> AccountLimits | None:
-    try:
-        (reading,) = limits(home, [account])
-    except LimitsError:
-        return None
-    return reading
-
-
 def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
     if is_member(os.environ):
         raise _lease.LeaseError("Legion members cannot read a takeover brief.")
@@ -158,6 +150,7 @@ def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
     launch = BriefLaunch(guardian=receipt.guardian, account=lease.account, tool=lease.tool, channel=receipt.channel)
     settings_state, settings = read_settings_state(home)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
+    launch_agent = next((agent for agent in settings.agents if agent.id == launch.account), None) if settings else None
     try:
         profile = _read_file(guardian_profile(home, launch.guardian), home)
     except ValueError:
@@ -186,7 +179,7 @@ def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
         knowledge=knowledge,
         inbox_pending=has_pending(repo, home),
-        limits=_limits(home, launch.account) if settings else None,
+        limits=last_reading(home, launch_agent) if launch_agent else None,
         warnings=dispatch_warnings,
     )
     if _lease.state(repo) != current:
