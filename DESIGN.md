@@ -146,7 +146,7 @@ Each host owns its plugin registry. Update stops registered sessions before repl
 
 The MCP `dispatch` tool runs admission in a worker thread in the server process. After the worker starts, admission continues through call cancellation. Admission reserves one journal row per accepted dispatch and returns refusal reasons to the caller. The detached runner claims the row and records its outcome in the home journal. A Codex lease uses the request's thread ID.
 
-The CLI and MCP dispatch receipts include the same read-only attention check for fresh and repeated requests. After releasing the admission locks, it reads the repository's active and unclosed finished runs. For active runs it makes one process scan for live Legion waits with the matching home and ID, excluding zero-time polls. The receipt carries either the IDs that need a wait or collection, or an observation error with empty lists.
+Fresh and repeated MCP dispatch receipts include a read-only attention check. After releasing the admission locks, it reads the repository's active and unclosed finished runs. For active runs it makes one process scan for live Legion waits with the matching home and ID, excluding zero-time polls. The scan skips unreadable candidates owned by another user. The receipt carries either the IDs that need a wait or collection, or an observation error with empty lists.
 
 Reconciliation fails expired, unclaimed reservations by their claim deadline and frees their worktrees. It checks the runner's process identity for claimed runs and records a disappeared runner as `lost`. While the update stop marker is active, the updater owns the outcome for rows with a recorded runner PID.
 

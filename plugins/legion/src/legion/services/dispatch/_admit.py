@@ -62,7 +62,13 @@ class Request(BaseModel):
     task: TaskTitle | None = None
 
 
-class _Receipt(BaseModel):
+class _AttentionPayload(TypedDict):
+    wait: tuple[str, ...]
+    collect: tuple[str, ...]
+    error: NotRequired[str]
+
+
+class Receipt(BaseModel):
     id: str
     state: str
     runner_pid: int | None
@@ -75,16 +81,7 @@ class _Receipt(BaseModel):
     log: str
     limits: AccountLimits
     skip: bool
-
-
-class _AttentionPayload(TypedDict):
-    wait: tuple[str, ...]
-    collect: tuple[str, ...]
-    error: NotRequired[str]
-
-
-class Receipt(_Receipt):
-    attention: _AttentionPayload
+    attention: _AttentionPayload = Field(default_factory=lambda: {"wait": (), "collect": ()})
 
 
 class _Plan(BaseModel, extra="forbid", strict=True):
@@ -265,7 +262,7 @@ def _outputs(home: Path, request: Request, plan: _Plan) -> tuple[Path, Path, Pat
     return outputs
 
 
-def _repeat(request: Request, row: _journal.Row) -> _Receipt:
+def _repeat(request: Request, row: _journal.Row) -> Receipt:
     previous = json.loads(row["request"])
     launch = json.loads(row["launch"])
     previous["commit"] = launch.get("requested_commit", launch.get("commit"))
@@ -277,7 +274,7 @@ def _repeat(request: Request, row: _journal.Row) -> _Receipt:
         if value != stored:
             raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     metadata = {key: previous[key] for key in ("account", "tool", "model", "report", "fallback", "stdout", "log")}
-    return _Receipt.model_validate({**metadata, "id": row["id"], "state": row["state"], "runner_pid": row["runner_pid"], "limits": launch["limits"], "skip": True})
+    return Receipt.model_validate({**metadata, "id": row["id"], "state": row["state"], "runner_pid": row["runner_pid"], "limits": launch["limits"], "skip": True})
 
 
 def _spawn(home: Path, request: Request, plan: _Plan, stdout: Path, log: Path) -> int | None:
@@ -317,7 +314,7 @@ def _spawn(home: Path, request: Request, plan: _Plan, stdout: Path, log: Path) -
     return runner.pid
 
 
-def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, session: str | None, launch_id: str, caller: str) -> _Receipt:
+def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, session: str | None, launch_id: str, caller: str) -> Receipt:
     key = os.path.normcase(str(request.worktree))
     commit = _check_worktree(home, request, key)
     bound_account = fingerprint(home, agent)
@@ -353,7 +350,7 @@ def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, 
         launch=launch,
     )
     pid = _spawn(home, request, plan, stdout, log)
-    return _Receipt(
+    return Receipt(
         id=request.id,
         state="starting",
         runner_pid=pid,
@@ -393,10 +390,11 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
     payload: _AttentionPayload = {"wait": found.wait, "collect": found.collect}
     if found.error is not None:
         payload["error"] = found.error
-    return Receipt.model_validate({**receipt.model_dump(), "attention": payload})
+    receipt.attention = payload
+    return receipt
 
 
-def _admit(home: Path, request: Request, *, codex_thread: str | None) -> tuple[Request, _Receipt]:
+def _admit(home: Path, request: Request, *, codex_thread: str | None) -> tuple[Request, Receipt]:
     launch_id = os.environ.get(LAUNCH_ID, "")
     try:
         if is_member(os.environ):

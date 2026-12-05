@@ -128,6 +128,8 @@ def test_help_offers_wait_but_no_dispatch_command(capsys: pytest.CaptureFixture[
     assert "Wait for a dispatched member and print its result" in output
     assert "  dispatch " not in output
     assert "_dispatch-run" not in output
+    assert run(["dispatch", "--help"]) == 2
+    assert "No such command 'dispatch'" in capsys.readouterr().err
 
 
 def test_help_lists_guardian_transfer_commands(capsys: pytest.CaptureFixture[str]) -> None:

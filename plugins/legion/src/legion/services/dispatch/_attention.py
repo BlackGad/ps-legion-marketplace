@@ -22,12 +22,11 @@ class Attention:
 
 
 def attention(home: Path, repo: Path, *, budget_seconds: float = 3.0) -> Attention:
-    deadline = time.monotonic() + budget_seconds
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
+    if budget_seconds <= 0:
         return Attention((), (), TIMEOUT)
+    deadline = time.monotonic() + budget_seconds
     try:
-        rows = read_dispatches(home, repo=repo, include_finished=True, busy_seconds=min(JOURNAL_BUSY_SECONDS, remaining))
+        rows = read_dispatches(home, repo=repo, include_finished=True, busy_seconds=min(JOURNAL_BUSY_SECONDS, budget_seconds))
     except DispatchError as error:
         return Attention((), (), str(error))
     except Exception:
