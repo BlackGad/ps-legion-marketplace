@@ -405,6 +405,7 @@ Expanded Git bundles, logs and the output tar stream can exhaust host resources,
 Retire the task worktree after a lost build because a runner can die partway through updating it.
 Treat run logs as sensitive and use revocable guest logins, since the guest can print or send its credentials.
 Choose a folder dedicated to the guest account, since Legion checks the path to it and leaves links inside it uninspected.
+Host helper processes that the runner starts inherit its environment, and a refused import can leave unreferenced objects from the result bundle in the host Git repository until Git's own cleanup prunes them.
 
 ## Files and folders
 
