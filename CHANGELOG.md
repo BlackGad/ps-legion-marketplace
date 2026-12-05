@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.34.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.33.0...v0.34.0) (2026-12-05)
+
+
+### Features
+
+* dispatch members through one call and collect them with legion wait ([#183](https://github.com/BlackGad/ps-legion-marketplace/issues/183)) ([b3d11c3](https://github.com/BlackGad/ps-legion-marketplace/commit/b3d11c3f88e816fff087e8232138dfe8bafe7f1c))
+* **overseer:** one takeover brief and fewer limits checks ([#185](https://github.com/BlackGad/ps-legion-marketplace/issues/185)) ([0de3dcd](https://github.com/BlackGad/ps-legion-marketplace/commit/0de3dcde2e0642583c5363516922f7d2444b9067))
+
+
+### Documentation
+
+* **readme:** tell why Legion exists and what it gives ([#186](https://github.com/BlackGad/ps-legion-marketplace/issues/186)) ([356a06e](https://github.com/BlackGad/ps-legion-marketplace/commit/356a06e0187c5d998b7b86b86b69eb61c84ef2e3))
+
 ## [0.33.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.32.0...v0.33.0) (2026-12-04)
 
 
