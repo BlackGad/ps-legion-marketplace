@@ -21,6 +21,7 @@ GUEST_ACCOUNT = "/member/account"
 GUEST_TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex"}
 OWNER_LABEL = "org.legion.dispatch"
 UP_RESULT = "up.json"
+UP_SECONDS = 60
 CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
 
 

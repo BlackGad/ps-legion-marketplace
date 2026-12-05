@@ -22,6 +22,7 @@ BUSY_SECONDS = 5
 TERMINAL = ("done", "failed", "stopped", "lost")
 ACTIVE = ("starting", "running")
 UPDATE_FORCE_STOP = "force-stopped by legion update"
+FORGET_CONTAINER_HINT = "if the recorded engine and its containers are permanently gone, run legion forget-container {id} --engine-gone"
 
 SCHEMA = """
 CREATE TABLE dispatches (
@@ -383,9 +384,38 @@ def remove_container(home: Path, id: str, owner: Owner) -> None:
         if row is None or not json.loads(row["launch"]).get("container_pending"):
             return
         owner.remove()
-        with _transaction(home) as connection:
-            assert connection is not None
-            connection.execute("UPDATE dispatches SET launch = json_remove(launch, '$.container_pending') WHERE id = ?", (id,))
+        _clear_container_pending(home, id)
+
+
+def _clear_container_pending(home: Path, id: str) -> bool:
+    with _transaction(home) as connection:
+        assert connection is not None
+        cleared = connection.execute(
+            "UPDATE dispatches SET launch = json_remove(launch, '$.container_pending') WHERE id = ? AND json_extract(launch, '$.container_pending') = 1",
+            (id,),
+        )
+    return cleared.rowcount == 1
+
+
+def forget_container(home: Path, id: str) -> str:
+    # The owner has confirmed engine loss. Reconcile process state without contacting Docker.
+    reconcile(home, recover_contained=False)
+    row = get(home, id)
+    if row is None:
+        raise DispatchError(f"unknown dispatch {id}")
+    launch = json.loads(row["launch"])
+    if launch.get("container_pending"):
+        if row["state"] not in TERMINAL or not _runner_gone(row["runner_pid"], row["runner_started"]):
+            raise DispatchError(f"dispatch {id}: wait until the runner has stopped")
+        try:
+            with Owner.from_launch(launch).lock(home):
+                if _clear_container_pending(home, id):
+                    return f"cleared: container cleanup for dispatch {id}"
+        except Timeout:
+            raise DispatchError(f"dispatch {id}: container startup or cleanup is still in progress") from None
+        except SecurityError as error:
+            raise DispatchError(str(error)) from error
+    return f"skip: container cleanup for dispatch {id} (already cleared)"
 
 
 def pending_containers(home: Path) -> list[Row]:
@@ -441,7 +471,8 @@ def close_dispatch(home: Path, id: str) -> str:
         if row["state"] in ACTIVE:
             raise DispatchError(f"dispatch {id} is still {row['state']}")
         if json.loads(row["launch"]).get("container_pending"):
-            raise DispatchError(f"dispatch {id} is waiting for Docker to confirm container removal")
+            hint = FORGET_CONTAINER_HINT.format(id=id)
+            raise DispatchError(f"dispatch {id} is waiting for Docker to confirm container removal. Retry after startup or recovery of the same engine. Otherwise, {hint}.")
         if row["closed_at"] is not None:
             return f"skip: dispatch {id} (already closed)"
         assert connection is not None

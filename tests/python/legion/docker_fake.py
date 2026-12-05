@@ -31,9 +31,12 @@ def mount(text: str) -> dict:
 
 def up() -> None:
     (state / "up-endpoint").write_text(os.environ["DOCKER_HOST"], encoding="utf-8")
-    config = json.loads(Path(value("--config")).read_text(encoding="utf-8"))
     label, token = value("--id-label").split("=", 1)
     id = token * 2
+    if (state / "hang-up").exists():
+        (state / f"{id}.container").write_text(json.dumps({"Config": {"Labels": {label: token}}}), encoding="utf-8")
+        time.sleep(5)
+    config = json.loads(Path(value("--config")).read_text(encoding="utf-8"))
     image = json.loads((state / "image.json").read_text(encoding="utf-8"))
     record = {
         "Id": id,
@@ -105,9 +108,8 @@ def member() -> None:
         reading = {"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": 12, "window_minutes": 300}}}}
         (sessions / f"rollout-0-{SESSION}.jsonl").write_text(json.dumps(metadata) + "\n" + json.dumps(reading) + "\n", encoding="utf-8")
     repo = mounts["/work/repo"]
-    if any(item["Destination"] == "/work/repo" and item["RW"] for item in record["Mounts"]):
+    if not (state / "no-commit").exists() and any(item["Destination"] == "/work/repo" and item["RW"] for item in record["Mounts"]):
         git(repo, "commit", "--quiet", "--allow-empty", "-m", "guest result")
-        git(repo, "bundle", "create", str(out / "result.bundle"), "refs/heads/legion-result")
     if (state / "fail-member").exists():
         raise SystemExit(7)
 
@@ -132,7 +134,7 @@ elif (state / "offline").exists():
 elif args[:2] == ["context", "inspect"]:
     print((state / "endpoint").read_text(encoding="utf-8") if (state / "endpoint").exists() else "unix:///var/run/docker.sock")
 elif args[:1] == ["info"]:
-    print("fixture-engine")
+    print("replacement-engine" if (state / "engine-replaced").exists() else "fixture-engine")
 elif args[:2] == ["image", "inspect"]:
     if args[2] != image["Id"]:
         print("Error: No such image", file=sys.stderr)
@@ -154,6 +156,11 @@ elif args[:1] == ["rm"]:
     (state / f"{args[-1]}.container").unlink()
 elif args[:1] == ["exec"] and "/bin/sh" in args:
     raise SystemExit(1 if (state / "missing-guest-tool").exists() else 0)
+elif args[:3] == ["exec", "--user", "member"] and args[4:7] == ["git", "-C", "/work/repo"]:
+    record = json.loads((state / f"{args[3]}.container").read_text(encoding="utf-8"))
+    mounts = {item["Destination"]: Path(item["Source"]) for item in record["Mounts"]}
+    words = [str(mounts["/work/out"] / "result.bundle") if word == "/work/out/result.bundle" else word for word in args[7:]]
+    git(mounts["/work/repo"], *words)
 elif args[:1] == ["exec"]:
     member()
 else:

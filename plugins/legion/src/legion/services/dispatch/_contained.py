@@ -76,7 +76,7 @@ def definition_issues(folder: Path) -> list[str]:
     return issues
 
 
-def run(command: list[str], timeout: int | None = CHECK_SECONDS, *, env: dict[str, str] | None = None, cwd: Path | None = None) -> RunResult:
+def run(command: list[str], timeout: int = CHECK_SECONDS, *, env: dict[str, str] | None = None, cwd: Path | None = None) -> RunResult:
     try:
         result = run_command(command[0], command[1:], timeout, env, cwd)
     except OSError as error:

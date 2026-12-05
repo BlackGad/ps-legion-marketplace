@@ -8,13 +8,9 @@ If the generated task starts with “This is a conductor task”, follow that ta
 
 The task brief is at `/work/in/brief.md`. Work in `/work/repo` and write the report to `/work/out/report.md`. The brief supplies the owner's instructions and any inputs that were outside Git. If a required input is missing from the clone and the brief, report the missing input. The dedicated account is at `/member/account`. Leave its login files and session history alone.
 
-For a build, commit on `legion-result` in the private clone. Before finishing, package that branch in `/work/out/result.bundle` so Legion can check and apply it to the host worktree. The same command can package the admitted commit for a build that needs no changes.
+For a build, commit on `legion-result` in the private clone. Legion packages that branch after a successful build. If the task needs no changes, leave the branch at the admitted commit and explain the result in your report.
 
-```text
-git bundle create /work/out/result.bundle refs/heads/legion-result
-```
-
-A review uses a read-only detached snapshot. Write its findings or evidence into the report; the review has no Git bundle to import.
+A review uses a read-only detached snapshot. Write its findings or evidence into the report.
 
 ## Machine and folder safeguards
 

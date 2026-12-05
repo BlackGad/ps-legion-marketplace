@@ -28,12 +28,14 @@ from legion.services.dispatch._contained_engine import (
     Owner,
     RecordedLaunch,
     UP_RESULT,
+    UP_SECONDS,
     verify,
 )
 from legion.services.dispatch._security import SecurityError
 
 MAX_REPORT_BYTES = 8 * 1024 * 1024
-UP_WAIT_SECONDS = 75
+# Allow for the engine check, the timed startup and process teardown.
+UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
 
 
 class RecordedRequest(TypedDict):
@@ -91,6 +93,21 @@ class Guest:
 
     def stdin(self, plan: str) -> AbstractContextManager[IO[bytes] | int]:
         return self.brief.open("rb") if plan == "brief" else nullcontext(subprocess.DEVNULL)
+
+    def bundle_result(self) -> bool:
+        command = self.owner.docker_command("exec", "--user", GUEST_USER, self.id, "git", "-C", GUEST_REPO)
+        env = self.owner.environment()
+        tip = _contained.run([*command, "rev-parse", "--verify", f"{_contained_git.RESULT_REF}^{{commit}}"], env=env)
+        if tip.exit_code:
+            raise SecurityError("the Contained build could not read the legion-result commit")
+        if tip.output.strip() == self.target.commit:
+            print("Contained build has no changes to import.", file=sys.stderr, flush=True)
+            return False
+        print("Packaging the Contained build result...", file=sys.stderr, flush=True)
+        result = _contained.run([*command, *_contained_git.result_bundle_args(self.target.commit)], env=env)
+        if result.exit_code:
+            raise SecurityError("the Contained build could not create its Git bundle")
+        return True
 
     def collect(self, request: RecordedRequest) -> None:
         _copy(self.exchange.out / "report.md", self.exchange.root, Path(request["report"]), self.target.worktree, optional=True)

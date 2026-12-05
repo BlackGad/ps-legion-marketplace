@@ -35,7 +35,7 @@ from legion.services.dispatch import (
     reconcile,
     record_update_stop,
 )
-from legion.services.dispatch._journal import Dispatch
+from legion.services.dispatch._journal import FORGET_CONTAINER_HINT, Dispatch
 from legion.services.installation import _handover, _user_path
 from legion.services.installation._constraints import export_constraints
 
@@ -144,7 +144,8 @@ def _require_container_cleanup(home: Path) -> None:
     pending = pending_containers(home)
     if pending:
         ids = ", ".join(row["id"] for row in pending)
-        raise UvToolError(f"Docker has not confirmed removal of the containers for dispatches {ids}; restore Docker and try again")
+        hint = FORGET_CONTAINER_HINT.format(id="<dispatch-id>")
+        raise UvToolError(f"Contained container cleanup is pending for dispatches {ids}. Retry shortly if startup is still in progress or bring the same Docker engine online. Otherwise, {hint}.")
 
 
 # Raise the stop event in order with dispatch admission, then wait for processes to exit.

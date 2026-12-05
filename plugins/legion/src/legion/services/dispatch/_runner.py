@@ -65,6 +65,7 @@ def run_dispatch(home: Path, id: str) -> int:
         elif level == "contained":
             repo = Path(request["repo"])
             folder = guest_account(home, agent, repo, worktree)
+            bundle: bool | SecurityError = False
             with _contained_run.ready(home, id, request, launch, folder) as guest:
                 begun = datetime.now(UTC)
                 with guest.stdin(launch["stdin"]) as source:
@@ -78,13 +79,13 @@ def run_dispatch(home: Path, id: str) -> int:
                         launch_id=launch["launch_id"],
                     )
                 exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
+                try:
+                    bundle = guest.target.ref is not None and exit_code == 0 and not reason and guest.bundle_result()
+                except SecurityError as error:
+                    bundle = error
             if agent.tool == "codex" and session_id and (reading := codex.member_reading(folder, session_id, begun)):
                 save_reading(home, agent, *reading)
-            guest.collect(request)
-            if guest.target.ref is not None and not exit_code and not reason:
-                with _lease.guard(repo):
-                    _contained_git.import_result(guest.target, guest.exchange)
-            _discard_staging(guest.exchange.root, worktree)
+            _collect_contained(guest, request, repo, bundle)
             state = "stopped" if reason else "failed" if exit_code else "done"
         elif level == "standard":
             result = run_account_result(
@@ -122,6 +123,16 @@ def run_dispatch(home: Path, id: str) -> int:
     if reason and state == "failed":
         print(reason, file=sys.stderr, flush=True)
     return exit_code or (1 if state == "failed" else 0)
+
+
+def _collect_contained(guest: _contained_run.Guest, request: _contained_run.RecordedRequest, repo: Path, bundle: bool | SecurityError) -> None:
+    guest.collect(request)
+    if isinstance(bundle, SecurityError):
+        raise bundle
+    if bundle:
+        with _lease.guard(repo):
+            _contained_git.import_result(guest.target, guest.exchange)
+    _discard_staging(guest.exchange.root, guest.target.worktree)
 
 
 def _discard_staging(root: Path, worktree: Path) -> None:

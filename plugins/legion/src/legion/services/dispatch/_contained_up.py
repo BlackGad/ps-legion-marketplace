@@ -9,7 +9,12 @@ from filelock import Timeout
 from legion.core import _home, _stop_event
 from legion.core._atomic_write import atomic_write_bytes
 from legion.services.dispatch import _contained, _journal
-from legion.services.dispatch._contained_engine import CONTAINER_ID, UP_RESULT, Owner
+from legion.services.dispatch._contained_engine import (
+    CONTAINER_ID,
+    UP_RESULT,
+    UP_SECONDS,
+    Owner,
+)
 from legion.services.dispatch._security import SecurityError
 
 
@@ -52,7 +57,7 @@ def _start(root: Path, devcontainer: str, owner: Owner) -> dict[str, str]:
         "--skip-post-create",
     ]
     # Keep the ownership lock until the CLI has finished issuing Docker requests.
-    started = _contained.run(command, None, env=env, cwd=root)
+    started = _contained.run(command, UP_SECONDS, env=env, cwd=root)
     try:
         reply = json.loads(started.output)
         id = reply["containerId"]
