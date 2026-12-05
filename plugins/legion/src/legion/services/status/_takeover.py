@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from legion.core._home import (
     find_repo_root,
+    guardian_profile,
     legion_home,
     owner_path_safe,
     resolve_directory,
@@ -58,7 +59,7 @@ class BriefLaunch(BaseModel):
 
 
 class BriefFile(BaseModel):
-    path: str
+    path: str | None
     state: Literal["ok", "missing", "unreadable"] = "ok"
     text: str | None = None
     truncated: bool = False
@@ -71,11 +72,6 @@ class BriefCollection[Item](BaseModel):
 
 
 class BriefStrategy(StrategySummary):
-    partial: bool
-    full_read: str | None
-
-
-class BriefLimits(AccountLimits):
     partial: bool
     full_read: str | None
 
@@ -96,7 +92,7 @@ class TakeoverBrief(BaseModel):
     dispatches: BriefCollection[DispatchStatus]
     knowledge: BriefKnowledge | None
     inbox_pending: bool
-    limits: BriefLimits | None
+    limits: AccountLimits | None
     warnings: list[str]
 
 
@@ -135,23 +131,12 @@ def _strategy(repo: Path) -> BriefStrategy:
     )
 
 
-def _limits(home: Path, launch: BriefLaunch) -> BriefLimits | None:
+def _limits(home: Path, account: str) -> AccountLimits | None:
     try:
-        (reading,) = limits(home, [launch.account])
+        (reading,) = limits(home, [account])
     except LimitsError:
         return None
-    if reading.tool != launch.tool:
-        return None
-    partial = len(reading.rows) > MAX_ITEMS
-    return BriefLimits(
-        account=reading.account,
-        tool=reading.tool,
-        running=reading.running,
-        observed_at=reading.observed_at,
-        rows=reading.rows[:MAX_ITEMS],
-        partial=partial,
-        full_read=f"legion limits --id {launch.account} --json" if partial else None,
-    )
+    return reading
 
 
 def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
@@ -171,30 +156,26 @@ def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
         raise _lease.LeaseError("Takeover brief requires the lease holder's launch receipt for this repository. Open it with Legion.")
 
     launch = BriefLaunch(guardian=receipt.guardian, account=lease.account, tool=lease.tool, channel=receipt.channel)
-    settings_file = settings_path(home)
-    settings_state = SettingsState(state="unreadable", path=str(settings_file))
-    settings = None
-    if owner_path_safe(settings_file, home):
-        settings_state, settings = read_settings_state(home)
+    settings_state, settings = read_settings_state(home)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
-    owner_files = {
-        "notes": settings_file.with_name("notes.md"),
-        "profile": home / ".legion/guardians" / launch.guardian / "profile.md",
-    }
+    try:
+        profile = _read_file(guardian_profile(home, launch.guardian), home)
+    except ValueError:
+        profile = BriefFile(path=None, state="unreadable")
+    files = {"notes": _read_file(settings_path(home).with_name("notes.md"), home), "profile": profile}
     repo_files = {
         "project": PROJECT_FILE,
         "workflow": Path(".legion/configuration/workflow.md"),
         "scripts": Path(".legion/scripts/index.md"),
         "handoff": Path(".legion/state/handoff.md"),
     }
-    files = {key: _read_file(path, home) for key, path in owner_files.items()}
     files.update({key: _read_file(repo / path, repo) for key, path in repo_files.items()})
     knowledge = None
-    if settings and settings.knowledge_enabled and (hub := knowledge_hub(str(home))) is not None:
+    if (hub := knowledge_hub(str(home))) is not None:
         block = hub_block(hub)
         knowledge = BriefKnowledge(index=str(hub / "_index.md"), text=block.text, partial=block.partial)
-    warnings: list[str] = []
-    dispatches = dispatch_status(repo, home, warnings)
+    dispatch_warnings: list[str] = []
+    dispatches = dispatch_status(repo, home, dispatch_warnings)
     brief = TakeoverBrief(
         repository=BriefRepository(root=str(repo), mode=repository_mode(repo)),
         launch=launch,
@@ -202,11 +183,11 @@ def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
         accounts=_collection(accounts),
         files=files,
         strategy=_strategy(repo),
-        dispatches=_collection(dispatches, read_failed=bool(warnings)),
+        dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
         knowledge=knowledge,
         inbox_pending=has_pending(repo, home),
-        limits=_limits(home, launch) if settings else None,
-        warnings=warnings,
+        limits=_limits(home, launch.account) if settings else None,
+        warnings=dispatch_warnings,
     )
     if _lease.state(repo) != current:
         raise _lease.LeaseError("The overseer lease changed while reading the takeover brief. Check the lease before continuing.")

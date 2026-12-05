@@ -6,6 +6,7 @@ from pathlib import Path
 
 import anyio
 import pytest
+from app_fakes import make_link
 from cli_runner import run
 from dispatch_fakes import reserve
 from lease_fakes import register_launch, write_lease
@@ -63,6 +64,8 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     reading.parent.mkdir(parents=True)
     reading.write_text('{"observed_at":12345,"rows":[{"window":"weekly","used":"15%"}]}', encoding="utf-8")
     reading_path(home, "claude-a").write_text('{"observed_at":67890,"rows":[]}', encoding="utf-8")
+    assert run(["--home", str(home), "limits", "--id", "codex-a", "--json"]) == 0
+    (saved_limits,) = json.loads(capsys.readouterr().out)
     monkeypatch.chdir(repo / ".legion/configuration")
     before = snapshot(repo.parent)
 
@@ -79,7 +82,7 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
         assert brief["files"][name]["text"] == "fixture"
     assert brief["strategy"]["backlog"] == 0
     assert [row["id"] for row in brief["dispatches"]["items"]] == ["pending"]
-    assert brief["limits"]["account"] == "codex-a"
+    assert brief["limits"] == saved_limits
     assert brief["limits"]["observed_at"] == 12345
     assert brief["knowledge"] is None
     assert brief["inbox_pending"] is False
@@ -95,6 +98,28 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     assert run(["takeover-brief", "--json", "--repo", str(repo)]) == 0
     assert json.loads(capsys.readouterr().out) == brief
     assert snapshot(repo.parent) == before
+
+
+def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _, home = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    config = settings_path(home).parent
+    settings_target = config.rename(home / "settings")
+    make_link(config, settings_target)
+    profile = guardian_profile(home, "keeper")
+    profile_target = home / "profile"
+    profile_target.mkdir()
+    (profile_target / "profile.md").write_text("linked profile", encoding="utf-8")
+    make_link(profile.parent, profile_target)
+
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    settings = json.loads(capsys.readouterr().out)["settings"]
+    assert settings["state"] == "ok"
+    assert run(["takeover-brief", "--json"]) == 0
+    brief = json.loads(capsys.readouterr().out)
+    assert brief["settings"] == settings
+    assert brief["files"]["profile"] == {"path": None, "state": "unreadable", "text": None, "truncated": False}
 
 
 @pytest.mark.parametrize("case", ["free", "unreadable", "other-launch", "other-thread", "no-thread", "role", "task", "no-receipt", "wrong-repo"])
@@ -138,23 +163,26 @@ def test_takeover_brief_refuses_private_context(launched: tuple[Path, Path], cas
     assert refusal in result.err
 
 
-def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
+    root = str(repo.resolve())
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
     for row in range(60):
         assert reserve(home, f"dispatch-{row:02}", repo=repo)
-    new = home / ".legion/inbox" / repo_key(str(repo.resolve()), str(repo), windows=os.name == "nt") / "new"
+    new = home / ".legion/inbox" / repo_key(root, str(repo), windows=os.name == "nt") / "new"
     new.mkdir(parents=True)
     (new / "001.json").write_text('{"from":"another","text":"hello","at":"now"}', encoding="utf-8")
     (new / "002.json").write_text("malformed", encoding="utf-8")
     (new / ".ignored.json").touch()
     (new / "folder.json").mkdir()
     (new / "writing.tmp").touch()
+    monkeypatch.chdir(repo / ".legion/configuration")
     before = snapshot(new.parent)
     for _ in range(2):
         assert run(["takeover-brief", "--json"]) == 0
         brief = json.loads(capsys.readouterr().out)
+        assert brief["repository"]["root"] == root
         assert brief["inbox_pending"] is True
         assert brief["dispatches"]["partial"] is True
         assert brief["dispatches"]["full_read"] == "legion status --json"
@@ -162,7 +190,7 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
     assert snapshot(new.parent) == before
     assert run(["--home", str(home), "status", "--json"]) == 0
     assert len(json.loads(capsys.readouterr().out)["dispatches"]) == 60
-    assert run(["--home", str(home), "inbox", "read"]) == 0
+    assert run(["--home", str(home), "inbox", "read", "--repo", root]) == 0
     inbox = capsys.readouterr()
     assert "hello" in inbox.out
     assert "skipped unreadable inbox file 002.json" in inbox.err
