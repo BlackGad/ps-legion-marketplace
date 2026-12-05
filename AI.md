@@ -45,7 +45,7 @@ Run repository-scoped commands from the repository unless the command accepts `-
 
 `--all` includes closed summaries from history. Status and limits have no standalone schema files. Use JSON status for the read contract. Text status can finish setup steps after a version change.
 
-An ordinary limits read uses the last saved reading for each account. `running` counts live members on the account across all repositories in the Legion home. Interactive Claude sessions don't save usage. A completed Claude member run with limit data or an explicit named ping can supply a reading for the same account. The overseer checks its account with these readings at takeover and task completion. [Overseer warning workflow](plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
+An ordinary limits read uses the last saved reading for each account. `running` counts live members on the account across all repositories in the Legion home. Interactive Claude sessions don't save usage. A completed Claude member run with limit data or an explicit named ping can supply a reading for the same account. The overseer checks its account with these readings at takeover and task completion, only when an hour has passed since the last automatic check recorded in the handoff. [Overseer warning workflow](plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
 
 | Command | Contract |
 | --- | --- |
