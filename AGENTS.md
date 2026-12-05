@@ -34,17 +34,20 @@ A settings field exists only if a script reads it, so every field has a runtime 
 - **Minimal diff.** Change only what the task needs.
 - **Docs always in sync.** Update the affected guidance in `docs/reference.md`, [DESIGN.md](DESIGN.md), [AI.md](AI.md), and the skills and their references in the same pull request when behavior, commands, files or settings change. `README.md` is a short plain pitch: change it only when what Legion offers or the quick start changes, never to record mechanism.
 - README and docs/reference.md describe what legion does now: no history or migration notes.
+- The README is for developers deciding to try Legion: the problem, the author's story, each feature as an outcome in plain words, a short quick start and what is coming. It is written for experienced developers who drive their product, does not tie the design to today's tools or channels, and makes no absolute promises ("never", "always"): it states the real behaviour and its conditions.
 - Resolve paths with `resolve_directory` and compare them with `same_path` in `plugins/legion/src/legion/core/_home.py` so aliases for one folder compare equal. Keep deliberate link-refusal checks lexical so resolving a link cannot hide it.
 - Skills talk to the owner in plain words. `SKILL.md` holds the flow and the conversation; commands, script paths and flags go in `references/`.
 - For a new owner method, follow the [maintainer procedure](docs/knowledge-sources/legion-baseline/README.md#add-a-method).
 - **Small app:** the Python app holds only what must be deterministic (setup, install, update, lifetime, status, legion's own MCP); workflows stay in skills and notes; prefer deleting code to adding it.
+- Against an edge case, narrow the behaviour first (refuse, require a stopped session, one owner step) before adding locks, rechecks or retries.
+- Client flow stays out of Legion: CI host, merge strategy, stacked pull requests, conflict handling and gates belong to each client repository's own configuration and scripts; this repository is not the template.
 - **Progress and result:** a command that can take more than a few seconds shows what it is doing and ends with one plain result line.
 - **Test at the boundary:** tests replace only external tools and check what the owner sees; never patch private helpers.
 - No shims or migration, so Legion maintains one current path through the code.
 
 ## Release
 
-Versions and the changelog are made by the release workflow. Task branches and pull requests never change `version` in the three `plugin.json` files and never edit `CHANGELOG.md`. The release workflow keeps one release pull request open; the owner merges it to tag `vX.Y.Z` and publish the GitHub Release. The overseer may add a short "What is new" summary to the GitHub Release notes after the tag is published, and never edits the release pull request body.
+Versions and the changelog are made by the release workflow. Task branches and pull requests never change `version` in the three `plugin.json` files and never edit `CHANGELOG.md`. The release workflow keeps one release pull request open; the owner merges it to tag `vX.Y.Z` and publish the GitHub Release. The overseer adds a short "What is new" summary and any one-time upgrade steps to the GitHub Release notes once the tag is published, without being asked, and never edits the release pull request body.
 
 ## Tests
 
@@ -55,6 +58,8 @@ Python uses uv only (Python >=3.12). The root `pyproject.toml` holds the tool se
 ```powershell
 uv run --no-project python tools/check.py
 ```
+
+Parallel worktrees each need their own `UV_PROJECT_ENVIRONMENT` (for example `.legion/temp/python/env-<lane>`): a shared environment's editable install can point at another worktree.
 
 The gate defaults `UV_PROJECT_ENVIRONMENT` to an absolute path under `.legion/temp/python/` outside the plugin cache and `LEGION_TEST_PWSH` to the absolute pwsh path. To override them, use absolute paths such as `(Join-Path $PWD '.legion/temp/python/env')` and `(Get-Command pwsh).Source`.
 
