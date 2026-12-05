@@ -372,6 +372,14 @@ Members can read goals and backlog through MCP. The overseer edits the handoff w
 
 To opt out, leave legion unused. To limit its use, route legion only to accounts you trust.
 
+### Security levels
+
+A repository chooses how its members run with `securityLevel` in `.legion/configuration/project.json`. Without the property, or with `"standard"`, members run on your machine as described above and Legion makes no Docker call. A value other than `standard` or `contained` is refused and no dispatch starts.
+
+`"contained"` is for members that should run in a container with a Legion-owned definition. A contained dispatch needs the `docker` and `devcontainer` commands on your PATH and a local Docker engine. A `tcp://` or `ssh://` endpoint is refused. On first use Legion builds the member image locally from the definition shipped with Legion, whose base image is pinned by digest, and records the resulting image ID with the dispatch. The definition allows no privileged mode, devices, ports, extra mounts, features or lifecycle commands, and Legion refuses an image whose metadata asks for more. Legion does not fall back to Standard on its own: when a check fails, the dispatch is refused with the reason.
+
+A contained member uses a guest account: an account with `"guest": true` whose folder exists only for containers. Legion refuses a guest account that uses Copilot or Foundry, has its own command, has no file-backed login in its folder (`.credentials.json` for Claude Code, `auth.json` for Codex), or whose folder is linked, holds or sits in your home, Legion state or credential folders, matches a tool folder of the host or overlaps another account. One dispatch at a time can use a guest account. Legion refuses to run a guest account on the host. The container runner is not part of this build: a contained dispatch passes these checks, is recorded as contained and then fails without starting anything on the host.
+
 ## Files and folders
 
 | What | Where | Git history |

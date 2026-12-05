@@ -28,8 +28,9 @@ from legion.core._run import hidden_creation_flags, is_member, launch_environmen
 from legion.core._settings_models import NAME_PATTERN, Agent
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
-from legion.services.dispatch import _journal
+from legion.services.dispatch import _contained, _journal, _security
 from legion.services.dispatch._journal import DispatchError
+from legion.services.dispatch._security import SecurityError
 from legion.services.limits import AccountLimits, limits
 from legion.services.limits.limit_probes import LimitsError
 from legion.services.repository import _lease
@@ -249,9 +250,16 @@ def _outputs(home: Path, request: Request, plan: _Plan) -> tuple[Path, Path, Pat
     return outputs
 
 
-def _repeat(request: Request, row: _journal.Row) -> Receipt:
+def _recorded_level(launch: dict[str, object]) -> object:
+    # Rows made before security levels existed ran on the host.
+    return launch.get("security", "standard")
+
+
+def _repeat(request: Request, row: _journal.Row, level: str | None) -> Receipt:
     previous = json.loads(row["request"])
     launch = json.loads(row["launch"])
+    if level is not None and _recorded_level(launch) != level:
+        raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     previous["commit"] = launch.get("requested_commit", launch.get("commit"))
     previous["resume"] = launch.get("resume")
     for key, value in request.model_dump(exclude={"id"}).items():
@@ -301,17 +309,28 @@ def _spawn(home: Path, request: Request, plan: _Plan, stdout: Path, log: Path) -
     return runner.pid
 
 
-def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, session: str | None, launch_id: str, caller: str) -> Receipt:
+def _check_guest(home: Path, agent: Agent) -> None:
+    _security.guest_folder(home, agent, _settings_io.load(home).agents)
+    if busy := _journal.account_dispatch(home, agent.id):
+        raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
+
+
+def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, session: str | None, launch_id: str, caller: str, level: str, container: _contained.Container | None) -> Receipt:
     key = os.path.normcase(str(request.worktree))
     commit = _check_worktree(home, request, key)
+    if container is not None:
+        _check_guest(home, agent)
     bound_account = fingerprint(home, agent)
     if request.resume:
         prior = _journal.get(home, request.resume)
-        if prior is None or not session or prior["session_id"] != session or prior["worktree_key"] != key or json.loads(prior["launch"]).get("fingerprint") != bound_account:
+        previous = json.loads(prior["launch"]) if prior else {}
+        if prior is None or not session or prior["session_id"] != session or prior["worktree_key"] != key or previous.get("fingerprint") != bound_account or _recorded_level(previous) != level:
             raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account and worktree")
     report, stdout, log, fallback = _outputs(home, request, plan)
     (reading,) = limits(home, [request.account], ping=False)
-    launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "limits": reading.model_dump(mode="json")}
+    launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "limits": reading.model_dump(mode="json"), "security": level}
+    if container is not None:
+        launch.update(image=container.image, tag=container.tag)
     if request.commit != commit:
         launch["requested_commit"] = request.commit
     _journal.reserve(
@@ -379,22 +398,27 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
         request = _normalize(request)
         preflight_error: Exception | None = None
         plan, agent, session = None, None, None
+        level, container = None, None
         try:
             agent = selected_account(home, request.account)
             if agent is None:
                 raise _RefusalError(f"unknown account '{request.account}'")
+            level = _security.security_level(request.repo)
+            if level == "contained":
+                container = _contained.preflight()
             if request.resume and (prior := _journal.get(home, request.resume)):
                 session = prior["session_id"]
             plan = _plan(agent, request, session)
-        except (DispatchError, _settings_io.SettingsError, OSError, ValueError) as error:
+        except (DispatchError, SecurityError, _settings_io.SettingsError, OSError, ValueError) as error:
             preflight_error = error
         with dispatch_lock(home):
             if row := _journal.get(home, request.id):
-                return _repeat(request, row)
+                return _repeat(request, row, level)
             if preflight_error is not None:
                 raise preflight_error
             assert plan is not None
             assert agent is not None
+            assert level is not None
             if not (request.repo / ".git").exists():
                 raise _RefusalError(f"{request.repo} is not a Git repository")
             with _lease.guard(request.repo):
@@ -402,8 +426,11 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
                 _guardian_state.require_no_update(home)
                 if _stop_event.stop_requested(home, launch_id):
                     raise _RefusalError("this Guardian launch is stopping; dispatch from its next launch")
-                target(agent, get_tool(agent.tool), home)
+                if container is None:
+                    if agent.guest:
+                        raise _RefusalError(f"account '{agent.id}' is for Contained members only")
+                    target(agent, get_tool(agent.tool), home)
                 launch = read_guardian_launch(home, launch_id)
-                return _reserve_and_spawn(home, request, agent, plan, session, launch_id, launch.guardian if launch else "")
-    except (_RefusalError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, LimitsError, OSError, ValueError) as error:
+                return _reserve_and_spawn(home, request, agent, plan, session, launch_id, launch.guardian if launch else "", level, container)
+    except (_RefusalError, SecurityError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, LimitsError, OSError, ValueError) as error:
         raise DispatchError(" ".join(str(error).split())) from None

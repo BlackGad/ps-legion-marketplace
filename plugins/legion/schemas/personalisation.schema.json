@@ -26,6 +26,10 @@
         },
         "provider": {
           "$ref": "#/$defs/Provider"
+        },
+        "guest": {
+          "description": "True for an account only Contained members use. The container mounts its folder, so Legion does not run it on the host.",
+          "type": "boolean"
         }
       },
       "required": [

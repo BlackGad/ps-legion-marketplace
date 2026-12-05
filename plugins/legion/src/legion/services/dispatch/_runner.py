@@ -47,7 +47,9 @@ def run_dispatch(home: Path, id: str) -> int:
             agent = selected_account(home, account)
         except SettingsError:
             agent = None
-        if agent is None or fingerprint(home, agent) != launch["fingerprint"]:
+        if launch.get("security", "standard") != "standard":
+            reason = "the Contained runner is not available in this build; no fallback to the host"
+        elif agent is None or fingerprint(home, agent) != launch["fingerprint"]:
             reason = f"account {account} changed since dispatch; dispatch again"
         else:
             result = run_account_result(
