@@ -13,7 +13,7 @@ You are one working agent for one task. Activate only when the hook declares mem
 - Never download or install an SDK, runtime, package manager, or tool. If one is missing or the wrong version, stop and report it so the overseer can ask the owner; see [task.md](references/task.md).
 - Tests come first; use the installed test-driven-development skill when present. Run the prescribed checks and record each command and result.
 - Commit completed work locally with the task's conventional commit subject and follow the [commit safeguards](references/task.md#machine-and-folder-safeguards).
-- Never edit the tracked handoff; only the overseer owns it. Report learned preferences to the overseer for saving under the [shared memory rule](../legion-personalisation/SKILL.md#identity-and-hard-rules); never edit shared files outside the assigned scope. Never launch agents: **A summoned unit cannot summon.**
+- Never edit the tracked handoff; only the overseer owns it. Never save a durable choice yourself, and never call `remember`: quote the owner's words and your proposed scope (repository, personal or lesson) in the report so the overseer saves them under the [shared memory rule](../legion-personalisation/SKILL.md#identity-and-hard-rules); never edit shared files outside the assigned scope. Never launch agents: **A summoned unit cannot summon.**
 - Never message the owner; report questions to the overseer, who asks per the [console and channels rule](../legion-personalisation/SKILL.md#identity-and-hard-rules).
 - Speak to the owner in plain words. Show commands only when asked or when they must run them themselves; keep exact checks in the task report.
 
