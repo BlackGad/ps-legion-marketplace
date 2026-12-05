@@ -74,7 +74,7 @@ def assert_dead(pid: int) -> None:
 def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connection) -> None:
     connection.send("tools/list", request=3)
     tools = connection.receive(3)["result"]["tools"]
-    assert {tool["name"] for tool in tools} == {"status", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close"}
+    assert {tool["name"] for tool in tools} == {"status", "takeover_brief", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close"}
     assert all(tool["description"] and "\n" not in tool["description"] for tool in tools)
     assert all(tool["outputSchema"] for tool in tools)
     limits = next(tool for tool in tools if tool["name"] == "limits")
@@ -83,6 +83,10 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert limits["annotations"]["readOnlyHint"] is True
     assert limits["annotations"]["openWorldHint"] is False
     assert status["annotations"]["readOnlyHint"] is True
+    takeover = next(tool for tool in tools if tool["name"] == "takeover_brief")
+    assert set(takeover["inputSchema"]["properties"]) == {"repo"}
+    assert not takeover["inputSchema"].get("required")
+    assert takeover["annotations"] == {"readOnlyHint": True, "openWorldHint": False}
     dispatch = next(tool for tool in tools if tool["name"] == "dispatch")
     assert set(dispatch["inputSchema"]["required"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree"}
     assert set(dispatch["inputSchema"]["properties"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree", "model", "commit", "resume", "expected_minutes", "task"}
@@ -110,7 +114,7 @@ def test_all_hosts_register_same_installed_command() -> None:
             "command": "legion",
             "args": ["mcp"],
             "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close"],
+            "tools": ["status", "takeover_brief", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close"],
         }
     }
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"

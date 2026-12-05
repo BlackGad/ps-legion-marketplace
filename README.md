@@ -52,7 +52,9 @@ Add more subscriptions the same way whenever you like.
 
 Run `legion status` to see your Guardians, where they're awake, and which Guardian this repository is assigned to. It also shows the repository's active dispatches and finished dispatches until the overseer closes them.
 
-The overseer uses the repository lease to start members with `dispatch` and close collected results with `dispatch_close`. Collect results with `legion wait`. [Member dispatches](docs/reference.md#member-dispatches)
+After taking the repository lease, the overseer loads the current context with `legion takeover-brief --json`. [Takeover](docs/reference.md#modes)
+
+The overseer uses the lease to start members with `dispatch` and close collected results with `dispatch_close`. Collect results with `legion wait`. [Member dispatches](docs/reference.md#member-dispatches)
 
 ## How work flows
 

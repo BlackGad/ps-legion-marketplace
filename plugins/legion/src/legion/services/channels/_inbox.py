@@ -6,6 +6,7 @@ import re
 import sys
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import (
     UTC,
     datetime,
@@ -58,6 +59,14 @@ def _inbox_path(repo: Path, home: Optional[Path]) -> Path:
     return inbox_root(legion_home(home)) / key
 
 
+def _pending_files(inbox: Path) -> Iterator[Path]:
+    return (item for item in (inbox / "new").glob("*.json") if not item.name.startswith(".") and item.is_file())
+
+
+def has_pending(repo: Path, home: Path) -> bool:
+    return next(_pending_files(_inbox_path(repo, home)), None) is not None
+
+
 def send(repo: Path, sender: str, text: str, home: Optional[Path] = None) -> None:
     inbox = _inbox_path(repo, home)
     new = inbox / "new"
@@ -83,7 +92,7 @@ def read(repo: Path, home: Optional[Path] = None) -> None:
     for item in done.glob("*.json"):
         if not item.name.startswith(".") and item.is_file() and item.stat().st_mtime < cutoff:
             item.unlink()
-    messages = sorted(item for item in (inbox / "new").glob("*.json") if not item.name.startswith(".") and item.is_file())
+    messages = sorted(_pending_files(inbox))
     if not messages:
         print("inbox: empty")
         return

@@ -302,7 +302,7 @@ def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> 
     _run_lifecycle(context, "purge" if purge else "uninstall", yes, dry_run=dry_run)
 
 
-@main.command("mcp", help="Serve status, limits, strategy and member dispatch tools over MCP stdio")
+@main.command("mcp", help="Serve status, takeover, limits, strategy and member dispatch tools over MCP stdio")
 @click.pass_context
 def mcp_command(context: click.Context) -> None:
     try:
@@ -553,6 +553,16 @@ def lease() -> None:
 
 
 _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=None, help="the repository (default: current folder)")
+
+
+@main.command("takeover-brief", help="Read the repository and launch context after taking the overseer lease")
+@click.option("--json", is_flag=True, required=True, expose_value=False, help="Print the typed takeover brief as JSON.")
+@_repo_option
+@click.pass_context
+def takeover_brief(context: click.Context, repo: Path | None) -> None:
+    from legion.services.status._takeover import takeover_brief as collect
+
+    _report_lease(context, lambda: collect(repo or Path.cwd(), context.meta["session_home"]).model_dump_json())
 
 
 # Prints the lease message, or its refusal on stderr with exit code 1.

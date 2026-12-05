@@ -64,6 +64,12 @@ Why: agents are good at prose and bad at keeping structured files consistent. Ea
 
 What must stay true: members can read goals and backlog. The strategy service refuses member writes, and the MCP server refuses member requests for account status and limits. The strategy service holds the repository's takeover guard through the write and commit. A free lease permits the write. An unreadable lease blocks the write because ownership cannot be established.
 
+### Takeover brief
+
+After an explicit lease take, the overseer reads one brief through the CLI or MCP. The collector verifies the repository-matched launch receipt and strict lease state before reading context and rechecks the lease before returning. MCP sends the request's Codex thread to the isolated CLI child and clears any inherited thread when the request has none.
+
+The collector shares the settings, strategy, dispatch and limits readers, the hook's bounded knowledge block and the inbox's pending-file predicate. It checks pending files without draining the inbox and reads saved usage without a ping. File previews are bounded at 16 KiB apiece. Capped lists provide a continuation, and the knowledge block points to the hub index. Ordinary status remains the account and repository inventory. [CLI and MCP contract](AI.md#takeover-brief)
+
 ### Accounts and `legion run`
 
 Each account is its own config folder under `~/.legion/agents/<id>`, selected through the CLI's config variable, so several logins of one CLI live side by side. Each CLI is described by a `tool.json` next to its skill (command, config variable, plugin commands, install hints), which is how the Python code stays the same for every host.

@@ -38,6 +38,7 @@ from legion.services.dispatch._admit import (
 )
 from legion.services.limits import AccountLimits
 from legion.services.status import StatusReport
+from legion.services.status._takeover import TakeoverBrief
 from legion.services.strategy import StrategyError, Target
 from legion.services.strategy import write as write_strategy
 from legion.services.strategy._write import BacklogAction, GoalAction
@@ -48,7 +49,7 @@ CALL_BUDGET = 25.0
 STOP_GRACE_SECONDS = 2.0
 
 
-# Members never use status, limits or the strategy writes; they may read goals and the backlog.
+# Members may read goals and the backlog.
 def _refuse_member(message: str = "Legion members do not use MCP tools") -> None:
     if is_member(os.environ):
         raise ValueError(message)
@@ -56,11 +57,16 @@ def _refuse_member(message: str = "Legion members do not use MCP tools") -> None
 
 # Each tool call runs the matching CLI as one child process, so cancelling a call means ending that process tree.
 # The child gets its own temporary folder; it is removed after the child ends, even when the child was killed.
-async def _run_cli(arguments: list[str], home: Optional[Path], cwd: Optional[Path] = None) -> bytes:
+async def _run_cli(arguments: list[str], home: Optional[Path], cwd: Optional[Path] = None, *, codex_thread: str | None = None) -> bytes:
     deadline = anyio.current_time() + CALL_BUDGET
     temp = Path(tempfile.mkdtemp(prefix="legion-mcp-"))
     try:
-        return await _run_child(arguments, home, cwd, {**os.environ, "TEMP": str(temp), "TMP": str(temp), "TMPDIR": str(temp)}, deadline)
+        environment = {**os.environ, "TEMP": str(temp), "TMP": str(temp), "TMPDIR": str(temp)}
+        if codex_thread == "":
+            environment.pop("CODEX_THREAD_ID", None)
+        elif codex_thread is not None:
+            environment["CODEX_THREAD_ID"] = codex_thread
+        return await _run_child(arguments, home, cwd, environment, deadline)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
 
@@ -136,6 +142,17 @@ def build(home: Optional[Path] = None) -> FastMCP:
         _refuse_member()
         report = await _run_cli(["status", "--json"], home, Path(repo) if repo is not None else None)
         return StatusReport.model_validate_json(report)
+
+    @server.tool(
+        description="Read takeover context after taking the repository's overseer lease.",
+        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+    )
+    async def takeover_brief(ctx: Context, repo: str | None = None) -> TakeoverBrief:
+        _refuse_member("Legion members cannot read a takeover brief.")
+        arguments = ["takeover-brief", "--json", *(["--repo", repo] if repo is not None else [])]
+        # A missing request thread must not inherit the server's Codex thread.
+        report = await _run_cli(arguments, home, codex_thread=_request_thread(ctx) or "")
+        return TakeoverBrief.model_validate_json(report)
 
     @server.tool(
         description="Read live member counts and the last saved usage reading for named accounts. Does not launch account programs.",
