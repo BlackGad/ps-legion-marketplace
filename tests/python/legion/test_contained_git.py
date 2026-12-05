@@ -43,7 +43,15 @@ def stage(worktree: Path, commit: str | None = None) -> tuple[_contained_git.Tar
     temp = worktree / ".legion" / "temp"
     temp.mkdir(parents=True)
     (temp / "host-only.txt").write_text("host", encoding="utf-8")
-    return target, _contained_git.seed(target, temp / "dispatch-test")
+    if commit is not None:
+        return target, _contained_git.snapshot(target, temp / "dispatch-test")
+    # Stand in for the guest's private clone with a writable result branch at the admitted commit.
+    exchange = _contained_git.staging(target, temp / "dispatch-test")
+    git(exchange.root, "clone", "-q", "--no-local", "--no-checkout", str(worktree), str(exchange.repo))
+    git(exchange.repo, "switch", "-qc", "legion-result", target.commit)
+    git(exchange.repo, "config", "user.name", "Member")
+    git(exchange.repo, "config", "user.email", "member@example.invalid")
+    return target, exchange
 
 
 def commit_result(guest: Path, path: str = "tracked.txt") -> str:
@@ -69,15 +77,7 @@ def test_independent_clone_and_checked_out_fast_forward(worktree: Path) -> None:
     main = git(worktree, "rev-parse", "main")
     target, exchange = stage(worktree)
     assert (target.commit, target.ref) == (base, "refs/heads/topic/build")
-    assert git(exchange.repo, "rev-parse", "HEAD") == base
-    assert git(exchange.repo, "for-each-ref", "--format=%(refname)") == "refs/heads/legion-result"
-    assert git(exchange.repo, "remote") == ""
-    assert not (exchange.repo / ".git/objects/info/alternates").exists()
-    assert not (exchange.repo / ".legion").exists()
     assert not list(exchange.out.iterdir())
-    for obj in (exchange.repo / ".git/objects").rglob("*"):
-        if obj.is_file():
-            assert obj.stat().st_nlink == 1
 
     tip = commit_result(exchange.repo)
     git(exchange.repo, *_contained_git.result_bundle_args(base, destination=str(exchange.out / "result.bundle")))
@@ -172,6 +172,12 @@ def test_review_snapshot_is_detached_and_cannot_be_imported(worktree: Path) -> N
     assert target.ref is None
     assert git(exchange.repo, "rev-parse", "HEAD") == base
     assert git(exchange.repo, "for-each-ref") == ""
+    assert git(exchange.repo, "remote") == ""
+    assert not (exchange.repo / ".git/objects/info/alternates").exists()
+    assert not (exchange.repo / ".legion").exists()
+    for obj in (exchange.repo / ".git/objects").rglob("*"):
+        if obj.is_file():
+            assert obj.stat().st_nlink == 1
     assert exchange.out.is_dir()
     with pytest.raises(DispatchError, match="review"):
         _contained_git.import_result(target, exchange)
@@ -242,26 +248,29 @@ def test_failed_checkout_or_ref_commit_restores_host(worktree: Path, blocked: st
         handle.Close()
 
 
-def test_no_bundle_for_an_unchanged_guest_is_no_result(worktree: Path) -> None:
+def test_import_requires_the_promised_bundle(worktree: Path) -> None:
     target, exchange = stage(worktree)
-    guest_tip = git(exchange.repo, "rev-parse", "refs/heads/legion-result")
     before = host_state(worktree)
-    (exchange.repo / ".git/config").write_text("invalid guest config\n", encoding="utf-8")
-    assert _contained_git.import_result(target, exchange, guest_tip=guest_tip) is None
     with pytest.raises(DispatchError, match="regular Git bundle"):
-        _contained_git.import_result(target, exchange, guest_tip="0" * len(guest_tip))
+        _contained_git.import_result(target, exchange)
     (exchange.out / "result.bundle").mkdir()
     with pytest.raises(DispatchError, match="regular Git bundle"):
-        _contained_git.import_result(target, exchange, guest_tip=guest_tip)
+        _contained_git.import_result(target, exchange)
     assert host_state(worktree) == before
 
 
-def test_seed_creates_missing_staging_parents_but_requires_a_fresh_root(worktree: Path) -> None:
+def test_staging_creates_missing_parents_but_requires_a_fresh_root(worktree: Path) -> None:
     target = _contained_git.capture(worktree)
     root = worktree / ".legion" / "temp" / "staging" / "dispatch"
-    assert _contained_git.seed(target, root).repo.is_dir()
+    assert _contained_git.staging(target, root).out.is_dir()
     with pytest.raises(DispatchError):
-        _contained_git.seed(target, root)
+        _contained_git.staging(target, root)
+
+
+def test_snapshot_refuses_a_build_target(worktree: Path) -> None:
+    target = _contained_git.capture(worktree)
+    with pytest.raises(DispatchError, match="reviews only"):
+        _contained_git.snapshot(target, worktree / ".legion" / "temp" / "dispatch")
 
 
 @pytest.mark.parametrize("link_path", ["new-link", "tracked.txt"])

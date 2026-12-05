@@ -166,19 +166,14 @@ def author(target: Target) -> tuple[str, str]:
     return name, address.split(">", 1)[0]
 
 
-def seed(target: Target, root: Path) -> Exchange:
-    # Review binds the snapshot and out only. The root stays private.
+def snapshot(target: Target, root: Path) -> Exchange:
+    # A review binds this detached snapshot and out only. The root stays private.
+    if target.ref is not None:
+        raise DispatchError("contained snapshots are for reviews only")
     exchange = staging(target, root)
     try:
         _init(exchange.repo, target)
-        if target.ref is None:
-            checkout = ("--detach",)
-        else:
-            checkout = ("-c", RESULT_REF.removeprefix("refs/heads/"))
-            # Copy only the author name and email from the host's Git configuration.
-            for key, value in zip(("user.name", "user.email"), author(target), strict=True):
-                _checked(exchange.repo, "config", key, value, failure="could not set the contained Git author identity", isolated=True)
-        _checked(exchange.repo, "switch", "--quiet", *checkout, target.commit, failure="could not check out the admitted commit", isolated=True)
+        _checked(exchange.repo, "switch", "--quiet", "--detach", target.commit, failure="could not check out the admitted commit", isolated=True)
     except OSError as error:
         raise DispatchError("could not create the contained exchange in worktree temp") from error
     return exchange
@@ -199,17 +194,13 @@ def mirror_bundle(target: Target, path: Path, previous: str | None) -> bool:
     return True
 
 
-def _copy_bundle(exchange: Exchange, destination: Path, *, allow_missing: bool) -> bool:
+def _copy_bundle(exchange: Exchange, destination: Path) -> None:
     source = exchange.out / RESULT_BUNDLE
     refusal = "contained result needs a bounded regular Git bundle"
     if not _home.owner_path_safe(source, exchange.root):
         raise DispatchError(_home.link_refusal(source))
     try:
         info = source.lstat()
-    except FileNotFoundError:
-        if allow_missing and exchange.out.is_dir():
-            return False
-        raise DispatchError(refusal) from None
     except OSError:
         raise DispatchError(refusal) from None
     try:
@@ -227,7 +218,6 @@ def _copy_bundle(exchange: Exchange, destination: Path, *, allow_missing: bool) 
                 raise DispatchError(refusal)
     except OSError:
         raise DispatchError(refusal) from None
-    return True
 
 
 def _refuse_path(reason: str, name: str) -> NoReturn:
@@ -345,14 +335,13 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
         raise DispatchError(failure) from None
 
 
-def import_result(target: Target, exchange: Exchange, *, guest_tip: str | None = None) -> str | None:
+def import_result(target: Target, exchange: Exchange) -> str:
     # The runner calls this after guest writers have stopped, under the repository guard.
     if target.ref is None:
         raise DispatchError("contained review snapshots do not accept Git results")
     bundle = exchange.root / RESULT_BUNDLE
     staging = exchange.root / "import"
-    if not _copy_bundle(exchange, bundle, allow_missing=guest_tip == target.commit):
-        return None
+    _copy_bundle(exchange, bundle)
     try:
         _init(staging, target)
     except OSError as error:

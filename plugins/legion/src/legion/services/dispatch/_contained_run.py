@@ -250,7 +250,7 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
     if paths.token and warm_key(repo, account, launch["tag"], launch["image"]) != launch["warm_key"]:
         raise SecurityError("the Contained repository or account folder changed during admission")
     root = Path(request["temp"]) / f"contained-{owner.token}"
-    exchange = _contained_git.staging(target, root) if paths.token else _contained_git.seed(target, root)
+    exchange = _contained_git.staging(target, root) if paths.token else _contained_git.snapshot(target, root)
     (root / "workspace").mkdir()
     (root / "docker-config").mkdir()
     brief = root / "brief.md"
