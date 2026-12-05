@@ -1,5 +1,5 @@
 # Codex CLI limits
 
-Use the [limits table](../../legion-overseer/references/read-tools.md) before dispatch. It shows live members and the last reading saved from a [member run](run.md) or explicit ping, with its age. Legion reads the run's own session file. At five minutes or after a failed check, the percentage appears as `last seen` and current capacity is `unknown`.
+Use the [limits table](../../legion-overseer/references/read-tools.md) before dispatch. A named check reads the selected Codex subscription's quota windows through its app-server. API-key login leaves current quota unknown. A [member run](run.md) can also supply a saved reading from its own session file.
 
-Foundry limits report pay per use and the saved default deployment. See the [read tools guide](../../legion-overseer/references/read-tools.md) for an explicit token check. Codex is **not yet proven against Foundry**.
+Foundry limits show pay per use and unknown deployment headroom.

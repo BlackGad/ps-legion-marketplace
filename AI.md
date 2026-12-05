@@ -5,7 +5,7 @@
 - Overseer sessions coordinate work and hold the repository lease. Member sessions run one assigned task.
 - Register accounts for Claude Code (`claude`), Codex CLI (`codex`) and Copilot CLI (`copilot`).
 - Track goals, milestones, tasks and backlog items with revision checks and Git history.
-- Read live member counts and saved account limits. An explicit ping can consume quota.
+- Read account quota metadata without a model turn and show live member counts.
 - Bind Telegram channels to Guardians and optionally enable the llm-wiki knowledge hub.
 
 ## Install and initialise
@@ -39,7 +39,7 @@ Run repository-scoped commands from the repository unless the command accepts `-
 | `legion status [--json]` | Object with `settings`, `accounts`, `outlanders`, `channels`, `guardians`, `repository`, `knowledge`, `strategy`, `dispatches` and `warnings`. `settings.state` is `ok`, `missing`, `unreadable`, `invalid` or `outdated`. Each channel has an `id`, `kind` and `guardian`. Each Guardian has an `id`, a repository path in `awake_in` or null when asleep, and the admitted channel ID in `channel`. An empty string means the launch has no admitted channel, including during pairing. Null means there is no matching awake launch receipt. `repository.guardian` is the assigned ID or null. `repository.lease` is `free`, `yours`, `other`, `unreadable` or null. `dispatches` lists this repository's active dispatches and finished dispatches that are still open. Each has `id`, `task` (title or null), `account`, `mode`, `state`, `started` (UTC timestamp or null before claim), and `report` (path). Defined by the [status model](plugins/legion/src/legion/services/status/__init__.py). |
 | `legion takeover-brief --json [--repo <path>]` | Read-only context for the launch holding the repository's overseer lease. See the fields below. |
 | `legion remember TEXT [--scope repo\|global\|knowledge] [--repo <path>] --json` | Save one owner choice or lesson. Returns `status` (`saved` or `skipped`), `scope` and the destination `path`. |
-| `legion limits [--id <id>]... [--json] [--ping [--timeout <seconds>]]` | Array of limit snapshots with `account`, `tool` and `running`. JSON requires explicit IDs. Ping requires exactly one ID and defaults to 120 seconds. Defined by the [limits model](plugins/legion/src/legion/services/limits/__init__.py). |
+| `legion limits [--id <id>]... [--json]` | One metadata check per selected account and an array of snapshots with `account`, `tool` and `running`. JSON requires explicit IDs. Bare text selects all configured accounts. Defined by the [limits model](plugins/legion/src/legion/services/limits/__init__.py). |
 | `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
 | `legion goals show <id-or-unique-title-part> [--all] [--json]` | [Goal detail](plugins/legion/schemas/goal-show.schema.json) |
 | `legion backlog list [--all] [--json]` | [Backlog list](plugins/legion/schemas/backlog-list.schema.json) |
@@ -47,9 +47,9 @@ Run repository-scoped commands from the repository unless the command accepts `-
 
 `--all` includes closed summaries from history. Status and limits have no standalone schema files. Use JSON status for the read contract. Text status can finish setup steps after a version change.
 
-An ordinary limits read uses the last saved reading for each account. `running` counts live members on the account across all repositories in the Legion home. Interactive Claude sessions don't save usage. A completed Claude member run with limit data or an explicit named ping can supply a reading for the same account. The overseer checks its account with these readings at takeover and task completion, only when an hour has passed since the last automatic check recorded in the handoff. [Overseer warning workflow](plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
+Limits validates the full selection before opening a client. A subscription metadata check has five seconds per account. An explicit provider retry deadline delays subsequent attempts on that account, and the check reports `check throttled`. Foundry reports pay per use with unknown deployment headroom. A guest without a safe check context reports `guest check unavailable`. `running` counts live members on the account across repositories in the Legion home. [Overseer warning workflow](plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
 
-A limit snapshot has `state` (`current`, `historical` or `unknown`), `observed_at` (Unix seconds or null), `rows`, `reset_at` (UTC timestamp for an active block or null), and `reason` (short check failure or null). Each row has `window`, `used`, `left`, `resets`, `status`, and nullable `reset_at` and `last_seen_left`. Historical percentages go in `last_seen_left` with `left` set to `unknown`. After five minutes or a failed refresh, the saved percentage is historical. The status account's `limits` field contains its saved snapshot or null, and dispatch receipts include the account and running count with their snapshot.
+A limit snapshot has `state` (`current`, `historical` or `unknown`), `observed_at` (Unix seconds or null), `rows`, `reset_at` (UTC timestamp for an active block or null), and `reason` (short check failure or null). Each row has `window`, `used`, `left`, `resets`, `status`, and nullable `reset_at`, `last_seen_left`, `limit_id`, `window_role` and `window_minutes`. Codex supplies the limit ID, primary or secondary window role, and duration when available. Historical percentages go in `last_seen_left` with `left` set to `unknown`. After five minutes or a failed refresh, the saved percentage is historical. The status account's `limits` field contains its saved snapshot or null, and dispatch receipts include the account and running count with their snapshot.
 
 | Command | Contract |
 | --- | --- |
@@ -85,7 +85,7 @@ A limit snapshot has `state` (`current`, `historical` or `unknown`), `observed_a
 | `status` | Optional `repo` | Same object as CLI JSON status. |
 | `takeover_brief` | Optional `repo` | Same object as `legion takeover-brief --json`. A Codex caller supplies `_meta.threadId`. |
 | `remember` | Required `text`, optional `scope` (`repo` by default, `global` or `knowledge`) and `repo`. A Codex caller supplies `_meta.threadId`. | Same receipt as `legion remember`. |
-| `limits` | `accounts`, a nonempty array of account IDs | Same array as CLI JSON limits without a ping. |
+| `limits` | `accounts`, a nonempty array of account IDs | Same live check and array as CLI JSON limits. Successful observations can update local evidence. |
 | `goals`, `backlog` | `action` is `list` or `show`. `id` is required for show and omitted for list. Optional `all` (default false) and `repo`. | Same JSON as the corresponding CLI command. |
 | `goals_write`, `backlog_write` | `action` is `add`, `set`, `move`, `reorder` or `close`. Backlog also accepts `pick_up`. Other parameters are `item`, `repo`, `why`, `target` and `intent`. | Object with the resulting `item`, `order` or closure `id` and `outcome`. A no-op can include `"skip": "already done"`. |
 | `dispatch` | Required `id` (Legion name, up to 64 characters), `account`, `mode` (`build` or `review`), `brief`, `report`, `repo`, and `worktree`. Optional `model`, `commit` (required for review, refused for build), `resume` (prior dispatch ID), `expected_minutes` (positive integer), and `task` (one-line title). | Receipt with `id`, `state`, `runner_pid` (or null), `account`, `tool`, `model`, `report`, `fallback`, `stdout`, `log`, the account's saved `limits`, and boolean `skip`. The detached runner does the work after admission. |

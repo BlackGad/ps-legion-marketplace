@@ -19,7 +19,7 @@ Immediately before starting the member, use the [lease check](takeover.md#lease-
 
 This is the first item of every dispatch, resume and review round. The question it answers: does this run use the right account and model, as the owner's notes and the limits say?
 
-1. Read `legion limits` (free; it sends nothing). The table shows percent left; read the column header to know which window a number is. The Running column counts live members. Ping only when the owner asks, or when a run failed without a clear quota error. A clear quota error from the account establishes exhaustion. Tell the owner and route the work to another allowed account.
+1. Check the chosen account with `legion limits --id <id>`. Read the column header and the window so you report percent left for the right window. The Running column counts live members. A clear quota error from the account establishes exhaustion. Tell the owner and route the remaining work to another allowed account.
 2. Read the [owner notes](../../legion-personalisation/references/fields.md) and the Guardian's profile again ([the rule](../SKILL.md#reread-notes)). Notes win for the roles and models they name.
 3. Choose the account and model that will actually launch using the [model tiers](#model-tiers). For research and design, apply the routing rule there before any launch.
 4. Write one routing line with the task, tier, account, model, and the notes line followed. Put it in the handoff row and at the top of the dispatch message. A run without a routing line is not dispatched.

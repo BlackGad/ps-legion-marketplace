@@ -84,7 +84,9 @@ The account launcher (`legion run --account <id>`) starts the account's program 
 
 The account launcher watches the global update stop and the stop marker for its launch ID. It checks both before starting receivers and again before spawning the client. It emits one stop reason for an update or a Guardian transfer, then uses the same process-tree shutdown path. Receiver supervisors and launch-result reporting observe the launch marker too.
 
-Claude usage readings come from rate-limit events in member streams or explicit pings. The interactive overseer does not write usage. The reading writer checks the account under the settings lock and atomically replaces its evidence file. Dated whole-account blocks are stored alongside the latest observation and survive its replacement through their reset times. The snapshot reader uses the latest unexpired block and otherwise treats saved usage at least five minutes old as history. The overseer skill uses the handoff to remember which low windows it has already reported.
+Explicit limits selects accounts before opening their native clients. Each subscription check uses a neutral working folder, a metadata-only stdio exchange, bounded replies and a five-second deadline that covers teardown. The transport accepts a selected command and environment independently of CLI and MCP selection. Foundry answers locally. Explicit checks for guest accounts use saved evidence when a safe context is unavailable. Provider retry deadlines are stored separately from usage evidence.
+
+Codex rollouts and Claude rate-limit events in member streams also supply readings. The reading writer checks the account under the settings lock and atomically replaces its evidence file. Dated whole-account blocks are stored alongside the latest observation and survive its replacement through their reset times. The snapshot reader uses the latest unexpired block and otherwise treats saved usage at least five minutes old as history. The overseer skill uses the handoff to remember which low windows it has already reported.
 
 ### Guardians
 

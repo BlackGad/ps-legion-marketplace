@@ -225,8 +225,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion guardian conduct <brief> --account <id> <g> --from <repo> --to <repo> [--check]` | Check or dispatch an approved move from the initiating lease holder. For a give, use `--channel <id>` in place of `<g>` and pass Guardian IDs to `--from` and `--to`. |
 | `legion guardian notify <brief> farewell\|report` | Send the approved farewell once per channel attempt or the report's Result section to still-matching bindings. |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
-| `legion limits [--id <id>] [--json]` | Show live members and the last usage reading with its age. Repeat `--id` to select accounts. JSON requires explicit IDs |
-| `legion limits --id <id> --ping [--timeout <seconds>]` | Check one account. Sends a real prompt in a disposable working folder that Legion cleans up when the probe ends, or checks the Azure token for Foundry. The prompt can consume quota |
+| `legion limits [--id <id>]... [--json]` | Check account quota and show live member counts. Repeat `--id` to select accounts. JSON requires explicit IDs. Bare text selects all configured accounts |
 | `legion lease take\|status\|release` | Take, check or release this repository's overseer lease; the overseer skill runs it |
 | `legion wait <id> [--timeout <seconds>]` | Collect a dispatched member's result or poll with `--timeout 0`. |
 | `legion forget-container <id> --engine-gone` | Clear one dispatch's pending cleanup after confirming permanent loss of its Docker engine and containers. |
@@ -253,9 +252,13 @@ Moved channels and a given channel carry an owed greeting. The hook names the pe
 
 #### Account limits
 
-The normal `legion limits` check sends no prompt.
+Use `legion limits --id codex-a` to check one account. Legion gives each account up to five seconds for a metadata check. The check sends no model prompt. Foundry shows `pay per use · current deployment headroom unknown`. If a guest check is unavailable, Legion shows that reason with any history or known reset.
 
-Interactive Claude sessions leave no saved usage of their own. If the account shows unknown usage, a completed Claude member run with limit data or a named ping can supply a reading for that account. At takeover and after each finished task, when an hour has passed since the last automatic check recorded in the handoff, the overseer checks its own account (pinging it at most once an hour when the reading is missing or older than an hour and the owner's notes allow it) and warns on the console and every connected channel once per low window, with the reset time if available. The default threshold is 30% left; the owner's notes can set another. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
+At takeover and after each finished task, the overseer checks its own account for low usage capacity if an hour has passed since its last automatic check. The warning uses the console and connected channels and includes the reset when available. The default threshold is 30% left. The owner's notes can set another. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
+
+Legion saves readings under `~/.legion/temp/limits/`. Renaming an account moves its reading, and removing an account deletes its reading. A completed Codex member run can supply a reading from its own session file. Claude member runs can supply a reading from a usage event.
+
+A saved percentage displays its original age. At five minutes it becomes `unknown · last seen 50% left, 5 min ago`. A failed check shows the historical form immediately and gives a short reason. Status, takeover and dispatch receipts use the same interpretation for saved evidence. A recorded block with a future reset shows `out until` with the date and zone. After the reset, current capacity needs a newer reading. JSON and MCP give the observation time in Unix seconds. Historical percentages appear as `last_seen_left`, with `left` set to `unknown`. A resolved `reset_at` is a UTC timestamp.
 
 #### Strategy commands and tools
 
@@ -276,10 +279,6 @@ When adding a backlog item, goal or milestone, pass the owner's shaped words as 
 `goals_write move` takes a destination `target.goalId` for a milestone. Keep its current parent in `item.goalId`. The milestone and its tasks keep their IDs and update parent IDs and revisions. The milestone leaves the old goal's order, enters the new goal unordered, and keeps its task order. To extract a milestone, add its new goal first.
 
 `goals_write close` archives a `done` or `dropped` goal, milestone or task with its outcome and `why`, then removes its files and order entry in the same commit. For a goal or milestone, provide the existing `target.historyFile`. Closing a milestone writes a receipt for each remaining dropped task before removing the folder. It uses the task's recorded drop reason when available and the milestone close reason otherwise. The overseer closes delivered small requests individually in the standing **Small requests** milestone. See [Side work](../plugins/legion/skills/legion-overseer/references/roadmap.md#side-work).
-
-Legion saves readings under `~/.legion/temp/limits/`. Renaming an account moves its evidence, and removing an account deletes it. Codex finds the session file by the ID reported by that run or ping. Claude reads usage events from the stream and writes the final response as the Markdown report fallback for members. Foundry shows `pay per use` and the saved default deployment. Copilot without saved evidence shows `no readout`. A text ping shows progress and ends with one result line.
-
-A saved percentage displays its original age. At five minutes it becomes `unknown · last seen 50% left, 5 min ago`. A failed check shows the historical form immediately and gives a short reason. Status, takeover and dispatch receipts use the same interpretation for saved evidence. A recorded block with a future reset shows `out until` with the date and zone. After the reset, current capacity needs a newer reading. JSON and MCP give the observation time in Unix seconds. Historical percentages appear as `last_seen_left`, with `left` set to `unknown`. A resolved `reset_at` is a UTC timestamp.
 
 The owner command also accepts these account, channel and repository verbs:
 

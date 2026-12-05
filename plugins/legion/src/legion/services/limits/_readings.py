@@ -47,9 +47,12 @@ def _safe_rows(rows: list[LimitRow]) -> list[LimitRow]:
         resets = row.resets if re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", row.resets) else "unknown"
         if row.reset_at is not None:
             resets = reset_label(row.reset_at)
-        status = row.status if row.status in ("allowed", "allowed_warning", "rejected", "limit reached") else "unknown"
+        statuses = ("allowed", "allowed_warning", "rejected", "limit reached", "unlimited", "overage enabled", "entitlement unknown")
+        status = row.status if row.status in statuses else "unknown"
+        limit_id = row.limit_id if row.limit_id and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", row.limit_id) else None
+        minutes = row.window_minutes if row.window_minutes and 0 < row.window_minutes < 10**9 else None
         if (used, resets, status) != ("unknown", "unknown", "unknown"):
-            saved.append(LimitRow(window=window, used=used, resets=resets, status=status, reset_at=row.reset_at))
+            saved.append(LimitRow(window=window, used=used, resets=resets, status=status, reset_at=row.reset_at, limit_id=limit_id, window_role=row.window_role, window_minutes=minutes))
     return saved
 
 
@@ -57,6 +60,27 @@ def _binding(home: Path, agent: Agent) -> str:
     folder = resolve_directory(home_path(agent.config_dir, home))
     bound = agent.model_copy(update={"config_dir": os.path.normcase(str(folder))})
     return hashlib.sha256(bound.model_dump_json(exclude={"id"}).encode()).hexdigest()
+
+
+def _retry_path(home: Path, agent: Agent) -> Path:
+    return reading_path(home, agent.id).parent / "retry" / _binding(home, agent)
+
+
+def retry_deadline(home: Path, agent: Agent) -> float | None:
+    path = _retry_path(home, agent)
+    if owner_path_safe(path, home):
+        with suppress(OSError, ValueError):
+            deadline = float(path.read_text(encoding="ascii"))
+            if math.isfinite(deadline) and deadline > time.time():
+                return deadline
+    return None
+
+
+def save_retry_deadline(home: Path, agent: Agent, deadline: float) -> None:
+    path = _retry_path(home, agent)
+    with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home):
+        if owner_path_safe(path, home) and agent in _settings_io.load_unchecked(home).agents and deadline > (retry_deadline(home, agent) or time.time()):
+            atomic_write_bytes(path, str(deadline).encode("ascii"), keep_mode=False)
 
 
 def last_reading(home: Path, agent: Agent) -> Reading | None:
@@ -97,7 +121,7 @@ def _write_reading(home: Path, agent: Agent, *, rows: list[LimitRow], observed_a
         if latest is None or latest < observed_at or (latest == observed_at and hit):
             latest = observed_at
         elif block is None:
-            return hit
+            return hit or (latest == observed_at and not previous.hit and previous.rows == rows)
         else:
             rows, hit = previous.rows, previous.hit
         now = time.time()
@@ -136,7 +160,7 @@ def render_reading(reading: Reading, *, reason: CheckFailure | None = None, now:
     for row in _safe_rows(reading.rows):
         if historical or (row.reset_at is not None and row.reset_at.timestamp() <= now):
             last_seen = row.left if row.left.endswith("%") else None
-            rows.append(LimitRow(window=row.window, reset_at=row.reset_at, last_seen_left=last_seen))
+            rows.append(LimitRow(window=row.window, reset_at=row.reset_at, last_seen_left=last_seen, limit_id=row.limit_id, window_role=row.window_role, window_minutes=row.window_minutes))
         else:
             rows.append(row)
     if any(row.left.endswith("%") for row in rows):

@@ -2,7 +2,6 @@
 
 import time
 from collections.abc import Iterable
-from pathlib import Path
 from typing import IO, Optional
 
 from pydantic import (
@@ -12,17 +11,8 @@ from pydantic import (
     ValidationError,
 )
 
-from legion.core._run import RunResult
-from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits._models import LimitRow
-from legion.services.limits.limit_probes._ping import (
-    format_reset_time,
-    format_used_percent,
-    ping,
-    ping_failure,
-)
-
-ARGUMENTS = ["-p", "--output-format", "stream-json", "--verbose", "ping"]
+from legion.services.limits.limit_probes._format import format_reset_time, format_used_percent
 
 
 class UnifiedWindow(BaseModel):
@@ -65,20 +55,6 @@ class ClaudeStream:
                 self.session_id = message.session_id or self.session_id
                 if message.type == "result":
                     self.result = message.result or "\n".join(message.errors or [])
-
-
-def read(command: AccountCommand, _folder: Path, timeout: float) -> list[LimitRow]:
-    return rows(ping(command, ARGUMENTS, timeout))
-
-
-def rows(result: RunResult) -> list[LimitRow]:
-    stream = ClaudeStream()
-    stream.read(result.output.encode("utf-8").splitlines())
-    if stream.reading is not None:
-        return stream.reading[0]
-    if result.exit_code == 0:
-        return [LimitRow(status="no limit readout")]
-    return [LimitRow(status=ping_failure(result, "usage limit|rate limit"))]
 
 
 def _info_rows(info: RateLimitInfo) -> list[LimitRow]:

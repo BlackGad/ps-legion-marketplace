@@ -37,6 +37,7 @@ from legion.services.dispatch._admit import (
     TaskTitle,
 )
 from legion.services.limits import AccountLimits
+from legion.services.limits.limit_probes import PROBE_SECONDS
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope
 from legion.services.status._takeover import TakeoverBrief
@@ -58,8 +59,15 @@ def _refuse_member(message: str = "Legion members do not use MCP tools") -> None
 
 # Each tool call runs the matching CLI as one child process, so cancelling a call means ending that process tree.
 # The child gets its own temporary folder; it is removed after the child ends, even when the child was killed.
-async def _run_cli(arguments: list[str], home: Optional[Path], cwd: Optional[Path] = None, *, codex_thread: str | None = None) -> bytes:
-    deadline = anyio.current_time() + CALL_BUDGET
+async def _run_cli(
+    arguments: list[str],
+    home: Optional[Path],
+    cwd: Optional[Path] = None,
+    *,
+    codex_thread: str | None = None,
+    budget: float = CALL_BUDGET,
+) -> bytes:
+    deadline = anyio.current_time() + budget
     temp = Path(tempfile.mkdtemp(prefix="legion-mcp-"))
     try:
         environment = {**os.environ, "TEMP": str(temp), "TMP": str(temp), "TMPDIR": str(temp)}
@@ -170,15 +178,15 @@ def build(home: Optional[Path] = None) -> FastMCP:
     _add_takeover_tools(server, home)
 
     @server.tool(
-        description="Read live member counts and the last saved usage reading for named accounts. Does not launch account programs.",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+        description="Read quota metadata and running member counts for named accounts. Show saved history when a check fails.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True),
     )
     async def limits(accounts: list[str]) -> list[AccountLimits]:
         _refuse_member()
         arguments = ["limits", "--json"]
         for account in accounts:
             arguments += ["--id", account]
-        return TypeAdapter(list[AccountLimits]).validate_json(await _run_cli(arguments, home))
+        return TypeAdapter(list[AccountLimits]).validate_json(await _run_cli(arguments, home, budget=CALL_BUDGET + PROBE_SECONDS * len(accounts)))
 
     @server.tool(
         description="Start a detached member and return its receipt. Repeat an interrupted call with the same ID and inputs.",

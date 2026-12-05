@@ -20,7 +20,15 @@ def _utc(value: datetime) -> datetime:
 
 
 ResetTime = Annotated[AwareDatetime, AfterValidator(_utc)]
-CheckFailure = Literal["check timed out", "check failed", "no limit readout", "guest check unavailable"]
+CheckFailure = Literal[
+    "check timed out",
+    "check failed",
+    "check unauthorized",
+    "check throttled",
+    "account identity unavailable",
+    "no limit readout",
+    "guest check unavailable",
+]
 
 
 class LimitRow(BaseModel):
@@ -32,6 +40,9 @@ class LimitRow(BaseModel):
     status: str = "unknown"
     reset_at: ResetTime | None = None
     last_seen_left: str | None = None
+    limit_id: str | None = None
+    window_role: Literal["primary", "secondary"] | None = None
+    window_minutes: int | None = None
 
     @computed_field
     @property

@@ -43,8 +43,7 @@ from legion.services.dispatch import (
 from legion.services.dispatch._contained_engine import GuestPaths, warm_key
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
-from legion.services.limits import AccountLimits, limits
-from legion.services.limits.limit_probes import LimitsError
+from legion.services.limits import AccountLimits, account_snapshot
 from legion.services.repository import _lease
 
 
@@ -377,7 +376,7 @@ def _reserve_and_spawn(
         ):
             raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account and worktree")
     report, stdout, log, fallback = _outputs(home, request, plan, guest)
-    (reading,) = limits(home, [request.account], ping=False)
+    reading = account_snapshot(home, agent)
     launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "limits": reading.model_dump(mode="json"), "security": level}
     if container is not None:
         assert captured is not None
@@ -524,5 +523,5 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
                     raise _RefusalError("the guest account changed during admission; dispatch again")
                 launch = read_guardian_launch(home, launch_id)
                 return _reserve_and_spawn(home, request, agent, plan, session, launch_id, launch.guardian if launch else "", project, container, guest)
-    except (_RefusalError, SecurityError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, LimitsError, OSError, ValueError) as error:
+    except (_RefusalError, SecurityError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, OSError, ValueError) as error:
         raise DispatchError(" ".join(str(error).split())) from None

@@ -48,15 +48,52 @@ def write_session(codex_home: Path) -> None:
         (folder / f"rollout-2026-11-21T00-00-00-{other['payload']['id']}.jsonl").write_text(f"{json.dumps(other)}\n{json.dumps(reading)}\n", encoding="utf-8")
 
 
+def metadata(name: str, fixture: str) -> int:
+    responses = json.loads(Path(fixture).read_text(encoding="utf-8"))
+    framed = name == "copilot"
+    stream = sys.stdin.buffer
+    output = sys.stdout.buffer
+    requests = Path(setting("LOG")) / f"{name}.requests.jsonl"
+    while line := stream.readline():
+        if framed:
+            length = int(line.removeprefix(b"Content-Length: "))
+            assert stream.readline() == b"\r\n"
+            line = stream.read(length)
+        request = json.loads(line)
+        with requests.open("a", encoding="utf-8") as log:
+            log.write(json.dumps(request) + "\n")
+        method = request.get("method") or request["request"]["subtype"]
+        if method == "initialized":
+            continue
+        response = responses[method]
+        if response == "hang":
+            marker = Path(setting("LOG")) / "grandchild.pid"
+            subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker)])
+            time.sleep(60)
+            return 1
+        if isinstance(response, str):
+            output.write(response.encode("utf-8") + b"\n")
+        else:
+            envelope = {"type": "control_response", "response": {"request_id": request["request_id"], **response}} if name == "claude" else {"jsonrpc": "2.0", "id": request["id"], **response}
+            data = json.dumps(envelope).encode("utf-8")
+            output.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii") + data if framed else data + b"\n")
+        output.flush()
+    return 0
+
+
 def main() -> int:
     name = setting("NAME")
+    native = "app-server" in sys.argv or "--stdio" in sys.argv or ("--input-format" in sys.argv and "--setting-sources" in sys.argv)
+    fixture = own_setting(name, "METADATA") if native else ""
     call = {
         "pid": os.getpid(),
         "arguments": sys.argv[1:],
         "folder": str(Path.cwd()),
-        "stdin": sys.stdin.read(),
+        "stdin": "" if native else sys.stdin.read(),
         "config": {key: os.environ.get(key) for key in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "AZURE_CONFIG_DIR")},
         "telegram": [os.environ.get("TELEGRAM_STATE_DIR"), any(name.upper() == "TELEGRAM_BOT_TOKEN" for name in os.environ)],
+        "ambient_auth": sorted(key for key in os.environ if key.upper() in ("OPENAI_API_KEY", "GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")),
+        "gh_config": os.environ.get("GH_CONFIG_DIR"),
     }
     # Keep only the variables asserted by the Foundry tests; the parent may carry credentials.
     names = (
@@ -82,6 +119,12 @@ def main() -> int:
     call["providers"] = providers.read_text(encoding="utf-8") if fixture_temp and providers.resolve().parent == fixture_temp.resolve() and providers.is_file() else None
     with (Path(setting("LOG")) / f"{name}.jsonl").open("a", encoding="utf-8") as log:
         log.write(json.dumps(call) + "\n")
+    if fixture:
+        return metadata(name, fixture)
+    if native:
+        if error := own_setting(name, "STDERR"):
+            sys.stderr.write(Path(error).read_text(encoding="utf-8"))
+        return int(own_setting(name, "EXIT") or "1")
     if name == "az" and setting("AZ_ANSWERS"):
         # Foundry tests choose one fake response per az argument list; no Azure command or network runs.
         answers = json.loads(Path(setting("AZ_ANSWERS")).read_text(encoding="utf-8"))

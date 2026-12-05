@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack
 from datetime import (
     UTC,
     datetime,
@@ -19,7 +19,6 @@ from typing import (
     Optional,
 )
 
-import psutil
 import pytest
 from cli_runner import run
 from conftest import REPO, Fence
@@ -27,35 +26,29 @@ from launcher_fakes import LIMITS_FAKE_CLI, write_executable
 
 from legion.core._home import create_guardian, home_path
 from legion.core._process import process_started_at
-from legion.core._run import RunResult
 from legion.core._settings_models import Agent
 from legion.services.channels import _overseer
 from legion.services.limits.limit_probes import (
     LimitsError,
     LimitRow,
-    account_rows,
     claude,
     codex,
 )
 from legion.services.limits import (
+    account_snapshot,
     active_block,
     limits,
     record_hit,
+    report_lines,
     save_reading,
     snapshot,
 )
-from legion.services.limits.limit_probes._ping import format_used_percent
+from legion.services.limits.limit_probes._format import format_used_percent
 
 FIXTURES = REPO / "tests" / "fixtures" / "limits"
-ACCESS_VALUE = "fake-access-value"
 SESSION_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-TOKEN_ARGUMENTS = ["account", "get-access-token", "--resource", "https://cognitiveservices.azure.com", "-o", "json"]
 CONFIG_ENVIRONMENT = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}
 FOUNDRY = {"kind": "foundry", "endpoint": "https://my-resource.cognitiveservices.azure.com", "default": "model-a", "deployments": [{"name": "model-a"}]}
-
-
-def reset_time(seconds: int) -> str:
-    return datetime.fromtimestamp(seconds, UTC).astimezone().strftime("%Y-%m-%d %H:%M")
 
 
 class Bench:
@@ -91,9 +84,13 @@ class Bench:
             return []
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
-    def rows(self, account: str, tool: str, timeout: int = 60, **fields: Any) -> list[LimitRow]:
-        agent = Agent.model_validate({"id": account, "tool": tool, "configDir": f"~/.legion/agents/{account}", **fields})
-        return account_rows(agent, self.home, timeout)
+    def metadata(self, tool: str, replies: dict[str, object]) -> None:
+        fixture = self.logs.parent / f"{tool}-metadata.json"
+        fixture.write_text(json.dumps(replies), encoding="utf-8")
+        self.fake(**{f"{tool.upper()}_METADATA": str(fixture)})
+
+    def requests(self, tool: str) -> list[dict[str, Any]]:
+        return self.calls(f"{tool}.requests")
 
 
 @pytest.fixture
@@ -138,10 +135,10 @@ def test_limits_rejects_duplicate_configured_ids_without_probes(bench: Bench, in
 
 def test_limits_returns_rows_per_account_in_requested_order(bench: Bench) -> None:
     write_settings(bench.home, ACCOUNTS)
-    reports = limits(bench.home, ["copilot-a", "claude-a"], timeout=10)
+    reports = limits(bench.home, ["copilot-a", "claude-a"])
     assert [(item.account, item.tool) for item in reports] == [("copilot-a", "copilot"), ("claude-a", "claude")]
-    assert reports[0].rows == [LimitRow(status="no readout")]
-    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [0, 0, 0, 0]
+    assert all(item.reason == "check failed" for item in reports)
+    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [1, 0, 1, 0]
 
 
 @pytest.mark.parametrize(
@@ -177,46 +174,38 @@ def test_cli_limits_json_repeatable_id(bench: Bench, capsys: pytest.CaptureFixtu
     expected = limits(bench.home, ["copilot-a", "claude-a"])
     assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--id", "claude-a", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == [item.model_dump(mode="json") for item in expected]
-    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [0, 0, 0, 0]
+    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [2, 0, 2, 0]
 
 
-def test_cli_limits_help_explains_probe_cost_and_side_effects(capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_repeated_account_gets_one_check(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--id", "codex-a", "--json"]) == 0
+    first, second = json.loads(capsys.readouterr().out)
+    assert first == second
+    assert len(bench.calls("codex")) == 1
+
+
+def test_cli_limits_help_describes_metadata_read(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["limits", "--help"]) == 0
     output = " ".join(capsys.readouterr().out.split())
     for text in (
         "quota",
-        "billable",
-        "disposable",
-        "session record",
-        "az account get-access-token",
-        "120",
+        "without a model turn",
+        "five seconds per account",
         "--id",
-        "--ping",
         "--json",
         "bare text call selects all accounts",
         "MCP tool require explicit",
     ):
         assert text in output
+    assert "--ping" not in output
+    assert "--timeout" not in output
 
 
 def assert_disposable_folder(folder: str) -> None:
     assert Path(folder).name.startswith("legion-limits-")
     assert Path(folder).parent.resolve() == Path(tempfile.gettempdir()).resolve()
     assert not Path(folder).exists()
-
-
-def test_claude_reads_every_unified_window(bench: Bench) -> None:
-    bench.fake(STDOUT=str(FIXTURES / "claude-stream.jsonl"))
-    assert bench.rows("claude-a", "claude") == [
-        LimitRow(window="five_hour", used="69%", resets=reset_time(1795350000), status="allowed"),
-        LimitRow(window="seven_day", used="55%", resets=reset_time(1795654800), status="allowed"),
-    ]
-    [call] = bench.calls("claude")
-    assert call["arguments"] == ["-p", "--output-format", "stream-json", "--verbose", "ping"]
-    assert call["stdin"] == ""
-    assert Path(call["config"]["CLAUDE_CONFIG_DIR"]).resolve() == bench.config("claude-a").resolve()
-    assert_disposable_folder(call["folder"])
-    assert bench.calls("git") == []
 
 
 def test_fake_cli_does_not_log_inherited_secret_or_read_external_provider(bench: Bench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -230,95 +219,6 @@ def test_fake_cli_does_not_log_inherited_secret_or_read_external_provider(bench:
     [call] = bench.calls("copilot")
     assert "private-environment-content" not in json.dumps(call)
     assert call["providers"] is None
-
-
-def test_claude_without_an_event_has_no_readout(bench: Bench) -> None:
-    bench.fake(STDOUT=str(FIXTURES / "claude-no-event.jsonl"))
-    assert bench.rows("claude-a", "claude") == [LimitRow(status="no limit readout")]
-
-
-def test_claude_event_without_windows_names_its_type(bench: Bench, tmp_path: Path) -> None:
-    stream = tmp_path / "stream.jsonl"
-    event = {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1795350000, "rateLimitType": "five_hour"}}
-    stream.write_text("not json\n" + json.dumps(event) + "\n", encoding="utf-8")
-    bench.fake(STDOUT=str(stream), EXIT="1")
-    assert bench.rows("claude-a", "claude") == [LimitRow(window="five_hour", used="unknown", resets=reset_time(1795350000), status="rejected")]
-
-
-def test_claude_failures_tell_the_quota_from_other_errors(bench: Bench, tmp_path: Path) -> None:
-    quota = tmp_path / "quota.txt"
-    quota.write_text("Claude AI usage limit reached|1795350000\n", encoding="utf-8")
-    bench.fake(STDOUT=str(quota), EXIT="1")
-    assert bench.rows("claude-a", "claude") == [LimitRow(status="limit reached")]
-    failure = tmp_path / "failure.txt"
-    failure.write_text("\n  Invalid API key  \nsecond line\n", encoding="utf-8")
-    bench.fake(STDOUT="", STDERR=str(failure))
-    assert bench.rows("claude-a", "claude") == [LimitRow(status="ping failed: Invalid API key")]
-
-
-def test_codex_reads_only_its_own_session(bench: Bench) -> None:
-    bench.fake(SESSION=str(FIXTURES / "codex-session.jsonl"), CONCURRENT="1")
-    assert bench.rows("codex-a", "codex") == [
-        LimitRow(window="5h", used="12%", resets=reset_time(1795350000), status="unknown"),
-        LimitRow(window="7d", used="40%", resets=reset_time(1795654800), status="unknown"),
-    ]
-    [call] = bench.calls("codex")
-    assert call["arguments"] == ["exec", "ping"]
-    assert call["stdin"] == ""
-    assert Path(call["config"]["CODEX_HOME"]).resolve() == bench.config("codex-a").resolve()
-    assert_disposable_folder(call["folder"])
-    # Codex needs a git folder: the ping folder is initialised first.
-    [git] = bench.calls("git")
-    assert git["arguments"][:1] == ["-C"]
-    assert Path(git["arguments"][1]).resolve() == Path(call["folder"]).resolve()
-    assert git["arguments"][2:] == ["init", "-q"]
-
-
-def test_codex_null_windows_have_no_readout(bench: Bench) -> None:
-    bench.fake(SESSION=str(FIXTURES / "codex-session-null.jsonl"))
-    assert bench.rows("codex-a", "codex") == [LimitRow(status="no limit readout")]
-
-
-def test_codex_quota_error_names_the_retry_time(bench: Bench) -> None:
-    bench.fake(STDERR=str(FIXTURES / "codex-quota.txt"), EXIT="1")
-    assert bench.rows("codex-a", "codex") == [LimitRow(resets="2:57 PM", status="limit reached")]
-
-
-@pytest.mark.parametrize(
-    ("fake", "timeout", "status"),
-    [({"GIT_EXIT": "5"}, 60, "error: git init failed (exit code 5)"), ({"GIT_SLEEP": "60"}, 10, "error: git init timed out")],
-    ids=["exit-code", "timeout"],
-)
-def test_codex_ping_stops_when_git_init_fails(bench: Bench, fake: dict[str, str], timeout: int, status: str) -> None:
-    bench.fake(**fake)
-    assert bench.rows("codex-a", "codex", timeout=timeout) == [LimitRow(status=status)]
-    assert len(bench.calls("git")) == 1
-    assert bench.calls("codex") == []
-
-
-def test_codex_init_and_ping_share_one_deadline(bench: Bench) -> None:
-    bench.fake(GIT_DELAY="5", CODEX_DELAY="5", SESSION=str(FIXTURES / "codex-session.jsonl"))
-    assert bench.rows("codex-a", "codex", timeout=8) == [LimitRow(status="ping timed out")]
-    assert len(bench.calls("git")) == len(bench.calls("codex")) == 1
-
-
-def test_codex_without_git_is_an_error(bench: Bench) -> None:
-    next(bench.path.glob("git*")).unlink()
-    assert bench.rows("codex-a", "codex") == [LimitRow(status="error: git is not installed")]
-    assert bench.calls("codex") == []
-
-
-@pytest.mark.parametrize(
-    ("exit_code", "timed_out", "expected"),
-    [(1, False, "ping failed: probe failed"), (-1, True, "ping timed out"), (0, False, "no limit readout")],
-    ids=["failed", "timeout", "unrelated session"],
-)
-def test_codex_never_reuses_another_sessions_windows(tmp_path: Path, exit_code: int, timed_out: bool, expected: str) -> None:
-    sessions = tmp_path / "codex" / "sessions"
-    sessions.mkdir(parents=True)
-    (sessions / "old.jsonl").write_text((FIXTURES / "codex-session.jsonl").read_text(encoding="utf-8"), encoding="utf-8")
-    ping = RunResult(exit_code=exit_code, output="", error="probe failed", timed_out=timed_out)
-    assert codex.rows(ping, tmp_path / "codex", datetime.now(UTC)) == [LimitRow(status=expected)]
 
 
 def test_codex_refuses_a_linked_session_file(fence: Fence) -> None:
@@ -336,167 +236,6 @@ def test_codex_refuses_a_linked_session_file(fence: Fence) -> None:
 @pytest.mark.parametrize(("minutes", "expected"), [(300, "5h"), (10080, "7d"), (90, "90m"), (None, "primary")])
 def test_codex_window_name_from_its_length(minutes: Optional[int], expected: str) -> None:
     assert codex.window_name(minutes, "primary") == expected
-
-
-def test_copilot_answer_has_no_readout(bench: Bench) -> None:
-    assert bench.rows("copilot-a", "copilot") == [LimitRow(status="answers; no limit readout")]
-    [call] = bench.calls("copilot")
-    assert call["arguments"] == ["-p", "ping", "-s"]
-    assert call["stdin"] == ""
-    assert Path(call["config"]["COPILOT_HOME"]).resolve() == bench.config("copilot-a").resolve()
-    assert_disposable_folder(call["folder"])
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows directory sharing violation")
-def test_ping_removes_the_working_folder_after_a_sharing_violation(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    rmdir = os.rmdir
-    blocked = False
-
-    def briefly_locked(path: str | os.PathLike[str], *, dir_fd: int | None = None) -> None:
-        nonlocal blocked
-        if not blocked and Path(path).name.startswith("legion-limits-"):
-            blocked = True
-            raise OSError(None, "sharing violation", path, 32)
-        rmdir(path, dir_fd=dir_fd)
-
-    monkeypatch.setattr(os, "rmdir", briefly_locked)
-    assert bench.rows("copilot-a", "copilot") == [LimitRow(status="answers; no limit readout")]
-    assert blocked
-    [call] = bench.calls("copilot")
-    assert_disposable_folder(call["folder"])
-
-
-def test_copilot_quota_is_the_limit_and_other_failures_are_not(bench: Bench) -> None:
-    bench.fake(STDERR=str(FIXTURES / "copilot-quota.txt"), EXIT="1")
-    assert bench.rows("copilot-a", "copilot") == [LimitRow(status="limit reached")]
-    bench.fake(STDERR=str(FIXTURES / "codex-session-null.jsonl"))
-    [row] = bench.rows("copilot-a", "copilot")
-    assert row.status.startswith("ping failed: ")
-
-
-def wait_for_ping_child(bench: Bench) -> int:
-    marker = bench.logs / "grandchild.pid"
-    deadline = time.monotonic() + 30
-    while not marker.is_file() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert marker.is_file(), "the fake ping never started its grandchild"
-    pid = int(marker.read_text(encoding="utf-8"))
-    assert process_started_at(pid) is not None
-    return pid
-
-
-def assert_ping_child_exited(pid: int) -> None:
-    deadline = time.monotonic() + 10
-    while process_started_at(pid) is not None and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert process_started_at(pid) is None
-
-
-def test_slow_ping_times_out_and_ends_its_whole_tree(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    bench.fake(SLEEP="12")
-    assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--ping", "--timeout", "8"]) == 0
-    assert "check timed out" in capsys.readouterr().out
-    marker = bench.logs / "grandchild.pid"
-    assert marker.is_file(), "the fake ping never started its grandchild"
-    assert_ping_child_exited(int(marker.read_text(encoding="utf-8")))
-    assert_disposable_folder(bench.calls("copilot")[0]["folder"])
-
-
-def test_interrupted_ping_ends_its_process_tree(bench: Bench, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    bench.fake(SLEEP="60")
-    grandchild = None
-    children: list[psutil.Process] = []
-
-    def interrupt_after_start(process, **_kwargs):
-        nonlocal grandchild
-        grandchild = psutil.Process(wait_for_ping_child(bench))
-        root = psutil.Process(process.pid)
-        children.extend([*root.children(recursive=True), root])
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(subprocess.Popen, "communicate", interrupt_after_start)
-    try:
-        assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--ping"]) == 1
-        assert "Aborted!" in capsys.readouterr().err
-        assert grandchild is not None
-        assert_ping_child_exited(grandchild.pid)
-        assert_disposable_folder(bench.calls("copilot")[0]["folder"])
-    finally:
-        for child in reversed(children):
-            if child.is_running():
-                with suppress(psutil.NoSuchProcess):
-                    child.kill()
-
-
-def test_foundry_token_ok_never_shows_the_token(bench: Bench, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
-    answer = tmp_path / "token.json"
-    answer.write_text(json.dumps({"accessToken": ACCESS_VALUE, "expiresOn": "2026-11-18T18:30:00+00:00"}), encoding="utf-8")
-    bench.fake(AZ_STDOUT=str(answer))
-    rows = bench.rows("foundry-a", "claude", provider=FOUNDRY)
-    assert rows == [LimitRow(used="-", resets="-", status="token ok")]
-    [call] = bench.calls("az")
-    assert call["arguments"] == TOKEN_ARGUMENTS
-    assert Path(call["config"]["AZURE_CONFIG_DIR"]).resolve() == bench.azure.resolve()
-    captured = capfd.readouterr()
-    assert ACCESS_VALUE not in captured.out + captured.err + repr(rows)
-    assert bench.calls("claude") == []
-
-
-def test_foundry_failure_gives_a_fixed_error_without_login(bench: Bench, tmp_path: Path) -> None:
-    error = tmp_path / "error.txt"
-    error.write_text("ERROR: Please run 'az login' to setup account.\nmore detail\n", encoding="utf-8")
-    bench.fake(AZ_STDERR=str(error), AZ_EXIT="1")
-    assert bench.rows("foundry-a", "codex", provider=FOUNDRY) == [LimitRow(used="-", resets="-", status="az could not get a token (exit code 1)")]
-    assert [call["arguments"] for call in bench.calls("az")] == [TOKEN_ARGUMENTS]
-
-
-@pytest.mark.parametrize("stream", ["AZ_STDOUT", "AZ_STDERR"])
-def test_foundry_failure_never_shows_az_output(bench: Bench, tmp_path: Path, capfd: pytest.CaptureFixture[str], stream: str) -> None:
-    answer = tmp_path / "answer.txt"
-    answer.write_text(json.dumps({"accessToken": ACCESS_VALUE}), encoding="utf-8")
-    bench.fake(**{stream: str(answer)}, AZ_EXIT="3")
-    rows = bench.rows("foundry-a", "claude", provider=FOUNDRY)
-    assert rows == [LimitRow(used="-", resets="-", status="az could not get a token (exit code 3)")]
-    captured = capfd.readouterr()
-    assert ACCESS_VALUE not in captured.out + captured.err + repr(rows)
-
-
-def test_foundry_answer_without_a_token_is_not_ok(bench: Bench, tmp_path: Path) -> None:
-    answer = tmp_path / "empty.json"
-    answer.write_text("{}", encoding="utf-8")
-    bench.fake(AZ_STDOUT=str(answer))
-    assert bench.rows("foundry-a", "claude", provider=FOUNDRY)[0].status == "az returned no access token"
-    answer.write_text("not json", encoding="utf-8")
-    assert bench.rows("foundry-a", "claude", provider=FOUNDRY)[0].status == "az returned no access token"
-
-
-def test_foundry_without_az_names_the_install(bench: Bench) -> None:
-    next(bench.path.glob("az*")).unlink()
-    assert bench.rows("foundry-a", "copilot", provider=FOUNDRY)[0].status == "az is not installed; ask legion to install the Azure CLI"
-
-
-# The ping runs the account's own program when it has one, with its config folder; the stock CLI is not used then.
-def test_limits_rows_use_account_command(bench: Bench) -> None:
-    own = bench.path.parent / "own"
-    own.mkdir()
-    command = write_executable(own, "claude", {"LEGION_FAKE_LOG": str(own)})
-    write_executable(bench.path, "claude", {"LEGION_FAKE_CLAUDE_EXIT": "99"})
-    bench.fake(STDOUT=str(FIXTURES / "claude-stream.jsonl"))
-    assert bench.rows("claude-a", "claude", command=str(command))[0].window == "five_hour"
-    assert bench.calls("claude") == []
-    [call] = [json.loads(line) for line in (own / "claude.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert Path(call["config"]["CLAUDE_CONFIG_DIR"]).resolve() == bench.config("claude-a").resolve()
-
-
-def test_missing_program_names_the_installer(bench: Bench) -> None:
-    next(bench.path.glob("claude*")).unlink()
-    assert bench.rows("claude-a", "claude") == [LimitRow(status="error: claude is not installed; run legion tool install --tool claude")]
-
-
-def test_tool_without_a_recipe_says_so(bench: Bench) -> None:
-    assert bench.rows("claude-a", "gemini") == [LimitRow(status="no limits reader for gemini")]
 
 
 @pytest.mark.parametrize(("percent", "expected"), [(12.0, "12%"), (12.5, "12%"), (13.5, "14%"), (68.99999, "69%")])
@@ -521,6 +260,9 @@ def test_json_row_has_used_and_left() -> None:
         "status": "unknown",
         "reset_at": None,
         "last_seen_left": None,
+        "limit_id": None,
+        "window_role": None,
+        "window_minutes": None,
     }
 
 
@@ -565,11 +307,6 @@ def test_codex_reads_past_unusable_session_files(tmp_path: Path, monkeypatch: py
     assert [(row.window, row.used) for row in reading[0]] == [("5h", "12%"), ("7d", "40%")]
 
 
-def test_foundry_az_that_never_answers_is_stopped(bench: Bench) -> None:
-    bench.fake(AZ_SLEEP="60")
-    assert bench.rows("foundry-a", "claude", timeout=3, provider=FOUNDRY) == [LimitRow(used="-", resets="-", status="az timed out")]
-
-
 def test_account_folder_starts_at_the_home_root(tmp_path: Path) -> None:
     assert home_path("~/.legion/agents/codex-a", tmp_path).resolve() == (tmp_path / ".legion/agents/codex-a").resolve()
     assert home_path("~\\agents", tmp_path).resolve() == (tmp_path / "agents").resolve()
@@ -589,6 +326,296 @@ ACCOUNTS = [
     {"id": "foundry-a", "tool": "claude", "configDir": "~/.legion/agents/foundry-a", "provider": FOUNDRY},
 ]
 
+CODEX_ACCOUNT = {"result": {"account": {"type": "chatgpt", "email": "member@example.test", "planType": "plus"}}}
+COPILOT_AUTH = {"result": {"isAuthenticated": True, "authType": "oauth", "login": "sample-user"}}
+CLAUDE_ACCOUNT = {"subtype": "success", "response": {"account": {"email": "member@example.test", "subscriptionType": "pro"}}}
+
+
+def codex_replies(reply: object, *, account: object = CODEX_ACCOUNT) -> dict[str, object]:
+    return {"initialize": {"result": {"userAgent": "fake"}}, "account/read": account, "account/rateLimits/read": reply}
+
+
+def claude_usage_replies(observed: float) -> dict[str, object]:
+    reset = datetime.fromtimestamp(observed, UTC) + timedelta(hours=1)
+    return {
+        "initialize": CLAUDE_ACCOUNT,
+        "get_usage": {
+            "subtype": "success",
+            "response": {
+                "observed_at": observed,
+                "five_hour": {"utilization": 69, "resets_at": reset.isoformat()},
+                "seven_day_sonnet": {"utilization": 0.4, "resets_at": reset.isoformat()},
+            },
+        },
+    }
+
+
+def explicit_limits(bench: Bench, capsys: pytest.CaptureFixture[str], account: str) -> dict[str, Any]:
+    assert run(["--home", str(bench.home), "limits", "--id", account, "--json"]) == 0
+    output = capsys.readouterr()
+    [result] = json.loads(output.out)
+    assert "member@example.test" not in output.out + output.err
+    assert "sample-user" not in output.out + output.err
+    assert "private diagnostic" not in output.out + output.err
+    return result
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_explicit_codex_reads_metadata_only(bench: Bench, capsys: pytest.CaptureFixture[str], legacy: bool) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    reset = int(time.time()) + 600
+    window = {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": reset}
+    bucket = {"limitId": "codex", "primary": window, "secondary": window | {"usedPercent": 40, "windowDurationMins": 10080}}
+    data = {"rateLimits": bucket}
+    if not legacy:
+        data["rateLimits"] = {"primary": window | {"usedPercent": 99}}
+        data["rateLimitsByLimitId"] = {"codex": bucket, "fast": {"primary": window | {"usedPercent": 75}}}
+    observed = time.time() - 61
+    bench.metadata("codex", codex_replies({"result": data | {"observedAt": observed}}))
+    bench.monkeypatch.setenv("OPENAI_API_KEY", "ambient-decoy")
+    result = explicit_limits(bench, capsys, "codex-a")
+    assert result["state"] == "current"
+    assert result["observed_at"] == observed
+    assert [(row["limit_id"], row["window"], row["window_role"], row["window_minutes"], row["left"]) for row in result["rows"]] == [
+        ("codex", "5h", "primary", 300, "88%"),
+        ("codex", "7d", "secondary", 10080, "60%"),
+        *([] if legacy else [("fast", "5h", "primary", 300, "25%")]),
+    ]
+    assert datetime.fromisoformat(result["rows"][0]["reset_at"]).timestamp() == reset
+    requests = bench.requests("codex")
+    assert [request["method"] for request in requests] == ["initialize", "initialized", "account/read", "account/rateLimits/read"]
+    assert requests[1] == {"method": "initialized"}
+    assert requests[2]["params"] == {"refreshToken": False}
+    assert requests[3] == {"id": 3, "method": "account/rateLimits/read"}
+    [call] = bench.calls("codex")
+    assert call["arguments"] == ["app-server", "--listen", "stdio://"]
+    assert call["ambient_auth"] == []
+    assert Path(call["config"]["CODEX_HOME"]).resolve() == bench.config("codex-a").resolve()
+    assert_disposable_folder(call["folder"])
+    assert process_started_at(call["pid"]) is None
+    assert bench.calls("git") == []
+
+
+@pytest.mark.parametrize(("used", "age", "blocked"), [(100, 15, True), (99.6, 15, False), (100, 300, False)])
+def test_explicit_codex_blocks_only_on_fresh_exhaustion(bench: Bench, capsys: pytest.CaptureFixture[str], used: float, age: int, blocked: bool) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    observed = time.time() - age
+    reset = int(time.time()) + 600
+    bench.metadata(
+        "codex",
+        codex_replies(
+            {
+                "result": {
+                    "observedAt": observed,
+                    "rateLimits": {
+                        "primary": {"usedPercent": used, "resetsAt": reset},
+                        "secondary": {"usedPercent": 20, "resetsAt": reset + 30},
+                    },
+                }
+            }
+        ),
+    )
+    result = explicit_limits(bench, capsys, "codex-a")
+    assert (result["reset_at"] is not None) == blocked
+    assert active_block(bench.home, Agent.model_validate(ACCOUNTS[1])) == (datetime.fromtimestamp(reset, UTC) if blocked else None)
+    if age >= 300:
+        assert (result["state"], result["observed_at"], result["rows"][0]["last_seen_left"]) == ("historical", observed, "0%")
+
+
+@pytest.mark.parametrize(
+    ("entitlement", "overage", "remaining", "blocked", "status"),
+    [
+        (300, False, 0, True, None),
+        (300, False, 0.4, False, "unknown"),
+        (-1, False, 0, False, "unlimited"),
+        (300, True, 0, False, "overage enabled"),
+        (None, False, 0, False, "entitlement unknown"),
+    ],
+)
+def test_explicit_copilot_reads_quota_without_session(
+    bench: Bench,
+    capsys: pytest.CaptureFixture[str],
+    entitlement: int | None,
+    overage: bool,
+    remaining: float,
+    blocked: bool,
+    status: str | None,
+) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    bench.monkeypatch.setenv("GH_TOKEN", "ambient-decoy")
+    bench.metadata(
+        "copilot",
+        {
+            "auth.getStatus": COPILOT_AUTH,
+            "account.getQuota": {
+                "result": {
+                    "quotaSnapshots": {
+                        "premium_interactions": {
+                            "entitlement": entitlement,
+                            "overageAllowed": overage,
+                            "remainingPercentage": remaining,
+                            "resetDate": reset.isoformat(),
+                        }
+                    }
+                }
+            },
+        },
+    )
+    result = explicit_limits(bench, capsys, "copilot-a")
+    account = Agent.model_validate(ACCOUNTS[2])
+    assert active_block(bench.home, account) == (reset if blocked else None)
+    if status:
+        assert result["rows"][0]["status"] == status
+        assert result["rows"][0]["left"] == ("unknown" if entitlement == -1 else "0%")
+    assert [request["method"] for request in bench.requests("copilot")] == ["auth.getStatus", "account.getQuota"]
+    assert bench.requests("copilot")[1]["params"] == {}
+    [call] = bench.calls("copilot")
+    assert call["arguments"] == ["--headless", "--no-auto-update", "--stdio"]
+    assert Path(call["config"]["COPILOT_HOME"]).resolve() == bench.config("copilot-a").resolve()
+    assert call["ambient_auth"] == []
+    assert Path(call["gh_config"]) == Path(call["folder"])
+    assert_disposable_folder(call["folder"])
+    assert process_started_at(call["pid"]) is None
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"subtype": "error", "error": "unsupported"},
+        {"subtype": "success", "response": {"five_hour": {"utilization": 99}, "cached": True}},
+        {"subtype": "success", "response": {"five_hour": {"utilization": 5}, "observed_at": 1600000000}},
+    ],
+)
+def test_explicit_claude_unavailable_usage_preserves_original_observation(bench: Bench, capsys: pytest.CaptureFixture[str], reply: dict[str, object]) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    observed = time.time() - 60
+    path = stored_reading(bench.home, "claude-a", {"observed_at": observed, "rows": [{"used": "50%"}]})
+    before = path.read_bytes()
+    bench.monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "ambient-decoy")
+    bench.metadata("claude", {"initialize": CLAUDE_ACCOUNT, "get_usage": reply})
+    result = explicit_limits(bench, capsys, "claude-a")
+    assert result["state"] == "historical"
+    assert result["observed_at"] == observed
+    assert result["rows"][0]["last_seen_left"] == "50%"
+    assert path.read_bytes() == before
+    assert [request["request"] for request in bench.requests("claude")] == [{"subtype": "initialize", "hooks": {}}, {"subtype": "get_usage"}]
+    [call] = bench.calls("claude")
+    assert call["arguments"] == ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--no-session-persistence"]
+    assert Path(call["config"]["CLAUDE_CONFIG_DIR"]).resolve() == bench.config("claude-a").resolve()
+    assert call["ambient_auth"] == []
+    assert_disposable_folder(call["folder"])
+    assert process_started_at(call["pid"]) is None
+
+
+def test_explicit_claude_reads_dated_usage_with_registered_command(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    own = bench.path.parent / "own"
+    own.mkdir()
+    command = write_executable(own, "claude", {"LEGION_FAKE_LOG": str(own)})
+    write_settings(bench.home, [{**ACCOUNTS[0], "command": str(command)}])
+    bench.monkeypatch.setenv("TELEGRAM_STATE_DIR", str(bench.home / "decoy"))
+    bench.monkeypatch.setenv("telegram_bot_token", "123:decoy")
+    observed = time.time() - 61
+    bench.metadata("claude", claude_usage_replies(observed))
+    result = explicit_limits(bench, capsys, "claude-a")
+    assert result["observed_at"] == observed
+    assert [(row["window"], row["left"]) for row in result["rows"]] == [("five_hour", "31%"), ("seven_day_sonnet", "100%")]
+    assert bench.calls("claude") == []
+    [call] = [json.loads(line) for line in (own / "claude.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert Path(call["config"]["CLAUDE_CONFIG_DIR"]).resolve() == bench.config("claude-a").resolve()
+    assert call["telegram"] == [str(bench.home / ".legion/channels/telegram/.none"), False]
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        ("bogus-json", "check failed"),
+        ({"error": {"code": -32000, "data": {"status": 401}}}, "check unauthorized"),
+        ({"error": {"code": 403, "message": "private diagnostic"}}, "check unauthorized"),
+        ({"result": {"rateLimits": []}}, "no limit readout"),
+        ("X" * (257 * 1024), "check failed"),
+    ],
+)
+def test_explicit_failed_reply_leaves_history_unchanged(bench: Bench, capsys: pytest.CaptureFixture[str], reply: object, reason: str) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    observed = time.time() - 60
+    path = stored_reading(bench.home, "codex-a", {"observed_at": observed, "rows": [{"used": "50%"}]})
+    before = path.read_bytes()
+    bench.metadata("codex", codex_replies(reply))
+    result = explicit_limits(bench, capsys, "codex-a")
+    assert (result["state"], result["reason"], result["observed_at"]) == ("historical", reason, observed)
+    assert result["rows"][0]["left"] == "unknown"
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("account", [None, {"type": "chatgpt"}, {"type": "apiKey"}])
+def test_explicit_codex_does_not_read_quota_without_bound_identity(bench: Bench, capsys: pytest.CaptureFixture[str], account: object) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    bench.metadata("codex", codex_replies({}, account={"result": {"account": account}}))
+    assert explicit_limits(bench, capsys, "codex-a")["reason"] == "account identity unavailable"
+    assert [request["method"] for request in bench.requests("codex")] == ["initialize", "initialized", "account/read"]
+
+
+def test_explicit_copilot_does_not_use_fallback_identity(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    bench.metadata("copilot", {"auth.getStatus": {"result": {"isAuthenticated": True, "authType": "gh-cli", "login": "sample-user"}}})
+    assert explicit_limits(bench, capsys, "copilot-a")["reason"] == "account identity unavailable"
+    assert [request["method"] for request in bench.requests("copilot")] == ["auth.getStatus"]
+
+
+def test_explicit_provider_backoff_is_separate_from_usage(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    now = time.time()
+    bench.monkeypatch.setattr(time, "time", lambda: now)
+    observed = now - 60
+    path = stored_reading(bench.home, "codex-a", {"observed_at": observed, "rows": [{"used": "50%"}]})
+    before = path.read_bytes()
+    bench.metadata("codex", codex_replies({"error": {"code": 429, "data": {"headers": {"Retry-After": "30"}}}}))
+    for _ in range(2):
+        result = explicit_limits(bench, capsys, "codex-a")
+        assert (result["reason"], result["observed_at"], result["reset_at"]) == ("check throttled", observed, None)
+        assert path.read_bytes() == before
+    assert len(bench.calls("codex")) == 1
+    now += 30
+    assert explicit_limits(bench, capsys, "codex-a")["reason"] == "check throttled"
+    assert len(bench.calls("codex")) == 2
+
+
+def test_explicit_metadata_timeout_ends_process_tree(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    observed = time.time() - 60
+    path = stored_reading(bench.home, "codex-a", {"observed_at": observed, "rows": [{"used": "50%"}]})
+    before = path.read_bytes()
+    bench.metadata("codex", codex_replies("hang"))
+    start = time.monotonic()
+    result = explicit_limits(bench, capsys, "codex-a")
+    assert (result["reason"], result["state"], result["observed_at"]) == ("check timed out", "historical", observed)
+    assert path.read_bytes() == before
+    assert 4.5 <= time.monotonic() - start < 6.5
+    [call] = bench.calls("codex")
+    assert process_started_at(call["pid"]) is None
+    assert process_started_at(wait_for_fixture_pid(bench.logs / "grandchild.pid")) is None
+    assert_disposable_folder(call["folder"])
+
+
+def wait_for_fixture_pid(path: Path) -> int:
+    assert path.with_suffix(".ready").exists()
+    return int(path.read_text(encoding="utf-8"))
+
+
+def test_explicit_foundry_and_guest_do_not_launch_any_client(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    guest = {**ACCOUNTS[1], "id": "codex-guest", "guest": True, "configDir": "~/.legion/agents/codex-guest"}
+    write_settings(bench.home, [ACCOUNTS[3], guest])
+    foundry = explicit_limits(bench, capsys, "foundry-a")
+    assert foundry["rows"][0]["status"] == "pay per use · current deployment headroom unknown"
+    assert explicit_limits(bench, capsys, "codex-guest")["reason"] == "guest check unavailable"
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    assert record_hit(bench.home, Agent.model_validate(guest), time.time(), reset)
+    blocked = explicit_limits(bench, capsys, "codex-guest")
+    assert blocked["reason"] == "guest check unavailable"
+    assert datetime.fromisoformat(blocked["reset_at"]) == reset
+    assert not list(bench.logs.iterdir())
+
 
 def stored_reading(home: Path, account: str, data: dict[str, object]) -> Path:
     path = home / ".legion/temp/limits" / f"{account}.json"
@@ -606,7 +633,7 @@ def stored_reading(home: Path, account: str, data: dict[str, object]) -> Path:
         (None, "historical", "unknown", "unknown · last seen 50% left, age unavailable"),
     ],
 )
-def test_limits_snapshot_keeps_original_age_and_historical_percent(bench: Bench, capsys: pytest.CaptureFixture[str], age: int | None, state: str, left: str, message: str) -> None:
+def test_limits_snapshot_keeps_original_age_and_historical_percent(bench: Bench, age: int | None, state: str, left: str, message: str) -> None:
     write_settings(bench.home, ACCOUNTS)
     now = time.time()
     bench.monkeypatch.setattr(time, "time", lambda: now)
@@ -614,11 +641,9 @@ def test_limits_snapshot_keeps_original_age_and_historical_percent(bench: Bench,
     reading = {"observed_at": observed} if observed is not None else {}
     path = stored_reading(bench.home, "codex-a", {**reading, "rows": [{"window": "5h", "used": "50%"}]})
     before = path.read_bytes()
-    args = ["--home", str(bench.home), "limits", "--id", "codex-a"]
-    assert run(args) == 0
-    assert message in capsys.readouterr().out
-    assert run([*args, "--json"]) == 0
-    [result] = json.loads(capsys.readouterr().out)
+    report = account_snapshot(bench.home, Agent.model_validate(ACCOUNTS[1]))
+    assert any(message in line for line in report_lines([report]))
+    result = report.model_dump(mode="json")
     [row] = result["rows"]
     assert (result["state"], result["observed_at"], row["left"]) == (state, observed, left)
     assert row.get("last_seen_left") == ("50%" if state == "historical" else None)
@@ -637,7 +662,7 @@ def test_failed_limits_refresh_shows_history_without_private_diagnostics(bench: 
     error = tmp_path / "failure.txt"
     error.write_text("private diagnostic", encoding="utf-8")
     bench.fake(CLAUDE_STDOUT="", CLAUDE_STDERR=str(error), CLAUDE_EXIT="1")
-    args = ["--home", str(bench.home), "limits", "--id", "claude-a", "--ping"]
+    args = ["--home", str(bench.home), "limits", "--id", "claude-a"]
     assert run(args) == 0
     output = capsys.readouterr().out
     assert "private diagnostic" not in output
@@ -725,17 +750,16 @@ def test_only_an_explicit_dated_block_outlives_rounded_exhaustion(bench: Bench, 
     assert result["rows"][0]["left"] == "unknown"
 
 
-def test_limits_reports_all_accounts_without_launching_tools(bench: Bench, capfd: pytest.CaptureFixture[str]) -> None:
+def test_bare_limits_reads_all_subscription_accounts(bench: Bench, capfd: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     assert run(["--home", str(bench.home), "limits"]) == 0
     captured = capfd.readouterr()
     assert "Running" in captured.out
-    assert "pay per use, model model-a" in captured.out
-    assert "no readout" in captured.out
+    assert "pay per use · current deployment headroom unknown" in captured.out
     assert "unknown" in captured.out
     assert all(account["id"] in captured.out for account in ACCOUNTS)
-    assert captured.err == ""
-    assert not list(bench.logs.iterdir())
+    assert "Checking limits for codex-a" in captured.err
+    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az", "git")] == [1, 1, 1, 0, 0]
 
 
 def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -788,103 +812,18 @@ def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path
     assert limits(home, ["copilot-a"])[0].running == 0
 
 
-def test_limits_for_one_account_pings_only_that_account(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--ping"]) == 0
-    assert capsys.readouterr().out.splitlines()[-1] == "Limits check for copilot-a: no limit readout."
-    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [0, 0, 1, 0]
-
-
-@pytest.mark.parametrize("words", [[], ["--id", "claude-a", "--id", "copilot-a"]])
-def test_ping_requires_one_account(bench: Bench, capsys: pytest.CaptureFixture[str], words: list[str]) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    assert run(["--home", str(bench.home), "limits", "--ping", *words]) == 2
-    assert "--ping requires exactly one --id" in capsys.readouterr().err
-    assert not list(bench.logs.iterdir())
-
-
-def test_ping_saves_last_reading(bench: Bench, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    bench.fake(CLAUDE_STDOUT=str(FIXTURES / "claude-stream.jsonl"))
-    arguments = ["--home", str(bench.home), "limits", "--id", "claude-a"]
-    assert run([*arguments, "--ping"]) == 0
-    assert capsys.readouterr().err == "Checking claude-a...\n"
-    reading = bench.home / ".legion" / "temp" / "limits" / "claude-a.json"
-    saved = reading.read_bytes()
-    assert json.loads(saved)["observed_at"] > 0
-
-    failure = tmp_path / "failure.txt"
-    failure.write_text("private diagnostic", encoding="utf-8")
-    bench.fake(CLAUDE_STDOUT="", CLAUDE_STDERR=str(failure), CLAUDE_EXIT="1")
-    assert run([*arguments, "--ping"]) == 0
-    assert "check failed" in capsys.readouterr().out
-    assert reading.read_bytes() == saved
-    assert run(arguments) == 0
-    assert "31% left, just now" in capsys.readouterr().out
-    assert len(bench.calls("claude")) == 2
-
-
-def test_limits_ping_uses_empty_channel_state(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    bench.fake(CLAUDE_STDOUT=str(FIXTURES / "claude-stream.jsonl"))
-    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(bench.home / "decoy"))
-    monkeypatch.setenv("telegram_bot_token", "123:decoy")
-    assert run(["--home", str(bench.home), "limits", "--id", "claude-a", "--ping"]) == 0
-    [call] = bench.calls("claude")
-    assert call["telegram"] == [str(bench.home / ".legion/channels/telegram/.none"), False]
-
-
-def test_interactive_claude_needs_its_own_saved_reading(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
-    write_settings(bench.home, [ACCOUNTS[0], {"id": "claude-b", "tool": "claude", "configDir": "~/.legion/agents/claude-b"}])
-    bench.fake(CLAUDE_STDOUT=str(FIXTURES / "claude-stream.jsonl"))
-    command = ["--home", str(bench.home)]
-    assert run([*command, "limits", "--id", "claude-b", "--ping"]) == 0
-    capsys.readouterr()
-    launch = subprocess.run(
-        [sys.executable, "-m", "legion.cli", *command, "run", "--account", "claude-a"],
-        cwd=bench.home,
-        input="",
-        capture_output=True,
-        encoding="utf-8",
-        timeout=30,
-        check=False,
-    )
-    assert launch.returncode == 0, launch.stderr
-    selection = [*command, "limits", "--id", "claude-a", "--id", "claude-b", "--json"]
-    assert run(selection) == 0
-    overseer, other = json.loads(capsys.readouterr().out)
-    assert overseer["observed_at"] is None
-    assert overseer["rows"] == [LimitRow().model_dump()]
-    assert [(row["window"], row["left"]) for row in other["rows"]] == [("five_hour", "31%"), ("seven_day", "45%")]
-    assert len(bench.calls("claude")) == 2
-
-    assert run([*command, "limits", "--id", "claude-a", "--ping"]) == 0
-    capsys.readouterr()
-    assert run(selection) == 0
-    overseer, same_other = json.loads(capsys.readouterr().out)
-    assert overseer["observed_at"] is not None
-    assert overseer["rows"] == other["rows"]
-    assert same_other == other
-    assert [Path(call["config"]["CLAUDE_CONFIG_DIR"]) for call in bench.calls("claude")] == [
-        bench.config("claude-b"),
-        bench.config("claude-a"),
-        bench.config("claude-a"),
-    ]
-
-
 def test_account_rename_moves_its_saved_limits_reading(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
-    bench.fake(CLAUDE_STDOUT=str(FIXTURES / "claude-stream.jsonl"))
+    bench.metadata("claude", claude_usage_replies(time.time() - 60))
+    before = explicit_limits(bench, capsys, "claude-a")
     command = ["--home", str(bench.home)]
-    assert run([*command, "limits", "--id", "claude-a", "--ping"]) == 0
     assert run([*command, "account", "rename", "--id", "claude-a", "--new-id", "claude-b"]) == 0
     capsys.readouterr()
-
-    assert run([*command, "limits", "--id", "claude-b"]) == 0
-    output = capsys.readouterr().out
-    assert "claude-b" in output
-    assert "31% left" in output
-    assert len(bench.calls("claude")) == 1
+    bench.metadata("claude", {"initialize": CLAUDE_ACCOUNT, "get_usage": {"subtype": "error", "error": "unsupported"}})
+    after = explicit_limits(bench, capsys, "claude-b")
+    assert after["observed_at"] == before["observed_at"]
+    assert after["rows"][0]["last_seen_left"] == "31%"
+    assert [Path(call["config"]["CLAUDE_CONFIG_DIR"]) for call in bench.calls("claude")] == [bench.config("claude-a")] * 2
 
 
 def member_run(bench: Bench, tool: str, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -900,21 +839,19 @@ def member_run(bench: Bench, tool: str, *arguments: str) -> subprocess.Completed
     )
 
 
-def test_codex_member_caches_only_its_session_without_a_ping(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+def test_codex_member_caches_only_its_session(bench: Bench) -> None:
     write_settings(bench.home, ACCOUNTS)
     bench.fake(CODEX_SESSION=str(FIXTURES / "codex-session.jsonl"), SESSION_ID=SESSION_ID, CONCURRENT="1")
     result = member_run(bench, "codex", "exec", "-")
     assert result.returncode == 0, result.stderr
-    assert run(["--home", str(bench.home), "limits", "--id", "codex-a"]) == 0
-    output = capsys.readouterr().out
-    assert "88% left, just now" in output
-    assert "60% left, just now" in output
+    reading = snapshot(bench.home, Agent.model_validate(ACCOUNTS[1]))
+    assert [row.left for row in reading.rows] == ["88%", "60%"]
     assert [call["arguments"] for call in bench.calls("codex")] == [["exec", "-"]]
     assert bench.calls("git") == []
 
 
 @pytest.mark.parametrize("unified_windows", [True, False], ids=["unified-windows", "single-window"])
-def test_claude_member_stream_leaves_readable_fallback_and_limits(bench: Bench, tmp_path: Path, capsys: pytest.CaptureFixture[str], unified_windows: bool) -> None:
+def test_claude_member_stream_leaves_readable_fallback_and_limits(bench: Bench, tmp_path: Path, unified_windows: bool) -> None:
     write_settings(bench.home, ACCOUNTS)
     stream = tmp_path / "stream.jsonl"
     session = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -929,8 +866,7 @@ def test_claude_member_stream_leaves_readable_fallback_and_limits(bench: Bench, 
     assert result.returncode == 0, result.stderr
     assert result.stdout == "# Finished\n\nChecked the changes ✓.\n"
     assert f"legion: session id {session}" in result.stderr
-    assert run(["--home", str(bench.home), "limits", "--id", "claude-a"]) == 0
-    assert "31% left, just now" in capsys.readouterr().out
+    assert snapshot(bench.home, Agent.model_validate(ACCOUNTS[0])).rows[0].left == "31%"
     assert len(bench.calls("claude")) == 1
 
 
@@ -964,7 +900,7 @@ def test_limits_without_accounts_says_to_add_one(bench: Bench, capsys: pytest.Ca
     assert capsys.readouterr().out == "No accounts yet; run legion add.\n"
 
 
-@pytest.mark.parametrize("words", [["claude-a"], ["--id", "claude-a", "codex-a"], ["--yes"]], ids=["positional id", "extra positional", "a flag"])
+@pytest.mark.parametrize("words", [["claude-a"], ["--id", "claude-a", "codex-a"], ["--yes"], ["--ping"], ["--timeout", "8"]], ids=["positional id", "extra positional", "a flag", "ping", "timeout"])
 def test_limits_takes_at_most_one_named_account_and_no_other_flags(bench: Bench, words: list[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     assert run(["--home", str(bench.home), "limits", *words]) == 2
@@ -975,9 +911,13 @@ def test_limits_takes_at_most_one_named_account_and_no_other_flags(bench: Bench,
 def test_claude_skips_an_event_of_the_wrong_shape() -> None:
     good = (FIXTURES / "claude-stream.jsonl").read_text(encoding="utf-8")
     wrong = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": "high", "resetsAt": "tomorrow"}}}})
-    rows = claude.rows(RunResult(exit_code=0, output=good + wrong + "\n", error="", timed_out=False))
-    assert [(row.window, row.used) for row in rows] == [("five_hour", "69%"), ("seven_day", "55%")]
-    assert claude.rows(RunResult(exit_code=0, output=wrong + "\n", error="", timed_out=False)) == [LimitRow(status="no limit readout")]
+    stream = claude.ClaudeStream()
+    stream.read((good + wrong + "\n").encode("utf-8").splitlines())
+    assert stream.reading is not None
+    assert [(row.window, row.used) for row in stream.reading[0]] == [("five_hour", "69%"), ("seven_day", "55%")]
+    invalid = claude.ClaudeStream()
+    invalid.read([wrong.encode("utf-8")])
+    assert invalid.reading is None
 
 
 def test_codex_skips_limits_of_the_wrong_shape(tmp_path: Path) -> None:
@@ -987,11 +927,3 @@ def test_codex_skips_limits_of_the_wrong_shape(tmp_path: Path) -> None:
     wrong = json.dumps({"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": "lots", "resets_at": "soon"}}}})
     path.write_text(metadata + "\n" + wrong + "\n", encoding="utf-8")
     assert codex.member_reading(tmp_path, SESSION_ID, started) is None
-
-
-@pytest.mark.parametrize("answer", ['{"accessToken": 42}', '{"accessToken": ""}', "[]"])
-def test_foundry_token_of_the_wrong_shape_is_not_ok(bench: Bench, tmp_path: Path, answer: str) -> None:
-    file = tmp_path / "answer.json"
-    file.write_text(answer, encoding="utf-8")
-    bench.fake(AZ_STDOUT=str(file))
-    assert bench.rows("foundry-a", "claude", provider=FOUNDRY)[0].status == "az returned no access token"

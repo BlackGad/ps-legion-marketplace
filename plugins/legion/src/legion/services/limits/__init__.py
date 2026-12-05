@@ -1,5 +1,7 @@
+import subprocess
+import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Optional
 
@@ -10,8 +12,9 @@ from legion.core._home import legion_home, settings_path
 from legion.core._settings_io import missing_settings_message
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.core._validate import read_text
+from legion.services.accounts._account_command import account_command
+from legion.services.accounts._launchers import LauncherError
 from legion.services.limits._models import (
-    CheckFailure,
     LimitRow,
     LimitSnapshot,
     limit_reached_line,
@@ -24,13 +27,19 @@ from legion.services.limits._readings import (
     record_hit,
     render_reading,
     save_reading,
-    saved_snapshot,
+    retry_deadline,
+    save_retry_deadline,
     snapshot,
 )
-from legion.services.limits.limit_probes import DEFAULT_TIMEOUT, LimitsError, account_rows
-from legion.services.limits.limit_probes._ping import first_line
+from legion.services.limits.limit_probes import (
+    PROBE_SECONDS,
+    LimitsError,
+    ProbeError,
+    ThrottledError,
+    probe,
+)
 
-__all__ = ["AccountLimits", "active_block", "configured_accounts", "limit_reached_line", "limits", "record_hit", "report_lines", "save_reading", "snapshot"]
+__all__ = ["AccountLimits", "active_block", "account_snapshot", "configured_accounts", "limit_reached_line", "limits", "record_hit", "report_lines", "save_reading", "snapshot"]
 
 
 class AccountLimits(LimitSnapshot):
@@ -54,7 +63,7 @@ def configured_accounts(home: Optional[Path]) -> list[Agent]:
     try:
         agents = PersonalisationSettings.model_validate_json(read_text(file)).agents
     except (OSError, ValueError) as error:
-        raise LimitsError("legion settings are not valid: " + first_line(str(error))) from None
+        raise LimitsError("legion settings are not valid: " + str(error).splitlines()[0]) from None
     seen: set[str] = set()
     for agent in agents:
         if agent.id in seen:
@@ -63,50 +72,70 @@ def configured_accounts(home: Optional[Path]) -> list[Agent]:
     return agents
 
 
-def limits(home: Optional[Path], accounts: Sequence[str], timeout: float = DEFAULT_TIMEOUT, *, ping: bool = False) -> list[AccountLimits]:
+def limits(home: Optional[Path], accounts: Sequence[str], *, progress: Callable[[str], None] | None = None) -> list[AccountLimits]:
     if isinstance(accounts, (str, bytes)):
         raise LimitsError("pass account ids as a list or tuple")
     if not accounts:
         raise LimitsError("name at least one account")
     home = legion_home(home)
     agents = {agent.id: agent for agent in configured_accounts(home)}
-    # Validate the complete selection before starting any potentially billable probe.
+    # Validate the complete selection before contacting an account.
     selected = []
     for account in accounts:
-        if account not in agents:
+        if not isinstance(account, str) or account not in agents:
             raise LimitsError(f"unknown account '{account}'")
         selected.append(agents[account])
 
     running = _stop_event.running_members(home)
     reports = []
+    checked: dict[str, LimitSnapshot] = {}
     for agent in selected:
-        if ping:
-            reading = _ping_snapshot(home, agent, timeout)
-        elif agent.provider:
-            reading = LimitSnapshot(state="unknown", rows=[LimitRow(used="-", resets="-", status=f"pay per use, model {agent.provider.default}")])
-        elif saved := saved_snapshot(home, agent):
-            reading = saved
-        elif agent.tool == "copilot":
-            reading = LimitSnapshot(state="unknown", rows=[LimitRow(status="no readout")])
-        else:
-            reading = LimitSnapshot(state="unknown", rows=[LimitRow()])
+        if agent.id not in checked:
+            if progress is not None:
+                progress(agent.id)
+            checked[agent.id] = _check_account(home, agent)
+        reading = checked[agent.id]
         reports.append(AccountLimits(account=agent.id, tool=agent.tool, running=running[agent.tool, agent.id], **reading.model_dump()))
     return reports
 
 
-def _ping_snapshot(home: Path, agent: Agent, timeout: float) -> LimitSnapshot:
-    rows = account_rows(agent, home, timeout)
-    if any(row.left.endswith("%") for row in rows) and save_reading(home, agent, rows, time.time()):
+def _foundry_snapshot() -> LimitSnapshot:
+    return LimitSnapshot(state="unknown", rows=[LimitRow(used="-", resets="-", status="pay per use · current deployment headroom unknown")])
+
+
+def account_snapshot(home: Path, agent: Agent) -> AccountLimits:
+    reading = _foundry_snapshot() if agent.provider else snapshot(home, agent)
+    running = _stop_event.running_members(home)[agent.tool, agent.id]
+    return AccountLimits(account=agent.id, tool=agent.tool, running=running, **reading.model_dump())
+
+
+def _check_account(home: Path, agent: Agent) -> LimitSnapshot:
+    if agent.provider:
+        return _foundry_snapshot()
+    if agent.guest:
+        return snapshot(home, agent, reason="guest check unavailable")
+    if retry_deadline(home, agent) is not None:
+        return snapshot(home, agent, reason="check throttled")
+    deadline = time.monotonic() + PROBE_SECONDS
+    try:
+        command = account_command(agent, home)
+        with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
+            reading = probe(agent.tool, command, Path(folder), deadline)
+        if time.monotonic() >= deadline:
+            return snapshot(home, agent, reason="check timed out")
+    except ThrottledError as error:
+        if error.retry_at is not None:
+            save_retry_deadline(home, agent, error.retry_at)
+        return snapshot(home, agent, reason=error.reason)
+    except ProbeError as error:
+        return snapshot(home, agent, reason=error.reason)
+    except subprocess.TimeoutExpired:
+        return snapshot(home, agent, reason="check timed out")
+    except (KeyError, LauncherError, OSError, ValueError):
+        return snapshot(home, agent, reason="check failed")
+    if save_reading(home, agent, reading.rows, reading.observed_at, blocked_until=reading.blocked_until):
         return snapshot(home, agent)
-    status = rows[0].status if rows else "no limit readout"
-    if agent.provider and status == "token ok":
-        return LimitSnapshot(state="unknown", rows=[LimitRow(used="-", resets="-", status=status)])
-    reason: CheckFailure = "check failed"
-    if status == "ping timed out":
-        reason = "check timed out"
-    elif status in ("no limit readout", "answers; no limit readout"):
-        reason = "no limit readout"
-    return snapshot(home, agent, reason=reason)
+    return snapshot(home, agent, reason="no limit readout")
 
 
 COLUMNS = ["Account", "Tool", "Running", "Window", "Left", "Resets at", "Status"]
@@ -121,7 +150,7 @@ def row_display(reading: LimitSnapshot, row: LimitRow) -> tuple[str, str, str]:
     elif left.endswith("%"):
         left = f"{left} left, {age_label(reading.observed_at)}"
     if reading.reason:
-        status = reading.reason if status == "unknown" else f"{status} · {reading.reason}"
+        status = f"{status} · {reading.reason}"
     return left, resets, status
 
 
@@ -129,7 +158,8 @@ def report_lines(reports: list[AccountLimits]) -> list[str]:
     rows = []
     for item in reports:
         for row in item.rows:
-            rows.append([item.account, item.tool, str(item.running), row.window, *row_display(item, row)])
+            window = f"{row.limit_id}/{row.window}" if row.limit_id else row.window
+            rows.append([item.account, item.tool, str(item.running), window, *row_display(item, row)])
     if not rows:
         return ["No accounts yet; run legion add."]
     return table_lines(rows)
