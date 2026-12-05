@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -10,8 +11,11 @@ from dispatch_fakes import reserve
 from pydantic import ValidationError
 from test_dispatch import SESSION, DispatchBench
 from test_dispatch import dispatch as dispatch_fixture
+from test_lifecycle import Lifecycle
+from test_lifecycle import lifecycle as lifecycle_fixture
 
 from legion.core import _home
+from legion.core._plugin import PLUGIN_ROOT
 from legion.services.accounts._launch import run_account_result
 from legion.services.accounts._launchers import LauncherError
 from legion.core._settings_models import Agent, ProjectSettings
@@ -23,6 +27,7 @@ if sys.platform == "win32":
 
 # The dispatch bench fixture of test_dispatch.py, under the name the tests ask for.
 dispatch = dispatch_fixture
+lifecycle = lifecycle_fixture
 LOGIN = {"claude": ".credentials.json", "codex": "auth.json"}
 
 
@@ -215,21 +220,30 @@ def test_alias_of_another_accounts_folder_is_an_overlap(tmp_path: Path) -> None:
 # --- Preflight --------------------------------------------------------------------------------------------------
 
 
-def test_preflight_builds_the_image_once_and_reports_its_id(containers: Containers) -> None:
+def test_preflight_builds_and_reports_the_built_image_id_and_endpoint(containers: Containers) -> None:
     first = _contained.preflight()
-    second = _contained.preflight()
-    assert first == second
     assert first.image == "sha256:" + "cd" * 32
     assert first.tag.startswith("legion-member:")
-    assert len(containers.builds()) == 1
-    build = containers.builds()[0]
+    assert first.endpoint == "unix:///var/run/docker.sock"
+    (build,) = containers.builds()
     assert "--file" in build
-    assert not [call for call in containers.calls() if call[1] == "run"]
+    assert "--iidfile" in build
+    # The image is checked by the ID the build returned, never by the tag.
+    inspected = [call for call in containers.calls() if "inspect" in call and "image" in call]
+    assert inspected[-1][-1] == first.image
+
+
+def test_every_docker_call_uses_the_verified_endpoint(containers: Containers) -> None:
+    _contained.preflight()
+    docker_calls = [call for call in containers.calls() if call[0] == "docker" and "context" not in call]
+    assert docker_calls
+    assert all(call[1:3] == ["--host", "unix:///var/run/docker.sock"] for call in docker_calls)
 
 
 def test_preflight_never_calls_up(containers: Containers) -> None:
     _contained.preflight()
     assert not [call for call in containers.calls() if call[0] == "devcontainer" and call[1] == "up"]
+    assert not [call for call in containers.calls() if "run" in call[1:3]]
 
 
 @pytest.mark.parametrize("name", ["docker", "devcontainer"])
@@ -240,7 +254,7 @@ def test_preflight_names_the_missing_tool(containers: Containers, name: str) -> 
     assert not containers.builds()
 
 
-@pytest.mark.parametrize("endpoint", ["tcp://203.0.113.5:2375", "ssh://owner@host.invalid", "https://host.invalid"])
+@pytest.mark.parametrize("endpoint", ["tcp://203.0.113.5:2375", "ssh://owner@host.invalid", "https://host.invalid", "npipe://remote-host/pipe/docker_engine", "unix://relative.sock"])
 def test_preflight_refuses_a_remote_docker_endpoint(containers: Containers, endpoint: str) -> None:
     containers.set_endpoint(endpoint)
     with pytest.raises(SecurityError, match="local"):
@@ -252,6 +266,14 @@ def test_preflight_refuses_a_remote_docker_endpoint(containers: Containers, endp
 def test_preflight_refuses_a_remote_docker_host_variable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DOCKER_HOST", "tcp://203.0.113.5:2375")
     with pytest.raises(SecurityError, match="local"):
+        _contained.preflight()
+
+
+@pytest.mark.usefixtures("containers")
+def test_preflight_refuses_two_docker_selections_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+    monkeypatch.setenv("DOCKER_CONTEXT", "remote")
+    with pytest.raises(SecurityError, match="unambiguous"):
         _contained.preflight()
 
 
@@ -274,6 +296,7 @@ def test_failed_build_is_a_refusal(containers: Containers) -> None:
         ({"User": "root"}, "non-root"),
         ({"User": "0:0"}, "non-root"),
         ({"Volumes": {"/data": {}}}, "volumes"),
+        ({"Entrypoint": ["/bin/sh"]}, "entrypoint"),
         ({"Labels": {"devcontainer.metadata": json.dumps([{"privileged": True}])}}, "privileged"),
         ({"Labels": {"devcontainer.metadata": json.dumps([{"postStartCommand": "id"}])}}, "postStartCommand"),
         ({"Labels": {"devcontainer.metadata": "not json"}}, "metadata"),
@@ -318,6 +341,39 @@ def test_definition_outside_the_closed_profile_is_refused(tmp_path: Path, key: s
     config[key] = value
     path.write_text(json.dumps(config), encoding="utf-8")
     assert any(reason in issue for issue in _contained.definition_issues(folder))
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"runArgs": []}, "runArgs must hold"),
+        ({"runArgs": ["--cap-drop=ALL"]}, "runArgs must hold"),
+        ({"runArgs": None}, "runArgs must hold"),
+        ({"containerUser": "root"}, "containerUser must name a non-root user"),
+        ({"remoteUser": "0"}, "remoteUser must name a non-root user"),
+        ({"remoteUser": None}, "remoteUser must name a non-root user"),
+    ],
+)
+def test_definition_missing_a_required_value_is_refused(tmp_path: Path, change: dict[str, object], reason: str) -> None:
+    folder = copy_definition(tmp_path)
+    path = folder / "devcontainer.json"
+    config = {**json.loads(path.read_text(encoding="utf-8")), **change}
+    path.write_text(json.dumps({key: value for key, value in config.items() if value is not None}), encoding="utf-8")
+    assert any(reason in issue for issue in _contained.definition_issues(folder))
+
+
+def test_packaged_base_digest_is_not_a_placeholder() -> None:
+    assert "sha256:" + "0" * 64 not in (_contained.DEFINITION / "Dockerfile").read_text(encoding="utf-8")
+
+
+def test_image_carries_the_hooks_and_the_code_they_import() -> None:
+    dockerfile = (_contained.DEFINITION / "Dockerfile").read_text(encoding="utf-8")
+    for destination in ("/opt/legion/plugin/hooks", "/opt/legion/plugin/plugin.json", "/opt/legion/plugin/src/legion"):
+        assert f" {destination}\n" in dockerfile.replace("\r\n", "\n") + "\n"
+    # The hook entry resolves the package beside it exactly as the image lays it out.
+    assert "src" in (PLUGIN_ROOT / "hooks" / "session_start.py").read_text(encoding="utf-8")
+    assert (_contained.PACKAGE / "hook" / "__init__.py").is_file()
+    assert (PLUGIN_ROOT / "hooks" / "hooks.json").is_file()
 
 
 def test_rendered_keys_are_allowed_only_when_the_runner_names_them() -> None:
@@ -425,14 +481,6 @@ def test_a_guest_account_is_refused_for_a_standard_repository(dispatch: Dispatch
 
 
 @pytest.mark.usefixtures("containers")
-def test_guest_account_is_used_by_one_dispatch_at_a_time(dispatch: DispatchBench) -> None:
-    configure_guest(dispatch)
-    # The Contained runner is not available yet, so an instant failure would free the account; hold it with a reserved row.
-    assert reserve(dispatch.home, "first", account="claude-g", repo=dispatch.repo)
-    dispatch.refuse("second", "already in use by dispatch first", account="claude-g")
-
-
-@pytest.mark.usefixtures("containers")
 def test_repeat_with_a_changed_level_is_refused(dispatch: DispatchBench) -> None:
     configure_guest(dispatch)
     dispatch.start("boxed", account="claude-g")
@@ -460,6 +508,71 @@ def test_resume_across_levels_is_refused(dispatch: DispatchBench) -> None:
         (launch,) = db.execute("SELECT launch FROM dispatches").fetchone()
         db.execute("UPDATE dispatches SET launch = ?, session_id = ?", (json.dumps({**json.loads(launch), "security": "contained"}), SESSION))
     dispatch.refuse("next", "cannot resume", resume="plain")
+
+
+def test_rejected_and_repeated_requests_build_nothing(dispatch: DispatchBench, containers: Containers) -> None:
+    configure_guest(dispatch)
+    dispatch.refuse("other-thread", "overseer lease", account="claude-g", thread="another-thread")
+    dispatch.refuse("not-guest", "not a guest account", account="claude-a")
+    assert containers.builds() == []
+    dispatch.start("boxed", account="claude-g")
+    assert len(containers.builds()) == 1
+    assert dispatch.start("boxed", account="claude-g")["skip"]
+    assert len(containers.builds()) == 1
+
+
+def test_invalid_project_file_stops_a_repeat_too(dispatch: DispatchBench) -> None:
+    dispatch.start("plain")
+    write_project(dispatch.repo, '{"schemaVersion": 1, "securityLevel": "sentinel"}')
+    dispatch.refuse("plain", "project.json is not valid")
+
+
+@pytest.mark.usefixtures("containers")
+def test_renamed_account_still_holds_its_folder(dispatch: DispatchBench) -> None:
+    agent = configure_guest(dispatch)
+    bound = [agent.tool, None, os.path.normcase(str(_home.resolve_directory(Path(agent.config_dir))))]
+    assert reserve(dispatch.home, "held", account="old-name", repo=dispatch.repo, launch={"fingerprint": bound})
+    dispatch.refuse("second", "already in use by dispatch held", account="claude-g")
+
+
+def test_guest_folder_may_not_overlap_the_repository_or_worktree(dispatch: DispatchBench, containers: Containers) -> None:
+    for number, folder in enumerate((dispatch.repo / "account", dispatch.worktree / "account", dispatch.repo)):
+        settings = _home.settings_path(dispatch.home)
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / ".credentials.json").write_text("{}", encoding="utf-8")
+        data["agents"] = [row for row in data["agents"] if row["id"] != "claude-g"] + [{"id": "claude-g", "tool": "claude", "configDir": str(folder), "guest": True}]
+        settings.write_text(json.dumps(data), encoding="utf-8")
+        write_project(dispatch.repo, '{"schemaVersion": 1, "securityLevel": "contained"}')
+        dispatch.refuse(f"over-{number}", "overlaps the repository or worktree", account="claude-g")
+    assert containers.builds() == []
+
+
+def test_guest_folder_below_a_linked_parent_outside_the_home_is_refused(tmp_path: Path) -> None:
+    real, outside = tmp_path / "real", tmp_path / "outside"
+    (real / "acct").mkdir(parents=True)
+    (real / "acct" / ".credentials.json").write_text("{}", encoding="utf-8")
+    outside.mkdir()
+    link(outside / "linked", real)
+    home = tmp_path / "home"
+    home.mkdir()
+    agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(outside / "linked" / "acct"), "guest": True})
+    with pytest.raises(SecurityError, match="contains a link"):
+        _security.guest_folder(home, agent, [agent])
+
+
+def test_setup_and_install_never_run_the_host_cli_on_a_guest_folder(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    lifecycle.add("claude")
+    guest_folder = lifecycle.home / ".legion" / "agents" / "claude-g"
+    guest_folder.mkdir(parents=True)
+    data = json.loads(lifecycle.settings.read_text(encoding="utf-8"))
+    data["agents"].append({"id": "claude-g", "tool": "claude", "configDir": str(guest_folder), "guest": True})
+    lifecycle.settings.write_text(json.dumps(data), encoding="utf-8")
+    lifecycle.invoke("setup")
+    lifecycle.install()
+    assert sorted(path.name for path in guest_folder.iterdir()) == []
+    assert (lifecycle.account("claude") / "fake-cli.log").exists()
 
 
 def test_host_launch_of_a_guest_account_is_refused(dispatch: DispatchBench) -> None:

@@ -78,6 +78,8 @@ assert NOTES_TEMPLATE.read_text(encoding="utf-8").strip()
 assert (PLUGIN_ROOT / "skills/legion-overseer/references/conductor.md").is_file()
 assert (PLUGIN_ROOT / "containment/Dockerfile").is_file()
 assert (PLUGIN_ROOT / "containment/devcontainer.json").is_file()
+assert (PLUGIN_ROOT / "hooks/session_start.py").is_file()
+assert (PLUGIN_ROOT / "hooks/hooks.json").is_file()
 _check_templates()
 import mcp.server
 """

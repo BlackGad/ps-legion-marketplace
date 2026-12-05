@@ -150,7 +150,7 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
         if tool and selected.tool != tool:
             raise OverseerError(f"account '{account}' is a {selected.tool} account, not {tool}")
         return selected
-    eligible = [agent for agent in settings.agents if not tool or agent.tool == tool]
+    eligible = [agent for agent in settings.agents if not agent.guest and (not tool or agent.tool == tool)]
     for channel_id in channels:
         channel = _owned_channel(settings, channel_id, guardian)
         supported = _channel._descriptor(channel.kind).launch

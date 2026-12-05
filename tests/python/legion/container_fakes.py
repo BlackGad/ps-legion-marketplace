@@ -40,7 +40,7 @@ class Containers:
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
     def builds(self) -> list[list[str]]:
-        return [call for call in self.calls() if call[:2] == ["docker", "build"]]
+        return [call for call in self.calls() if call[0] == "docker" and "build" in call[1:4]]
 
     def set_image(self, **config: object) -> None:
         image = {**SAFE_IMAGE, "Config": {**SAFE_IMAGE["Config"], **config}}

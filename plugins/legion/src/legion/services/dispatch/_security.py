@@ -1,5 +1,6 @@
 # The repository's security level and the rules for the account a Contained member uses.
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from legion.core import _home, _validate
@@ -57,7 +58,8 @@ def _refuse_owner_data(folder: Path, home: Path) -> None:
 
 
 # The folder of a guest account, once every rule allows mounting it. Anything unsafe is refused, never repaired.
-def guest_folder(home: Path, agent: Agent, agents: list[Agent]) -> Path:
+# `protected` holds the host checkout, worktree and any per-run folder the member must not reach through the account mount.
+def guest_folder(home: Path, agent: Agent, agents: list[Agent], protected: Sequence[Path] = ()) -> Path:
     if not agent.guest:
         raise SecurityError(f"account '{agent.id}' is not a guest account; set \"guest\": true on an account made only for Contained members")
     if agent.tool not in LOGIN_FILES:
@@ -67,11 +69,15 @@ def guest_folder(home: Path, agent: Agent, agents: list[Agent]) -> Path:
     if agent.command is not None:
         raise SecurityError(f"account '{agent.id}' has a custom command, which does not run in a container")
     configured = _home.full_path(_home.home_path(agent.config_dir, home))
-    stop = home if _home.is_under(configured, home) else configured.parent
+    # Inside the Legion home the walk starts there; elsewhere it starts at the drive or filesystem root, so no linked parent hides.
+    stop = home if _home.is_under(configured, home) else Path(configured.anchor)
     if not _home.owner_path_safe(configured, stop):
         raise SecurityError(_home.link_refusal(configured))
     folder = _folder(home, agent)
     _refuse_owner_data(folder, home)
+    for root in protected:
+        if _overlap(folder, _home.resolve_directory(root)):
+            raise SecurityError(f"account '{agent.id}' folder overlaps the repository or worktree {root}; use a folder made for the container")
     for other in agents:
         if other.id != agent.id and _overlap(folder, _folder(home, other)):
             raise SecurityError(f"account '{agent.id}' shares its folder with account '{other.id}'; a guest account needs a folder of its own")

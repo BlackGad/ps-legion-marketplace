@@ -219,13 +219,14 @@ def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None
     return (row["id"], row["state"]) if row else None
 
 
-# The active dispatch that holds an account's folder, if any.
-def account_dispatch(home: Path, account: str) -> str | None:
+# The active dispatch that holds an account folder, if any. The folder key is the one the launch record's fingerprint stores,
+# so a renamed account, or another account naming the same folder, meets the same reservation.
+def folder_dispatch(home: Path, folder_key: str) -> str | None:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return None
-        rows = connection.execute("SELECT id, request FROM dispatches WHERE state IN ('starting', 'running') ORDER BY requested_at, id").fetchall()
-    return next((row["id"] for row in rows if json.loads(row["request"])["account"] == account), None)
+        rows = connection.execute("SELECT id, launch FROM dispatches WHERE state IN ('starting', 'running') ORDER BY requested_at, id").fetchall()
+    return next((row["id"] for row in rows if json.loads(row["launch"]).get("fingerprint", [None, None, None])[2] == folder_key), None)
 
 
 def reserved_outputs(home: Path) -> set[Path]:
