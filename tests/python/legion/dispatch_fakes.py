@@ -20,6 +20,7 @@ def reserve(
     launch_id: str = "",
     requested_at: float | None = None,
     claim_seconds: float = 60,
+    launch: dict[str, object] | None = None,
 ) -> bool:
     worktree = home / "wt"
     temp = worktree / ".legion" / "temp"
@@ -45,6 +46,7 @@ def reserve(
         expected_minutes=expected,
         requested_at=requested_at,
         claim_seconds=claim_seconds,
+        launch=launch,
     )
 
 

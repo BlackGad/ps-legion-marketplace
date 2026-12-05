@@ -255,10 +255,10 @@ def _recorded_level(launch: dict[str, object]) -> object:
     return launch.get("security", "standard")
 
 
-def _repeat(request: Request, row: _journal.Row, level: str | None) -> Receipt:
+def _repeat(request: Request, row: _journal.Row, level: str) -> Receipt:
     previous = json.loads(row["request"])
     launch = json.loads(row["launch"])
-    if level is not None and _recorded_level(launch) != level:
+    if _recorded_level(launch) != level:
         raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     previous["commit"] = launch.get("requested_commit", launch.get("commit"))
     previous["resume"] = launch.get("resume")
@@ -309,9 +309,13 @@ def _spawn(home: Path, request: Request, plan: _Plan, stdout: Path, log: Path) -
     return runner.pid
 
 
-def _check_guest(home: Path, agent: Agent) -> None:
-    _security.guest_folder(home, agent, _settings_io.load(home).agents)
-    if busy := _journal.account_dispatch(home, agent.id):
+def _guest_folder(home: Path, request: Request, agent: Agent) -> Path:
+    return _security.guest_folder(home, agent, _settings_io.load(home).agents, [request.repo, request.worktree])
+
+
+def _check_guest(home: Path, request: Request, agent: Agent) -> None:
+    _guest_folder(home, request, agent)
+    if busy := _journal.folder_dispatch(home, fingerprint(home, agent)[2] or ""):
         raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
 
 
@@ -319,7 +323,7 @@ def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, 
     key = os.path.normcase(str(request.worktree))
     commit = _check_worktree(home, request, key)
     if container is not None:
-        _check_guest(home, agent)
+        _check_guest(home, request, agent)
     bound_account = fingerprint(home, agent)
     if request.resume:
         prior = _journal.get(home, request.resume)
@@ -398,19 +402,27 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
         request = _normalize(request)
         preflight_error: Exception | None = None
         plan, agent, session = None, None, None
-        level, container = None, None
+        container = None
+        # The level and a matching earlier request come first: an invalid project file stops a repeat as it stops a new call, and
+        # a repeat never starts an image build.
+        level = _security.security_level(request.repo)
+        if row := _journal.get(home, request.id):
+            return _repeat(request, row, level)
         try:
             agent = selected_account(home, request.account)
             if agent is None:
                 raise _RefusalError(f"unknown account '{request.account}'")
-            level = _security.security_level(request.repo)
-            if level == "contained":
-                container = _contained.preflight()
             if request.resume and (prior := _journal.get(home, request.resume)):
                 session = prior["session_id"]
             plan = _plan(agent, request, session)
         except (DispatchError, SecurityError, _settings_io.SettingsError, OSError, ValueError) as error:
             preflight_error = error
+        if level == "contained" and preflight_error is None and agent is not None:
+            # The cheap checks come before the image build, so a caller without the lease or with an ineligible account builds nothing.
+            # Every one of them runs again under the locks after the build.
+            _require_lease(request.repo, codex_thread, "dispatch")
+            _guest_folder(home, request, agent)
+            container = _contained.preflight()
         with dispatch_lock(home):
             if row := _journal.get(home, request.id):
                 return _repeat(request, row, level)
@@ -418,7 +430,6 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
                 raise preflight_error
             assert plan is not None
             assert agent is not None
-            assert level is not None
             if not (request.repo / ".git").exists():
                 raise _RefusalError(f"{request.repo} is not a Git repository")
             with _lease.guard(request.repo):
