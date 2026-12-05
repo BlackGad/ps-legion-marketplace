@@ -121,6 +121,7 @@ def _write_reading(home: Path, agent: Agent, *, rows: list[LimitRow], observed_a
         if latest is None or latest < observed_at or (latest == observed_at and hit):
             latest = observed_at
         elif block is None:
+            # A hit is always saved; an older reading is saved only if it repeats the latest one.
             return hit or (latest == observed_at and not previous.hit and previous.rows == rows)
         else:
             rows, hit = previous.rows, previous.hit

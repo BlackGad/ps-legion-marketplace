@@ -50,23 +50,20 @@ def pending_line(bench: DispatchBench, id: str) -> str:
     pytest.fail("wait never showed the limit hit")
 
 
-def test_codex_hit_is_shown_while_running_and_survives_the_old_reading(dispatch: DispatchBench) -> None:
+def test_codex_hit_is_confirmed_at_exit_and_survives_the_old_reading(dispatch: DispatchBench) -> None:
     account = account_of(dispatch.home, "codex-a")
     assert save_reading(dispatch.home, account, [LimitRow(window="5h", used="50%")], time.time() - 8 * 3600)
     (dispatch.temp / "emit-err").write_text(CODEX_HIT, encoding="utf-8")
-    (dispatch.temp / "hold").touch()
     dispatch.start("first", tool="codex")
+    result = dispatch.wait("first")
     reset = next_clock(None).astimezone(UTC)
     line = f"limit reached on codex-a, resets {reset.isoformat(sep=' ')}"
-    assert pending_line(dispatch, "first") == line
     assert active_block(dispatch.home, account) == reset
     shown = snapshot(dispatch.home, account)
     assert shown.reset_at == reset
     # A late completion carrying the old reading cannot take the block away.
     save_reading(dispatch.home, account, [LimitRow(window="5h", used="50%")], time.time() - 8 * 3600)
     assert active_block(dispatch.home, account) == reset
-    (dispatch.temp / "hold").unlink()
-    result = dispatch.wait("first")
     assert result.returncode == 1
     assert f"failed: first exit 0 after 0 min: {line}" in result.stdout
 
@@ -95,6 +92,15 @@ def test_claude_rejected_window_is_recorded_but_does_not_end_the_work(dispatch: 
     result = dispatch.wait("first")
     assert result.returncode == 0
     assert result.stdout.startswith("done: first")
+    assert line in result.stdout
+
+
+def test_codex_hit_with_a_stated_date_blocks_until_that_date(dispatch: DispatchBench) -> None:
+    (dispatch.temp / "emit-err").write_text("ERROR: You've hit your usage limit. Try again at Dec 25th, 2099 8:52 PM.\n", encoding="utf-8")
+    dispatch.start("first", tool="codex")
+    dispatch.wait("first")
+    reset = datetime(2099, 12, 25, 20, 52).astimezone(UTC)
+    assert active_block(dispatch.home, account_of(dispatch.home, "codex-a")) == reset
 
 
 @pytest.mark.parametrize(
@@ -102,6 +108,7 @@ def test_claude_rejected_window_is_recorded_but_does_not_end_the_work(dispatch: 
     [
         ("codex", "emit-out", CODEX_HIT),
         ("copilot", "emit-out", COPILOT_HIT),
+        ("codex", "emit-err", CODEX_HIT + "the member went on working\n"),
         ("codex", "emit-err", "ERROR: request failed with 429 Too Many Requests\n"),
         ("claude", "emit-out", json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4102444800}}) + "\n"),
         ("claude", "emit-out", json.dumps({"type": "assistant", "message": "Claude AI usage limit reached|4102444800"}) + "\n"),
@@ -119,18 +126,11 @@ def test_quotes_warnings_and_generic_errors_are_not_hits(dispatch: DispatchBench
 def test_contained_guest_hit_is_read_in_the_guest_zone_and_blocks_the_import(dispatch: DispatchBench, containers: Containers) -> None:
     agent = configure_guest(dispatch, tool="codex")
     (containers.state / "emit-err").write_text(CODEX_HIT, encoding="utf-8")
-    hold = containers.state / "hold-member"
-    hold.touch()
-    try:
-        dispatch.start("boxed", account=agent.id)
-        reset = next_clock(UTC)
-        line = f"limit reached on {agent.id}, resets {reset.isoformat(sep=' ')}"
-        assert pending_line(dispatch, "boxed") == line
-        account = account_of(dispatch.home, agent.id)
-        assert active_block(dispatch.home, account) == reset
-    finally:
-        hold.unlink(missing_ok=True)
+    dispatch.start("boxed", account=agent.id)
     result = dispatch.wait("boxed", CONTAINED_WAIT)
+    reset = next_clock(UTC)
+    line = f"limit reached on {agent.id}, resets {reset.isoformat(sep=' ')}"
+    assert active_block(dispatch.home, account_of(dispatch.home, agent.id)) == reset
     assert result.returncode == 1, result.stdout
     assert line in result.stdout
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"

@@ -114,9 +114,10 @@ def run_dispatch(home: Path, id: str) -> int:
         failure = " ".join(str(error).split())
         if reason:
             state = "stopped"
-        reason = ". ".join(part for part in (reason or (hits[-1][0] if hits else None), failure) if part)
-    if hits and state == "failed" and not reason:
-        reason = hits[-1][0]
+        reason = ". ".join(part for part in (reason, failure) if part)
+    # The last limit hit stays in the final line next to any other reason.
+    if hits and hits[-1][0] not in (reason or ""):
+        reason = ". ".join(part for part in (reason, hits[-1][0]) if part)
     checkout = None
     if request["mode"] == "review":
         try:

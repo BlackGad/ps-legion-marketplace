@@ -501,7 +501,7 @@ def test_explicit_claude_unavailable_usage_preserves_original_observation(bench:
     assert path.read_bytes() == before
     assert [request["request"] for request in bench.requests("claude")] == [{"subtype": "initialize", "hooks": {}}, {"subtype": "get_usage"}]
     [call] = bench.calls("claude")
-    assert call["arguments"] == ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--no-session-persistence"]
+    assert call["arguments"] == ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"]
     assert Path(call["config"]["CLAUDE_CONFIG_DIR"]).resolve() == bench.config("claude-a").resolve()
     assert call["ambient_auth"] == []
     assert_disposable_folder(call["folder"])
@@ -823,7 +823,7 @@ def test_account_rename_moves_its_saved_limits_reading(bench: Bench, capsys: pyt
     after = explicit_limits(bench, capsys, "claude-b")
     assert after["observed_at"] == before["observed_at"]
     assert after["rows"][0]["last_seen_left"] == "31%"
-    assert [Path(call["config"]["CLAUDE_CONFIG_DIR"]) for call in bench.calls("claude")] == [bench.config("claude-a")] * 2
+    assert [Path(call["config"]["CLAUDE_CONFIG_DIR"]).resolve() for call in bench.calls("claude")] == [bench.config("claude-a").resolve()] * 2
 
 
 def member_run(bench: Bench, tool: str, *arguments: str) -> subprocess.CompletedProcess[str]:

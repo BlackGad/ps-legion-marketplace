@@ -65,6 +65,8 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
     reason = row["reason"]
     if state == "done":
         lines = [f"done: {id} exit {row['exit_code']} after {_minutes(row['ended_at'] - began)} min"]
+        if reason:
+            lines.append(reason)
     elif state == "failed":
         took = f" exit {row['exit_code']} after {_minutes(row['ended_at'] - began)} min" if row["exit_code"] is not None else ""
         lines = [f"failed: {id}{took}: {reason}" if reason else f"failed: {id}{took}"]

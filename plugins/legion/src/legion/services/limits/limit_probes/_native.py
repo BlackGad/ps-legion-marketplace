@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePath
 
 from legion.services.accounts._account_command import AccountCommand
+from legion.services.limits._hit import epoch_reset
 from legion.services.limits._models import LimitRow
 from legion.services.limits._readings import FRESH_SECONDS
 from legion.services.limits.limit_probes._stdio import ProbeError, Stdio, open_stdio
@@ -19,7 +20,7 @@ PROBE_SECONDS = 5
 ARGUMENTS = {
     "codex": ["app-server", "--listen", "stdio://"],
     "copilot": ["--headless", "--no-auto-update", "--stdio"],
-    "claude": ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--no-session-persistence"],
+    "claude": ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"],
 }
 AUTH_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_", "CODEX_", "OPENAI_", "COPILOT_", "GH_", "GITHUB_", "AZURE_OPENAI_")
 AMBIENT_HOOKS = {"BASH_ENV", "ENV", "NODE_OPTIONS", "GIT_DIR", "GIT_WORK_TREE", "GIT_ASKPASS", "SSH_ASKPASS", "CLAUDE_ENV_FILE"}
@@ -53,7 +54,7 @@ def _number(value: object) -> int | Decimal | None:
 def _instant(value: object) -> datetime | None:
     try:
         if (number := _number(value)) is not None:
-            return datetime.fromtimestamp(float(number), UTC)
+            return epoch_reset(float(number))
         if isinstance(value, str):
             parsed = datetime.fromisoformat(value)
             return parsed.astimezone(UTC) if parsed.tzinfo is not None else None

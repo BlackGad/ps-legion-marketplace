@@ -160,6 +160,8 @@ def _finish_session(
     code = _wait(child)
     for reader in readers:
         reader.join(READER_SECONDS)
+    if watch is not None:
+        watch.finish()
     session_id = session[0] if session else None
     reading = None
     if claude_stream:
