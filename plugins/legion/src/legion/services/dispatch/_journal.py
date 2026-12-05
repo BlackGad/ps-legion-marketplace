@@ -219,6 +219,15 @@ def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None
     return (row["id"], row["state"]) if row else None
 
 
+# The active dispatch that holds an account's folder, if any.
+def account_dispatch(home: Path, account: str) -> str | None:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return None
+        rows = connection.execute("SELECT id, request FROM dispatches WHERE state IN ('starting', 'running') ORDER BY requested_at, id").fetchall()
+    return next((row["id"] for row in rows if json.loads(row["request"])["account"] == account), None)
+
+
 def reserved_outputs(home: Path) -> set[Path]:
     with _transaction(home, create=False) as connection:
         if connection is None:

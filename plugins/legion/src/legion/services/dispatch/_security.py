@@ -1,0 +1,81 @@
+# The repository's security level and the rules for the account a Contained member uses.
+
+from pathlib import Path
+
+from legion.core import _home, _validate
+from legion.core._settings_models import Agent, ProjectSettings
+from legion.services.repository._repository import PROJECT_FILE
+
+# The login file each supported tool keeps in its account folder. A login in the system keychain does not travel into a container.
+LOGIN_FILES = {"claude": ".credentials.json", "codex": "auth.json"}
+HOST_TOOL_FOLDERS = (".claude", ".codex", ".copilot")
+# Folders of the owner's home that hold credentials; no account folder may be or sit in one.
+OWNER_SECRETS = (".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker")
+
+
+class SecurityError(Exception):
+    pass
+
+
+# Read from the host repository, never from a worktree, so a member cannot change its own level.
+def security_level(repo: Path) -> str:
+    path = repo / PROJECT_FILE
+    if not _home.owner_path_safe(path, repo):
+        raise SecurityError(_home.link_refusal(path))
+    if not path.exists():
+        return "standard"
+    try:
+        text = _validate.read_text(path)
+    except (OSError, ValueError) as error:
+        raise SecurityError(" ".join(str(error).split())) from None
+    if issues := _validate.validate_text("project", text):
+        raise SecurityError("project.json is not valid: " + "; ".join(issues))
+    return ProjectSettings.model_validate_json(text).security_level or "standard"
+
+
+def _overlap(left: Path, right: Path) -> bool:
+    return _home.same_path(left, right) or _home.is_under(left, right) or _home.is_under(right, left)
+
+
+def _folder(home: Path, agent: Agent) -> Path:
+    return _home.resolve_directory(_home.home_path(agent.config_dir, home))
+
+
+def _owner_homes(home: Path) -> list[Path]:
+    return [_home.resolve_directory(root) for root in dict.fromkeys((home, Path.home()))]
+
+
+def _refuse_owner_data(folder: Path, home: Path) -> None:
+    for owner in _owner_homes(home):
+        if _home.same_path(folder, owner) or _home.is_under(owner, folder):
+            raise SecurityError(f"{folder} holds the owner's home; use a folder made for the container")
+        legion = owner / ".legion"
+        if _home.is_under(folder, legion, allow_equal=True) and not _home.is_under(folder, legion / "agents"):
+            raise SecurityError(f"{folder} is in the owner's Legion state; use a folder under {legion / 'agents'} or elsewhere")
+        if any(_overlap(folder, owner / name) for name in (*OWNER_SECRETS, *HOST_TOOL_FOLDERS)):
+            raise SecurityError(f"{folder} overlaps a host tool or credential folder of the owner; use a folder made for the container")
+
+
+# The folder of a guest account, once every rule allows mounting it. Anything unsafe is refused, never repaired.
+def guest_folder(home: Path, agent: Agent, agents: list[Agent]) -> Path:
+    if not agent.guest:
+        raise SecurityError(f"account '{agent.id}' is not a guest account; set \"guest\": true on an account made only for Contained members")
+    if agent.tool not in LOGIN_FILES:
+        raise SecurityError(f"Contained members run Claude Code and Codex only; '{agent.id}' uses {agent.tool}")
+    if agent.provider is not None:
+        raise SecurityError(f"Foundry account '{agent.id}' is not supported in a container yet")
+    if agent.command is not None:
+        raise SecurityError(f"account '{agent.id}' has a custom command, which does not run in a container")
+    configured = _home.full_path(_home.home_path(agent.config_dir, home))
+    stop = home if _home.is_under(configured, home) else configured.parent
+    if not _home.owner_path_safe(configured, stop):
+        raise SecurityError(_home.link_refusal(configured))
+    folder = _folder(home, agent)
+    _refuse_owner_data(folder, home)
+    for other in agents:
+        if other.id != agent.id and _overlap(folder, _folder(home, other)):
+            raise SecurityError(f"account '{agent.id}' shares its folder with account '{other.id}'; a guest account needs a folder of its own")
+    login = folder / LOGIN_FILES[agent.tool]
+    if _home.is_reparse(login) or not login.is_file():
+        raise SecurityError(f"account '{agent.id}' has no file-backed login in {folder}; sign in once with the login stored in that folder")
+    return folder

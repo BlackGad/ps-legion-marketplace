@@ -76,6 +76,8 @@ assert {tool.id for tool in load_tools()} == {"claude", "codex", "copilot"}
 assert find_recipe("uv").check == ["uv", "--version"]
 assert NOTES_TEMPLATE.read_text(encoding="utf-8").strip()
 assert (PLUGIN_ROOT / "skills/legion-overseer/references/conductor.md").is_file()
+assert (PLUGIN_ROOT / "containment/Dockerfile").is_file()
+assert (PLUGIN_ROOT / "containment/devcontainer.json").is_file()
 _check_templates()
 import mcp.server
 """

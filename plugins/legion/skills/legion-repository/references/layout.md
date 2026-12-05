@@ -16,6 +16,8 @@
   temp/
 ```
 
+`configuration/project.json` may set `securityLevel` to `standard` (the default when absent) or `contained`; it is read from the repository's own checkout, never from a worktree.
+
 ## Storage and ignores
 
 Use the [setup choice](../SKILL.md#choose-where-notes-live). In the main tree, a `.legion/.git` folder or file means Private. Otherwise, files under `.legion/` tracked by the code repo (`git ls-files .legion`) mean Shared. If neither is true, setup is not finished: ask the owner the setup choice again, with Private as the default, and complete it. Save no mode setting.
