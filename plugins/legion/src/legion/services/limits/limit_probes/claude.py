@@ -1,7 +1,7 @@
 # Claude Code prints a rate_limit_event in its stream; each unified window has a utilization (0 to 1) and a reset time.
 
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import IO, Optional
 
 from pydantic import (
@@ -11,6 +11,7 @@ from pydantic import (
     ValidationError,
 )
 
+from legion.services.limits._hit import Hit, claude_result_hit, epoch_reset
 from legion.services.limits._models import LimitRow
 from legion.services.limits.limit_probes._format import format_reset_time, format_used_percent
 
@@ -31,11 +32,13 @@ class StreamMessage(BaseModel):
     rate_limit_info: RateLimitInfo | None = None
     session_id: str | None = None
     result: str | None = None
+    is_error: bool = False
     errors: list[str] | None = None
 
 
 class ClaudeStream:
-    def __init__(self) -> None:
+    def __init__(self, on_hit: Callable[[Hit], None] | None = None) -> None:
+        self.on_hit = on_hit
         self.result: str | None = None
         self.session_id: str | None = None
         self.reading: tuple[list[LimitRow], float] | None = None
@@ -51,10 +54,23 @@ class ClaudeStream:
                 continue
             if message.type == "rate_limit_event" and (info := message.rate_limit_info):
                 self.reading = _info_rows(info), time.time()
+                if self.on_hit is not None and (hit := _rejected_window(info)):
+                    self.on_hit(hit)
             elif message.type in ("system", "result"):
                 self.session_id = message.session_id or self.session_id
                 if message.type == "result":
                     self.result = message.result or "\n".join(message.errors or [])
+                    if self.on_hit is not None and message.is_error and (hit := claude_result_hit(self.result)):
+                        self.on_hit(hit)
+
+
+# A rejected window is a hit that does not end the work by itself.
+def _rejected_window(info: RateLimitInfo) -> Hit | None:
+    rejected = [window for window in (*(info.unified_windows or {}).values(), info) if window.status == "rejected"]
+    if not rejected:
+        return None
+    resets = [reset for window in rejected if window.resets_at and (reset := epoch_reset(window.resets_at))]
+    return Hit(max(resets, default=None), terminal=False)
 
 
 def _info_rows(info: RateLimitInfo) -> list[LimitRow]:

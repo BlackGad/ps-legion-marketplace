@@ -80,6 +80,8 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
         label = "overdue" if end is not None and now > end else "pending"
         activity = f"running {_minutes(now - began)} min" if state == "running" else "starting"
         lines = [f"{label}: {id} {activity}" + (f" (expected {minutes})" if minutes else "")]
+        if reason:
+            lines.append(reason)
     lines.append(f"report: {_presence(request['report'])}")
     lines.append(f"fallback: {_presence(request['fallback'])}")
     lines.append(f"log: {request['log']}")

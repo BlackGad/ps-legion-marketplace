@@ -339,6 +339,14 @@ def claim(home: Path, id: str, runner_pid: int, runner_started: float | None) ->
         return moved.rowcount == 1
 
 
+# The recorded line of a limit hit while the run is still working; the runner's own finish keeps or replaces it.
+def record_quota(home: Path, id: str, runner_pid: int, line: str) -> bool:
+    with _transaction(home) as connection:
+        assert connection is not None
+        moved = connection.execute("UPDATE dispatches SET reason = ? WHERE id = ? AND state = 'running' AND runner_pid = ?", (line, id, runner_pid))
+        return moved.rowcount == 1
+
+
 # running -> a terminal state, only for the runner that holds the claim.
 def finish(home: Path, id: str, runner_pid: int, state: str, *, exit_code: int | None, session_id: str | None = None, reason: str | None = None, checkout: str | None = None) -> bool:
     if state not in ("done", "failed", "stopped"):
