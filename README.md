@@ -12,22 +12,57 @@
   <a href="https://github.com/BlackGad/ps-legion-marketplace/releases"><img alt="release" src="https://img.shields.io/github/v/release/BlackGad/ps-legion-marketplace"></a>
 </p>
 
-I kept hitting the same wall with AI coding. A long task would run out of usage halfway, and the context the session had built up went with it. The model that wrote the code also reviewed it. My other subscriptions sat idle, and I spent more time babysitting sessions than building. Legion is what I built to get past that.
+Your AI coding agent is fast until it hits a limit, forgets the plan or quietly approves its own mistakes. Legion turns your AI coding tools into one team that finishes real work on its own: an **overseer** keeps the plan and the record, **members** on your other subscriptions do the tasks, and you step in only for the decisions that are yours.
 
-It turns Claude Code, Codex CLI and Copilot CLI into one team. You talk to an **overseer**: it plans the work in your repository with you and hands each task to a **member** on whichever subscription has room. Another agent reviews the result, from a different provider when you have one. Progress lives in a handoff, so the next session picks up where the last one stopped.
+**Built for professionals.** If you are an experienced developer, Legion multiplies you. It is not a factory that builds projects for you: you keep the ideas, the direction and the architecture, and Legion takes the mechanical work off your hands and keeps it moving. Your experience is what keeps the product sound; without it, quality drifts no matter how many agents run. With it, you get a team that brings your ideas to life at your pace, not theirs.
 
 ![Before: one session stops at its usage limit while two other subscriptions sit idle. After: the overseer joins all of them and passes a handoff forward.](docs/images/d0-problem.png)
 
-## What you get
+## Why I built Legion
 
-- **Work that gets finished.** You describe the goal and agree on the plan. The overseer breaks it into tasks, sends them out, checks each report and keeps going until it is done.
-- **Nothing lost at a limit.** The plan, the decisions and the next step live in your repository, not in one chat. When a session ends, the next one, even in a different tool, carries on from there.
-- **All your subscriptions pulling together.** The overseer spreads tasks across your accounts by fit, room left and cost, and mixes providers where it can, so another agent checks the first one's work.
-- **Habits from real projects.** The overseer works the way I learned to work over years of development: a tidy repository, docs kept in step with the code, a proper finish to every milestone, and a short heads-up when a cost looks overlooked.
+I develop with several AI subscriptions at once, from different providers. Each one runs out of limits at a different time. Again and again my work stalled while one subscription was resting and the others sat idle, waiting for me to notice and move the work over by hand.
+
+Long sessions also forget. A context compaction or a restart, and the plan, the decisions and who was doing what were gone. One agent doing everything was slow, and it reviewed its own work; when a different provider reviewed it, it caught more. Running several agents by hand fixed the speed but meant juggling terminals, worktrees and branches until I lost track. I wanted to step away from the desk and still steer from my phone. And the lessons I learned on one project were lost by the next.
+
+I did not want a machine that writes software instead of me. I wanted my experience to drive the product while the mechanical work got done. So I built one overseer to do the part I kept doing badly. It keeps the plan and the record, hands each task to a member on whichever subscription has room, has another provider review the result, asks me only the real decisions, and carries what it learned to the next project. Legion is made for autonomous development with a high rate of success, and the way it works is distilled from my own development experience.
+
+## What Legion gives you
 
 ![The owner directs the overseer, which leads Claude Code, Codex and Copilot members and saves a handoff for the next session.](docs/images/d1-hero.png)
 
+### Work keeps moving across subscriptions
+
+Bring every subscription you have, from any supported tool: today Claude Code, Codex CLI and Copilot CLI, with more on the way. The overseer balances tasks between them by fit, room left and cost, so when one account runs low the work simply goes on elsewhere. Providers and models mix freely in one team.
+
 ![The overseer sends a task to Codex, the subscription with the most room left, while Claude Code and Copilot have less room left.](docs/images/d2-balance.png)
+
+### The overseer remembers
+
+The plan, the decisions and the next step live in your repository, not in one chat. The overseer's own context stays small and clean because members do the heavy work. When a session ends or restarts, the next one, even in a different tool, reads the record and carries on where the last one stopped.
+
+### A second opinion from another provider
+
+Each result gets a fresh pair of eyes: a separate member reviews it before the work lands. With several providers, the review goes to a different one, so the blind spots of one model are caught by another; with a single provider, it is still a separate session that did not write the code.
+
+![Work moves from Plan to Dispatch, Build, Review and finally Merge, which the owner approves.](docs/images/d3-flow.png)
+
+### You decide what matters
+
+You and the overseer agree on the goal and the plan; then it breaks the plan into tasks and keeps going until the milestone is done. It brings you only real decisions: a choice of direction, a cost that looks overlooked, a risk worth a yes. You also choose how finished work lands, as a pull request you merge or straight onto your branch.
+
+### Steer from your phone
+
+![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
+
+Remote control is optional, for when you step away. Keep talking to the overseer from your phone, answer its questions and read its reports while the work goes on. Telegram is the first channel and others are coming; just say "use Telegram" and the overseer walks you through it. You can even talk instead of type: send a voice message and Legion learns to understand it, and on request answers back in a voice of its own, all on your own machine.
+
+### Lessons that carry over
+
+The overseer works the way I learned to work: a tidy repository, docs kept in step with the code, a proper finish to every milestone. Turn on the shared knowledge during setup and it also keeps the lessons from each project, so the next one starts smarter. [How knowledge works](docs/reference.md#knowledge-baseline)
+
+### A Guardian that can move between projects
+
+Your overseer has a Guardian, a lasting identity with its own name, manner and channels. Ask it to take over another project, or to hand its channel to another Guardian. It says goodbye, moves, and greets you from the new place, with the same voice you already know. [Guardian transfers](docs/reference.md#guardian-transfers)
 
 ## Quick start
 
@@ -45,32 +80,22 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 
 The installer shows its plan and asks before it changes anything. Then:
 
-1. Open your AI tool and say "Add a Codex agent called `codex-a`" (or a Claude or Copilot one). It shows you a command to log in once.
-2. Open a terminal in your repository and run `legion`. The first time, you pick or create a Guardian, your overseer's identity. Then say what you want done.
+1. Open your AI tool and say "Add a Codex agent called `codex-a`" (or a Claude or Copilot one). It shows you how to log in once.
+2. Open a terminal in your repository and run `legion`. The first time, you pick or create a Guardian. Then say what you want done.
 
-Add more subscriptions the same way whenever you like. `legion status` shows what is set up. [Commands and options](docs/reference.md)
+Add more subscriptions the same way whenever you like. `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 
-## How work flows
+## What is coming
 
-![Work moves from Plan to Dispatch, Build, Review and finally Merge, which the owner approves.](docs/images/d3-flow.png)
+Legion grows with the way I work. Next on the road:
 
-You and the overseer plan a milestone together. It then hands each task to a member, which builds it in its own worktree. Another agent reviews the result, from a different provider when you have one. You choose how finished work lands: as a pull request you merge, or straight onto your branch.
-
-## Remote control
-
-![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
-
-Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. Just say "use Telegram" and the overseer walks you through it.
-
-Your overseer can also move: ask it to take over another project, or to hand its channel to another Guardian. It says goodbye, moves, and greets you from the new place. [Guardian transfers](docs/reference.md#guardian-transfers)
-
-## Knowledge
-
-Legion can keep a shared memory of lessons that carry from one project to the next. It is optional; turn it on during setup. [How knowledge works](docs/reference.md#knowledge-baseline).
-
-## Update and uninstall
-
-Say "Update legion" or run `legion update`. `legion uninstall` removes Legion and keeps your settings and logins. [Update, uninstall and purge options](docs/reference.md#installer-parameters).
+- **More tools and models:** OpenCode, Google's Antigravity CLI, and local models through Ollama or LM Studio.
+- **More channels:** Zoom Team Chat and Slack next to Telegram, with one way of talking across all of them.
+- **A dashboard:** running members, pull requests, checks and limits at a glance.
+- **Work around the clock:** members on dedicated machines or cloud runners, and tasks queued for the moment a subscription's limit resets.
+- **A safer default:** members confined to the folders, tools and sites you approve.
+- **One subscription is enough:** the full flow on a single account.
+- **Beyond GitHub:** GitLab and Azure DevOps.
 
 ## Security
 
