@@ -45,16 +45,10 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 
 The installer shows its plan and asks before it changes anything. Then:
 
-1. Open your AI tool and say "Add a Codex agent called `codex-a`" (or a Claude or Copilot one). It shows you a command to log in once. On Codex, approve Legion's hooks once per account through `/hooks`.
-2. Open a terminal in your repository and run `legion`. On the first launch, choose an existing Guardian or create one with an ID, a display name, and a line about how it should speak. Agree to set up the repository when prompted. Legion remembers your choice in that checkout. Once the session opens, say what you want done.
+1. Open your AI tool and say "Add a Codex agent called `codex-a`" (or a Claude or Copilot one). It shows you a command to log in once.
+2. Open a terminal in your repository and run `legion`. The first time, you pick or create a Guardian, your overseer's identity. Then say what you want done.
 
-Add more subscriptions the same way whenever you like.
-
-Run `legion status` to see your Guardians, where they're awake, and which Guardian this repository is assigned to. It also shows the repository's active dispatches and finished dispatches until the overseer closes them.
-
-After taking the repository lease, the overseer loads the current context with `legion takeover-brief --json`. [Takeover](docs/reference.md#modes)
-
-The overseer uses the lease to start members with `dispatch` and close collected results with `dispatch_close`. Collect results with `legion wait`. [Member dispatches](docs/reference.md#member-dispatches)
+Add more subscriptions the same way whenever you like. `legion status` shows what is set up. [Commands and options](docs/reference.md)
 
 ## How work flows
 
@@ -62,19 +56,13 @@ The overseer uses the lease to start members with `dispatch` and close collected
 
 You and the overseer plan a milestone together. It then hands each task to a member, which builds it in its own worktree. Another agent reviews the result, from a different provider when you have one. You choose how finished work lands: as a pull request you merge, or straight onto your branch.
 
-When planning or finishing a goal or milestone, the overseer checks every parked request against the plans and what has shipped, then asks you to approve any proposed backlog changes together.
-
 ## Remote control
 
 ![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
 
-Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. A Guardian can have its own Telegram channel. Legion connects that bot only to the admitted Guardian session. Just say "use Telegram" and the overseer walks you through it.
+Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. Just say "use Telegram" and the overseer walks you through it.
 
-A bare `legion` launch connects the Guardian's current channels supported by the account's tool. Use `--no-channel` to start console-only for that launch.
-
-Ask your overseer to move its Guardian to another prepared repository or give a channel to another Guardian. The initiating launch must let its active member dispatches finish before it can sleep. After you approve, `legion guardian conduct` starts a conductor. It sends the approved farewell with `legion guardian notify`, stops the initiating launch with `legion guardian sleep`, changes ownership with `legion guardian transfer`, and starts the initiator fresh with `legion guardian wake`. The conductor reports the outcome. When the new owning session owes a greeting, it sends it and confirms delivery with `legion channel greeted`. [Guardian transfers](docs/reference.md#guardian-transfers)
-
-If Claude's Telegram receiver fails, Legion warns in Telegram and the terminal. Close and reopen the session to reconnect. Run `legion status` to find token files in tool-default folders that could let another session poll the same bot.
+Ask your overseer to move a Guardian to another repository or give it another channel. [Guardian transfers](docs/reference.md#guardian-transfers)
 
 ## Knowledge
 
@@ -82,7 +70,7 @@ Legion can keep a shared memory of lessons that carry from one project to the ne
 
 ## Update and uninstall
 
-Say "Update legion" or run `legion update`. Before you approve a replacement, the update warns about active dispatches. If the update has to force-end a runner, restart the task in a fresh worktree. `legion uninstall` removes Legion and keeps your settings and logins. Uninstall and purge refuse and name any active dispatches. Let them finish before retrying. [Update, uninstall and purge options](docs/reference.md#installer-parameters).
+Say "Update legion" or run `legion update`. `legion uninstall` removes Legion and keeps your settings and logins. [Update, uninstall and purge options](docs/reference.md#installer-parameters).
 
 ## Security
 
