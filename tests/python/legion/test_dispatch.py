@@ -137,6 +137,23 @@ class DispatchBench:
         result = CliRunner().invoke(main, ["--home", str(self.home), "wait", id, "--timeout", timeout])
         return Result(result.exit_code, result.output)
 
+    @contextmanager
+    def held_dispatch(self, id: str, connection: Connection) -> Iterator[dict[str, Any]]:
+        hold = self.temp / "hold"
+        hold.touch()
+        runner = None
+        try:
+            receipt = self.start(id, connection=connection)
+            assert receipt["runner_pid"] is not None
+            runner = psutil.Process(receipt["runner_pid"])
+            yield receipt
+        finally:
+            hold.unlink()
+            if runner is not None:
+                # A terminal journal entry can precede process exit and Windows handle release.
+                runner.wait(timeout=20)
+                assert self.wait(id).returncode == 0
+
     def wait_for_start(self) -> None:
         self.wait_for_file(self.temp / "starts")
 
@@ -249,20 +266,16 @@ def assert_attention_payload(payload: dict[str, Any], *, wait: list[str], collec
 
 
 def test_mcp_dispatch_receipts_include_current_attention(dispatch: DispatchBench) -> None:
-    (dispatch.temp / "hold").touch()
     with dispatch.connect() as connection:
-        first = dispatch.start("first", connection=connection)
-        assert not first["skip"]
-        assert_attention_payload(first["attention"], wait=["first"], collect=[])
-        replay = dispatch.start("first", connection=connection)
-        assert replay["skip"]
-        assert_attention_payload(replay["attention"], wait=["first"], collect=[])
-        (dispatch.temp / "hold").unlink()
-        assert dispatch.wait("first").returncode == 0
-        (dispatch.temp / "hold").touch()
-        fresh = dispatch.start("second", connection=connection)
-        assert not fresh["skip"]
-        assert_attention_payload(fresh["attention"], wait=["second"], collect=["first"])
+        with dispatch.held_dispatch("first", connection) as first:
+            assert not first["skip"]
+            assert_attention_payload(first["attention"], wait=["first"], collect=[])
+            replay = dispatch.start("first", connection=connection)
+            assert replay["skip"]
+            assert_attention_payload(replay["attention"], wait=["first"], collect=[])
+        with dispatch.held_dispatch("second", connection) as fresh:
+            assert not fresh["skip"]
+            assert_attention_payload(fresh["attention"], wait=["second"], collect=["first"])
 
 
 def test_dispatch_service_keeps_successful_receipt_when_process_observation_fails(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
