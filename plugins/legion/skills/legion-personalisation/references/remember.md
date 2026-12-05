@@ -16,6 +16,6 @@ legion remember "<owner's words>" --scope repo|global|knowledge [--repo <repo>] 
 
 - One line in the owner's words, saved as `- YYYY-MM-DD — <text>`. The same text twice returns `skipped`; the first date stays.
 - The result says `saved` or `skipped`, the scope and the file. Report that to the owner in plain words.
-- A refusal (not the lease holder, a member session, a stale lease) stops the save. Fix the lease as [takeover.md](../../legion-overseer/references/takeover.md#lease-checks) says, then repeat. Do not write the file by hand.
+- A refusal (not the lease holder, a member session, a stale lease) stops the save. Fix the lease as [takeover.md](../../legion-overseer/references/takeover.md#lease-checks) says, then repeat. Use `remember` to save entries and follow [Reflect](../../legion-overseer/references/milestone-flow.md#reflect) to remove handled candidates.
 - Nothing reaches the knowledge hub from `knowledge` without the owner's yes at Reflect.
 - Tone, persona and message format stay in the Guardian's `profile.md`, not here. Handoff state stays in the handoff.

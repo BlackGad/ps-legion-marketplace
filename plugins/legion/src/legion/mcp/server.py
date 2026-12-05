@@ -39,7 +39,6 @@ from legion.services.dispatch._admit import (
 from legion.services.limits import AccountLimits
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope
-from legion.services.status._remember import remember as save_memory
 from legion.services.status._takeover import TakeoverBrief
 from legion.services.strategy import StrategyError, Target
 from legion.services.strategy import write as write_strategy
@@ -150,11 +149,10 @@ def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
     async def remember(text: str, ctx: Context, scope: MemoryScope = "repo", repo: str | None = None) -> MemoryReceipt:
-        folder = Path(repo or Path.cwd())
-        memory_home = home or Path(os.environ.get("LEGION_HOME") or Path.home())
-        # A missing request thread must not inherit the server's Codex thread.
-        thread = _request_thread(ctx) or ""
-        return await _finish_in_thread(lambda: save_memory(folder, memory_home, text, scope, codex_thread=thread))
+        repo_args = ["--repo", repo] if repo is not None else []
+        arguments = ["remember", "--scope", scope, "--json", *repo_args, "--", text]
+        report = await _run_cli(arguments, home, codex_thread=_request_thread(ctx) or "")
+        return MemoryReceipt.model_validate_json(report)
 
 
 def build(home: Optional[Path] = None) -> FastMCP:

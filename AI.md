@@ -109,7 +109,7 @@ Send one non-empty line in the owner's words. Legion trims surrounding whitespac
 | `global` | `Working preferences and lessons` in `<home>/.legion/configuration/notes.md` |
 | `knowledge` | `<home>/.legion/knowledge-candidates.md`, returned in `files.knowledge_candidates` for Reflect |
 
-Legion adds a missing section to an existing workflow or notes file. It creates the candidates file on first save, outside the configured knowledge hub. A candidate reaches the hub only after owner approval during Reflect.
+Legion adds a missing section to an existing workflow or notes file. It creates the candidates file on first save, outside the configured knowledge hub. A candidate reaches the hub only after owner approval during Reflect. Reflect reads the current candidates file and removes each handled line after the owner answers.
 
 All scopes require the current overseer lease and its matching launch receipt for `repo`, which defaults to the working directory. For Codex, the CLI uses `CODEX_THREAD_ID` and MCP requires `_meta.threadId` on the call. Either member marker blocks the write. A refusal is an MCP error or CLI exit 1 with a message on stderr.
 

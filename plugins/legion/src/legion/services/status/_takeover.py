@@ -142,8 +142,8 @@ def overseer_repository(folder: Path, action: str) -> Path:
         return find_repo_root(resolve_directory(folder))
 
 
-def overseer_authority(repo: Path, home: Path, operation: str, *, codex_thread: str | None = None) -> tuple[_lease.LeaseState, GuardianLaunch]:
-    current = _lease.state(repo, codex_thread=codex_thread)
+def overseer_authority(repo: Path, home: Path, operation: str) -> tuple[_lease.LeaseState, GuardianLaunch]:
+    current = _lease.state(repo)
     lease = current.lease
     if current.state != "yours" or lease is None:
         raise _lease.LeaseError(f"{operation} requires the overseer lease ({current.state}). Run `legion lease take` from the appropriate session.")

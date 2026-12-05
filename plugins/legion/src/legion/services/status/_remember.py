@@ -97,10 +97,10 @@ def _read_destination(path: Path, root: Path, *, may_create: bool) -> bytes | No
         raise _lease.LeaseError(f"{path} is missing. Restore the file and retry.") from None
 
 
-def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, codex_thread: str | None = None) -> MemoryReceipt:
+def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope) -> MemoryReceipt:
     repo = overseer_repository(folder, "save shared memory")
     home = resolve_directory(legion_home(home))
-    current, receipt = overseer_authority(repo, home, OPERATION, codex_thread=codex_thread)
+    current, receipt = overseer_authority(repo, home, OPERATION)
     if text.splitlines() != [text] or not text.strip() or "\0" in text:
         raise _lease.LeaseError("Remember requires one non-empty line of text.")
 
@@ -119,7 +119,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
             raise _lease.LeaseError("The lesson-candidates file must be outside the knowledge hub.")
 
     def authorized() -> bool:
-        return _lease.state(repo, codex_thread=codex_thread) == current and read_guardian_launch(home, receipt.lease.launch_id) == receipt
+        return _lease.state(repo) == current and read_guardian_launch(home, receipt.lease.launch_id) == receipt
 
     may_create = scope == "knowledge"
     try:

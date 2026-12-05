@@ -157,6 +157,23 @@ def test_remember_mcp_requires_the_request_thread(launched: tuple[Path, Path], c
     assert workflow.read_text(encoding="utf-8").endswith(" — --flag у звіті\n")
 
 
+def test_remember_mcp_refuses_legion_home_pointing_to_legion_folder(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    legion_folder = home / ".legion"
+    monkeypatch.setenv("LEGION_HOME", str(legion_folder))
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build()) as session:
+            result = await session.call_tool("remember", {"text": "Lesson candidate", "scope": "knowledge", "repo": str(repo)}, meta={"threadId": "holder-thread"})
+            assert result.isError
+            assert any(isinstance(item, TextContent) and "LEGION_HOME points to the .legion folder" in item.text for item in result.content)
+
+    anyio.run(check)
+    assert not (legion_folder / ".legion").exists()
+
+
 def test_remember_keeps_existing_markdown_and_first_date(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, _ = launched
     assert run(["lease", "take"]) == 0
