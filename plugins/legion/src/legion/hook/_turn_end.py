@@ -1,39 +1,57 @@
 # The turn-end hook: blocks the overseer's turn once while a run has no wait or is not collected.
-# Anything unclear allows the turn to end.
+# Anything unclear, late or marked for shutdown allows the turn to end.
 
 import json
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from legion.core._home import find_repo_root, resolve_directory
+import psutil
+
+from legion.core._home import find_repo_root, resolve_directory, same_path
+from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
 from legion.core._run import is_member
+from legion.core._stop_event import stop_raised
 from legion.services.dispatch import attention, attention_reason
 from legion.services.repository import _lease
 
-TURN_END_EVENTS = {"Stop", "agentStop"}
+BUDGET_SECONDS = 3.0
+# Each tool's main-agent turn-end event; any other name, or none, allows.
+TURN_END_EVENT = {"claude": "Stop", "codex": "Stop", "copilot": "agentStop"}
 
 
 def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
+    # The budget starts when the process started, so startup and reading the input spend it too.
+    deadline = psutil.Process().create_time() - time.time() + time.monotonic() + BUDGET_SECONDS
     try:
-        answer = _decide(text, home, environment)
+        answer = _decide(text, home, environment, deadline)
     except Exception:
         answer = {}
     return json.dumps(answer, separators=(",", ":"))
 
 
-def _decide(text: str, home: Path, environment: Mapping[str, str]) -> dict[str, str]:
+def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: float) -> dict[str, str]:
     event = json.loads(text)
     if not isinstance(event, dict) or is_member(environment):
         return {}
     # A missing or non-boolean guard allows, so only an explicit first stop can block.
     if event.get("stop_hook_active") is not False or event.get("agent_id"):
         return {}
-    if event.get("hook_event_name", "Stop") not in TURN_END_EVENTS:
-        return {}
     cwd = event.get("cwd")
     repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
     session = event.get("session_id")
-    if _lease.state(repo, codex_thread=session if isinstance(session, str) else "").state != "yours":
+    holder = _lease.state(repo, codex_thread=session if isinstance(session, str) else "")
+    if holder.state != "yours" or holder.lease is None:
         return {}
-    reason = attention_reason(attention(home, repo))
-    return {"decision": "block", "reason": reason} if reason else {}
+    if event.get("hook_event_name") != TURN_END_EVENT.get(holder.lease.tool):
+        return {}
+    # Only the session Legion launched for this repository is held, and not while its launch is shutting down.
+    launch_id = environment.get(LAUNCH_ID, "")
+    launch = read_guardian_launch(home, launch_id)
+    if launch is None or not same_path(launch.repo, resolve_directory(repo)) or stop_raised(home, launch_id=launch_id):
+        return {}
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {}
+    reason = attention_reason(attention(home, repo, budget_seconds=remaining))
+    return {"decision": "block", "reason": reason} if reason and time.monotonic() < deadline else {}

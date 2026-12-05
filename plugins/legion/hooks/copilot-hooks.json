@@ -14,7 +14,7 @@
         "type": "command",
         "powershell": "legion _turn-end; if (-not $?) { '{}' }",
         "bash": "legion _turn-end || echo '{}'",
-        "timeoutSec": 10
+        "timeoutSec": 5
       }
     ]
   }
