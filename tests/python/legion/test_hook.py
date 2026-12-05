@@ -11,6 +11,7 @@ import pytest
 from lease_fakes import register_launch
 
 from legion.hook import _hook
+from legion.core import _knowledge_index
 from legion.core._lease_record import lease_path
 from legion.services.installation import _update
 from legion.hook._hook import (
@@ -457,12 +458,12 @@ def make_hub(home: Path, topics: dict[str, list[str]], *, enabled: bool = True) 
 def no_baseline_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     plugin = tmp_path / "bundle-plugin"
     plugin.mkdir()
-    monkeypatch.setattr(_hook, "PLUGIN_ROOT", plugin)
+    monkeypatch.setattr(_knowledge_index, "PLUGIN_ROOT", plugin)
     return plugin
 
 
 def ship_baseline(plugin: Path, checkpoint_id: str) -> None:
-    bundle = plugin / _hook.BASELINE_BUNDLE
+    bundle = plugin / _knowledge_index.BASELINE_BUNDLE
     bundle.parent.mkdir(parents=True)
     bundle.write_text(json.dumps({"checkpoint_id": checkpoint_id}), encoding="utf-8")
 
@@ -483,7 +484,7 @@ def test_pending_baseline_is_flagged_and_hidden_without_a_completion_record(repo
     home = tmp_path / "home"
     make_hub(home, {"alpha": ["One"], SHIPPED_TOPIC: ["Unfinished"]})
     lines = mode_text(repo, {"LEGION_HOME": str(home)}).splitlines()
-    assert lines[3:] == ["- Title of alpha: One", _hook.OVERSEER_KNOWLEDGE, BASELINE_LINE]
+    assert lines[3:] == ["- Title of alpha: One", _knowledge_index.OVERSEER_KNOWLEDGE, BASELINE_LINE]
 
 
 def test_completed_baseline_is_listed_without_a_notice(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
@@ -492,7 +493,7 @@ def test_completed_baseline_is_listed_without_a_notice(repo: Path, tmp_path: Pat
     hub = make_hub(home, {SHIPPED_TOPIC: ["Completed"]})
     record_baseline(hub, json.dumps({"checkpointId": SHIPPED_ID, "topic": SHIPPED_TOPIC}))
     lines = mode_text(repo, {"LEGION_HOME": str(home)}).splitlines()
-    assert lines[3:] == [f"- Title of {SHIPPED_TOPIC}: Completed", _hook.OVERSEER_KNOWLEDGE]
+    assert lines[3:] == [f"- Title of {SHIPPED_TOPIC}: Completed", _knowledge_index.OVERSEER_KNOWLEDGE]
 
 
 def test_previous_baseline_stays_visible_during_a_pending_import(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
@@ -501,7 +502,7 @@ def test_previous_baseline_stays_visible_during_a_pending_import(repo: Path, tmp
     hub = make_hub(home, {OLD_TOPIC: ["Previous"], SHIPPED_TOPIC: ["Unfinished"]})
     record_baseline(hub, json.dumps({"checkpointId": OLD_ID, "topic": OLD_TOPIC}))
     lines = mode_text(repo, {"LEGION_HOME": str(home)}).splitlines()
-    assert lines[3:] == [f"- Title of {OLD_TOPIC}: Previous", _hook.OVERSEER_KNOWLEDGE, BASELINE_LINE]
+    assert lines[3:] == [f"- Title of {OLD_TOPIC}: Previous", _knowledge_index.OVERSEER_KNOWLEDGE, BASELINE_LINE]
 
 
 def test_members_get_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
@@ -522,7 +523,7 @@ def test_invalid_completion_record_hides_the_baseline(repo: Path, tmp_path: Path
     hub = make_hub(home, {SHIPPED_TOPIC: ["Hidden"], OLD_TOPIC: ["Also hidden"]})
     record_baseline(hub, record)
     text = mode_text(repo, {"LEGION_HOME": str(home)})
-    assert text.splitlines() == [ORCHESTRATED, NO_GUARDIAN, f"Knowledge hub: {hub}", _hook.OVERSEER_KNOWLEDGE, BASELINE_LINE]
+    assert text.splitlines() == [ORCHESTRATED, NO_GUARDIAN, f"Knowledge hub: {hub}", _knowledge_index.OVERSEER_KNOWLEDGE, BASELINE_LINE]
 
 
 def test_completion_record_pointing_at_an_archived_topic_counts_as_pending(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
@@ -531,12 +532,12 @@ def test_completion_record_pointing_at_an_archived_topic_counts_as_pending(repo:
     hub = make_hub(home, {SHIPPED_TOPIC: ["Archived"]})
     (hub / "topics" / SHIPPED_TOPIC).rename(hub / "topics" / ".archive" / SHIPPED_TOPIC)
     record_baseline(hub, json.dumps({"checkpointId": SHIPPED_ID, "topic": SHIPPED_TOPIC}))
-    assert mode_text(repo, {"LEGION_HOME": str(home)}).splitlines() == [ORCHESTRATED, NO_GUARDIAN, f"Knowledge hub: {hub}", _hook.OVERSEER_KNOWLEDGE, BASELINE_LINE]
+    assert mode_text(repo, {"LEGION_HOME": str(home)}).splitlines() == [ORCHESTRATED, NO_GUARDIAN, f"Knowledge hub: {hub}", _knowledge_index.OVERSEER_KNOWLEDGE, BASELINE_LINE]
 
 
 @pytest.mark.parametrize("contents", ["{broken", json.dumps({"checkpoint_id": "not a checkpoint ID"})])
 def test_invalid_bundle_prints_no_baseline_line(repo: Path, tmp_path: Path, no_baseline_bundle: Path, contents: str) -> None:
-    bundle = no_baseline_bundle / _hook.BASELINE_BUNDLE
+    bundle = no_baseline_bundle / _knowledge_index.BASELINE_BUNDLE
     bundle.parent.mkdir(parents=True)
     bundle.write_text(contents, encoding="utf-8")
     home = tmp_path / "home"
@@ -569,7 +570,7 @@ def test_overseer_gets_the_hub_block_with_titles(repo: Path, tmp_path: Path) -> 
         f"Knowledge hub: {hub}",
         "- Title of alpha: One; Two",
         "- Title of beta",
-        _hook.OVERSEER_KNOWLEDGE,
+        _knowledge_index.OVERSEER_KNOWLEDGE,
     ]
 
 
@@ -609,7 +610,7 @@ def test_one_huge_topic_is_bounded_and_points_to_the_index(repo: Path, tmp_path:
     hub = make_hub(home, {"alpha": [f"Article number {number}" for number in range(5000)], "beta": ["Two"]})
     text = mode_text(repo, {"LEGION_HOME": str(home)})
     topic_lines = [line for line in text.splitlines() if line.startswith("- ")]
-    assert len("\n".join(topic_lines)) <= _hook.MAX_BLOCK_CHARS
+    assert len("\n".join(topic_lines)) <= _knowledge_index.MAX_BLOCK_CHARS
     assert "Article number 0" in text
     assert "Article number 4999" not in text
     assert f"more in {hub / '_index.md'}" in text.splitlines()
@@ -617,12 +618,15 @@ def test_one_huge_topic_is_bounded_and_points_to_the_index(repo: Path, tmp_path:
 
 def test_over_the_cap_reads_no_article_indexes(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
-    make_hub(home, {f"topic{number:02}": ["One"] for number in range(41)})
+    hub = make_hub(home, {f"topic{number:02}": ["One"] for number in range(41)})
+    read_text = Path.read_text
 
-    def forbidden(_index: Path) -> list[str]:
-        raise AssertionError("article index read")
+    def read_index(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        if path.is_relative_to(hub):
+            assert "wiki" not in path.relative_to(hub).parts, "article index read"
+        return read_text(path, encoding=encoding, errors=errors)
 
-    monkeypatch.setattr(_hook, "article_titles", forbidden)
+    monkeypatch.setattr(Path, "read_text", read_index)
     assert "more in" in mode_text(repo, {"LEGION_HOME": str(home)})
 
 

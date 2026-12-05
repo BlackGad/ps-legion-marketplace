@@ -154,11 +154,8 @@ def channel_token_warnings(home: Path, settings: PersonalisationSettings | None)
     return warnings
 
 
-def _dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[DispatchStatus]:
+def dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[DispatchStatus]:
     try:
-        if shutil.which("git") is not None:
-            with suppress(OSError, RepositoryError):
-                repo = code_root(repo)
         rows = read_dispatches(home, repo=repo, include_finished=True)
     except (OSError, ValueError, DispatchError) as error:
         warnings.append(str(error))
@@ -166,8 +163,7 @@ def _dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[Dispat
     return [DispatchStatus(id=row.id, task=row.task, account=row.account, mode=row.mode, state=row.state, started=row.started, report=row.report) for row in rows]
 
 
-def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
-    home = legion_home(home)
+def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSettings | None]:
     file = settings_path(home)
     settings = None
     state: Literal["ok", "missing", "unreadable", "invalid", "outdated"] = "ok"
@@ -185,6 +181,12 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         state = "unreadable"
     except ValueError:
         state = "invalid"
+    return SettingsState(state=state, path=str(file)), settings
+
+
+def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
+    home = legion_home(home)
+    settings_state, settings = read_settings_state(home)
     try:
         tools = load_descriptors(ToolDescriptor, "tool.json")
     except (OSError, ValueError):
@@ -230,8 +232,12 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         receipt = read_guardian_launch(home, launch_id) if launch_id else None
         channel = receipt.channel if receipt is not None and receipt.guardian == guardian and location and same_path(receipt.repo, Path(location)) else None
         guardian_status.append(GuardianStatus(id=guardian, awake_in=location, channel=channel))
+    dispatch_repo = repo
+    if shutil.which("git") is not None:
+        with suppress(OSError, RepositoryError):
+            dispatch_repo = code_root(repo)
     return StatusReport(
-        settings=SettingsState(state=state, path=str(file)),
+        settings=settings_state,
         accounts=accounts,
         outlanders=outlanders,
         channels=[ChannelStatus(id=channel.id, kind=channel.kind, guardian=channel.guardian) for channel in settings.channels] if settings else [],
@@ -244,6 +250,6 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
             missing_accounts=missing_wiki,
         ),
         strategy=summary(repo) if repository.mode != "none" else None,
-        dispatches=_dispatch_status(repo, home, warnings),
+        dispatches=dispatch_status(dispatch_repo, home, warnings),
         warnings=warnings,
     )

@@ -2,6 +2,8 @@
 
 Use the `status` and `limits` tools on the plugin's `legion` MCP server for structured results. If discovery or startup fails, use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. Member sessions may use the two strategy reads below.
 
+At takeover, start with the [takeover brief](takeover.md). Use the status read when the brief directs you to the full dispatch list or you need the wider inventory.
+
 Status shows `accounts` and `outlanders` separately. Outlanders are the default folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
 
 Status lists this repository's active dispatches and finished dispatches until you close them. Start a member with the `dispatch` MCP tool while holding the repository lease. If the call disconnects, repeat it with the same ID and inputs. Collect the result with `legion wait <id>`, then call `dispatch_close` with its ID. [Dispatch inputs and results](../../../../../AI.md#mcp-tools)
@@ -12,7 +14,9 @@ Follow the [dispatch checklist](task-loop.md#dispatch-checklist) before using `l
 
 ## Overseer account warnings
 
-Use the account ID selected for the current overseer launch. Read just that ID with the limits tool or its JSON CLI fallback. A saved reading describes usage at `observed_at`. If a reset time is known and has passed, that reading no longer describes the current window. An interactive Claude session saves no readings of its own, so when the reading is missing or more than an hour old and the owner's notes allow pinging your own account, ping just that ID (at most once an hour); otherwise ask the owner once.
+Check at takeover and when a task finishes, and only when an hour has passed since the last automatic check recorded in the handoff (account and UTC time) or none is recorded. Owner messages and inbox nudges never trigger it; an explicit owner request for limits still checks. Record the account and UTC time in the handoff after each automatic check.
+
+Use the launch account's saved reading from the brief at takeover. At task completion or on explicit request, read that account with the limits tool or its JSON CLI fallback. A saved reading describes usage at `observed_at`. If a reset time is known and has passed, that reading no longer describes the current window. An interactive Claude session saves no readings of its own, so when the reading is missing or more than an hour old and the owner's notes allow pinging your own account, ping just that ID (at most once an hour); otherwise ask the owner once.
 
 For each current window under 30% left, or under the owner's threshold in notes if one is set (the margin is wide because these are samples, not a live feed), warn in the console and on every connected channel. Name the window, last percentage left, reading age and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. Drop records for windows that have reset.
 
