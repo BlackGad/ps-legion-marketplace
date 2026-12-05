@@ -62,7 +62,7 @@ You and the overseer plan a milestone together. It then hands each task to a mem
 
 Optional, for when you step away: keep talking to the overseer from your phone, answer its questions and read its reports. Just say "use Telegram" and the overseer walks you through it.
 
-Ask your overseer to move a Guardian to another repository or give it another channel. [Guardian transfers](docs/reference.md#guardian-transfers)
+Your overseer can also move: ask it to take over another project, or to hand its channel to another Guardian. It says goodbye, moves, and greets you from the new place. [Guardian transfers](docs/reference.md#guardian-transfers)
 
 ## Knowledge
 
