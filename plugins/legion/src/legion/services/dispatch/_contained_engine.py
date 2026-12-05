@@ -10,6 +10,7 @@ from filelock import FileLock
 
 from legion.core import _home
 from legion.services.dispatch import _contained
+from legion.services.dispatch._contained import GUEST_USER
 from legion.services.dispatch._security import SecurityError
 
 GUEST_REPO = "/work/repo"
@@ -17,7 +18,6 @@ GUEST_OUT = "/work/out"
 GUEST_REPORT = f"{GUEST_OUT}/report.md"
 GUEST_BRIEF = "/work/in/brief.md"
 GUEST_ACCOUNT = "/member/account"
-GUEST_USER = "member"
 GUEST_TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex"}
 OWNER_LABEL = "org.legion.dispatch"
 UP_RESULT = "up.json"
@@ -90,12 +90,11 @@ class Owner:
         return _contained.docker_environment(self.endpoint)
 
     def require_engine(self) -> None:
-        if _contained.engine_id(self.docker, self.environment()) != self.engine:
+        if _contained.engine_id(self.docker, self.endpoint) != self.engine:
             raise SecurityError("the recorded Contained Docker engine has changed")
 
     def docker_command(self, *args: str) -> list[str]:
-        # The endpoint is carried in the environment for both Docker and the Dev Container CLI.
-        return [str(self.docker), *args]
+        return _contained.docker_command(self.docker, self.endpoint, *args)
 
     def remove(self) -> None:
         self.require_engine()

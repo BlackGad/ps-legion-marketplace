@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core import _home
+from legion.core._atomic_write import atomic_write_bytes
 from legion.core._run import hidden_creation_flags
 from legion.services.dispatch._journal import DispatchError
 
@@ -37,6 +38,11 @@ class Exchange:
         return self.root / "out"
 
 
+def result_bundle_args(base: str, *, destination: str = f"/work/out/{RESULT_BUNDLE}") -> list[str]:
+    # The runner uses these arguments in the guest only when the result ref differs from the admitted SHA.
+    return ["bundle", "create", destination, RESULT_REF, f"^{base}"]
+
+
 def _git_command(folder: Path, *args: str, isolated: bool = False) -> tuple[list[str], dict[str, str]]:
     command = shutil.which("git")
     if command is None:
@@ -57,7 +63,7 @@ def _git(folder: Path, *args: str, isolated: bool = False, input: str | None = N
             stdin=subprocess.DEVNULL if input is None else None,
             capture_output=True,
             env=env,
-            timeout=120,
+            timeout=900 if args[0] in ("fetch", "fsck") else 120,
             creationflags=hidden_creation_flags(),
             check=False,
         )
@@ -144,7 +150,7 @@ def seed(target: Target, root: Path) -> Exchange:
     if not _home.is_under(root, temp) or not _home.owner_path_safe(root, target.worktree):
         raise DispatchError("contained staging needs a fresh unlinked directory inside the worktree temp folder")
     try:
-        root.mkdir()
+        root.mkdir(parents=True)
         exchange = Exchange(root)
         exchange.out.mkdir()
         _init(exchange.repo, target)
@@ -163,13 +169,20 @@ def seed(target: Target, root: Path) -> Exchange:
     return exchange
 
 
-def _copy_bundle(exchange: Exchange, destination: Path) -> None:
+def _copy_bundle(exchange: Exchange, destination: Path, *, allow_missing: bool) -> bool:
     source = exchange.out / RESULT_BUNDLE
     refusal = "contained result needs a bounded regular Git bundle"
     if not _home.owner_path_safe(source, exchange.root):
         raise DispatchError(_home.link_refusal(source))
     try:
         info = source.lstat()
+    except FileNotFoundError:
+        if allow_missing and exchange.out.is_dir():
+            return False
+        raise DispatchError(refusal) from None
+    except OSError:
+        raise DispatchError(refusal) from None
+    try:
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= _MAX_BUNDLE_SIZE:
             raise DispatchError(refusal)
         with source.open("rb") as incoming, destination.open("xb") as bundle:
@@ -184,18 +197,46 @@ def _copy_bundle(exchange: Exchange, destination: Path) -> None:
                 raise DispatchError(refusal)
     except OSError:
         raise DispatchError(refusal) from None
+    return True
 
 
-def _check_added_paths(target: Target, staging: Path, tip: str) -> None:
-    # Git's checked-out branch update can overwrite ignored files. Check added paths first.
-    added = _checked(staging, "diff", "--no-renames", "--diff-filter=A", "--name-only", "-z", target.commit, tip, failure="could not check contained result paths", isolated=True)
-    _check_filters(target.worktree, added)
-    for name in filter(None, added.split("\0")):
+def _check_result_paths(target: Target, staging: Path, tip: str) -> list[Path]:
+    diff = _checked(staging, "diff", "--raw", "--no-renames", "-z", target.commit, tip, failure="could not check contained result paths", isolated=True)
+    fields = diff.split("\0")[:-1]
+    added = []
+    for header, name in zip(fields[::2], fields[1::2], strict=True):
+        _, mode, _, _, status = header.split()
+        if mode == "120000":
+            raise DispatchError(f"contained result adds or changes a symbolic link: {name}")
+        if status == "A":
+            added.append(name)
+    _check_filters(target.worktree, "\0".join([*added, ""]))
+    paths = []
+    for name in added:
         path = target.worktree / name
         if not _home.is_under(path, target.worktree) or not _home.owner_path_safe(path, target.worktree) or path.exists():
             raise DispatchError(f"contained result would overwrite an existing checkout path: {name}")
         if any(parent.is_file() for parent in path.parents if _home.is_under(parent, target.worktree)):
             raise DispatchError(f"contained result needs a directory at an existing checkout file: {name}")
+        paths.append(path)
+    return paths
+
+
+def _restore_checkout(target: Target, index: Path, original_index: bytes, added: list[Path], directories: dict[Path, bool]) -> None:
+    failure = "contained checkout could not be restored after import failed"
+    try:
+        _checked(target.worktree, "read-tree", "--reset", "-u", target.commit, failure=failure)
+        for path in added:
+            path.unlink(missing_ok=True)
+        for folder in sorted(directories, key=lambda path: len(path.parts), reverse=True):
+            if directories[folder]:
+                folder.mkdir(parents=True, exist_ok=True)
+            elif folder.is_dir():
+                folder.rmdir()
+        if index.read_bytes() != original_index:
+            atomic_write_bytes(index, original_index)
+    except OSError as error:
+        raise DispatchError(f"{failure}: {error}") from None
 
 
 def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) -> None:
@@ -225,23 +266,36 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
                 raise DispatchError("contained target moved or its Git ref is locked")
             if capture(worktree) != target:
                 raise DispatchError("contained target moved since admission")
-            _check_added_paths(target, staging, tip)
-            _checked(worktree, "read-tree", "-m", "-u", target.commit, tip, failure=failure)
-            transaction.stdin.write(b"commit\n")
-            transaction.stdin.flush()
-            if transaction.stdout.readline().strip() != b"commit: ok":
-                raise DispatchError(failure)
+            added = _check_result_paths(target, staging, tip)
+            directories = {parent: parent.is_dir() for path in added for parent in path.parents if _home.is_under(parent, worktree)}
+            index = Path(_checked(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index", failure=failure).rstrip("\r\n"))
+            original_index = index.read_bytes()
+            try:
+                _checked(worktree, "read-tree", "-m", "-u", target.commit, tip, failure=failure)
+                transaction.stdin.write(b"commit\n")
+                transaction.stdin.flush()
+                if transaction.stdout.readline().strip() != b"commit: ok":
+                    raise DispatchError(failure)
+            except (DispatchError, OSError):
+                current = _git(worktree, "rev-parse", "--verify", ref).stdout.strip()
+                if current == tip:
+                    return
+                if current != target.commit:
+                    raise DispatchError("could not confirm the contained target tip after the checkout write") from None
+                _restore_checkout(target, index, original_index, added, directories)
+                raise
     except OSError:
         raise DispatchError(failure) from None
 
 
-def import_result(target: Target, exchange: Exchange) -> str:
+def import_result(target: Target, exchange: Exchange, *, guest_tip: str | None = None) -> str | None:
     # The runner calls this after guest writers have stopped, under the repository guard.
     if target.ref is None:
         raise DispatchError("contained review snapshots do not accept Git results")
     bundle = exchange.root / RESULT_BUNDLE
     staging = exchange.root / "import"
-    _copy_bundle(exchange, bundle)
+    if not _copy_bundle(exchange, bundle, allow_missing=guest_tip == target.commit):
+        return None
     try:
         _init(staging, target)
     except OSError as error:

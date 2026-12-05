@@ -30,6 +30,7 @@ def mount(text: str) -> dict:
 
 
 def up() -> None:
+    (state / "up-endpoint").write_text(os.environ["DOCKER_HOST"], encoding="utf-8")
     config = json.loads(Path(value("--config")).read_text(encoding="utf-8"))
     label, token = value("--id-label").split("=", 1)
     id = token * 2
@@ -119,6 +120,9 @@ def git(repo: Path, *words: str) -> None:
 
 with (state / "calls.jsonl").open("a", encoding="utf-8") as log:
     log.write(json.dumps([name, *args]) + "\n")
+if args[:1] == ["--host"]:
+    args = args[2:]
+image = json.loads((state / "image.json").read_text(encoding="utf-8"))
 if name == "devcontainer" and args[:1] == ["up"]:
     up()
 elif name == "devcontainer":
@@ -130,15 +134,15 @@ elif args[:2] == ["context", "inspect"]:
 elif args[:1] == ["info"]:
     print("fixture-engine")
 elif args[:2] == ["image", "inspect"]:
-    if not (state / "built").exists():
+    if args[2] != image["Id"]:
         print("Error: No such image", file=sys.stderr)
         raise SystemExit(1)
-    print(json.dumps([json.loads((state / "image.json").read_text(encoding="utf-8"))]))
+    print(json.dumps([image]))
 elif args[:1] == ["build"]:
     if (state / "fail-build").exists():
         print("build failed", file=sys.stderr)
         raise SystemExit(1)
-    (state / "built").touch()
+    Path(value("--iidfile")).write_text(image["Id"], encoding="utf-8")
 elif args[:1] == ["inspect"]:
     inspect()
 elif args[:1] == ["ps"]:

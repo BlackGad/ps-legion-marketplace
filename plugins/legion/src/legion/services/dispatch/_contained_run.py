@@ -17,13 +17,13 @@ from filelock import Timeout
 from legion.core import _home, _stop_event
 from legion.core._detach import DetachError, spawn_detached
 from legion.services.dispatch import _contained, _contained_git, _journal
+from legion.services.dispatch._contained import GUEST_USER
 from legion.services.dispatch._contained_engine import (
     GUEST_ACCOUNT,
     GUEST_BRIEF,
     GUEST_OUT,
     GUEST_REPO,
     GUEST_TOOLS,
-    GUEST_USER,
     Mount,
     Owner,
     RecordedLaunch,
@@ -100,16 +100,8 @@ class Guest:
 
 def _render(root: Path, image: str, mounts: tuple[Mount, ...]) -> None:
     config = json.loads((_contained.DEFINITION / "devcontainer.json").read_text(encoding="utf-8"))
-    if _contained.profile_issues(config):
-        raise SecurityError("the Legion container definition is outside the closed profile")
-    if (
-        config.get("remoteUser") != GUEST_USER
-        or config.get("containerUser") != GUEST_USER
-        or config.get("updateRemoteUserUID") is not False
-        or config.get("overrideCommand") is not True
-        or frozenset(config.get("runArgs", [])) != _contained.ALLOWED_RUN_ARGS
-    ):
-        raise SecurityError("the Legion container definition does not select the checked user and security options")
+    if issues := _contained.definition_profile_issues(config):
+        raise SecurityError("; ".join(issues))
     config.update(image=image, workspaceFolder=GUEST_REPO, workspaceMount=mounts[0].argument(), mounts=[mount.argument() for mount in mounts[1:]])
     (root / "devcontainer.json").write_text(json.dumps(config), encoding="utf-8")
 

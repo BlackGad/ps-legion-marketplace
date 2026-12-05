@@ -237,8 +237,8 @@ def account_dispatch(home: Path, account: str, folder: Path, *, contained_only: 
             continue
         if json.loads(row["request"])["account"] == account:
             return row["id"]
-        if contained:
-            held = Path(launch["fingerprint"][2])
+        if held_folder := launch.get("fingerprint", [None, None, None])[2]:
+            held = Path(held_folder)
             if _home.is_under(folder, held, allow_equal=True) or _home.is_under(held, folder):
                 return row["id"]
     return None

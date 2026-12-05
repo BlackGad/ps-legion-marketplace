@@ -275,10 +275,10 @@ def _recorded_level(launch: dict[str, object]) -> object:
     return launch.get("security", "standard")
 
 
-def _repeat(request: Request, row: _journal.Row, level: str | None) -> Receipt:
+def _repeat(request: Request, row: _journal.Row, level: str) -> Receipt:
     previous = json.loads(row["request"])
     launch = json.loads(row["launch"])
-    if level is not None and _recorded_level(launch) != level:
+    if _recorded_level(launch) != level:
         raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     previous["commit"] = launch.get("requested_commit", launch.get("commit"))
     previous["resume"] = launch.get("resume")
@@ -330,11 +330,9 @@ def _spawn(home: Path, request: Request, *, stdin: Path | None, stdout: Path, lo
 
 
 def guest_account(home: Path, agent: Agent, repo: Path, worktree: Path) -> Path:
-    folder = _security.guest_folder(home, agent, _settings_io.load(home).agents)
-    for checkout in (repo, worktree, _git_dirs(repo)[1]):
-        if _home.is_under(folder, checkout, allow_equal=True) or _home.is_under(checkout, folder):
-            raise _RefusalError("the Contained account folder overlaps the host repository or worktree")
-    return folder
+    _, common, _ = _git_dirs(repo)
+    _, worktree_common, git_dir = _git_dirs(worktree)
+    return _security.guest_folder(home, agent, _settings_io.load(home).agents, (repo, worktree, common, worktree_common, git_dir))
 
 
 def _reserve_and_spawn(home: Path, request: Request, agent: Agent, plan: _Plan, session: str | None, launch_id: str, caller: str, level: str, container: _contained.Container | None) -> Receipt:
@@ -419,6 +417,13 @@ def _require_lease(repo: Path, codex_thread: str | None, action: str) -> None:
         raise _RefusalError(f"{action} requires the overseer lease for the repository")
 
 
+def _require_active_dispatch(home: Path, repo: Path, codex_thread: str | None, launch_id: str) -> None:
+    _require_lease(repo, codex_thread, "dispatch")
+    _guardian_state.require_no_update(home)
+    if _stop_event.stop_requested(home, launch_id):
+        raise _RefusalError("this Guardian launch is stopping; dispatch from its next launch")
+
+
 def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
     row = _journal.get(home, id)
     if row is None:
@@ -437,38 +442,45 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
         request = _normalize(request)
         preflight_error: Exception | None = None
         plan, agent, session = None, None, None
-        level, container = None, None
+        container = None
+        # The level and a matching earlier request come first: an invalid project file stops a repeat as it stops a new call, and
+        # a repeat never starts an image build.
+        level = _security.security_level(request.repo)
+        if row := _journal.get(home, request.id):
+            return _repeat(request, row, level)
         try:
             agent = selected_account(home, request.account)
             if agent is None:
                 raise _RefusalError(f"unknown account '{request.account}'")
-            level = _security.security_level(request.repo)
-            if level == "contained":
-                container = _contained.preflight()
             if request.resume and (prior := _journal.get(home, request.resume)):
                 session = prior["session_id"]
-            plan = _plan(agent, request, session, contained=container is not None)
+            plan = _plan(agent, request, session, contained=level == "contained")
         except (DispatchError, SecurityError, _settings_io.SettingsError, OSError, ValueError) as error:
             preflight_error = error
+        if level == "contained" and preflight_error is None and agent is not None:
+            _require_active_dispatch(home, request.repo, codex_thread, launch_id)
+            guest_account(home, agent, request.repo, request.worktree)
+            container = _contained.preflight()
         with dispatch_lock(home):
+            current_level = _security.security_level(request.repo)
             if row := _journal.get(home, request.id):
-                return _repeat(request, row, level)
+                return _repeat(request, row, current_level)
+            if current_level != level:
+                raise _RefusalError("the repository security level changed during admission; dispatch again")
             if preflight_error is not None:
                 raise preflight_error
             assert plan is not None
             assert agent is not None
-            assert level is not None
             if not (request.repo / ".git").exists():
                 raise _RefusalError(f"{request.repo} is not a Git repository")
             with _lease.guard(request.repo):
-                _require_lease(request.repo, codex_thread, "dispatch")
-                _guardian_state.require_no_update(home)
-                if _stop_event.stop_requested(home, launch_id):
-                    raise _RefusalError("this Guardian launch is stopping; dispatch from its next launch")
+                _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                 if container is None:
                     if agent.guest:
                         raise _RefusalError(f"account '{agent.id}' is for Contained members only")
                     target(agent, get_tool(agent.tool), home)
+                elif selected_account(home, request.account) != agent:
+                    raise _RefusalError("the guest account changed during admission; dispatch again")
                 launch = read_guardian_launch(home, launch_id)
                 return _reserve_and_spawn(home, request, agent, plan, session, launch_id, launch.guardian if launch else "", level, container)
     except (_RefusalError, SecurityError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, LimitsError, OSError, ValueError) as error:
