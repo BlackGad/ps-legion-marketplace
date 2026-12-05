@@ -72,7 +72,7 @@ The collector shares the settings, strategy and dispatch readers, the hook's bou
 
 ### Shared memory
 
-The CLI and MCP `remember` entry points share one writer and reuse the takeover brief's lease and launch-receipt checks. The writer refuses members and checks the calling Codex thread. A destination lock serializes reads and writes across sessions, including global writes from different repositories. Before atomic replacement, the writer rechecks authority and the original file contents. The repository takeover guard holds the lease steady through replacement.
+The CLI and MCP `remember` entry points share one writer and reuse the takeover brief's lease and launch-receipt checks. The writer refuses members and checks the calling Codex thread. The repository lease guard serializes workflow saves and holds the lease steady through replacement. The notes and lesson-candidates files each have a lock that serializes saves across repositories. Before atomic replacement, the writer rechecks authority and the original file contents.
 
 The takeover brief reads repository choices from the workflow file and cross-repository choices from owner notes. It also previews the owner-home list of lesson candidates for Reflect. Reflect uses the existing owner approval step before filing a candidate in the hub. Reflect reads the current candidates file and removes each handled line after the owner answers. [CLI and MCP contract](AI.md#shared-memory)
 

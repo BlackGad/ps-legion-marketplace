@@ -1,5 +1,6 @@
 import re
 import stat
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -107,7 +108,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope) -> 
     root = repo if scope == "repo" else home
     if scope == "repo":
         path, heading = repo / WORKFLOW, "Repository choices"
-        lock = repo / ".legion/temp/remember-workflow.lock"
+        lock = None
     elif scope == "global":
         path, heading = settings_path(home).with_name("notes.md"), "Working preferences and lessons"
         lock = run_folder(home) / "remember-notes.lock"
@@ -123,9 +124,10 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope) -> 
 
     may_create = scope == "knowledge"
     try:
-        if not owner_path_safe(lock, root):
+        if lock is not None and not owner_path_safe(lock, root):
             raise _lease.LeaseError(link_refusal(lock))
-        with FileLock(lock, timeout=LOCK_SECONDS), _lease.guard(repo, timeout=LOCK_SECONDS):
+        home_lock = FileLock(lock, timeout=LOCK_SECONDS) if lock is not None else nullcontext()
+        with home_lock, _lease.guard(repo, timeout=LOCK_SECONDS):
             if not authorized():
                 raise _lease.LeaseError("The overseer lease or launch receipt changed while waiting to save shared memory.")
             original = _read_destination(path, root, may_create=may_create)

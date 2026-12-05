@@ -108,21 +108,33 @@ def test_remember_refuses_without_current_authority(launched: tuple[Path, Path],
     assert (repo / ".legion/configuration/workflow.md").read_text(encoding="utf-8") == "fixture"
 
 
-@pytest.mark.parametrize("linked", ["configuration", "temp"])
-def test_remember_refuses_linked_destination_or_lock(launched: tuple[Path, Path], linked: str, capsys: pytest.CaptureFixture[str]) -> None:
+def test_remember_refuses_linked_destination(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, _ = launched
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
-    directory = repo / ".legion" / linked
+    directory = repo / ".legion/configuration"
     outside = repo.parent / "outside"
-    if directory.is_dir():
-        directory.rename(outside)
-    else:
-        outside.mkdir()
+    directory.rename(outside)
     make_link(directory, outside)
     before = snapshot(outside)
     assert run(["remember", "Owner choice", "--repo", str(repo), "--json"]) == 1
     assert "link" in capsys.readouterr().err
+    assert snapshot(outside) == before
+
+
+def test_remember_repo_saves_with_linked_scratch(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _ = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    outside = repo.parent / "outside"
+    scratch = repo / ".legion/temp"
+    scratch.rename(outside)
+    make_link(scratch, outside)
+    before = snapshot(outside)
+
+    assert run(["remember", "Owner choice", "--repo", str(repo), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "saved"
+    assert " — Owner choice" in (repo / ".legion/configuration/workflow.md").read_text(encoding="utf-8")
     assert snapshot(outside) == before
 
 
