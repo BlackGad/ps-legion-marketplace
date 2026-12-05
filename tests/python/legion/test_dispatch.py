@@ -235,6 +235,39 @@ def test_mcp_schema_refusal_creates_no_journal(dispatch: DispatchBench) -> None:
     assert not _home.dispatch_journal(dispatch.home).exists()
 
 
+def test_cli_and_mcp_dispatch_receipts_include_current_attention(dispatch: DispatchBench) -> None:
+    (dispatch.temp / "hold").touch()
+    result = CliRunner().invoke(main, ["--home", str(dispatch.home), "dispatch", "--json"], input=json.dumps(dispatch.arguments("first")))
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["attention"] == {"wait": ["first"], "collect": []}
+    with dispatch.connect() as connection:
+        replay = dispatch.start("first", connection=connection)
+        assert replay["skip"]
+        assert replay["attention"] == {"wait": ["first"], "collect": []}
+        (dispatch.temp / "hold").unlink()
+        assert dispatch.wait("first").returncode == 0
+        (dispatch.temp / "hold").touch()
+        fresh = dispatch.start("second", connection=connection)
+        assert not fresh["skip"]
+        assert fresh["attention"] == {"wait": ["second"], "collect": ["first"]}
+
+
+def test_cli_dispatch_keeps_successful_receipt_when_process_observation_fails(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    (dispatch.temp / "hold").touch()
+
+    def denied() -> None:
+        raise psutil.AccessDenied
+
+    monkeypatch.setattr(psutil, "process_iter", denied)
+    result = CliRunner().invoke(main, ["--home", str(dispatch.home), "dispatch", "--json"], input=json.dumps(dispatch.arguments("first")))
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)
+    assert receipt["id"] == "first"
+    assert not receipt["skip"]
+    assert receipt["attention"] == {"wait": [], "collect": [], "error": "could not inspect live wait processes"}
+    dispatch.wait_for_start()
+
+
 def test_mcp_close_reconciles_and_remembers_closure(dispatch: DispatchBench) -> None:
     with dispatch.connect() as connection:
         unknown = close_dispatch(connection, "first", 3)
