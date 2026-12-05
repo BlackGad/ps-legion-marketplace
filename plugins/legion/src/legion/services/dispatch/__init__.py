@@ -6,6 +6,7 @@ from legion.services.dispatch._admit import (
     dispatch_lock,
     start,
 )
+from legion.services.dispatch._attention import Attention, attention, attention_reason
 from legion.services.dispatch._journal import (
     DispatchError,
     active_for_launch,
@@ -17,11 +18,14 @@ from legion.services.dispatch._runner import run_dispatch
 from legion.services.dispatch._wait import WaitResult, wait
 
 __all__ = [
+    "Attention",
     "DispatchError",
     "Receipt",
     "Request",
     "WaitResult",
     "active_for_launch",
+    "attention",
+    "attention_reason",
     "close_dispatch",
     "dispatch_lock",
     "read_dispatches",

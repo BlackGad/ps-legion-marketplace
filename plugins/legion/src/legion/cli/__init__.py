@@ -915,6 +915,24 @@ def guardian_wake(context: click.Context, guardian_id: str, repo: Path, account:
     )
 
 
+@main.command("dispatch", hidden=True, help="Start a detached member from a JSON request on standard input")
+@click.option("--json", is_flag=True, required=True, expose_value=False, help="Print the dispatch receipt as JSON.")
+@click.pass_context
+def dispatch_command(context: click.Context) -> None:
+    from pydantic import ValidationError
+
+    from legion.services.dispatch import DispatchError, Request, start
+
+    try:
+        request = Request.model_validate_json(sys.stdin.buffer.read())
+        receipt = start(_home.legion_home(context.meta["session_home"]), request, codex_thread=os.environ.get("CODEX_THREAD_ID"))
+    except ValidationError as error:
+        raise click.ClickException(error.json(include_input=False, include_url=False)) from None
+    except DispatchError as error:
+        raise click.ClickException(str(error)) from None
+    click.echo(receipt.model_dump_json())
+
+
 def _finite_seconds(_context: click.Context, _parameter: click.Parameter, value: float | None) -> float | None:
     if value is not None and not math.isfinite(value):
         raise click.BadParameter("must be a finite number of seconds")
