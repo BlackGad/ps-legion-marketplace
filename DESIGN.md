@@ -70,6 +70,12 @@ After an explicit lease take, the overseer reads one brief through the CLI or MC
 
 The collector shares the settings, strategy and dispatch readers, the hook's bounded knowledge block and the inbox's pending-file predicate. It checks pending files without draining the inbox and reads the launch account's saved usage and observation time directly. The standalone limits command counts running members. File previews are bounded at 16 KiB apiece. Accounts, dispatches and strategy lists have `partial` and `full_read` fields for continuing a capped read. The knowledge block points to the hub index. Ordinary status remains the account and repository inventory. [CLI and MCP contract](AI.md#takeover-brief)
 
+### Shared memory
+
+The CLI and MCP `remember` entry points share one writer and reuse the takeover brief's lease and launch-receipt checks. The writer refuses members and checks the calling Codex thread. A destination lock serializes reads and writes across sessions, including global writes from different repositories. Before atomic replacement, the writer rechecks authority and the original file contents. The repository takeover guard holds the lease steady through replacement.
+
+The takeover brief reads repository choices from the workflow file and cross-repository choices from owner notes. It also previews the owner-home list of lesson candidates for Reflect. Reflect uses the existing owner approval step before filing a candidate in the hub. [CLI and MCP contract](AI.md#shared-memory)
+
 ### Accounts and `legion run`
 
 Each account is its own config folder under `~/.legion/agents/<id>`, selected through the CLI's config variable, so several logins of one CLI live side by side. Each CLI is described by a `tool.json` next to its skill (command, config variable, plugin commands, install hints), which is how the Python code stays the same for every host.

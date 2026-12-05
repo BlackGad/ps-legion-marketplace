@@ -38,6 +38,8 @@ from legion.services.dispatch._admit import (
 )
 from legion.services.limits import AccountLimits
 from legion.services.status import StatusReport
+from legion.services.status._remember import MemoryReceipt, MemoryScope
+from legion.services.status._remember import remember as save_memory
 from legion.services.status._takeover import TakeoverBrief
 from legion.services.strategy import StrategyError, Target
 from legion.services.strategy import write as write_strategy
@@ -131,6 +133,30 @@ async def _finish_in_thread[T](operation: Callable[[], T]) -> T:
         await anyio.lowlevel.checkpoint_if_cancelled()
 
 
+def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
+    @server.tool(
+        description="Read takeover context after taking the repository's overseer lease.",
+        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+    )
+    async def takeover_brief(ctx: Context, repo: str | None = None) -> TakeoverBrief:
+        _refuse_member("Legion members cannot read a takeover brief.")
+        arguments = ["takeover-brief", "--json", *(["--repo", repo] if repo is not None else [])]
+        # A missing request thread must not inherit the server's Codex thread.
+        report = await _run_cli(arguments, home, codex_thread=_request_thread(ctx) or "")
+        return TakeoverBrief.model_validate_json(report)
+
+    @server.tool(
+        description="Save one durable owner choice or lesson for later sessions. Requires the repository's overseer lease.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+    )
+    async def remember(text: str, ctx: Context, scope: MemoryScope = "repo", repo: str | None = None) -> MemoryReceipt:
+        folder = Path(repo or Path.cwd())
+        memory_home = home or Path(os.environ.get("LEGION_HOME") or Path.home())
+        # A missing request thread must not inherit the server's Codex thread.
+        thread = _request_thread(ctx) or ""
+        return await _finish_in_thread(lambda: save_memory(folder, memory_home, text, scope, codex_thread=thread))
+
+
 def build(home: Optional[Path] = None) -> FastMCP:
     server = FastMCP("legion", log_level="ERROR")
     # FastMCP disables this SDK validator to permit coercion (including JSON strings
@@ -143,16 +169,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
         report = await _run_cli(["status", "--json"], home, Path(repo) if repo is not None else None)
         return StatusReport.model_validate_json(report)
 
-    @server.tool(
-        description="Read takeover context after taking the repository's overseer lease.",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
-    )
-    async def takeover_brief(ctx: Context, repo: str | None = None) -> TakeoverBrief:
-        _refuse_member("Legion members cannot read a takeover brief.")
-        arguments = ["takeover-brief", "--json", *(["--repo", repo] if repo is not None else [])]
-        # A missing request thread must not inherit the server's Codex thread.
-        report = await _run_cli(arguments, home, codex_thread=_request_thread(ctx) or "")
-        return TakeoverBrief.model_validate_json(report)
+    _add_takeover_tools(server, home)
 
     @server.tool(
         description="Read live member counts and the last saved usage reading for named accounts. Does not launch account programs.",
