@@ -56,6 +56,10 @@ What must stay true: scripts are safe to run again and report `skip: <what> (alr
 
 Every session waits for the hook, so it is small, uses only the standard library and runs offline through uv with an existing Python. It decides the mode: member (when `LEGION_ROLE=member` and `LEGION_TASK` are set), overseer on request in an orchestrated repository, or ad hoc. It adds the lease, update and knowledge notices. If uv or Python is missing it prints an installer hint and the session still starts.
 
+### Turn-end hook
+
+Claude Code and Codex `Stop` and Copilot `agentStop` run the hidden `legion _turn-end` command from the hook manifests, with a ten-second timeout. It uses the installed package (psutil and filelock), not the standard-library session-start script. It reads the hook JSON from stdin and answers `{}` unless every condition holds: no member marker, the event is a main-agent turn end, `stop_hook_active` is explicitly false, the session holds the repository lease (a Codex lease also needs the event's session ID as its thread) and the dispatch attention check names a run. Then it answers `{"decision":"block","reason":<attention reason>}`, once per turn, and the continuation starts the waits or collects. Any error, unreadable lease, busy journal or expired budget allows the turn to end. The hook stores nothing and never waits, reconciles, closes rows or uses the network. It sees a missed wait at a normal turn end; it does not prove that a running wait will deliver its result to this conversation.
+
 ### MCP server and strategy store
 
 Goals, milestones, tasks and the backlog live under `.legion/state/`. Code writes the structured JSON. When adding a goal, milestone or backlog item, the strategy service commits the owner's intent in an editable Markdown companion alongside the JSON. The MCP server and the `legion goals` and `legion backlog` commands share this service.

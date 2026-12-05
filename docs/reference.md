@@ -350,6 +350,8 @@ A hook at session start gives the session context for its mode:
 
 A session you start yourself is never a legion member.
 
+When the overseer ends a turn while a run has no wait or an unclosed result, a turn-end hook (Claude Code `Stop`, Codex `Stop`, Copilot `agentStop`) holds the turn once and names the runs. The overseer then starts the waits or collects the results; nothing reaches you. The hook lets the turn end when it cannot tell, for example on a busy journal. Codex needs the one-time hook trust again after an update that adds it.
+
 If startup asks you to run the Legion installer, install the missing prerequisite and reopen the session. With knowledge on and a hub present, the overseer gets a topic list and sees `Legion baseline <id> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".` when it needs to import the shipped baseline.
 
 Legion passes the configured home when it starts an account for the overseer or a member run. The hook uses the login home by default. When starting a host directly for an alternate `legion --home` installation, set `LEGION_HOME` to the same absolute path. See the [definition of `<home>`](../plugins/legion/skills/legion-overseer/references/task-loop.md#run-command). If the CLI receives Legion's `.legion` data folder as the home, it exits with code 1 and names its parent.
