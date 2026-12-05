@@ -22,7 +22,11 @@ Give each new type one job; identify reused owners.
 
 ## Tasks
 
-For each task, give its fixed number in plan order, dependencies and lane, owned files, test names and failure first, exact check scripts, report, and local commit message.
+For each task, give its fixed number in plan order, dependencies and lane, owned files, test names and failure first, exact check scripts, report, local commit message, and expected wall minutes through acceptance.
+
+## Stages
+
+Give each remaining stage its expected wall minutes, counting parallel lanes, as the [pace check](../../SKILL.md#pace-check) asks.
 
 ## Dry-run rulings and self-review
 
