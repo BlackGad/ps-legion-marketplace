@@ -302,7 +302,7 @@ def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> 
     _run_lifecycle(context, "purge" if purge else "uninstall", yes, dry_run=dry_run)
 
 
-@main.command("mcp", help="Serve status, takeover, limits, strategy and member dispatch tools over MCP stdio")
+@main.command("mcp", help="Serve status, takeover, memory, limits, strategy and member dispatch tools over MCP stdio")
 @click.pass_context
 def mcp_command(context: click.Context) -> None:
     try:
@@ -563,6 +563,18 @@ def takeover_brief(context: click.Context, repo: Path | None) -> None:
     from legion.services.status._takeover import takeover_brief as collect
 
     _report_lease(context, lambda: collect(repo or Path.cwd(), context.meta["session_home"]).model_dump_json())
+
+
+@main.command(help="Save a durable owner choice or lesson for later sessions")
+@click.argument("text")
+@click.option("--scope", type=click.Choice(["repo", "global", "knowledge"]), default="repo", show_default=True)
+@click.option("--json", is_flag=True, required=True, expose_value=False, help="Print the shared memory receipt as JSON.")
+@_repo_option
+@click.pass_context
+def remember(context: click.Context, text: str, scope: Literal["repo", "global", "knowledge"], repo: Path | None) -> None:
+    from legion.services.status._remember import remember as save
+
+    _report_lease(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope).model_dump_json())
 
 
 # Prints the lease message, or its refusal on stderr with exit code 1.

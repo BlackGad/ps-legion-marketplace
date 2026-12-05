@@ -1,7 +1,10 @@
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import anyio
@@ -42,6 +45,221 @@ def git(repo: Path, *args: str) -> None:
     binary = shutil.which("git")
     assert binary is not None
     subprocess.run([binary, "-C", str(repo), *args], check=True, capture_output=True)
+
+
+@pytest.mark.parametrize(
+    ("scope", "relative_path", "brief_key", "heading"),
+    [
+        ("repo", ".legion/configuration/workflow.md", "workflow", "Repository choices"),
+        ("global", ".legion/configuration/notes.md", "notes", "Working preferences and lessons"),
+        ("knowledge", ".legion/knowledge-candidates.md", "knowledge_candidates", None),
+    ],
+)
+def test_remember_routes_and_reuses_first_capture(
+    launched: tuple[Path, Path], scope: str, relative_path: str, brief_key: str, heading: str | None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo, home = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    path = (repo if scope == "repo" else home) / relative_path
+    if heading:
+        path.write_bytes(b"# Fixture\r\n")
+    remembered = "Use українська in reports 📝"
+    command = ["remember", "  " + remembered + "  ", "--json"]
+    if scope != "repo":
+        command += ["--scope", scope, "--repo", str(repo)]
+    assert run(command) == 0
+    assert json.loads(capsys.readouterr().out) == {"status": "saved", "scope": scope, "path": str(path.resolve())}
+    saved = path.read_bytes()
+    assert re.search(rb"(?m)^- \d{4}-\d{2}-\d{2} " + re.escape(f"— {remembered}".encode()) + rb"\r?$", saved)
+    assert saved.count(remembered.encode()) == 1
+    if heading:
+        assert saved.startswith(f"# Fixture\r\n\r\n## {heading}\r\n".encode())
+        assert saved.endswith(b"\r\n")
+    assert run(command) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "skipped"
+    assert path.read_bytes() == saved
+
+    successor = register_launch(home, "claude", "claude-a", repo=repo)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", successor)
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    assert run(["takeover-brief", "--json"]) == 0
+    brief = json.loads(capsys.readouterr().out)
+    assert brief["launch"]["tool"] == "claude"
+    assert brief["files"][brief_key]["text"] == saved.decode()
+
+
+@pytest.mark.parametrize(("case", "refusal"), [("role", "members"), ("task", "members"), ("stale", "(other)"), ("no-receipt", "launch receipt")])
+def test_remember_refuses_without_current_authority(launched: tuple[Path, Path], case: str, refusal: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    if case == "role":
+        monkeypatch.setenv("LEGION_ROLE", "member")
+    elif case == "task":
+        monkeypatch.setenv("LEGION_TASK", "fixture.md")
+    elif case == "stale":
+        write_lease(repo)
+    else:
+        launch_path(home, os.environ["LEGION_LAUNCH_ID"]).unlink()
+    assert run(["remember", "Owner choice", "--json"]) == 1
+    assert refusal in capsys.readouterr().err
+    assert (repo / ".legion/configuration/workflow.md").read_text(encoding="utf-8") == "fixture"
+
+
+def test_remember_refuses_linked_destination(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _ = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    directory = repo / ".legion/configuration"
+    outside = repo.parent / "outside"
+    directory.rename(outside)
+    make_link(directory, outside)
+    before = snapshot(outside)
+    assert run(["remember", "Owner choice", "--repo", str(repo), "--json"]) == 1
+    assert "link" in capsys.readouterr().err
+    assert snapshot(outside) == before
+
+
+def test_remember_repo_saves_with_linked_scratch(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _ = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    outside = repo.parent / "outside"
+    scratch = repo / ".legion/temp"
+    scratch.rename(outside)
+    make_link(scratch, outside)
+    before = snapshot(outside)
+
+    assert run(["remember", "Owner choice", "--repo", str(repo), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "saved"
+    assert " — Owner choice" in (repo / ".legion/configuration/workflow.md").read_text(encoding="utf-8")
+    assert snapshot(outside) == before
+
+
+@pytest.mark.parametrize("text", ["  ", "two\nlines", "two\r\nlines", "two\u2028lines"])
+@pytest.mark.usefixtures("launched")
+def test_remember_requires_one_nonempty_line(text: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    assert run(["remember", text, "--json"]) == 1
+    assert "one non-empty line" in capsys.readouterr().err
+
+
+def test_remember_mcp_requires_the_request_thread(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    workflow = repo / ".legion/configuration/workflow.md"
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(home)) as session:
+            arguments = {"text": "--flag у звіті", "repo": str(repo)}
+            for meta in (None, {"threadId": "other-thread"}):
+                result = await session.call_tool("remember", arguments, meta=meta)
+                assert result.isError
+                assert any(isinstance(item, TextContent) and "(other)" in item.text for item in result.content)
+                assert workflow.read_text(encoding="utf-8") == "fixture"
+            result = await session.call_tool("remember", arguments, meta={"threadId": "holder-thread"})
+            assert not result.isError
+            assert result.structuredContent == {"status": "saved", "scope": "repo", "path": str(workflow.resolve())}
+
+    anyio.run(check)
+    assert workflow.read_text(encoding="utf-8").endswith(" — --flag у звіті\n")
+
+
+def test_remember_mcp_refuses_legion_home_pointing_to_legion_folder(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    legion_folder = home / ".legion"
+    monkeypatch.setenv("LEGION_HOME", str(legion_folder))
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build()) as session:
+            result = await session.call_tool("remember", {"text": "Lesson candidate", "scope": "knowledge", "repo": str(repo)}, meta={"threadId": "holder-thread"})
+            assert result.isError
+            assert any(isinstance(item, TextContent) and "LEGION_HOME points to the .legion folder" in item.text for item in result.content)
+
+    anyio.run(check)
+    assert not (legion_folder / ".legion").exists()
+
+
+def test_remember_keeps_existing_markdown_and_first_date(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _ = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    workflow = repo / ".legion/configuration/workflow.md"
+    initial = "\ufeff## Repository choices\r\n\r\n- 2001-01-01 — Old choice\r\n- Plain choice\r\n\r\n## Delivery\r\n- New choice\r\n"
+    workflow.write_bytes(initial.encode())
+    for choice in ("Old choice", "Plain choice"):
+        assert run(["remember", choice, "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["status"] == "skipped"
+        assert workflow.read_bytes() == initial.encode()
+    assert run(["remember", "New choice", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "saved"
+    before, after = initial.split("\r\n\r\n## Delivery")
+    updated = workflow.read_bytes().decode()
+    assert updated.startswith(before + "\r\n- ")
+    assert updated.endswith(" — New choice\r\n\r\n## Delivery" + after)
+
+
+def test_remember_ignores_headings_and_bullets_in_a_code_block(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _ = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    workflow = repo / ".legion/configuration/workflow.md"
+    initial = "## Repository choices\n\n```md\n## Repository choices\n- Owner choice\n```\n"
+    workflow.write_bytes(initial.encode())
+    assert run(["remember", "Owner choice", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "saved"
+    assert workflow.read_bytes().startswith((initial + "- ").encode())
+
+
+def test_remember_refuses_to_create_candidates_inside_the_hub(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _, home = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    settings = settings_path(home)
+    settings.write_text(json.dumps({**json.loads(settings.read_bytes()), "knowledgeEnabled": True}), encoding="utf-8")
+    pointer = home / ".config/llm-wiki/config.json"
+    pointer.parent.mkdir(parents=True)
+    pointer.write_text('{"hub_path":"~/.legion"}', encoding="utf-8")
+    assert run(["remember", "Lesson candidate", "--scope", "knowledge", "--json"]) == 1
+    assert "outside the knowledge hub" in capsys.readouterr().err
+    assert not (home / ".legion/knowledge-candidates.md").exists()
+
+
+def test_remember_global_serializes_writers_from_two_repositories(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = launched
+    other_repo = repo.parent / "other"
+    other_repo.mkdir()
+    git(other_repo, "init", "--quiet")
+    first_launch = os.environ["LEGION_LAUNCH_ID"]
+    other_launch = register_launch(home, "claude", "claude-a", repo=other_repo)
+    assert run(["lease", "take"]) == 0
+    write_lease(other_repo, launchId=other_launch, tool="claude", account="claude-a")
+    capsys.readouterr()
+    notes = settings_path(home).with_name("notes.md")
+    notes.write_text("## Working preferences and lessons\n", encoding="utf-8")
+
+    def save(folder: Path, launch: str, choice: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            [sys.executable, "-I", "-m", "legion.cli", "remember", choice, "--scope", "global", "--repo", str(folder), "--json"],
+            env={**os.environ, "LEGION_LAUNCH_ID": launch},
+            capture_output=True,
+            check=False,
+        )
+
+    with ThreadPoolExecutor(2) as writers:
+        first = writers.submit(save, repo, first_launch, "First choice")
+        second = writers.submit(save, other_repo, other_launch, "Second choice")
+        for result in (first.result(), second.result()):
+            assert result.returncode == 0, result.stderr.decode()
+            assert json.loads(result.stdout)["status"] == "saved"
+    lines = notes.read_text(encoding="utf-8").splitlines()
+    assert {line.split(" — ")[1] for line in lines if line.startswith("- ")} == {"First choice", "Second choice"}
 
 
 @pytest.mark.parametrize("mode", ["Private", "Shared"])

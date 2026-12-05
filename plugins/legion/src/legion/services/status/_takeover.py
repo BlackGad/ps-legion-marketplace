@@ -16,7 +16,7 @@ from legion.core._home import (
     settings_path,
 )
 from legion.core._knowledge_index import hub_block, knowledge_hub
-from legion.core._launch_record import read_guardian_launch
+from legion.core._launch_record import GuardianLaunch, read_guardian_launch
 from legion.core._run import is_member
 from legion.services.channels._inbox import has_pending
 from legion.services.limits._readings import Reading, last_reading
@@ -39,6 +39,8 @@ from legion.services.strategy import StrategySummary, summary
 FILE_BYTES = 16 * 1024
 MAX_ITEMS = 50
 FULL_STATUS = "legion status --json"
+WORKFLOW = Path(".legion/configuration/workflow.md")
+KNOWLEDGE_CANDIDATES = Path(".legion/knowledge-candidates.md")
 
 
 class BriefRepository(BaseModel):
@@ -131,23 +133,31 @@ def _strategy(repo: Path) -> BriefStrategy:
     )
 
 
-def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
+def overseer_repository(folder: Path, action: str) -> Path:
     if is_member(os.environ):
-        raise _lease.LeaseError("Legion members cannot read a takeover brief.")
-    home = resolve_directory(legion_home(home))
+        raise _lease.LeaseError(f"Legion members cannot {action}.")
     try:
-        repo = resolve_directory(code_root(folder))
+        return resolve_directory(code_root(folder))
     except (OSError, RepositoryError):
-        repo = find_repo_root(resolve_directory(folder))
+        return find_repo_root(resolve_directory(folder))
+
+
+def overseer_authority(repo: Path, home: Path, operation: str) -> tuple[_lease.LeaseState, GuardianLaunch]:
     current = _lease.state(repo)
     lease = current.lease
     if current.state != "yours" or lease is None:
-        raise _lease.LeaseError(f"Takeover brief requires the overseer lease ({current.state}). Run `legion lease take` from the appropriate session.")
+        raise _lease.LeaseError(f"{operation} requires the overseer lease ({current.state}). Run `legion lease take` from the appropriate session.")
     receipt = read_guardian_launch(home, lease.launch_id)
     if receipt is None or not same_path(receipt.repo, repo) or (receipt.lease.tool, receipt.lease.account) != (lease.tool, lease.account):
-        raise _lease.LeaseError("Takeover brief requires the lease holder's launch receipt for this repository. Open it with Legion.")
+        raise _lease.LeaseError(f"{operation} requires the lease holder's launch receipt for this repository. Open it with Legion.")
+    return current, receipt
 
-    launch = BriefLaunch(guardian=receipt.guardian, account=lease.account, tool=lease.tool, channel=receipt.channel)
+
+def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
+    repo = overseer_repository(folder, "read a takeover brief")
+    home = resolve_directory(legion_home(home))
+    current, receipt = overseer_authority(repo, home, "Takeover brief")
+    launch = BriefLaunch(guardian=receipt.guardian, account=receipt.lease.account, tool=receipt.lease.tool, channel=receipt.channel)
     settings_state, settings = read_settings_state(home)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
     launch_agent = next((agent for agent in settings.agents if agent.id == launch.account), None) if settings else None
@@ -155,10 +165,14 @@ def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
         profile = _read_file(guardian_profile(home, launch.guardian), home)
     except ValueError:
         profile = BriefFile(path=None, state="unreadable")
-    files = {"notes": _read_file(settings_path(home).with_name("notes.md"), home), "profile": profile}
+    files = {
+        "notes": _read_file(settings_path(home).with_name("notes.md"), home),
+        "profile": profile,
+        "knowledge_candidates": _read_file(home / KNOWLEDGE_CANDIDATES, home),
+    }
     repo_files = {
         "project": PROJECT_FILE,
-        "workflow": Path(".legion/configuration/workflow.md"),
+        "workflow": WORKFLOW,
         "scripts": Path(".legion/scripts/index.md"),
         "handoff": Path(".legion/state/handoff.md"),
     }
