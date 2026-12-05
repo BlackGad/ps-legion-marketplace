@@ -29,6 +29,14 @@ def resolve_directory(path: Path) -> Path:
     return full_path(path).resolve(strict=False)
 
 
+# The session folder may be below the repository root; the nearest .legion/state or .git marks the root.
+def find_repo_root(folder: Path) -> Path:
+    for candidate in (folder, *folder.parents):
+        if (candidate / ".legion" / "state").exists() or (candidate / ".git").exists():
+            return candidate
+    return folder
+
+
 def is_reparse(path: Path) -> bool:
     # Hand-built, reason: other reparse types beyond symlinks and junctions must be refused, as PowerShell does.
     try:

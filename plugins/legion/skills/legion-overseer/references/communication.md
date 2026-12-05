@@ -26,7 +26,7 @@ legion --account <id> --tool <tool> --channel <id> --repo <repo>
 
 The owner can also run `legion` directly. Follow the [shared launcher guide](../../legion-personalisation/references/launcher.md) for saved launches, account selection and channel defaults.
 
-The new session takes the lease, reads handoff and confirms takeover through the channel skill. A failed launch leaves accurate handoff evidence; the old session must reacquire the lease before resuming oversight. No overlapping overseers.
+The new session follows the [takeover steps](takeover.md) and confirms takeover through the channel skill. A failed launch leaves accurate handoff evidence. The old session must reacquire the lease before resuming oversight.
 
 For an approved Guardian move or give, use the [transfer sequence](transfer.md#check-and-dispatch). Announce on the console after the ready check. The conductor sends the approved farewells and the result through the verified bindings. The freshly woken overseer takes the lease, reads the handoff and report, and greets only where the session hook names an owed greeting.
 

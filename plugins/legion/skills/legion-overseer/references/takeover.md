@@ -2,33 +2,40 @@
 
 Reconcile all promised future outcomes under [pending results](pending-results.md), including hosted checks and external jobs as well as worker rows.
 
-Activate only on the owner's request in a repo with `.legion/state`; either member marker (`LEGION_ROLE=member` or `LEGION_TASK`) disables the overseer. Load personalisation and notes, then repo rules, `.legion/configuration/project.json`, `.legion/configuration/workflow.md`, `.legion/scripts/index.md`, and the handoff. Read the relevant spec and plan when present.
-
-Read `.legion/state/handoff.md`, recent history, code status and code commits. In Private mode also read the inner Git status and log. Use the headings in the [handoff template](../../legion-repository/references/handoff-template.md), keeping branch and base together. Follow [roadmap.md](roadmap.md#report-status) for work position and status, and use the current items to find their spec, plan and resume detail.
-
-Read status with the plugin's `legion` MCP `status` tool first, falling back to `legion status --json` if startup fails. For selected-account limits use its `limits` tool first; follow [selection, side effects and CLI fallback](read-tools.md). Members never call these tools.
-
-Commit handoff, history detail and item notes in the Git repository that owns `.legion/state`. Private uses `git -C <repo>/.legion` with paths such as `state/handoff.md`; Shared uses `git -C <repo>` with `.legion/state/...` paths. Keep code commits in the outer repo. Stage only the intended files. The strategy tools commit structured changes themselves.
-
-Only the lease holder edits the handoff. Keep the handoff short and archive finished milestone details in `state/history/`. Ad hoc work records only what must survive the session, such as a running legion task, its review, or a blocked next action.
+Activate only on the owner's request in a repo with `.legion/state`. Either member marker (`LEGION_ROLE=member` or `LEGION_TASK`) disables the overseer. Read the repository rules before taking over.
 
 Open the repository with `legion`, then run `legion lease take` in its Guardian session. Do the same after self-update. Repeating from the current holder skips. A new take checks that the launch receipt names this repository and reports the previous holder when replacing it. If you see `open this repository with legion`, ask the owner to open it with `legion`. Add `--repo <repo>` to name the session's repository from a different directory. Use `legion --home <home> lease take` for an explicit home.
+
+Immediately after taking the lease, call the plugin's `takeover_brief` MCP tool once. If discovery or startup fails, report the fallback and run `legion takeover-brief --json` in the repository or pass `--repo <repo>`. For an explicit home, use `legion --home <home> takeover-brief --json`. A Codex MCP call carries `_meta.threadId` from the current conversation. If the host omits it, use the CLI in that conversation to establish ownership. Follow the [lease checks](#lease-checks) on refusal.
+
+Read the notes and Guardian profile from the brief before addressing the owner. The brief also supplies settings state, routing accounts, project, workflow, scripts index, handoff, strategy summary, dispatches, knowledge index, pending inbox flag and the launch account's saved usage reading. For a needed file marked `truncated`, read its full path. For a collection marked `partial`, use its full read command from the brief's repository or open the knowledge index. Get all dispatch IDs and any omitted handoff rows before reconciling.
+
+Read only the follow-ups the takeover needs:
+
+- When `inbox_pending` is true, use the [inbox read](inbox.md) to collect the messages.
+- Check code Git status and recent commits. In Private mode, check the inner Git status and log too.
+- Open the relevant history, spec and plan when present. Use the [strategy reads](read-tools.md) for IDs, order and detail when the brief's summary is insufficient. Follow [roadmap.md](roadmap.md#report-status) for the work position and [communication.md](communication.md) to verify a channel before sending.
+- Use the brief's saved reading with the [account warning guidance](read-tools.md#overseer-account-warnings). Follow that guidance when a fresh reading is needed.
+
+Only the lease holder edits the handoff. Use the [handoff template](../../legion-repository/references/handoff-template.md), keeping branch and base together. Keep the handoff short and archive finished milestone details in `state/history/`. Ad hoc work records only what must survive the session, such as a running legion task, its review, or a blocked next action.
+
+Commit handoff, history detail and item notes in the Git repository that owns `.legion/state`. Private uses `git -C <repo>/.legion` with paths such as `state/handoff.md`. Shared uses `git -C <repo>` with `.legion/state/...` paths. Keep code commits in the outer repo. Stage only the intended files. The strategy tools commit structured changes themselves.
 
 If the repository has no Guardian, ask the owner to run `legion` in a terminal and choose an existing Guardian or create one. An unattended launch uses the saved assignment or an explicit `--guardian <id>` for an existing Guardian. After a self-update, if the relaunch reports a missing assignment, ask the owner to reopen the repository in a terminal.
 
 If two Codex conversations share a launch, explicitly taking the lease moves it to the calling conversation. Release, dismiss and self-update require the conversation that currently owns it. If the previous overseer is still polling the same Telegram bot, the new Codex launch starts receiving Telegram messages after the previous poller stops.
 
-On a fresh wake after a [Guardian transfer](transfer.md), take the lease and read this repository's handoff and the conductor's report before continuing. If the session hook names an owed greeting, greet in that verified chat in the Guardian's voice and acknowledge it only after confirmed delivery. Follow the channel skill's sending reference for that acknowledgement.
+On a fresh wake after a [Guardian transfer](transfer.md), follow the takeover above and read the conductor's report before continuing. If the session hook names an owed greeting, greet in that verified chat in the Guardian's voice and acknowledge it only after confirmed delivery. Follow the channel skill's sending reference for that acknowledgement.
 
 ## Lease checks
 
-Run `legion lease status` once after taking the lease at takeover and once immediately before launching a member. Continue only if it prints `yours`. Goals and backlog writes check the lease themselves.
+At takeover, continue only after a successful takeover brief. Immediately before launching a member, run `legion lease status` and continue only if it prints `yours`. Goals and backlog writes check the lease themselves.
 
-If Legion reports an unreadable lease, run `legion lease take` and check the lease again. For any other failed lease check or refusal, stop overseer work and tell the owner in one message on the console and every connected channel. If another session took over, name it and direct the owner there. Keep the lease while waiting for the owner. Run `legion lease release` from the same session when the owner ends overseer work or hands over.
+If Legion reports an unreadable lease, run `legion lease take` and repeat the failed check. For any other failed lease check or refusal, stop overseer work and tell the owner in one message on the console and every connected channel. If another session took over, use `legion lease status` to identify it and direct the owner there. Keep the lease while waiting for the owner. Run `legion lease release` from the same session when the owner ends overseer work or hands over.
 
 ## Reconcile running work
 
-Every overseer start (takeover, relaunch, account switch, compaction) makes one pass over the union of the dispatch IDs in the `dispatches` list from status and the dispatch IDs the handoff records. Members run detached, so both survive the restart. Status omits closed dispatches and a dispatch call may have been cut off, which is why the handoff IDs are included. Poll each ID once with `legion wait <id> --timeout 0` and never dispatch a known ID again. Record the result in one table row per ID, then act on it:
+At takeover, reconcile the union of the dispatch IDs from the brief and its continuations and the dispatch IDs in the handoff. On compaction within the same takeover, refresh the dispatch list with the [status read](read-tools.md) and reread the handoff. Members run detached. The list omits closed dispatches, and an interrupted dispatch call may have left its ID only in the handoff. Poll each ID once with `legion wait <id> --timeout 0` and never dispatch a known ID again. Record the result in one table row per ID, then act on it.
 
 | `legion wait` result | Action |
 | --- | --- |

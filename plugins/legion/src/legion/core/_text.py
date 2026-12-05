@@ -1,5 +1,7 @@
 import codecs
+import json
 from dataclasses import dataclass
+from pathlib import Path
 
 
 _MARKS = (
@@ -34,3 +36,13 @@ def encode_text(text: str, format: TextFormat, *, normalize_newlines: bool = Fal
     if normalize_newlines:
         text = text.replace("\r\n", "\n").replace("\n", format.newline)
     return format.bom + text.encode(format.encoding)
+
+
+def read_json(path: Path) -> dict[str, object]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise TypeError("not a JSON object")
+    return data
