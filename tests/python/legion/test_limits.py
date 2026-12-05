@@ -7,7 +7,12 @@ import sys
 import tempfile
 import time
 from contextlib import ExitStack, suppress
-from datetime import UTC, datetime
+from datetime import (
+    UTC,
+    datetime,
+    timedelta,
+    timezone,
+)
 from pathlib import Path
 from typing import (
     Any,
@@ -32,7 +37,13 @@ from legion.services.limits.limit_probes import (
     claude,
     codex,
 )
-from legion.services.limits import limits
+from legion.services.limits import (
+    active_block,
+    limits,
+    record_hit,
+    save_reading,
+    snapshot,
+)
 from legion.services.limits.limit_probes._ping import format_used_percent
 
 FIXTURES = REPO / "tests" / "fixtures" / "limits"
@@ -385,7 +396,7 @@ def test_slow_ping_times_out_and_ends_its_whole_tree(bench: Bench, capsys: pytes
     write_settings(bench.home, ACCOUNTS)
     bench.fake(SLEEP="12")
     assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--ping", "--timeout", "8"]) == 0
-    assert "ping timed out" in capsys.readouterr().out
+    assert "check timed out" in capsys.readouterr().out
     marker = bench.logs / "grandchild.pid"
     assert marker.is_file(), "the fake ping never started its grandchild"
     assert_ping_child_exited(int(marker.read_text(encoding="utf-8")))
@@ -502,7 +513,15 @@ def test_left_is_what_the_used_percent_leaves(used: str, left: str) -> None:
 
 
 def test_json_row_has_used_and_left() -> None:
-    assert LimitRow(window="5h", used="38%").model_dump(mode="json") == {"window": "5h", "used": "38%", "left": "62%", "resets": "unknown", "status": "unknown"}
+    assert LimitRow(window="5h", used="38%").model_dump(mode="json") == {
+        "window": "5h",
+        "used": "38%",
+        "left": "62%",
+        "resets": "unknown",
+        "status": "unknown",
+        "reset_at": None,
+        "last_seen_left": None,
+    }
 
 
 def codex_session(folder: Path, suffix: str = "", session: str = SESSION_ID) -> Path:
@@ -571,6 +590,141 @@ ACCOUNTS = [
 ]
 
 
+def stored_reading(home: Path, account: str, data: dict[str, object]) -> Path:
+    path = home / ".legion/temp/limits" / f"{account}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("age", "state", "left", "message"),
+    [
+        (299, "current", "50%", "50% left, 4 min ago"),
+        (300, "historical", "unknown", "unknown · last seen 50% left, 5 min ago"),
+        (28800, "historical", "unknown", "unknown · last seen 50% left, 8 h ago"),
+        (None, "historical", "unknown", "unknown · last seen 50% left, age unavailable"),
+    ],
+)
+def test_limits_snapshot_keeps_original_age_and_historical_percent(bench: Bench, capsys: pytest.CaptureFixture[str], age: int | None, state: str, left: str, message: str) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    now = time.time()
+    bench.monkeypatch.setattr(time, "time", lambda: now)
+    observed = now - age if age is not None else None
+    reading = {"observed_at": observed} if observed is not None else {}
+    path = stored_reading(bench.home, "codex-a", {**reading, "rows": [{"window": "5h", "used": "50%"}]})
+    before = path.read_bytes()
+    args = ["--home", str(bench.home), "limits", "--id", "codex-a"]
+    assert run(args) == 0
+    assert message in capsys.readouterr().out
+    assert run([*args, "--json"]) == 0
+    [result] = json.loads(capsys.readouterr().out)
+    [row] = result["rows"]
+    assert (result["state"], result["observed_at"], row["left"]) == (state, observed, left)
+    assert row.get("last_seen_left") == ("50%" if state == "historical" else None)
+    assert path.read_bytes() == before
+    assert not list(bench.logs.iterdir())
+
+
+@pytest.mark.parametrize("history", [True, False])
+def test_failed_limits_refresh_shows_history_without_private_diagnostics(bench: Bench, tmp_path: Path, capsys: pytest.CaptureFixture[str], history: bool) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    observed = time.time() - 60
+    path = bench.home / ".legion/temp/limits/claude-a.json"
+    if history:
+        stored_reading(bench.home, "claude-a", {"observed_at": observed, "rows": [{"window": "5h", "used": "50%"}]})
+    before = path.read_bytes() if history else None
+    error = tmp_path / "failure.txt"
+    error.write_text("private diagnostic", encoding="utf-8")
+    bench.fake(CLAUDE_STDOUT="", CLAUDE_STDERR=str(error), CLAUDE_EXIT="1")
+    args = ["--home", str(bench.home), "limits", "--id", "claude-a", "--ping"]
+    assert run(args) == 0
+    output = capsys.readouterr().out
+    assert "private diagnostic" not in output
+    assert ("unknown · last seen 50% left, 1 min ago" in output) == history
+    assert run([*args, "--json"]) == 0
+    output = capsys.readouterr().out
+    assert "private diagnostic" not in output
+    [result] = json.loads(output)
+    assert result["reason"] == "check failed"
+    assert result["state"] == ("historical" if history else "unknown")
+    assert result["observed_at"] == (observed if history else None)
+    assert result["rows"][0]["left"] == "unknown"
+    assert (path.read_bytes() if path.exists() else None) == before
+
+
+def test_limits_copilot_hits_survive_late_readings_and_account_rename(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    account = Agent.model_validate(ACCOUNTS[2])
+    now = datetime.now(UTC)
+    early_reset = now + timedelta(hours=1)
+    late_reset = (now + timedelta(hours=2)).astimezone(timezone(timedelta(hours=-5)))
+    assert record_hit(bench.home, account, now.timestamp() - 600, early_reset)
+    assert record_hit(bench.home, account, now.timestamp() - 400, late_reset)
+    assert not save_reading(bench.home, account, [LimitRow(window="monthly", used="50%")], now.timestamp() - 500)
+    assert save_reading(bench.home, account, [LimitRow(window="monthly", used="50%")], now.timestamp())
+    assert active_block(bench.home, account, now=early_reset.timestamp()) == late_reset
+    assert active_block(bench.home, account, now=late_reset.timestamp()) is None
+    after_reset = snapshot(bench.home, account, now=late_reset.timestamp())
+    assert after_reset.state == "historical"
+    assert after_reset.rows[0].left == "unknown"
+
+    command = ["--home", str(bench.home)]
+    assert run([*command, "account", "rename", "--id", "copilot-a", "--new-id", "copilot-b"]) == 0
+    capsys.readouterr()
+    assert not record_hit(bench.home, account, now.timestamp(), early_reset)
+    assert run([*command, "limits", "--id", "copilot-b"]) == 0
+    assert f"out until {late_reset.astimezone(UTC).isoformat(sep=' ')}" in capsys.readouterr().out
+    assert run([*command, "limits", "--id", "copilot-b", "--json"]) == 0
+    [result] = json.loads(capsys.readouterr().out)
+    assert result["observed_at"] == now.timestamp() - 400
+    assert result["reset_at"] == late_reset.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    assert result["rows"][0]["left"] == "unknown"
+
+    replacement = {**ACCOUNTS[2], "id": "copilot-b", "configDir": "~/.legion/agents/replacement"}
+    write_settings(bench.home, [replacement])
+    assert not record_hit(bench.home, account.model_copy(update={"id": "copilot-b"}), now.timestamp(), early_reset)
+    assert run([*command, "limits", "--id", "copilot-b", "--json"]) == 0
+    [result] = json.loads(capsys.readouterr().out)
+    assert result["state"] == "unknown"
+    assert result.get("reset_at") is None
+
+
+@pytest.mark.parametrize("reset", [None, datetime.fromisoformat("2099-01-01T00:00:00"), datetime(2000, 1, 1, tzinfo=UTC)], ids=["missing", "naive", "past"])
+def test_undated_hit_supersedes_a_positive_reading(bench: Bench, capsys: pytest.CaptureFixture[str], reset: datetime | None) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    account = Agent.model_validate(ACCOUNTS[1])
+    now = time.time()
+    assert save_reading(bench.home, account, [LimitRow(used="50%")], now - 60)
+    assert record_hit(bench.home, account, now, reset)
+    assert not save_reading(bench.home, account, [LimitRow(used="50%")], now - 30)
+    assert active_block(bench.home, account) is None
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--json"]) == 0
+    [result] = json.loads(capsys.readouterr().out)
+    assert (result["state"], result["observed_at"], result["rows"][0]["left"]) == ("unknown", now, "unknown")
+    assert result["rows"][0]["status"] == "limit reached, resets unknown"
+    assert result["rows"][0].get("last_seen_left") is None
+
+
+def test_only_an_explicit_dated_block_outlives_rounded_exhaustion(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    account = Agent.model_validate(ACCOUNTS[1])
+    now = datetime.now(UTC)
+    reset = now + timedelta(minutes=2)
+    stored_reading(bench.home, account.id, {"observed_at": now.timestamp() - 2, "rows": [{"used": "100%", "resets": reset.strftime("%Y-%m-%d %H:%M")}]})
+    assert active_block(bench.home, account) is None
+    rows = [LimitRow(used="100%", reset_at=reset)]
+    assert save_reading(bench.home, account, rows, now.timestamp() - 1)
+    assert active_block(bench.home, account) is None
+    assert save_reading(bench.home, account, rows, now.timestamp(), blocked_until=reset)
+    assert active_block(bench.home, account, now=reset.timestamp() - 0.000001) == reset
+    assert active_block(bench.home, account, now=reset.timestamp()) is None
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--json"]) == 0
+    [result] = json.loads(capsys.readouterr().out)
+    assert result["reset_at"] == reset.isoformat().replace("+00:00", "Z")
+    assert result["rows"][0]["left"] == "unknown"
+
+
 def test_limits_reports_all_accounts_without_launching_tools(bench: Bench, capfd: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     assert run(["--home", str(bench.home), "limits"]) == 0
@@ -637,7 +791,7 @@ def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path
 def test_limits_for_one_account_pings_only_that_account(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--ping"]) == 0
-    assert capsys.readouterr().out.splitlines()[-1] == "Limits check for copilot-a: answers; no limit readout."
+    assert capsys.readouterr().out.splitlines()[-1] == "Limits check for copilot-a: no limit readout."
     assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [0, 0, 1, 0]
 
 
@@ -657,13 +811,13 @@ def test_ping_saves_last_reading(bench: Bench, tmp_path: Path, capsys: pytest.Ca
     assert capsys.readouterr().err == "Checking claude-a...\n"
     reading = bench.home / ".legion" / "temp" / "limits" / "claude-a.json"
     saved = reading.read_bytes()
-    assert set(json.loads(saved)) == {"observed_at", "rows"}
+    assert json.loads(saved)["observed_at"] > 0
 
     failure = tmp_path / "failure.txt"
     failure.write_text("private diagnostic", encoding="utf-8")
     bench.fake(CLAUDE_STDOUT="", CLAUDE_STDERR=str(failure), CLAUDE_EXIT="1")
     assert run([*arguments, "--ping"]) == 0
-    assert "ping failed: private diagnostic" in capsys.readouterr().out
+    assert "check failed" in capsys.readouterr().out
     assert reading.read_bytes() == saved
     assert run(arguments) == 0
     assert "31% left, just now" in capsys.readouterr().out

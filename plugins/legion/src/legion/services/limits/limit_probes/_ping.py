@@ -1,4 +1,4 @@
-# What every tool's recipe shares: the limits row, its formats and the ping from a disposable folder.
+# What every ping recipe shares: display formats and the ping from a disposable folder.
 
 import math
 import re
@@ -9,28 +9,8 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, computed_field
-
 from legion.core._run import RunResult, run_command
 from legion.services.accounts._account_command import AccountCommand
-
-
-# One row of the limits table; every field a tool does not expose stays 'unknown'.
-class LimitRow(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    window: str = "-"
-    used: str = "unknown"
-    resets: str = "unknown"
-    status: str = "unknown"
-
-    # What is left of the window: 100 minus the used percent; 'unknown' and '-' pass through.
-    @computed_field
-    @property
-    def left(self) -> str:
-        if not self.used.endswith("%"):
-            return self.used
-        return f"{min(100, max(0, 100 - int(self.used.removesuffix('%'))))}%"
 
 
 def format_reset_time(unix_seconds: float) -> str:

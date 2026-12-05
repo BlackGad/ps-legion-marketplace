@@ -494,6 +494,26 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
 
 
+def test_dispatch_receipt_and_repeat_render_legacy_readings_as_history(dispatch: DispatchBench) -> None:
+    path = dispatch.home / ".legion/temp/limits/claude-a.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    observed = time.time() - 28800
+    rows = [{"window": "5h", "used": "50%", "left": "50%"}]
+    path.write_text(json.dumps({"observed_at": observed, "rows": rows}), encoding="utf-8")
+    receipt = dispatch.start("first")
+    assert dispatch.wait("first").returncode == 0
+    reading = receipt["limits"]
+    assert (reading["state"], reading["observed_at"]) == ("historical", observed)
+    assert (reading["rows"][0]["left"], reading["rows"][0]["last_seen_left"]) == ("unknown", "50%")
+    legacy = {"account": reading["account"], "tool": reading["tool"], "running": reading["running"], "observed_at": observed, "rows": rows}
+    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
+        db.execute("UPDATE dispatches SET launch = json_set(launch, '$.limits', json(?)) WHERE id = ?", (json.dumps(legacy), "first"))
+    path.unlink()
+    repeated = dispatch.start("first")
+    assert repeated["skip"]
+    assert repeated["limits"] == reading
+
+
 def test_spawn_identity_write_failure_keeps_the_started_and_repeat_receipts(dispatch: DispatchBench) -> None:
     dispatch.start("seed")
     assert dispatch.wait("seed").returncode == 0

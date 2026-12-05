@@ -4,11 +4,8 @@ from pathlib import Path
 
 from legion.core._run import RunResult
 from legion.services.accounts._account_command import AccountCommand
-from legion.services.limits.limit_probes._ping import (
-    LimitRow,
-    ping,
-    ping_failure,
-)
+from legion.services.limits._models import LimitRow
+from legion.services.limits.limit_probes._ping import ping, ping_failure
 
 ARGUMENTS = ["-p", "ping", "-s"]
 

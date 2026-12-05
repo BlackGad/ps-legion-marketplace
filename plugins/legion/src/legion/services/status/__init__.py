@@ -19,6 +19,8 @@ from legion.services.strategy import StrategySummary, summary
 from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.services.lifecycle._catalog import load_catalog
+from legion.services.limits._models import LimitSnapshot
+from legion.services.limits._readings import saved_snapshot
 from legion.core._home import (
     legion_home,
     same_path,
@@ -50,6 +52,7 @@ class AccountStatus(BaseModel):
     tool: str
     config_dir: str
     legion_version: Optional[str]
+    limits: LimitSnapshot | None = None
 
 
 class OutlanderStatus(BaseModel):
@@ -203,7 +206,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
             version = _targets.installed_version(config, tool) if tool else None
             if knowledge and (tool is None or (not _targets.is_default_folder(home, tool, config) and (pin is None or _targets.installed_version(config, tool, pin) is None))):
                 missing_wiki.append(agent.id)
-            accounts.append(AccountStatus(id=agent.id, tool=agent.tool, config_dir=agent.config_dir, legion_version=version))
+            accounts.append(AccountStatus(id=agent.id, tool=agent.tool, config_dir=agent.config_dir, legion_version=version, limits=saved_snapshot(home, agent)))
     outlanders = [
         OutlanderStatus(tool=tool.id, config_dir=str(target[0]), legion_version=_targets.installed_version(target[0], tool)) for tool in tools if (target := _targets.outlander(home, tool)) is not None
     ]

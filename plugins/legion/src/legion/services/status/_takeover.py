@@ -19,7 +19,8 @@ from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import GuardianLaunch, read_guardian_launch
 from legion.core._run import is_member
 from legion.services.channels._inbox import has_pending
-from legion.services.limits._readings import Reading, last_reading
+from legion.services.limits._models import LimitSnapshot
+from legion.services.limits._readings import saved_snapshot
 from legion.services.repository import _lease
 from legion.services.repository._repository import (
     PROJECT_FILE,
@@ -94,7 +95,7 @@ class TakeoverBrief(BaseModel):
     dispatches: BriefCollection[DispatchStatus]
     knowledge: BriefKnowledge | None
     inbox_pending: bool
-    limits: Reading | None
+    limits: LimitSnapshot | None
     warnings: list[str]
 
 
@@ -193,7 +194,7 @@ def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
         knowledge=knowledge,
         inbox_pending=has_pending(repo, home),
-        limits=last_reading(home, launch_agent) if launch_agent else None,
+        limits=saved_snapshot(home, launch_agent) if launch_agent else None,
         warnings=dispatch_warnings,
     )
     if _lease.state(repo) != current:

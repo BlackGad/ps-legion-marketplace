@@ -5,6 +5,7 @@ from pathlib import Path
 from legion.core._home import home_path
 from legion.core._settings_models import Agent
 from legion.services.accounts._account_command import AccountCommand, account_command
+from legion.services.limits._models import LimitRow
 
 from legion.services.limits.limit_probes import (
     claude,
@@ -12,7 +13,7 @@ from legion.services.limits.limit_probes import (
     copilot,
     foundry,
 )
-from legion.services.limits.limit_probes._ping import LimitRow, first_line
+from legion.services.limits.limit_probes._ping import first_line
 
 __all__ = ["LimitRow", "LimitsError", "account_rows"]
 

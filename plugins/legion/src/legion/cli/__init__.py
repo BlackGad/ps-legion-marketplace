@@ -386,7 +386,7 @@ def limits(context: click.Context, accounts: tuple[str, ...], ping: bool, timeou
         click.echo(line)
     if ping:
         [report] = reports
-        result = "reading saved" if report.observed_at is not None else ", ".join(dict.fromkeys(row.status for row in report.rows))
+        result = report.reason or ("reading saved" if report.state == "current" else ", ".join(dict.fromkeys(row.status for row in report.rows)))
         click.echo(f"Limits check for {report.account}: {result.rstrip('.')}.")
 
 

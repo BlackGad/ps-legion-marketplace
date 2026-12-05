@@ -68,7 +68,7 @@ What must stay true: members can read goals and backlog. The strategy service re
 
 After an explicit lease take, the overseer reads one brief through the CLI or MCP. The collector verifies the repository-matched launch receipt and strict lease state before reading context and rechecks the lease before returning. MCP sends the request's Codex thread to the isolated CLI child and clears any inherited thread when the request has none.
 
-The collector shares the settings, strategy and dispatch readers, the hook's bounded knowledge block and the inbox's pending-file predicate. It checks pending files without draining the inbox and reads the launch account's saved usage and observation time directly. The standalone limits command counts running members. File previews are bounded at 16 KiB apiece. Accounts, dispatches and strategy lists have `partial` and `full_read` fields for continuing a capped read. The knowledge block points to the hub index. Ordinary status remains the account and repository inventory. [CLI and MCP contract](AI.md#takeover-brief)
+The collector shares the settings, strategy and dispatch readers, the hook's bounded knowledge block and the inbox's pending-file predicate. It checks pending files without draining the inbox and renders the launch account's saved usage through the same snapshot reader as status. The standalone limits command counts running members. File previews are bounded at 16 KiB apiece. Accounts, dispatches and strategy lists have `partial` and `full_read` fields for continuing a capped read. The knowledge block points to the hub index. [CLI and MCP contract](AI.md#takeover-brief)
 
 ### Shared memory
 
@@ -84,7 +84,7 @@ The account launcher (`legion run --account <id>`) starts the account's program 
 
 The account launcher watches the global update stop and the stop marker for its launch ID. It checks both before starting receivers and again before spawning the client. It emits one stop reason for an update or a Guardian transfer, then uses the same process-tree shutdown path. Receiver supervisors and launch-result reporting observe the launch marker too.
 
-Claude usage readings come from rate-limit events in member streams or explicit pings. The interactive overseer does not write usage. Limits reads return the saved snapshot for the selected account, and the overseer skill uses the handoff to remember which low windows it has already reported.
+Claude usage readings come from rate-limit events in member streams or explicit pings. The interactive overseer does not write usage. The reading writer checks the account under the settings lock and atomically replaces its evidence file. Dated whole-account blocks are stored alongside the latest observation and survive its replacement through their reset times. The snapshot reader uses the latest unexpired block and otherwise treats saved usage at least five minutes old as history. The overseer skill uses the handoff to remember which low windows it has already reported.
 
 ### Guardians
 

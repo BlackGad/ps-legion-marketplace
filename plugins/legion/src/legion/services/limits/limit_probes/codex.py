@@ -16,8 +16,8 @@ from pydantic import (
 from legion.core._home import owner_path_safe
 from legion.core._run import RunResult
 from legion.services.accounts._account_command import AccountCommand, reported_session_id
+from legion.services.limits._models import LimitRow
 from legion.services.limits.limit_probes._ping import (
-    LimitRow,
     format_reset_time,
     format_used_percent,
     ping,
