@@ -1,5 +1,3 @@
 # Codex CLI limits
 
-Use the [limits table](../../legion-overseer/references/read-tools.md) before dispatch. A named check reads the selected Codex subscription's quota windows through its app-server. API-key login leaves current quota unknown. A [member run](run.md) can also supply a saved reading from its own session file.
-
-Foundry limits show pay per use and unknown deployment headroom.
+Use the [named limits check](../../legion-overseer/references/read-tools.md#account-limits). For a Codex subscription it calls `account/rateLimits/read` through app-server. It reports the quota buckets and their primary and secondary windows when supplied. API-key login or an unsupported client leaves current quota unknown.

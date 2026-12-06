@@ -2,7 +2,9 @@
 
 Pass `model` to `dispatch` only as [model tiers](../../legion-overseer/references/task-loop.md#model-tiers) allow; for Foundry, pass the deployment name as [Foundry routing](../../legion-overseer/references/task-loop.md#foundry-runs) says.
 
-`dispatch` starts members with the plan script below; the overseer builds no command and sets no member environment. The overseer supplies the brief, report, repository and worktree, all inside the assigned repository or worktree, and the member runs unsandboxed with the owner's installed tools. Collect the result with `legion wait <id>` and close it with `dispatch_close` as [the dispatch guide](../../legion-overseer/references/task-loop.md#dispatch) says. Follow the [member host boundary](../../legion-member/SKILL.md#host-safety), keep credentials out of briefs and logs, and stop if the unsandboxed profile cannot be applied; never fall back to a sandbox or provision tools. The member writes `<report>`. When it is missing, `legion wait` names the fallback file holding the member's final response. To continue after a question, dispatch again with `resume` set to that dispatch's ID, on the same account and worktree. Member runs appear in the [limits table](limits.md) while they are live.
+`dispatch` starts members with the plan script below; the overseer builds no command and sets no member environment. The overseer supplies the brief, report, repository and worktree, all inside the assigned repository or worktree, and the member runs unsandboxed with the owner's installed tools. Collect the result with `legion wait <id>` and close it with `dispatch_close` as [the dispatch guide](../../legion-overseer/references/task-loop.md#dispatch) says. Follow the [member host boundary](../../legion-member/SKILL.md#host-safety), keep credentials out of briefs and logs, and stop if the unsandboxed profile cannot be applied; never fall back to a sandbox or provision tools. The member writes `<report>`. When it is missing, `legion wait` names the fallback file holding the member's final response. To continue after a question, dispatch again with `resume` set to that dispatch's ID, on the same account and worktree.
+
+Legion records Copilot's monthly-quota exhaustion diagnostic from stderr. The diagnostic supplies no reset, so wait reports `resets unknown`. Use the [named limits check](limits.md) for a new reading and follow the [limit hit guidance](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) when collecting the run.
 
 For the Judge, read-only reviews and reviewer follow-ups, dispatch with `mode` `review` from the frozen detached worktree with the read-only brief. The reviewer may run repository gates there and writes its report under ignored scratch. The brief governs reviewer conduct. The overseer verifies the checkout after the run using the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route).
 
@@ -16,7 +18,7 @@ Legion uses `--allow-tool 'write(<absolute report path>)'` for Copilot's file-ed
 
 ## Keep the session responsive
 
-When this tool gives no completion notice, follow the [Codex recipe](../../legion-codex/references/run.md#keep-the-session-responsive): the same bounded cycle, `--timeout 60` on the oldest pending dispatch and `--timeout 0` on the others, with the CI watch and inbox check each cycle. Why and the blocking notice: [Keep the main session responsive](../../legion-overseer/SKILL.md#identity-and-hard-rules).
+When this tool gives no completion notice, follow the [Codex wait cycle](../../legion-codex/references/run.md#keep-the-session-responsive) for dispatches, CI and the inbox.
 
 ## Dispatch plan
 

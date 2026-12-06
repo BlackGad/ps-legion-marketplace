@@ -24,7 +24,12 @@ from cli_runner import run
 from conftest import REPO, Fence
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
 
-from legion.core._home import create_guardian, home_path
+from legion.core._home import (
+    create_guardian,
+    home_path,
+    resolve_directory,
+    same_path,
+)
 from legion.core._process import process_started_at
 from legion.core._settings_models import Agent
 from legion.services.channels import _overseer
@@ -204,7 +209,7 @@ def test_cli_limits_help_describes_metadata_read(capsys: pytest.CaptureFixture[s
 
 def assert_disposable_folder(folder: str) -> None:
     assert Path(folder).name.startswith("legion-limits-")
-    assert Path(folder).parent.resolve() == Path(tempfile.gettempdir()).resolve()
+    assert same_path(resolve_directory(Path(folder).parent), resolve_directory(Path(tempfile.gettempdir())))
     assert not Path(folder).exists()
 
 
@@ -308,9 +313,9 @@ def test_codex_reads_past_unusable_session_files(tmp_path: Path, monkeypatch: py
 
 
 def test_account_folder_starts_at_the_home_root(tmp_path: Path) -> None:
-    assert home_path("~/.legion/agents/codex-a", tmp_path).resolve() == (tmp_path / ".legion/agents/codex-a").resolve()
-    assert home_path("~\\agents", tmp_path).resolve() == (tmp_path / "agents").resolve()
-    assert home_path(str(tmp_path / "elsewhere"), tmp_path).resolve() == (tmp_path / "elsewhere").resolve()
+    assert same_path(resolve_directory(home_path("~/.legion/agents/codex-a", tmp_path)), resolve_directory(tmp_path / ".legion/agents/codex-a"))
+    assert same_path(resolve_directory(home_path("~\\agents", tmp_path)), resolve_directory(tmp_path / "agents"))
+    assert same_path(resolve_directory(home_path(str(tmp_path / "elsewhere"), tmp_path)), resolve_directory(tmp_path / "elsewhere"))
 
 
 def write_settings(home: Path, agents: list[dict[str, Any]]) -> None:
@@ -390,7 +395,7 @@ def test_explicit_codex_reads_metadata_only(bench: Bench, capsys: pytest.Capture
     [call] = bench.calls("codex")
     assert call["arguments"] == ["app-server", "--listen", "stdio://"]
     assert call["ambient_auth"] == []
-    assert Path(call["config"]["CODEX_HOME"]).resolve() == bench.config("codex-a").resolve()
+    assert same_path(resolve_directory(Path(call["config"]["CODEX_HOME"])), resolve_directory(bench.config("codex-a")))
     assert_disposable_folder(call["folder"])
     assert process_started_at(call["pid"]) is None
     assert bench.calls("git") == []
@@ -472,9 +477,9 @@ def test_explicit_copilot_reads_quota_without_session(
     assert bench.requests("copilot")[1]["params"] == {}
     [call] = bench.calls("copilot")
     assert call["arguments"] == ["--headless", "--no-auto-update", "--stdio"]
-    assert Path(call["config"]["COPILOT_HOME"]).resolve() == bench.config("copilot-a").resolve()
+    assert same_path(resolve_directory(Path(call["config"]["COPILOT_HOME"])), resolve_directory(bench.config("copilot-a")))
     assert call["ambient_auth"] == []
-    assert Path(call["gh_config"]) == Path(call["folder"])
+    assert same_path(resolve_directory(Path(call["gh_config"])), resolve_directory(Path(call["folder"])))
     assert_disposable_folder(call["folder"])
     assert process_started_at(call["pid"]) is None
 
@@ -502,7 +507,7 @@ def test_explicit_claude_unavailable_usage_preserves_original_observation(bench:
     assert [request["request"] for request in bench.requests("claude")] == [{"subtype": "initialize", "hooks": {}}, {"subtype": "get_usage"}]
     [call] = bench.calls("claude")
     assert call["arguments"] == ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"]
-    assert Path(call["config"]["CLAUDE_CONFIG_DIR"]).resolve() == bench.config("claude-a").resolve()
+    assert same_path(resolve_directory(Path(call["config"]["CLAUDE_CONFIG_DIR"])), resolve_directory(bench.config("claude-a")))
     assert call["ambient_auth"] == []
     assert_disposable_folder(call["folder"])
     assert process_started_at(call["pid"]) is None
@@ -522,7 +527,7 @@ def test_explicit_claude_reads_dated_usage_with_registered_command(bench: Bench,
     assert [(row["window"], row["left"]) for row in result["rows"]] == [("five_hour", "31%"), ("seven_day_sonnet", "100%")]
     assert bench.calls("claude") == []
     [call] = [json.loads(line) for line in (own / "claude.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert Path(call["config"]["CLAUDE_CONFIG_DIR"]).resolve() == bench.config("claude-a").resolve()
+    assert same_path(resolve_directory(Path(call["config"]["CLAUDE_CONFIG_DIR"])), resolve_directory(bench.config("claude-a")))
     assert call["telegram"] == [str(bench.home / ".legion/channels/telegram/.none"), False]
 
 
@@ -823,7 +828,10 @@ def test_account_rename_moves_its_saved_limits_reading(bench: Bench, capsys: pyt
     after = explicit_limits(bench, capsys, "claude-b")
     assert after["observed_at"] == before["observed_at"]
     assert after["rows"][0]["last_seen_left"] == "31%"
-    assert [Path(call["config"]["CLAUDE_CONFIG_DIR"]).resolve() for call in bench.calls("claude")] == [bench.config("claude-a").resolve()] * 2
+    calls = bench.calls("claude")
+    assert len(calls) == 2
+    expected = resolve_directory(bench.config("claude-a"))
+    assert all(same_path(resolve_directory(Path(call["config"]["CLAUDE_CONFIG_DIR"])), expected) for call in calls)
 
 
 def member_run(bench: Bench, tool: str, *arguments: str) -> subprocess.CompletedProcess[str]:

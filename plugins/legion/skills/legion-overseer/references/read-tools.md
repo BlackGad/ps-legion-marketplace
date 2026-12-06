@@ -8,19 +8,21 @@ Status shows `accounts` and `outlanders` separately. Outlanders are the default 
 
 Status lists this repository's active dispatches and finished dispatches until you close them. Start a member with the `dispatch` MCP tool while holding the repository lease. If the call disconnects, repeat it with the same ID and inputs. Collect the result with `legion wait <id>`, then call `dispatch_close` with its ID. [Dispatch inputs and results](../../../../../AI.md#mcp-tools)
 
-Check the selected account before dispatch with `legion limits --id <id>` or the MCP limits tool. The check uses quota metadata without a model turn and gives each account five seconds. It shows live members per account and the age of each reading. A reading at least five minutes old or followed by a failed check shows `unknown · last seen …`. JSON and MCP return `running`, `observed_at`, `state`, and each window's `left` and `last_seen_left`. An active recorded limit shows `out until` with its date and zone. Pass an explicit, nonempty account list for JSON and MCP. For ordinary limits requests, infer the intended account scope from the request, the roster and the owner's notes so the owner can ask in plain words. Honor exclusions and ask only about scope or consent that remains unresolved.
+## Account limits
 
-Foundry reports pay per use and unknown deployment headroom. When a guest check is unavailable, the result includes that reason with any saved history or known block.
+For an owner's limits request, infer the account scope from the request, the roster and the owner's notes. Honor exclusions and ask only about scope or consent that remains unresolved. Use `legion limits --id <id>` for text or pass an explicit nonempty `accounts` list to the MCP `limits` tool. Each account gets one metadata attempt of up to five seconds without a model turn. Use the window, percent left, observation age and reset when reporting the result. `Running` counts live members on the account. An active block shows `out until` with its date and zone.
+
+Report old readings and failed checks as unknown with any last-seen percentage and its age. Status and takeover use saved evidence. An explicit guest check shows `guest check unavailable` with any saved history or block. Foundry reports pay per use with unknown deployment headroom. [Account limits guide](../../../../../docs/reference.md#account-limits) · [JSON and MCP fields](../../../../../AI.md#cli)
 
 ## Overseer account warnings
 
-Check at takeover and when a task finishes, and only when an hour has passed since the last automatic check recorded in the handoff (account and UTC time) or none is recorded. Owner messages and inbox nudges never trigger it; an explicit owner request for limits still checks. Record the account and UTC time in the handoff after each automatic check.
+Check at takeover and when a task finishes if an hour has passed since the last automatic check or none is recorded. Record the account and UTC time in the handoff after each automatic check. This schedule applies to warnings. Explicit limits requests and dispatch checks run when requested.
 
-Use the launch account's saved reading from the brief at takeover. At task completion or on explicit request, read that account with the limits tool or its JSON CLI fallback. A saved reading describes usage at `observed_at`. After a known reset, the current window needs a new reading.
+Use the launch account's saved reading from the brief at takeover. At task completion, read that account with the limits tool or its JSON CLI fallback when the warning check is due. After a known reset, the current window needs a new reading.
 
-For each current window under 30% left, or under the owner's threshold in notes if one is set (the margin is wide because these are samples, not a live feed), warn in the console and on every connected channel. Name the window, last percentage left, reading age and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. Drop records for windows that have reset.
+For each current window under 30% left, or under the owner's threshold in notes if one is set, warn in the console and on every connected channel. Name the window, last percentage left, reading age and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. Drop records for windows that have reset.
 
-If no current usage is available, say so in the takeover report. Between readings Legion has no live usage, so a window can still drain inside one long task; the check after that task catches it.
+If no current usage is available, say so in the takeover report.
 
 ## Strategy
 
