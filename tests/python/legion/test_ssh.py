@@ -1,9 +1,13 @@
 import json
+import sys
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
-from ssh_fake import ECHO_LEGION, Workers
+from ssh_fake import ECHO_LEGION, Workers, windows_executable
+
+from fake_cli import write_shim
 
 from legion.services.workers import (
     WorkerError,
@@ -199,3 +203,35 @@ def test_a_dropped_reply_keeps_the_side_effect_on_the_worker(tmp_path: Path, mon
     reply = run("build-box", "start", "1", timeout=30)
     assert (reply.out, reply.failure) == (b"", "cannot connect")
     assert (home / "marker").read_text(encoding="utf-8") == "done"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("slow_call", [3, 4], ids=["config", "command"])
+def test_a_shared_ssh_deadline_bounds_the_next_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slow_call: int) -> None:
+    bin_dir = tmp_path / "bin"
+    log = tmp_path / "calls"
+    script = tmp_path / "ssh.py"
+    delays = {3: 6} if slow_call == 3 else {3: 2.7, 4: 2.7}
+    script.write_text(
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        f"with Path({str(log)!r}).open('a', encoding='utf-8') as calls:\n"
+        "    print(sys.argv[-1], file=calls)\n"
+        f"call = len(Path({str(log)!r}).read_text(encoding='utf-8').splitlines())\n"
+        f"time.sleep({delays!r}.get(call, 0))\n",
+        encoding="utf-8",
+    )
+    if sys.platform == "win32":
+        bin_dir.mkdir()
+        windows_executable(bin_dir / "ssh.exe", [sys.executable, str(script)])
+    else:
+        write_shim(bin_dir, "ssh", script)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    deadline = time.monotonic() + 5
+    assert run("build-box", "hello", timeout=15, deadline=deadline).code == 0
+    if slow_call == 3:
+        with pytest.raises(WorkerError, match="ssh failed to read your SSH config"):
+            run("build-box", "account", timeout=15, deadline=deadline)
+    else:
+        assert run("build-box", "account", timeout=15, deadline=deadline).failure == "ssh failed"
+    assert log.read_text(encoding="utf-8").splitlines() == ["build-box", "hello", "build-box", "account"][:slow_call]

@@ -84,6 +84,46 @@ def collect(home: Path, id: str, capsys: pytest.CaptureFixture[str], *extra: str
     return code, (captured.out + captured.err).splitlines()
 
 
+def test_remote_worktree_and_close_wait_for_cleanup(tmp_path: Path) -> None:
+    assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"})
+    assert _journal.worktree_conflict(tmp_path, "wt", "review") == ("task-1", "pending")
+    assert _journal.account_dispatch(tmp_path, "claude-a", tmp_path / "account") is None
+    message = r"dispatch task-1 still has a result to settle on worker worker-a; run legion collect task-1\."
+    with pytest.raises(_journal.DispatchError, match=message):
+        _journal.close_dispatch(tmp_path, "task-1")
+    me = psutil.Process()
+    assert _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
+    assert _journal.finish(tmp_path, "task-1", me.pid, "done", exit_code=0, remote_cleanup=True)
+    assert _journal.worktree_conflict(tmp_path, "wt", "review") == ("task-1", "cleanup")
+    with pytest.raises(_journal.DispatchError, match=message):
+        _journal.close_dispatch(tmp_path, "task-1")
+    assert _journal.clear_remote(tmp_path, "task-1")
+    assert _journal.worktree_conflict(tmp_path, "wt", "build") is None
+    assert _journal.close_dispatch(tmp_path, "task-1") == "closed: dispatch task-1"
+
+
+def test_wait_for_a_lost_remote_runner_works_without_ssh(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"})
+    assert _journal.claim(tmp_path, "task-1", os.getpid(), 1)
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert code == 4
+    assert lines[0] == "lost: task-1: the host runner ended; legion collect task-1"
+    assert all("retired" not in line for line in lines)
+    assert _journal.worktree_conflict(tmp_path, "wt", "build") == ("task-1", "pending")
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_a_remote_runner_that_never_claims_releases_the_worktree(tmp_path: Path, expired: bool) -> None:
+    assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"}, claim_seconds=-1 if expired else 60)
+    if expired:
+        _journal.reconcile(tmp_path)
+    else:
+        _journal.fail_unclaimed(tmp_path, "task-1", "runner did not start")
+    assert _journal.worktree_conflict(tmp_path, "wt", "build") is None
+    assert _journal.close_dispatch(tmp_path, "task-1") == "closed: dispatch task-1"
+
+
 def test_wait_for_an_unknown_id_exits_2_and_creates_no_journal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, lines = collect(tmp_path, "missing-id", capsys, "--timeout", "0")
     assert (code, lines) == (2, ["unknown dispatch missing-id"])

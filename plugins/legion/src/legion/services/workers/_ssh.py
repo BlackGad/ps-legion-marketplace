@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from typing import Literal
 
@@ -120,17 +121,27 @@ def classify(code: int, stderr: bytes) -> Failure | None:
     return None
 
 
-def check_config(worker: str) -> None:
+def _timeout(seconds: float, deadline: float | None, command: list[str]) -> float:
+    if deadline is None:
+        return seconds
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise subprocess.TimeoutExpired(command, 0)
+    return min(seconds, remaining)
+
+
+def check_config(worker: str, *, deadline: float | None = None) -> None:
     # `ssh -G` reads the effective config locally and never connects. It gets Legion's own options, so overrides are reflected.
     _checked_worker(worker)
     env = environment()
     try:
+        command = [_program(env), "-G", "-T", *_options("no"), "--", worker]
         result = subprocess.run(
-            [_program(env), "-G", "-T", *_options("no"), "--", worker],
+            command,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             env=env,
-            timeout=CONFIG_SECONDS,
+            timeout=_timeout(CONFIG_SECONDS, deadline, command),
             creationflags=hidden_creation_flags(),
             check=False,
         )
@@ -149,24 +160,32 @@ def check_config(worker: str) -> None:
         raise WorkerError(f"worker {worker}: your SSH config sets {_NAMES[refused[0]]} for this host; remove it for Host {worker}.")
 
 
-def connect(worker: str, verb: str, *operands: str, interactive: bool = False) -> Call:
+def connect(worker: str, verb: str, *operands: str, interactive: bool = False, deadline: float | None = None) -> Call:
     # The check and the word pattern run before ssh starts; an interactive call is the same line with a terminal.
     _checked_worker(worker)
     words = [verb, *operands]
     for word in words:
         if not WORD.fullmatch(word):
             raise WorkerError(f"worker {worker}: refused to send an operand that is not a plain word.")
-    check_config(worker)
+    check_config(worker, deadline=deadline)
     env = environment()
     terminal = "force" if interactive else "no"
     options = ["-t" if interactive else "-T", *_options(terminal)]
     return Call([_program(env), *options, "--", worker, "legion", "_remote", *words], env)
 
 
-def run(worker: str, verb: str, *operands: str, stdin: bytes = b"", timeout: float) -> Reply:
-    call = connect(worker, verb, *operands)
+def run(worker: str, verb: str, *operands: str, stdin: bytes = b"", timeout: float, deadline: float | None = None) -> Reply:
+    call = connect(worker, verb, *operands, deadline=deadline)
     try:
-        result = subprocess.run(call.command, input=stdin, capture_output=True, env=call.environment, timeout=timeout, creationflags=hidden_creation_flags(), check=False)
+        result = subprocess.run(
+            call.command,
+            input=stdin,
+            capture_output=True,
+            env=call.environment,
+            timeout=_timeout(timeout, deadline, call.command),
+            creationflags=hidden_creation_flags(),
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return Reply(_CONNECTION_FAILED, b"", "ssh failed")
     return Reply(result.returncode, result.stdout, classify(result.returncode, result.stderr))

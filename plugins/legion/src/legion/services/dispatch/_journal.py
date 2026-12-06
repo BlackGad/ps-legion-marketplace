@@ -215,13 +215,15 @@ def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None
         if connection is None:
             return None
         row = connection.execute(
-            """SELECT id, state FROM dispatches WHERE worktree_key = ?
-               AND (state = 'lost' OR (state = 'stopped' AND reason LIKE ? || '%')
-                    OR (state IN ('starting', 'running') AND (? = 'build' OR mode = 'build')))
+            """SELECT id, COALESCE(json_extract(launch, '$.remote'), state) AS conflict FROM dispatches WHERE worktree_key = ?
+               AND (json_extract(launch, '$.remote') IS NOT NULL
+                    OR (json_extract(launch, '$.worker') IS NULL
+                        AND (state = 'lost' OR (state = 'stopped' AND reason LIKE ? || '%')
+                             OR (state IN ('starting', 'running') AND (? = 'build' OR mode = 'build')))))
                ORDER BY state IN ('starting', 'running'), requested_at, id LIMIT 1""",
             (key, UPDATE_FORCE_STOP, mode),
         ).fetchone()
-    return (row["id"], row["state"]) if row else None
+    return (row["id"], row["conflict"]) if row else None
 
 
 # The active dispatch that holds an account's folder, if any.
@@ -230,7 +232,8 @@ def account_dispatch(home: Path, account: str, folder: Path, *, contained_only: 
         if connection is None:
             return None
         rows = connection.execute(
-            "SELECT id, request, launch FROM dispatches WHERE state IN ('starting', 'running') OR json_extract(launch, '$.container_pending') = 1 ORDER BY requested_at, id"
+            "SELECT id, request, launch FROM dispatches WHERE json_extract(launch, '$.worker') IS NULL "
+            "AND (state IN ('starting', 'running') OR json_extract(launch, '$.container_pending') = 1) ORDER BY requested_at, id"
         ).fetchall()
     for row in rows:
         launch = json.loads(row["launch"])
@@ -261,7 +264,10 @@ def reserved_outputs(home: Path) -> set[Path]:
 def fail_unclaimed(home: Path, id: str, reason: str) -> None:
     with _transaction(home) as connection:
         assert connection is not None
-        connection.execute("UPDATE dispatches SET state = 'failed', ended_at = ?, reason = ? WHERE id = ? AND state = 'starting'", (time.time(), reason, id))
+        connection.execute(
+            "UPDATE dispatches SET state = 'failed', ended_at = ?, reason = ?, launch = json_remove(launch, '$.remote') WHERE id = ? AND state = 'starting'",
+            (time.time(), reason, id),
+        )
 
 
 def record_spawn_identity(home: Path, id: str, pid: int, started: float) -> None:
@@ -590,7 +596,10 @@ def reconcile(home: Path, *, after_update_stop: bool = False, recover_contained:
                 continue
             outcome = ("failed", "runner did not claim in time") if row["state"] == "starting" else ("lost", None)
             connection.execute(
-                "UPDATE dispatches SET state = ?, reason = COALESCE(?, reason), ended_at = ? WHERE id = ? AND state = ? AND runner_pid IS ? AND runner_started IS ?",
+                "UPDATE dispatches SET state = ?, reason = CASE WHEN state = 'running' AND json_extract(launch, '$.remote') IS NOT NULL "
+                "THEN 'the host runner ended; legion collect ' || id || COALESCE('. ' || reason, '') ELSE COALESCE(?, reason) END, ended_at = ?, "
+                "launch = CASE WHEN state = 'starting' THEN json_remove(launch, '$.remote') ELSE launch END "
+                "WHERE id = ? AND state = ? AND runner_pid IS ? AND runner_started IS ?",
                 (*outcome, now, row["id"], row["state"], row["runner_pid"], row["runner_started"]),
             )
     if recover_contained:
@@ -603,9 +612,11 @@ def close_dispatch(home: Path, id: str) -> str:
         row = connection.execute("SELECT state, closed_at, launch FROM dispatches WHERE id = ?", (id,)).fetchone() if connection is not None else None
         if row is None:
             raise DispatchError(f"unknown dispatch {id}")
+        launch = json.loads(row["launch"])
+        if launch.get("remote"):
+            raise DispatchError(f"dispatch {id} still has a result to settle on worker {launch['worker']}; run legion collect {id}.")
         if row["state"] in ACTIVE:
             raise DispatchError(f"dispatch {id} is still {row['state']}")
-        launch = json.loads(row["launch"])
         if launch.get("container_pending"):
             hint = FORGET_CONTAINER_HINT.format(id=id)
             raise DispatchError(f"dispatch {id} is waiting for Docker to confirm container removal. Retry after startup or recovery of the same engine. Otherwise, {hint}.")

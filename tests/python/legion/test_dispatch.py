@@ -25,9 +25,11 @@ from foundry_fakes import ACCESS_CALL, foundry
 from lease_fakes import register_launch
 from launcher_fakes import only_on_path, write_executable
 from mcp_protocol_fake import Connection
+from ssh_fake import Workers
 
 from legion.cli import main
 from legion.core import _home, _stop_event
+from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._stop_event import stop_marker, stop_path
 from legion.services.dispatch import (
     DispatchError,
@@ -1374,3 +1376,132 @@ def test_a_remote_fingerprint_binds_the_worker_identity_the_account_and_the_tool
     assert len({tuple(value) for value in prints.values()}) == 3
     write_workers(tmp_path, "b" * 32)
     assert fingerprint(tmp_path, agents["claude-one"]) == ["claude", None, "worker:" + "b" * 32 + ":claude-one"]
+
+
+@pytest.fixture
+def remote_dispatch(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Workers:
+    command = shutil.which("git")
+    assert command is not None
+    write_workers(dispatch.home, "a" * 32)
+    workers = Workers(tmp_path)
+    only_on_path(monkeypatch, workers.bin, Path(command).parent)
+    return workers
+
+
+@pytest.mark.parametrize(("os_name", "root", "sep"), [("windows", r"C:\worker folder\remote", "\\"), ("linux", "/worker folder/remote", "/")])
+def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: DispatchBench, remote_dispatch: Workers, os_name: str, root: str, sep: str) -> None:
+    hello = {"protocol": EXCHANGE_PROTOCOL, "os": os_name, "root": root, "identity": "a" * 32}
+    account = {"state": "ok", "tool": "codex"}
+    remote_dispatch.add("build-box", legion=f"import json, sys\nprint(json.dumps({hello!r} if sys.argv[2] == 'hello' else {account!r}))\n")
+    request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
+    receipt = start(dispatch.home, request, codex_thread=SESSION)
+    assert receipt.guest_check_pending
+    assert not receipt.skip
+    assert receipt.fallback == str(request.report) + ".last.md"
+    row = _journal.get(dispatch.home, "remote")
+    assert row is not None
+    launch = json.loads(row["launch"])
+    assert (launch["worker"], launch["identity"], launch["root"], launch["remote"]) == ("build-box", "a" * 32, root, "pending")
+    assert (launch["commit"], launch["ref"], launch["stdin"]) == (git(dispatch.worktree, "rev-parse", "HEAD"), "refs/heads/fixture", "brief")
+    token = launch["run_token"]
+    assert len(token) == 32
+    assert len(bytes.fromhex(token)) == 16
+    args = launch["args"]
+    run_folder = root + sep + token + sep
+    assert args[args.index("-C") + 1] == run_folder + "repo"
+    assert args[args.index("-o") + 1] == run_folder + sep.join(("out", "report.md.last.md"))
+    calls = remote_dispatch.calls()
+    assert len(calls) == 4
+    operands = [argv[argv.index("--") + 4 :] for argv in remote_dispatch.remote_calls()]
+    assert operands == [["hello", str(EXCHANGE_PROTOCOL)], ["account", str(EXCHANGE_PROTOCOL), "a" * 32, "codex-one"]]
+    remote_dispatch.mark("down-build-box")
+    assert start(dispatch.home, request, codex_thread=SESSION).skip
+    assert remote_dispatch.calls() == calls
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("contained", "this repository runs Contained members; account codex-one runs on worker build-box."),
+        ("lease", "dispatch requires the overseer lease"),
+        ("update", "an update is running; try again after it"),
+        ("transfer", "this Guardian launch is stopping"),
+    ],
+)
+def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBench, remote_dispatch: Workers, case: str, reason: str) -> None:
+    if case == "contained":
+        project = dispatch.repo / ".legion/configuration/project.json"
+        project.parent.mkdir(parents=True, exist_ok=True)
+        project.write_text('{"schemaVersion":1,"securityLevel":"contained"}', encoding="utf-8")
+    elif case == "update":
+        stop_path(dispatch.home).touch()
+    elif case == "transfer":
+        stop_marker(dispatch.home, dispatch.launch).touch()
+    request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
+    with pytest.raises(DispatchError, match=reason):
+        start(dispatch.home, request, codex_thread="other" if case == "lease" else SESSION)
+    assert _journal.get(dispatch.home, "remote") is None
+    assert remote_dispatch.calls() == []
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("config", "your SSH config sets SetEnv"),
+        ("untrusted", "the host key is not trusted; check it yourself with ssh build-box"),
+        ("down", "cannot connect over ssh; check Host build-box in your SSH config"),
+        ("missing", "Legion is not on the PATH of SSH sessions there"),
+        ("admin", "Legion does not run as an administrator on a worker; use a dedicated login."),
+        ("protocol", f"exchange protocol {EXCHANGE_PROTOCOL} expected, worker speaks {EXCHANGE_PROTOCOL + 1}; update Legion on the side that is older."),
+        ("unsupported", "the worker operating system is not supported"),
+        ("identity", "now reaches a different machine or login"),
+        ("identity-after-hello", "now reaches a different machine or login"),
+        ("root", "invalid hello reply"),
+        ("absent", "account codex-one on build-box is not ready; run legion add codex --id codex-one --worker build-box."),
+        ("mismatch", "account codex-one on build-box is not ready"),
+        ("wrong-tool", "account codex-one on build-box is not ready"),
+        ("dirty", "needs a clean Git worktree"),
+        ("blocked", "limit reached on codex-one"),
+    ],
+)
+def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench, remote_dispatch: Workers, case: str, reason: str) -> None:
+    hello = {"protocol": EXCHANGE_PROTOCOL, "os": "macos", "root": "/worker/remote", "identity": "a" * 32}
+    account = {"state": "ok", "tool": "codex"}
+    refusal = {
+        "admin": "Legion does not run as an administrator on a worker; use a dedicated login.",
+        "protocol": f"exchange protocol {EXCHANGE_PROTOCOL} expected, worker speaks {EXCHANGE_PROTOCOL + 1}; update Legion on the side that is older.",
+        "unsupported": "this worker operating system is not supported",
+    }.get(case)
+    if case == "identity":
+        hello["identity"] = "b" * 32
+    if case == "root":
+        hello["root"] = "relative"
+    if case in ("absent", "mismatch"):
+        account["state"] = case
+    if case == "wrong-tool":
+        account["tool"] = "claude"
+    script = f"import json, sys\nprint(json.dumps({hello!r} if sys.argv[2] == 'hello' else {account!r}))\n"
+    if refusal:
+        script = f"print({refusal!r})\nraise SystemExit(2)\n"
+    if case == "identity-after-hello":
+        script = f"import json, sys\nif sys.argv[2] == 'hello':\n    print(json.dumps({hello!r}))\nelse:\n    print('worker identity does not match')\n    raise SystemExit(2)\n"
+    remote_dispatch.add("build-box", legion=None if case == "missing" else script)
+    if case in ("untrusted", "down"):
+        remote_dispatch.mark(f"{case}-build-box")
+    if case == "config":
+        remote_dispatch.configure("build-box", "setenv TOKEN=synthetic-secret")
+    if case == "dirty":
+        (dispatch.worktree / "untracked").touch()
+    if case == "blocked":
+        agent = next(agent for agent in configured_accounts(dispatch.home) if agent.id == "codex-one")
+        reset = datetime.now(UTC) + timedelta(hours=1)
+        assert record_hit(dispatch.home, agent, time.time(), reset)
+        reason = limit_reached_line(agent.id, reset)
+    request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
+    with pytest.raises(DispatchError) as refused:
+        start(dispatch.home, request, codex_thread=SESSION)
+    assert reason in str(refused.value)
+    assert "synthetic-secret" not in str(refused.value)
+    assert _journal.get(dispatch.home, "remote") is None
+    if case == "config":
+        assert remote_dispatch.remote_calls() == []
