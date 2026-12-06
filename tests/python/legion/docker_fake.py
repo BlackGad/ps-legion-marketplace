@@ -197,6 +197,7 @@ def helper() -> None:
             if not mirror.exists():
                 mirror.mkdir()
                 git(mirror, "init", "--quiet", "--bare", "--object-format=" + ("sha1" if len(options[0]) == 40 else "sha256"))
+                git(mirror, "config", "core.longpaths", "true")
             # Like the real helper, fetch the sole advertised ref under the stable mirror name.
             program = shutil.which("git")
             assert program is not None

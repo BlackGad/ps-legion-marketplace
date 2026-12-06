@@ -1461,6 +1461,7 @@ def test_old_rows_without_a_level_repeat_and_resume_as_standard(dispatch: Dispat
         db.execute("UPDATE dispatches SET launch = ?, session_id = ?", (json.dumps(stored), SESSION))
     assert dispatch.start("old")["skip"]
     assert not dispatch.start("next", resume="old")["skip"]
+    assert dispatch.wait("next").returncode == 0
 
 
 def test_resume_across_levels_is_refused(dispatch: DispatchBench) -> None:
