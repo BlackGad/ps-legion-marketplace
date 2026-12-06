@@ -103,6 +103,15 @@ def test_codex_hit_with_a_stated_date_blocks_until_that_date(dispatch: DispatchB
     assert active_block(dispatch.home, account_of(dispatch.home, "codex-a")) == reset
 
 
+@pytest.mark.parametrize("stated", ["Feb 31st, 2099", "Foo 3rd, 2099"])
+def test_codex_hit_with_an_invalid_stated_date_has_an_unknown_reset(dispatch: DispatchBench, stated: str) -> None:
+    (dispatch.temp / "emit-err").write_text(f"ERROR: You've hit your usage limit. Try again at {stated} 8:52 PM.\n", encoding="utf-8")
+    dispatch.start("first", tool="codex")
+    result = dispatch.wait("first")
+    assert "limit reached on codex-a, resets unknown" in result.stdout
+    assert active_block(dispatch.home, account_of(dispatch.home, "codex-a")) is None
+
+
 @pytest.mark.parametrize(
     ("tool", "stream", "text"),
     [

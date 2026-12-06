@@ -66,8 +66,6 @@ def next_clock(hour: int, minute: int, meridiem: str, now: datetime, zone: tzinf
 
 
 def _stated_day(retry: re.Match[str]) -> date | None:
-    if retry[1] is None:
-        return None
     month = retry[1].lower()
     with suppress(ValueError):
         return date(int(retry[3]), MONTHS.index(month) + 1, int(retry[2])) if month in MONTHS else None
@@ -80,7 +78,11 @@ def stderr_hit(tool: str, line: str, now: datetime, zone: tzinfo | None) -> Hit 
         return Hit(None) if text == COPILOT_HIT else None
     if tool == "codex" and CODEX_HIT.match(text):
         retry = CODEX_RETRY.search(text)
-        return Hit(next_clock(int(retry[4]), int(retry[5]), retry[6], now, zone, _stated_day(retry)) if retry else None)
+        day = _stated_day(retry) if retry and retry[1] else None
+        # A stated date that is not a real date leaves the reset unknown rather than falling back to the next clock.
+        if retry is None or (retry[1] and day is None):
+            return Hit(None)
+        return Hit(next_clock(int(retry[4]), int(retry[5]), retry[6], now, zone, day))
     return None
 
 
