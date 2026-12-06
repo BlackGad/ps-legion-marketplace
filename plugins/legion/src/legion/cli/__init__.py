@@ -3,6 +3,7 @@ import math
 import os
 import sys
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import (
     Any,
@@ -242,6 +243,7 @@ def _run_lifecycle(
     account_id: str | None = None,
     knowledge: bool | None = None,
 ) -> None:
+    from legion.core._run import CommandTimeoutError
     from legion.services.lifecycle import _lifecycle
 
     home = _home.legion_home(context.obj)
@@ -249,8 +251,9 @@ def _run_lifecycle(
 
     if intent in ("uninstall", "purge"):
         click.echo("Checking Legion installations...")
+    commands = _lifecycle.checked_commands(report_timeout=True) if intent == "update" else nullcontext()
     try:
-        with _lifecycle.saved_path():
+        with _lifecycle.saved_path(), commands:
             if intent in ("uninstall", "purge"):
                 context.exit(_lifecycle.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
             if intent == "setup":
@@ -267,6 +270,9 @@ def _run_lifecycle(
                 knowledge=knowledge,
             )
             code = apply(changes, yes=yes, errors=_lifecycle.ERRORS).exit_code
+    except CommandTimeoutError:
+        click.echo("Update failed.", err=True)
+        context.exit(1)
     except _lifecycle.ERRORS as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
