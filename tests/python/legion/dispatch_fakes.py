@@ -1,13 +1,28 @@
 # Reserve a dispatch the way admission will: every field the request record carries.
+import builtins
 import os
 import subprocess
 import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 from typing import Any
 from unittest.mock import patch
 
 from legion.cli import main
 from legion.services.dispatch import _journal
+
+
+# This fragment runs in the fake member, which imports only the standard library.
+MEMBER_INBOX_RECORD = (
+    'record["inbox"] = os.environ.get("LEGION_INBOX")\n'
+    'if record["inbox"] is not None:\n'
+    '    inbox = Path(record["inbox"])\n'
+    '    record["inbox_mode"] = stat.S_IMODE(inbox.stat().st_mode)\n'
+    '    record["inbox_files"] = {file.name: [file.read_bytes().hex(), bool(file.stat().st_mode & stat.S_IWRITE)] for file in inbox.iterdir()}\n'
+)
 
 
 def reserve(
@@ -50,11 +65,31 @@ def reserve(
     )
 
 
-# Run the real MCP server with one external I/O failure or a replacement planner.
-def serve(home: Path, action: str, value: str) -> None:
+@contextmanager
+def hold_attachment_open(source: Path) -> Iterator[Event]:
+    copying, release = Event(), Event()
+    real_open = builtins.open
+
+    def open_source(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if path == source and not copying.is_set():
+            copying.set()
+            assert release.wait(45), "the test did not release the attachment source"
+        return real_open(path, *args, **kwargs)
+
+    with patch.object(builtins, "open", open_source):
+        try:
+            yield copying
+        finally:
+            release.set()
+
+
+# Replace one external operation during real admission.
+@contextmanager
+def external_dispatch(action: str, value: str) -> Iterator[None]:
     real_run = subprocess.run
     real_popen = subprocess.Popen.__init__
     real_open = Path.open
+    real_builtin_open = builtins.open
 
     def planner(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
         if str(command[-1]).endswith("plan.py"):
@@ -74,14 +109,28 @@ def serve(home: Path, action: str, value: str) -> None:
             raise FileExistsError(path)
         return real_open(path, mode, *args, **kwargs)
 
+    def open_source(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if path == Path(value):
+            if action == "deny-source":
+                raise PermissionError(path)
+            if action == "replace-source":
+                path.with_suffix(".replacement").replace(path)
+            if action == "slow-source":
+                time.sleep(3.1)
+        return real_builtin_open(path, *args, **kwargs)
+
     external = {
         "planner": patch.object(subprocess, "run", planner),
         "spawner": patch.object(subprocess.Popen, "__init__", spawner),
         "deny-open": patch.object(Path, "open", open_output),
+        "deny-source": patch.object(builtins, "open", open_source),
+        "replace-source": patch.object(builtins, "open", open_source),
+        "slow-source": patch.object(builtins, "open", open_source),
     }
     with external[action]:
-        main(["--home", str(home), "mcp"])
+        yield
 
 
 if __name__ == "__main__":
-    serve(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    with external_dispatch(sys.argv[2], sys.argv[3]):
+        main(["--home", sys.argv[1], "mcp"])

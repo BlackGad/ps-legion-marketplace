@@ -14,6 +14,7 @@ import psutil
 from filelock import Timeout
 
 from legion.core import _home, _stop_event
+from legion.services.dispatch import _attachments
 from legion.services.dispatch._contained_engine import Owner
 from legion.services.dispatch._security import SecurityError
 
@@ -568,11 +569,17 @@ def close_dispatch(home: Path, id: str) -> str:
             raise DispatchError(f"unknown dispatch {id}")
         if row["state"] in ACTIVE:
             raise DispatchError(f"dispatch {id} is still {row['state']}")
-        if json.loads(row["launch"]).get("container_pending"):
+        launch = json.loads(row["launch"])
+        if launch.get("container_pending"):
             hint = FORGET_CONTAINER_HINT.format(id=id)
             raise DispatchError(f"dispatch {id} is waiting for Docker to confirm container removal. Retry after startup or recovery of the same engine. Otherwise, {hint}.")
         if row["closed_at"] is not None:
             return f"skip: dispatch {id} (already closed)"
+        if (directory := launch.get("attachment_directory")) is not None:
+            try:
+                _attachments.remove(home, directory)
+            except _attachments.AttachmentError as error:
+                raise DispatchError(str(error)) from None
         assert connection is not None
         connection.execute("UPDATE dispatches SET closed_at = ? WHERE id = ?", (time.time(), id))
     return f"closed: dispatch {id}"

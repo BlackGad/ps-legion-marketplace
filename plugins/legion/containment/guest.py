@@ -13,6 +13,10 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+# The image stages Legion's source here. The shared format module uses only the standard library.
+sys.path.insert(0, str(Path(__file__).resolve().parent / "plugin" / "src"))
+from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX, portable_name
+
 MIRROR = Path("/work/mirror.git")
 MIRROR_REF = "refs/heads/admitted"
 RESULT_BRANCH = "legion-result"
@@ -27,19 +31,40 @@ def git(folder: Path, *args: str) -> str:
     return subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()  # noqa: S603 - Fixed Git executable and argument vector.
 
 
+def unpack(root: Path) -> None:
+    inbox = root / INBOX
+    try:
+        with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as incoming:
+            seen = set()
+            for entry in incoming:
+                key = entry.name.lower()
+                if entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or entry.sparse is not None or entry.size < 0 or key in seen:
+                    raise ValueError(DELIVERY_FAILED)
+                seen.add(key)
+                if entry.name in ("brief.md", "input.bundle"):
+                    path = root / entry.name
+                else:
+                    prefix, _, name = entry.name.partition("/")
+                    if prefix != INBOX or not portable_name(name):
+                        raise ValueError(DELIVERY_FAILED)
+                    inbox.mkdir(0o700, exist_ok=True)
+                    path = inbox / name
+                source = incoming.extractfile(entry)
+                assert source is not None
+                with source, path.open("xb") as target:
+                    shutil.copyfileobj(source, target)
+                if path.parent == inbox:
+                    path.chmod(0o444)
+        if inbox.is_dir():
+            inbox.chmod(0o555)
+    except (OSError, ValueError, tarfile.TarError, OverflowError):
+        raise SystemExit(DELIVERY_FAILED) from None
+
+
 def stage(root: Path, commit: str) -> None:
-    # Root owns the mirror, run directory and brief. The sticky run directory lets the member create repo and out.
+    # Root owns the mirror, run directory, brief and inbox. The sticky run directory lets the member create repo and out.
     root.mkdir(0o700)
-    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as incoming:
-        seen = set()
-        for entry in incoming:
-            if not entry.isfile() or entry.name not in ("brief.md", "input.bundle") or entry.name in seen:
-                raise ValueError("unexpected Contained input")
-            seen.add(entry.name)
-            source = incoming.extractfile(entry)
-            assert source is not None
-            with source, (root / entry.name).open("xb") as target:
-                shutil.copyfileobj(source, target)
+    unpack(root)
     brief = root / "brief.md"
     brief.chmod(0o444)
     bundle = root / "input.bundle"
@@ -58,6 +83,8 @@ def stage(root: Path, commit: str) -> None:
 
 
 def member(root: Path, commit: str, name: str, email: str, tool: str, *args: str) -> int:
+    if not (root / INBOX).is_dir():
+        os.environ.pop("LEGION_INBOX", None)
     repo = root / "repo"
     repo.mkdir()
     (root / "out").mkdir()
@@ -111,13 +138,25 @@ def collect(root: Path, *names: str) -> None:
 
 
 def cleanup(root: Path) -> None:
+    owner = root.stat().st_uid
     for path in root.iterdir():
         if path.name == "brief.md":
             continue
-        if stat.S_ISDIR(path.lstat().st_mode):
-            shutil.rmtree(path)
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            if path.name != INBOX or info.st_uid != owner:
+                shutil.rmtree(path)
         else:
             path.unlink()
+
+
+def discard(root: Path) -> None:
+    inbox = root / INBOX
+    if not inbox.is_symlink() and inbox.is_dir():
+        inbox.chmod(0o700)
+        shutil.rmtree(inbox)
+    (root / "brief.md").unlink()
+    root.rmdir()
 
 
 def probe(deadline: str, tool: str, *args: str) -> None:
@@ -144,8 +183,7 @@ def main() -> None:
     elif action == "cleanup":
         cleanup(root)
     elif action == "discard":
-        (root / "brief.md").unlink()
-        root.rmdir()
+        discard(root)
     else:
         raise ValueError("unknown Contained run command")
 

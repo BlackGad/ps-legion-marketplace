@@ -19,7 +19,12 @@ from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent
 from legion.services.accounts._launch import run_account_result, run_guest_member
 from legion.services.accounts._launchers import LauncherError
-from legion.services.dispatch import _contained_git, _contained_run, _journal
+from legion.services.dispatch import (
+    _attachments,
+    _contained_git,
+    _contained_run,
+    _journal,
+)
 from legion.services.dispatch._admit import (
     fingerprint,
     guest_account,
@@ -96,12 +101,13 @@ def run_dispatch(home: Path, id: str) -> int:
             _discard_staging(guest.exchange.root, guest.target.worktree)
             state = _end_state(reason, exit_code, hit.terminal)
         elif level == "standard":
+            inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))
             result = run_account_result(
                 agent,
                 launch["args"],
                 home,
                 cwd=worktree,
-                environment=member_environment(Path(request["brief"])),
+                environment=member_environment(Path(request["brief"]), inbox),
                 launch_id=launch["launch_id"],
                 token_check=_token,
                 on_hit=hit,
@@ -110,9 +116,9 @@ def run_dispatch(home: Path, id: str) -> int:
             state = _end_state(reason, exit_code, hit.terminal)
         else:
             reason = "the dispatch has an invalid security level"
-    except (DetachError, DispatchError, LauncherError, SecurityError, SettingsError, _lease.LeaseError, OSError, ValueError, _FoundrySignInError) as error:
+    except (DetachError, DispatchError, LauncherError, SecurityError, SettingsError, _lease.LeaseError, _attachments.AttachmentError, OSError, ValueError, _FoundrySignInError) as error:
         failure = " ".join(str(error).split())
-        if reason:
+        if reason or isinstance(error, _contained_run.AttachmentTransferStoppedError):
             state = "stopped"
         reason = ". ".join(part for part in (reason, failure) if part)
     # The last limit hit stays in the final line next to any other reason.

@@ -85,6 +85,7 @@ def test_python_matrix_runs_the_unit_gate_once_per_os() -> None:
     assert "os: [ubuntu-24.04, macos-15, windows-2025]" in python
     assert "fail-fast: false" in python
     assert "timeout-minutes: 15" in python
+    assert "python-version: '>=3.12.4,<3.13'" in python
     assert "run: uv run --no-project python tools/check.py -n 2" in python
     assert "name: python-${{ runner.os }}" in python
     assert "pattern: python-*" in jobs["report"]
@@ -276,6 +277,7 @@ def test_integration_process_matrix_and_gate() -> None:
     assert process.count("uses: actions/checkout@") == process.count(PINNED_REF) == 1
     assert "persist-credentials: false" in process
     assert "LEGION_TEST_PWSH=$pwsh" in process
+    assert "python-version: ${{ env.PYTHON_VERSION }}" in process
     assert "run: uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n 2 -m integration" in process
     assert "name: process-${{ runner.os }}" in process
     assert "path: .legion/temp/python/junit.xml" in process
@@ -324,8 +326,12 @@ def test_installed_client_matrix_publishes_only_trusted_timings() -> None:
     assert "ALLOW_SOURCE_FALLBACK: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.sha == '' }}" in run, (
         "published-source fallback is allowed only on direct main pushes without a checkout input"
     )
-    # Matrix selects Python 3.12 with uv before running the integration harness and converts Windows paths.
-    assert 'python="$(uv python find --no-project 3.12)"' in run
+    # The harness changes HOME and disables Python downloads in child processes.
+    assert "PYTHON_VERSION: '>=3.12.4,<3.13'" in integration
+    assert "UV_PYTHON_INSTALL_DIR: ${{ github.workspace }}/.legion/temp/python/managed" in run
+    install_python = 'uv python install --no-bin "$PYTHON_VERSION"'
+    find_python = 'python="$(uv python find --no-project "$PYTHON_VERSION")"'
+    assert 0 <= run.find(install_python) < run.find(find_python)
     assert 'python="$(cygpath -u "$python")"' in run
     assert '"$python" tests/integration/run.py --out results "${args[@]}"' in run
     assert not re.search(r"uv run --no-project|tests/integration/run.ps1", run, re.IGNORECASE)
@@ -341,7 +347,8 @@ def test_installed_client_matrix_publishes_only_trusted_timings() -> None:
     # Report runs after failures without check-writing permissions.
     assert re.search(r"if: always\(\)", report, re.IGNORECASE)
     assert re.search(r"annotate_only: true", report, re.IGNORECASE)
-    assert "python3 tests/integration/merge_benchmarks.py results integration-bench.json" in report, "report merges the per-system timings with the Python merger"
+    assert "python-version: ${{ env.PYTHON_VERSION }}" in report
+    assert "uv run --no-project python tests/integration/merge_benchmarks.py results integration-bench.json" in report
     for option in ("auto-push: false", "save-data-file: false", "comment-on-alert: false", "summary-always: true", "alert-threshold: '200%'", "fail-on-alert: false"):
         assert option in report, f"compare-only reporting sets {option}"
     for option in ("auto-push: true", "save-data-file: true", "comment-on-alert: true", "alert-threshold: '200%'", "fail-on-alert: false"):

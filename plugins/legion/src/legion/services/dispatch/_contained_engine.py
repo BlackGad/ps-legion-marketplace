@@ -6,11 +6,12 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from filelock import FileLock
 
 from legion.core import _home
+from legion.core._attachment_inbox import INBOX
 from legion.services.dispatch import _contained
 from legion.services.dispatch._contained import GUEST_USER
 from legion.services.dispatch._security import SecurityError
@@ -38,6 +39,7 @@ class RecordedLaunch(TypedDict):
     tag: str
     warm_key: str
     idle_seconds: float
+    attachment_directory: NotRequired[str]
 
 
 def warm_key(repo: Path, account: Path, tag: str, image: str) -> str:
@@ -68,6 +70,10 @@ class GuestPaths:
     @property
     def brief(self) -> str:
         return f"{self.root}/brief.md"
+
+    @property
+    def inbox(self) -> str:
+        return f"{self.root}/{INBOX}"
 
     @property
     def report(self) -> str:

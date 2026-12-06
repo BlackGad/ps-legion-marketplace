@@ -1,5 +1,6 @@
 # The fake docker and devcontainer: they log each call and answer from files in FAKE_STATE.
 
+import io
 import json
 import os
 import shutil
@@ -10,6 +11,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import IO
 
 SESSION = "13131313-1313-1313-1313-131313131313"
 state = Path(os.environ["FAKE_STATE"])
@@ -106,6 +108,8 @@ def member(id: str, token: str, commit: str, name: str, email: str) -> None:
     git(repo, "config", "user.email", email)
     workdir = f"/work/runs/{token}/repo"
     stdin = sys.stdin.buffer.read()
+    inbox = root / "inbox"
+    inbox_env = next((word.removeprefix("LEGION_INBOX=") for word in args if word.startswith("LEGION_INBOX=")), None)
     details = {
         "argv": args,
         "stdin": stdin.decode("utf-8"),
@@ -114,6 +118,9 @@ def member(id: str, token: str, commit: str, name: str, email: str) -> None:
         "container": id,
         "workdir": workdir,
         "commit": git(repo, "rev-parse", "HEAD").strip(),
+        "inbox": inbox_env,
+        "inbox_exists": inbox.is_dir(),
+        "inbox_files": {file.name: file.read_bytes().hex() for file in inbox.iterdir()} if inbox_env else {},
     }
     (state / "member.json").write_text(json.dumps(details), encoding="utf-8")
     invalid = state / "invalid-session"
@@ -169,21 +176,44 @@ def remove_readonly(function: Callable[[str], object], path: str, error: BaseExc
     function(path)
 
 
+def unpack_stage(root: Path) -> None:
+    entries = []
+    source: IO[bytes] = sys.stdin.buffer
+    if (state / "slow-stage").exists():
+        prefix = bytearray()
+        for _ in range(8):
+            prefix.extend(os.read(source.fileno(), 512))
+            time.sleep(4)
+        source = io.BytesIO(prefix + source.read())
+    with tarfile.open(fileobj=source, mode="r|") as incoming:
+        for entry in incoming:
+            entries.append({key: getattr(entry, key) for key in ("name", "size", "mode", "uid", "gid", "uname", "gname", "pax_headers")})
+            incoming.extract(entry, root, filter="data")
+    if (state / "delay-stage-after-eof").exists():
+        source.read()
+        time.sleep(35)
+    (state / "stage.json").write_text(json.dumps(entries), encoding="utf-8")
+
+
 def helper() -> None:
     index = args.index("/opt/legion/guest.py")
     id = args[index - 3]
     action, token, *options = args[index + 1 :]
     root = guest_paths(id, token)
     if action == "stage":
+        (state / "stage-entered").touch()
+        wait_for_release("hold-stage")
         root.mkdir(parents=True)
-        with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as incoming:
-            incoming.extractall(root, filter="data")
+        unpack_stage(root)
+        if (state / "fail-stage").exists():
+            raise SystemExit((state / "fail-stage").read_text(encoding="utf-8"))
         mirror = root.parent / "mirror"
         bundle = root / "input.bundle"
         if bundle.is_file():
             if not mirror.exists():
                 mirror.mkdir()
                 git(mirror, "init", "--quiet", "--bare", "--object-format=" + ("sha1" if len(options[0]) == 40 else "sha256"))
+                git(mirror, "config", "core.longpaths", "true")
             # Like the real helper, fetch the sole advertised ref under the stable mirror name.
             program = shutil.which("git")
             assert program is not None

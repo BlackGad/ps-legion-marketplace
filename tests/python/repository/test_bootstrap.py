@@ -365,7 +365,7 @@ def test_bootstrap_home_and_purge(pwsh_path: Path, scratch: Scratch) -> None:
 def test_bootstrap_python_prerequisite(pwsh_path: Path, scratch: Scratch) -> None:
     runtime = str(pwsh_path)
     result = scratch.run(runtime, "no-python-dry")
-    assert "Python 3.12 is missing" in result.text, f"A preview reports the prerequisite: {result.text}"
+    assert "Legion needs Python 3.12.4 or newer" in result.text, f"A preview reports the prerequisite: {result.text}"
     assert "prompts=0" in result.lines, "A preview never asks"
     assert not result.like("uv:run"), f"A preview never lets uv fetch Python: {result.text}"
 
@@ -586,11 +586,11 @@ def test_shell_bootstrap_with_uv_present(shell: Shell) -> None:
     assert not (shell.home / ".legion/temp").exists(), "Nothing temporary is made inside .legion"
     assert not shell.curl_args.exists() or shell.curl_args.read_text(encoding="utf-8") == "", "A checkout run runs no curl"
 
-    # With uv present but no Python 3.12: a preview reports it and never lets uv fetch Python; a run asks first.
+    # With uv present but no compatible Python, a preview reports it and a run asks before downloading it.
     shell.log.unlink()
     shell.extra["FAKE_UV_PYTHON"] = "1"
     code, text = shell.run("--dry-run")
-    assert "Python 3.12 is missing" in text, f"A preview reports Python and never runs uv: {text}"
+    assert "Legion needs Python 3.12.4 or newer" in text, f"A preview reports Python and never runs uv: {text}"
     assert not shell.log.exists(), f"A preview reports Python and never runs uv: {text}"
     if shell.setsid:
         # No controlling terminal, so the question cannot be answered.

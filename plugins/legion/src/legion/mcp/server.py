@@ -9,7 +9,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 import anyio
 import psutil
@@ -19,7 +19,7 @@ from anyio.abc import (
 )
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
@@ -163,10 +163,74 @@ def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
         return MemoryReceipt.model_validate_json(report)
 
 
+def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
+    @server.tool(
+        description="Start a detached member and return its receipt. Repeat an interrupted call with the same ID and inputs.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
+    )
+    async def dispatch(
+        id: DispatchId,
+        account: AccountName,
+        mode: Literal["build", "review"],
+        brief: Path,
+        report: Path,
+        repo: Path,
+        worktree: Path,
+        ctx: Context,
+        model: str | None = None,
+        commit: str | None = None,
+        resume: DispatchId | None = None,
+        expected_minutes: ExpectedMinutes | None = None,
+        task: TaskTitle | None = None,
+        attachments: Annotated[tuple[Path, ...], Field(description="Absolute host paths of files to supply in the member's inbox.")] = (),
+    ) -> Receipt:
+        request = Request(
+            id=id,
+            account=account,
+            mode=mode,
+            brief=brief,
+            report=report,
+            repo=repo,
+            worktree=worktree,
+            model=model,
+            commit=commit,
+            resume=resume,
+            expected_minutes=expected_minutes,
+            task=task,
+            attachments=list(attachments),
+        )
+        dispatch_home = legion_home(home)
+        thread = _request_thread(ctx)
+        updates = 0
+
+        async def notify(progress: int, message: str) -> None:
+            # A cancelled or stalled connection must not stop admission.
+            with anyio.move_on_after(1, shield=True), contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
+                await ctx.report_progress(progress, message=message)
+
+        def copy_progress(message: str) -> None:
+            nonlocal updates
+            updates += 1
+            anyio.from_thread.run(notify, updates, message)
+
+        meta = ctx.request_context.meta
+        progress = copy_progress if meta is not None and meta.progressToken is not None else None
+        # Keep admission running if the caller cancels after the worker starts.
+        return await _finish_in_thread(lambda: start(dispatch_home, request, codex_thread=thread, copy_progress=progress))
+
+    @server.tool(
+        description="Close a finished dispatch after collecting its result. Requires the repository's overseer lease. The journal keeps the closed run.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+    )
+    async def dispatch_close(id: DispatchId, ctx: Context) -> str:
+        _refuse_member("a member cannot close a dispatch")
+        thread = _request_thread(ctx)
+        return await _finish_in_thread(lambda: close_dispatch(legion_home(home), id, codex_thread=thread))
+
+
 def build(home: Optional[Path] = None) -> FastMCP:
     server = FastMCP("legion", log_level="ERROR")
-    # FastMCP disables this SDK validator to permit coercion (including JSON strings
-    # into arrays). Validate the advertised schema before any tool conversion.
+    # FastMCP permits coercion (including JSON strings into arrays) by default.
     server._mcp_server.call_tool(validate_input=True)(server.call_tool)
 
     @server.tool(description="Read Legion status for a repository, with local version and process checks.", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
@@ -188,52 +252,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
             arguments += ["--id", account]
         return TypeAdapter(list[AccountLimits]).validate_json(await _run_cli(arguments, home, budget=CALL_BUDGET + PROBE_SECONDS * len(accounts)))
 
-    @server.tool(
-        description="Start a detached member and return its receipt. Repeat an interrupted call with the same ID and inputs.",
-        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
-    )
-    async def dispatch(
-        id: DispatchId,
-        account: AccountName,
-        mode: Literal["build", "review"],
-        brief: Path,
-        report: Path,
-        repo: Path,
-        worktree: Path,
-        ctx: Context,
-        model: str | None = None,
-        commit: str | None = None,
-        resume: DispatchId | None = None,
-        expected_minutes: ExpectedMinutes | None = None,
-        task: TaskTitle | None = None,
-    ) -> Receipt:
-        request = Request(
-            id=id,
-            account=account,
-            mode=mode,
-            brief=brief,
-            report=report,
-            repo=repo,
-            worktree=worktree,
-            model=model,
-            commit=commit,
-            resume=resume,
-            expected_minutes=expected_minutes,
-            task=task,
-        )
-        dispatch_home = legion_home(home)
-        thread = _request_thread(ctx)
-        # Keep admission running if the caller cancels after the worker starts.
-        return await _finish_in_thread(lambda: start(dispatch_home, request, codex_thread=thread))
-
-    @server.tool(
-        description="Close a finished dispatch after collecting its result. Requires the repository's overseer lease. The journal keeps the closed run.",
-        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
-    )
-    async def dispatch_close(id: DispatchId, ctx: Context) -> str:
-        _refuse_member("a member cannot close a dispatch")
-        thread = _request_thread(ctx)
-        return await _finish_in_thread(lambda: close_dispatch(legion_home(home), id, codex_thread=thread))
+    _add_dispatch_tools(server, home)
 
     async def read_strategy(group: str, action: str, identifier: Optional[str], all_items: bool, repo: Optional[str]) -> dict[str, object]:
         if (action == "show") != (identifier is not None):

@@ -83,7 +83,7 @@ function Test-InstallUv {
 
 function Test-InstallPython {
     param([string]$Uv)
-    & $Uv python find '>=3.12' *> $null
+    & $Uv python find '>=3.12.4' *> $null
     return $LASTEXITCODE -eq 0
 }
 
@@ -184,7 +184,7 @@ function Ensure-InstallUv {
 function Confirm-InstallPython {
     param([string]$Uv, [switch]$DryRun, [switch]$Yes)
     if (Test-InstallPython -Uv $Uv) { return $true }
-    Write-Host 'Python 3.12 is missing. uv can download it for legion.'
+    Write-Host 'Legion needs Python 3.12.4 or newer. uv can download it.'
     if ($DryRun) { return $false }
     if (Confirm-InstallChange -Yes:$Yes -Question 'Download Python with uv now? [y/N]') { return $true }
     Write-Host 'Nothing changed. Run again with -Yes to apply.'
