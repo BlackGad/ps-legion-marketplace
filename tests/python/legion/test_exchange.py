@@ -1,15 +1,270 @@
+import errno
+import hashlib
+import io
+import json
 import os
 import sys
+import tarfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import IO
 
 import pytest
+from dispatch_fakes import reserve
+from test_contained_git import commit_result, git, stage
+from test_contained_git import worktree as worktree_fixture
 
 from legion.core import _exchange_archive, _stop_event
-from legion.services.dispatch import _attachments, _exchange
+from legion.services.dispatch import (
+    _attachments,
+    _contained_git,
+    _exchange,
+    _journal,
+)
 
 LAUNCH_ID = "a" * 32
+worktree = worktree_fixture
+
+
+def result_archive(**files: bytes) -> bytes:
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as outgoing:
+        for name, content in files.items():
+            entry = tarfile.TarInfo(name)
+            entry.size = len(content)
+            outgoing.addfile(entry, io.BytesIO(content))
+    return archive.getvalue()
+
+
+def sealed_result(**artifacts: bytes) -> bytes:
+    manifest = {name: {"size": len(content), "sha256": hashlib.sha256(content).hexdigest()} for name, content in artifacts.items()}
+    return result_archive(**artifacts, **{"result.json": json.dumps({"artifacts": manifest}).encode()})
+
+
+def test_read_result_checks_artifact_hash_and_clears_its_private_folder(tmp_path: Path) -> None:
+    report = b"result"
+    folder = tmp_path / "result"
+    manifest = json.dumps({"artifacts": {"report.md": {"size": len(report), "sha256": hashlib.sha256(report).hexdigest()}}}).encode()
+    with (
+        pytest.raises(_journal.DispatchError, match="does not match"),
+        _exchange.read_result(folder, io.BytesIO(result_archive(**{"report.md": b"forged", "result.json": manifest})), require_manifest=True),
+    ):
+        pytest.fail("the changed report must not escape validation")
+    archive = result_archive(**{"report.md": report, "result.json": manifest})
+    folder.mkdir()
+    (folder / "leftover").write_bytes(b"old result")
+    with _exchange.read_result(folder, io.BytesIO(archive), require_manifest=True) as result:
+        assert result.folder == folder
+        assert sorted(path.name for path in folder.iterdir()) == ["report.md", "result.json"]
+        assert (result.folder / "report.md").read_bytes() == report
+        assert result.metadata == json.loads(manifest)
+    assert not list(tmp_path.iterdir())
+
+
+def test_publish_file_creates_once_and_refuses_other_bytes(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    destination = tmp_path / "report.md"
+    source.write_bytes(b"report")
+    id = "test-result"
+    key = hashlib.sha256(f"{id}/{destination.name}".encode()).hexdigest()[:24]
+    leftover = tmp_path / f".publish-{key}"
+    leftover.mkdir()
+    (leftover / "file").write_bytes(b"partial")
+    _exchange.publish_file(source, destination, root=tmp_path, id=id)
+    assert not leftover.exists()
+    before = destination.stat()
+    _exchange.publish_file(source, destination, root=tmp_path, id=id)
+    after = destination.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    source.write_bytes(b"other")
+    with pytest.raises(_journal.DispatchError, match=f"already exists with other content; move it aside, then legion collect {id}"):
+        _exchange.publish_file(source, destination, root=tmp_path, id=id)
+    assert destination.read_bytes() == b"report"
+
+
+def test_publish_file_explains_when_hard_links_are_unsupported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def unsupported_link(_source: Path, _destination: Path) -> None:
+        raise OSError(errno.ENOTSUP, "filesystem error details")
+
+    source = tmp_path / "source"
+    source.write_bytes(b"report")
+    destination = tmp_path / "report.md"
+    monkeypatch.setattr(os, "link", unsupported_link)
+    with pytest.raises(_journal.DispatchError, match=r"report\.md: its filesystem does not support hard links"):
+        _exchange.publish_file(source, destination, root=tmp_path)
+    assert list(tmp_path.iterdir()) == [source]
+
+
+def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
+    id = "test-result"
+    assert reserve(tmp_path, id, launch={"worker": "worker-a", "remote": "pending"})
+    assert _journal.claim(tmp_path, id, os.getpid(), 1)
+    dest = tmp_path / "wt/.legion/temp"
+    dest.mkdir(parents=True)
+    archive = sealed_result(**{"report.md": b"report", "report.md.last.md": b"fallback", "stdout.tail": b"member stdout", "stderr.tail": b"member stderr"})
+    calls = []
+
+    def receive(stream: IO[bytes]) -> None:
+        calls.append("receive")
+        stream.write(archive)
+
+    def record(result: _exchange.Result) -> bool:
+        assert result.metadata is not None
+        calls.append("record")
+        return _journal.finish(tmp_path, id, os.getpid(), "done", exit_code=0, remote_cleanup=True)
+
+    def discard() -> None:
+        calls.append("discard")
+        if calls.count("discard") == 1:
+            raise ConnectionError("discard reply lost")
+
+    def should_import(_result: _exchange.Result) -> bool:
+        if calls == ["receive"]:
+            raise ConnectionError("interrupted after reading")
+        return False
+
+    def settle() -> str:
+        return _exchange.settle(tmp_path, id, receive=receive, should_import=should_import, record=record, discard=discard)
+
+    with pytest.raises(ConnectionError, match="interrupted after reading"):
+        settle()
+    assert not list(dest.iterdir())
+
+    (dest / "report.md.last.md").write_bytes(b"owner's file")
+    with pytest.raises(_journal.DispatchError, match="other content"):
+        settle()
+    assert calls == ["receive", "receive"]
+    assert (dest / "report.md").read_bytes() == b"report"
+    assert _journal.unsettled(tmp_path) == [id]
+
+    (dest / "report.md.last.md").unlink()
+    with pytest.raises(ConnectionError, match="discard reply lost"):
+        settle()
+    row = _journal.get(tmp_path, id)
+    assert row is not None
+    assert row["state"] == "done"
+    assert json.loads(row["launch"])["remote"] == "cleanup"
+    assert settle() == f"skip: dispatch {id} (already collected)"
+    assert settle() == f"skip: dispatch {id} (already collected)"
+    assert calls == ["receive", "receive", "receive", "record", "discard", "discard"]
+    assert (dest / "report.md.last.md").read_bytes() == b"fallback"
+    assert (dest / "report.md.log.member-stdout").read_bytes() == b"member stdout"
+    assert (dest / "report.md.log.member-stderr").read_bytes() == b"member stderr"
+    assert _journal.unsettled(tmp_path) == []
+
+
+def test_settle_refuses_a_concurrent_attempt_before_accessing_the_result(tmp_path: Path) -> None:
+    id = "test-result"
+    assert reserve(tmp_path, id, launch={"worker": "worker-a", "remote": "pending"})
+    receiving, release = threading.Event(), threading.Event()
+
+    def receive(_stream: IO[bytes]) -> None:
+        receiving.set()
+        assert release.wait(10)
+        raise ConnectionError("transfer interrupted")
+
+    def settle() -> str:
+        return _exchange.settle(tmp_path, id, receive=receive, should_import=lambda _: False, record=lambda _: pytest.fail("recorded"), discard=lambda: pytest.fail("discarded"))
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        attempt = executor.submit(settle)
+        try:
+            assert receiving.wait(10)
+            with pytest.raises(_journal.DispatchError, match=f"dispatch {id} is being collected"):
+                settle()
+        finally:
+            release.set()
+        with pytest.raises(ConnectionError, match="transfer interrupted"):
+            attempt.result()
+
+
+@pytest.mark.integration
+def test_build_settlement_recovers_from_an_interrupted_checkout_and_a_recording_failure(worktree: Path) -> None:
+    home = worktree.parent
+    repo = home / "source repo"
+    dispatched = home / "wt"
+    git(repo, "worktree", "move", str(worktree), str(dispatched))
+    worktree = dispatched
+    target, exchange, guest = stage(worktree)
+    tip = commit_result(guest)
+    bundle = exchange.out / "result.bundle"
+    git(guest, *_contained_git.result_bundle_args(target.commit, str(bundle)))
+    git(worktree, "fetch", "--no-write-fetch-head", str(bundle), _contained_git.RESULT_REF)
+
+    id = "test-result"
+    assert reserve(home, id, repo=repo, launch={"worker": "worker-a", "remote": "pending", "commit": target.commit, "ref": target.ref})
+    assert _journal.claim(home, id, os.getpid(), 1)
+    archive = sealed_result(**{"result.bundle": bundle.read_bytes(), "report.md": b"report"})
+    attempts, discards = [], []
+
+    def receive(stream: IO[bytes]) -> None:
+        stream.write(archive)
+
+    def record(_result: _exchange.Result) -> bool:
+        assert git(worktree, "rev-parse", "HEAD") == tip
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise ConnectionError("interrupted before recording")
+        return _journal.finish(home, id, os.getpid(), "done", exit_code=0, remote_cleanup=True)
+
+    def settle() -> str:
+        return _exchange.settle(home, id, receive=receive, should_import=lambda _: True, record=record, discard=lambda: discards.append(True))
+
+    # The old ref remains when the checkout write succeeds and its process dies before committing the ref.
+    git(worktree, "read-tree", "-m", "-u", target.commit, tip)
+    assert git(worktree, "rev-parse", "HEAD") == target.commit
+    assert git(worktree, "status", "--porcelain") == "M  tracked.txt"
+
+    # An earlier process can also have died with a partially copied bundle in its private directory.
+    key = hashlib.sha256(id.encode()).hexdigest()
+    stale = home / ".legion/run" / f"collect-{key}" / "ix-stale/out"
+    stale.mkdir(parents=True)
+    partial = stale / "result.bundle"
+    partial.write_bytes(b"partial")
+    with pytest.raises(ConnectionError, match="interrupted before recording"):
+        settle()
+    assert _journal.unsettled(home) == [id]
+    assert not discards
+    assert settle() == f"collected: dispatch {id}"
+    assert len(discards) == 1
+    assert not partial.exists()
+    assert git(worktree, "rev-parse", "HEAD") == tip
+    assert not git(worktree, "status", "--porcelain")
+
+
+@pytest.mark.parametrize("residue", ["modified and new", "new only", "owner edit", "staged owner edit"])
+@pytest.mark.integration
+def test_import_checks_all_checkout_residue_before_restoring_it(worktree: Path, residue: str) -> None:
+    target, exchange, guest = stage(worktree)
+    commit_result(guest)
+    tip = commit_result(guest, "new.txt")
+    bundle = exchange.out / "result.bundle"
+    git(guest, *_contained_git.result_bundle_args(target.commit, str(bundle)))
+
+    # Write the actual member bytes without touching the host index.
+    (worktree / "new.txt").write_bytes((guest / "new.txt").read_bytes())
+    tracked = worktree / "tracked.txt"
+    if residue != "new only":
+        tracked.write_bytes((guest / "tracked.txt").read_bytes())
+    if residue in ("owner edit", "staged owner edit"):
+        tracked.write_bytes(b"owner's edit")
+        if residue == "staged owner edit":
+            git(worktree, "add", "tracked.txt")
+            tracked.write_bytes((guest / "tracked.txt").read_bytes())
+        status = git(worktree, "status", "--porcelain")
+        contents = tracked.read_bytes()
+        with pytest.raises(_journal.DispatchError, match=r"clean Git worktree.*tracked\.txt"):
+            _exchange.import_checked(target, bundle)
+        assert git(worktree, "rev-parse", "HEAD") == target.commit
+        assert git(worktree, "status", "--porcelain") == status
+        assert (worktree / "new.txt").read_bytes() == (guest / "new.txt").read_bytes()
+        assert tracked.read_bytes() == contents
+    else:
+        assert _exchange.import_checked(target, bundle) == tip
+        assert git(worktree, "rev-parse", "HEAD") == tip
+        assert not git(worktree, "status", "--porcelain")
 
 
 def test_pack_shared_inputs_for_remote(tmp_path: Path) -> None:

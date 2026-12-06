@@ -2,10 +2,7 @@
 
 import json
 import os
-import shutil
-import stat
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -191,14 +188,14 @@ def _finish_guest(guest: _contained_run.Guest, request: _contained_run.RecordedR
     except SecurityError as error:
         failure = error
     reusable = succeeded and failure is None
-    guest.receive(bundle, clean=reusable)
-    guest.collect(request)
-    if failure is not None:
-        raise failure
-    if bundle:
-        # Separate guest accounts can finish builds on different worktrees together.
-        with _lease.guard(repo, timeout=30):
-            _contained_git.import_result(guest.target, guest.exchange)
+    with guest.receive(bundle, clean=reusable) as result:
+        guest.collect(request, result)
+        if failure is not None:
+            raise failure
+        if bundle:
+            # Separate guest accounts can finish builds on different worktrees together.
+            with _lease.guard(repo, timeout=30):
+                _exchange.import_checked(guest.target, result.folder / _contained_git.RESULT_BUNDLE)
     guest.reusable = reusable
 
 
@@ -207,18 +204,6 @@ def _discard_staging(root: Path, worktree: Path) -> None:
     if not _home.owner_path_safe(root, worktree) or not _home.is_under(_home.resolve_directory(root), _home.resolve_directory(temp)):
         return
     try:
-        shutil.rmtree(root, onexc=partial(_unlink_readonly, root))
-    except OSError:
+        _exchange.remove_scratch(root, worktree)
+    except (DispatchError, OSError):
         print("Could not remove the Contained staging folder from worktree temp.", file=sys.stderr, flush=True)
-
-
-def _unlink_readonly(root: Path, function: Callable[..., object], name: str, error: BaseException) -> None:
-    # Git for Windows leaves read-only objects. Only retry a regular, unlinked file owned by this staging tree.
-    path = Path(name)
-    if sys.platform != "win32" or function is not os.unlink or not isinstance(error, PermissionError) or not _home.owner_path_safe(path, root):
-        raise error
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise error
-    path.chmod(stat.S_IWRITE)
-    path.unlink()

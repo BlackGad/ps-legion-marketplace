@@ -1,23 +1,42 @@
-# Host-side inputs shared by Contained and SSH dispatch.
+# Host-side exchange shared by Contained and SSH dispatch.
 
+import errno
+import hashlib
+import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
-from collections.abc import Mapping
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import IO
 
 import psutil
+from filelock import FileLock, Timeout
 
-from legion.core import _process, _stop_event
+from legion.core import _home, _process, _stop_event
 from legion.core._attachment_inbox import DELIVERY_FAILED
-from legion.core._exchange_archive import INPUT_PACK
+from legion.core._exchange_archive import (
+    ARTIFACT_KEYS,
+    INPUT_PACK,
+    RESULT_BUNDLE,
+    RESULT_KEYS,
+    RESULT_LIMITS,
+    RESULT_MANIFEST,
+)
 from legion.core._run import _native_command, hidden_creation_flags
-from legion.services.dispatch import _attachments, _contained_git
+from legion.services.dispatch import _attachments, _contained_git, _journal
 from legion.services.dispatch._journal import DispatchError
+from legion.services.repository import _lease
+
+STREAM_FILES = {"stdout.tail": ".member-stdout", "stderr.tail": ".member-stderr"}
 
 
 def pack_objects(target: _contained_git.Target, path: Path) -> None:
@@ -128,3 +147,213 @@ def send_archive(
         raise AttachmentTransferStoppedError
     if code:
         raise _attachments.AttachmentError(DELIVERY_FAILED)
+
+
+@dataclass(frozen=True)
+class Result:
+    folder: Path
+    metadata: dict[str, object] | None
+
+
+def _unlink_readonly(root: Path, function: Callable[..., object], name: str, error: BaseException) -> None:
+    # A Git object can be read-only on Windows. Only retry an unlinked regular file in this scratch tree.
+    path = Path(name)
+    if os.name != "nt" or function is not os.unlink or not isinstance(error, PermissionError) or not _home.owner_path_safe(path, root):
+        raise error
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise error
+    path.chmod(stat.S_IWRITE)
+    path.unlink()
+
+
+def remove_scratch(folder: Path, root: Path) -> None:
+    if not _home.is_under(folder, root) or not _home.owner_path_safe(folder, root) or (folder.is_dir() and _home.tree_has_reparse(folder)):
+        raise DispatchError(_home.link_refusal(folder))
+    if folder.exists():
+        shutil.rmtree(folder, onexc=partial(_unlink_readonly, folder))
+
+
+@contextmanager
+def _scratch(folder: Path) -> Iterator[None]:
+    remove_scratch(folder, folder.parent)
+    folder.mkdir(mode=0o700)
+    try:
+        yield
+    finally:
+        remove_scratch(folder, folder.parent)
+
+
+@contextmanager
+def read_result(
+    folder: Path,
+    archive: IO[bytes],
+    *,
+    limits: Mapping[str, int] = RESULT_LIMITS,
+    require_manifest: bool = False,
+) -> Iterator[Result]:
+    with _scratch(folder):
+        sizes: dict[str, int] = {}
+        try:
+            with tarfile.open(fileobj=archive, mode="r|") as incoming:
+                for entry in incoming:
+                    limit = limits.get(entry.name)
+                    if entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or entry.sparse is not None or limit is None or not 0 <= entry.size <= limit or entry.name in sizes:
+                        raise DispatchError("the result archive contains an unexpected or unbounded file")
+                    source = incoming.extractfile(entry)
+                    assert source is not None
+                    with source, (folder / entry.name).open("xb") as target:
+                        shutil.copyfileobj(source, target)
+                    sizes[entry.name] = entry.size
+        except (OSError, ValueError, tarfile.TarError, OverflowError):
+            raise DispatchError("the result archive is unreadable") from None
+        metadata = None
+        if RESULT_MANIFEST in sizes:
+            del sizes[RESULT_MANIFEST]
+            metadata = _read_manifest(folder, sizes)
+        elif require_manifest:
+            raise DispatchError("the result archive is missing result.json")
+        yield Result(folder, metadata)
+
+
+def _read_manifest(folder: Path, sizes: dict[str, int]) -> dict[str, object]:
+    failure = "the result archive does not match result.json"
+    try:
+        metadata = json.loads((folder / RESULT_MANIFEST).read_text(encoding="utf-8"))
+        artifacts = metadata.get("artifacts") if isinstance(metadata, dict) else None
+        if not isinstance(metadata, dict) or not metadata.keys() <= RESULT_KEYS or not isinstance(artifacts, dict) or artifacts.keys() != sizes.keys():
+            raise DispatchError(failure)
+        for name, size in sizes.items():
+            artifact = artifacts[name]
+            if not isinstance(artifact, dict) or artifact.keys() != ARTIFACT_KEYS or type(artifact["size"]) is not int or artifact["size"] != size:
+                raise DispatchError(failure)
+            with (folder / name).open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != artifact.get("sha256"):
+                    raise DispatchError(failure)
+    except (OSError, ValueError, RecursionError):
+        raise DispatchError(failure) from None
+    return metadata
+
+
+def publish_file(source: Path, destination: Path, *, root: Path, id: str | None = None) -> None:
+    if not _home.owner_path_safe(destination, root):
+        raise DispatchError(_home.link_refusal(destination))
+    data = source.read_bytes()
+    key = hashlib.sha256(os.fsencode(f"{id or ''}/{os.path.normcase(destination.name)}")).hexdigest()[:24]
+    folder = destination.parent / f".publish-{key}"
+    if not destination.exists():
+        with _scratch(folder):
+            staged = folder / "file"
+            with staged.open("xb") as outgoing:
+                outgoing.write(data)
+                outgoing.flush()
+                os.fsync(outgoing.fileno())
+            try:
+                os.link(staged, destination)
+            except FileExistsError:
+                pass
+            except OSError as error:
+                if error.errno in (errno.ENOTSUP, errno.ENOSYS, errno.EXDEV) or getattr(error, "winerror", None) in (1, 50):
+                    raise DispatchError(f"cannot publish {destination}: its filesystem does not support hard links") from None
+                raise DispatchError(f"cannot publish {destination}: could not create its hard link") from None
+            else:
+                return
+    else:
+        remove_scratch(folder, root)
+    if _home.owner_path_safe(destination, root) and destination.is_file():
+        with destination.open("rb") as existing:
+            if existing.read(len(data) + 1) == data:
+                return
+    retry = f", then legion collect {id}" if id is not None else ""
+    raise DispatchError(f"{destination} already exists with other content; move it aside{retry}.")
+
+
+def import_checked(target: _contained_git.Target, bundle: Path) -> str:
+    # The bundle is a regular file in the private directory from read_result.
+    if target.ref is None:
+        raise DispatchError("contained reviews do not accept Git results")
+    with tempfile.TemporaryDirectory(dir=bundle.parent, prefix="ix-") as directory:
+        exchange = _contained_git.Exchange(Path(directory))
+        exchange.out.mkdir()
+        staged = exchange.out / RESULT_BUNDLE
+        try:
+            shutil.copyfile(bundle, staged)
+        except OSError:
+            raise DispatchError("contained result needs a bounded regular Git bundle") from None
+        return _contained_git.import_result(target, exchange)
+
+
+@contextmanager
+def settlement_lock(home: Path, id: str) -> Iterator[Path]:
+    directory = _home.run_folder(home)
+    key = hashlib.sha256(id.encode()).hexdigest()
+    path = directory / f"collect-{key}.lock"
+    if not _home.owner_path_safe(path, home):
+        raise DispatchError(_home.link_refusal(path))
+    lock = FileLock(path, timeout=0)
+    try:
+        lock.acquire()
+    except Timeout:
+        raise DispatchError(f"dispatch {id} is being collected; try again shortly.") from None
+    try:
+        yield path.with_suffix("")
+    finally:
+        lock.release()
+
+
+def settle(
+    home: Path,
+    id: str,
+    *,
+    receive: Callable[[IO[bytes]], None],
+    should_import: Callable[[Result], bool],
+    record: Callable[[Result], bool],
+    discard: Callable[[], None],
+) -> str:
+    # The adapter fetches a sealed archive and records the outcome with the pending-to-cleanup transition.
+    # For cleanup retries the adapter only has to confirm discard, including an already absent run.
+    with settlement_lock(home, id) as directory:
+        row = _journal.get(home, id)
+        if row is None:
+            raise DispatchError(f"unknown dispatch {id}")
+        launch = json.loads(row["launch"])
+        phase = launch.get("remote")
+        remove_scratch(directory, directory.parent)
+        skipped = f"skip: dispatch {id} (already collected)"
+        if phase is None:
+            return skipped
+        if phase == "pending":
+            request = json.loads(row["request"])
+            with tempfile.TemporaryFile(dir=directory.parent) as archive:
+                receive(archive)
+                archive.seek(0)
+                with read_result(directory, archive, require_manifest=True) as result:
+                    _apply_result(id, row["mode"], request, launch, result, should_import(result))
+                    if not record(result):
+                        raise DispatchError(f"dispatch {id} changed during collection")
+            recorded = _journal.get(home, id)
+            if recorded is None or json.loads(recorded["launch"]).get("remote") != "cleanup":
+                raise DispatchError(f"dispatch {id} has no recorded outcome for cleanup")
+        elif phase != "cleanup":
+            raise DispatchError(f"dispatch {id} has an invalid remote phase")
+        # The outcome is durable before discard. Only clear cleanup after the transport confirms it.
+        discard()
+        if not _journal.clear_remote(home, id):
+            raise DispatchError(f"dispatch {id} changed during cleanup")
+        return skipped if phase == "cleanup" else f"collected: dispatch {id}"
+
+
+def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mapping[str, str], result: Result, import_build: bool) -> None:
+    worktree = Path(request["worktree"])
+    outputs = {"report.md": request["report"]}
+    if request["fallback"] not in (request["report"], request["stdout"]):
+        outputs["report.md.last.md"] = request["fallback"]
+    outputs.update({name: request["log"] + suffix for name, suffix in STREAM_FILES.items()})
+    for name, destination in outputs.items():
+        source = result.folder / name
+        if source.is_file():
+            publish_file(source, Path(destination), root=worktree, id=id)
+    bundle = result.folder / RESULT_BUNDLE
+    if mode == "build" and import_build and bundle.is_file():
+        with _lease.guard(Path(request["repo"]), timeout=30):
+            import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle)

@@ -349,16 +349,52 @@ def record_quota(home: Path, id: str, runner_pid: int, line: str) -> bool:
 
 
 # running -> a terminal state, only for the runner that holds the claim.
-def finish(home: Path, id: str, runner_pid: int, state: str, *, exit_code: int | None, session_id: str | None = None, reason: str | None = None, checkout: str | None = None) -> bool:
+def finish(
+    home: Path,
+    id: str,
+    runner_pid: int,
+    state: str,
+    *,
+    exit_code: int | None,
+    session_id: str | None = None,
+    reason: str | None = None,
+    checkout: str | None = None,
+    remote_cleanup: bool = False,
+) -> bool:
     if state not in ("done", "failed", "stopped"):
         raise ValueError(f"a runner cannot finish as {state}")
     with _transaction(home) as connection:
         assert connection is not None
         moved = connection.execute(
-            "UPDATE dispatches SET state = ?, ended_at = ?, exit_code = ?, session_id = ?, reason = ?, checkout = ? WHERE id = ? AND state = 'running' AND runner_pid = ?",
-            (state, time.time(), exit_code, session_id, reason, checkout, id, runner_pid),
+            "UPDATE dispatches SET state = ?, ended_at = ?, exit_code = ?, session_id = ?, reason = ?, checkout = ?, "
+            "launch = CASE WHEN ? THEN json_set(launch, '$.remote', 'cleanup') ELSE launch END "
+            "WHERE id = ? AND state = 'running' AND runner_pid = ? AND (NOT ? OR json_extract(launch, '$.remote') = 'pending')",
+            (state, time.time(), exit_code, session_id, reason, checkout, remote_cleanup, id, runner_pid, remote_cleanup),
         )
         return moved.rowcount == 1
+
+
+def clear_remote(home: Path, id: str) -> bool:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return False
+        cleared = connection.execute(
+            "UPDATE dispatches SET launch = json_remove(launch, '$.remote') WHERE id = ? AND json_extract(launch, '$.remote') = 'cleanup'",
+            (id,),
+        )
+    return cleared.rowcount == 1
+
+
+def unsettled(home: Path, *, account: str | None = None, worker: str | None = None) -> list[str]:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return []
+        rows = connection.execute(
+            "SELECT id FROM dispatches WHERE json_extract(launch, '$.remote') IN ('pending', 'cleanup') "
+            "AND (? IS NULL OR json_extract(request, '$.account') = ?) AND (? IS NULL OR json_extract(launch, '$.worker') = ?) ORDER BY requested_at, id",
+            (account, account, worker, worker),
+        ).fetchall()
+    return [row["id"] for row in rows]
 
 
 def record_update_stop(home: Path, dispatch: Dispatch) -> None:
