@@ -1078,6 +1078,15 @@ def guardian_notify(context: click.Context, brief: Path, what: Literal["farewell
     _report_lines(context, send, (_conduct.ConductError, GuardianStateError, SettingsError, OSError, ValueError))
 
 
+@main.command("_remote", hidden=True, context_settings={"ignore_unknown_options": True, "help_option_names": []})
+@click.argument("words", nargs=-1, type=click.UNPROCESSED)
+@click.pass_context
+def remote_command(context: click.Context, words: tuple[str, ...]) -> None:
+    from legion.services.workers._remote import main as worker_main
+
+    context.exit(worker_main(words, home=context.meta["session_home"]))
+
+
 @main.command("_dispatch-run", hidden=True)
 @click.argument("dispatch_id")
 @click.pass_context

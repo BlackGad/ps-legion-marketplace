@@ -13,37 +13,62 @@ from typing import IO
 from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX, portable_name
 
 INPUT_PACK = "input.pack"
+INPUT_BRIEF = "brief.md"
+INPUT_LAUNCH = "launch.json"
+EXCHANGE_PROTOCOL = 1
+VERBS = (
+    ("hello", ("protocol",)),
+    ("enroll", ("protocol",)),
+    ("account", ("protocol", "identity", "account")),
+    ("account-add", ("protocol", "identity", "account", "tool")),
+    ("account-remove", ("protocol", "identity", "account")),
+    ("signin", ("protocol", "identity", "account")),
+    ("probe", ("protocol", "identity", "account")),
+    ("stage", ("protocol", "identity", "token", "commit")),
+    ("start", ("protocol", "identity", "token", "account")),
+    ("state", ("protocol", "identity", "token")),
+    ("result", ("protocol", "identity", "token")),
+    ("stop", ("protocol", "identity", "token")),
+    ("discard", ("protocol", "identity", "token")),
+    ("progress", ("protocol", "identity", "token")),
+)
+INPUT_MEMBERS = (INPUT_BRIEF, INPUT_PACK, INPUT_LAUNCH, f"{INBOX}/<name>")
+RESULT_MEMBERS = ("report.md", "report.md.last.md", "stdout.tail", "stderr.tail", "result.bundle")
+# Exit is an integer or null. Stopped is boolean. Session and hit are strings or null.
+# Ended is an ISO-8601 UTC string. Artifacts map member names to a byte count and SHA-256 hex.
+RESULT_KEYS = frozenset({"exit", "stopped", "session", "hit", "ended", "artifacts"})
+ARTIFACT_KEYS = frozenset({"size", "sha256"})
 RESULT_BRANCH = "legion-result"
 MAX_REPORT_BYTES = 8 * 1024 * 1024
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 
 
-def git(repo: Path, *args: str, stdin: IO[bytes] | int = subprocess.DEVNULL) -> None:
+def git(repo: Path, *args: str, stdin: IO[bytes] | int = subprocess.DEVNULL, stderr: int | None = None) -> None:
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", GIT_NO_REPLACE_OBJECTS="1")
     command = ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "-c", "core.longpaths=true", *args]
-    subprocess.run(command, env=env, stdin=stdin, stdout=subprocess.DEVNULL, check=True)
+    subprocess.run(command, env=env, stdin=stdin, stdout=subprocess.DEVNULL, stderr=stderr, check=True)
 
 
-def build_repository(root: Path, commit: str) -> None:
+def build_repository(root: Path, commit: str, *, stderr: int | None = None) -> None:
     if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit):
         raise ValueError("invalid admitted commit")
     repo = root / "repo"
     repo.mkdir()
     object_format = "sha1" if len(commit) == 40 else "sha256"
-    git(repo, "init", "--quiet", "--template=", f"--object-format={object_format}")
+    git(repo, "init", "--quiet", "--template=", f"--object-format={object_format}", stderr=stderr)
     with (root / INPUT_PACK).open("rb") as pack:
-        git(repo, "index-pack", "--stdin", stdin=pack)
+        git(repo, "index-pack", "--stdin", stdin=pack, stderr=stderr)
     (repo / ".git" / "shallow").write_text(f"{commit}\n", encoding="ascii", newline="\n")
-    git(repo, "switch", "--quiet", "--create", RESULT_BRANCH, commit)
+    git(repo, "switch", "--quiet", "--create", RESULT_BRANCH, commit, stderr=stderr)
 
 
 def unpack_input(root: Path, source: IO[bytes], *, launch: bool = False) -> None:
     # Both receivers create the run directory exclusively before unpacking.
     inbox = root / INBOX
-    required = {"brief.md", INPUT_PACK}
+    required = {INPUT_BRIEF, INPUT_PACK}
     if launch:
-        required.add("launch.json")
+        required.add(INPUT_LAUNCH)
     try:
         with tarfile.open(fileobj=source, mode="r|") as incoming:
             seen = set()
