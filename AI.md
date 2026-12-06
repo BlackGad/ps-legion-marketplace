@@ -70,7 +70,7 @@ A limit snapshot has `state` (`current`, `historical` or `unknown`), `observed_a
 | `legion worker remove <worker>` | Removes the local enrollment once its accounts are removed. |
 | `legion worker signin <worker> --account <id>` | Opens the matching worker account's tool for interactive sign-in. |
 | `legion add <tool> --id <id> --worker <worker> [--yes]` | Plans or applies adding or adopting a stock Claude Code or Codex account on the worker. |
-| `legion collect <id> [--abandon]` | Requires the dispatch repository's lease. Exit 0 settled or abandoned, 1 refused, 4 worker unreachable, 5 still active. Codex CLI uses `CODEX_THREAD_ID`. Ask the owner before abandoning. |
+| `legion collect <id> [--abandon]` | Requires the dispatch repository's lease. Exit 0 settled or abandoned, 1 refused, 4 worker unreachable, 5 still active. Codex CLI uses `CODEX_THREAD_ID`. Ask the owner before abandoning. Recorded abandonment releases the reservations and forgoes later results, even if worker cleanup is unconfirmed. |
 | `legion progress <id>` | Reads the available tail of a remote run's member output. |
 | `legion lock-toolchain` | Owner command from the host repository root. Records the reviewed Contained recipe or the stock selection. Exits 0 on lock or skip and 1 on refusal. [Owner workflow](docs/reference.md#contained-toolchain) |
 | `legion forget-container <id> --engine-gone` | Owner command for a permanently lost Docker engine and its containers. Clears the named terminal dispatch's cleanup or idle container record after its runner exits and its startup or cleanup lock is free. |

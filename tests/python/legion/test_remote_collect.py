@@ -64,7 +64,8 @@ elif verb == 'discard':
         if (run / 'discard-journal').exists():
             home = Path((run / 'discard-journal').read_text())
             row = _journal.get(home, 'task-1')
-            assert json.loads(row['launch'])['remote'] == 'abandon'
+            assert json.loads(row['launch'])['remote_outcome'] == 'abandoned'
+            assert not _journal.unsettled(home)
         shutil.rmtree(run)
         print('discarded')
     else:
@@ -213,33 +214,23 @@ def test_abandon_preserves_the_result_when_stop_reports_sealed(bench: Bench) -> 
     assert bench.collect() == f"collected: dispatch {ID}"
 
 
-def test_abandon_records_the_decision_before_retrying_discard(bench: Bench) -> None:
+@pytest.mark.parametrize("marker", ["drop-request-discard", "drop-reply-discard"])
+def test_abandon_is_final_when_discard_is_unconfirmed(bench: Bench, marker: str) -> None:
     bench.claim("lost")
     bench.state("unknown")
     (bench.run / "discard-journal").write_text(str(bench.home), encoding="utf-8")
-    bench.workers.mark("drop-reply-discard")
+    bench.workers.mark(marker)
     assert bench.collect(abandon=True) == f"abandoned: dispatch {ID}; remote cleanup not confirmed"
-    assert not bench.run.exists()
-    assert json.loads(bench.row()["launch"])["remote"] == "abandon"
-    (bench.workers.state / "drop-reply-discard").unlink()
-
-    assert bench.collect() == f"abandoned: dispatch {ID}; remote cleanup done"
+    assert _journal.worktree_conflict(bench.home, "wt", "build") is None
+    assert _journal.reserved_outputs(bench.home) == set()
+    if marker == "drop-request-discard":
+        bench.seal()
+    else:
+        assert not bench.run.exists()
     assert bench.collect() == f"skip: dispatch {ID} (already abandoned)"
-    assert bench.verbs().count("discard") == 2
-
-
-def test_a_result_sealed_after_an_unconfirmed_abandon_can_still_be_collected(bench: Bench) -> None:
-    bench.claim("lost")
-    bench.state("unknown")
-    bench.workers.mark("drop-request-discard")
-    assert bench.collect(abandon=True) == f"abandoned: dispatch {ID}; remote cleanup not confirmed"
-    bench.seal()
-    (bench.workers.state / "drop-request-discard").unlink()
-
-    with pytest.raises(_remote_run.CollectError, match=f"has a result ready; run legion collect {ID}"):
-        bench.collect(abandon=True)
-    assert bench.collect() == f"collected: dispatch {ID}"
-    assert (bench.output / "report.md").read_bytes() == b"sealed report"
+    assert bench.collect(abandon=True) == f"skip: dispatch {ID} (already abandoned)"
+    assert bench.verbs() == ["stop", "discard"]
+    assert not list(bench.output.iterdir())
 
 
 def test_a_cleared_pre_staging_failure_reports_failed(bench: Bench) -> None:

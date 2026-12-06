@@ -327,22 +327,27 @@ def collect_result(home: Path, id: str, *, runner_pid: int, stopped: bool = Fals
         return _settle(home, id, directory, row, runner_pid=runner_pid, stopped=stopped)
 
 
-def _abandon(home: Path, id: str, remote: RemoteRun, *, retry: bool, can_discard: bool) -> str:
-    if not retry and not _journal.abandon_remote(home, id):
-        raise DispatchError(f"dispatch {id} changed during abandonment")
-
-    unconfirmed = f"abandoned: dispatch {id}; remote cleanup not confirmed"
-    if not can_discard:
-        if not retry and not _journal.finish_abandon(home, id, confirmed=False):
-            raise DispatchError(f"dispatch {id} changed during abandonment")
-        return unconfirmed
+def _abandon(home: Path, id: str, remote: RemoteRun, row: _journal.Row) -> str:
     try:
-        remote.discard()
+        stopped = remote.stop()
     except CollectError:
-        return unconfirmed
-    if not _journal.finish_abandon(home, id, confirmed=True):
+        stopped = None
+    if stopped == "sealed":
+        raise CollectError(f"dispatch {id} has a result ready; run legion collect {id}")
+
+    reason = ". ".join(filter(None, (row["reason"], "abandoned by the owner")))
+    if not _journal.abandon_remote(home, id, f"{reason}; remote cleanup not confirmed"):
         raise DispatchError(f"dispatch {id} changed during abandonment")
-    return f"abandoned: dispatch {id}; remote cleanup done"
+    if stopped is not None:
+        try:
+            remote.discard()
+        except CollectError:
+            pass
+        else:
+            if not _journal.confirm_abandon_cleanup(home, id, f"{reason}; remote cleanup done"):
+                raise DispatchError(f"dispatch {id} changed during abandonment")
+            return f"abandoned: dispatch {id}; remote cleanup done"
+    return f"abandoned: dispatch {id}; remote cleanup not confirmed"
 
 
 def collect(home: Path, id: str, *, abandon: bool = False, codex_thread: str | None = None) -> str:
@@ -362,7 +367,7 @@ def collect(home: Path, id: str, *, abandon: bool = False, codex_thread: str | N
             raise CollectError(running, exit_code=5)
         if phase is None:
             return _exchange.settlement_status(id, row)
-        if phase in ("pending", "abandon") and row["state"] not in ("lost", "stopped"):
+        if phase == "pending" and row["state"] not in ("lost", "stopped"):
             raise CollectError(f"dispatch {id} has an invalid remote phase or state.")
         if phase == "pending" and not abandon:
             state = remote.state()
@@ -373,14 +378,6 @@ def collect(home: Path, id: str, *, abandon: bool = False, codex_thread: str | N
 
         with _lease.guard(repo):
             _require_lease(repo, codex_thread, "collect")
-            if phase == "abandon" or (phase == "pending" and abandon):
-                try:
-                    stopped = remote.stop()
-                except CollectError:
-                    stopped = None
-                if stopped == "sealed":
-                    if not abandon:
-                        return _settle(home, id, directory, row)
-                    raise CollectError(f"dispatch {id} has a result ready; run legion collect {id}")
-                return _abandon(home, id, remote, retry=phase == "abandon", can_discard=stopped is not None)
+            if phase == "pending" and abandon:
+                return _abandon(home, id, remote, row)
             return _settle(home, id, directory, row)

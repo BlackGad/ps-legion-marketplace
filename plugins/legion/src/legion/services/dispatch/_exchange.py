@@ -302,15 +302,7 @@ def settlement_lock(home: Path, id: str) -> Iterator[Path]:
 
 def settlement_status(id: str, row: _journal.Row) -> str:
     launch = json.loads(row["launch"])
-    outcome = launch.get("remote_outcome")
-    if outcome is None:
-        # Rows written before the outcome was stored still have their terminal evidence.
-        if "abandoned by the owner; remote cleanup" in (row["reason"] or ""):
-            outcome = "abandoned"
-        elif row["exit_code"] is not None or row["state"] == "done":
-            outcome = "collected"
-        else:
-            outcome = row["state"]
+    outcome = launch.get("remote_outcome", row["state"])
     label = f"already {outcome}" if outcome in ("collected", "abandoned") else outcome
     return f"skip: dispatch {id} ({label})"
 
@@ -332,7 +324,7 @@ def settle(
     remove_scratch(directory, directory.parent)
     if phase is None:
         return settlement_status(id, row)
-    if phase in ("pending", "abandon"):
+    if phase == "pending":
         request = json.loads(row["request"])
         with tempfile.TemporaryFile(dir=directory.parent) as archive:
             receive(archive)

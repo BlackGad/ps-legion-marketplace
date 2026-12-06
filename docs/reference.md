@@ -496,7 +496,7 @@ The runner normally collects automatically. If a run is still unsettled, its rep
 
 Legion validates the sealed archive and checks any eligible build commits before importing. Output files publish by atomic hard link into absent destinations. Identical existing bytes can be reused. If other bytes are present, move the file aside and retry. If the admitted checkout is dirty, Legion lists the dirty paths. Inspect them, preserve any edits you need, and restore a clean checkout before retrying. A clean checkout already at the checked result tip is reused. After the outcome is recorded, a cleanup retry only discards the worker's run folder and clears the remaining obligation.
 
-If the outcome cannot be recovered, the owner can approve `legion collect <id> --abandon`. Legion attempts to stop the run and discard it, reports whether cleanup was confirmed, and directs you to ordinary collection if a sealed result is available. A discard that could have happened without a reply can leave cleanup pending for retry. The worktree and output paths stay reserved while settlement is pending. Once it clears, close the run with MCP `dispatch_close`.
+If the outcome cannot be recovered, the owner can approve `legion collect <id> --abandon`. If stop reports a sealed result, Legion directs you to collect it. Otherwise it records your decision, releases the worktree and outputs, and attempts discard if stop answered. Giving up is final even if the worker seals a result later. If cleanup is unconfirmed, you may need to remove the named run’s files on the worker. Close the dispatch with MCP `dispatch_close`.
 
 ## Files and folders
 
