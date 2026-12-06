@@ -196,7 +196,7 @@ def test_settle_refuses_a_concurrent_attempt_before_accessing_the_result(tmp_pat
 
 
 @pytest.mark.integration
-def test_build_settlement_recovers_from_an_interrupted_checkout_and_a_recording_failure(worktree: Path) -> None:
+def test_build_settlement_refuses_an_interrupted_checkout_and_reuses_a_recorded_tip(worktree: Path) -> None:
     home = worktree.parent
     repo = home / "source repo"
     dispatched = home / "wt"
@@ -232,6 +232,20 @@ def test_build_settlement_recovers_from_an_interrupted_checkout_and_a_recording_
     assert git(worktree, "rev-parse", "HEAD") == target.commit
     assert git(worktree, "status", "--porcelain") == "M  tracked.txt"
 
+    (worktree / "owner.txt").write_bytes(b"owner edit")
+    with pytest.raises(_journal.DispatchError, match="clean Git worktree") as refused:
+        settle()
+    assert "owner.txt" in str(refused.value)
+    assert "tracked.txt" in str(refused.value)
+    assert git(worktree, "rev-parse", "HEAD") == target.commit
+    assert git(worktree, "diff", "--cached", "--name-only") == "tracked.txt"
+    assert (worktree / "tracked.txt").read_bytes() == (guest / "tracked.txt").read_bytes()
+    assert (worktree / "owner.txt").read_bytes() == b"owner edit"
+    assert not attempts
+    assert not discards
+    (worktree / "owner.txt").unlink()
+    git(worktree, "restore", "--source=HEAD", "--staged", "--worktree", "tracked.txt")
+
     # An earlier process can also have died with a partially copied bundle in its private directory.
     key = hashlib.sha256(id.encode()).hexdigest()
     stale = home / ".legion/run" / f"collect-{key}" / "ix-stale/out"
@@ -247,39 +261,6 @@ def test_build_settlement_recovers_from_an_interrupted_checkout_and_a_recording_
     assert not partial.exists()
     assert git(worktree, "rev-parse", "HEAD") == tip
     assert not git(worktree, "status", "--porcelain")
-
-
-@pytest.mark.parametrize("residue", ["modified and new", "new only", "owner edit", "staged owner edit"])
-@pytest.mark.integration
-def test_import_checks_all_checkout_residue_before_restoring_it(worktree: Path, residue: str) -> None:
-    target, exchange, guest = stage(worktree)
-    commit_result(guest)
-    tip = commit_result(guest, "new.txt")
-    bundle = exchange.out / "result.bundle"
-    git(guest, *_contained_git.result_bundle_args(target.commit, str(bundle)))
-
-    # Write the actual member bytes without touching the host index.
-    (worktree / "new.txt").write_bytes((guest / "new.txt").read_bytes())
-    tracked = worktree / "tracked.txt"
-    if residue != "new only":
-        tracked.write_bytes((guest / "tracked.txt").read_bytes())
-    if residue in ("owner edit", "staged owner edit"):
-        tracked.write_bytes(b"owner's edit")
-        if residue == "staged owner edit":
-            git(worktree, "add", "tracked.txt")
-            tracked.write_bytes((guest / "tracked.txt").read_bytes())
-        status = git(worktree, "status", "--porcelain")
-        contents = tracked.read_bytes()
-        with pytest.raises(_journal.DispatchError, match=r"clean Git worktree.*tracked\.txt"):
-            _exchange.import_checked(target, bundle)
-        assert git(worktree, "rev-parse", "HEAD") == target.commit
-        assert git(worktree, "status", "--porcelain") == status
-        assert (worktree / "new.txt").read_bytes() == (guest / "new.txt").read_bytes()
-        assert tracked.read_bytes() == contents
-    else:
-        assert _exchange.import_checked(target, bundle) == tip
-        assert git(worktree, "rev-parse", "HEAD") == tip
-        assert not git(worktree, "status", "--porcelain")
 
 
 def test_pack_shared_inputs_for_remote(tmp_path: Path) -> None:
