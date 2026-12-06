@@ -26,7 +26,7 @@ For each task, give its fixed number in plan order, dependencies and lane, owned
 
 ## Stages
 
-Give each remaining stage its expected wall minutes, counting parallel lanes, as the [pace check](../../SKILL.md#pace-check) asks.
+Give each remaining stage a rough expected wall time, counting parallel lanes.
 
 ## Dry-run rulings and self-review
 
