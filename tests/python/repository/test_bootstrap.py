@@ -153,6 +153,7 @@ def uv_words(result: Result) -> list[str]:
     return [line[3:] for line in result.lines if line.startswith("uv:")]
 
 
+@pytest.mark.integration
 def test_bootstrap_parses_and_stays_plain(runtime: str) -> None:
     # Parsed by each PowerShell: Windows PowerShell 5.1 must accept install.ps1 as written.
     command = "$e = $null; $null = [Management.Automation.Language.Parser]::ParseFile($env:BOOTSTRAP, [ref]$null, [ref]$e); $e.Count"
@@ -165,6 +166,7 @@ def test_bootstrap_parses_and_stays_plain(runtime: str) -> None:
     assert not re.search(r"\?\?|\?\.|\s\?\s", text), "install.ps1 uses no PowerShell 7 syntax"
 
 
+@pytest.mark.integration
 def test_bootstrap_arguments(pwsh_path: Path, scratch: Scratch) -> None:
     result = scratch.run(str(pwsh_path), "arguments")
     assert result.exit_code == 0, result.text
@@ -176,6 +178,7 @@ def test_bootstrap_arguments(pwsh_path: Path, scratch: Scratch) -> None:
     assert result.value("default") == f"--home|{result.value('home')}|install"
 
 
+@pytest.mark.integration
 def test_bootstrap_hands_over_to_uv(runtime: str, scratch: Scratch) -> None:
     result = scratch.run(runtime, "checkout")
     assert result.exit_code == 0, result.text
@@ -192,6 +195,7 @@ def test_bootstrap_hands_over_to_uv(runtime: str, scratch: Scratch) -> None:
     assert "exit=3" in result.lines, f"uv's exit code is the bootstrap's: {result.text}"
 
 
+@pytest.mark.integration
 def test_bootstrap_downloads_the_right_branch(pwsh_path: Path, scratch: Scratch) -> None:
     runtime = str(pwsh_path)
     for mode, branch in (("remote", "stable"), ("remote-main", "main")):
@@ -206,6 +210,7 @@ def test_bootstrap_downloads_the_right_branch(pwsh_path: Path, scratch: Scratch)
     assert not result.like("uv:run"), "uv never runs after a failed download"
 
 
+@pytest.mark.integration
 def test_remote_bootstrap_dry_run(runtime: str, scratch: Scratch) -> None:
     result = scratch.run(runtime, "remote-dry-run", uv_on_path=False)
     assert result.exit_code == 0, result.text
@@ -281,6 +286,7 @@ class Console:
         return self.pending.decode("utf-8").splitlines()
 
 
+@pytest.mark.integration
 def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch) -> None:
     unicode_text = "Updating… ✔ →"
     unicode_file = scratch.root / "utf8.txt"
@@ -324,6 +330,7 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch) -> No
                 stream.close()
 
 
+@pytest.mark.integration
 @WINDOWS_ONLY
 @pytest.mark.parametrize(("mode", "writes"), [("encoding-set-error", 1), ("encoding-restore-error", 2)])
 def test_bootstrap_tolerates_unavailable_console_encoding(runtime: str, scratch: Scratch, mode: str, writes: int) -> None:
@@ -333,11 +340,13 @@ def test_bootstrap_tolerates_unavailable_console_encoding(runtime: str, scratch:
     assert "tempLeft=0" in result.lines, "Cleanup still runs"
 
 
+@pytest.mark.integration
 def test_bootstrap_downloads_only_over_https(pwsh_path: Path, scratch: Scratch) -> None:
     result = scratch.run(str(pwsh_path), "http-refused")
     assert "refused=True" in result.lines, f"A plain HTTP address is refused: {result.text}"
 
 
+@pytest.mark.integration
 def test_bootstrap_home_and_purge(pwsh_path: Path, scratch: Scratch) -> None:
     runtime = str(pwsh_path)
     result = scratch.run(runtime, "default-home")
@@ -352,6 +361,7 @@ def test_bootstrap_home_and_purge(pwsh_path: Path, scratch: Scratch) -> None:
     assert "tempLeft=0" in result.lines, f"The project environment is removed afterwards: {result.text}"
 
 
+@pytest.mark.integration
 def test_bootstrap_python_prerequisite(pwsh_path: Path, scratch: Scratch) -> None:
     runtime = str(pwsh_path)
     result = scratch.run(runtime, "no-python-dry")
@@ -369,6 +379,7 @@ def test_bootstrap_python_prerequisite(pwsh_path: Path, scratch: Scratch) -> Non
     assert "lastExit=0" in result.lines, "Successful hand-over clears a preceding failure code"
 
 
+@pytest.mark.integration
 def test_bootstrap_obtains_uv_first(pwsh_path: Path, scratch: Scratch) -> None:
     runtime = str(pwsh_path)
     result = scratch.run(runtime, "uv-missing-dry", uv_on_path=False)
@@ -409,6 +420,7 @@ def test_bootstrap_obtains_uv_first(pwsh_path: Path, scratch: Scratch) -> None:
     assert len(result.like("found=*uv*")) == 1, f"uv is found in its own folder: {result.text}"
 
 
+@pytest.mark.integration
 def test_bootstrap_cleanup_with_missing_uv_keeps_home_clean(pwsh_path: Path, scratch: Scratch) -> None:
     retained = 0
     for mode in ("uv-missing-uninstall", "uv-missing-purge"):

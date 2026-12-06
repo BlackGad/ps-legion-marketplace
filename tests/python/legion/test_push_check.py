@@ -34,6 +34,7 @@ def check(repo: Path, *args: str, base: str = "base") -> Result:
     return CliRunner().invoke(main, ["check", "push", "--repo", str(repo), "--base", base, *args], catch_exceptions=False)
 
 
+@pytest.mark.integration
 def test_push_check_accepts_clean_range(repo: Path, tmp_path: Path) -> None:
     head = commit(repo, "Explain Co-Authored-By: trailers\n\nExamples can mention Generated with in prose.")
     body = tmp_path / "body.md"
@@ -47,6 +48,7 @@ def test_push_check_accepts_clean_range(repo: Path, tmp_path: Path) -> None:
     assert body.read_text(encoding="utf-8") == "This PR updates our Generated with documentation.\n"
 
 
+@pytest.mark.integration
 def test_push_check_reports_all_commit_findings(repo: Path) -> None:
     trailer = commit(repo, "Change one\n\nCo-Authored-By: Example <example@example.invalid>\nco-authored-by: Another <another@example.invalid>")
     footer = commit(repo, "Change two\n\n🤖 Generated with an example tool")
@@ -62,6 +64,7 @@ def test_push_check_reports_all_commit_findings(repo: Path) -> None:
     assert any(author in line and "user.email" in line for line in lines)
 
 
+@pytest.mark.integration
 def test_push_check_reports_pr_body_footer(repo: Path, tmp_path: Path) -> None:
     body = tmp_path / "body.md"
     body.write_text("Summary\n\nGenerated with an example tool\n\n🤖 Generated with another tool\n", encoding="utf-8-sig")
@@ -75,6 +78,7 @@ def test_push_check_reports_pr_body_footer(repo: Path, tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("base", ["missing", "--all", "base..HEAD"])
 def test_push_check_rejects_invalid_base(repo: Path, base: str) -> None:
     result = check(repo, base=base)
@@ -83,6 +87,7 @@ def test_push_check_rejects_invalid_base(repo: Path, base: str) -> None:
     assert "Cannot resolve the base commit" in result.output
 
 
+@pytest.mark.integration
 def test_push_check_requires_configured_email(repo: Path) -> None:
     commit(repo, "Change")
     git(repo, "config", "--unset", "user.email")

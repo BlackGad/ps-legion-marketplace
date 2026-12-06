@@ -79,6 +79,7 @@ def open_runs(home: Path, repo: Path) -> None:
         db.execute("UPDATE dispatches SET state = 'done' WHERE id = 'build-b'")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("key", COMMANDS)
 def test_stop_blocks_with_every_run_that_needs_the_overseer(tmp_path: Path, key: str) -> None:
     tool, event = TOOLS[key]
@@ -87,6 +88,7 @@ def test_stop_blocks_with_every_run_that_needs_the_overseer(tmp_path: Path, key:
     assert decision(run_command(key, home, repo, event)) == {"decision": "block", "reason": "Wait on run build-a and collect run build-b."}
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("key", COMMANDS)
 def test_stop_allows_when_nothing_needs_the_overseer(tmp_path: Path, key: str) -> None:
     tool, event = TOOLS[key]
@@ -94,6 +96,7 @@ def test_stop_allows_when_nothing_needs_the_overseer(tmp_path: Path, key: str) -
     assert decision(run_command(key, home, repo, event)) == {}
 
 
+@pytest.mark.integration
 def test_stop_allows_for_members_a_second_stop_and_other_events(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
@@ -110,6 +113,7 @@ def test_stop_allows_for_members_a_second_stop_and_other_events(tmp_path: Path) 
     assert decision(run_command("command", home, repo, {**STOP, "agent_id": "agent-1"})) == {}
 
 
+@pytest.mark.integration
 def test_stop_allows_a_launch_marked_for_shutdown(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
@@ -117,6 +121,7 @@ def test_stop_allows_a_launch_marked_for_shutdown(tmp_path: Path) -> None:
     assert decision(run_command("command", home, repo, STOP)) == {}
 
 
+@pytest.mark.integration
 def test_stop_needs_a_launch_receipt_for_this_repository(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path, receipt_repo=tmp_path / "elsewhere")
     open_runs(home, repo)
@@ -125,12 +130,14 @@ def test_stop_needs_a_launch_receipt_for_this_repository(tmp_path: Path) -> None
     assert decision(run_command("command", home, repo, STOP)) == {}
 
 
+@pytest.mark.integration
 def test_stop_allows_when_startup_and_input_spent_the_budget(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
     assert decision(run_command("command", home, repo, STOP, delay=3.6)) == {}
 
 
+@pytest.mark.integration
 def test_stop_allows_without_this_sessions_lease(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path, Lease("claude", "claude-a", "b" * 32))
     open_runs(home, repo)
@@ -142,6 +149,7 @@ def test_stop_allows_without_this_sessions_lease(tmp_path: Path) -> None:
     assert decision(run_command("command", home, repo, STOP)) == {}
 
 
+@pytest.mark.integration
 def test_stop_checks_the_codex_thread(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path, Lease("codex", "codex-a", LAUNCH, "thread-1"))
     open_runs(home, repo)
@@ -150,6 +158,7 @@ def test_stop_checks_the_codex_thread(tmp_path: Path) -> None:
     assert decision(run_command("command", home, repo, STOP)) == {}
 
 
+@pytest.mark.integration
 def test_stop_allows_when_the_journal_cannot_be_read(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path)
     (home / ".legion").mkdir(parents=True, exist_ok=True)
@@ -157,6 +166,7 @@ def test_stop_allows_when_the_journal_cannot_be_read(tmp_path: Path) -> None:
     assert decision(run_command("command", home, repo, STOP)) == {}
 
 
+@pytest.mark.integration
 def test_stop_allows_for_input_that_is_not_json(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)

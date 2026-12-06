@@ -1,7 +1,6 @@
 # The worker keeps the requesting Legion runtime available through shutdown, update and resume.
 
 import json
-import math
 import mmap
 import os
 import re
@@ -30,6 +29,7 @@ from legion.core import (
 )
 from legion.core._apply import Plan, Step, apply
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
+from legion.core._settings_models import Channel
 from legion.services.channels import _channel, _overseer
 from legion.services.channels._overseer import HANDOFF, RESULT
 from legion.services.installation import _uv_tool
@@ -40,7 +40,6 @@ WORKER_ERROR = Path(".legion/temp/self-update.err")
 START_FAILURE = "Legion self-update failed before stopping the overseer. Read the saved handoff and check the update log."
 ERRORS = (*_lifecycle.ERRORS, _channel.ChannelError, _overseer.OverseerError, _repository.RepositoryError, _lease.LeaseError, psutil.Error, ValueError)
 SW_SHOWMINNOACTIVE = 7  # Windows: show minimized, keep the active window
-COMMAND_SECONDS = 180.0
 PREVIEW_SECONDS = 90.0
 LEASE_SECONDS = 90.0
 TELEGRAM_SECONDS = 30.0
@@ -96,19 +95,6 @@ class OtherSessionsError(ValueError):
 
 class RelaunchError(Exception):
     pass
-
-
-# Keep the tool name and its operation; the executable's folder would dominate the line.
-def _short(words: Sequence[str]) -> str:
-    return f"{Path(words[0]).stem} {' '.join(words[1:])}"
-
-
-def _timeout(default: float) -> float:
-    try:
-        seconds = float(os.environ.get("LEGION_SELF_UPDATE_TIMEOUT", default))
-    except ValueError:
-        return default
-    return seconds if math.isfinite(seconds) and seconds > 0 else default
 
 
 def _source(source: str) -> str:
@@ -172,14 +158,10 @@ def request(home: Path, source: str, ref: str, session_id: str | None, *, source
     uv = _uv_tool.find_uv()
     if uv is None:
         raise ValueError(_uv_tool.UV_MISSING)
-    click.echo("Checking installed tools for changes...")
-
-    def checked(words: Sequence[str], result: _run.RunResult | None) -> None:
-        if result is not None and not result.timed_out:
-            click.echo(f"checked: {_short(words)}")
+    click.echo(_lifecycle.CHECKING_TOOLS)
 
     try:
-        with _lifecycle.saved_path(), _run.bound_commands(_timeout(COMMAND_SECONDS), checked, _timeout(PREVIEW_SECONDS)):
+        with _lifecycle.saved_path(), _lifecycle.checked_commands(total_seconds=_lifecycle.update_timeout(PREVIEW_SECONDS)):
             preview = _lifecycle.plan(home, "update", source=source, source_explicit=source_explicit, ref=ref, dry_run=True, self_update=True)
             installed = _uv_tool.running_from_tool(uv) if preview.steps else False
     except _run.CommandTimeoutError:
@@ -276,6 +258,10 @@ def _write_result(repo: Path, line: str, details: str = "") -> None:
             time.sleep(0.025)
 
 
+def failure_recipients(rows: Sequence[Channel], saved_channels: Sequence[str], guardian: str) -> list[Channel]:
+    return [row for row in rows if row.id in saved_channels and row.guardian == guardian and row.kind == "telegram"]
+
+
 def _report_failure(home: Path, repo: Path, channels: list[str], guardian: str, line: str, details: str = "") -> None:
     with suppress(OSError, ValueError):
         _write_result(repo, line, details)
@@ -285,16 +271,15 @@ def _report_failure(home: Path, repo: Path, channels: list[str], guardian: str, 
     except _settings_io.SettingsError:
         failed = 1
     else:
-        for channel in settings.channels:
-            if channel.id in channels and channel.guardian == guardian and channel.kind == "telegram":
-                try:
-                    with _run.bound_commands(_timeout(TELEGRAM_SECONDS)):
-                        result = _run.run_command(sys.executable, ["-m", "legion.cli", "--home", str(home), "telegram", "send", "--channel", channel.id, "--chat", channel.target, "--text", line])
-                except (OSError, ValueError, _run.CommandTimeoutError):
-                    failed += 1
-                else:
-                    sent += result.exit_code == 0
-                    failed += result.exit_code != 0
+        for channel in failure_recipients(settings.channels, channels, guardian):
+            try:
+                with _run.bound_commands(_lifecycle.update_timeout(TELEGRAM_SECONDS)):
+                    result = _run.run_command(sys.executable, ["-m", "legion.cli", "--home", str(home), "telegram", "send", "--channel", channel.id, "--chat", channel.target, "--text", line])
+            except (OSError, ValueError, _run.CommandTimeoutError):
+                failed += 1
+            else:
+                sent += result.exit_code == 0
+                failed += result.exit_code != 0
     outcomes = []
     if sent:
         outcomes.append(f"Telegram fallback sent ({sent}).")
@@ -353,7 +338,7 @@ def _update(home: Path, repo: Path, owner: psutil.Process, changes: Plan) -> tup
         _uv_tool.stop_running(home)
         if _stop_event.still_running(owner):
             return False, "Legion self-update failed because the repository still has a live overseer.", ""
-        with _run.bound_commands(_timeout(COMMAND_SECONDS), report):
+        with _run.bound_commands(_lifecycle.update_timeout(), report):
             applied = apply(changes, yes=True, say=lambda _line: None, errors=_lifecycle.ERRORS, on_step=record, on_failure=report_failure)
         if applied.failures:
             return failure(applied.failures[0][1])
@@ -394,7 +379,7 @@ def _worker(home: Path, repo: Path, source: str, ref: str, requester: int, start
             if not ready.with_suffix(".ack").exists():
                 raise TimeoutError("The requesting command did not acknowledge the worker")
             _check_other_sessions(home, pid)
-            with _lifecycle.saved_path(), _run.bound_commands(_timeout(COMMAND_SECONDS)):
+            with _lifecycle.saved_path(), _run.bound_commands(_lifecycle.update_timeout()):
                 _write_result(repo, "Legion self-update is checking for changes.")
                 changes = _lifecycle.plan(home, "update", source=source, source_explicit=source_explicit, ref=ref, self_update=True)
                 if not changes.steps:
@@ -444,7 +429,7 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, updated: bool, 
 
     def observe(launch_id: str, poll: Callable[[], int | None]) -> None:
         nonlocal observed
-        deadline = time.monotonic() + _timeout(LEASE_SECONDS)
+        deadline = time.monotonic() + _lifecycle.update_timeout(LEASE_SECONDS)
         while time.monotonic() < deadline:
             lease = _lease.state(repo).lease
             if lease and lease.launch_id == launch_id and (lease.tool, lease.account) == (tool, saved.account):
@@ -476,7 +461,7 @@ def _resume(home: Path, repo: Path, saved: _overseer.LastLaunch, updated: bool, 
 
 
 def _updated_command() -> str:
-    with _lifecycle.saved_path(), _run.bound_commands(_timeout(COMMAND_SECONDS)), suppress(OSError, _run.CommandTimeoutError):
+    with _lifecycle.saved_path(), _run.bound_commands(_lifecycle.update_timeout()), suppress(OSError, _run.CommandTimeoutError):
         uv = _uv_tool.find_uv()
         folder = _uv_tool.bin_directory(uv) if uv else None
         if folder is not None and folder.is_absolute() and (command := shutil.which(str(folder / _uv_tool.TOOL))):

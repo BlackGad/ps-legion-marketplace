@@ -27,6 +27,7 @@ from test_transfer import (
     assign,
     assignment,
     prepare,
+    repository_templates,
 )
 
 from legion.core import (
@@ -44,6 +45,8 @@ from legion.services.guardians import _conduct
 
 LAUNCH = "a" * 32
 ACCOUNT = "claude-a"
+
+pytestmark = pytest.mark.usefixtures(repository_templates.__name__)
 
 
 @pytest.fixture
@@ -525,12 +528,14 @@ def conductor_payload(folder: Path) -> dict[str, Any]:
     pytest.fail("the fake conductor did not publish its startup record")
 
 
+@pytest.mark.integration
 def test_dispatch_returns_on_ready_registration_and_sanitizes_environment(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home, _, _ = approved
     assert conduct(approved) == 0
     assert capsys.readouterr().out == f"conducting: move (report {fake_conductor / 'report.md'})\n"
     payload = conductor_payload(fake_conductor)
     assert _stop_event.running_members(home) == {("claude", ACCOUNT): 1}
+    assert (fake_conductor / "task.md").read_text(encoding="utf-8") == rendered_task(approved)
     assert payload["environment"] == {
         "LEGION_ROLE": "member",
         "LEGION_TASK": str(fake_conductor / "task.md"),
@@ -545,6 +550,7 @@ def test_dispatch_returns_on_ready_registration_and_sanitizes_environment(approv
     assert not list((home / ".legion/channels/telegram/.none").iterdir())
 
 
+@pytest.mark.integration
 def test_dispatch_without_ready_ends_the_child_and_changes_nothing(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home, _, data = approved
     # The fake launcher runs the real CLI and fails before it can register if account setup fails.
@@ -559,6 +565,7 @@ def test_dispatch_without_ready_ends_the_child_and_changes_nothing(approved: tup
     assert not _stop_event.running_members(home)
 
 
+@pytest.mark.integration
 def test_ready_conductor_survives_dispatcher_exit_and_initiator_sleep(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home, brief, data = approved
     (_home.run_folder(home) / f"{os.getpid()}.pid").unlink()
@@ -587,6 +594,7 @@ def test_ready_conductor_survives_dispatcher_exit_and_initiator_sleep(approved: 
                 _process.end_tree(psutil.Process(initiator.pid))
 
 
+@pytest.mark.integration
 def test_dispatch_timeout_ends_the_unregistered_process(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     home, brief, _ = approved
     children: list[subprocess.Popen[Any]] = []
@@ -614,6 +622,7 @@ def test_dispatch_timeout_ends_the_unregistered_process(approved: tuple[Path, Pa
                 _process.end_tree(psutil.Process(child.pid))
 
 
+@pytest.mark.integration
 def test_ordinary_member_contract_unchanged(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home, _, _ = approved
     monkeypatch.chdir(fake_conductor)
@@ -634,10 +643,15 @@ def task_commands(task: str) -> list[list[str]]:
     return [shlex.split(line) for code in task.split("\x60\x60\x60sh\n")[1:] for line in code.split("\x60\x60\x60", 1)[0].splitlines()]
 
 
-def test_task_text_orders_farewell_sleep_transfer_result_wake(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path) -> None:
+def rendered_task(approved: tuple[Path, Path, dict[str, Any]]) -> str:
+    home, brief, data = approved
+    write_brief(brief, data)
+    return _conduct.render_task(_conduct.read_brief(home, brief))
+
+
+def test_task_text_orders_farewell_sleep_transfer_result_wake(approved: tuple[Path, Path, dict[str, Any]]) -> None:
     # Contract text evidence for report publication and the ordered cutover.
-    assert conduct(approved) == 0
-    task = (fake_conductor / "task.md").read_text(encoding="utf-8")
+    task = rendered_task(approved)
     guide = (PLUGIN_ROOT / "skills/legion-overseer/references/conductor.md").read_text(encoding="utf-8")
     # Compare the prose outside the fenced command blocks.
     assert task.split("```")[::2] == guide.split("```")[::2]
@@ -648,14 +662,12 @@ def test_task_text_orders_farewell_sleep_transfer_result_wake(approved: tuple[Pa
 
 @pytest.mark.parametrize("operation", ["move", "give"])
 @pytest.mark.usefixtures("extra_kind")
-def test_task_text_recovery_rules_and_exact_recovery_commands_for_move_and_give(
-    approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path, operation: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_task_text_recovery_rules_and_exact_recovery_commands_for_move_and_give(approved: tuple[Path, Path, dict[str, Any]], operation: str) -> None:
     # Contract text evidence for exact recovery operands and the stop rules.
     _, brief, data = approved
-    with give_dispatch(approved, monkeypatch, give=operation == "give"):
-        assert conduct(approved) == 0, capsys.readouterr().err
-    task = (fake_conductor / "task.md").read_text(encoding="utf-8")
+    if operation == "give":
+        make_give(approved)
+    task = rendered_task(approved)
     commands = task_commands(task)
     subject = [data["guardian"]] if operation == "move" else ["--channel", data["channel"]]
     forward = ["legion", "guardian", "transfer", *subject, "--from", data["from"], "--to", data["to"]]
@@ -680,17 +692,12 @@ def test_task_text_recovery_rules_and_exact_recovery_commands_for_move_and_give(
         assert rule in task
 
 
-def test_task_text_takes_precedence_over_member_flow(approved: tuple[Path, Path, dict[str, Any]], fake_conductor: Path) -> None:
+def test_task_text_takes_precedence_over_member_flow(approved: tuple[Path, Path, dict[str, Any]]) -> None:
     # Contract text evidence that a conductor skips the ordinary member workflow.
-    assert conduct(approved) == 0
-    assert (fake_conductor / "task.md").read_text(encoding="utf-8").splitlines()[0] == TASK_OPENING
+    assert rendered_task(approved).splitlines()[0] == TASK_OPENING
 
 
-@contextmanager
-def give_dispatch(approved: tuple[Path, Path, dict[str, Any]], monkeypatch: pytest.MonkeyPatch, *, give: bool) -> Iterator[None]:
-    if not give:
-        yield
-        return
+def make_give(approved: tuple[Path, Path, dict[str, Any]]) -> None:
     home, _, data = approved
     data.pop("guardian")
     data.update(operation="give", channel="chat")
@@ -702,6 +709,14 @@ def give_dispatch(approved: tuple[Path, Path, dict[str, Any]], monkeypatch: pyte
     # The recipient initiates from its own repository and gains the channel on wake.
     data.update({"from": "recipient", "to": "keeper"})
     change_rows(home, ROW | {"guardian": "recipient"}, {"id": "spare", "kind": "fixture", "target": "2", "guardian": "keeper"})
+
+
+@contextmanager
+def give_dispatch(approved: tuple[Path, Path, dict[str, Any]], monkeypatch: pytest.MonkeyPatch, *, give: bool) -> Iterator[None]:
+    if not give:
+        yield
+        return
+    make_give(approved)
     popen = subprocess.Popen
 
     def launch(argv: list[str], **options: Any) -> subprocess.Popen[Any]:
@@ -841,6 +856,7 @@ def fake_wake(rehearsal: Rehearsal, monkeypatch: pytest.MonkeyPatch) -> Iterator
             child.communicate(b"x" if child.stdin else None, timeout=10)
 
 
+@pytest.mark.integration
 def test_rehearsal_move_success_report_published_before_wake(rehearsal: Rehearsal, fake_wake: list[tuple[Path, str]]) -> None:
     rehearsal.require("farewell", "sent:")
     rehearsal.require("sleep", "asleep:")
@@ -855,6 +871,7 @@ def test_rehearsal_move_success_report_published_before_wake(rehearsal: Rehearsa
     assert assignment(rehearsal.destination).read_text(encoding="utf-8") == "keeper\n"
 
 
+@pytest.mark.integration
 def test_rehearsal_failed_farewell_stops_before_sleep(rehearsal: Rehearsal) -> None:
     rehearsal.post.error = _telegram.TelegramError("fixture: delivery unconfirmed")
     code, message = rehearsal.execute("farewell")
@@ -868,6 +885,7 @@ def test_rehearsal_failed_farewell_stops_before_sleep(rehearsal: Rehearsal) -> N
     assert not assignment(rehearsal.destination).exists()
 
 
+@pytest.mark.integration
 def test_rehearsal_sleep_refusal_can_retry_after_competing_launch_exits(rehearsal: Rehearsal) -> None:
     rehearsal.require("farewell", "sent:")
     with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read(1)"], stdin=subprocess.PIPE) as competing:
@@ -887,6 +905,7 @@ def test_rehearsal_sleep_refusal_can_retry_after_competing_launch_exits(rehearsa
     rehearsal.require("transfer", "moved:")
 
 
+@pytest.mark.integration
 def test_rehearsal_other_participant_wakes_after_preflight_transfer_refuses(rehearsal: Rehearsal) -> None:
     rehearsal.require("farewell", "sent:")
     rehearsal.require("sleep", "asleep:")
@@ -909,6 +928,7 @@ def test_rehearsal_other_participant_wakes_after_preflight_transfer_refuses(rehe
             late.communicate(b"x", timeout=10)
 
 
+@pytest.mark.integration
 def test_rehearsal_interrupted_move_then_finish(rehearsal: Rehearsal, monkeypatch: pytest.MonkeyPatch) -> None:
     rehearsal.require("farewell", "sent:")
     rehearsal.require("sleep", "asleep:")
@@ -932,6 +952,7 @@ def test_rehearsal_interrupted_move_then_finish(rehearsal: Rehearsal, monkeypatc
     assert assignment(rehearsal.destination).exists()
 
 
+@pytest.mark.integration
 def test_rehearsal_refused_reversal_reports_state_and_command(rehearsal: Rehearsal) -> None:
     rehearsal.require("farewell", "sent:")
     rehearsal.require("sleep", "asleep:")
@@ -955,6 +976,7 @@ def test_rehearsal_refused_reversal_reports_state_and_command(rehearsal: Rehears
             unexpected.communicate(b"x", timeout=10)
 
 
+@pytest.mark.integration
 def test_rehearsal_failed_wake_restores_initiator(rehearsal: Rehearsal, fake_wake: list[tuple[Path, str]]) -> None:
     rehearsal.require("farewell", "sent:")
     rehearsal.require("sleep", "asleep:")
@@ -977,6 +999,7 @@ def test_rehearsal_failed_wake_restores_initiator(rehearsal: Rehearsal, fake_wak
     assert not assignment(rehearsal.destination).exists()
 
 
+@pytest.mark.integration
 @pytest.mark.usefixtures("fake_wake")
 def test_rehearsal_failed_report_delivery_still_writes_report(rehearsal: Rehearsal) -> None:
     rehearsal.require("farewell", "sent:")
@@ -993,6 +1016,7 @@ def test_rehearsal_failed_report_delivery_still_writes_report(rehearsal: Rehears
     assert rehearsal.report.read_text(encoding="utf-8").splitlines() == [moved, "", "## Result", moved, woke, "## Details", failure]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("rehearsal", ["give"], indirect=True)
 @pytest.mark.usefixtures("extra_kind")
 def test_other_guardian_stays_asleep(rehearsal: Rehearsal, fake_wake: list[tuple[Path, str]]) -> None:

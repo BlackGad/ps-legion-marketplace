@@ -112,6 +112,7 @@ def test_subfolder_finds_the_repo_root(repo: Path) -> None:
     assert mode_text(deep, {}) == UNBOUND
 
 
+@pytest.mark.integration
 def test_hook_uses_the_admitted_guardian_after_the_assignment_changes(repo: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
     launch_id = register_launch(home, repo=repo, guardian="admitted")
@@ -132,6 +133,7 @@ def channel_receipt(home: Path, repo: Path, guardian: str, channel: str) -> str:
     return launch_id
 
 
+@pytest.mark.integration
 def test_two_guardians_on_one_account_each_see_their_own_channel(repo: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
     other = tmp_path / "other"
@@ -145,6 +147,7 @@ def test_two_guardians_on_one_account_each_see_their_own_channel(repo: Path, tmp
         assert [line for line in result.stdout.splitlines() if line.startswith("Connected channel:")] == [f"Connected channel: {expected}."]
 
 
+@pytest.mark.integration
 def test_no_channel_shows_console_only_without_a_warning(repo: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
     launch_id = channel_receipt(home, repo, "fixture", "")
@@ -158,6 +161,7 @@ def test_no_channel_shows_console_only_without_a_warning(repo: Path, tmp_path: P
     assert result.stderr == ""
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("channel", ["main\nfixture context", "Main", "main_chat", "1-main"])
 def test_hook_rejects_a_receipt_with_an_invalid_channel(repo: Path, tmp_path: Path, channel: str) -> None:
     home = tmp_path / "home"
@@ -167,6 +171,7 @@ def test_hook_rejects_a_receipt_with_an_invalid_channel(repo: Path, tmp_path: Pa
     assert result.stdout == UNBOUND + "\n"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("receipt", ["missing", "old", "other"])
 def test_hook_reports_no_guardian_without_a_receipt_for_this_repo(repo: Path, tmp_path: Path, receipt: str) -> None:
     home = tmp_path / "home"
@@ -253,6 +258,7 @@ def test_session_folder_uses_existing_stdin_cwd(tmp_path: Path, monkeypatch: pyt
     assert session_folder(None) == tmp_path
 
 
+@pytest.mark.integration
 def test_hook_run_from_another_folder_uses_stdin_cwd(repo: Path, tmp_path: Path) -> None:
     write_lease(repo)
     cache = Path.home() / ".legion" / "temp" / "update.json"
@@ -270,6 +276,7 @@ def test_hook_run_from_another_folder_uses_stdin_cwd(repo: Path, tmp_path: Path)
     assert cache.read_bytes() == before
 
 
+@pytest.mark.integration
 def test_context_json_equals_text(repo: Path) -> None:
     text = run_hook(stdin="", cwd=repo, LEGION_ROLE="member", LEGION_TASK="x.md")
     context = run_hook("--format", "context-json", stdin="", cwd=repo, LEGION_ROLE="member", LEGION_TASK="x.md")
@@ -278,12 +285,14 @@ def test_context_json_equals_text(repo: Path) -> None:
     assert context.stdout == json.dumps({"additionalContext": MEMBER}, separators=(",", ":")) + "\n"
 
 
+@pytest.mark.integration
 def test_member_hook_prints_host_safety_boundary(repo: Path) -> None:
     result = run_hook(cwd=repo, LEGION_ROLE="member", LEGION_TASK="x.md")
     assert result.returncode == 0
     assert "Read installed skills and plugin files in place. Keep interactive programs, real agent CLIs, credentials, session history, and other accounts' folders off-limits." in result.stdout
 
 
+@pytest.mark.integration
 def test_hook_imports_no_process_code(repo: Path) -> None:
     cache = Path.home() / ".legion" / "temp" / "update.json"
     cache.parent.mkdir(parents=True, exist_ok=True)
@@ -350,6 +359,7 @@ def test_malformed_settings_keep_guardian_identity(repo: Path, tmp_path: Path, s
     assert "Owed greeting" not in text
 
 
+@pytest.mark.integration
 def test_nothing_to_say_prints_nothing_or_an_empty_object(tmp_path: Path) -> None:
     assert run_hook(stdin="", cwd=tmp_path).stdout == ""
     assert run_hook("--format", "context-json", stdin="", cwd=tmp_path).stdout == "{}\n"
@@ -420,6 +430,7 @@ def test_unexpected_update_error_keeps_the_mode_guidance(repo: Path, monkeypatch
     assert mode_text(repo, {}) == UNBOUND
 
 
+@pytest.mark.integration
 def test_hook_reads_the_update_cache_under_home(repo: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
     cache = home / ".legion" / "temp" / "update.json"
@@ -652,6 +663,7 @@ def test_home_lookup_failure_keeps_mode_guidance(repo: Path, monkeypatch: pytest
     assert mode_text(repo, {"LEGION_ROLE": "member", "LEGION_TASK": "x.md"}) == MEMBER
 
 
+@pytest.mark.integration
 def test_pairing_session_names_the_channel_and_other_launches_never_see_legion_pairing(repo: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
     launch_id = register_launch(home, repo=repo, guardian="admitted")

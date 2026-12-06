@@ -49,6 +49,8 @@ from legion.services.limits import (
 if sys.platform == "win32":
     import _winapi
 
+pytestmark = pytest.mark.integration
+
 SESSION = "13131313-1313-1313-1313-131313131313"
 BRIEF_TEXT = "private brief contents — test sentinel"
 TASK = "Task 5 · Dispatch"

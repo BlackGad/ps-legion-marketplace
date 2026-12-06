@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.36.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.35.0...v0.36.0) (2026-12-06)
+
+
+### Features
+
+* **dispatch:** Contained security level for members ([#193](https://github.com/BlackGad/ps-legion-marketplace/issues/193)) ([76b6acd](https://github.com/BlackGad/ps-legion-marketplace/commit/76b6acdbba51fd5039b67a7cb10f2de370055e9b))
+* **dispatch:** let contained members use the project's own toolchain ([#197](https://github.com/BlackGad/ps-legion-marketplace/issues/197)) ([9fbd723](https://github.com/BlackGad/ps-legion-marketplace/commit/9fbd723fe64e70dd32c493f56e533ec12b350413))
+* **limits:** tell the truth about account limits ([#196](https://github.com/BlackGad/ps-legion-marketplace/issues/196)) ([8e10789](https://github.com/BlackGad/ps-legion-marketplace/commit/8e10789277438fffd3ea07ede4b14eee232e307a))
+* **overseer:** no run is left without a wait ([#195](https://github.com/BlackGad/ps-legion-marketplace/issues/195)) ([51728a2](https://github.com/BlackGad/ps-legion-marketplace/commit/51728a29f8dcfddb393ddecea71320f4a4b94233))
+
+
+### Documentation
+
+* **agents:** keep tracked GitHub issues in step with the roadmap ([#192](https://github.com/BlackGad/ps-legion-marketplace/issues/192)) ([09ee662](https://github.com/BlackGad/ps-legion-marketplace/commit/09ee6628494457736ea1de850d8508dbd559f48f))
+
 ## [0.35.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.34.0...v0.35.0) (2026-12-05)
 
 

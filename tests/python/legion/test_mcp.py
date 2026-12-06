@@ -41,6 +41,7 @@ from legion.services.dispatch import _attachments
 
 pytest_plugins = ["status_parity"]
 dispatch = test_dispatch.dispatch
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture

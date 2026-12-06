@@ -65,7 +65,11 @@ def list_plugins(tool: str, folder: Path, installed: list[str], disabled: list[s
     rows = []
     for plugin in installed:
         root = plugin_root(tool, folder, plugin)
-        version = json.loads((root / "plugin.json").read_text(encoding="utf-8"))["version"]
+        try:
+            version = json.loads((root / "plugin.json").read_text(encoding="utf-8"))["version"]
+        except FileNotFoundError:
+            # Listing reflects the registration even when the owner removed its files.
+            version = "0.0.0"
         enabled = plugin not in disabled
         if tool == "claude":
             rows.append({"id": plugin, "version": version, "installPath": str(root), "enabled": enabled})

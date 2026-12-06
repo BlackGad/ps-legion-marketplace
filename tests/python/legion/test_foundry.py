@@ -330,6 +330,7 @@ def test_endpoint_normalizes_host_and_drops_path() -> None:
     assert _discovery.endpoint_url("https://RESOURCE.Example.TEST:443/project") == "https://resource.example.test"
 
 
+@pytest.mark.integration
 def test_discovery_uses_fake_az_and_walks_subscriptions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bin_folder = tmp_path / "bin"
     logs = tmp_path / "logs"

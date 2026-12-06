@@ -267,6 +267,7 @@ def test_download_reads_remote_body(monkeypatch: pytest.MonkeyPatch, elapsed: fl
     assert calls[0][1] == pytest.approx(30 - elapsed, rel=0, abs=1e-12)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("stage", ["open", "body"])
 def test_stalled_download_deadline_through_process_exit(plugin: Path, tmp_path: Path, stage: str) -> None:
     # Replaces the opener in a fresh interpreter: includes daemon/shutdown behavior, not just the caller's timeout.
@@ -302,6 +303,7 @@ _cli.main(['--home', sys.argv[2], 'update', '--check', '--force'], prog_name='le
     assert json.loads(cache_path(tmp_path).read_text())["Failed"] is True
 
 
+@pytest.mark.integration
 def test_cached_check_imports_only_stdlib(plugin: Path, tmp_path: Path) -> None:
     save_cache(tmp_path)
     script = """

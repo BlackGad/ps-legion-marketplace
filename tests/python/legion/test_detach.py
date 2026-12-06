@@ -4,6 +4,7 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import psutil
 import pytest
@@ -19,7 +20,7 @@ WINDOWS = sys.platform == "win32"
 TIMEOUT = 15
 
 
-@pytest.mark.parametrize("missing_executable", [True, False], ids=["missing-executable", "empty-command"])
+@pytest.mark.parametrize("missing_executable", [pytest.param(True, marks=pytest.mark.integration, id="missing-executable"), pytest.param(False, id="empty-command")])
 def test_spawn_refuses_invalid_command(tmp_path: Path, missing_executable: bool) -> None:
     command = [str(tmp_path / "missing executable")] if missing_executable else []
     with pytest.raises(DetachError) as error:
@@ -30,6 +31,7 @@ def test_spawn_refuses_invalid_command(tmp_path: Path, missing_executable: bool)
 
 
 @pytest.mark.skipif(not WINDOWS, reason="WinError 5 when a directory is passed as the executable")
+@pytest.mark.integration
 def test_access_denied_starting_runner_is_not_reported_as_denied_breakaway(tmp_path: Path) -> None:
     with pytest.raises(DetachError, match=r"^\[WinError 5\]"):
         spawn_detached([str(tmp_path)], cwd=tmp_path, stdin=None, stdout=tmp_path / "stdout", stderr=tmp_path / "stderr", environment=os.environ)
@@ -41,13 +43,34 @@ def _replace_spawner(monkeypatch: pytest.MonkeyPatch, script: str) -> None:
     monkeypatch.setattr(subprocess, "Popen", lambda _command, **options: popen([python, "-c", script], **options))
 
 
-def test_spawn_reports_last_stderr_line_when_spawner_exits_without_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _replace_spawner(monkeypatch, "import sys; print('first line', file=sys.stderr); print('spawner import failed', file=sys.stderr); sys.exit(7)")
+@pytest.mark.parametrize(
+    ("receipt", "exit_code", "message"),
+    [
+        (b"failed runner failed\n", 0, "runner failed"),
+        (b"", 7, "spawner import failed"),
+        (b"started invalid-pid\n", 0, None),
+        (b"", 0, None),
+    ],
+)
+def test_spawn_decides_from_the_spawner_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, receipt: bytes, exit_code: int, message: str | None) -> None:
+    spawner = MagicMock(returncode=exit_code)
+    spawner.communicate.return_value = (receipt, b"first line\nspawner import failed\n")
+    monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=spawner))
+    command = [sys.executable]
+    output, error = tmp_path / "stdout", tmp_path / "stderr"
 
-    with pytest.raises(DetachError, match=r"^spawner import failed$"):
-        spawn_detached([sys.executable], cwd=tmp_path, stdin=None, stdout=tmp_path / "stdout", stderr=tmp_path / "stderr", environment=os.environ)
+    if message is None:
+        assert spawn_detached(command, cwd=tmp_path, stdin=None, stdout=output, stderr=error, environment={}) is None
+    else:
+        with pytest.raises(DetachError) as failure:
+            spawn_detached(command, cwd=tmp_path, stdin=None, stdout=output, stderr=error, environment={})
+        assert str(failure.value) == message
+
+    (request,) = spawner.communicate.call_args.args
+    assert json.loads(request) == [command, str(tmp_path), None, str(output), str(error), {}]
 
 
+@pytest.mark.integration
 def test_spawn_returns_unknown_if_spawner_stops_responding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     release = tmp_path / "release-spawner"
     finished = tmp_path / "finished-spawner"
@@ -72,6 +95,7 @@ Path({str(finished)!r}).touch()
         wait_for(finished)
 
 
+@pytest.mark.integration
 def test_spawn_with_unreadable_identity_still_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def deny_identity(pid: int) -> psutil.Process:
         raise psutil.AccessDenied(pid)
@@ -104,6 +128,7 @@ def test_spawn_with_unreadable_identity_still_runs(tmp_path: Path, monkeypatch: 
         "stdio-eof",
     ],
 )
+@pytest.mark.integration
 def test_dispatcher_shutdown(tmp_path: Path, case: str) -> None:
     root = tmp_path / "run with spaces"
     root.mkdir()
