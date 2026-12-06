@@ -238,7 +238,7 @@ These are the main commands; `legion help` lists all of them:
 
 #### Member dispatches
 
-The overseer holds the repository lease and calls the `dispatch` MCP tool with the account, repository, worktree, instruction and report paths, and a chosen dispatch ID. A Codex client supplies its thread ID in the request metadata. The receipt gives the runner PID when available, the evidence paths and the account's limits at admission. The runner continues after MCP stdin closes. After a cancelled or disconnected call, repeat with the same ID and inputs to recover the receipt. If dispatch refuses, the call returns the reason.
+The overseer holds the repository lease and calls the `dispatch` MCP tool with the account, repository, worktree, instruction and report paths, and a chosen dispatch ID. A Codex client supplies its thread ID in the request metadata. The receipt gives the runner PID when available, the evidence paths and the account's limits at admission. It also names runs in this repository that need a wait and finished runs to collect, or reports an error if the check could not read them. The runner continues after MCP stdin closes. After a cancelled or disconnected call, repeat with the same ID and inputs to recover the receipt. If dispatch refuses, the call returns the reason.
 
 Standard dispatch checks the selected account for each new run, including a resume. Contained dispatch uses saved evidence at admission and the receipt marks the guest check as pending. The runner checks live after verifying the container and before starting the member. A whole-account block with a future reset returns `limit reached on <account>, resets <time>`. A block at admission prevents reservation. A block found in the guest fails the reserved run and shows the line in `wait`. Unknown capacity or an unknown reset permits ordinary admission.
 
@@ -355,6 +355,8 @@ A hook at session start gives the session context for its mode:
 | Ad hoc | Anything else | Nothing changes; an orchestrated repo shows one hint line |
 
 A session you start yourself is never a legion member.
+
+When the overseer ends a turn while a run has no wait or an unclosed result, a turn-end hook (Claude Code `Stop`, Codex `Stop`, Copilot `agentStop`) holds the turn once and names the runs. The overseer then starts the waits or collects the results; nothing reaches you. The hook lets the turn end when it cannot tell, for example on a busy journal, under heavy load or when a missing receipt or lease alias hides a run; then there is no reminder. An alias in a wait's home can name a run that already has a wait, which costs one redundant wait. Codex needs the one-time hook trust again after an update that adds it.
 
 If startup asks you to run the Legion installer, install the missing prerequisite and reopen the session. With knowledge on and a hub present, the overseer gets a topic list and sees `Legion baseline <id> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".` when it needs to import the shipped baseline.
 

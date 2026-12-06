@@ -279,8 +279,9 @@ def test_update_warns_about_each_active_dispatch_before_asking(lifecycle: Lifecy
 @pytest.mark.parametrize("purge", [False, True])
 def test_uninstall_and_dry_run_refuse_active_dispatches(lifecycle: Lifecycle, purge: bool) -> None:
     home = lifecycle.home
-    assert reserve(home, "waiting")
-    assert reserve(home, "running")
+    # A slow host must not let the waiting run's claim window lapse mid-test.
+    assert reserve(home, "waiting", claim_seconds=3600)
+    assert reserve(home, "running", claim_seconds=3600)
     pid = os.getpid()
     assert _journal.claim(home, "running", pid, psutil.Process(pid).create_time())
     assert reserve(home, "expired", claim_seconds=-1)
