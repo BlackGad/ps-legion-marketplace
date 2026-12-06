@@ -903,6 +903,7 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(dispatch: Dispat
         ("Config.User", "root"),
         ("HostConfig.CapAdd", ["SYS_ADMIN"]),
         ("HostConfig.NetworkMode", "host"),
+        ("HostConfig.Runtime", "nvidia"),
         ("NetworkSettings.Ports", {"22/tcp": [{"HostPort": "2222"}]}),
     ],
 )

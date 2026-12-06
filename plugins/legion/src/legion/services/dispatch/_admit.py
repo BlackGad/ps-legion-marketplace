@@ -513,6 +513,8 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
 
 def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contained.Container:
     recipe = approved_toolchain(request.repo, home)
+    # An imported result lands in the target worktree, so the lock store must stay out of it as well.
+    _security.check_toolchain_lock_location(home, _home.resolve_directory(request.worktree))
     folder = guest_account(home, agent, request.repo, request.worktree)
     if busy := _journal.account_dispatch(home, agent.id, folder):
         _journal.reconcile(home, dispatch_id=busy)

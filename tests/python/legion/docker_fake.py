@@ -47,6 +47,7 @@ def up() -> None:
         "Config": {"User": config["containerUser"], "Labels": labels},
         "HostConfig": {
             "CapDrop": ["ALL"],
+            "Runtime": next(word.split("=", 1)[1] for word in config["runArgs"] if word.startswith("--runtime=")),
             "SecurityOpt": ["no-new-privileges"],
             "NetworkMode": "bridge",
             "PidMode": "",

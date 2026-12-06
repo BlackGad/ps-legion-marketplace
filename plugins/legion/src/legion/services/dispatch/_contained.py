@@ -27,10 +27,11 @@ CHECK_SECONDS = 60
 GUEST_USER = "member"
 # The only keys a Legion definition uses. The runner adds the keys that carry per-run paths and names them in `rendered`.
 ALLOWED_KEYS = frozenset({"name", "image", "remoteUser", "containerUser", "updateRemoteUserUID", "overrideCommand", "runArgs"})
-RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges"})
+RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges", "--runtime=runc"})
 PINNED_BASE = re.compile(r"^FROM\s+\S+@sha256:[0-9a-f]{64}(\s+AS\s+\S+)?\s*$", re.IGNORECASE)
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
-REQUIREMENT = re.compile(r"Legion image requires [^\r\n]+?\. Check Dockerfile\.legion\.")
+# A build must not see the owner's proxy settings, which can carry credentials.
+PROXY_ARGS = [f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")]
 
 
 @dataclass(frozen=True)
@@ -209,14 +210,14 @@ def _build(docker: Path, endpoint: str, tag: str, env: dict[str, str], files: di
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         id_file = root / "image-id"
-        command = docker_command(docker, endpoint, "build", "--tag", tag, "--iidfile", str(id_file), "--file", str(context / "Dockerfile"), str(context))
+        build_args = [word for argument in PROXY_ARGS for word in ("--build-arg", argument)]
+        command = docker_command(docker, endpoint, "build", "--tag", tag, "--iidfile", str(id_file), "--file", str(context / "Dockerfile"), *build_args, str(context))
         built = run(command, BUILD_SECONDS, env={**env, "BUILDKIT_PROGRESS": "plain"}, cwd=root)
         image_id = id_file.read_text(encoding="utf-8").strip() if not built.exit_code and id_file.is_file() else ""
     if not image_id:
-        if requirement := REQUIREMENT.search(built.output + "\n" + built.error):
-            raise SecurityError(requirement[0])
-        detail = " ".join(built.error.split())[-300:] or "the build returned no image ID"
-        raise SecurityError(f"docker build of the Legion member image failed: {detail}")
+        # Build output comes from the recipe and the base image, so it goes to the log, not into the refusal.
+        print((built.output + "\n" + built.error)[-4000:], file=sys.stderr, flush=True)
+        raise SecurityError("docker build of the Legion member image failed; see the Legion log and check Dockerfile.legion")
     if not IMAGE_ID.fullmatch(image_id):
         raise SecurityError("the Docker image ID is not a full digest")
     return image_id

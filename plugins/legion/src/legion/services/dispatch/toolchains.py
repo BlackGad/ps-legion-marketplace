@@ -22,10 +22,17 @@ _FROM = re.compile(rf"FROM ((?:{_REGISTRY}/)?(?:{_NAME}/)*{_NAME}(?:{_TAG})?@sha
 _MISMATCH = "Contained toolchain differs from the owner lock. Review the recipe and run legion lock-toolchain on the host."
 _ROOT = "Use the Git repository root to check the toolchain."
 _CLEAN = f"Commit {_RECIPE} and keep its index and checkout clean."
+# Control characters other than tab, CR and LF, and the characters that reorder text, can hide recipe lines.
+_HIDING = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 class ToolchainError(DispatchError):
     pass
+
+
+# Git runs with Legion's fixed settings, not the owner's system or global configuration.
+def _checked(repo: Path, *args: str, failure: str) -> str:
+    return _contained_git._checked(repo, *args, failure=failure, isolated=True)
 
 
 @dataclass(frozen=True)
@@ -44,8 +51,10 @@ def _parse(blob: bytes) -> ToolchainRecipe:
         text = blob.decode("utf-8").replace("\r\n", "\n")
     except UnicodeDecodeError:
         raise ToolchainError(f"Save {_RECIPE} as UTF-8.") from None
-    if "\r" in text or "\0" in text:
+    if "\r" in text:
         raise ToolchainError(f"Use LF or CRLF text in {_RECIPE}.")
+    if _HIDING.search(text):
+        raise ToolchainError(f"Remove control and text direction characters from {_RECIPE}.")
     first, _, script = text.partition("\n")
     match = _FROM.fullmatch(first)
     if match is None:
@@ -67,7 +76,7 @@ def _checkout_mode(path: Path) -> int | None:
     return mode
 
 
-def _clean_checkout(repo: Path, path: Path, blob: bytes, oid: str, mode: str, checkout_mode: int) -> None:
+def _clean_checkout(repo: Path, path: Path, blob: bytes, mode: str, checkout_mode: int) -> None:
     try:
         checkout = path.read_bytes()
     except OSError:
@@ -75,27 +84,24 @@ def _clean_checkout(repo: Path, path: Path, blob: bytes, oid: str, mode: str, ch
     if checkout.replace(b"\r\n", b"\n") != blob.replace(b"\r\n", b"\n"):
         raise ToolchainError(_CLEAN)
     if bool(checkout_mode & stat.S_IXUSR) != (mode == "100755"):
-        filemode = _contained_git._checked(repo, "config", "--type=bool", "--default=true", "--get", "core.filemode", failure=_CLEAN)
+        filemode = _checked(repo, "config", "--type=bool", "--default=true", "--get", "core.filemode", failure=_CLEAN)
         if filemode.strip() != "false":
             raise ToolchainError(_CLEAN)
-    # Respect Git's newline conversion without running a repository's external clean filter.
-    attributes = _contained_git._checked(repo, "check-attr", "-z", "filter", "--", _RECIPE, failure=_CLEAN).split("\0")
+    # The committed attributes decide, not a working-tree .gitattributes. Nothing here runs a filter.
+    attributes = _checked(repo, "check-attr", "--cached", "-z", "filter", "--", _RECIPE, failure=_CLEAN).split("\0")
     if attributes not in ([_RECIPE, "filter", "unspecified", ""], [_RECIPE, "filter", "unset", ""]):
         raise ToolchainError(f"Remove the Git filter on {_RECIPE} and commit the recipe as text.")
-    checkout_oid = _contained_git._checked(repo, "hash-object", f"--path={_RECIPE}", "--stdin", input=checkout, failure=_CLEAN).strip()
-    if checkout_oid != oid:
-        raise ToolchainError(_CLEAN)
 
 
 def _read_recipe(repo: Path) -> ToolchainRecipe | None:
-    top = _contained_git._checked(repo, "rev-parse", "--show-toplevel", failure=_ROOT).rstrip("\r\n")
+    top = _checked(repo, "rev-parse", "--show-toplevel", failure=_ROOT).rstrip("\r\n")
     if not _home.same_path(_home.resolve_directory(Path(top)), repo):
         raise ToolchainError(_ROOT)
-    commit = _contained_git._checked(repo, "rev-parse", "--verify", "HEAD^{commit}", failure="Commit the repository before checking its toolchain.").strip()
+    commit = _checked(repo, "rev-parse", "--verify", "HEAD^{commit}", failure="Commit the repository before checking its toolchain.").strip()
     path = repo / _RECIPE
     checkout_mode = _checkout_mode(path)
-    tree = _contained_git._checked(repo, "ls-tree", "-z", commit, "--", _RECIPE, failure=_CLEAN)
-    index = _contained_git._checked(repo, "ls-files", "-v", "--stage", "-z", "--", _RECIPE, failure=_CLEAN)
+    tree = _checked(repo, "ls-tree", "-z", commit, "--", _RECIPE, failure=_CLEAN)
+    index = _checked(repo, "ls-files", "-v", "--stage", "-z", "--", _RECIPE, failure=_CLEAN)
     if not tree and not index and checkout_mode is None:
         return None
     if not tree or checkout_mode is None:
@@ -106,8 +112,8 @@ def _read_recipe(repo: Path) -> ToolchainRecipe | None:
     if index != f"H {mode} {oid} 0\t{_RECIPE}\0":
         raise ToolchainError(_CLEAN)
     # Contained Git preserves undecodable bytes with surrogateescape.
-    blob = _contained_git._checked(repo, "cat-file", "blob", oid, failure=_CLEAN).encode("utf-8", errors="surrogateescape")
-    _clean_checkout(repo, path, blob, oid, mode, checkout_mode)
+    blob = _checked(repo, "cat-file", "blob", oid, failure=_CLEAN).encode("utf-8", errors="surrogateescape")
+    _clean_checkout(repo, path, blob, mode, checkout_mode)
     return _parse(blob)
 
 

@@ -1,3 +1,6 @@
+# Legion's paths start empty, whatever the base image holds there.
+RUN rm -rf /opt/legion /work && mkdir -p /opt/legion
+
 # Both coding tools stay on the versions installed here: self-updates are off.
 COPY check.sh /opt/legion/check.sh
 RUN /bin/sh -e /opt/legion/check.sh prepare

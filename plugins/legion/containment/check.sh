@@ -15,6 +15,7 @@ if [ "$1" = prepare ]; then
         *) fail 'GNU timeout at /usr/bin/timeout' ;;
     esac
     command -v useradd >/dev/null || fail useradd
+    [ ! -e /home/member ] || fail 'a free /home/member'
     useradd --create-home --home-dir /home/member --uid 1000 member || fail 'the free member name, UID 1000 and /home/member'
     mkdir -p /work/runs && chown 0:0 /work /work/runs && chmod 0755 /work /work/runs || fail 'root-owned /work and /work/runs'
     python3 -m venv /opt/legion/uv || fail 'Python venv with pip'

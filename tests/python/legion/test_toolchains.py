@@ -140,7 +140,7 @@ def test_contained_build_uses_only_captured_recipe_and_packaged_inputs(dispatch:
     assert finished.returncode == 0, finished.stdout
     assert recipe.read_bytes() == b"changed after admission\n"
     (build,) = containers.builds()
-    assert build[4:-1:2] == ["--tag", "--iidfile", "--file"]
+    assert build[4:10:2] == ["--tag", "--iidfile", "--file"]
     for folder in (dispatch.repo, dispatch.worktree, dispatch.home, Path(agent.config_dir)):
         assert all(str(folder) not in argument for argument in build)
     capture = json.loads((containers.state / "build.json").read_bytes())
@@ -201,9 +201,13 @@ def test_contained_prerequisite_failure_precedes_reservation(dispatch: DispatchB
     agent = configure_guest(dispatch)
     commit_recipe(dispatch.repo, f"FROM {BASE}\n".encode())
     assert lock(dispatch.home, dispatch.repo, monkeypatch).exit_code == 0
-    failure = "Legion image requires Python 3.12 or newer. Check Dockerfile.legion."
+    failure = "Legion image requires run legion lock-toolchain now. Check Dockerfile.legion."
     (containers.state / "fail-build").write_text(f"#10 0.3 {failure}\n" + "docker summary " * 40, encoding="utf-8")
-    dispatch.refuse("boxed", failure, account=agent.id)
+    refusal = dispatch.call("boxed", account=agent.id)
+    assert refusal["isError"]
+    (message,) = refusal["content"]
+    assert message["text"].splitlines()[-1].endswith("docker build of the Legion member image failed; see the Legion log and check Dockerfile.legion")
+    assert "lock-toolchain" not in message["text"]
     capture = json.loads((containers.state / "build.json").read_bytes())
     assert capture["script"] is None
     assert "toolchain.sh" not in capture["dockerfile"]
@@ -339,7 +343,17 @@ def test_lock_refuses_an_unclean_or_nonregular_recipe(dispatch: DispatchBench, m
 
 @pytest.mark.parametrize(
     "blob",
-    [b"", b"FROM sdk:latest\n", b"FROM \xff\n", f"FROM --platform=linux/amd64 {BASE}\n".encode(), f"FROM {BASE} AS stage\n".encode(), RECIPE.replace(b"a" * 64, b"A" * 64)],
+    [
+        b"",
+        b"FROM sdk:latest\n",
+        RECIPE + b"\x1b[2K\n",
+        RECIPE + b"# " + chr(0x202E).encode() + b" hidden\n",
+        RECIPE + b"\x00\n",
+        b"FROM \xff\n",
+        f"FROM --platform=linux/amd64 {BASE}\n".encode(),
+        f"FROM {BASE} AS stage\n".encode(),
+        RECIPE.replace(b"a" * 64, b"A" * 64),
+    ],
 )
 def test_malformed_recipe_preserves_the_lock(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, blob: bytes) -> None:
     home, repo = dispatch.home, dispatch.repo
@@ -434,3 +448,36 @@ def test_lock_store_must_stay_outside_guest_mount(dispatch: DispatchBench, monke
     assert result.exit_code == 1, result.output
     assert "overlaps guest account" in result.output
     assert not locks(home).exists()
+
+
+def test_working_tree_attributes_never_run_a_filter(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home, repo = dispatch.home, dispatch.repo
+    git(repo, "config", "core.autocrlf", "false")
+    marker = tmp_path / "filter-ran"
+    git(repo, "config", "filter.evil.clean", f"touch {marker.as_posix()}")
+    commit_recipe(repo)
+    (repo / ".gitattributes").write_text(f"{NAME} filter=evil\n", encoding="utf-8")
+    result = lock(home, repo, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert not marker.exists()
+
+
+def test_build_hides_the_owner_proxy_settings(dispatch: DispatchBench, containers: Containers) -> None:
+    agent = configure_guest(dispatch)
+    dispatch.start("boxed", account=agent.id)
+    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
+    (build,) = containers.builds()
+    arguments = {build[index + 1] for index, word in enumerate(build) if word == "--build-arg"}
+    assert arguments == {f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")}
+
+
+def test_admission_refuses_a_target_worktree_that_holds_the_lock_store(dispatch: DispatchBench, containers: Containers) -> None:
+    agent = configure_guest(dispatch)
+    inner = locks(dispatch.home) / "inside"
+    git(dispatch.repo, "worktree", "add", "-qb", "inside", str(inner))
+    calls = containers.calls()
+    refusal = dispatch.call("boxed", account=agent.id, worktree=inner)
+    assert refusal["isError"]
+    assert "overlaps the repository" in refusal["content"][0]["text"]
+    assert containers.calls() == calls
+    assert not _home.dispatch_journal(dispatch.home).exists()
