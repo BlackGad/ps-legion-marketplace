@@ -16,6 +16,10 @@ def settings_path(home: Path) -> Path:
     return home / ".legion" / "configuration" / "personalisation.json"
 
 
+def toolchain_locks(home: Path) -> Path:
+    return settings_path(home).parent / "toolchains"
+
+
 def footprint_index(home: Path) -> Path:
     return home / ".legion" / "footprints.json"
 

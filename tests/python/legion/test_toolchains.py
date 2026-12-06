@@ -1,0 +1,276 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner, Result
+from container_fakes import Containers
+from test_contained import (
+    containers as containers_fixture,
+    link,
+    write_project,
+)
+from test_dispatch import DispatchBench, git
+from test_dispatch import dispatch as dispatch_fixture
+
+from legion.cli import main
+from legion.services.dispatch.toolchains import ToolchainError, approved_toolchain
+
+containers = containers_fixture
+dispatch = dispatch_fixture
+NAME = "Dockerfile.legion"
+BASE = f"registry.example:5000/team/sdk:8.0@sha256:{'a' * 64}"
+RECIPE = f"FROM {BASE}\n# Packages\napt-get update\n".encode()
+MISMATCH = "Contained toolchain differs from the owner lock. Review the recipe and run legion lock-toolchain on the host."
+
+
+def lock(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, *, session_home: bool = False) -> Result:
+    monkeypatch.chdir(repo)
+    if session_home:
+        monkeypatch.setenv("LEGION_HOME", str(home))
+    return CliRunner().invoke(main, [*([] if session_home else ["--home", str(home)]), "lock-toolchain"])
+
+
+def commit(repo: Path) -> None:
+    git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "toolchain")
+
+
+def commit_recipe(repo: Path, contents: bytes = RECIPE) -> None:
+    (repo / NAME).write_bytes(contents)
+    git(repo, "add", "--", NAME)
+    commit(repo)
+
+
+def locks(home: Path) -> Path:
+    return home / ".legion/configuration/toolchains"
+
+
+def only_record(home: Path) -> Path:
+    (record,) = locks(home).iterdir()
+    return record
+
+
+def test_owner_locks_and_relocks_exact_committed_bytes(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = dispatch.home, dispatch.repo
+    git(repo, "config", "core.autocrlf", "false")
+    write_project(repo, '{"schemaVersion":1,"securityLevel":"contained"}')
+    project = repo / ".legion/configuration/project.json"
+    original = project.read_bytes()
+    commit_recipe(repo)
+    before = git(repo, "status", "--porcelain")
+
+    first = lock(home, repo, monkeypatch, session_home=True)
+    assert first.exit_code == 0, first.output
+    assert first.output == "locked: repository toolchain\n"
+    record = only_record(home)
+    key = hashlib.sha256(os.path.normcase(str(repo.resolve())).encode("utf-8")).hexdigest()
+    assert record.name == f"{key}.json"
+    assert json.loads(record.read_bytes()) == hashlib.sha256(RECIPE).hexdigest()
+    timestamp = record.stat().st_mtime_ns
+
+    again = lock(home, repo, monkeypatch)
+    assert again.exit_code == 0, again.output
+    assert again.output == "skip: repository toolchain (already done)\n"
+    assert record.stat().st_mtime_ns == timestamp
+    assert git(repo, "status", "--porcelain") == before
+    assert project.read_bytes() == original
+
+    changed = RECIPE + b"# reviewed change\n"
+    commit_recipe(repo, changed)
+    assert lock(home, repo, monkeypatch).exit_code == 0
+    assert json.loads(record.read_bytes()) == hashlib.sha256(changed).hexdigest()
+    assert containers.calls() == []
+
+
+@pytest.mark.parametrize("committed_crlf", [False, True])
+def test_reader_uses_committed_bytes_and_normalizes_only_script(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, committed_crlf: bool) -> None:
+    home, repo = dispatch.home, dispatch.repo
+    git(repo, "config", "core.autocrlf", "false")
+    (repo / ".gitattributes").write_bytes(f"{NAME} {'-text' if committed_crlf else 'text eol=crlf'}\n".encode())
+    git(repo, "add", ".gitattributes")
+    crlf = RECIPE.replace(b"\n", b"\r\n")
+    blob = crlf if committed_crlf else RECIPE
+    commit_recipe(repo, blob)
+    (repo / NAME).unlink()
+    git(repo, "checkout-index", "--", NAME)
+    assert (repo / NAME).read_bytes() == crlf
+
+    result = lock(home, repo, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert json.loads(only_record(home).read_bytes()) == hashlib.sha256(blob).hexdigest()
+    selection = approved_toolchain(repo, home)
+    assert selection is not None
+    assert selection.blob == blob
+    assert selection.digest == hashlib.sha256(blob).hexdigest()
+    assert selection.base_image == BASE
+    assert selection.script == "# Packages\napt-get update\n"
+
+
+def test_absence_and_committed_deletion_require_matching_stock(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = dispatch.home, dispatch.repo
+    assert approved_toolchain(repo, home) is None
+    assert not locks(home).exists()
+    assert lock(home, repo, monkeypatch).output == "locked: stock toolchain\n"
+    record = only_record(home)
+    assert json.loads(record.read_bytes()) == "stock"
+    assert approved_toolchain(repo, home) is None
+
+    commit_recipe(repo)
+    with pytest.raises(ToolchainError) as error:
+        approved_toolchain(repo, home)
+    assert str(error.value) == MISMATCH
+    assert lock(home, repo, monkeypatch).exit_code == 0
+    before = record.read_bytes()
+    commit_recipe(repo, RECIPE + b"# a different hash\n")
+    with pytest.raises(ToolchainError) as error:
+        approved_toolchain(repo, home)
+    assert str(error.value) == MISMATCH
+
+    git(repo, "rm", "--", NAME)
+    assert "clean" in lock(home, repo, monkeypatch).output
+    assert record.read_bytes() == before
+    commit(repo)
+    with pytest.raises(ToolchainError) as error:
+        approved_toolchain(repo, home)
+    assert str(error.value) == MISMATCH
+    assert lock(home, repo, monkeypatch).output == "locked: stock toolchain\n"
+    assert json.loads(record.read_bytes()) == "stock"
+    assert approved_toolchain(repo, home) is None
+
+
+@pytest.mark.parametrize("change", ["untracked", "added", "staged-only", "worktree", "skip-worktree", "assume-unchanged", "linked", "dangling", "directory"])
+def test_lock_refuses_an_unclean_or_nonregular_recipe(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, change: str) -> None:
+    home, repo = dispatch.home, dispatch.repo
+    path = repo / NAME
+    before = None
+    if change in ("staged-only", "worktree", "skip-worktree", "assume-unchanged"):
+        commit_recipe(repo)
+        assert lock(home, repo, monkeypatch).exit_code == 0
+        before = only_record(home).read_bytes()
+        path.write_bytes(RECIPE + b"# formerly reviewed bytes changed\n")
+        if change == "staged-only":
+            git(repo, "add", "--", NAME)
+            path.write_bytes(RECIPE)
+        elif change in ("skip-worktree", "assume-unchanged"):
+            git(repo, "update-index", f"--{change}", "--", NAME)
+    elif change in ("linked", "dangling"):
+        target = home / "target"
+        target.mkdir()
+        link(path, target)
+        if change == "dangling":
+            target.rmdir()
+    elif change == "directory":
+        path.mkdir()
+    else:
+        path.write_bytes(RECIPE)
+        if change == "added":
+            git(repo, "add", "--", NAME)
+
+    result = lock(home, repo, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert NAME in result.output
+    assert len(result.output.splitlines()) == 1
+    if before is not None:
+        assert only_record(home).read_bytes() == before
+    else:
+        assert not locks(home).exists()
+
+
+@pytest.mark.parametrize(
+    "blob",
+    [b"", b"FROM sdk:latest\n", b"FROM \xff\n", f"FROM --platform=linux/amd64 {BASE}\n".encode(), f"FROM {BASE} AS stage\n".encode(), RECIPE.replace(b"a" * 64, b"A" * 64)],
+)
+def test_malformed_recipe_preserves_the_lock(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, blob: bytes) -> None:
+    home, repo = dispatch.home, dispatch.repo
+    assert lock(home, repo, monkeypatch).exit_code == 0
+    record = only_record(home)
+    commit_recipe(repo, blob)
+    result = lock(home, repo, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert NAME in result.output
+    assert len(result.output.splitlines()) == 1
+    assert json.loads(record.read_bytes()) == "stock"
+
+
+@pytest.mark.parametrize("damage", ["invalid JSON", "invalid selection", "linked directory", "directory record"])
+def test_invalid_lock_state_is_refused(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, damage: str) -> None:
+    home, repo = dispatch.home, dispatch.repo
+    assert lock(home, repo, monkeypatch).exit_code == 0
+    record = only_record(home)
+    if damage == "linked directory":
+        target = record.parent.rename(home / "outside")
+        link(record.parent, target)
+    elif damage == "directory record":
+        record.unlink()
+        record.mkdir()
+    else:
+        record.write_text(damage if damage == "invalid JSON" else json.dumps("a" * 63), encoding="utf-8")
+
+    result = lock(home, repo, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert "toolchain lock" in result.output
+    with pytest.raises(ToolchainError, match="toolchain lock"):
+        approved_toolchain(repo, home)
+
+
+def test_repository_alias_shares_lock_but_clone_needs_its_own(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = dispatch.home, dispatch.repo
+    commit_recipe(repo)
+    with pytest.raises(ToolchainError) as error:
+        approved_toolchain(repo, home)
+    assert str(error.value) == MISMATCH
+    assert lock(home, repo, monkeypatch).exit_code == 0
+    record = only_record(home)
+
+    alias = tmp_path / "alias"
+    link(alias, repo)
+    assert lock(home, alias, monkeypatch).output == "skip: repository toolchain (already done)\n"
+    assert approved_toolchain(alias, home) == approved_toolchain(repo, home)
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "--quiet", str(repo), str(clone))
+    with pytest.raises(ToolchainError) as error:
+        approved_toolchain(clone, home)
+    assert str(error.value) == MISMATCH
+    assert lock(home, clone, monkeypatch).exit_code == 0
+    assert len(list(locks(home).iterdir())) == 2
+    assert record.is_file()
+
+
+@pytest.mark.parametrize("marker", ["LEGION_ROLE", "LEGION_TASK"])
+def test_member_markers_refuse_the_owner_command(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
+    monkeypatch.setenv(marker, "member" if marker == "LEGION_ROLE" else "brief.md")
+    result = lock(dispatch.home, dispatch.repo, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert "owner" in result.output
+    assert not locks(dispatch.home).exists()
+
+
+def test_lock_requires_the_repository_root(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    child = dispatch.repo / "nested"
+    child.mkdir()
+    result = lock(dispatch.home, child, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert "repository root" in result.output
+    assert not locks(dispatch.home).exists()
+
+
+def test_custom_home_must_keep_lock_store_outside_repository(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = dispatch.repo / "owner"
+    result = lock(home, dispatch.repo, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert "overlaps the repository" in result.output
+    assert not home.exists()
+
+
+@pytest.mark.parametrize("relative", [".legion/configuration", ".legion/configuration/toolchains/guest"])
+def test_lock_store_must_stay_outside_guest_mount(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, relative: str) -> None:
+    home, repo = dispatch.home, dispatch.repo
+    settings = home / ".legion/configuration/personalisation.json"
+    model = json.loads(settings.read_bytes())
+    model["agents"].append({"id": "claude-g", "tool": "claude", "configDir": str(home / relative), "guest": True})
+    settings.write_text(json.dumps(model), encoding="utf-8")
+    result = lock(home, repo, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert "overlaps guest account" in result.output
+    assert not locks(home).exists()

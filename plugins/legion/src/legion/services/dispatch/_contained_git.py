@@ -53,12 +53,12 @@ def _git_command(folder: Path, *args: str, isolated: bool = False) -> tuple[list
     return [command, "-C", str(folder), "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.longpaths=true", *args], env
 
 
-def _git(folder: Path, *args: str, isolated: bool = False, input: str | None = None) -> subprocess.CompletedProcess[str]:
+def _git(folder: Path, *args: str, isolated: bool = False, input: str | bytes | None = None) -> subprocess.CompletedProcess[str]:
     command, env = _git_command(folder, *args, isolated=isolated)
     try:
         result = subprocess.run(
             command,
-            input=input.encode("utf-8", errors="surrogateescape") if input is not None else None,
+            input=input.encode("utf-8", errors="surrogateescape") if isinstance(input, str) else input,
             stdin=subprocess.DEVNULL if input is None else None,
             capture_output=True,
             env=env,
@@ -71,7 +71,7 @@ def _git(folder: Path, *args: str, isolated: bool = False, input: str | None = N
         raise DispatchError(f"Git {args[0]} did not finish during the contained exchange") from None
 
 
-def _checked(folder: Path, *args: str, failure: str, isolated: bool = False, input: str | None = None) -> str:
+def _checked(folder: Path, *args: str, failure: str, isolated: bool = False, input: str | bytes | None = None) -> str:
     result = _git(folder, *args, isolated=isolated, input=input)
     if result.returncode:
         raise DispatchError(failure)
