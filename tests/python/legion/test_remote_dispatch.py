@@ -7,9 +7,11 @@ import sys
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+import psutil
 import pytest
 from dispatch_fakes import reserve
 from lease_fakes import write_lease
@@ -19,12 +21,14 @@ from ssh_fake import Workers, windows_executable
 from legion.core import _home, _stop_event
 from legion.core._launch_record import LAUNCH_ID
 from legion.services.dispatch import (
+    Request,
     _attachments,
     _contained_git,
     _journal,
     _remote_run,
     progress,
     run_dispatch,
+    start,
     wait,
 )
 from legion.services.workers._lifetime import administrator
@@ -61,7 +65,10 @@ source = attachment.read_text(encoding='utf-8')
 assert subprocess.check_output(['git', 'rev-list', '--count', 'HEAD']).strip() == b'1'
 print('member output', flush=True)
 if 'hold' in sys.argv:
+    deadline = time.monotonic() + 70
     while not (root / 'release').exists():
+        if time.monotonic() >= deadline:
+            sys.exit('fixture member did not receive stop or release')
         time.sleep(0.05)
 (root / 'out' / 'report.md').write_text(sys.stdin.read() + source, encoding='utf-8')
 Path('result.txt').write_text(source, encoding='utf-8')
@@ -136,7 +143,7 @@ class Bench:
                     "commit": target.commit,
                     "ref": target.ref,
                     "args": list(args),
-                    "stdin": True,
+                    "stdin": "brief",
                     **snapshot.metadata,
                 },
             )
@@ -162,14 +169,17 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
     git = shutil.which("git")
     assert git is not None
     home = tmp_path / "host"
+    repo = home / "repo"
     output = home / "wt/.legion/temp"
-    output.mkdir(parents=True)
-    repo_git = [git, "-C", str(home / "wt"), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+    repo.mkdir(parents=True)
+    repo_git = [git, "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
     subprocess.run([*repo_git, "init", "-q"], check=True)
-    (home / "wt/.gitignore").write_text(".legion/temp/\n", encoding="ascii")
+    (repo / ".gitignore").write_text(".legion/temp/\n", encoding="ascii")
     subprocess.run([*repo_git, "add", ".gitignore"], check=True)
     subprocess.run([*repo_git, "commit", "-qm", "before admission"], check=True)
     subprocess.run([*repo_git, "commit", "--allow-empty", "-qm", "admitted commit"], check=True)
+    subprocess.run([*repo_git, "worktree", "add", "-qb", "fixture-build", str(home / "wt")], check=True)
+    output.mkdir(parents=True)
     (output / "brief.md").write_text("brief contents + ", encoding="utf-8")
     write_lease(home / "repo", launchId=HOST_LAUNCH, session=SESSION)
     monkeypatch.setenv(LAUNCH_ID, HOST_LAUNCH)
@@ -214,9 +224,15 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.integration
-def test_limit_probe_blocks_before_staging(bench: Bench) -> None:
+@pytest.mark.parametrize("cache_writable", [True, False], ids=["saved", "unsaved"])
+def test_limit_probe_blocks_before_staging(bench: Bench, cache_writable: bool) -> None:
     (bench.worker_home / ".legion/agents" / ACCOUNT / "blocked").touch()
     bench.reserve()
+    if not cache_writable:
+        # A file where the cache directory should be prevents saving without affecting the journal.
+        cache = bench.home / ".legion/temp/limits"
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.touch()
     assert run_dispatch(bench.home, ID) == 1
     assert bench.verbs() == ["probe"]
     assert "limit reached on claude-a" in bench.row()["reason"]
@@ -245,7 +261,7 @@ def test_lost_start_request_is_not_retried(bench: Bench) -> None:
     bench.reserve()
     clock = iter([0.0, 900.0])
     assert run_dispatch(bench.home, ID, monotonic=lambda: next(clock)) == 0
-    assert bench.verbs() == ["probe", "stage", "start", "state"]
+    assert bench.verbs() == ["probe", "stage", "start"]
     assert bench.remote.state() == "staged"
     assert wait(bench.home, ID, 0).lines[0].startswith(f"lost: {ID}: no heartbeat from worker build-box since ")
     assert json.loads(bench.row()["launch"])["remote"] == "pending"
@@ -254,9 +270,33 @@ def test_lost_start_request_is_not_retried(bench: Bench) -> None:
 @pytest.mark.integration
 def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Bench) -> None:
     bench.workers.mark("drop-reply-start")
-    bench.reserve()
-    assert run_dispatch(bench.home, ID) == 0
-    assert bench.verbs()[:3] == ["probe", "stage", "start"]
+    worktree = bench.home / "wt"
+    temp = worktree / ".legion/temp"
+    attachment = bench.home / "attachment.txt"
+    attachment.write_text("attachment contents", encoding="utf-8")
+    request = Request(
+        id=ID,
+        repo=bench.home / "repo",
+        worktree=worktree,
+        brief=temp / "brief.md",
+        report=temp / "report.md",
+        task="Build with an attachment",
+        account=ACCOUNT,
+        mode="build",
+        attachments=[attachment],
+    )
+    receipt = start(bench.home, request, codex_thread=SESSION)
+    assert receipt.guest_check_pending
+    assert receipt.runner_pid is not None
+    try:
+        assert json.loads(bench.row()["launch"])["stdin"] == "brief"
+        outcome = wait(bench.home, ID, 60)
+        assert outcome.code == 0, outcome.lines
+    finally:
+        # The detached runner may still hold fixture directories after recording its outcome.
+        with suppress(psutil.NoSuchProcess):
+            psutil.Process(receipt.runner_pid).wait(timeout=5)
+    assert bench.verbs()[:5] == ["hello", "account", "probe", "stage", "start"]
     assert bench.verbs().count("start") == 1
     assert bench.verbs()[-2:] == ["result", "discard"]
     assert bench.row()["state"] == "done"
@@ -270,7 +310,8 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
 def test_silent_run_can_be_collected_later(bench: Bench) -> None:
     bench.workers.mark("drop-request-state")
     bench.reserve("hold")
-    clock = iter([0.0, 900.0])
+    now = time.monotonic()
+    clock = iter([now, now, now + 900])
     assert run_dispatch(bench.home, ID, monotonic=lambda: next(clock)) == 0
     assert bench.row()["state"] == "lost"
     assert json.loads(bench.row()["launch"])["remote"] == "pending"
@@ -292,6 +333,38 @@ def test_silent_run_can_be_collected_later(bench: Bench) -> None:
     assert bench.row()["session_id"] is None
     assert "collected later" in bench.row()["reason"]
     assert _journal.unsettled(bench.home) == []
+
+
+def test_state_deadline_applies_before_checking_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workers = Workers(tmp_path)
+    workers.add(WORKER)
+    workers.on_path(monkeypatch)
+    remote = _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN)
+    with pytest.raises(_remote_run.CollectError, match="SSH deadline"):
+        remote.state(deadline=time.monotonic() - 1)
+    assert workers.calls() == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("payload", "error"),
+    [
+        ("b'skipped 2 bytes\\n' + b'\\xef\\xbf\\xbd' * (64 * 1024)", None),
+        ("b'member output only\\n'", "invalid progress reply"),
+        ("b'skipped -1 bytes\\nmember output'", "invalid progress reply"),
+        ("b'skipped 0 bytes\\n' + b'x' * (256 * 1024)", "progress reply exceeds the transfer limit"),
+    ],
+)
+def test_progress_reply_is_bounded_and_framed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: str, error: str | None) -> None:
+    workers = Workers(tmp_path)
+    workers.add(WORKER, legion=f"import sys\nsys.stdout.buffer.write({payload})\n")
+    workers.on_path(monkeypatch)
+    remote = _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN)
+    if error is None:
+        assert remote.progress() == "skipped 2 bytes\n" + "\ufffd" * (64 * 1024)
+    else:
+        with pytest.raises(_remote_run.CollectError, match=error):
+            remote.progress()
 
 
 @pytest.mark.integration

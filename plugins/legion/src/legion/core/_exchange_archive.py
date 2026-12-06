@@ -38,6 +38,7 @@ RESULT_BUNDLE = "result.bundle"
 RESULT_REPORTS = ("report.md", "report.md.last.md")
 RESULT_STDOUT = "stdout.tail"
 RESULT_STDERR = "stderr.tail"
+PROGRESS_BYTES = 64 * 1024
 MAX_REPORT_BYTES = 8 * 1024 * 1024
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 RESULT_LIMITS = {
