@@ -13,6 +13,7 @@ from legion.core import _settings_io
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import home_path, owner_path_safe, resolve_directory
 from legion.core._settings_models import Agent
+from legion.services import workers
 from legion.services.accounts._reading_files import reading_path
 from legion.services.limits._models import (
     CheckFailure,
@@ -59,13 +60,22 @@ def _safe_rows(rows: list[LimitRow]) -> list[LimitRow]:
 
 
 def _binding(home: Path, agent: Agent) -> str:
+    if agent.worker is not None:
+        # A remote account's evidence belongs to the worker's identity, the account and its tool, so a repointed alias starts clean.
+        return hashlib.sha256(f"{workers.binding(home, agent)}:{agent.tool}".encode()).hexdigest()
     folder = resolve_directory(home_path(agent.config_dir, home))
     bound = agent.model_copy(update={"config_dir": os.path.normcase(str(folder))})
-    return hashlib.sha256(bound.model_dump_json(exclude={"id"}).encode()).hexdigest()
+    # A local account keeps the binding it had before workers existed, so saved readings stay valid.
+    return hashlib.sha256(bound.model_dump_json(exclude={"id", "worker"}).encode()).hexdigest()
+
+
+def _reading_file(home: Path, agent: Agent) -> Path:
+    # A remote account's file is named by its binding, so another worker identity never reads or replaces it.
+    return reading_path(home, _binding(home, agent) if agent.worker is not None else agent.id)
 
 
 def _retry_path(home: Path, agent: Agent) -> Path:
-    return reading_path(home, agent.id).parent / "retry" / _binding(home, agent)
+    return _reading_file(home, agent).parent / "retry" / _binding(home, agent)
 
 
 def retry_deadline(home: Path, agent: Agent) -> float | None:
@@ -86,11 +96,12 @@ def save_retry_deadline(home: Path, agent: Agent, deadline: float) -> None:
 
 
 def last_reading(home: Path, agent: Agent) -> Reading | None:
-    path = reading_path(home, agent.id)
+    path = _reading_file(home, agent)
     if not agent.provider and owner_path_safe(path, home):
         with suppress(OSError, ValueError):
             reading = Reading.model_validate_json(path.read_bytes())
-            if reading.binding == _binding(home, agent) or (reading.binding is None and reading.block is None):
+            legacy = reading.binding is None and reading.block is None and agent.worker is None
+            if reading.binding == _binding(home, agent) or legacy:
                 return reading
     return None
 
@@ -105,7 +116,7 @@ def record_hit(home: Path, agent: Agent, observed_at: float, reset_at: datetime 
 
 
 def _write_reading(home: Path, agent: Agent, *, rows: list[LimitRow], observed_at: float, reset_at: datetime | None, hit: bool = False) -> bool:
-    path = reading_path(home, agent.id)
+    path = _reading_file(home, agent)
     if agent.provider or not math.isfinite(observed_at) or not (rows or hit):
         return False
     block = None

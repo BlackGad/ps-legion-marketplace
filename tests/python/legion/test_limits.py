@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -42,6 +43,7 @@ from legion.services.limits.limit_probes import (
 from legion.services.limits import (
     account_snapshot,
     active_block,
+    check_account,
     limits,
     record_hit,
     report_lines,
@@ -974,3 +976,54 @@ def test_codex_skips_limits_of_the_wrong_shape(tmp_path: Path) -> None:
     wrong = json.dumps({"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": "lots", "resets_at": "soon"}}}})
     path.write_text(metadata + "\n" + wrong + "\n", encoding="utf-8")
     assert codex.member_reading(tmp_path, SESSION_ID, started) is None
+
+
+REMOTE_ACCOUNTS = [{"id": "claude-remote", "tool": "claude", "worker": "build-box"}, {"id": "claude-second", "tool": "claude", "worker": "build-box"}]
+
+
+def write_remote_settings(home: Path, identity: str) -> None:
+    file = home / ".legion" / "configuration" / "personalisation.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(json.dumps({"schemaVersion": 1, "agents": REMOTE_ACCOUNTS, "channels": [], "workers": [{"id": "build-box", "identity": identity}]}), encoding="utf-8")
+
+
+def test_remote_limits_evidence_belongs_to_the_worker_identity_the_account_and_the_tool(bench: Bench) -> None:
+    first, second = (Agent.model_validate(account) for account in REMOTE_ACCOUNTS)
+    write_remote_settings(bench.home, "a" * 32)
+    first_reset = datetime.now(UTC) + timedelta(hours=1)
+    assert record_hit(bench.home, first, time.time(), first_reset)
+    assert active_block(bench.home, first) == first_reset
+    # Another account on the same worker has no evidence of its own yet.
+    assert active_block(bench.home, second) is None
+    # An alias pointed at another machine starts clean, and its evidence never replaces the first machine's.
+    write_remote_settings(bench.home, "b" * 32)
+    assert active_block(bench.home, first) is None
+    other_reset = datetime.now(UTC) + timedelta(hours=3)
+    assert record_hit(bench.home, first, time.time(), other_reset)
+    assert active_block(bench.home, first) == other_reset
+    write_remote_settings(bench.home, "a" * 32)
+    assert active_block(bench.home, first) == first_reset
+
+
+def test_a_local_reading_saved_before_workers_existed_stays_valid(bench: Bench) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    agent = Agent.model_validate(ACCOUNTS[1])
+    folder = os.path.normcase(str(resolve_directory(home_path(agent.config_dir, bench.home))))
+    # The binding as it was computed before the worker field existed.
+    old = json.dumps({"tool": "codex", "config_dir": folder, "command": None, "provider": None, "guest": None}, separators=(",", ":"), ensure_ascii=False)
+    binding = hashlib.sha256(old.encode()).hexdigest()
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    stored_reading(bench.home, "codex-a", {"observed_at": time.time(), "rows": [], "binding": binding, "block": {"observed_at": time.time(), "reset_at": reset.isoformat()}})
+    assert active_block(bench.home, agent) == reset
+
+
+@pytest.mark.parametrize(("reason", "expected"), [(None, "worker unreachable"), ("check failed", "check failed")])
+def test_a_remote_account_without_a_probe_returns_saved_evidence_with_the_callers_reason(bench: Bench, reason: Any, expected: str) -> None:
+    agent = Agent.model_validate(REMOTE_ACCOUNTS[0])
+    write_remote_settings(bench.home, "a" * 32)
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    assert record_hit(bench.home, agent, time.time(), reset)
+    result = check_account(bench.home, agent, unavailable=reason)
+    assert result.reason == expected
+    assert result.reset_at == reset
+    assert not list(bench.logs.iterdir())

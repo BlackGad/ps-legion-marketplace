@@ -37,6 +37,7 @@ from legion.core._settings_models import (
     Agent,
     ProjectSettings,
 )
+from legion.services import workers
 from legion.services.accounts._account_command import valid_session_id
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
@@ -140,6 +141,8 @@ def _account_folder(home: Path, agent: Agent) -> Path:
 
 
 def fingerprint(home: Path, agent: Agent) -> list[str | None]:
+    if agent.worker is not None:
+        return [agent.tool, None, workers.binding(home, agent)]
     folder = _account_folder(home, agent)
     provider = hashlib.sha256(agent.provider.model_dump_json().encode("utf-8")).hexdigest() if agent.provider else None
     return [agent.tool, provider, os.path.normcase(str(folder))]
@@ -395,6 +398,7 @@ def _check_resume(home: Path, request: Request, session: str | None, bound_accou
         or prior["session_id"] != session
         or prior["worktree_key"] != os.path.normcase(str(request.worktree))
         or previous.get("fingerprint") != bound_account
+        or json.loads(prior["request"])["account"] != request.account
         or _recorded_level(previous) != level
     ):
         raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account and worktree")

@@ -28,6 +28,7 @@ CheckFailure = Literal[
     "account identity unavailable",
     "no limit readout",
     "guest check unavailable",
+    "worker unreachable",
 ]
 
 

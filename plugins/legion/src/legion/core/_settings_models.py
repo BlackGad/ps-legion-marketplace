@@ -6,6 +6,7 @@ from typing import (
     Self,
     TypeVar,
     Union,
+    cast,
 )
 
 from pydantic import (
@@ -13,11 +14,14 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ModelWrapValidatorHandler,
     RootModel,
+    ValidationError,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
 from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import InitErrorDetails
 
 
 def _unique(items: list[str]) -> list[str]:
@@ -122,13 +126,66 @@ class Provider(SettingsModel):
     deployments: Annotated[list[Deployment], Field(min_length=1)]
 
 
+class Worker(SettingsModel):
+    id: Name = Field(description="Unique worker name. It is also the Host alias in the owner's SSH config.")
+    identity: str = Field(pattern=r"^[0-9a-f]{32}$", description="Random ID that worker setup created on the worker. A different ID is refused.")
+
+
+# What a remote account (one with a worker) must leave out: its folder, provider and command live on the worker.
+_REMOTE_REFUSED = ("config_dir", "provider", "command", "guest")
+
+
+def _agent_schema(schema: JsonSchemaValue, model: type[SettingsModel]) -> None:
+    _settings_schema(schema, model)
+    schema["required"] = [name for name in schema["required"] if name != "configDir"]
+    del schema["properties"]["configDir"]["default"]
+    schema["if"] = {"required": ["worker"]}
+    schema["then"] = {"properties": {to_camel(name): False for name in _REMOTE_REFUSED}}
+    schema["else"] = {"required": ["configDir"]}
+
+
 class Agent(SettingsModel):
+    model_config = ConfigDict(json_schema_extra=_agent_schema)
+
     id: Name = Field(description="Unique lowercase hyphenated account id.")
     tool: Name = Field(description="CLI provider.")
-    config_dir: Text = Field(description="Concrete account configuration folder. New accounts use ~/.legion/agents/<id>/.")
+    # Unset only for a remote account, which the validator below enforces; typed as text so code for accounts on this machine stays simple.
+    config_dir: Text = Field(cast(str, None), description="Concrete account configuration folder. New accounts use ~/.legion/agents/<id>/. A remote account has none: its folder is on the worker.")
     command: Annotated[Optional[Text], Field(description="The account's own CLI program, only when it is not the tool's stock command. Subscription accounts only.")] = None
     provider: Optional[Provider] = None
     guest: Annotated[Optional[bool], Field(description="True for an account only Contained members use. The container mounts its folder, so Legion does not run it on the host.")] = None
+    worker: Annotated[Optional[Name], Field(description="The worker that holds this account. When absent, the account is on this machine.")] = None
+
+    # An account on this machine needs its folder. This reports it next to any other problem of the same account.
+    @model_validator(mode="wrap")
+    @classmethod
+    def _folder_is_required_here(cls, data: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        missing = isinstance(data, dict) and data.get("worker") is None and "configDir" not in data
+        try:
+            agent = handler(data)
+        except ValidationError as error:
+            if not missing:
+                raise
+            found: list[InitErrorDetails] = []
+            for problem in error.errors():
+                detail = InitErrorDetails(type=problem["type"], loc=problem["loc"], input=problem["input"])
+                if "ctx" in problem:
+                    detail["ctx"] = problem["ctx"]
+                found.append(detail)
+            raise ValidationError.from_exception_data(error.title, [*found, {"type": "missing", "loc": ("configDir",), "input": data}]) from None
+        if missing:
+            raise ValidationError.from_exception_data(cls.__name__, [{"type": "missing", "loc": ("configDir",), "input": data}])
+        return agent
+
+    @model_validator(mode="after")
+    def _worker_accounts_have_no_folder(self) -> Self:
+        if self.worker is None:
+            return self
+        given = self.model_fields_set
+        extra = [to_camel(name) for name in _REMOTE_REFUSED if name in given]
+        if extra:
+            raise ValueError(f"an account on a worker does not allow {', '.join(extra)}")
+        return self
 
 
 class Channel(SettingsModel):
@@ -144,6 +201,7 @@ class PersonalisationSettings(SettingsModel):
     schema_version: SchemaVersion
     agents: list[Agent]
     channels: list[Channel]
+    workers: Optional[list[Worker]] = None
     knowledge_enabled: Optional[bool] = None
 
 
