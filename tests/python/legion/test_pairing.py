@@ -104,6 +104,7 @@ def assert_unprepared(home: Path, repo: Path, record: Path) -> None:
     assert list((home / ".legion/guardians").iterdir()) == [(home / PROFILE).parent]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("case", "error"),
     [
@@ -171,6 +172,7 @@ def test_pair_refuses_before_any_mutation(
     assert_unprepared(home, repo, record)
 
 
+@pytest.mark.integration
 def test_kind_without_pairing_refuses_in_one_line_and_leaves_nothing(
     session: tuple[Path, Path, Path],
     tmp_path: Path,
@@ -191,6 +193,7 @@ def test_kind_without_pairing_refuses_in_one_line_and_leaves_nothing(
     assert not (home / ".legion/channels").exists()
 
 
+@pytest.mark.integration
 def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     session: tuple[Path, Path, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -211,6 +214,7 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     assert f"{instruction} this again" in capsys.readouterr().out.splitlines()
 
 
+@pytest.mark.integration
 def test_two_pairing_creators_leave_one_folder(session: tuple[Path, Path, Path], tmp_path: Path) -> None:
     home, repo, record = session
     other = make_repo(tmp_path / "other")
@@ -226,6 +230,7 @@ def test_two_pairing_creators_leave_one_folder(session: tuple[Path, Path, Path],
     assert not record.exists()
 
 
+@pytest.mark.integration
 def test_rerun_without_the_token_file_repeats_the_instruction(
     session: tuple[Path, Path, Path],
     capsys: pytest.CaptureFixture[str],
@@ -240,6 +245,7 @@ def test_rerun_without_the_token_file_repeats_the_instruction(
     assert not record.exists()
 
 
+@pytest.mark.integration
 def test_second_run_starts_claude_in_the_pairing_folder(
     session: tuple[Path, Path, Path],
     capsys: pytest.CaptureFixture[str],
@@ -265,6 +271,7 @@ def test_second_run_starts_claude_in_the_pairing_folder(
     assert "fixture-secret" not in output.out + output.err
 
 
+@pytest.mark.integration
 def test_pairing_checks_both_receiver_pid_files(
     session: tuple[Path, Path, Path],
     capsys: pytest.CaptureFixture[str],
@@ -299,6 +306,7 @@ def hold_receiver(record: Path) -> Path:
     return release
 
 
+@pytest.mark.integration
 def test_two_second_runs_cannot_share_the_folder(
     session: tuple[Path, Path, Path],
     tmp_path: Path,
@@ -328,6 +336,7 @@ def test_two_second_runs_cannot_share_the_folder(
     assert run(words(home, other, "second")) == 0
 
 
+@pytest.mark.integration
 def test_channel_add_from_the_pairing_session_completes(
     session: tuple[Path, Path, Path],
     tmp_path: Path,
@@ -361,6 +370,7 @@ def test_channel_add_from_the_pairing_session_completes(
     assert "LEGION_PAIRING" not in child["environment"]
 
 
+@pytest.mark.integration
 def test_pairing_rechecks_bindings_before_repository_setup(
     session: tuple[Path, Path, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -386,6 +396,7 @@ def test_pairing_rechecks_bindings_before_repository_setup(
     assert not record.exists()
 
 
+@pytest.mark.integration
 def test_channel_add_with_an_explicit_home_writes_only_that_home(
     session: tuple[Path, Path, Path],
     tmp_path: Path,
@@ -409,6 +420,7 @@ def test_channel_add_with_an_explicit_home_writes_only_that_home(
     assert json.loads(settings.read_bytes())["channels"][0]["target"] == "123"
 
 
+@pytest.mark.integration
 def test_interrupted_pair_resumes_with_the_same_id(
     session: tuple[Path, Path, Path],
     capsys: pytest.CaptureFixture[str],
@@ -428,6 +440,7 @@ def test_interrupted_pair_resumes_with_the_same_id(
     assert not (home / HISTORY).exists()
 
 
+@pytest.mark.integration
 def test_fast_start_offers_console_only_or_the_same_pairing_entry(
     session: tuple[Path, Path, Path],
     monkeypatch: pytest.MonkeyPatch,

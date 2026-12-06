@@ -45,6 +45,7 @@ def console_command() -> Group:
     return command
 
 
+@pytest.mark.integration
 def test_plugin_tree_has_no_maintainer_files(monkeypatch: pytest.MonkeyPatch) -> None:
     fence_git(monkeypatch)
     listing = run_command("git", ["-c", "core.quotepath=off", "-C", str(ROOT), "ls-files", "--", "plugins/legion"])

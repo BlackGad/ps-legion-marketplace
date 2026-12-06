@@ -2,9 +2,12 @@ import re
 import shutil
 import subprocess
 
+import pytest
+
 from conftest import REPO
 
 
+@pytest.mark.integration
 def test_tracked_files_have_no_legacy_names() -> None:
     git = shutil.which("git")
     assert git is not None

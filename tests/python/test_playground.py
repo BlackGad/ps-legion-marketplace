@@ -69,6 +69,7 @@ def test_shipped_intents_parse_and_cover_something() -> None:
     assert all(intent.covers and intent.budget > 0 for intent in intents)
 
 
+@pytest.mark.integration
 def test_self_update_bump_keeps_plugin_manifests_in_sync(tmp_path: Path) -> None:
     checkout = tmp_path / "disposable checkout"
     plugin = checkout / "plugins/legion"
@@ -107,6 +108,7 @@ def test_start_refuses_when_the_container_limit_is_reached(os_name: str, count: 
         play.main()
 
 
+@pytest.mark.integration
 def test_linux_self_update_start_makes_the_checkout_owner_writable(monkeypatch: pytest.MonkeyPatch) -> None:
     commands: list[list[str]] = []
 
@@ -636,7 +638,22 @@ def change_source(path: Path, contents: str, *, restore: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    "location", ["docker logs", "report", "container", "clean", "codex-clean", "codex-report", "codex-member-log", "loose", "packed", "replaced", "codex-replaced", "restored", "slow"]
+    "location",
+    [
+        "docker logs",
+        "report",
+        "container",
+        "clean",
+        "codex-clean",
+        "codex-report",
+        "codex-member-log",
+        pytest.param("loose", marks=pytest.mark.integration),
+        pytest.param("packed", marks=pytest.mark.integration),
+        "replaced",
+        "codex-replaced",
+        "restored",
+        "slow",
+    ],
 )
 def test_usage_stop_scans_stopped_container_and_retains_leaks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], location: str) -> None:
     codex_only = location.startswith("codex-")

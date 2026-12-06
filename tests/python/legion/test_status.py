@@ -31,6 +31,7 @@ REPO = Path(__file__).resolve().parents[3]
 REQUIRED = ("configuration/project.json", "configuration/workflow.md", "scripts/index.md")
 
 
+@pytest.mark.integration
 def test_status_shows_a_stale_limits_snapshot_without_private_fields(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = parity_home
     observed = time.time() - 28800
@@ -50,6 +51,7 @@ def test_status_shows_a_stale_limits_snapshot_without_private_fields(parity_home
     assert path.read_bytes() == before
 
 
+@pytest.mark.integration
 def test_status_omits_dispatches_text_when_the_journal_is_missing(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = parity_home
     args = ["--home", str(home), "status"]
@@ -60,6 +62,7 @@ def test_status_omits_dispatches_text_when_the_journal_is_missing(parity_home: t
     assert not dispatch_journal(home).exists()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("request_json", ["{}", "[]", "{broken"])
 def test_status_reports_a_malformed_dispatch_without_losing_the_report(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str], request_json: str) -> None:
     repo, home = parity_home
@@ -73,6 +76,7 @@ def test_status_reports_a_malformed_dispatch_without_losing_the_report(parity_ho
     assert report["warnings"] == [f"{path} is not a readable journal; move it aside"]
 
 
+@pytest.mark.integration
 def test_status_reports_busy_when_sqlite_needs_write_access_to_recover(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
     assert reserve(home, repo=repo)
@@ -89,6 +93,7 @@ def test_status_reports_busy_when_sqlite_needs_write_access_to_recover(parity_ho
     assert report["warnings"] == ["dispatch journal is busy; try again"]
 
 
+@pytest.mark.integration
 def test_status_reads_active_and_unclosed_dispatches_for_this_repository(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
     args = ["--home", str(home), "status"]
@@ -126,6 +131,7 @@ def test_status_reads_active_and_unclosed_dispatches_for_this_repository(parity_
     assert snapshot(home) == before
 
 
+@pytest.mark.integration
 def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = parity_home
     assert run(["--home", str(home), "status"]) == 0
@@ -134,6 +140,7 @@ def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Pa
     assert json.loads(capsys.readouterr().out)["channels"] == [{"id": "main", "kind": "telegram", "guardian": "keeper"}]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("channel", ["other-chat", ""])
 def test_awake_guardian_shows_its_admitted_channel_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str], channel: str) -> None:
     repo, home = parity_home
@@ -151,6 +158,7 @@ def test_awake_guardian_shows_its_admitted_channel_in_text_and_json(parity_home:
         assert f"  keeper  awake in {location}  {choice}" in capsys.readouterr().out.splitlines()
 
 
+@pytest.mark.integration
 def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = parity_home
     args = ["--home", str(home), "status"]
@@ -175,6 +183,7 @@ def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home
     assert path.read_bytes() == before
 
 
+@pytest.mark.integration
 def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> None:
     repo, home = parity_home
     before = snapshot(home), snapshot(repo)
@@ -196,6 +205,7 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
     assert report.repository.lease == "free"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("case", ["none", "asleep", "here", "elsewhere", "missing"])
 def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str) -> None:
     repo, home = parity_home
@@ -230,6 +240,7 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         assert (snapshot(home), snapshot(repo)) == before
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("broken", ["invalid", "unreadable"])
 def test_status_report_broken_settings_names_file_without_content(tmp_path: Path, broken: str) -> None:
     file = tmp_path / ".legion/configuration/personalisation.json"
@@ -355,6 +366,7 @@ def test_status_defaults_to_fenced_home(tmp_path: Path, monkeypatch: pytest.Monk
     assert _status.status_lines(status(tmp_path))[0] == "accounts"
 
 
+@pytest.mark.integration
 def test_repository_requires_complete_tracked_scaffold_and_inner_private_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write(tmp_path / ".legion/temp/scratch", "fixture")
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
@@ -441,6 +453,7 @@ def test_copilot_local_marketplace_takes_precedence(tmp_path: Path, registration
     assert _targets.installed_version(tmp_path, tool) == expected
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("broken", ["settings", "tool", "channel"])
 def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str) -> None:
     home = tmp_path / "home"
@@ -467,6 +480,7 @@ def test_status_schema_omits_legacy_launcher_fields() -> None:
     assert "commands" not in status_service.StatusReport.model_fields
 
 
+@pytest.mark.integration
 def test_status_prints_one_strategy_line(parity_home: tuple[Path, Path]) -> None:
     repo, home = parity_home
     state = seed(repo)
