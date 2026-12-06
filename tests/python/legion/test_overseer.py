@@ -45,6 +45,7 @@ TELEGRAM_SETUP = "restore this bot's token privately. For a new binding, run leg
 THREAD = "12345678-1234-1234-1234-123456789abc"
 
 
+@pytest.mark.integration
 def test_resume_overseer_on_old_rows_prints_one_line_before_history_checks(unassigned_repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     path = _home.settings_path(home)
     original = b'{"schemaVersion":1,"agents":[],"channels":[{"id":"main","kind":"telegram","target":"1","accounts":["a"]}]}'
@@ -212,6 +213,7 @@ def renamed_channel(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     save_settings(home, settings)
 
 
+@pytest.mark.integration
 def test_channel_and_no_channel_together_refuse(repo: Path, home: Path, recording_account: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--home", str(home), "--repo", str(repo), "--account", "claude-a", "--channel", "main", "--no-channel"]) == 1
     assert capsys.readouterr().err.splitlines() == ["choose --channel or --no-channel, not both"]
@@ -219,6 +221,7 @@ def test_channel_and_no_channel_together_refuse(repo: Path, home: Path, recordin
     assert not history(home).exists()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("change", ["owner", "kind"])
 def test_tab_admission_refuses_when_the_row_changed_after_build(
     unassigned_repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], change: str
@@ -262,6 +265,7 @@ def test_tab_admission_refuses_when_the_row_changed_after_build(
     assert not (home / ".legion/channels/fixture-renamed").exists()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("kind", "filename"), [("telegram", "bot.pid"), ("telegram", "bridge.pid"), ("fixture-renamed", "one.pid"), ("fixture-renamed", "two.pid")])
 @pytest.mark.parametrize("contents", ["live", "stale", "garbage", "unreadable"])
 def test_live_receiver_pid_of_either_tool_refuses_with_the_declared_file_name(
@@ -305,6 +309,7 @@ def test_live_receiver_pid_of_either_tool_refuses_with_the_declared_file_name(
         assert recording_account.exists()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("tool", ["claude", "codex"])
 @pytest.mark.parametrize("kind", ["telegram", "fixture-renamed"])
 def test_missing_token_file_refuses_for_claude_and_codex_naming_the_file(
@@ -330,6 +335,7 @@ def test_missing_token_file_refuses_for_claude_and_codex_naming_the_file(
     assert not recording_account.exists()
 
 
+@pytest.mark.integration
 def test_admitted_folder_reaches_the_claude_child(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = home / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
@@ -342,6 +348,7 @@ def test_admitted_folder_reaches_the_claude_child(repo: Path, home: Path, record
     assert not _launch_record.launch_path(home, record["environment"]["LEGION_LAUNCH_ID"]).exists()
 
 
+@pytest.mark.integration
 def test_bare_launch_resumes_on_the_guardians_new_channel(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     settings = _settings_io.load(home)
     settings.agents = settings.agents[:1]
@@ -369,6 +376,7 @@ def test_bare_launch_resumes_on_the_guardians_new_channel(repo: Path, home: Path
     assert "no longer available" not in capsys.readouterr().err
 
 
+@pytest.mark.integration
 def test_status_warns_once_per_tool_default_token_folder(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     settings = _settings_io.load(home)
     settings.agents.append(settings.agents[0].model_copy(update={"id": "claude-b", "config_dir": "~/.claude"}))
@@ -393,6 +401,7 @@ def test_status_warns_once_per_tool_default_token_folder(repo: Path, home: Path,
     assert all(output.count(line) == 1 for line in token_warnings)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", ["connected", "console", "resume"])
 def test_receipt_names_the_admitted_channel_before_the_bridge_starts(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     folder = home / ".legion/channels/telegram/main"
@@ -428,6 +437,7 @@ def test_receipt_names_the_admitted_channel_before_the_bridge_starts(repo: Path,
         assert receipt["launchId"] == "a" * 32
 
 
+@pytest.mark.integration
 def test_self_update_refuses_missing_selected_token_before_starting_worker(
     repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -447,6 +457,7 @@ def test_self_update_refuses_missing_selected_token_before_starting_worker(
     assert not recording_account.exists()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("create", [False, True])
 def test_fast_start_assigns_or_creates_then_launches_without_questions(
     unassigned_repo: Path,
@@ -486,6 +497,7 @@ def test_fast_start_assigns_or_creates_then_launches_without_questions(
     assert "Type the number of a Guardian" not in repeat
 
 
+@pytest.mark.integration
 def test_guardian_menu_retries_with_a_number_hint(unassigned_repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
     use_python_account(home)
     which = shutil.which
@@ -502,6 +514,7 @@ def test_guardian_menu_retries_with_a_number_hint(unassigned_repo: Path, home: P
     assert (unassigned_repo / ".legion/guardian").read_text(encoding="utf-8") == "fixture\n"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("answers", "question", "code"),
     [
@@ -537,6 +550,7 @@ def test_declining_fast_start_leaves_an_unprepared_repo_untouched(
     assert exclude.read_bytes() == before
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("blank", ["", "   "])
 @pytest.mark.parametrize(
     ("answers", "error"),
@@ -566,6 +580,7 @@ def test_fast_start_refuses_blank_profile_answers(
     assert not history(home).exists()
 
 
+@pytest.mark.integration
 def test_unattended_launcher_refuses_an_unprepared_repo(
     repo: Path,
     home: Path,
@@ -585,6 +600,7 @@ def test_unattended_launcher_refuses_an_unprepared_repo(
     assert exclude.read_bytes() == before
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("terminal", [False, True])
 def test_launcher_first_run_keeps_the_home_stamp_but_never_assigns_on_refusal(
     unassigned_repo: Path,
@@ -613,6 +629,7 @@ def test_launcher_first_run_keeps_the_home_stamp_but_never_assigns_on_refusal(
     assert not history(home).exists()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("unassigned", [True, False])
 def test_resume_overseer_with_terminal_refuses_before_admission(
     repo: Path,
@@ -641,6 +658,7 @@ def test_resume_overseer_with_terminal_refuses_before_admission(
     assert history(home).read_bytes() == before
 
 
+@pytest.mark.integration
 def test_explicit_guardian_assigns_and_refuses_a_different_guardian(unassigned_repo: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     repo = unassigned_repo
     home = tmp_path / "home"
@@ -657,6 +675,7 @@ def test_explicit_guardian_assigns_and_refuses_a_different_guardian(unassigned_r
     assert history(home).read_bytes() == before
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("present", [False, True])
 def test_launch_refuses_a_tracked_assignment(repo: Path, home: Path, present: bool) -> None:
     path = repo / ".legion/guardian"
@@ -674,6 +693,7 @@ def test_launch_refuses_a_tracked_assignment(repo: Path, home: Path, present: bo
     assert not history(home).exists()
 
 
+@pytest.mark.integration
 def test_assignment_cannot_create_a_legion_directory(repo: Path) -> None:
     shutil.rmtree(repo / ".legion")
     with pytest.raises(_repository.RepositoryError, match="Set up") as error:
@@ -815,6 +835,7 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(unassigned_repo
     assert profile.read_text(encoding="utf-8") == ("# First\n" if winner is first else "# Second\n")
 
 
+@pytest.mark.integration
 def test_dead_guardian_registration_does_not_block_admission(unassigned_repo: Path, home: Path) -> None:
     repo = unassigned_repo
     use_python_account(home)
@@ -828,6 +849,7 @@ def test_dead_guardian_registration_does_not_block_admission(unassigned_repo: Pa
     assert _repository.read_guardian(repo, home) == "fixture"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("words", [[], ["--no-channel"], ["pick"], ["pick", "--no-channel"]])
 def test_public_routes_use_python(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, words: list[str]) -> None:
     monkeypatch.chdir(repo)
@@ -845,6 +867,7 @@ def test_public_usage_errors_never_launch(home: Path, launched: list, words: lis
     assert not launched
 
 
+@pytest.mark.integration
 def test_public_explicit_options_and_literal_arguments(home: Path, repo: Path, launched: list) -> None:
     literals = ["--model", "two words", "", "semi;literal", "quote'value", "< > | & ^ %"]
     words = ["--account", "copilot-a", "--tool", "copilot", "--repo", str(repo), "--no-channel", *[f"--argument={value}" for value in literals]]
@@ -853,6 +876,7 @@ def test_public_explicit_options_and_literal_arguments(home: Path, repo: Path, l
     assert not launched[0][2]
 
 
+@pytest.mark.integration
 def test_fresh_home_stops_before_setup(repo: Path, tmp_path: Path, launched: list) -> None:
     home = tmp_path / "fresh"
     with pytest.raises(_overseer.OverseerError, match="No accounts yet"):
@@ -861,6 +885,7 @@ def test_fresh_home_stops_before_setup(repo: Path, tmp_path: Path, launched: lis
     assert not launched
 
 
+@pytest.mark.integration
 def test_not_git_writes_nothing(home: Path, tmp_path: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     with pytest.raises(_overseer.OverseerError, match="not a git repository"):
@@ -869,6 +894,7 @@ def test_not_git_writes_nothing(home: Path, tmp_path: Path, launched: list, monk
     assert not launched
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("answer", ["", "y", " YES ", "Yes", "n", "no", "yep", "maybe", "ok"])
 @pytest.mark.parametrize("terminal", [False, True])
 def test_repository_setup_consent(
@@ -895,6 +921,7 @@ def test_repository_setup_consent(
     assert ("prepared:" if accepted else "Nothing changed.") in output
 
 
+@pytest.mark.integration
 def test_unconfigured_repo_never_prompts_without_console(home: Path, repo: Path, launched: list) -> None:
     project = repo / ".legion/configuration/project.json"
     project.unlink()
@@ -904,6 +931,7 @@ def test_unconfigured_repo_never_prompts_without_console(home: Path, repo: Path,
     assert not launched
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("terminal", [False, True])
 def test_channel_refusal_leaves_repository_unconfigured(
     unconfigured_repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], terminal: bool
@@ -928,6 +956,7 @@ def test_channel_refusal_leaves_repository_unconfigured(
     assert not recording_account.exists()
 
 
+@pytest.mark.integration
 def test_setup_failure_propagates(home: Path, unconfigured_repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     (unconfigured_repo / ".legion/tracked.txt").touch()
     git = shutil.which("git")
@@ -942,6 +971,7 @@ def test_setup_failure_propagates(home: Path, unconfigured_repo: Path, recording
     assert not recording_account.exists()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("kind", ["personalisation", "project"])
 def test_validation_refuses_before_history_or_launch(home: Path, repo: Path, launched: list, kind: str) -> None:
     path = _home.settings_path(home) if kind == "personalisation" else repo / ".legion/configuration/project.json"
@@ -952,6 +982,7 @@ def test_validation_refuses_before_history_or_launch(home: Path, repo: Path, lau
     assert not launched
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("tool", "channel", "expected"), [(None, (), None), ("copilot", (), "copilot-a"), (None, ("main",), None), ("claude", ("main",), "claude-a"), ("copilot", ("main",), None)])
 def test_account_eligibility(home: Path, repo: Path, launched: list, tool: str | None, channel: tuple[str, ...], expected: str | None) -> None:
     if expected:
@@ -963,6 +994,7 @@ def test_account_eligibility(home: Path, repo: Path, launched: list, tool: str |
         assert not history(home).exists()
 
 
+@pytest.mark.integration
 def test_interactive_choices_show_bindings_last_and_retry(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture"))
     answers = iter([0, 99, 1])
@@ -975,6 +1007,7 @@ def test_interactive_choices_show_bindings_last_and_retry(home: Path, repo: Path
     assert launched[0][1].account == "claude-a"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("account", "tool", "channels", "message"),
     [("absent", None, (), "unknown account"), ("claude-a", "codex", (), "not codex"), ("copilot-a", None, ("main",), "does not support"), ("claude-a", None, ("absent",), "unknown.*channel")],
@@ -985,6 +1018,7 @@ def test_explicit_selection_errors(home: Path, repo: Path, launched: list, accou
     assert not launched
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("account", "channel", "foreign", "error"),
     [
@@ -1017,6 +1051,7 @@ def write_0311_launch(repo: Path, home: Path, *, account: str = "claude-a") -> N
     result.write_text("Update finished.\n", encoding="utf-8")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("reassigned", [False, True])
 def test_self_update_drops_a_reassigned_or_removed_channel_with_one_line(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], reassigned: bool) -> None:
     write_0311_launch(repo, home)
@@ -1034,6 +1069,7 @@ def test_self_update_drops_a_reassigned_or_removed_channel_with_one_line(home: P
     assert calls[0][5] == {}
 
 
+@pytest.mark.integration
 def test_v0311_saved_launch_replays_its_channel(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write_0311_launch(repo, home)
     folder = home / ".legion/channels/telegram/main"
@@ -1046,6 +1082,7 @@ def test_v0311_saved_launch_replays_its_channel(home: Path, repo: Path, monkeypa
     assert calls[0][5] == {"telegram": folder}
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", ["in-place", "tab", "resume"])
 def test_selected_launch_ignores_inherited_and_default_bot_folders(home: Path, repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     folder = home / ".legion/channels/telegram/main"
@@ -1072,6 +1109,7 @@ def test_selected_launch_ignores_inherited_and_default_bot_folders(home: Path, r
     assert record["receipt"]["channel"] == "main"
 
 
+@pytest.mark.integration
 def test_contaminated_unselected_kind_refuses_before_starting_the_selected_bridge(
     home: Path, repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1134,6 +1172,7 @@ def test_only_hidden_resume_waits_for_a_live_receiver(home: Path, repo: Path, re
         child.wait(timeout=5)
 
 
+@pytest.mark.integration
 def test_codex_hidden_resume_gives_the_bridge_the_saved_launch_id(home: Path, repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = home / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
@@ -1169,6 +1208,7 @@ def test_codex_hidden_resume_gives_the_bridge_the_saved_launch_id(home: Path, re
     assert observed["environment"]["TELEGRAM_STATE_DIR"] == str(folder)
 
 
+@pytest.mark.integration
 def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     folder = home / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
@@ -1270,6 +1310,7 @@ def test_hidden_resume_warns_once_for_the_new_claude_receiver(home: Path, repo: 
             process_child.wait(timeout=5)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("scenario", ["send-fails", "stopped"])
 def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], scenario: str) -> None:
     folder = home / ".legion/channels/telegram/main"
@@ -1300,6 +1341,7 @@ def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path
         ]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("pairing", [False, True])
 def test_intentional_stop_sends_no_receiver_failure_warning(
     repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], pairing: bool
@@ -1328,6 +1370,7 @@ def test_intentional_stop_sends_no_receiver_failure_warning(
     assert "failed with exit code" not in out.err
 
 
+@pytest.mark.integration
 def test_empty_accounts(home: Path, repo: Path, launched: list) -> None:
     save_settings(home, PersonalisationSettings.model_validate_json(_settings_io.EMPTY))
     with pytest.raises(_overseer.OverseerError, match="No accounts yet"):
@@ -1335,6 +1378,7 @@ def test_empty_accounts(home: Path, repo: Path, launched: list) -> None:
     assert not launched
 
 
+@pytest.mark.integration
 def test_saved_launch_roundtrip_and_resolved_keys(home: Path, repo: Path, tmp_path: Path) -> None:
     last = _overseer.LastLaunch(account="claude-a", guardian="fixture", channels=["main"], arguments=["--model", "two words", ""], session="session-a")
     _overseer.save_last(repo, home, last)
@@ -1348,6 +1392,7 @@ def test_saved_launch_roundtrip_and_resolved_keys(home: Path, repo: Path, tmp_pa
     assert (_overseer.repo_key(variant) == _overseer.repo_key(repo)) == (sys.platform == "win32")
 
 
+@pytest.mark.integration
 def test_falls_back_to_the_account_named_in_the_lease(home: Path, repo: Path, launched: list) -> None:
     path = _lease.lease_path(repo)
     path.parent.mkdir(parents=True)
@@ -1356,6 +1401,7 @@ def test_falls_back_to_the_account_named_in_the_lease(home: Path, repo: Path, la
     assert launched[0][1].account == "codex-a"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("state", ["missing", "removed", "malformed", "unreadable"])
 def test_unusable_history_and_lease_fall_back_to_choice(home: Path, repo: Path, launched: list, state: str) -> None:
     _overseer.save_last(repo, home, _overseer.LastLaunch(account="removed", channels=["removed"], arguments=["--old"]))
@@ -1370,6 +1416,7 @@ def test_unusable_history_and_lease_fall_back_to_choice(home: Path, repo: Path, 
     assert not launched
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("no_channel", [False, True])
 def test_bare_restores_arguments_channels_and_resume(home: Path, repo: Path, launched: list, no_channel: bool) -> None:
     _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture", channels=["main"], arguments=["--model", "keep", ""], session=THREAD))
@@ -1383,6 +1430,7 @@ def test_bare_restores_arguments_channels_and_resume(home: Path, repo: Path, lau
     assert launched[0][2]
 
 
+@pytest.mark.integration
 def test_explicit_filters_bypass_history_and_subfolder_uses_root(home: Path, repo: Path, launched: list) -> None:
     _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", arguments=["--old"]))
     sub = repo / "src"
@@ -1394,6 +1442,7 @@ def test_explicit_filters_bypass_history_and_subfolder_uses_root(home: Path, rep
     assert launched[0][1].saved.account == "claude-a"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("tool", "session", "exists", "prefix"),
     [
@@ -1420,6 +1469,7 @@ def test_resume_rules(home: Path, repo: Path, launched: list, tool: str, session
         assert saved.session == ""
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("saved_guardian", "saved_account"), [("fixture", "claude-a"), ("fixture", "codex-a"), ("another", "claude-a"), ("", "claude-a")])
 def test_explicit_account_discards_saved_sessions(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, saved_guardian: str, saved_account: str) -> None:
     calls = fake_account(monkeypatch, 0)
@@ -1454,6 +1504,7 @@ def test_explicit_account_discards_saved_sessions(home: Path, repo: Path, monkey
     assert calls[-1][1] == ["continue as the overseer"]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("saved_guardian", ["another", ""])
 def test_bare_launch_ignores_history_for_a_different_or_unknown_guardian(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, saved_guardian: str) -> None:
     calls = fake_account(monkeypatch, 0)
@@ -1467,6 +1518,7 @@ def test_bare_launch_ignores_history_for_a_different_or_unknown_guardian(home: P
     assert saved_launch(repo, home).guardian == "fixture"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("holds_lease", [True, False])
 def test_codex_saves_only_the_exiting_launchs_thread(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, holds_lease: bool) -> None:
     settings = _settings_io.load(home)
@@ -1494,6 +1546,7 @@ def test_codex_saves_only_the_exiting_launchs_thread(home: Path, repo: Path, mon
     assert calls[1] == (["resume", THREAD, "continue as the overseer"] if holds_lease else calls[0])
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("code", [0, 3, 5])
 def test_child_exit_is_preserved(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], code: int) -> None:
     monkeypatch.chdir(repo)
@@ -1514,6 +1567,7 @@ def test_child_exit_is_preserved(home: Path, repo: Path, launched: list, monkeyp
         assert f"the launch failed with exit code {code}" in captured.err
 
 
+@pytest.mark.integration
 def test_failed_launch_starts_fresh_next_time(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = _settings_io.load(home)
     settings.channels = []
@@ -1534,6 +1588,7 @@ def test_failed_launch_starts_fresh_next_time(home: Path, repo: Path, monkeypatc
     assert arguments == [["continue as the overseer"], ["continue as the overseer"]]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("tool", ["claude", "codex"])
 def test_bot_readiness_never_reads_token(home: Path, repo: Path, recording_account: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str) -> None:
     renamed_channel(home, tmp_path, monkeypatch)
@@ -1554,11 +1609,13 @@ def test_bot_readiness_never_reads_token(home: Path, repo: Path, recording_accou
     assert recording_account.exists()
 
 
+@pytest.mark.integration
 def test_repeated_explicit_channel_does_not_repeat_arguments(home: Path, repo: Path, launched: list) -> None:
     assert _overseer.run(repo, home, account="claude-a", channels=("main", "main")) == 0
     assert launched[0][1].arguments.count("--channels") == 1
 
 
+@pytest.mark.integration
 def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     plugin = tmp_path / "plugin"
     skills = plugin / "skills"
@@ -1590,6 +1647,7 @@ def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home:
     assert launched[-1][1].arguments[2:] == args[2:]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("foundry", [False, True])
 def test_unsupported_tool_and_foundry_never_connect(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, foundry: bool) -> None:
     account = "copilot-a"
@@ -1608,6 +1666,7 @@ def test_unsupported_tool_and_foundry_never_connect(home: Path, repo: Path, laun
     assert launch.saved.channels == []
 
 
+@pytest.mark.integration
 def test_deleted_guardian_profile_leaves_other_guardians_launching_and_status_listing_the_row(
     home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1626,6 +1685,7 @@ def test_deleted_guardian_profile_leaves_other_guardians_launching_and_status_li
     assert "channels main (telegram) -> fixture" in capsys.readouterr().out.splitlines()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("in_place", "semicolon", "terminal", "use_tab"), [(True, False, True, False), (False, True, True, False), (False, False, False, False), (False, False, True, True)])
 def test_terminal_selection_and_literal_transport(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, in_place: bool, semicolon: bool, terminal: bool, use_tab: bool) -> None:
     launch = _overseer.Launch(
@@ -1665,6 +1725,7 @@ def test_terminal_selection_and_literal_transport(repo: Path, home: Path, monkey
         assert (account, arguments, cwd) == ("copilot-a", launch.arguments, repo)
 
 
+@pytest.mark.integration
 def test_in_place_inherits_console_and_cleans_environment(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     markers = {
         "NO_COLOR": "1",
@@ -1697,6 +1758,7 @@ def test_in_place_inherits_console_and_cleans_environment(repo: Path, home: Path
     assert Path.cwd() == cwd
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
 @pytest.mark.parametrize("mode", ["in-place", "current-terminal", "new-tab"])
 def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, tool: str, mode: str) -> None:
@@ -1765,6 +1827,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     assert dict(os.environ) == before
 
 
+@pytest.mark.integration
 def test_terminal_payload_survives_rejoin_and_module_entry(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bot = str(home / "bot folder")
     launch = _overseer.Launch(
@@ -1805,6 +1868,7 @@ def test_terminal_payload_survives_rejoin_and_module_entry(repo: Path, home: Pat
     assert environment["BOT_FOLDER"] == bot
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("fails", [False, True])
 def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, fails: bool) -> None:
     events = []
@@ -1843,6 +1907,7 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
     assert list(_stop_event.awake_guardians(home)) == []
 
 
+@pytest.mark.integration
 @pytest.mark.usefixtures("recording_account")
 @pytest.mark.parametrize("stop_at", ["", "delay", "log_open"], ids=["normal_close", "transfer_during_restart_delay", "transfer_while_opening_restart_logs"])
 def test_supervision_stops_before_the_registration_is_released(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], stop_at: str) -> None:
@@ -1984,6 +2049,7 @@ def test_bridge_stops_only_owned_process_and_clears_only_its_pid(home: Path, pid
     assert pid_file.exists() == (pid != process.pid)
 
 
+@pytest.mark.integration
 def test_bridge_start_uses_direct_python_logs_and_repo(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     launch = _overseer.Launch(account="codex-a", tool="codex", home=str(home), guardian="fixture", arguments=[], channels={"telegram": "main"})
     folder = home / ".legion/channels/telegram/main"
@@ -2012,6 +2078,7 @@ def test_bridge_start_uses_direct_python_logs_and_repo(home: Path, repo: Path, m
 
 
 # The overseer names the account and its home; no per-account launcher path is part of the launch.
+@pytest.mark.integration
 def test_overseer_launch_has_no_wrapper_path(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = _settings_io.load(home)
     launch = _overseer._launch(settings, settings.agents[1], (), (), "", False, home, guardian="fixture")
@@ -2020,6 +2087,7 @@ def test_overseer_launch_has_no_wrapper_path(home: Path, repo: Path, monkeypatch
     assert calls[0][:4] == ("codex-a", ["continue as the overseer"], home, repo)
 
 
+@pytest.mark.integration
 def test_python_module_bridge_needs_no_uv(home: Path, repo: Path) -> None:
     result = subprocess.run(
         [sys.executable, "-m", "legion.cli", "--home", str(home), "telegram", "bridge", "--channel", "main", "--repo", str(repo), "--launch", "a" * 32],

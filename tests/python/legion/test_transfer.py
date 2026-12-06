@@ -161,16 +161,19 @@ def assert_move_case(home: Path, repos: tuple[Path, Path], capsys: pytest.Captur
     }
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("left", "right", "same", "case"), MOVE_CASES)
 def test_move_truth_table(home: Path, repos: tuple[Path, Path], capsys: pytest.CaptureFixture[str], left: str | None, right: str | None, same: bool, case: str) -> None:
     assert_move_case(home, repos, capsys, left, right, same, case, False)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("left", "right", "same", "case"), MOVE_CASES)
 def test_move_check_writes_nothing(home: Path, repos: tuple[Path, Path], capsys: pytest.CaptureFixture[str], left: str | None, right: str | None, same: bool, case: str) -> None:
     assert_move_case(home, repos, capsys, left, right, same, case, True)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("problem", ["unprepared", "profile", "awake", "foreign-source", "foreign-destination", "receiver", "update", "tracked"])
 def test_move_refusals(home: Path, repos: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str], problem: str) -> None:
     source, destination = repos
@@ -221,6 +224,7 @@ def unlink_directory(alias: Path) -> None:
         alias.unlink()
 
 
+@pytest.mark.integration
 def test_move_alias_and_link_paths(home: Path, repos: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     source, destination = repos
     assign(source, "keeper\n")
@@ -238,6 +242,7 @@ def test_move_alias_and_link_paths(home: Path, repos: tuple[Path, Path], tmp_pat
         unlink_directory(alias)
 
 
+@pytest.mark.integration
 def test_interrupted_move_finishes_with_the_explicit_pair(home: Path, repos: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     source, destination = repos
     assign(source, "keeper\n")
@@ -259,6 +264,7 @@ def test_interrupted_move_finishes_with_the_explicit_pair(home: Path, repos: tup
     assert _home.settings_path(home).read_bytes() == before
 
 
+@pytest.mark.integration
 def test_competing_creator_is_never_overwritten(home: Path, repos: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     source, destination = repos
     assign(source, "keeper\n")
@@ -277,6 +283,7 @@ def test_competing_creator_is_never_overwritten(home: Path, repos: tuple[Path, P
     assert list(destination.glob(".legion/guardian.tmp-*")) == []
 
 
+@pytest.mark.integration
 def test_competing_creator_of_the_same_guardian_says_finish(home: Path, repos: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     source, destination = repos
     assign(source, "keeper\n")
@@ -295,6 +302,7 @@ def test_competing_creator_of_the_same_guardian_says_finish(home: Path, repos: t
     assert list(destination.glob(".legion/guardian.tmp-*")) == []
 
 
+@pytest.mark.integration
 def test_source_edited_after_checks_is_kept(home: Path, repos: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     source, destination = repos
     assign(source, "keeper\n")
@@ -310,6 +318,7 @@ def test_source_edited_after_checks_is_kept(home: Path, repos: tuple[Path, Path]
     assert assignment(source).read_bytes() == b"other\n"
 
 
+@pytest.mark.integration
 def test_filesystem_without_hard_links_refuses_in_one_line(home: Path, repos: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     source, destination = repos
     assign(source, "keeper\n")
@@ -325,6 +334,7 @@ def test_filesystem_without_hard_links_refuses_in_one_line(home: Path, repos: tu
     assert list(destination.glob(".legion/guardian.tmp-*")) == []
 
 
+@pytest.mark.integration
 def test_move_commits_then_repeat_skips_and_reverse_restores(home: Path, repos: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     source, destination = repos
     assign(source, "keeper\n")
@@ -338,6 +348,7 @@ def test_move_commits_then_repeat_skips_and_reverse_restores(home: Path, repos: 
     assert not assignment(destination).exists()
 
 
+@pytest.mark.integration
 def test_move_uses_only_the_explicit_pair(home: Path, repos: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     source, destination = repos
     third = prepare(tmp_path / "third")
@@ -353,6 +364,7 @@ def test_move_uses_only_the_explicit_pair(home: Path, repos: tuple[Path, Path], 
     assert assignment(destination).read_bytes() == assignment(third).read_bytes() == b"keeper\n"
 
 
+@pytest.mark.integration
 def test_move_across_volumes(home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     second = os.environ.get("LEGION_TEST_SECOND_VOLUME")
     if not second:
@@ -368,6 +380,7 @@ def test_move_across_volumes(home: Path, tmp_path: Path, capsys: pytest.CaptureF
         assert not assignment(source).exists()
 
 
+@pytest.mark.integration
 def test_give_and_give_back(home: Path, repos: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     save_rows(home, ROW.copy(), UNRELATED.copy())
     token = home / ".legion/channels/telegram/chat/token"
@@ -390,6 +403,7 @@ def test_give_and_give_back(home: Path, repos: tuple[Path, Path], capsys: pytest
     assert token.read_bytes() == b"fixture"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("problem", ["third owner", "collision", "profile", "giver awake", "recipient awake", "update"])
 def test_give_refusals(home: Path, capsys: pytest.CaptureFixture[str], problem: str) -> None:
     if problem == "third owner":
@@ -436,6 +450,7 @@ with registered(Path(sys.argv[1]), account=("claude", "fixture"), launch_id="lat
             child.communicate("\n\n", timeout=10)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("change", ["row", "awake"])
 def test_give_refuses_when_the_row_changed_after_check(home: Path, change: str, monkeypatch: pytest.MonkeyPatch, late_launcher: subprocess.Popen[str], capsys: pytest.CaptureFixture[str]) -> None:
     acquire = BaseFileLock.acquire
@@ -460,6 +475,7 @@ def test_give_refuses_when_the_row_changed_after_check(home: Path, change: str, 
     assert rows(home) == ([ROW | {"target": "changed"}] if change == "row" else [ROW])
 
 
+@pytest.mark.integration
 def test_move_arms_greet_before_destination(home: Path, repos: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     source, destination = repos
     assign(source, "keeper\n")
@@ -480,6 +496,7 @@ def test_move_arms_greet_before_destination(home: Path, repos: tuple[Path, Path]
     assert guardian_note(destination, str(home), launch).startswith("No Guardian:")
 
 
+@pytest.mark.integration
 def test_completed_skip_never_rearms(home: Path, repos: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     source, destination = repos
     assign(source, "keeper\n")
@@ -503,6 +520,7 @@ def test_completed_skip_never_rearms(home: Path, repos: tuple[Path, Path], monke
     assert _home.settings_path(home).read_bytes() == before
 
 
+@pytest.mark.integration
 def test_old_rows_without_greet_stay_silent(home: Path, repos: tuple[Path, Path]) -> None:
     source, _ = repos
     launch = channel_receipt(home, source, "keeper", "chat")

@@ -258,13 +258,13 @@ def test_integration_event_paths() -> None:
     assert "queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}" in integration
 
     jobs = job_blocks(integration)
-    # This includes the required check itself so a PR gets a skipped check without starting a runner.
-    for job in ("run", "process", "report", "report-process", "integration"):
+    for job in ("run", "process", "report", "report-process"):
         condition = "" if job in ("run", "process") else "always() && "
         assert re.search(rf"(?m)^    if: {re.escape(condition)}github\.event_name != 'pull_request'$", jobs[job])
 
     integration_name = GATE_NAME.replace("release PR tests", "release PR integration").replace("|| 'gate'", "|| 'integration'")
     assert job_name("integration", jobs["integration"]) == integration_name
+    assert re.search(r"(?m)^    if: always\(\)$", jobs["integration"])
 
 
 def test_integration_process_matrix_and_gate() -> None:
@@ -289,7 +289,9 @@ def test_integration_process_matrix_and_gate() -> None:
     assert "needs: [run, process]" in gate
     assert "RUN_RESULT: ${{ needs.run.result }}" in gate
     assert "PROCESS_RESULT: ${{ needs.process.result }}" in gate
-    assert 'if [ "$RUN_RESULT" != success ] || [ "$PROCESS_RESULT" != success ]; then' in gate
+    pr_success = 'if [ "$GITHUB_EVENT_NAME" = pull_request ]; then\n            exit 0\n          fi'
+    result_check = 'if [ "$RUN_RESULT" != success ] || [ "$PROCESS_RESULT" != success ]; then'
+    assert 0 <= gate.find(pr_success) < gate.find(result_check)
     assert "exit 1" in gate
 
 

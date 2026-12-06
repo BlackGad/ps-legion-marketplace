@@ -5,7 +5,7 @@ from typing import Literal
 import pytest
 from click.testing import CliRunner, Result
 from lease_fakes import register_launch
-from test_repository import code_repo_template  # noqa: F401 - the session fixture the repo fixture requests by name
+import test_repository
 
 from legion.cli import main
 from legion.core._run import run_command
@@ -15,6 +15,8 @@ PLAN_LAST = "  Remove .legion/"
 DONE = "Dismissed: legion is released from this repository."
 SKIP = "skip: legion in this repository (already dismissed)\n"
 
+code_repo_template = test_repository.code_repo_template
+
 
 def git(repo: Path, *args: str) -> str:
     result = run_command("git", ["--literal-pathspecs", "-C", str(repo), *args])
@@ -23,9 +25,9 @@ def git(repo: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def repo(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Path:
+def repo(tmp_path: Path, code_repo_template: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "code repo"
-    shutil.copytree(request.getfixturevalue("code_repo_template"), path)
+    shutil.copytree(code_repo_template, path)
     monkeypatch.chdir(path)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     return path
@@ -43,6 +45,7 @@ def exclude_text(repo: Path) -> str:
     return (repo / ".git/info/exclude").read_text(encoding="utf-8")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", ["private", "shared"])
 def test_dismiss_restores_the_repository(repo: Path, mode: Literal["private", "shared"]) -> None:
     exclude_before = exclude_text(repo)
@@ -60,6 +63,7 @@ def test_dismiss_restores_the_repository(repo: Path, mode: Literal["private", "s
     assert git(repo, "worktree", "list").count("\n") == 0
 
 
+@pytest.mark.integration
 def test_shared_changes_stay_uncommitted(repo: Path) -> None:
     set_up("shared")
     head = git(repo, "rev-parse", "HEAD")
@@ -68,6 +72,7 @@ def test_shared_changes_stay_uncommitted(repo: Path) -> None:
     assert git(repo, "status", "--porcelain")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("answer", "removed"), [("y\n", True), ("n\n", False), ("", False)])
 def test_question_and_closed_input(repo: Path, answer: str, removed: bool) -> None:
     set_up("private")
@@ -78,6 +83,7 @@ def test_question_and_closed_input(repo: Path, answer: str, removed: bool) -> No
     assert (DONE in result.output) == removed
 
 
+@pytest.mark.integration
 @pytest.mark.usefixtures("repo")
 def test_repeat_skips() -> None:
     set_up("shared")
@@ -86,12 +92,14 @@ def test_repeat_skips() -> None:
     assert (result.exit_code, result.output) == (0, SKIP)
 
 
+@pytest.mark.integration
 @pytest.mark.usefixtures("repo")
 def test_repository_without_legion_skips() -> None:
     result = legion("dismiss", "--yes")
     assert (result.exit_code, result.output) == (0, SKIP)
 
 
+@pytest.mark.integration
 def test_owner_content_is_kept(repo: Path) -> None:
     git(repo, "config", "core.autocrlf", "false")
     (repo / "AGENTS.md").write_bytes(b"owner rules\r\n")
@@ -104,6 +112,7 @@ def test_owner_content_is_kept(repo: Path) -> None:
     assert rules.read_bytes() == b"owner rules\r\nowner tail\r\n"
 
 
+@pytest.mark.integration
 def test_dismiss_keeps_existing_ignore_line_and_cleans_the_selected_rules(repo: Path) -> None:
     ignore = repo / ".gitignore"
     ignore.write_text("existing/\n.legion/temp/\n", encoding="utf-8")
@@ -121,6 +130,7 @@ def test_dismiss_keeps_existing_ignore_line_and_cleans_the_selected_rules(repo: 
     assert custom.read_text(encoding="utf-8") == "team rules\n"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("name", ["AGENTS.md", "CLAUDE.md", "TEAM.md"])
 def test_dismiss_shared_setup_without_edits_record(repo: Path, name: str) -> None:
     configuration = repo / ".legion/configuration"
@@ -153,6 +163,7 @@ def test_dismiss_shared_setup_without_edits_record(repo: Path, name: str) -> Non
     assert legion("dismiss", "--yes").output == SKIP
 
 
+@pytest.mark.integration
 def test_dismiss_private_setup_without_edits_record(repo: Path) -> None:
     inner = repo / ".legion"
     inner.mkdir()
@@ -171,6 +182,7 @@ def test_dismiss_private_setup_without_edits_record(repo: Path) -> None:
     assert "left in place: .legion/" in results
 
 
+@pytest.mark.integration
 def test_member_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
     monkeypatch.setenv("LEGION_ROLE", "member")
@@ -179,6 +191,7 @@ def test_member_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert (repo / ".legion").exists()
 
 
+@pytest.mark.integration
 def test_lease_of_another_session_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(repo))
@@ -189,6 +202,7 @@ def test_lease_of_another_session_is_refused(repo: Path, monkeypatch: pytest.Mon
     assert (repo / ".legion").exists()
 
 
+@pytest.mark.integration
 def test_only_original_codex_launch_and_conversation_can_dismiss(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
     holder, other = [register_launch(repo, "codex", "codex-a") for _ in range(2)]
@@ -223,6 +237,7 @@ def test_only_original_codex_launch_and_conversation_can_dismiss(repo: Path, mon
     assert not (repo / ".legion").exists()
 
 
+@pytest.mark.integration
 def test_lane_worktrees_are_removed(repo: Path) -> None:
     set_up("private")
     lane = repo / ".legion/temp/t1"

@@ -27,7 +27,7 @@ from test_transfer import (
     assign,
     assignment,
     prepare,
-    repository_templates,  # noqa: F401 - the session fixture builds the repositories that prepare copies
+    repository_templates,
 )
 
 from legion.core import (
@@ -45,6 +45,8 @@ from legion.services.guardians import _conduct
 
 LAUNCH = "a" * 32
 ACCOUNT = "claude-a"
+
+pytestmark = pytest.mark.usefixtures(repository_templates.__name__)
 
 
 @pytest.fixture

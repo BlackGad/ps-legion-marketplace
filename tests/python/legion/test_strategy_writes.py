@@ -26,7 +26,14 @@ from strategy_fixtures import (
 
 from legion.core._run import run_command
 from legion.mcp.server import build
-from legion.services.strategy import StrategyError, Target, backlog_list, backlog_show, goals_list, goals_show
+from legion.services.strategy import (
+    StrategyError,
+    Target,
+    backlog_list,
+    backlog_show,
+    goals_list,
+    goals_show,
+)
 from legion.services.strategy._write import Outcome, apply_change, plan_write
 
 Mode = Literal["private", "shared"]

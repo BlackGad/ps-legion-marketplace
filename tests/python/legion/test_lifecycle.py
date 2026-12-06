@@ -46,7 +46,13 @@ from legion.core._settings_models import Channel
 from legion.services.dispatch import _journal
 from legion.services.channels import _overseer
 from legion.services.installation import _constraints, _uv_tool
-from legion.services.lifecycle import _catalog, _lifecycle, _plugins, _self_update, _targets
+from legion.services.lifecycle import (
+    _catalog,
+    _lifecycle,
+    _plugins,
+    _self_update,
+    _targets,
+)
 from legion.services.repository import _lease, _repository
 from legion.services.repository._repository import write_guardian
 
@@ -356,10 +362,12 @@ def test_uninstall_and_dry_run_refuse_active_dispatches(lifecycle: Lifecycle, pu
     assert _journal.claim(home, "running", pid, psutil.Process(pid).create_time())
     assert reserve(home, "expired", claim_seconds=-1)
     args = ["uninstall", *(["--purge"] if purge else [])]
-    reason = "active dispatches: waiting, running"
+    reason = "active dispatches: "
     for option in ("--dry-run", "--yes"):
         result = lifecycle.invoke(*args, option, code=1)
-        assert reason in result.output
+        match = re.search(rf"{reason}([^;\n]+);", result.output)
+        assert match is not None, result.output
+        assert set(match[1].split(", ")) == {"waiting", "running"}
         assert "expired" not in result.output
         assert not _stop_event.stop_path(home).exists()
     expired = _journal.get(home, "expired")

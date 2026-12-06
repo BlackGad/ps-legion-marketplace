@@ -293,7 +293,7 @@ jobs:
     # Reserve the release PR context for the trusted commit status, even before approval.
     name: ${{ (inputs.sha != '' || (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && startsWith(github.head_ref, 'release-please--'))) && 'release PR integration' || 'integration' }}
     needs: [run, process]
-    if: always() && github.event_name != 'pull_request'
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -302,6 +302,9 @@ jobs:
           RUN_RESULT: ${{ needs.run.result }}
           PROCESS_RESULT: ${{ needs.process.result }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            exit 0
+          fi
           if [ "$RUN_RESULT" != success ] || [ "$PROCESS_RESULT" != success ]; then
             echo "installed-client tests: $RUN_RESULT, process tests: $PROCESS_RESULT" >&2
             exit 1
