@@ -278,13 +278,14 @@ def test_update_first_reinstalls_a_tool_then_repeat_is_stable(tmp_path: Path) ->
     instance.targets["codex"] = (str(instance.checkout), "release")
     instance.cli = lambda tool, args, _folder=None: calls.append((tool, tuple(args))) or ""
     instance.listing = lambda *_args, **_kwargs: False
+    repeat_output = f"Checking installed tools for changes...\nchecked: codex plugin marketplace list --json\n{runner.UPDATE_NO_CHANGES}"
 
     def legion(*args: str, **kwargs: bool) -> str:
         calls.append((args, kwargs))
         owner_calls.append(args)
         if len(owner_calls) == 1:
             return f"Update legion for codex\nResults:\ncodex  {instance.folder('codex')}  installed legion {expected}"
-        return "Nothing to do. Legion is already up to date."
+        return repeat_output
 
     instance.legion = legion
     instance.version = lambda _tool, _folder: expected
@@ -297,6 +298,9 @@ def test_update_first_reinstalls_a_tool_then_repeat_is_stable(tmp_path: Path) ->
     assert calls[2:] == [(("update", "--source", str(instance.checkout), "--yes"), {"owner": True}), (("update", "--yes"), {"owner": True})]
     assert instance.home_snapshot.call_args_list == [call(update=True), call(update=True)]
     assert instance.check_tool.call_args_list == [call(expected), call(expected)]
+    instance.legion = Mock(return_value=f"Update plan:\n{repeat_output}")
+    with pytest.raises(AssertionError, match="Update plan:"):
+        instance.update(True)
 
 
 def test_update_rejects_a_release_instead_of_the_checkout(tmp_path: Path) -> None:
