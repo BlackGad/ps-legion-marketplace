@@ -1,4 +1,5 @@
 # One account launch for every caller: the program, its config folder and arguments, against fake CLIs only.
+import io
 import json
 import os
 import shutil
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import Mock
 
 import psutil
 import pytest
@@ -55,6 +57,7 @@ def guardian_launch(repo: Path, account: str, arguments: list[str]) -> Launch:
 
 
 @pytest.mark.parametrize("before_receivers", [True, False], ids=["before_receivers", "between_receivers_and_popen"])
+@pytest.mark.integration
 def test_transfer_stop_before_spawn(tmp_path: Path, capfd: pytest.CaptureFixture[str], before_receivers: bool) -> None:
     record = tmp_path / "started.json"
     tool = recording_cli(tmp_path / "bin", record)
@@ -157,6 +160,7 @@ def test_fixture_descriptor_with_unrelated_variable_names_is_stripped_even_when_
 
 
 @pytest.mark.parametrize("member", [False, True])
+@pytest.mark.integration
 def test_every_launch_path_strips_all_descriptor_state_names_case_insensitively(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], member: bool) -> None:
     fake = tmp_path / "record.py"
     fake.write_text(
@@ -222,6 +226,7 @@ def test_linked_channel_folder_none_folder_or_token_file_refuses_before_start(tm
 
 
 @pytest.mark.usefixtures("stock")
+@pytest.mark.integration
 def test_launch_target_with_spaces(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     home = tmp_path / "owner home & 100%"
     custom = fake_cli(tmp_path / "program folder", "my codex")
@@ -232,6 +237,7 @@ def test_launch_target_with_spaces(tmp_path: Path, capfd: pytest.CaptureFixture[
 
 # Every kind of program gets its arguments literally, the config variable set and its exit code passed on.
 @pytest.mark.parametrize("kind", ["cli", "exe", "ps1"])
+@pytest.mark.integration
 def test_run_account_forwards_arguments_and_exit_code(tmp_path: Path, stock: Path, kind: str, pwsh_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
     folder = tmp_path / "account folder"
     arguments = ["first", "two words"]
@@ -255,6 +261,7 @@ def test_run_account_forwards_arguments_and_exit_code(tmp_path: Path, stock: Pat
 
 
 @pytest.mark.usefixtures("stock")
+@pytest.mark.integration
 def test_run_account_passes_its_home_to_the_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
     script = tmp_path / "read_home.py"
     script.write_text('import os\nprint(os.environ["LEGION_HOME"])\n', encoding="utf-8")
@@ -266,6 +273,7 @@ def test_run_account_passes_its_home_to_the_host(tmp_path: Path, monkeypatch: py
 
 
 @pytest.mark.usefixtures("stock")
+@pytest.mark.integration
 def test_codex_launch_passes_the_launch_id_to_its_mcp_server(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     launch_id = "a" * 32
     command = fake_cli(tmp_path / "bin", "fake-codex", "LEGION_LAUNCH_ID")
@@ -279,6 +287,7 @@ def test_codex_launch_passes_the_launch_id_to_its_mcp_server(tmp_path: Path, cap
 
 @pytest.mark.skipif(not WINDOWS, reason="cmd.exe syntax in a .cmd program's path")
 @pytest.mark.usefixtures("stock")
+@pytest.mark.integration
 def test_batch_program_keeps_percent_and_bang_paths(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     home = tmp_path / "owner! root"
     command = fake_cli(tmp_path / "%TEMP% ! target", "fake")
@@ -291,6 +300,7 @@ def test_batch_program_keeps_percent_and_bang_paths(tmp_path: Path, capfd: pytes
 # Every character cmd.exe treats as syntax reaches a .cmd or .bat program literally, in the arguments as well.
 @pytest.mark.skipif(not WINDOWS, reason="batch programs run on Windows only")
 @pytest.mark.parametrize("suffix", [".cmd", ".bat"])
+@pytest.mark.integration
 def test_batch_program_receives_cmd_syntax_arguments_literally(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str) -> None:
     record, out = tmp_path / "record.py", tmp_path / "argv.json"
     record.write_text("import json, os, sys\nopen(os.environ['ARGV_OUT'], 'w', encoding='utf-8').write(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
@@ -305,6 +315,7 @@ def test_batch_program_receives_cmd_syntax_arguments_literally(tmp_path: Path, m
 
 # The command line member dispatch uses: legion run --account <id> -- <tool arguments>, exit code kept.
 @pytest.mark.usefixtures("stock")
+@pytest.mark.integration
 def test_cli_run_reaches_the_account_program_with_its_folder(tmp_path: Path) -> None:
     home = tmp_path / "home with spaces"
     save_agents(home, agent("codex-a", home / "config"))
@@ -321,6 +332,7 @@ def test_cli_run_reports_an_unknown_account(tmp_path: Path, capsys: pytest.Captu
     assert capsys.readouterr().err.strip() == "unknown account 'nobody'"
 
 
+@pytest.mark.integration
 def test_empty_account_run_registers_fresh_launches_and_clears_members(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     monkeypatch.setenv("LEGION_LAUNCH_ID", "inherited")
@@ -347,14 +359,21 @@ if launch_id not in ('missing', 'inherited'):
 
 @pytest.mark.parametrize("arguments", [["--config", "test=true", "app-server"], ["exec", "task"], ["resume", "--help"]])
 def test_noninteractive_codex_account_run_clears_launch_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]) -> None:
-    command = fake_cli(tmp_path / "bin", "renamed-daemon", "LEGION_LAUNCH_ID")
-    save_agents(tmp_path, agent("codex-a", tmp_path / "config", command=str(command)))
+    python_account(tmp_path)
     monkeypatch.setenv("LEGION_LAUNCH_ID", "inherited")
-    result = subprocess.run([sys.executable, "-c", RUNNER, "--home", str(tmp_path), "run", "--account", "codex-a", "--", *arguments], capture_output=True, text=True, timeout=20, check=False)
-    assert result.returncode == 3, result.stderr
-    assert readout(result.stdout) == ["var=", *(f"arg={word}" for word in arguments)]
+    child = Mock(pid=2**30, stdout=io.BytesIO(), stderr=io.BytesIO())
+    child.wait.return_value = 3
+    start = Mock(return_value=child)
+    monkeypatch.setattr(subprocess, "Popen", start)
+
+    assert run_account("codex-a", arguments, tmp_path) == 3
+
+    assert start.call_args.args[0][1:] == arguments
+    assert "LEGION_LAUNCH_ID" not in start.call_args.kwargs["env"]
+    assert start.call_args.kwargs["env"]["CODEX_HOME"] == str(tmp_path / "config")
 
 
+@pytest.mark.integration
 def test_lease_persists_after_the_launcher_exits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], pwsh_path: Path) -> None:
     script = tmp_path / "fake-client.ps1"
     runner = RUNNER.replace("'", "''")
@@ -393,6 +412,7 @@ def start_wrapper(home: Path, code: str, *, stdin: int | None = None) -> subproc
     return subprocess.Popen(arguments, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
+@pytest.mark.integration
 def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     python_account(tmp_path)
     monkeypatch.setenv("LEGION_ROLE", "member")
@@ -415,6 +435,7 @@ def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 @pytest.mark.parametrize("explicit_home", [False, True])
+@pytest.mark.integration
 def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, explicit_home: bool, capfd: pytest.CaptureFixture[str]) -> None:
     save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     home_option = ["--home", str(tmp_path)] if explicit_home else []
@@ -454,6 +475,7 @@ def test_lease_take_without_launcher_requires_new_launch(tmp_path: Path, monkeyp
     assert not lease_path(tmp_path).exists()
 
 
+@pytest.mark.integration
 def test_lease_take_from_a_direct_wrapper_requires_guardian_launch(tmp_path: Path) -> None:
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     code = f"""
@@ -470,18 +492,34 @@ raise SystemExit(subprocess.call([{sys.executable!r}, '-c', {RUNNER!r}, 'lease',
 SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 
 
-@pytest.mark.parametrize("code", [0, 3])
-def test_run_account_result_returns_exit_code_and_session(tmp_path: Path, capfd: pytest.CaptureFixture[str], code: int) -> None:
+@pytest.mark.parametrize(
+    ("output", "error", "code", "session"),
+    [
+        pytest.param(f"session id: {SESSION}\n", "", 0, SESSION, id="plain-session"),
+        pytest.param(json.dumps({"session_id": SESSION}) + "\n", "", 0, SESSION, id="json-session"),
+        pytest.param("", f"thread_id: {SESSION}\n", 0, SESSION, id="stderr-session"),
+        pytest.param("", f"thread_id: {SESSION}\n", 3, SESSION, id="failed-with-session"),
+        pytest.param("hello\n", "", 0, None, id="no-session"),
+    ],
+)
+def test_run_account_result_returns_exit_code_and_session(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, output: str, error: str, code: int, session: str | None
+) -> None:
     python_account(tmp_path)
-    script = f"import sys; print('thread_id: {SESSION}', file=sys.stderr); sys.exit({code})"
+    child = Mock(pid=2**30, stdout=io.BytesIO(output.encode()), stderr=io.BytesIO(error.encode()))
+    child.wait.return_value = code
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=child))
 
-    result = _launch.run_account_result("codex-a", ["-c", script], tmp_path)
+    result = _launch.run_account_result("codex-a", ["exec", "task"], tmp_path)
 
-    assert result == _launch.LaunchResult(code, SESSION, None)
+    assert result == _launch.LaunchResult(code, session, None)
+    reported = f"legion: session id {session}\n" if session else ""
     captured = capfd.readouterr()
-    assert captured.err.splitlines() == [f"thread_id: {SESSION}", f"legion: session id {SESSION}"]
+    assert captured.out == output
+    assert captured.err == error + reported
 
 
+@pytest.mark.integration
 def test_run_account_result_keeps_the_claude_stream_session_and_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", getattr(sys, "_base_executable", sys.executable)))
     monkeypatch.setenv("LEGION_ROLE", "member")
@@ -498,9 +536,11 @@ def test_run_account_result_keeps_the_claude_stream_session_and_report(tmp_path:
 def test_run_account_result_ignores_a_claude_session_id_on_stderr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", getattr(sys, "_base_executable", sys.executable)))
     monkeypatch.setenv("LEGION_ROLE", "member")
-    script = f"import sys; print('session id: {SESSION}', file=sys.stderr)"
+    child = Mock(pid=2**30, stdout=io.BytesIO(), stderr=io.BytesIO(f"session id: {SESSION}\n".encode()))
+    child.wait.return_value = 0
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=child))
 
-    result = _launch.run_account_result("claude-a", ["-c", script, "--output-format", "stream-json"], tmp_path)
+    result = _launch.run_account_result("claude-a", ["--output-format", "stream-json"], tmp_path)
 
     assert result == _launch.LaunchResult(0, None, None)
     assert capfd.readouterr().err.splitlines() == [f"session id: {SESSION}"]
@@ -544,6 +584,7 @@ def test_run_account_result_stops_member_before_spawn(tmp_path: Path, monkeypatc
     assert captured.err.splitlines() == [result.stop_reason]
 
 
+@pytest.mark.integration
 def test_run_account_result_watches_transfer_during_member_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
     python_account(tmp_path)
     launch_id = "a" * 32
@@ -575,6 +616,7 @@ print("finished")
     assert not registration.exists()
 
 
+@pytest.mark.integration
 def test_run_account_result_passes_the_foundry_token_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bench = Bench(tmp_path, monkeypatch)
 
@@ -587,26 +629,17 @@ def test_run_account_result_passes_the_foundry_token_check(tmp_path: Path, monke
     assert bench.calls("az") == bench.calls("claude") == []
 
 
-@pytest.mark.parametrize(
-    "printed",
-    [f"print('session id: {SESSION}')", f'print(\'{{"session_id": "{SESSION}"}}\')', f"import sys; print('thread_id: {SESSION}', file=sys.stderr)"],
-)
-def test_run_prints_the_session_id_the_tool_reports_and_passes_the_output_through(tmp_path: Path, printed: str) -> None:
+@pytest.mark.integration
+def test_run_prints_the_session_id_the_tool_reports_and_passes_the_output_through(tmp_path: Path) -> None:
     python_account(tmp_path)
-    wrapper = start_wrapper(tmp_path, printed)
+    wrapper = start_wrapper(tmp_path, f"print('session id: {SESSION}')")
     output, errors = wrapper.communicate(timeout=60)
     assert wrapper.returncode == 0, errors
-    assert SESSION in output + errors
-    assert f"legion: session id {SESSION}" in errors.splitlines()
+    assert output.splitlines() == [f"session id: {SESSION}"]
+    assert errors.splitlines() == [f"legion: session id {SESSION}"]
 
 
-def test_run_prints_no_session_line_when_the_tool_reports_none(tmp_path: Path) -> None:
-    python_account(tmp_path)
-    wrapper = start_wrapper(tmp_path, "print('hello')")
-    output, errors = wrapper.communicate(timeout=60)
-    assert (wrapper.returncode, output.strip(), errors) == (0, "hello", "")
-
-
+@pytest.mark.integration
 def test_run_registers_while_the_tool_runs_and_the_stop_event_ends_the_tool_by_its_pid(tmp_path: Path) -> None:
     python_account(tmp_path)
     marker = tmp_path / "tool.pid"
@@ -632,6 +665,7 @@ def test_run_registers_while_the_tool_runs_and_the_stop_event_ends_the_tool_by_i
         wrapper.communicate()
 
 
+@pytest.mark.integration
 def test_previous_release_registration_can_find_the_launcher(tmp_path: Path) -> None:
     with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE) as launcher:
         folder = _home.run_folder(tmp_path)
@@ -648,6 +682,7 @@ def test_previous_release_registration_can_find_the_launcher(tmp_path: Path) -> 
             launcher.communicate(timeout=20)
 
 
+@pytest.mark.integration
 def test_stop_event_ends_the_descendant_of_a_wrapper_child(tmp_path: Path) -> None:
     python = getattr(sys, "_base_executable", sys.executable)
     if sys.platform == "win32":

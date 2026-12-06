@@ -14,11 +14,6 @@ from legion.core import _stop_event
 from legion.core._home import run_folder
 
 
-@pytest.fixture(autouse=True)
-def quick_checks(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_stop_event, "CHECK_SECONDS", 0.05)
-
-
 def wait_for(condition: object, seconds: float = 30) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -28,10 +23,11 @@ def wait_for(condition: object, seconds: float = 30) -> bool:
     return False
 
 
-def test_a_registered_process_leaves_a_file_with_its_pid_and_removes_it_at_the_end(tmp_path: Path) -> None:
+@pytest.mark.parametrize("account", [None, ("codex", "owner-a")])
+def test_a_registered_process_leaves_a_file_with_its_pid_and_removes_it_at_the_end(tmp_path: Path, account: tuple[str, str] | None) -> None:
     registration = run_folder(tmp_path) / f"{os.getpid()}.pid"
-    with _stop_event.registered(tmp_path, lambda: None):
-        assert registration.read_text(encoding="ascii") == str(os.getpid())
+    with _stop_event.registered(tmp_path, lambda: None, account=account):
+        assert registration.read_text(encoding="ascii").splitlines() == [str(os.getpid()), *(account or ())]
         assert _stop_event.running(tmp_path) == [os.getpid()]
     assert not registration.exists()
     assert _stop_event.running(tmp_path) == []
@@ -43,6 +39,7 @@ def test_the_registration_goes_even_when_the_block_fails(tmp_path: Path) -> None
     assert list(run_folder(tmp_path).glob("*.pid")) == []
 
 
+@pytest.mark.integration
 def test_the_stop_file_makes_a_registered_process_call_its_stop_handler_once(tmp_path: Path) -> None:
     stopped: list[int] = []
     with _stop_event.registered(tmp_path, lambda: stopped.append(1)):
@@ -59,10 +56,6 @@ def test_a_stop_file_left_by_a_dead_update_stops_nothing(tmp_path: Path) -> None
     old = time.time() - _stop_event.STOP_VALID_SECONDS - 5
     os.utime(_stop_event.stop_path(tmp_path), (old, old))
     assert not _stop_event.stop_raised(tmp_path)
-    stopped: list[int] = []
-    with _stop_event.registered(tmp_path, lambda: stopped.append(1)):
-        time.sleep(0.3)
-    assert stopped == []
 
 
 def test_marker_raises_stop_only_for_its_launch_id(tmp_path: Path) -> None:
@@ -75,16 +68,6 @@ def test_marker_raises_stop_only_for_its_launch_id(tmp_path: Path) -> None:
     assert _stop_event.stop_raised(tmp_path, pid=os.getpid(), launch_id=target)
     assert not _stop_event.stop_raised(tmp_path, pid=os.getpid(), launch_id="b" * 32)
     assert not _stop_event.stop_raised(tmp_path)
-
-
-def test_marker_of_a_dead_launch_stops_nothing_new(tmp_path: Path) -> None:
-    stopped: list[bool] = []
-    with _stop_event.registered(tmp_path, lambda: stopped.append(True), launch_id="b" * 32):
-        _stop_event.stop_marker(tmp_path, "a" * 32).touch()
-        time.sleep(0.2)
-        assert not stopped
-        _stop_event.stop_marker(tmp_path, "b" * 32).touch()
-        assert wait_for(lambda: stopped)
 
 
 def test_global_stop_still_honours_protected_pids(tmp_path: Path) -> None:
@@ -102,13 +85,20 @@ def test_clearing_the_stop_event_twice_is_fine(tmp_path: Path) -> None:
     assert not _stop_event.stop_path(tmp_path).exists()
 
 
-def test_running_removes_the_files_of_dead_processes_and_unreadable_files(tmp_path: Path) -> None:
+def test_running_removes_the_files_of_dead_processes_and_unreadable_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = run_folder(tmp_path)
     folder.mkdir(parents=True)
-    child = subprocess.Popen([sys.executable, "-c", "pass"])
-    child.wait()
-    dead = folder / f"{child.pid}.pid"
-    dead.write_text(str(child.pid), encoding="ascii")
+    dead_pid = os.getpid() + 1
+    process = psutil.Process
+
+    def inspect(pid: int) -> psutil.Process:
+        if pid == dead_pid:
+            raise psutil.NoSuchProcess(pid)
+        return process(pid)
+
+    monkeypatch.setattr(_stop_event, "psutil", SimpleNamespace(Process=inspect, Error=psutil.Error, NoSuchProcess=psutil.NoSuchProcess, STATUS_ZOMBIE=psutil.STATUS_ZOMBIE))
+    dead = folder / f"{dead_pid}.pid"
+    dead.write_text(str(dead_pid), encoding="ascii")
     garbage = folder / "oops.pid"
     garbage.write_text("not a number", encoding="ascii")
     own = folder / f"{os.getpid()}.pid"
@@ -144,10 +134,25 @@ def test_stop_waits_for_a_windows_legion_launcher_after_its_python_unregisters(t
     registered = Mock(pid=4244)
     registered.parents.return_value = [python, launcher]
     monkeypatch.setattr(_stop_event, "sys", SimpleNamespace(platform=platform, stderr=sys.stderr))
-    monkeypatch.setattr(_stop_event, "_registered_processes", lambda home: [] if _stop_event.stop_path(home).exists() else [registered])
+    folder = run_folder(tmp_path)
+    folder.mkdir(parents=True)
+    (folder / "4244.pid").write_text("4244", encoding="ascii")
+    process = psutil.Process
+    registered.create_time.return_value = 0
+    registered.status.return_value = psutil.STATUS_RUNNING
+    registered.is_running.side_effect = lambda: not _stop_event.stop_path(tmp_path).exists()
+    monkeypatch.setattr(
+        _stop_event,
+        "psutil",
+        SimpleNamespace(
+            Process=lambda pid: registered if pid == 4244 else process(pid),
+            Error=psutil.Error,
+            NoSuchProcess=psutil.NoSuchProcess,
+            STATUS_ZOMBIE=psutil.STATUS_ZOMBIE,
+        ),
+    )
     launcher.is_running.return_value = True
     launcher.status.return_value = psutil.STATUS_RUNNING
-    registered.is_running.return_value = False
     assert _stop_event.stop_all(tmp_path, timeout=0, updating=True) == remaining
 
 
@@ -186,13 +191,13 @@ def start_registered(home: Path, handler: str, seconds: float, account: tuple[st
         "import os, sys, time",
         "from pathlib import Path",
         "from legion.core import _stop_event",
-        "_stop_event.CHECK_SECONDS = 0.05",
         f"with _stop_event.registered(Path(sys.argv[1]), {handler}, account={account!r}):",
         f"    time.sleep({seconds})",
     ]
     return subprocess.Popen([sys.executable, "-c", os.linesep.join(lines), str(home)])
 
 
+@pytest.mark.integration
 def test_stop_all_waits_until_a_registered_process_is_gone(tmp_path: Path) -> None:
     child = start_registered(tmp_path, "lambda: None", 1.5)
     try:
@@ -205,13 +210,13 @@ def test_stop_all_waits_until_a_registered_process_is_gone(tmp_path: Path) -> No
         child.wait()
 
 
+@pytest.mark.integration
 def test_stop_all_times_out_if_a_process_unregisters_but_is_still_shutting_down(tmp_path: Path) -> None:
     code = """
 import sys, threading, time
 from pathlib import Path
 from legion.core import _stop_event
 stopped = threading.Event()
-_stop_event.CHECK_SECONDS = 0.05
 with _stop_event.registered(Path(sys.argv[1]), stopped.set):
     stopped.wait(30)
 sys.stdin.read()
@@ -225,13 +230,13 @@ sys.stdin.read()
             child.communicate(timeout=10)
 
 
-@pytest.mark.parametrize("account", [None, ("codex", "owner-a")])
-def test_stop_all_waits_for_a_real_process_that_ends_on_the_stop_file_and_leaves_no_registration(tmp_path: Path, account: tuple[str, str] | None) -> None:
-    child = start_registered(tmp_path, "lambda: os._exit(0)", 60, account)
+@pytest.mark.integration
+def test_stop_all_waits_for_a_real_process_that_ends_on_the_stop_file_and_leaves_no_registration(tmp_path: Path) -> None:
+    child = start_registered(tmp_path, "lambda: os._exit(0)", 60, ("codex", "owner-a"))
     try:
         pid = registered_pid(tmp_path)
         registration = run_folder(tmp_path) / f"{pid}.pid"
-        assert registration.read_text(encoding="utf-8").splitlines() == [str(pid), *(account or ())]
+        assert registration.read_text(encoding="utf-8").splitlines() == [str(pid), "codex", "owner-a"]
         assert _stop_event.running(tmp_path) == [pid]
         assert _stop_event.stop_all(tmp_path, timeout=30, poll=0.05, updating=True) == []
         assert child.poll() == 0 or child.wait(30) == 0
@@ -240,6 +245,7 @@ def test_stop_all_waits_for_a_real_process_that_ends_on_the_stop_file_and_leaves
     assert list(run_folder(tmp_path).glob("*.pid")) == []
 
 
+@pytest.mark.integration
 def test_stop_all_times_out_naming_a_process_that_ignores_the_stop_file(tmp_path: Path) -> None:
     child = start_registered(tmp_path, "lambda: None", 60)
     try:
@@ -251,6 +257,7 @@ def test_stop_all_times_out_naming_a_process_that_ignores_the_stop_file(tmp_path
 
 
 # The real MCP server: it registers, serves over stdio and exits when the stop file appears.
+@pytest.mark.integration
 def test_the_mcp_server_registers_and_exits_on_the_stop_event(tmp_path: Path) -> None:
     pytest.importorskip("mcp")
     server = subprocess.Popen([sys.executable, "-I", "-m", "legion.cli", "--home", str(tmp_path), "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

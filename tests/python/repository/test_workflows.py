@@ -1,8 +1,6 @@
-import json
 import os
 import re
 import runpy
-import shlex
 import subprocess
 import sys
 import textwrap
@@ -49,15 +47,14 @@ def gate_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GateTools:
     return run_gate, calls, environments, pwsh
 
 
-def test_gate_runs_ci_static_checks_then_unit_tests(gate_tools: GateTools, capsys: pytest.CaptureFixture[str]) -> None:
+def test_gate_runs_static_checks_then_unit_tests(gate_tools: GateTools, capsys: pytest.CaptureFixture[str]) -> None:
     run_gate, calls, environments, pwsh = gate_tools
-    jobs = job_blocks((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))
-    python_commands = re.findall(r"(?m)^ +(?:- )?(?:run: )?(uv run [^\n]+)$", jobs["python"])
-    expected = [shlex.split(command.removesuffix(" @pytestArgs")) for command in python_commands]
-    assert len(expected) == 4
-    expected[-1].extend(["-m", "not integration"])
     assert run_gate() == 0
-    assert calls == expected
+    assert [command[9] for command in calls] == ["ruff", "ruff", "pyright", "pytest"]
+    assert calls[0][10] == "check"
+    assert calls[1][10:12] == ["format", "--check"]
+    assert calls[2][10:] == ["--project", "pyproject.toml"]
+    assert calls[3][10:] == ["-m", "not integration"]
     assert all(env["UV_PROJECT_ENVIRONMENT"] == str(REPO / ".legion/temp/python/env-gate") for env in environments)
     assert all(env["LEGION_TEST_PWSH"] == pwsh for env in environments)
     assert capsys.readouterr().out.splitlines() == [
@@ -82,49 +79,16 @@ def test_gate_passes_pytest_arguments_and_stops_on_failure(gate_tools: GateTools
     assert capsys.readouterr().out.splitlines()[-1] == f"FAILED at pytest (exit 17) in {REPO}"
 
 
-def test_python_matrix_has_two_windows_shards_and_distinct_artifacts() -> None:
+def test_python_matrix_runs_the_unit_gate_once_per_os() -> None:
     jobs = job_blocks((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))
     python = jobs["python"]
-    assert re.findall(r"(?m)^          - os: (\S+)(?:\n            shard: (\d+))?$", python) == [
-        ("ubuntu-24.04", ""),
-        ("macos-15", ""),
-        ("windows-2025", "1"),
-        ("windows-2025", "2"),
-    ]
+    assert "os: [ubuntu-24.04, macos-15, windows-2025]" in python
     assert "fail-fast: false" in python
-    assert re.findall(r"(?m)^      - if: matrix\.shard != 2\n        run: uv run .*? (ruff check|ruff format|pyright)\b", python) == [
-        "ruff check",
-        "ruff format",
-        "pyright",
-    ]
-    assert "name: python-${{ runner.os }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}" in python
+    assert "timeout-minutes: 15" in python
+    assert "run: uv run --no-project python tools/check.py -n 2" in python
+    assert "name: python-${{ runner.os }}" in python
     assert "pattern: python-*" in jobs["report"]
     assert "report_paths: results/*/junit.xml" in jobs["report"]
-
-
-def test_python_shards_use_one_file_list(pwsh_path: Path) -> None:
-    python = job_blocks((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))["python"]
-    files = [
-        "tests/python/legion/test_lifecycle.py",
-        "tests/python/legion/test_sleep_wake.py",
-    ]
-    assert all(python.count(path) == 1 for path in files)
-    assert "PYTEST_SHARD: ${{ matrix.shard }}" in python
-    scripts = re.findall(r"(?m)^        run: \|\n((?:^          [^\n]*\n)+)", python)
-    (script,) = [textwrap.dedent(body) for body in scripts if " pytest" in body]
-    command = "function uv { ConvertTo-Json -InputObject $args -Compress }\n" + script
-    for shard, expected in [("", []), ("1", files), ("2", ["tests/python", *[f"--ignore={path}" for path in files]])]:
-        result = subprocess.run(
-            [str(pwsh_path), "-NoProfile", "-NonInteractive", "-Command", command],
-            env={**os.environ, "PYTEST_SHARD": shard},
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        args = json.loads(result.stdout)
-        assert args[args.index("pytest") + 1 :] == expected
 
 
 def job_blocks(workflow: str) -> dict[str, str]:
@@ -283,7 +247,53 @@ def test_release_checks_use_the_trusted_resolved_head() -> None:
     assert re.search(r"INTEGRATION_RESULT -eq 'success'", mark, re.IGNORECASE)
 
 
-def test_integration_runs_the_matrix_and_publishes_only_trusted_timings() -> None:
+def test_integration_event_paths() -> None:
+    integration = (WORKFLOWS / "integration.yml").read_text(encoding="utf-8")
+    assert re.search(r"(?m)^  pull_request:\n    branches: \[main\]\n    types: \[opened, synchronize, reopened\]$", integration)
+    assert re.search(r"(?m)^  push:\n    branches: \[main\]$", integration)
+    assert "cron: '0 3 * * 1'" in integration
+    assert re.search(r"(?m)^  workflow_dispatch:$", integration)
+    assert re.search(r"(?m)^  workflow_call:\n    inputs:\n      sha:$", integration)
+    assert "group: integration-${{ github.event_name }}-${{ inputs.sha || github.ref }}" in integration
+    assert "queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}" in integration
+
+    jobs = job_blocks(integration)
+    # This includes the required check itself so a PR gets a skipped check without starting a runner.
+    for job in ("run", "process", "report", "report-process", "integration"):
+        condition = "" if job in ("run", "process") else "always() && "
+        assert re.search(rf"(?m)^    if: {re.escape(condition)}github\.event_name != 'pull_request'$", jobs[job])
+
+    integration_name = GATE_NAME.replace("release PR tests", "release PR integration").replace("|| 'gate'", "|| 'integration'")
+    assert job_name("integration", jobs["integration"]) == integration_name
+
+
+def test_integration_process_matrix_and_gate() -> None:
+    integration = (WORKFLOWS / "integration.yml").read_text(encoding="utf-8")
+    jobs = job_blocks(integration)
+    process = jobs["process"]
+    assert "os: [windows-2025, macos-15, ubuntu-24.04]" in process
+    assert "fail-fast: false" in process
+    assert process.count("uses: actions/checkout@") == process.count(PINNED_REF) == 1
+    assert "persist-credentials: false" in process
+    assert "LEGION_TEST_PWSH=$pwsh" in process
+    assert "run: uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n 2 -m integration" in process
+    assert "name: process-${{ runner.os }}" in process
+    assert "path: .legion/temp/python/junit.xml" in process
+    report = jobs["report-process"]
+    assert "needs: process" in report
+    assert "pattern: process-*" in report
+    assert "report_paths: results/*/junit.xml" in report
+    assert "annotate_only: true" in report
+
+    gate = jobs["integration"]
+    assert "needs: [run, process]" in gate
+    assert "RUN_RESULT: ${{ needs.run.result }}" in gate
+    assert "PROCESS_RESULT: ${{ needs.process.result }}" in gate
+    assert 'if [ "$RUN_RESULT" != success ] || [ "$PROCESS_RESULT" != success ]; then' in gate
+    assert "exit 1" in gate
+
+
+def test_installed_client_matrix_publishes_only_trusted_timings() -> None:
     integration = (WORKFLOWS / "integration.yml").read_text(encoding="utf-8")
     jobs = job_blocks(integration)
     writers = [job_id for job_id, body in jobs.items() if re.search(r"(?mi)^      contents: write\s*$", body)]
@@ -304,13 +314,6 @@ def test_integration_runs_the_matrix_and_publishes_only_trusted_timings() -> Non
     assert re.search(r"group: integration-main-writer", save, re.IGNORECASE)
     assert re.search(r"queue: max", save, re.IGNORECASE)
     assert re.search(r"cancel-in-progress: false", save, re.IGNORECASE)
-    assert "group: integration-${{ github.event_name }}-${{ inputs.sha || github.ref }}" in integration, "weekly concurrency is separate from pushes and release calls"
-    assert "queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}" in integration, "non-PR workflow runs retain pending runs"
-    # Integration has PR, weekly, dispatch and reusable triggers.
-    assert re.search(r"types: \[opened, synchronize, reopened\]", integration, re.IGNORECASE)
-    assert re.search(r"cron: '0 3 \* \* 1'", integration, re.IGNORECASE)
-    assert re.search(r"workflow_dispatch:", integration, re.IGNORECASE)
-    assert re.search(r"workflow_call:", integration, re.IGNORECASE)
     # Integration matrix uses all three systems with independent timeouts.
     assert re.search(r"os: \[windows-2025, macos-15, ubuntu-24.04\]", run, re.IGNORECASE)
     assert re.search(r"fail-fast: false", run, re.IGNORECASE)
@@ -328,10 +331,8 @@ def test_integration_runs_the_matrix_and_publishes_only_trusted_timings() -> Non
     assert not re.search(r"astral-sh/setup-uv@", run, re.IGNORECASE)
     assert re.search(r"install\.sh --yes", run, re.IGNORECASE)
     assert re.search(r"powershell\.exe -NoProfile -File.*install\.ps1", run, re.IGNORECASE)
-    assert re.search(r"if: github.event_name == 'pull_request'\r?\n        uses: actions/cache/restore@", run, re.IGNORECASE), "npm downloads restore only on PRs and save only on the weekly main run"
-    assert re.search(r"if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && inputs.sha == ''\r?\n        uses: actions/cache/save@", run, re.IGNORECASE), (
-        "npm downloads restore only on PRs and save only on the weekly main run"
-    )
+    assert re.search(r"if: inputs.sha != ''\n        uses: actions/cache/restore@", run)
+    assert re.search(r"if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && inputs.sha == ''\n        uses: actions/cache/save@", run)
     # Matrix preserves reports and logs for 90 days even on failure.
     assert re.search(r"if: always\(\)", run, re.IGNORECASE)
     assert re.search(r"retention-days: 90", run, re.IGNORECASE)
@@ -343,8 +344,6 @@ def test_integration_runs_the_matrix_and_publishes_only_trusted_timings() -> Non
         assert option in report, f"compare-only reporting sets {option}"
     for option in ("auto-push: true", "save-data-file: true", "comment-on-alert: true", "alert-threshold: '200%'", "fail-on-alert: false"):
         assert option in save, f"main trend sets {option}"
-    gate = jobs["integration"]
-    integration_name = GATE_NAME.replace("release PR tests", "release PR integration").replace("|| 'gate'", "|| 'integration'")
     # Comparison handles the first run before gh-pages exists.
     assert re.search(r"ls-remote --exit-code --heads origin refs/heads/gh-pages", report, re.IGNORECASE)
     assert re.search(r"No timing baseline yet", report, re.IGNORECASE)
@@ -359,25 +358,24 @@ def test_integration_runs_the_matrix_and_publishes_only_trusted_timings() -> Non
     # Publisher explicitly requests a Pages build after saving.
     assert re.search(r"pages: write", save, re.IGNORECASE)
     assert re.search(r"gh api --method POST \"repos/\$env:REPOSITORY/pages/builds\"", save, re.IGNORECASE)
-    assert job_name("integration", gate) == integration_name, "ordinary PRs display integration and bot release PRs reserve the required status context"
-    # Integration gate fails when the matrix fails or is cancelled.
-    assert re.search(r"needs: run", gate, re.IGNORECASE)
-    assert re.search(r"RUN_RESULT\" != success", gate, re.IGNORECASE)
 
 
+@pytest.mark.integration
 def test_inline_integration_scripts_use_env_and_powershell_parses(pwsh_path: Path) -> None:
     integration = (WORKFLOWS / "integration.yml").read_text(encoding="utf-8")
-    scripts = re.findall(r"(?m)^        run: \|\n((?:^          [^\n]*(?:\n|$)|^\n)*)", integration)
-    assert scripts
+    powershell_scripts = []
+    for step in re.split(r"(?m)^      - ", integration)[1:]:
+        run = re.search(r"(?m)^        run: \|\n((?:^          [^\n]*\n|^\n)*)", step)
+        if run:
+            assert "${{" not in run[1]
+            if re.search(r"(?m)^(?:        )?shell: pwsh$", step):
+                powershell_scripts.append(run[1])
+    assert powershell_scripts
     parse = (
         "$errors = $null\n[void][Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$errors)\nif ($errors) { $errors | Out-String | Write-Output; exit 1 }"
     )
-    for body in scripts:
+    for body in powershell_scripts:
         script = textwrap.dedent(body)
-        assert "${{" not in script
-        # The workflow's three Bash blocks are checked for interpolation above.
-        if re.search(r'(?m)^(echo "npm_config_cache=|args=\(\)|if \[ "\$RUN_RESULT")', script):
-            continue
         result = subprocess.run(
             [str(pwsh_path), "-NoProfile", "-NonInteractive", "-Command", parse],
             input=script,

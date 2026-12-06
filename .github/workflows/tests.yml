@@ -23,15 +23,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-          - os: macos-15
-          - os: windows-2025
-            shard: 1
-          - os: windows-2025
-            shard: 2
+        os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-2025' && 25 || 15 }}
+    timeout-minutes: 15
     permissions:
       contents: read
     env:
@@ -45,35 +39,11 @@ jobs:
         with:
           python-version: '3.12'
           enable-cache: false
-      - shell: pwsh
-        run: |
-          $pwsh = (Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-          "LEGION_TEST_PWSH=$pwsh" >> $env:GITHUB_ENV
-      - if: matrix.shard != 2
-        run: uv run --project plugins/legion --frozen --extra mcp --group dev ruff check plugins/legion/src tests/python tests/integration tools tests/playground plugins/legion/skills
-      - if: matrix.shard != 2
-        run: uv run --project plugins/legion --frozen --extra mcp --group dev ruff format --check plugins/legion/src tests/python tests/integration tools tests/playground plugins/legion/skills
-      - if: matrix.shard != 2
-        run: uv run --project plugins/legion --frozen --extra mcp --group dev pyright --project pyproject.toml
-      - shell: pwsh
-        env:
-          PYTEST_SHARD: ${{ matrix.shard }}
-        run: |
-          $windowsShardFiles = @(
-            'tests/python/legion/test_lifecycle.py'
-            'tests/python/legion/test_sleep_wake.py'
-          )
-          $pytestArgs = @()
-          if ($env:PYTEST_SHARD -eq '1') {
-            $pytestArgs = $windowsShardFiles
-          } elseif ($env:PYTEST_SHARD -eq '2') {
-            $pytestArgs = @('tests/python') + ($windowsShardFiles | ForEach-Object { "--ignore=$_" })
-          }
-          uv run --project plugins/legion --frozen --extra mcp --group dev pytest @pytestArgs
+      - run: uv run --no-project python tools/check.py -n 2
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: python-${{ runner.os }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}
+          name: python-${{ runner.os }}
           path: .legion/temp/python/junit.xml
           include-hidden-files: true
           if-no-files-found: ignore
