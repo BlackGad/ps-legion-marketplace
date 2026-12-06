@@ -52,7 +52,7 @@ class _Launch(BaseModel):
 
 def environment(home: Path) -> dict[str, str]:
     parent = launch_environment()
-    names = ("PATH", "SYSTEMROOT") if sys.platform == "win32" else ("PATH",)
+    names = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "PATHEXT", "COMSPEC", "APPDATA", "LOCALAPPDATA") if sys.platform == "win32" else ("PATH",)
     env = {name: parent[name] for name in names if name in parent}
     env["HOME"] = str(home)
     if sys.platform == "win32":

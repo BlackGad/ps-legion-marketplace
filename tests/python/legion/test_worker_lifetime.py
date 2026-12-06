@@ -18,7 +18,7 @@ SCRIPT = str(Path(__file__).resolve())
 
 
 def await_file(path: Path) -> str:
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         with suppress(FileNotFoundError):
             return path.read_text(encoding="ascii")

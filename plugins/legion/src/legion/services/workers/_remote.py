@@ -223,6 +223,8 @@ def _run_verb(home: Path, path: Path, verb: str, operands: dict[str, str]) -> No
     elif not path.is_dir():
         print("skip: worker run (already done)")
     else:
+        if _supervise.state(path).startswith("running "):
+            raise RemoteRefusalError("the member is still running; stop it first")
         inbox = path / INBOX
         if inbox.is_dir() and not _home.is_reparse(inbox):
             inbox.chmod(0o700)

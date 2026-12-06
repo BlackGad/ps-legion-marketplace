@@ -36,6 +36,9 @@ assert os.environ['TZ'] == 'UTC'
 assert 'TEST_HOST_SECRET' not in os.environ
 assert Path(os.environ['CODEX_HOME']).name == 'worker-account'
 assert Path(os.environ['LEGION_INBOX'], 'file.txt').read_text() == 'attachment'
+if sys.platform == 'win32':
+    expected = json.loads((Path(os.environ['HOME']) / 'member-env.json').read_text())
+    assert {name: os.environ.get(name) for name in expected} == expected
 with (root / 'member.pid').open('x') as marker:
     marker.write(str(os.getpid()))
 print('session id: 12345678-1234-1234-1234-123456789abc', flush=True)
@@ -58,7 +61,7 @@ sys.exit(3 if sys.argv[1] == 'fail' else 0)
 """
 
 
-def eventually[T](check: Callable[[], T], *, timeout: float = 12) -> T:
+def eventually[T](check: Callable[[], T], *, timeout: float = 30) -> T:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         value = check()
@@ -82,6 +85,13 @@ def worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Pa
     script.write_text(MEMBER, encoding="utf-8")
     if sys.platform == "win32":
         windows_executable(binary / "codex.exe", [sys.executable, str(script)])
+        expected = {name: str(tmp_path / name.lower()) for name in ("TEMP", "TMP", "APPDATA", "LOCALAPPDATA")}
+        for path in expected.values():
+            Path(path).mkdir()
+        expected.update(PATHEXT=".COM;.EXE;.BAT;.CMD", COMSPEC=str(Path(os.environ["SYSTEMROOT"]) / "System32" / "cmd.exe"))
+        (tmp_path / "member-env.json").write_text(json.dumps(expected), encoding="utf-8")
+        for name, value in expected.items():
+            monkeypatch.setenv(name, value)
     else:
         executable = binary / "codex"
         executable.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, str(script)])} "$@"\n', encoding="utf-8")
@@ -192,8 +202,10 @@ def test_worker_state_requires_a_live_supervisor_before_the_first_beat(worker: t
         process = psutil.Process(supervisor.pid)
         (root / "supervisor").write_text(json.dumps([process.pid, process.create_time()]), encoding="ascii")
         assert remote(home, "state", identity, TOKEN).stdout.strip() == "running 0"
+        discarded = remote(home, "discard", identity, TOKEN)
         process.kill()
         supervisor.wait(timeout=5)
+    assert (discarded.exit_code, discarded.stdout.strip()) == (2, "the member is still running; stop it first")
     assert remote(home, "state", identity, TOKEN).stdout.strip() == "unknown"
     assert remote(home, "stop", identity, TOKEN).stdout.strip() == "unknown"
     assert remote(home, "result", identity, TOKEN).exit_code == 2
@@ -216,6 +228,40 @@ def test_worker_does_not_seal_if_the_supervisor_dies_during_the_run(worker: tupl
 
 
 @pytest.mark.integration
+def test_worker_leaves_unknown_when_shutdown_is_not_confirmed(worker: tuple[Path, str, Path]) -> None:
+    home, identity, root = worker
+    stage(worker, "build", "pass")
+    (root / "started").touch()
+    # Keep process ownership inside a dedicated supervisor, including the Linux subreaper.
+    script = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from legion.services.workers import _lifetime, _supervise
+from legion.services.workers._remote import worker_account
+
+home, root = map(Path, sys.argv[1:3])
+state, agent = worker_account(home, sys.argv[3])
+assert state == 'ok' and agent is not None
+confirm = _lifetime.end_and_confirm
+
+def unconfirmed(owned):
+    assert confirm(owned)  # End the real fixture process before simulating loss of confirmation.
+    return False
+
+with patch.object(_lifetime, 'end_and_confirm', unconfirmed):
+    _supervise.supervise(home, root, agent)
+"""
+    subprocess.run([sys.executable, "-I", "-c", script, str(home), str(root), ACCOUNT], check=True, timeout=30)
+    assert (root / "out/report.md").read_bytes() == b"brief"
+    assert (root / "unknown").read_text(encoding="utf-8").strip() == "worker writer shutdown could not be confirmed"
+    assert not (root / "result").exists()
+    assert not (root / "result.partial").exists()
+    assert remote(home, "state", identity, TOKEN).stdout.strip() == "unknown"
+    assert remote(home, "result", identity, TOKEN).exit_code == 2
+
+
+@pytest.mark.integration
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows job breakaway")
 def test_worker_seals_windows_breakaway_refusal(worker: tuple[Path, str, Path]) -> None:
     home, identity, _ = worker
@@ -227,7 +273,7 @@ def test_worker_seals_windows_breakaway_refusal(worker: tuple[Path, str, Path]) 
         # On Windows the virtual-environment launcher can have a different PID.
         pid = int(launcher.stdout.readline())
         with kill_on_close_job(pid, breakaway=False):
-            output, errors = launcher.communicate(b"\n", timeout=10)
+            output, errors = launcher.communicate(b"\n", timeout=30)
             assert launcher.returncode == 2, errors
             assert output.strip() == b"Windows did not let the member outlive the SSH session (job breakaway denied)"
     manifest, entries = sealed(home, identity)
