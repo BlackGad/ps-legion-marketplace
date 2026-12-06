@@ -27,6 +27,7 @@ from legion.services.dispatch import (
     Request,
     _attachments,
     _contained_git,
+    _exchange,
     _journal,
     _remote_run,
     progress,
@@ -143,6 +144,7 @@ class Bench:
             assert reserve(
                 self.home,
                 launch_id=HOST_LAUNCH,
+                streams=_exchange.stream_destinations(str(worktree / ".legion/temp/report.md.log")),
                 launch={
                     "worker": WORKER,
                     "identity": IDENTITY,

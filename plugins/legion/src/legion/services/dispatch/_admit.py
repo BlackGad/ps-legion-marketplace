@@ -329,7 +329,7 @@ def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _Rem
         raise _RefusalError("invalid dispatch plan")
     streams: dict[str, str] = {}
     if isinstance(guest, _RemoteRun):
-        streams = {destination: name for name, destination in _exchange.stream_destinations(str(log)).items()}
+        streams = _exchange.stream_destinations(str(log))
         if fallback == stdout:
             streams[str(fallback)] = _exchange_archive.RESULT_STDOUT
     outputs = (report, stdout, log, fallback, *(Path(path) for path in streams))
@@ -368,7 +368,6 @@ def _repeat(request: Request, row: _journal.Row, level: str) -> Receipt:
         if value != stored:
             raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     metadata = {key: previous[key] for key in ("account", "tool", "model", "report", "fallback", "stdout", "log")}
-    metadata["fallback"] = _exchange.advertised_fallback(previous, remote="worker" in launch)
     return Receipt.model_validate(
         {
             **metadata,

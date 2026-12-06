@@ -16,7 +16,7 @@ from legion.core import _home
 from legion.core._exchange_archive import RESULT_LIMITS
 from legion.core._launch_record import LAUNCH_ID
 from legion.services.accounts._reading_files import reading_path
-from legion.services.dispatch import _journal, _remote_run
+from legion.services.dispatch import _exchange, _journal, _remote_run
 from legion.services.limits import active_block, configured_accounts
 from legion.services.workers._lifetime import administrator
 
@@ -135,6 +135,7 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     assert reserve(
         home,
         launch={"worker": WORKER, "identity": IDENTITY, "run_token": TOKEN, "remote": "pending", "fingerprint": ["claude", None, f"worker:{IDENTITY}:claude-a"]},
+        streams=_exchange.stream_destinations(str(output / "report.md.log")),
     )
     workers = Workers(tmp_path)
     worker_home = workers.add(WORKER, legion=WORKER_SCRIPT)

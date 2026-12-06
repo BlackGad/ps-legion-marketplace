@@ -39,14 +39,7 @@ from legion.services.dispatch._journal import DispatchError
 
 
 def stream_destinations(log: str) -> dict[str, str]:
-    return {RESULT_STDOUT: log + ".member-stdout", RESULT_STDERR: log + ".member-stderr"}
-
-
-def advertised_fallback(request: Mapping[str, str], *, remote: bool) -> str:
-    # Earlier SSH runs published the tail beside the log and used stdout for the host runner.
-    if remote and "streams" not in request and request["fallback"] == request["stdout"]:
-        return stream_destinations(request["log"])[RESULT_STDOUT]
-    return request["fallback"]
+    return {log + ".member-stdout": RESULT_STDOUT, log + ".member-stderr": RESULT_STDERR}
 
 
 def pack_objects(target: _contained_git.Target, path: Path) -> None:
@@ -366,11 +359,12 @@ def settle(
         return settlement_status(id, row)
     if phase == "pending":
         request = json.loads(row["request"])
+        streams = request["streams"]
         with tempfile.TemporaryFile(dir=directory.parent) as archive:
             receive(archive)
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
-                _apply_result(id, row["mode"], request, launch, result, should_import(result), streams=request.get("streams"))
+                _apply_result(id, row["mode"], request, launch, result, should_import(result), streams=streams)
                 if not record(result):
                     raise DispatchError(f"dispatch {id} changed during collection")
         recorded = _journal.get(home, id)
@@ -385,10 +379,8 @@ def settle(
     return settlement_status(id, row) if phase == "cleanup" else f"collected: dispatch {id}"
 
 
-def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mapping[str, str], result: Result, import_build: bool, *, streams: Mapping[str, str] | None) -> None:
+def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mapping[str, str], result: Result, import_build: bool, *, streams: Mapping[str, str]) -> None:
     worktree = Path(request["worktree"])
-    if streams is None:
-        streams = {destination: name for name, destination in stream_destinations(request["log"]).items()}
     result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
     bundle = result.folder / RESULT_BUNDLE
     if mode == "build" and import_build and bundle.is_file():

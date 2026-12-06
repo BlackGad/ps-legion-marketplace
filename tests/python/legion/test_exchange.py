@@ -134,9 +134,9 @@ def settle_locked(home: Path, id: str, **callbacks: Any) -> str:
 
 def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
     id = "test-result"
-    assert reserve(tmp_path, id, launch={"worker": "worker-a", "remote": "pending"})
-    assert _journal.claim(tmp_path, id, os.getpid(), 1)
     dest = tmp_path / "wt/.legion/temp"
+    assert reserve(tmp_path, id, launch={"worker": "worker-a", "remote": "pending"}, streams=_exchange.stream_destinations(str(dest / "report.md.log")))
+    assert _journal.claim(tmp_path, id, os.getpid(), 1)
     dest.mkdir(parents=True)
     archive = sealed_result(**{"report.md": b"report", "report.md.last.md": b"fallback", "stdout.tail": b"member stdout", "stderr.tail": b"member stderr"})
     calls = []
@@ -192,7 +192,8 @@ def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
 
 def test_settle_refuses_a_concurrent_attempt_before_accessing_the_result(tmp_path: Path) -> None:
     id = "test-result"
-    assert reserve(tmp_path, id, launch={"worker": "worker-a", "remote": "pending"})
+    streams = _exchange.stream_destinations(str(tmp_path / "wt/.legion/temp/report.md.log"))
+    assert reserve(tmp_path, id, launch={"worker": "worker-a", "remote": "pending"}, streams=streams)
     receiving, release = threading.Event(), threading.Event()
 
     def receive(_stream: IO[bytes]) -> None:
@@ -229,7 +230,8 @@ def test_build_settlement_refuses_an_interrupted_checkout_and_reuses_a_recorded_
     git(worktree, "fetch", "--no-write-fetch-head", str(bundle), _contained_git.RESULT_REF)
 
     id = "test-result"
-    assert reserve(home, id, repo=repo, launch={"worker": "worker-a", "remote": "pending", "commit": target.commit, "ref": target.ref})
+    streams = _exchange.stream_destinations(str(worktree / ".legion/temp/report.md.log"))
+    assert reserve(home, id, repo=repo, launch={"worker": "worker-a", "remote": "pending", "commit": target.commit, "ref": target.ref}, streams=streams)
     assert _journal.claim(home, id, os.getpid(), 1)
     archive = sealed_result(**{"result.bundle": bundle.read_bytes(), "report.md": b"report"})
     attempts, discards = [], []
