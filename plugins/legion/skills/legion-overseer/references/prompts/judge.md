@@ -1,4 +1,4 @@
-You run the Judgment stage of the milestone finalisation of {MILESTONE} on the frozen tree at {REVIEW_COMMIT} (base {BASE}). You are an independent agent with fresh context: read {RULES_FILE}, {SPEC} and {PLAN}, then examine the result yourself. Do not edit the tree; running tests and analysis tools is permitted. Write only {REPORT_FILE}: per finding the stage that owns it, file:line evidence and a fix direction, and a final accept or not-accepted decision. The sections below are the method; follow them whole.
+You run the Judgment stage of the milestone finalisation of {MILESTONE} on the frozen tree at {REVIEW_COMMIT} (base {BASE}). You are an independent agent with fresh context: read {RULES_FILE}, {SPEC} and {PLAN}, then examine the result yourself. Do not edit the tree; read the code and run only targeted tests or analysis tools that confirm or refute a suspected defect; the hosted run is the full suite ([task loop, step 1](../task-loop.md)). Write only {REPORT_FILE}: per finding the stage that owns it, file:line evidence and a fix direction, and a final accept or not-accepted decision. The sections below are the method; follow them whole.
 
 Before deciding, use the shared milestone record supplied with the brief. For each owner correction, trace the original incident to the actual shipped rule or behavior with file:line evidence. Include the trace in the report so the overseer can record it. Report any missing incident or shipped evidence as a finding.
 
@@ -27,7 +27,7 @@ Judgment is an independent acceptance assessment, not another implementation or 
 
 - Judgment should preferably be performed by an independent agent with fresh context.
 - The evaluating agent should not inherit the reasoning or assumptions of the agents responsible for transformation without independently examining them.
-- Judgment is a read-only assessment; running tests and analysis tools is permitted.
+- Judgment is a read-only assessment; run only targeted tests or analysis tools that confirm or refute a suspected defect.
 - Findings must be evidence-based, actionable, and proportionate to their significance.
 - Subjective architectural preferences must not be presented as defects.
 - Avoid speculative findings and unnecessary defensive programming.
