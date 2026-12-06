@@ -4,6 +4,8 @@ Activate only when the hook declares member mode or `LEGION_ROLE=member` and `LE
 
 If the generated task starts with “This is a conductor task”, follow that task in full. It replaces the routine member flow below. Read only the task's folder, write only `report.md`, and run only the listed commands with their exact operands. The task includes the cutover, recovery and owner report.
 
+For a Standard dispatch with `LEGION_INBOX` set, read each attachment named in the brief by joining its basename to that directory. Leave the copies in place and report any missing input.
+
 ## Contained members
 
 Read the brief at the path in `LEGION_TASK`. Builds and reviews run in a fresh private clone at `/work/runs/<token>/repo` inside the warm container. Write your report to `out/report.md` in the run folder that holds the brief. If a required input is missing from the clone and the brief, report it. The dedicated account is at `/member/account`. Leave its login files and session history alone.
@@ -23,7 +25,7 @@ An assigned build can propose a change to the root `Dockerfile.legion` on `legio
 - End a process only by the PID your own test started. Never stop processes by name.
 - Never download or install an SDK, runtime, package manager, or tool, including a portable copy inside the repo. Do not fetch a replacement or change the machine setup to make a check pass.
 - If a required tool is missing or the wrong version, stop the task and report the tool, required version, observed version or absence, and blocked check. Do not install it yourself; the overseer asks the owner how to proceed.
-- Keep task file access, edits, and reports inside the assigned repository or worktree and within the assigned scope. Keep all scratch files, including temporary test homes, logs, and check output, under `.legion/temp/`. Read required Legion personalisation settings and notes in place. Use allowed installed tools in place and leave these locations unchanged. If other task inputs are outside the worktree or a check needs to write elsewhere, stop and report it. The overseer must prepare local inputs or resolve the check before another run.
+- Keep task file access, edits, and reports inside the assigned repository or worktree and within the assigned scope. The brief can also name files to read from `LEGION_INBOX`. Keep all scratch files, including temporary test homes, logs, and check output, under `.legion/temp/`. Read required Legion personalisation settings and notes in place. Use allowed installed tools in place and leave these locations unchanged. If other task inputs are outside the worktree or a check needs to write elsewhere, stop and report it. The overseer must prepare local inputs or resolve the check before another run.
 - Commit only locally with the repository's normal Git identity. Never set a name or email or use an isolated `HOME` for a task commit. Never add an attribution trailer. Never push through any command or service, and never amend, rebase, or rewrite commits.
 
 In a Private worktree, the overseer supplies read-only copies of `.legion/configuration/` and `.legion/scripts/`. Run indexed checks from those copies. If a script or rule needs changing, stop and report it; the overseer makes that change through the main tree. Shared mode needs no copy.

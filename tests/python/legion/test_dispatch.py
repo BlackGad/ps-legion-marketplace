@@ -3,6 +3,7 @@ import os
 import shlex
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -18,6 +19,7 @@ import psutil
 import pytest
 from cli_runner import run
 from click.testing import CliRunner
+from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
 from fake_cli import write_shim
 from foundry_fakes import ACCESS_CALL, foundry
 from lease_fakes import register_launch
@@ -28,9 +30,13 @@ from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._stop_event import stop_marker, stop_path
 from legion.services.dispatch import (
+    DispatchError,
+    Receipt,
     Request,
+    _attachments,
     _journal,
     _wait,
+    close_dispatch as close_run,
     start,
 )
 from legion.services.limits import (
@@ -124,6 +130,15 @@ class DispatchBench:
         assert not result["isError"], result["content"]
         return result["structuredContent"]
 
+    def admit(self, id: str, **options: Any) -> Receipt:
+        return start(self.home, Request(**self.arguments(id, **options)), codex_thread=SESSION)
+
+    def member_records(self) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in (self.temp / "starts").read_text(encoding="utf-8").splitlines()]
+
+    def snapshots(self) -> list[Path]:
+        return list(_home.run_folder(self.home).glob("attachments-*"))
+
     def refuse(self, id: str, reason: str, **options: Any) -> None:
         result = self.call(id, **options)
         assert result["isError"]
@@ -174,7 +189,7 @@ class DispatchBench:
 
 
 @pytest.fixture
-def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[DispatchBench]:
+def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Iterator[DispatchBench]:
     home, repo, worktree = (tmp_path / name for name in ("home", "repo", "worktree-é"))
     repo.mkdir()
     git(repo, "init", "--quiet")
@@ -182,9 +197,12 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
     git(repo, "add", ".gitignore")
     git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
     git(repo, "worktree", "add", "-qb", "fixture", str(worktree))
+    checkout = getattr(request, "param", None)
+    if checkout is not None:
+        home = (repo if checkout == "repo" else worktree) / ".legion/temp/home"
     fake = tmp_path / "tool.py"
     fake.write_text(
-        "import json, os, subprocess, sys, time\n"
+        "import json, os, stat, subprocess, sys, time\n"
         "from pathlib import Path\n"
         "tool, *args = sys.argv[1:]\n"
         'if "app-server" in args or "--stdio" in args or "--setting-sources" in args:\n'
@@ -207,6 +225,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
         'record = dict(args=args, cwd=str(Path.cwd()), stdin=sys.stdin.buffer.read().decode("utf-8"), '
         'role=os.environ.get("LEGION_ROLE"), task=os.environ.get("LEGION_TASK"), '
         'launch=os.environ.get("LEGION_LAUNCH_ID"), thread=os.environ.get("CODEX_THREAD_ID"))\n'
+        f"{MEMBER_INBOX_RECORD}"
         'with (temp / "starts").open("a", encoding="utf-8") as starts:\n'
         '    starts.write(json.dumps(record) + "\\n")\n'
         "output = json.dumps(record)\n"
@@ -247,8 +266,8 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
     monkeypatch.setenv("CODEX_THREAD_ID", SESSION)
     assert run(["--home", str(home), "lease", "take", "--repo", str(repo)]) == 0
     bench = DispatchBench(home, repo, worktree, launch)
-    (home.parent / "probe").mkdir()
-    bench.temp.mkdir(parents=True)
+    (tmp_path / "probe").mkdir()
+    bench.temp.mkdir(parents=True, exist_ok=True)
     (bench.temp / "brief-é.md").write_bytes(BRIEF_TEXT.encode("utf-8"))
     yield bench
     (bench.temp / "hold").unlink(missing_ok=True)
@@ -581,6 +600,330 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
 
 
+@pytest.mark.parametrize(("mode", "tool"), [("build", "claude"), ("review", "copilot")])
+def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_path: Path, mode: str, tool: str) -> None:
+    binary = tmp_path / "binary.dat"
+    spaced = tmp_path / "with spaces.txt"
+    original = b"\x00\xff\x01private attachment sentinel"
+    binary.write_bytes(original)
+    spaced.write_bytes(b"note")
+    commit = None
+    if mode == "review":
+        commit = git(dispatch.worktree, "rev-parse", "HEAD")
+        git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
+    receipt = dispatch.admit("first", tool=tool, mode=mode, commit=commit, attachments=[binary, spaced])
+    binary.write_bytes(b"changed")
+    spaced.unlink()
+    assert dispatch.wait("first").returncode == 0
+    (record,) = dispatch.member_records()
+    assert record["task"] == str(dispatch.temp / "brief-é.md")
+    assert record["stdin"] == (BRIEF_TEXT if mode == "build" else "")
+    inbox = Path(record["inbox"])
+    assert inbox.is_absolute()
+    assert inbox.parent.parent == _home.run_folder(dispatch.home)
+    assert not inbox.is_relative_to(dispatch.worktree)
+    assert not inbox.is_relative_to(dispatch.repo)
+    assert record["inbox_files"] == {"binary.dat": [original.hex(), False], "with spaces.txt": [b"note".hex(), False]}
+    if os.name != "nt":
+        assert record["inbox_mode"] == 0o555
+        assert inbox.parent.stat().st_mode & 0o777 == 0o700
+    assert binary.read_bytes() == b"changed"
+    assert not git(dispatch.worktree, "status", "--porcelain", "--untracked-files=all")
+    assert receipt.warning is None
+    row = _journal.get(dispatch.home, "first")
+    assert row is not None
+    for output in (receipt.model_dump_json(), row["request"], row["launch"]):
+        assert binary.name not in output
+        assert str(tmp_path / "binary.dat") not in output
+        assert "private attachment sentinel" not in output
+    assert close_run(dispatch.home, "first", codex_thread=SESSION) == "closed: dispatch first"
+    assert not inbox.parent.exists()
+
+
+def test_concurrent_attachment_replay_survives_source_removal_and_close(dispatch: DispatchBench, tmp_path: Path) -> None:
+    first, second = (tmp_path / name for name in ("first.txt", "second.txt"))
+    first.touch()
+    second.touch()
+    hold = dispatch.temp / "hold"
+    hold.touch()
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            pending = [executor.submit(dispatch.admit, "same", attachments=sources) for sources in ([first, second], [second, first])]
+            assert sorted(call.result().skip for call in pending) == [False, True]
+        dispatch.wait_for_start()
+        (snapshot,) = dispatch.snapshots()
+        with pytest.raises(DispatchError, match="dispatch same is still running"):
+            close_run(dispatch.home, "same", codex_thread=SESSION)
+        assert snapshot.is_dir()
+    finally:
+        hold.unlink()
+    assert dispatch.wait("same").returncode == 0
+    first.unlink()
+    second.unlink()
+    assert dispatch.admit("same", attachments=[second, first]).skip
+    with pytest.raises(DispatchError, match="exists with other inputs"):
+        dispatch.admit("same", attachments=[first])
+    assert close_run(dispatch.home, "same", codex_thread=SESSION) == "closed: dispatch same"
+    assert close_run(dispatch.home, "same", codex_thread=SESSION) == "skip: dispatch same (already closed)"
+    assert dispatch.admit("same", attachments=[first, second]).skip
+    assert not dispatch.snapshots()
+    assert len(dispatch.member_records()) == 1
+
+
+def test_resume_has_only_the_new_attachment_snapshot(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source, retired = (tmp_path / name for name in ("input.txt", "previous.txt"))
+    source.write_bytes(b"original")
+    retired.touch()
+    dispatch.admit("first", attachments=[source, retired])
+    assert dispatch.wait("first").returncode == 0
+    source.write_bytes(b"fresh")
+    second_brief = dispatch.temp / "second-brief.md"
+    second_brief.write_bytes(b"Read input.txt in LEGION_INBOX.")
+    dispatch.admit("second", brief=second_brief, resume="first", attachments=[source])
+    assert dispatch.wait("second").returncode == 0
+    first, second = dispatch.member_records()
+    assert first["inbox"] != second["inbox"]
+    assert second["inbox_files"] == {"input.txt": [b"fresh".hex(), False]}
+    assert (Path(first["inbox"]) / source.name).read_bytes() == b"original"
+    monkeypatch.setenv("LEGION_INBOX", first["inbox"])
+    third_brief = dispatch.temp / "third-brief.md"
+    third_brief.write_bytes(b"This turn has no extra inputs.")
+    dispatch.admit("third", brief=third_brief, resume="second")
+    assert dispatch.wait("third").returncode == 0
+    assert dispatch.member_records()[-1]["inbox"] is None
+    row = _journal.get(dispatch.home, "third")
+    assert row is not None
+    assert "attachment_identity" not in json.loads(row["launch"])
+    assert dispatch.admit("third", brief=third_brief, resume="second", attachments=[]).skip
+    assert len(dispatch.snapshots()) == 2
+    for id in ("first", "second", "third"):
+        assert close_run(dispatch.home, id, codex_thread=SESSION) == f"closed: dispatch {id}"
+    assert not dispatch.snapshots()
+
+
+def test_attachment_size_warning_is_above_the_threshold(
+    dispatch: DispatchBench,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(_attachments, "WARNING_BYTES", 4)
+    first, second = (tmp_path / name for name in ("movie.dat", "sound.dat"))
+    first.write_bytes(b"abc")
+    second.write_bytes(b"d")
+    assert dispatch.admit("boundary", attachments=[first, second]).warning is None
+    assert dispatch.wait("boundary").returncode == 0
+    second.write_bytes(b"de")
+    warning = "Warning: attachments exceed 4 bytes in total."
+    with external_dispatch("slow-source", str(first)):
+        assert dispatch.admit("over", attachments=[first, second]).warning == warning
+    progress = capsys.readouterr().err.splitlines()
+    assert "Copying attachments..." in progress
+    assert "Still copying attachments..." in progress
+    assert dispatch.wait("over").returncode == 0
+    assert dispatch.member_records()[-1]["inbox_files"] == {"movie.dat": [b"abc".hex(), False], "sound.dat": [b"de".hex(), False]}
+    assert dispatch.admit("over", attachments=[second, first]).warning == warning
+    for id in ("boundary", "over"):
+        close_run(dispatch.home, id, codex_thread=SESSION)
+
+
+def attachment_symlink(link: Path, target: Path, *, directory: bool = False) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=directory)
+    except OSError as error:
+        if sys.platform == "win32" and error.winerror == 1314:
+            pytest.skip("Windows requires symlink privileges")
+        raise
+
+
+def invalid_attachment(folder: Path, first: Path, case: str) -> Path:
+    if case in {"link", "dangling", "parent-link", "junction", "hardlink", "fifo", "casefold"}:
+        special = folder / "special"
+        if case in {"parent-link", "junction"}:
+            target = folder / "parent-target.txt"
+            target.touch()
+            if case == "junction":
+                if sys.platform != "win32":
+                    pytest.skip("junctions are Windows reparse points")
+                _winapi.CreateJunction(str(folder), str(special))
+            else:
+                attachment_symlink(special, folder, directory=True)
+            return special / target.name
+        if case in {"link", "dangling"}:
+            attachment_symlink(special, first if case == "link" else folder / "absent")
+        elif case == "hardlink":
+            target = folder / "target"
+            target.touch()
+            special.hardlink_to(target)
+        elif case == "fifo":
+            if sys.platform == "win32":
+                pytest.skip("FIFOs are POSIX special files")
+            os.mkfifo(special)
+        else:
+            special.mkdir()
+            special /= first.name.upper()
+            special.touch()
+        return special
+    return {
+        "relative": Path("relative.txt"),
+        "missing": folder / "absent",
+        "directory": folder,
+        "traversal": folder / "child" / ".." / first.name,
+        "stream": folder / "input.txt:stream",
+        "device": Path(f"\\\\?\\{first}") if os.name == "nt" else folder / r"\??\C\input.txt",
+        "reserved": folder / "LPT1.txt",
+        "dot": folder / "bad.",
+        "space": folder / "bad ",
+        "long": folder / ("a" * 129),
+        "unicode": folder / "é.txt",
+        "duplicate": first,
+    }[case]
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        *[
+            (case, "must be a readable regular file at an absolute path without links")
+            for case in (
+                "relative",
+                "missing",
+                "directory",
+                "hardlink",
+                "link",
+                "dangling",
+                "parent-link",
+                "junction",
+                "fifo",
+            )
+        ],
+        *[(case, "needs a portable file name and path") for case in ("traversal", "stream", "device", "reserved", "dot", "space", "long", "unicode")],
+        ("duplicate", "repeats an inbox file name"),
+        ("casefold", "repeats an inbox file name"),
+    ],
+)
+def test_bad_attachment_refusal_cleans_the_partial_snapshot(
+    dispatch: DispatchBench,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    message: str,
+) -> None:
+    first = tmp_path / "private-source.txt"
+    first.write_bytes(b"private attachment sentinel")
+    invalid = invalid_attachment(tmp_path, first, case)
+    with pytest.raises(DispatchError, match=rf"^Attachment 2 {message}\.$") as refused:
+        dispatch.admit("bad", attachments=[first, invalid])
+    assert not dispatch.snapshots()
+    assert _journal.get(dispatch.home, "bad") is None
+    assert not (dispatch.temp / "starts").exists()
+    output = str(refused.value) + capsys.readouterr().err
+    for private in (str(first), str(invalid), first.name, "private attachment sentinel"):
+        assert private not in output
+
+
+@pytest.mark.parametrize("action", ["deny-source", "replace-source"])
+def test_attachment_has_to_open_as_the_checked_file(dispatch: DispatchBench, tmp_path: Path, action: str) -> None:
+    first = tmp_path / "first.txt"
+    first.touch()
+    source = tmp_path / "private-source.txt"
+    source.write_bytes(b"original")
+    source.with_suffix(".replacement").write_bytes(b"replacement")
+    with (
+        external_dispatch(action, str(source)),
+        pytest.raises(
+            DispatchError,
+            match=r"^Attachment 2 must be a readable regular file at an absolute path without links\.$",
+        ),
+    ):
+        dispatch.admit("bad", attachments=[first, source])
+    assert not dispatch.snapshots()
+    assert _journal.get(dispatch.home, "bad") is None
+    assert not (dispatch.temp / "starts").exists()
+
+
+@pytest.mark.parametrize("dispatch", ["repo", "worktree"], indirect=True)
+def test_attachment_home_must_be_outside_both_checkouts(dispatch: DispatchBench, tmp_path: Path) -> None:
+    source = tmp_path / "extra.txt"
+    source.touch()
+    with pytest.raises(DispatchError, match=r"^Could not prepare the private attachment inbox outside the repository\.$"):
+        dispatch.admit("internal", attachments=[source])
+    assert not dispatch.snapshots()
+    assert _journal.get(dispatch.home, "internal") is None
+
+
+def test_start_failure_leaves_snapshot_for_terminal_close(dispatch: DispatchBench, tmp_path: Path) -> None:
+    source = tmp_path / "input.txt"
+    source.touch()
+    with external_dispatch("spawner", "failed fake spawn failure"), pytest.raises(DispatchError, match="runner did not start: fake spawn failure"):
+        dispatch.admit("failed", attachments=[source])
+    assert dispatch.wait("failed").returncode == 1
+    assert not (dispatch.temp / "starts").exists()
+    (snapshot,) = dispatch.snapshots()
+    assert (snapshot / "inbox/input.txt").is_file()
+    assert dispatch.admit("failed", attachments=[source]).skip
+    assert close_run(dispatch.home, "failed", codex_thread=SESSION) == "closed: dispatch failed"
+    assert not snapshot.exists()
+
+
+@pytest.mark.parametrize("component", ["inbox", "leaf", "hardlink", "absent"])
+def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dispatch: DispatchBench, tmp_path: Path, component: str) -> None:
+    source = tmp_path / "input.txt"
+    source.write_bytes(b"original")
+    dispatch.admit("first", attachments=[source])
+    assert dispatch.wait("first").returncode == 0
+    (snapshot,) = dispatch.snapshots()
+    inbox = snapshot / "inbox"
+    saved = snapshot.with_name("saved-inbox")
+    leaf = inbox / source.name
+    if os.name != "nt":
+        inbox.chmod(0o700)
+    outside = tmp_path / "unrelated"
+    outside.mkdir()
+    target = outside / source.name
+    target.write_bytes(b"unrelated")
+    target.chmod(0o444)
+    if component == "absent":
+        leaf.chmod(0o600)
+        leaf.unlink()
+        inbox.rmdir()
+        snapshot.rmdir()
+    elif component == "inbox":
+        inbox.rename(saved)
+        if sys.platform == "win32":
+            _winapi.CreateJunction(str(outside), str(inbox))
+        else:
+            attachment_symlink(inbox, outside, directory=True)
+    else:
+        leaf.chmod(0o600)
+        leaf.unlink()
+        if component == "leaf":
+            attachment_symlink(leaf, target)
+        else:
+            leaf.hardlink_to(target)
+    try:
+        if component != "absent":
+            with pytest.raises(DispatchError, match=r"^Could not remove the private attachment inbox\.$"):
+                close_run(dispatch.home, "first", codex_thread=SESSION)
+        assert target.read_bytes() == b"unrelated"
+        assert not target.stat().st_mode & stat.S_IWRITE
+    finally:
+        if component == "inbox":
+            if sys.platform == "win32":
+                inbox.rmdir()
+            else:
+                inbox.unlink()
+            saved.rename(inbox)
+        elif component in ("leaf", "hardlink"):
+            # On Windows a hard link shares the read-only attribute with its target.
+            if component == "hardlink":
+                target.chmod(0o600)
+            leaf.unlink()
+        target.chmod(0o600)
+    assert close_run(dispatch.home, "first", codex_thread=SESSION) == "closed: dispatch first"
+    assert not snapshot.exists()
+
+
 def codex_metadata(path: Path, used: float, reset: datetime | None) -> None:
     primary = {"usedPercent": used, "resetsAt": reset.timestamp() if reset else None}
     path.write_text(
@@ -814,7 +1157,13 @@ def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench)
 @pytest.mark.parametrize("kind", ["transfer", "update", "lost"])
 def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench, kind: str) -> None:
     (dispatch.temp / "hold").touch()
-    dispatch.start("first")
+    if kind == "lost":
+        source = dispatch.home.parent / "input.txt"
+        source.touch()
+        dispatch.admit("first", attachments=[source])
+        assert dispatch.snapshots()
+    else:
+        dispatch.start("first")
     dispatch.wait_for_start()
     with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
         pid, started = db.execute("SELECT runner_pid, runner_started FROM dispatches").fetchone()
@@ -825,6 +1174,7 @@ def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench,
         runner.wait(timeout=8)
         (dispatch.temp / "hold").unlink()
         assert not dispatch.close_dispatch("first")["isError"]
+        assert not dispatch.snapshots()
         result = dispatch.wait("first")
         assert result.returncode == 4
         assert "is retired" in result.stdout

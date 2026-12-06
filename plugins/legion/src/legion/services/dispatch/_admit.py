@@ -41,6 +41,7 @@ from legion.services.accounts._account_command import valid_session_id
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
 from legion.services.dispatch import (
+    _attachments,
     _contained,
     _contained_git,
     _journal,
@@ -81,6 +82,7 @@ class Request(BaseModel):
     resume: DispatchId | None = None
     expected_minutes: ExpectedMinutes | None = None
     task: TaskTitle | None = None
+    attachments: list[Path] = Field(default_factory=list)
 
 
 class _AttentionPayload(TypedDict):
@@ -103,6 +105,7 @@ class Receipt(BaseModel):
     limits: AccountLimits
     guest_check_pending: bool
     skip: bool
+    warning: str | None = None
     attention: _AttentionPayload = Field(default_factory=lambda: {"wait": (), "collect": ()})
 
 
@@ -142,12 +145,15 @@ def fingerprint(home: Path, agent: Agent) -> list[str | None]:
     return [agent.tool, provider, os.path.normcase(str(folder))]
 
 
-def member_environment(brief: Path) -> dict[str, str]:
+def member_environment(brief: Path, inbox: Path | None = None) -> dict[str, str]:
     environment = launch_environment()
     environment.pop(LAUNCH_ID, None)
     environment.pop("CODEX_THREAD_ID", None)
     environment.pop("LEGION_CONTAINED", None)
+    environment.pop("LEGION_INBOX", None)
     environment.update(LEGION_ROLE="member", LEGION_TASK=str(brief))
+    if inbox is not None:
+        environment["LEGION_INBOX"] = str(inbox)
     return environment
 
 
@@ -309,11 +315,11 @@ def _recorded_level(launch: dict[str, object]) -> object:
 def _repeat(request: Request, row: _journal.Row, level: str) -> Receipt:
     previous = json.loads(row["request"])
     launch = json.loads(row["launch"])
-    if _recorded_level(launch) != level:
+    if _recorded_level(launch) != level or launch.get("attachment_identity") != _attachments.identity(request.attachments):
         raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     previous["commit"] = launch.get("requested_commit", launch.get("commit"))
     previous["resume"] = launch.get("resume")
-    for key, value in request.model_dump(exclude={"id"}).items():
+    for key, value in request.model_dump(exclude={"id", "attachments"}).items():
         stored = previous.get(key)
         if isinstance(value, Path) and isinstance(stored, str) and _home.same_path(value, Path(stored)):
             continue
@@ -329,6 +335,7 @@ def _repeat(request: Request, row: _journal.Row, level: str) -> Receipt:
             "limits": launch["limits"],
             "guest_check_pending": launch.get("guest_check_pending", False),
             "skip": True,
+            "warning": launch.get("attachment_warning"),
         }
     )
 
@@ -419,6 +426,8 @@ def _reserve_and_spawn(
         commit = captured.commit
     _check_resume(home, request, session, bound_account, level)
     report, stdout, log, fallback = _outputs(home, request, plan, guest)
+    if container is not None and request.attachments:
+        raise _RefusalError("Attachment delivery is only available for Standard members.")
     launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "security": level, "guest_check_pending": guest is not None}
     if container is not None:
         assert captured is not None
@@ -439,36 +448,39 @@ def _reserve_and_spawn(
         )
     if request.commit != commit:
         launch["requested_commit"] = request.commit
-    # Bind the final decision and reservation against concurrent settings and limit writes.
-    with _settings_io.writer(home):
-        if selected_account(home, request.account) != agent or fingerprint(home, agent) != bound_account:
-            raise _RefusalError("the account changed during admission; dispatch again")
-        if reset := active_block(home, agent):
-            raise _RefusalError(limit_reached_line(agent.id, reset))
-        reading = account_snapshot(home, agent, reason=check_failure)
-        launch["limits"] = reading.model_dump(mode="json")
-        _journal.reserve(
-            home,
-            request.id,
-            repo=str(request.repo),
-            worktree=str(request.worktree),
-            worktree_key=key,
-            brief=str(request.brief),
-            task=request.task,
-            report=str(report),
-            stdout=str(stdout),
-            log=str(log),
-            fallback=str(fallback),
-            temp=str(request.worktree / ".legion" / "temp"),
-            account=request.account,
-            tool=agent.tool,
-            model=request.model,
-            mode=request.mode,
-            caller=caller,
-            launch_id=launch_id,
-            expected_minutes=request.expected_minutes,
-            launch=launch,
-        )
+    with _attachments.stage(home, request.repo, request.worktree, request.attachments) as attachments:
+        launch.update(attachments)
+        # Bind the final decision and reservation against concurrent settings and limit writes.
+        with _settings_io.writer(home):
+            if selected_account(home, request.account) != agent or fingerprint(home, agent) != bound_account:
+                raise _RefusalError("the account changed during admission; dispatch again")
+            if reset := active_block(home, agent):
+                raise _RefusalError(limit_reached_line(agent.id, reset))
+            reading = account_snapshot(home, agent, reason=check_failure)
+            launch["limits"] = reading.model_dump(mode="json")
+            if not _journal.reserve(
+                home,
+                request.id,
+                repo=str(request.repo),
+                worktree=str(request.worktree),
+                worktree_key=key,
+                brief=str(request.brief),
+                task=request.task,
+                report=str(report),
+                stdout=str(stdout),
+                log=str(log),
+                fallback=str(fallback),
+                temp=str(request.worktree / ".legion" / "temp"),
+                account=request.account,
+                tool=agent.tool,
+                model=request.model,
+                mode=request.mode,
+                caller=caller,
+                launch_id=launch_id,
+                expected_minutes=request.expected_minutes,
+                launch=launch,
+            ):
+                raise _RefusalError(f"dispatch {request.id} was already reserved; repeat the call")
     stdin = request.brief if container is None and plan.stdin == "brief" else None
     pid = _spawn(home, request, stdin=stdin, stdout=stdout, log=log)
     return Receipt(
@@ -485,6 +497,7 @@ def _reserve_and_spawn(
         limits=reading,
         guest_check_pending=guest is not None,
         skip=False,
+        warning=attachments.get("attachment_warning"),
     )
 
 
@@ -613,5 +626,16 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None) -> tuple[R
                     bound_account,
                     check_failure,
                 )
-    except (_RefusalError, SecurityError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, OSError, ValueError) as error:
+    except (
+        _RefusalError,
+        _attachments.AttachmentError,
+        SecurityError,
+        _lease.LeaseError,
+        _guardian_state.GuardianStateError,
+        _settings_io.SettingsError,
+        AccountError,
+        LauncherError,
+        OSError,
+        ValueError,
+    ) as error:
         raise DispatchError(" ".join(str(error).split())) from None
