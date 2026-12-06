@@ -763,11 +763,12 @@ def test_contained_attachment_transfer_ends_while_docker_is_stalled(dispatch: Di
     assert not dispatch.snapshots()
 
 
-def test_contained_attachment_transfer_continues_while_docker_reads_slowly(dispatch: DispatchBench, containers: Containers, tmp_path: Path) -> None:
+@pytest.mark.parametrize("stage_mode", ["slow-stage", "delay-stage-after-eof"])
+def test_contained_attachment_transfer_allows_slow_staging(dispatch: DispatchBench, containers: Containers, tmp_path: Path, stage_mode: str) -> None:
     configure_guest(dispatch)
     source = tmp_path / "input.txt"
     source.write_text("attachment", encoding="utf-8")
-    (containers.state / "slow-stage").touch()
+    (containers.state / stage_mode).touch()
     dispatch.admit("boxed", account="claude-g", attachments=[source])
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     assert result.returncode == 0, result.stdout

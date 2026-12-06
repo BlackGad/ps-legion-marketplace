@@ -4,6 +4,8 @@ Use the terms in [the overseer skill](../SKILL.md#terms-and-work-size) and the [
 
 When the owner starts a milestone, check the [current item and order rules](roadmap.md#resume-order-and-switch), move the ordered goal and milestone to `active` as needed, and record the stage in the handoff. During planning, bring [backlog candidates](roadmap.md#intake-and-planning-alignment) to the owner and record the choices in the spec. Estimate the stages before the written plan at milestone start and save those estimates in the handoff then; record each stage's start with its transition, and apply the [pace check](../SKILL.md#pace-check) when it exits. Save a conditional fix or repeat's estimate in the handoff when it is first scoped.
 
+Prepend these rules to each closing prompt (Rethink, Simplify and Judge). A stage may conclude no change is needed. Never change things just to show a stage ran. Match depth to size, complexity and risk. Stop when the acceptance criteria are met. The [legion knowledge baseline](../../legion-knowledge/references/consult.md) carries the full method.
+
 | State | Enter when | Action and exit condition |
 | --- | --- | --- |
 | Research | Owner starts or selects a milestone | Launch research through the [dispatch checklist](task-loop.md#dispatch-checklist) using the [research and design routing rule](task-loop.md#model-tiers). Read the roadmap and existing specs when present, code, and reuse evidence. Consult `legion-knowledge`. Exit with a research note, scope, task split, and questions. |

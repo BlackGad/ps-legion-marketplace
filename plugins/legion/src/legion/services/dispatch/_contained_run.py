@@ -10,7 +10,12 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
+from contextlib import (
+    AbstractContextManager,
+    contextmanager,
+    nullcontext,
+    suppress,
+)
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO, TypedDict
@@ -54,6 +59,7 @@ MAX_REPORT_BYTES = 8 * 1024 * 1024
 GUEST_HELPER = "/opt/legion/guest.py"
 # Allow for the engine check, the timed startup and process teardown.
 UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
+STAGING_SECONDS = 900
 ATTACHMENT_IDLE_SECONDS = 30
 
 
@@ -191,7 +197,7 @@ class Guest:
         if self.inbox is None:
             with (self.exchange.root / "input.tar").open("x+b") as archive:
                 self._pack(home, archive, bundle)
-                self.transfer(command, stdin=archive, timeout=900)
+                self.transfer(command, stdin=archive, timeout=STAGING_SECONDS)
             return
         try:
             # Keep attachment-bearing bytes beside the private host inbox for the duration of this transfer.
@@ -213,6 +219,7 @@ class Guest:
     def _send_attachments(self, home: Path, launch_id: str, command: list[str], source: IO[bytes]) -> None:
         if _stop_event.stop_raised(home, launch_id=launch_id):
             raise AttachmentTransferStoppedError
+        size = os.fstat(source.fileno()).st_size
         print("Sending attachments to the Contained member...", file=sys.stderr, flush=True)
         process = subprocess.Popen(
             _native_command(command[0], command[1:]),
@@ -225,13 +232,17 @@ class Guest:
         try:
             offset = 0
             now = time.monotonic()
+            deadline = now + STAGING_SECONDS
             idle_at = now + ATTACHMENT_IDLE_SECONDS
             report_at = now + _attachments.PROGRESS_SECONDS
             while True:
                 if _stop_event.stop_raised(home, launch_id=launch_id):
                     raise AttachmentTransferStoppedError
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise _attachments.AttachmentError(DELIVERY_FAILED)
                 try:
-                    code = process.wait(timeout=_stop_event.CHECK_SECONDS)
+                    code = process.wait(timeout=min(_stop_event.CHECK_SECONDS, remaining))
                 except subprocess.TimeoutExpired:
                     pass
                 else:
@@ -242,7 +253,7 @@ class Guest:
                 if position > offset:
                     offset = position
                     idle_at = now + ATTACHMENT_IDLE_SECONDS
-                if now >= idle_at:
+                if position < size and now >= idle_at:
                     raise _attachments.AttachmentError(DELIVERY_FAILED)
                 if now >= report_at:
                     print("Still sending attachments to the Contained member...", file=sys.stderr, flush=True)

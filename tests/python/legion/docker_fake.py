@@ -176,6 +176,25 @@ def remove_readonly(function: Callable[[str], object], path: str, error: BaseExc
     function(path)
 
 
+def unpack_stage(root: Path) -> None:
+    entries = []
+    source: IO[bytes] = sys.stdin.buffer
+    if (state / "slow-stage").exists():
+        prefix = bytearray()
+        for _ in range(8):
+            prefix.extend(os.read(source.fileno(), 512))
+            time.sleep(4)
+        source = io.BytesIO(prefix + source.read())
+    with tarfile.open(fileobj=source, mode="r|") as incoming:
+        for entry in incoming:
+            entries.append({key: getattr(entry, key) for key in ("name", "size", "mode", "uid", "gid", "uname", "gname", "pax_headers")})
+            incoming.extract(entry, root, filter="data")
+    if (state / "delay-stage-after-eof").exists():
+        source.read()
+        time.sleep(35)
+    (state / "stage.json").write_text(json.dumps(entries), encoding="utf-8")
+
+
 def helper() -> None:
     index = args.index("/opt/legion/guest.py")
     id = args[index - 3]
@@ -185,19 +204,7 @@ def helper() -> None:
         (state / "stage-entered").touch()
         wait_for_release("hold-stage")
         root.mkdir(parents=True)
-        entries = []
-        source: IO[bytes] = sys.stdin.buffer
-        if (state / "slow-stage").exists():
-            prefix = bytearray()
-            for _ in range(8):
-                prefix.extend(os.read(source.fileno(), 512))
-                time.sleep(4)
-            source = io.BytesIO(prefix + source.read())
-        with tarfile.open(fileobj=source, mode="r|") as incoming:
-            for entry in incoming:
-                entries.append({key: getattr(entry, key) for key in ("name", "size", "mode", "uid", "gid", "uname", "gname", "pax_headers")})
-                incoming.extract(entry, root, filter="data")
-        (state / "stage.json").write_text(json.dumps(entries), encoding="utf-8")
+        unpack_stage(root)
         if (state / "fail-stage").exists():
             raise SystemExit((state / "fail-stage").read_text(encoding="utf-8"))
         mirror = root.parent / "mirror"
