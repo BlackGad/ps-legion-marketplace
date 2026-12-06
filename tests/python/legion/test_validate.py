@@ -94,6 +94,7 @@ def test_every_schema_problem_is_one_framed_line_with_its_location() -> None:
         for problem in (
             "schemaVersion: Input should be less than or equal to 1",
             "agents[0].id: String should match pattern '^[a-z][a-z0-9-]*$'",
+            "agents[0].configDir: Field required",
             "extra: Extra inputs are not permitted",
         )
     ]

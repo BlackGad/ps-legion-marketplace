@@ -1,13 +1,18 @@
 # A fake ssh on PATH: it answers `ssh -G` from a fixture config and runs each remote command line in a fake worker home.
 # The shim is `python ssh_fake.py <state folder> <ssh arguments>`; the Workers class sets it up for a test.
 
+import ctypes
+import io
 import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
+import zipfile
+from ctypes import wintypes
 from pathlib import Path
 from typing import Any
 
@@ -31,8 +36,12 @@ FIXED = [
     "ServerAliveInterval=15",
     "ServerAliveCountMax=4",
 ]
-# What `ssh -G` prints for a host with no special settings.
-BASE_CONFIG = ["hostname example.invalid", "batchmode no", "controlmaster false", "forwardx11 no", "forwardagent no", "permitlocalcommand no", "requesttty auto", "updatehostkeys true"]
+# What `ssh -G` prints for a host with no special settings, before the command-line options are applied.
+BASE_CONFIG = ["hostname example.invalid", "batchmode no", "controlmaster false", "forwardx11 no", "forwardagent no", "permitlocalcommand no", "requesttty auto"]
+FORWARDINGS = ("localforward", "remoteforward", "dynamicforward")
+# What ssh prints for a value given with -o: yes and no read as true and false for these, and `none` prints nothing.
+BOOLEAN_NAMES = ("controlmaster", "updatehostkeys", "requesttty")
+OMITTED_WHEN_NONE = ("controlpath", "remotecommand")
 ECHO_LEGION = "import json, sys\nprint(json.dumps(sys.argv[1:]))\n"
 REJECTED = 2
 
@@ -51,19 +60,40 @@ def run_line(words: list[str], home: Path, bin: Path, stdin: bytes) -> subproces
     return subprocess.run(shell, input=stdin, capture_output=True, env=sshd_environment(home, bin), cwd=home, check=False)
 
 
+def expected_options(interactive: bool) -> list[str]:
+    return ["-t" if interactive else "-T"] + [item for option in FIXED for item in ("-o", option.format("force" if interactive else "no"))]
+
+
+def effective_config(state: Path, alias: str, options: list[str]) -> list[str]:
+    # The lines ssh -G prints: the config with the command-line options on top. A marker makes the fake ignore them.
+    config = state / "config" / f"{alias}.txt"
+    lines = [*BASE_CONFIG, *(config.read_text(encoding="utf-8").splitlines() if config.exists() else [])]
+    if (state / "ignore-overrides").exists():
+        return lines
+    given = {name.lower(): value.lower() for name, value in (option.split("=", 1) for option in options[1::2])}
+    lines = [line for line in lines if line.split(" ", 1)[0].lower() not in given]
+    if given.get("clearallforwardings") == "yes":
+        lines = [line for line in lines if line.split(" ", 1)[0].lower() not in FORWARDINGS]
+    for name, value in given.items():
+        if value == "none" and name in OMITTED_WHEN_NONE:
+            continue
+        shown = {"yes": "true", "no": "false", "force": "true"}.get(value, value) if name in BOOLEAN_NAMES else value
+        lines.append(f"{name} {shown}")
+    return lines
+
+
 def main(state: Path, args: list[str]) -> int:
     with (state / "calls.jsonl").open("a", encoding="utf-8") as log:
         print(json.dumps({"argv": args, "env": dict(os.environ)}), file=log)
-    if "-G" in args:
-        alias = args[-1]
-        assert args == ["-G", "--", alias], args
-        config = state / "config" / f"{alias}.txt"
-        print("\n".join([*BASE_CONFIG, *(config.read_text(encoding="utf-8").splitlines() if config.exists() else [])]))
-        return 0
     separator = args.index("--")
+    if args[0] == "-G":
+        if args[1:separator] != expected_options(False):
+            print("fake ssh: -G without the fixed options", file=sys.stderr)
+            return REJECTED
+        print("\n".join(effective_config(state, args[separator + 1], args[2:separator])))
+        return 0
     interactive = args[0] == "-t"
-    expected = ["-t" if interactive else "-T"] + [item for option in FIXED for item in ("-o", option.format("force" if interactive else "no"))]
-    if args[:separator] != expected:
+    if args[:separator] != expected_options(interactive):
         print("fake ssh: unexpected options", file=sys.stderr)
         return REJECTED
     alias, *words = args[separator + 1 :]
@@ -92,6 +122,42 @@ def main(state: Path, args: list[str]) -> int:
     return result.returncode
 
 
+def windows_executable(target: Path, command: list[str]) -> None:
+    # A real .exe: the environment's own script launcher with its embedded script replaced, so no batch file runs through cmd.exe.
+    if sys.platform != "win32":
+        raise RuntimeError("only Windows needs an executable stand-in")
+    launcher = Path(sys.executable).with_name("legion.exe")
+    shutil.copy(launcher, target)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("__main__.py", f"import runpy, sys\nsys.argv = {command[1:]!r} + sys.argv[1:]\nrunpy.run_path({command[1]!r}, run_name='__main__')\n")
+    payload = archive.getvalue()
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    rcdata, name = 10, "UV_SCRIPT_DATA"
+    kernel.LoadLibraryExW.restype = wintypes.HMODULE
+    kernel.LoadLibraryExW.argtypes = [wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD]
+    kernel.FreeLibrary.argtypes = [wintypes.HMODULE]
+    enumerate_languages = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p, wintypes.WORD, ctypes.c_void_p)
+    kernel.EnumResourceLanguagesW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, ctypes.c_wchar_p, enumerate_languages, ctypes.c_void_p]
+    languages: list[int] = []
+
+    def collect(_module: int, _type: int, _name: int, language: int, _parameter: int) -> bool:
+        languages.append(language)
+        return True
+
+    loaded = kernel.LoadLibraryExW(str(target), None, 0x2)
+    kernel.EnumResourceLanguagesW(loaded, rcdata, name, enumerate_languages(collect), None)
+    kernel.FreeLibrary(loaded)
+    kernel.BeginUpdateResourceW.restype = wintypes.HANDLE
+    kernel.BeginUpdateResourceW.argtypes = [wintypes.LPCWSTR, wintypes.BOOL]
+    kernel.UpdateResourceW.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_wchar_p, wintypes.WORD, ctypes.c_void_p, wintypes.DWORD]
+    kernel.EndUpdateResourceW.argtypes = [wintypes.HANDLE, wintypes.BOOL]
+    update = kernel.BeginUpdateResourceW(str(target), False)
+    assert update, ctypes.get_last_error()
+    assert kernel.UpdateResourceW(update, rcdata, name, languages[0], payload, len(payload)), ctypes.get_last_error()
+    assert kernel.EndUpdateResourceW(update, False), ctypes.get_last_error()
+
+
 class Workers:
     # The fake ssh keeps its call log, fixture configs, markers and one home per worker alias in one folder.
     def __init__(self, folder: Path) -> None:
@@ -101,7 +167,7 @@ class Workers:
         self.bin.mkdir()
         command = [sys.executable, str(Path(__file__)), str(self.state)]
         if sys.platform == "win32":
-            (self.bin / "ssh.cmd").write_text("@echo off\r\n" + subprocess.list2cmdline(command) + " %*\r\nexit /b %ERRORLEVEL%\r\n", encoding="utf-8")
+            windows_executable(self.bin / "ssh.exe", command)
         else:
             shim = self.bin / "ssh"
             shim.write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n', encoding="utf-8")

@@ -14,9 +14,28 @@ from legion.services.workers import (
 from legion.services.workers._ssh import environment
 
 MARKER = "synthetic-secret-value"
+# Nothing in Legion's own options overrides these, so any value is refused.
 REFUSED = [
     (f"setenv TOKEN={MARKER}", "SetEnv"),
     ("sendenv TOKEN", "SendEnv"),
+    (f"localcommand echo {MARKER}", "LocalCommand"),
+]
+# The fixed options override these in the effective config, so the config check accepts them.
+OVERRIDDEN = [
+    "forwardagent yes",
+    "forwardx11 yes",
+    "localforward 8080 internal.invalid:80",
+    "remoteforward 8080 internal.invalid:80",
+    "dynamicforward 1080",
+    "controlmaster auto",
+    f"controlpath /tmp/{MARKER}",
+    "controlpath no",
+    "permitlocalcommand yes",
+    f"remotecommand echo {MARKER}",
+    "updatehostkeys yes",
+]
+# What an ssh that ignored Legion's options would print: each value must be the setting's own accepted one.
+NOT_OVERRIDDEN = [
     ("forwardagent yes", "ForwardAgent"),
     ("forwardx11 yes", "ForwardX11"),
     ("localforward 8080 internal.invalid:80", "LocalForward"),
@@ -24,9 +43,10 @@ REFUSED = [
     ("dynamicforward 1080", "DynamicForward"),
     ("controlmaster auto", "ControlMaster"),
     (f"controlpath /tmp/{MARKER}", "ControlPath"),
+    ("controlpath no", "ControlPath"),
     ("permitlocalcommand yes", "PermitLocalCommand"),
-    (f"localcommand echo {MARKER}", "LocalCommand"),
     (f"remotecommand echo {MARKER}", "RemoteCommand"),
+    ("updatehostkeys true", "UpdateHostKeys"),
 ]
 
 
@@ -48,9 +68,29 @@ def test_a_refused_config_setting_is_named_and_its_value_never_shown(workers: Wo
     assert workers.remote_calls() == []
 
 
-def test_a_default_config_passes_the_check(workers: Workers) -> None:
+@pytest.mark.parametrize(("line", "setting"), NOT_OVERRIDDEN)
+def test_each_setting_must_show_its_own_accepted_value(workers: Workers, line: str, setting: str) -> None:
+    workers.mark("ignore-overrides")
+    workers.configure("build-box", line)
+    with pytest.raises(WorkerError) as error:
+        check_config("build-box")
+    assert str(error.value) == f"worker build-box: your SSH config sets {setting} for this host; remove it for Host build-box."
+    assert MARKER not in str(error.value)
+
+
+@pytest.mark.parametrize("line", OVERRIDDEN)
+def test_a_setting_that_the_fixed_options_override_passes_the_check(workers: Workers, line: str) -> None:
+    workers.configure("build-box", line)
     check_config("build-box")
-    assert [call["argv"] for call in workers.calls()] == [["-G", "--", "build-box"]]
+
+
+def test_a_default_config_passes_the_check_with_the_fixed_options(workers: Workers) -> None:
+    check_config("build-box")
+    [call] = workers.calls()
+    argv = call["argv"]
+    assert argv[:2] == ["-G", "-T"]
+    assert argv[argv.index("--") :] == ["--", "build-box"]
+    assert {"ControlPath=none", "UpdateHostKeys=no", "ClearAllForwardings=yes"} <= set(argv)
 
 
 @pytest.mark.parametrize("operand", ["", "a b", "a;b", "$(id)", "`id`", "a|b", "-o", "../x", ".hidden", "a\nb", "ünï", "a'b", 'a"b', "a&b"])

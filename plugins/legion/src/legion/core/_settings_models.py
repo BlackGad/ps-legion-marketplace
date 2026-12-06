@@ -14,11 +14,14 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ModelWrapValidatorHandler,
     RootModel,
+    ValidationError,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
 from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import InitErrorDetails
 
 
 def _unique(items: list[str]) -> list[str]:
@@ -153,13 +156,32 @@ class Agent(SettingsModel):
     guest: Annotated[Optional[bool], Field(description="True for an account only Contained members use. The container mounts its folder, so Legion does not run it on the host.")] = None
     worker: Annotated[Optional[Name], Field(description="The worker that holds this account. When absent, the account is on this machine.")] = None
 
+    # An account on this machine needs its folder. This reports it next to any other problem of the same account.
+    @model_validator(mode="wrap")
+    @classmethod
+    def _folder_is_required_here(cls, data: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        missing = isinstance(data, dict) and data.get("worker") is None and "configDir" not in data
+        try:
+            agent = handler(data)
+        except ValidationError as error:
+            if not missing:
+                raise
+            found: list[InitErrorDetails] = []
+            for problem in error.errors():
+                detail = InitErrorDetails(type=problem["type"], loc=problem["loc"], input=problem["input"])
+                if "ctx" in problem:
+                    detail["ctx"] = problem["ctx"]
+                found.append(detail)
+            raise ValidationError.from_exception_data(error.title, [*found, {"type": "missing", "loc": ("configDir",), "input": data}]) from None
+        if missing:
+            raise ValidationError.from_exception_data(cls.__name__, [{"type": "missing", "loc": ("configDir",), "input": data}])
+        return agent
+
     @model_validator(mode="after")
-    def _folder_or_worker(self) -> Self:
-        given = self.model_fields_set
+    def _worker_accounts_have_no_folder(self) -> Self:
         if self.worker is None:
-            if "config_dir" not in given:
-                raise ValueError("configDir is required for an account on this machine")
             return self
+        given = self.model_fields_set
         extra = [to_camel(name) for name in _REMOTE_REFUSED if name in given]
         if extra:
             raise ValueError(f"an account on a worker does not allow {', '.join(extra)}")

@@ -398,6 +398,7 @@ def _check_resume(home: Path, request: Request, session: str | None, bound_accou
         or prior["session_id"] != session
         or prior["worktree_key"] != os.path.normcase(str(request.worktree))
         or previous.get("fingerprint") != bound_account
+        or json.loads(prior["request"])["account"] != request.account
         or _recorded_level(previous) != level
     ):
         raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account and worktree")

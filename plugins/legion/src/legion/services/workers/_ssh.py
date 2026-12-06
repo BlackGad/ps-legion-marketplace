@@ -18,19 +18,34 @@ CONFIG_SECONDS = 15
 # Everything after the alias is one of these words; all other data travels on stdin.
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _WORKER = re.compile(NAME_PATTERN)
-_OFF = ("no", "false", "none")
-# Settings of the effective config that Legion refuses, by the key `ssh -G` prints.
-# UpdateHostKeys is left to the fixed option: `ssh -G` prints its default as `true`, so it cannot show an explicit choice.
-_REFUSED_WHEN_SET = {
+# What `ssh -G` may print for each setting once Legion's own options are applied; a setting that is absent is fine.
+# The fixed options override these in the config, so only a value they cannot override is refused.
+_ACCEPTED = {
+    "forwardagent": ("no",),
+    "forwardx11": ("no",),
+    "controlmaster": ("false",),
+    "controlpath": ("none",),
+    "permitlocalcommand": ("no",),
+    "remotecommand": ("none",),
+    "updatehostkeys": ("false",),
+}
+# Nothing overrides these, so any value is refused. Forwardings are cleared by ClearAllForwardings.
+_REFUSED_WHEN_SET = ("setenv", "sendenv", "localcommand", "localforward", "remoteforward", "dynamicforward")
+_NAMES = {
     "setenv": "SetEnv",
     "sendenv": "SendEnv",
+    "localcommand": "LocalCommand",
     "localforward": "LocalForward",
     "remoteforward": "RemoteForward",
     "dynamicforward": "DynamicForward",
-    "localcommand": "LocalCommand",
+    "forwardagent": "ForwardAgent",
+    "forwardx11": "ForwardX11",
+    "controlmaster": "ControlMaster",
+    "controlpath": "ControlPath",
+    "permitlocalcommand": "PermitLocalCommand",
     "remotecommand": "RemoteCommand",
+    "updatehostkeys": "UpdateHostKeys",
 }
-_REFUSED_UNLESS_OFF = {"forwardagent": "ForwardAgent", "forwardx11": "ForwardX11", "controlmaster": "ControlMaster", "controlpath": "ControlPath", "permitlocalcommand": "PermitLocalCommand"}
 _FIXED_OPTIONS = (
     "BatchMode=yes",
     "StrictHostKeyChecking=yes",
@@ -50,6 +65,10 @@ _FIXED_OPTIONS = (
 )
 _CONNECTION_FAILED = 255
 _MISSING_PROGRAM = ("not found", "not recognized")
+
+
+def _options(terminal: str) -> list[str]:
+    return [item for option in _FIXED_OPTIONS for item in ("-o", option.format(terminal))]
 
 
 class WorkerError(Exception):
@@ -78,7 +97,8 @@ def environment() -> dict[str, str]:
 
 
 def _program(env: dict[str, str]) -> str:
-    program = shutil.which("ssh", path=env.get("PATH"))
+    # On Windows only the OpenSSH `ssh.exe`; a batch file would run through cmd.exe.
+    program = shutil.which("ssh.exe" if sys.platform == "win32" else "ssh", path=env.get("PATH"))
     if program is None:
         raise WorkerError("ssh is not installed; install the OpenSSH client first.")
     return program
@@ -101,11 +121,19 @@ def classify(code: int, stderr: bytes) -> Failure | None:
 
 
 def check_config(worker: str) -> None:
-    # `ssh -G` reads the effective config locally and never connects.
+    # `ssh -G` reads the effective config locally and never connects. It gets Legion's own options, so overrides are reflected.
     _checked_worker(worker)
     env = environment()
     try:
-        result = subprocess.run([_program(env), "-G", "--", worker], stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=CONFIG_SECONDS, creationflags=hidden_creation_flags(), check=False)
+        result = subprocess.run(
+            [_program(env), "-G", "-T", *_options("no"), "--", worker],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            env=env,
+            timeout=CONFIG_SECONDS,
+            creationflags=hidden_creation_flags(),
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired):
         raise WorkerError(f"worker {worker}: ssh failed to read your SSH config.") from None
     if result.returncode:
@@ -114,11 +142,11 @@ def check_config(worker: str) -> None:
     for line in result.stdout.decode("utf-8", errors="replace").splitlines():
         key, _, value = line.partition(" ")
         settings.setdefault(key.lower(), []).append(value.strip().lower())
-    refused = [name for key, name in _REFUSED_WHEN_SET.items() if key in settings and any(value not in _OFF for value in settings[key])]
-    refused += [name for key, name in _REFUSED_UNLESS_OFF.items() if any(value not in _OFF for value in settings.get(key, []))]
+    refused = [key for key in _REFUSED_WHEN_SET if key in settings]
+    refused += [key for key, accepted in _ACCEPTED.items() if any(value not in accepted for value in settings.get(key, []))]
     if refused:
         # Only the setting's name is printed, never its value.
-        raise WorkerError(f"worker {worker}: your SSH config sets {refused[0]} for this host; remove it for Host {worker}.")
+        raise WorkerError(f"worker {worker}: your SSH config sets {_NAMES[refused[0]]} for this host; remove it for Host {worker}.")
 
 
 def connect(worker: str, verb: str, *operands: str, interactive: bool = False) -> Call:
@@ -131,7 +159,7 @@ def connect(worker: str, verb: str, *operands: str, interactive: bool = False) -
     check_config(worker)
     env = environment()
     terminal = "force" if interactive else "no"
-    options = ["-t" if interactive else "-T", *(item for option in _FIXED_OPTIONS for item in ("-o", option.format(terminal)))]
+    options = ["-t" if interactive else "-T", *_options(terminal)]
     return Call([_program(env), *options, "--", worker, "legion", "_remote", *words], env)
 
 

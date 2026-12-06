@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -986,21 +987,34 @@ def write_remote_settings(home: Path, identity: str) -> None:
     file.write_text(json.dumps({"schemaVersion": 1, "agents": REMOTE_ACCOUNTS, "channels": [], "workers": [{"id": "build-box", "identity": identity}]}), encoding="utf-8")
 
 
-def test_remote_limits_evidence_belongs_to_the_worker_identity_and_the_account(bench: Bench) -> None:
+def test_remote_limits_evidence_belongs_to_the_worker_identity_the_account_and_the_tool(bench: Bench) -> None:
     first, second = (Agent.model_validate(account) for account in REMOTE_ACCOUNTS)
     write_remote_settings(bench.home, "a" * 32)
-    reset = datetime.now(UTC) + timedelta(hours=1)
-    assert record_hit(bench.home, first, time.time(), reset)
-    assert active_block(bench.home, first) == reset
-    # Another account on the same worker has its own evidence, even when it holds the same bytes.
-    saved = bench.home / ".legion/temp/limits"
-    (saved / "claude-second.json").write_bytes((saved / "claude-remote.json").read_bytes())
+    first_reset = datetime.now(UTC) + timedelta(hours=1)
+    assert record_hit(bench.home, first, time.time(), first_reset)
+    assert active_block(bench.home, first) == first_reset
+    # Another account on the same worker has no evidence of its own yet.
     assert active_block(bench.home, second) is None
-    # An alias pointed at another machine starts with no evidence, and the first machine's evidence is back with it.
+    # An alias pointed at another machine starts clean, and its evidence never replaces the first machine's.
     write_remote_settings(bench.home, "b" * 32)
     assert active_block(bench.home, first) is None
+    other_reset = datetime.now(UTC) + timedelta(hours=3)
+    assert record_hit(bench.home, first, time.time(), other_reset)
+    assert active_block(bench.home, first) == other_reset
     write_remote_settings(bench.home, "a" * 32)
-    assert active_block(bench.home, first) == reset
+    assert active_block(bench.home, first) == first_reset
+
+
+def test_a_local_reading_saved_before_workers_existed_stays_valid(bench: Bench) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    agent = Agent.model_validate(ACCOUNTS[1])
+    folder = os.path.normcase(str(resolve_directory(home_path(agent.config_dir, bench.home))))
+    # The binding as it was computed before the worker field existed.
+    old = json.dumps({"tool": "codex", "config_dir": folder, "command": None, "provider": None, "guest": None}, separators=(",", ":"), ensure_ascii=False)
+    binding = hashlib.sha256(old.encode()).hexdigest()
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    stored_reading(bench.home, "codex-a", {"observed_at": time.time(), "rows": [], "binding": binding, "block": {"observed_at": time.time(), "reset_at": reset.isoformat()}})
+    assert active_block(bench.home, agent) == reset
 
 
 @pytest.mark.parametrize(("reason", "expected"), [(None, "worker unreachable"), ("check failed", "check failed")])

@@ -238,7 +238,7 @@ def test_settings_without_workers_stay_without_them() -> None:
         (REMOTE_ACCOUNT | {"configDir": "~/x"}, "agents.0: Value error, an account on a worker does not allow configDir"),
         (REMOTE_ACCOUNT | {"guest": True, "command": "x"}, "agents.0: Value error, an account on a worker does not allow command, guest"),
         (REMOTE_ACCOUNT | {"provider": FOUNDRY_PROVIDER}, "agents.0: Value error, an account on a worker does not allow provider"),
-        ({"id": "claude-a", "tool": "claude"}, "agents.0: Value error, configDir is required for an account on this machine"),
+        ({"id": "claude-a", "tool": "claude"}, "agents.0.configDir: Field required"),
     ],
 )
 def test_account_folder_rules_follow_the_worker(account: dict[str, JsonValue], expected: str) -> None:

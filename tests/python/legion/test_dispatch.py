@@ -1139,6 +1139,19 @@ def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench) -> 
     assert resumed["args"][-2:] == ["--resume", SESSION]
 
 
+def test_resume_needs_the_same_account_id_even_when_the_folder_is_shared(dispatch: DispatchBench) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    first = next(agent for agent in data["agents"] if agent["id"] == "claude-a")
+    data["agents"].append({**first, "id": "claude-b"})
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    dispatch.start("first")
+    assert dispatch.wait("first").returncode == 0
+    dispatch.refuse("other", "cannot resume", account="claude-b", resume="first")
+    assert not dispatch.start("same", resume="first")["skip"]
+    assert dispatch.wait("same").returncode == 0
+
+
 def test_resume_checks_the_selected_account_after_an_undated_hit(dispatch: DispatchBench) -> None:
     agent = configured_accounts(dispatch.home)[1]
     probe = dispatch.home.parent / "probe"
