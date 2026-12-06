@@ -1,5 +1,7 @@
 import json
 import subprocess
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -51,11 +53,34 @@ NOT_OVERRIDDEN = [
 
 
 @pytest.fixture
-def workers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Workers:
+def ssh_fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Workers]:
     fake = Workers(tmp_path)
     fake.on_path(monkeypatch)
-    fake.add("build-box")
-    return fake
+    yield fake
+    if fake.failure_log.exists():
+        pytest.fail(fake.failure_log.read_text(encoding="utf-8"), pytrace=False)
+
+
+@pytest.fixture
+def workers(ssh_fake: Workers) -> Workers:
+    ssh_fake.add("build-box")
+    return ssh_fake
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ssh executable")
+@pytest.mark.parametrize(
+    ("args", "code", "message"),
+    [(["-G", "--", "build-box"], 2, "fake ssh: -G without the fixed options"), (["-G"], 1, "ValueError: '--' is not in list")],
+)
+def test_windows_fake_reports_its_own_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str], code: int, message: str) -> None:
+    fake = Workers(tmp_path / "ssh fixtures é")
+    fake.on_path(monkeypatch)
+    result = subprocess.run([str(fake.bin / "ssh.exe"), *args], env=environment(), capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == code, result.stderr
+    assert message in result.stderr
+    assert fake.failure_log.exists(), result.stderr
+    assert message in fake.failure_log.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(("line", "setting"), REFUSED)
@@ -172,30 +197,24 @@ def test_a_connection_failure_is_classified_and_its_text_dropped(workers: Worker
 
 
 @pytest.mark.integration
-def test_missing_legion_on_the_worker_is_classified(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = Workers(tmp_path)
-    fake.on_path(monkeypatch)
-    fake.add("bare-box", legion=None)
+def test_missing_legion_on_the_worker_is_classified(ssh_fake: Workers) -> None:
+    ssh_fake.add("bare-box", legion=None)
     reply = run("bare-box", "hello", "1", timeout=30)
     assert reply.failure == "legion not found"
 
 
 @pytest.mark.integration
-def test_an_exit_code_from_the_worker_is_its_own_reply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = Workers(tmp_path)
-    fake.on_path(monkeypatch)
-    fake.add("build-box", legion=ECHO_LEGION + "sys.exit(3)\n")
+def test_an_exit_code_from_the_worker_is_its_own_reply(ssh_fake: Workers) -> None:
+    ssh_fake.add("build-box", legion=ECHO_LEGION + "sys.exit(3)\n")
     reply = run("build-box", "hello", "1", timeout=30)
     assert (reply.code, reply.failure) == (3, None)
     assert json.loads(reply.out) == ["_remote", "hello", "1"]
 
 
 @pytest.mark.integration
-def test_a_dropped_reply_keeps_the_side_effect_on_the_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = Workers(tmp_path)
-    fake.on_path(monkeypatch)
-    home = fake.add("build-box", legion="import sys\nfrom pathlib import Path\nPath('marker').write_text('done')\nprint('reply')\n")
-    fake.mark("drop-reply-start")
+def test_a_dropped_reply_keeps_the_side_effect_on_the_worker(ssh_fake: Workers) -> None:
+    home = ssh_fake.add("build-box", legion="import sys\nfrom pathlib import Path\nPath('marker').write_text('done')\nprint('reply')\n")
+    ssh_fake.mark("drop-reply-start")
     reply = run("build-box", "start", "1", timeout=30)
     assert (reply.out, reply.failure) == (b"", "cannot connect")
     assert (home / "marker").read_text(encoding="utf-8") == "done"

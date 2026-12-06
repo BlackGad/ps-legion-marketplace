@@ -1,22 +1,20 @@
 # A fake ssh on PATH: it answers `ssh -G` from a fixture config and runs each remote command line in a fake worker home.
 # The shim is `python ssh_fake.py <state folder> <ssh arguments>`; the Workers class sets it up for a test.
 
-import ctypes
-import io
 import json
 import os
 import re
 import shlex
-import shutil
 import stat
 import subprocess
 import sys
-import zipfile
-from ctypes import wintypes
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+if sys.platform == "win32":
+    from distlib.scripts import ScriptMaker
 
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 FIXED = [
@@ -44,6 +42,7 @@ BOOLEAN_NAMES = ("controlmaster", "updatehostkeys", "requesttty")
 OMITTED_WHEN_NONE = ("controlpath", "remotecommand")
 ECHO_LEGION = "import json, sys\nprint(json.dumps(sys.argv[1:]))\n"
 REJECTED = 2
+FAILURE_LOG = "failure.txt"
 
 
 def sshd_environment(home: Path, bin: Path) -> dict[str, str]:
@@ -82,25 +81,29 @@ def effective_config(state: Path, alias: str, options: list[str]) -> list[str]:
     return lines
 
 
+def reject(state: Path, message: str) -> int:
+    print(message, file=sys.stderr)
+    if sys.platform == "win32":
+        (state / FAILURE_LOG).write_text(message + "\n", encoding="utf-8")
+    return REJECTED
+
+
 def main(state: Path, args: list[str]) -> int:
     with (state / "calls.jsonl").open("a", encoding="utf-8") as log:
         print(json.dumps({"argv": args, "env": dict(os.environ)}), file=log)
     separator = args.index("--")
     if args[0] == "-G":
         if args[1:separator] != expected_options(False):
-            print("fake ssh: -G without the fixed options", file=sys.stderr)
-            return REJECTED
+            return reject(state, "fake ssh: -G without the fixed options")
         print("\n".join(effective_config(state, args[separator + 1], args[2:separator])))
         return 0
     interactive = args[0] == "-t"
     if args[:separator] != expected_options(interactive):
-        print("fake ssh: unexpected options", file=sys.stderr)
-        return REJECTED
+        return reject(state, "fake ssh: unexpected options")
     alias, *words = args[separator + 1 :]
     # `legion _remote` are the two fixed words; the alias, the verb and every operand are plain words.
     if words[:2] != ["legion", "_remote"] or not all(WORD.fullmatch(word) for word in [alias, *words[2:]]):
-        print("fake ssh: operand is not a plain word", file=sys.stderr)
-        return REJECTED
+        return reject(state, "fake ssh: operand is not a plain word")
     verb = words[2]
     if (state / f"untrusted-{alias}").exists():
         print("Host key verification failed.", file=sys.stderr)
@@ -122,52 +125,34 @@ def main(state: Path, args: list[str]) -> int:
     return result.returncode
 
 
-def windows_executable(target: Path, command: list[str]) -> None:
-    # A real .exe: the environment's own script launcher with its embedded script replaced, so no batch file runs through cmd.exe.
-    if sys.platform != "win32":
-        raise RuntimeError("only Windows needs an executable stand-in")
-    launcher = Path(sys.executable).with_name("legion.exe")
-    shutil.copy(launcher, target)
-    archive = io.BytesIO()
-    with zipfile.ZipFile(archive, "w") as bundle:
-        bundle.writestr("__main__.py", f"import runpy, sys\nsys.argv = {command[1:]!r} + sys.argv[1:]\nrunpy.run_path({command[1]!r}, run_name='__main__')\n")
-    payload = archive.getvalue()
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    rcdata, name = 10, "UV_SCRIPT_DATA"
-    kernel.LoadLibraryExW.restype = wintypes.HMODULE
-    kernel.LoadLibraryExW.argtypes = [wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD]
-    kernel.FreeLibrary.argtypes = [wintypes.HMODULE]
-    enumerate_languages = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p, wintypes.WORD, ctypes.c_void_p)
-    kernel.EnumResourceLanguagesW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, ctypes.c_wchar_p, enumerate_languages, ctypes.c_void_p]
-    languages: list[int] = []
-
-    def collect(_module: int, _type: int, _name: int, language: int, _parameter: int) -> bool:
-        languages.append(language)
-        return True
-
-    loaded = kernel.LoadLibraryExW(str(target), None, 0x2)
-    kernel.EnumResourceLanguagesW(loaded, rcdata, name, enumerate_languages(collect), None)
-    kernel.FreeLibrary(loaded)
-    kernel.BeginUpdateResourceW.restype = wintypes.HANDLE
-    kernel.BeginUpdateResourceW.argtypes = [wintypes.LPCWSTR, wintypes.BOOL]
-    kernel.UpdateResourceW.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_wchar_p, wintypes.WORD, ctypes.c_void_p, wintypes.DWORD]
-    kernel.EndUpdateResourceW.argtypes = [wintypes.HANDLE, wintypes.BOOL]
-    update = kernel.BeginUpdateResourceW(str(target), False)
-    assert update, ctypes.get_last_error()
-    assert kernel.UpdateResourceW(update, rcdata, name, languages[0], payload, len(payload)), ctypes.get_last_error()
-    assert kernel.EndUpdateResourceW(update, False), ctypes.get_last_error()
-
-
 class Workers:
     # The fake ssh keeps its call log, fixture configs, markers and one home per worker alias in one folder.
     def __init__(self, folder: Path) -> None:
         self.state = folder / "ssh-state"
+        self.failure_log = self.state / FAILURE_LOG
         self.bin = folder / "ssh-bin"
         (self.state / "config").mkdir(parents=True)
         self.bin.mkdir()
         command = [sys.executable, str(Path(__file__)), str(self.state)]
         if sys.platform == "win32":
-            windows_executable(self.bin / "ssh.exe", command)
+            # ScriptMaker generates a native console launcher for this Python script.
+            (self.state / "ssh.py").write_text(
+                f"""#!/usr/bin/env python
+import runpy
+import sys
+import traceback
+from pathlib import Path
+
+try:
+    sys.argv[1:1] = [{command[2]!r}]
+    runpy.run_path({command[1]!r}, run_name="__main__")
+except Exception:
+    Path({str(self.failure_log)!r}).write_text(traceback.format_exc(), encoding="utf-8")
+    raise
+""",
+                encoding="utf-8",
+            )
+            ScriptMaker(str(self.state), str(self.bin)).make("ssh.py")
         else:
             shim = self.bin / "ssh"
             shim.write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n', encoding="utf-8")
