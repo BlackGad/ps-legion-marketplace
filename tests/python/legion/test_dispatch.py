@@ -27,7 +27,12 @@ from mcp_protocol_fake import Connection
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._stop_event import stop_marker, stop_path
-from legion.services.dispatch import _journal, _wait
+from legion.services.dispatch import (
+    Request,
+    _journal,
+    _wait,
+    start,
+)
 from legion.services.limits import (
     active_block,
     configured_accounts,
@@ -138,6 +143,23 @@ class DispatchBench:
         # In process with a short poll: the runner stays a real process, only the reader skips interpreter start-up.
         result = CliRunner().invoke(main, ["--home", str(self.home), "wait", id, "--timeout", timeout])
         return Result(result.exit_code, result.output)
+
+    @contextmanager
+    def held_dispatch(self, id: str, connection: Connection) -> Iterator[dict[str, Any]]:
+        hold = self.temp / "hold"
+        hold.touch()
+        runner = None
+        try:
+            receipt = self.start(id, connection=connection)
+            assert receipt["runner_pid"] is not None
+            runner = psutil.Process(receipt["runner_pid"])
+            yield receipt
+        finally:
+            hold.unlink()
+            if runner is not None:
+                # A terminal journal entry can precede process exit and Windows handle release.
+                runner.wait(timeout=20)
+                assert self.wait(id).returncode == 0
 
     def wait_for_start(self) -> None:
         self.wait_for_file(self.temp / "starts")
@@ -261,6 +283,43 @@ def test_mcp_dispatch_refuses_a_codex_call_without_thread_metadata(dispatch: Dis
 def test_mcp_schema_refusal_creates_no_journal(dispatch: DispatchBench) -> None:
     dispatch.refuse("invalid", "Input validation error", expected_minutes=0)
     assert not _home.dispatch_journal(dispatch.home).exists()
+
+
+def assert_attention_payload(payload: dict[str, Any], *, wait: list[str], collect: list[str]) -> None:
+    if "error" in payload:
+        assert payload["error"]
+        assert payload == {"wait": [], "collect": [], "error": payload["error"]}
+    else:
+        assert payload == {"wait": wait, "collect": collect}
+
+
+def test_mcp_dispatch_receipts_include_current_attention(dispatch: DispatchBench) -> None:
+    with dispatch.connect() as connection:
+        with dispatch.held_dispatch("first", connection) as first:
+            assert not first["skip"]
+            assert_attention_payload(first["attention"], wait=["first"], collect=[])
+            replay = dispatch.start("first", connection=connection)
+            assert replay["skip"]
+            assert_attention_payload(replay["attention"], wait=["first"], collect=[])
+        with dispatch.held_dispatch("second", connection) as fresh:
+            assert not fresh["skip"]
+            assert_attention_payload(fresh["attention"], wait=["second"], collect=["first"])
+
+
+def test_dispatch_service_keeps_successful_receipt_when_process_observation_fails(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    (dispatch.temp / "hold").touch()
+
+    def denied() -> None:
+        raise psutil.AccessDenied
+
+    monkeypatch.setattr(psutil, "process_iter", denied)
+    receipt = start(dispatch.home, Request.model_validate(dispatch.arguments("first")), codex_thread=SESSION)
+    assert receipt.id == "first"
+    assert not receipt.skip
+    assert receipt.attention["wait"] == ()
+    assert receipt.attention["collect"] == ()
+    assert receipt.attention.get("error")
+    dispatch.wait_for_start()
 
 
 def test_mcp_close_reconciles_and_remembers_closure(dispatch: DispatchBench) -> None:

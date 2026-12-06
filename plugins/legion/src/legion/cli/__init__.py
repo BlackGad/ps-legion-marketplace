@@ -1082,6 +1082,15 @@ def dispatch_runner(context: click.Context, dispatch_id: str) -> None:
         context.exit(1)
 
 
+@main.command("_turn-end", hidden=True, help="Answer a turn-end hook from its JSON on standard input")
+@click.pass_context
+def turn_end_command(context: click.Context) -> None:
+    from legion.hook._turn_end import turn_end
+
+    text = sys.stdin.buffer.read().decode("utf-8-sig", errors="replace")
+    click.echo(turn_end(text, _home.legion_home(context.meta["session_home"]), os.environ))
+
+
 @main.command("_resume-overseer", hidden=True)
 @click.pass_context
 def resume_overseer(context: click.Context) -> None:

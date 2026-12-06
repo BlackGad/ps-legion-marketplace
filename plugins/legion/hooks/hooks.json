@@ -10,6 +10,18 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "legion _turn-end || echo '{}'",
+            "commandWindows": "legion _turn-end; if (-not $?) { '{}' }",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

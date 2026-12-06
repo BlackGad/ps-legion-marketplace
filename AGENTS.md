@@ -70,6 +70,15 @@ CI runs the test gates on Windows, macOS and Linux; the bootstrap tests parse `i
 - Design specs, implementation plans and verification notes (`docs/specs/`, `docs/plans/`, `docs/superpowers/`, `docs/verification/`) are temporary working documents; they stay local and are ignored.
 - Legion scratch, logs, reports and worktrees go in `.legion/temp/` (ignored).
 
+## GitHub issues
+
+An issue the owner takes into the roadmap stays visible to the people who asked, even before the design is known.
+
+- When an issue becomes a goal, milestone, task or backlog item, write the issue number into that item and reply on the issue with the plan in plain words, without a date.
+- Label it by kind (`bug`, `enhancement`, `documentation`, `security`) and add `in progress` once its work starts, research included.
+- Pull requests for it say `Refs #<n>`; the pull request that delivers it says `Closes #<n>`.
+- When the work is dropped or parked, remove `in progress` and say why on the issue.
+
 ## Git
 
 - Work on a feature branch; `main` changes only through a pull request the owner approves.

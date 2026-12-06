@@ -11,8 +11,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from functools import partial
 from pathlib import Path
+from typing import (
+    Annotated,
+    Literal,
+    NotRequired,
+    TypedDict,
+)
 from uuid import uuid4
-from typing import Annotated, Literal
 
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, Field
@@ -41,6 +46,7 @@ from legion.services.dispatch import (
     _journal,
     _security,
 )
+from legion.services.dispatch._attention import attention
 from legion.services.dispatch._contained_engine import GuestPaths, warm_key
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
@@ -77,6 +83,12 @@ class Request(BaseModel):
     task: TaskTitle | None = None
 
 
+class _AttentionPayload(TypedDict):
+    wait: tuple[str, ...]
+    collect: tuple[str, ...]
+    error: NotRequired[str]
+
+
 class Receipt(BaseModel):
     id: str
     state: str
@@ -91,6 +103,7 @@ class Receipt(BaseModel):
     limits: AccountLimits
     guest_check_pending: bool
     skip: bool
+    attention: _AttentionPayload = Field(default_factory=lambda: {"wait": (), "collect": ()})
 
 
 class _Plan(BaseModel, extra="forbid", strict=True):
@@ -522,6 +535,16 @@ def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contain
 
 
 def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
+    request, receipt = _admit(home, request, codex_thread=codex_thread)
+    found = attention(home, request.repo)
+    payload: _AttentionPayload = {"wait": found.wait, "collect": found.collect}
+    if found.error is not None:
+        payload["error"] = found.error
+    receipt.attention = payload
+    return receipt
+
+
+def _admit(home: Path, request: Request, *, codex_thread: str | None) -> tuple[Request, Receipt]:
     launch_id = os.environ.get(LAUNCH_ID, "")
     try:
         if is_member(os.environ):
@@ -537,7 +560,7 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
         level = _security.security_level(request.repo)
         guest = GuestPaths(uuid4().hex) if level == "contained" else None
         if row := _journal.get(home, request.id):
-            return _repeat(request, row, level)
+            return request, _repeat(request, row, level)
         try:
             agent = selected_account(home, request.account)
             if agent is None:
@@ -562,7 +585,7 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
             project = _security.project_settings(request.repo)
             current_level = project.security_level or "standard"
             if row := _journal.get(home, request.id):
-                return _repeat(request, row, current_level)
+                return request, _repeat(request, row, current_level)
             if current_level != level:
                 raise _RefusalError("the repository security level changed during admission; dispatch again")
             if preflight_error is not None:
@@ -576,7 +599,7 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
                 if container is None:
                     _check_standard_target(home, agent)
                 launch = read_guardian_launch(home, launch_id)
-                return _reserve_and_spawn(
+                return request, _reserve_and_spawn(
                     home,
                     request,
                     agent,
