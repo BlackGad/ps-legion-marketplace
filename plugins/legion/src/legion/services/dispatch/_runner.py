@@ -6,6 +6,7 @@ import shutil
 import stat
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -60,8 +61,7 @@ def run_dispatch(home: Path, id: str) -> int:
     account = request["account"]
     worktree = Path(request["worktree"])
     state, exit_code, session_id, reason = "failed", None, None, None
-    hits: list[tuple[str, bool]] = []
-    hit = partial(_record_hit, home, id, pid, hits)
+    hit = _LimitHit(home, id, pid)
     try:
         try:
             agent = selected_account(home, account)
@@ -91,10 +91,10 @@ def run_dispatch(home: Path, id: str) -> int:
                             on_hit=hit,
                         )
                     exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
-                    _finish_guest(guest, request, repo, exit_code == 0 and not _terminal(hits), reason)
+                    _finish_guest(guest, request, repo, exit_code == 0 and not hit.terminal, reason)
             _save_guest_reading(home, agent, folder, session_id, begun)
             _discard_staging(guest.exchange.root, guest.target.worktree)
-            state = _end_state(reason, exit_code, hits)
+            state = _end_state(reason, exit_code, hit.terminal)
         elif level == "standard":
             result = run_account_result(
                 agent,
@@ -107,7 +107,7 @@ def run_dispatch(home: Path, id: str) -> int:
                 on_hit=hit,
             )
             exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
-            state = _end_state(reason, exit_code, hits)
+            state = _end_state(reason, exit_code, hit.terminal)
         else:
             reason = "the dispatch has an invalid security level"
     except (DetachError, DispatchError, LauncherError, SecurityError, SettingsError, _lease.LeaseError, OSError, ValueError, _FoundrySignInError) as error:
@@ -116,8 +116,8 @@ def run_dispatch(home: Path, id: str) -> int:
             state = "stopped"
         reason = ". ".join(part for part in (reason, failure) if part)
     # The last limit hit stays in the final line next to any other reason.
-    if hits and hits[-1][0] not in (reason or ""):
-        reason = ". ".join(part for part in (reason, hits[-1][0]) if part)
+    if hit.line and hit.line not in (reason or ""):
+        reason = ". ".join(part for part in (reason, hit.line) if part)
     checkout = None
     if request["mode"] == "review":
         try:
@@ -150,21 +150,27 @@ def _save_guest_reading(home: Path, agent: Agent, folder: Path, session_id: str 
         save_reading(home, agent, *reading)
 
 
-# The hit line is kept on the run while it works; the finish keeps it as the reason unless a stop or failure explains more.
-def _record_hit(home: Path, id: str, pid: int, hits: list[tuple[str, bool]], line: str, terminal: bool) -> None:
-    hits.append((line, terminal))
-    try:
-        _journal.record_quota(home, id, pid, line)
-    except (DispatchError, OSError, ValueError) as error:
-        print(f"legion: could not record the limit hit for dispatch {id}: {error}", file=sys.stderr, flush=True)
+# The latest limit hit line is kept on the run while it works and in its final reason; any terminal hit fails the work.
+@dataclass
+class _LimitHit:
+    home: Path
+    id: str
+    pid: int
+    line: str | None = None
+    terminal: bool = False
+
+    def __call__(self, line: str, terminal: bool) -> None:
+        self.line, self.terminal = line, self.terminal or terminal
+        try:
+            recorded = _journal.record_quota(self.home, self.id, self.pid, line)
+        except (DispatchError, OSError, ValueError):
+            recorded = False
+        if not recorded:
+            print(f"legion: could not record the limit hit for dispatch {self.id}", file=sys.stderr, flush=True)
 
 
-def _end_state(reason: str | None, exit_code: int | None, hits: list[tuple[str, bool]]) -> str:
-    return "stopped" if reason else "failed" if exit_code or _terminal(hits) else "done"
-
-
-def _terminal(hits: list[tuple[str, bool]]) -> bool:
-    return any(terminal for _line, terminal in hits)
+def _end_state(reason: str | None, exit_code: int | None, terminal_hit: bool) -> str:
+    return "stopped" if reason else "failed" if exit_code or terminal_hit else "done"
 
 
 def _finish_guest(guest: _contained_run.Guest, request: _contained_run.RecordedRequest, repo: Path, succeeded: bool, reason: str | None) -> None:

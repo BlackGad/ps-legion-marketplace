@@ -95,7 +95,7 @@ For status, takeover, memory and strategy tools, `repo` defaults to the server's
 
 Standard dispatch checks the selected account before reservation, including on resume. A confirmed quota hit or fresh metadata showing exactly zero enforced quota can block the whole account through a resolved future reset. A block at admission returns `limit reached on <account>, resets <time>` before creating a run or its outputs. Contained admission checks saved blocks before reservation, then checks live inside the verified guest before member launch. A block found there fails the reserved run and appears in `wait`. Unknown capacity or an unknown reset permits ordinary admission in the absence of an active block. Repeating the dispatch ID with the same inputs reuses the limits and pending flag from admission.
 
-`wait` can include the run's recorded quota reason while pending or when it finishes. The text is `limit reached on <account>, resets <time>` with a UTC date and offset when resolved, or `limit reached on <account>, resets unknown`. The exit code still reflects the run state.
+`wait` can include the run's recorded quota reason while pending and after the run ends, including a lost runner or a stop by `legion update`. The text is `limit reached on <account>, resets <time>` with a UTC date and offset when resolved, or `limit reached on <account>, resets unknown`. The exit code still reflects the run state.
 
 ### Takeover brief
 

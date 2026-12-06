@@ -90,7 +90,7 @@ def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: b
                 query += " OR closed_at IS NULL"
             parameters = ()
             if include_update_stopped:
-                query += " OR (state = 'stopped' AND reason = ?)"
+                query += " OR (state = 'stopped' AND reason LIKE ? || '%')"
                 parameters = (UPDATE_FORCE_STOP,)
             rows = connection.execute(query + " ORDER BY requested_at, id", parameters).fetchall()
     except sqlite3.DatabaseError as error:
@@ -215,7 +215,7 @@ def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None
             return None
         row = connection.execute(
             """SELECT id, state FROM dispatches WHERE worktree_key = ?
-               AND (state = 'lost' OR (state = 'stopped' AND reason = ?)
+               AND (state = 'lost' OR (state = 'stopped' AND reason LIKE ? || '%')
                     OR (state IN ('starting', 'running') AND (? = 'build' OR mode = 'build')))
                ORDER BY state IN ('starting', 'running'), requested_at, id LIMIT 1""",
             (key, UPDATE_FORCE_STOP, mode),
@@ -339,7 +339,7 @@ def claim(home: Path, id: str, runner_pid: int, runner_started: float | None) ->
         return moved.rowcount == 1
 
 
-# The recorded line of a limit hit while the run is still working; the runner's own finish keeps or replaces it.
+# The recorded line of a limit hit while the run is still working; a finish, an update stop or a lost runner keeps it.
 def record_quota(home: Path, id: str, runner_pid: int, line: str) -> bool:
     with _transaction(home) as connection:
         assert connection is not None
@@ -363,8 +363,10 @@ def finish(home: Path, id: str, runner_pid: int, state: str, *, exit_code: int |
 def record_update_stop(home: Path, dispatch: Dispatch) -> None:
     with _transaction(home, create=False) as connection:
         if connection is not None:
+            # A limit hit line recorded while running stays after the stop marker.
             connection.execute(
-                "UPDATE dispatches SET state = 'stopped', ended_at = ?, reason = ? WHERE id = ? AND state IN ('starting', 'running') AND runner_pid = ? AND runner_started = ?",
+                "UPDATE dispatches SET state = 'stopped', ended_at = ?, reason = ? || COALESCE('. ' || reason, '')"
+                " WHERE id = ? AND state IN ('starting', 'running') AND runner_pid = ? AND runner_started = ?",
                 (time.time(), UPDATE_FORCE_STOP, dispatch.id, dispatch.runner_pid, dispatch.runner_started),
             )
 
@@ -536,7 +538,7 @@ def reconcile(home: Path, *, after_update_stop: bool = False, recover_contained:
                 continue
             outcome = ("failed", "runner did not claim in time") if row["state"] == "starting" else ("lost", None)
             connection.execute(
-                "UPDATE dispatches SET state = ?, reason = ?, ended_at = ? WHERE id = ? AND state = ? AND runner_pid IS ? AND runner_started IS ?",
+                "UPDATE dispatches SET state = ?, reason = COALESCE(?, reason), ended_at = ? WHERE id = ? AND state = ? AND runner_pid IS ? AND runner_started IS ?",
                 (*outcome, now, row["id"], row["state"], row["runner_pid"], row["runner_started"]),
             )
     if recover_contained:

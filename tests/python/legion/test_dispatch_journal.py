@@ -383,3 +383,27 @@ def test_journal_without_closure_column_refuses_without_migrating(tmp_path: Path
         connection.execute("ALTER TABLE dispatches DROP COLUMN closed_at")
     with pytest.raises(_journal.DispatchError, match="has another format"):
         wait(tmp_path, "task-1", 0)
+
+
+@pytest.mark.parametrize("end", ["lost", "update"])
+def test_a_recorded_limit_hit_survives_a_lost_runner_or_an_update_stop(tmp_path: Path, capsys: pytest.CaptureFixture[str], end: str) -> None:
+    reserve(tmp_path)
+    me = psutil.Process()
+    started = me.create_time() - 3600 if end == "lost" else me.create_time()
+    line = "limit reached on codex-a, resets unknown"
+    assert _journal.claim(tmp_path, "task-1", me.pid, started)
+    assert _journal.record_quota(tmp_path, "task-1", me.pid, line)
+    if end == "update":
+        assert collect(tmp_path, "task-1", capsys, "--timeout", "0")[1][1] == line
+        [running] = _journal.read_dispatches(tmp_path)
+        _journal.record_update_stop(tmp_path, running)
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert code == (4 if end == "lost" else 3)
+    assert lines[0].startswith(f"lost: task-1: runner ended without a finish; {tmp_path / 'wt'} is retired" if end == "lost" else "stopped: task-1: force-stopped by legion update")
+    assert any(line in shown for shown in lines[:2])
+    row = _journal.get(tmp_path, "task-1")
+    assert row is not None
+    assert _journal.worktree_conflict(tmp_path, row["worktree_key"], "review") == ("task-1", row["state"])
+    if end == "update":
+        assert f"worktree: {tmp_path / 'wt'} is retired" in lines
+        assert [dispatch.id for dispatch in _journal.read_dispatches(tmp_path, include_update_stopped=True)] == ["task-1"]
