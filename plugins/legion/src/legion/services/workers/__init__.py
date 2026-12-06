@@ -1,0 +1,29 @@
+# Workers: other machines that run members, reached with the owner's own ssh.
+
+from pathlib import Path
+
+from legion.core import _settings_io
+from legion.core._settings_models import Agent
+from legion.services.workers._ssh import (
+    Call,
+    Failure,
+    Reply,
+    WorkerError,
+    check_config,
+    classify,
+    connect,
+    run,
+)
+
+__all__ = ["Call", "Failure", "Reply", "WorkerError", "binding", "check_config", "classify", "connect", "run", "worker_identity"]
+
+
+def worker_identity(home: Path, agent: Agent) -> str:
+    # Settings validation guarantees that a remote account names an enrolled worker.
+    settings = _settings_io.load_unchecked(home)
+    return next(worker.identity for worker in settings.workers or [] if worker.id == agent.worker)
+
+
+def binding(home: Path, agent: Agent) -> str:
+    # What fingerprints, resume and limits evidence bind to, together with the tool: the machine's identity and the account.
+    return f"worker:{worker_identity(home, agent)}:{agent.id}"

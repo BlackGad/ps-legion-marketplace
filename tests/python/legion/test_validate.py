@@ -94,7 +94,6 @@ def test_every_schema_problem_is_one_framed_line_with_its_location() -> None:
         for problem in (
             "schemaVersion: Input should be less than or equal to 1",
             "agents[0].id: String should match pattern '^[a-z][a-z0-9-]*$'",
-            "agents[0].configDir: Field required",
             "extra: Extra inputs are not permitted",
         )
     ]
@@ -314,3 +313,22 @@ def test_command_is_accepted_for_a_subscription_account_and_refused_with_a_provi
     data["agents"][5]["command"] = "~/bin/claude"
     path.write_text(json.dumps(data), encoding="utf-8")
     assert _validate.validate("personalisation", path) == ["agents[5]: command is only for subscription accounts"]
+
+
+WORKER_SETTINGS = {"schemaVersion": 1, "channels": [], "workers": [{"id": "build-box", "identity": "5b1e" + "0" * 28}]}
+
+
+def worker_issues(agents: list[dict[str, Any]], **changes: Any) -> list[str]:
+    return _validate.validate_text("personalisation", json.dumps({**WORKER_SETTINGS, "agents": agents, **changes}))
+
+
+def test_remote_account_must_name_a_known_worker_and_a_supported_tool() -> None:
+    remote = {"id": "claude-remote", "tool": "claude", "worker": "build-box"}
+    assert worker_issues([remote]) == []
+    assert worker_issues([remote | {"worker": "other-box"}]) == ["agents: account 'claude-remote' names unknown worker 'other-box'"]
+    assert worker_issues([remote | {"tool": "copilot"}]) == ["agents: account 'claude-remote' cannot run on a worker; tool 'copilot' runs on this machine only"]
+
+
+def test_worker_ids_are_unique() -> None:
+    workers = [*WORKER_SETTINGS["workers"], {"id": "build-box", "identity": "a" * 32}]
+    assert worker_issues([], workers=workers) == ["workers: duplicate id 'build-box'"]

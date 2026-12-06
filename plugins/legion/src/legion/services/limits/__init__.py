@@ -111,12 +111,12 @@ def account_snapshot(home: Path, agent: Agent, *, reason: CheckFailure | None = 
     return AccountLimits(account=agent.id, tool=agent.tool, running=running, **reading.model_dump())
 
 
-def check_account(home: Path, agent: Agent, *, guest_probe: Callable[[float], Measurement] | None = None) -> LimitSnapshot:
+def check_account(home: Path, agent: Agent, *, guest_probe: Callable[[float], Measurement] | None = None, unavailable: CheckFailure | None = None) -> LimitSnapshot:
     if agent.provider:
         return _foundry_snapshot()
-    if agent.guest and guest_probe is None:
-        # The runner alone owns a verified running container. Idle containers are stopped.
-        return snapshot(home, agent, reason="guest check unavailable")
+    if (agent.guest or agent.worker) and guest_probe is None:
+        # Only the caller that holds the container or the pipe can probe; without it, saved evidence and the caller's reason.
+        return snapshot(home, agent, reason=unavailable or ("worker unreachable" if agent.worker else "guest check unavailable"))
     if retry_deadline(home, agent) is not None:
         return snapshot(home, agent, reason="check throttled")
     deadline = time.monotonic() + PROBE_SECONDS

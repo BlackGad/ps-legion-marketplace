@@ -42,6 +42,7 @@ from legion.services.limits.limit_probes import (
 from legion.services.limits import (
     account_snapshot,
     active_block,
+    check_account,
     limits,
     record_hit,
     report_lines,
@@ -974,3 +975,41 @@ def test_codex_skips_limits_of_the_wrong_shape(tmp_path: Path) -> None:
     wrong = json.dumps({"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": "lots", "resets_at": "soon"}}}})
     path.write_text(metadata + "\n" + wrong + "\n", encoding="utf-8")
     assert codex.member_reading(tmp_path, SESSION_ID, started) is None
+
+
+REMOTE_ACCOUNTS = [{"id": "claude-remote", "tool": "claude", "worker": "build-box"}, {"id": "claude-second", "tool": "claude", "worker": "build-box"}]
+
+
+def write_remote_settings(home: Path, identity: str) -> None:
+    file = home / ".legion" / "configuration" / "personalisation.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(json.dumps({"schemaVersion": 1, "agents": REMOTE_ACCOUNTS, "channels": [], "workers": [{"id": "build-box", "identity": identity}]}), encoding="utf-8")
+
+
+def test_remote_limits_evidence_belongs_to_the_worker_identity_and_the_account(bench: Bench) -> None:
+    first, second = (Agent.model_validate(account) for account in REMOTE_ACCOUNTS)
+    write_remote_settings(bench.home, "a" * 32)
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    assert record_hit(bench.home, first, time.time(), reset)
+    assert active_block(bench.home, first) == reset
+    # Another account on the same worker has its own evidence, even when it holds the same bytes.
+    saved = bench.home / ".legion/temp/limits"
+    (saved / "claude-second.json").write_bytes((saved / "claude-remote.json").read_bytes())
+    assert active_block(bench.home, second) is None
+    # An alias pointed at another machine starts with no evidence, and the first machine's evidence is back with it.
+    write_remote_settings(bench.home, "b" * 32)
+    assert active_block(bench.home, first) is None
+    write_remote_settings(bench.home, "a" * 32)
+    assert active_block(bench.home, first) == reset
+
+
+@pytest.mark.parametrize(("reason", "expected"), [(None, "worker unreachable"), ("check failed", "check failed")])
+def test_a_remote_account_without_a_probe_returns_saved_evidence_with_the_callers_reason(bench: Bench, reason: Any, expected: str) -> None:
+    agent = Agent.model_validate(REMOTE_ACCOUNTS[0])
+    write_remote_settings(bench.home, "a" * 32)
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    assert record_hit(bench.home, agent, time.time(), reset)
+    result = check_account(bench.home, agent, unavailable=reason)
+    assert result.reason == expected
+    assert result.reset_at == reset
+    assert not list(bench.logs.iterdir())

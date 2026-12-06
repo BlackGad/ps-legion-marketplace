@@ -99,7 +99,6 @@
       "output": [
         "$: The JSON is not valid with the schema: Expected \"1\" at '/schemaVersion'; run legion setup to update your settings",
         "$: The JSON is not valid with the schema: All values fail against the false schema at '/extra'; run legion setup to update your settings",
-        "$: The JSON is not valid with the schema: Required properties [\"configDir\"] are not present at '/agents/0'; run legion setup to update your settings",
         "$: The JSON is not valid with the schema: The string value is not a match for the indicated regular expression at '/agents/0/id'; run legion setup to update your settings"
       ]
     },

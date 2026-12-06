@@ -39,6 +39,7 @@ from legion.services.dispatch import (
     close_dispatch as close_run,
     start,
 )
+from legion.services.dispatch._admit import fingerprint
 from legion.services.limits import (
     active_block,
     configured_accounts,
@@ -1342,3 +1343,21 @@ def test_foundry_runner_fails_without_interactive_login(dispatch: DispatchBench,
     [call] = (dispatch.temp / "az.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(call)["arguments"] == ACCESS_CALL.split()
     assert not (dispatch.temp / "copilot.jsonl").exists()
+
+
+def write_workers(home: Path, identity: str) -> None:
+    accounts = [{"id": id, "tool": id.split("-")[0], "worker": "build-box"} for id in ("claude-one", "claude-two", "codex-one")]
+    file = home / ".legion" / "configuration" / "personalisation.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(json.dumps({"schemaVersion": 1, "agents": accounts, "channels": [], "workers": [{"id": "build-box", "identity": identity}]}), encoding="utf-8")
+
+
+def test_a_remote_fingerprint_binds_the_worker_identity_the_account_and_the_tool(tmp_path: Path) -> None:
+    write_workers(tmp_path, "a" * 32)
+    agents = {agent.id: agent for agent in configured_accounts(tmp_path)}
+    prints = {name: fingerprint(tmp_path, agent) for name, agent in agents.items()}
+    assert prints["claude-one"] == ["claude", None, "worker:" + "a" * 32 + ":claude-one"]
+    # Two accounts of one tool on one worker never share a binding, so neither can resume the other's runs.
+    assert len({tuple(value) for value in prints.values()}) == 3
+    write_workers(tmp_path, "b" * 32)
+    assert fingerprint(tmp_path, agents["claude-one"]) == ["claude", None, "worker:" + "b" * 32 + ":claude-one"]

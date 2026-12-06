@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft7Validator
 from pydantic import (
     JsonValue,
     ValidationError,
@@ -195,3 +196,65 @@ def test_agent_command_is_a_non_empty_text_and_stays_in_field_order() -> None:
     with pytest.raises(ValidationError) as error:
         PersonalisationSettings.model_validate(data)
     assert problems(error) == ["agents.5.command: String should have at least 1 character"]
+
+
+IDENTITY = "5b1e" + "0" * 28
+LOCAL_ACCOUNT: dict[str, JsonValue] = {"id": "claude-a", "tool": "claude", "configDir": "~/.legion/agents/claude-a"}
+FOUNDRY_PROVIDER: dict[str, JsonValue] = {"kind": "foundry", "endpoint": "https://a", "default": "d", "deployments": [{"name": "d"}]}
+REMOTE_ACCOUNT: dict[str, JsonValue] = {"id": "claude-remote", "tool": "claude", "worker": "build-box"}
+
+
+def personalisation(agents: list[dict[str, JsonValue]], workers: list[dict[str, JsonValue]] | None = None) -> dict[str, JsonValue]:
+    data: dict[str, JsonValue] = {"schemaVersion": 1, "agents": list(agents), "channels": []}
+    if workers is not None:
+        data["workers"] = list(workers)
+    return data
+
+
+def schema_problems(data: dict[str, JsonValue]) -> int:
+    schema = json.loads(generated_schemas()["personalisation.schema.json"])
+    return len(list(Draft7Validator(schema).iter_errors(data)))
+
+
+def test_remote_account_and_its_worker_are_accepted_without_a_folder() -> None:
+    data = personalisation([LOCAL_ACCOUNT, REMOTE_ACCOUNT], [{"id": "build-box", "identity": IDENTITY}])
+    settings = PersonalisationSettings.model_validate(data)
+    assert settings.workers is not None
+    assert settings.workers[0].identity == IDENTITY
+    assert settings.agents[1].worker == "build-box"
+    assert settings.model_dump(by_alias=True, exclude_none=True)["agents"][1] == REMOTE_ACCOUNT
+    assert schema_problems(data) == 0
+
+
+def test_settings_without_workers_stay_without_them() -> None:
+    settings = PersonalisationSettings.model_validate(personalisation([LOCAL_ACCOUNT]))
+    assert settings.workers is None
+    assert "workers" not in settings.model_dump(by_alias=True, exclude_none=True)
+
+
+@pytest.mark.parametrize(
+    ("account", "expected"),
+    [
+        (REMOTE_ACCOUNT | {"configDir": "~/x"}, "agents.0: Value error, an account on a worker does not allow configDir"),
+        (REMOTE_ACCOUNT | {"guest": True, "command": "x"}, "agents.0: Value error, an account on a worker does not allow command, guest"),
+        (REMOTE_ACCOUNT | {"provider": FOUNDRY_PROVIDER}, "agents.0: Value error, an account on a worker does not allow provider"),
+        ({"id": "claude-a", "tool": "claude"}, "agents.0: Value error, configDir is required for an account on this machine"),
+    ],
+)
+def test_account_folder_rules_follow_the_worker(account: dict[str, JsonValue], expected: str) -> None:
+    data = personalisation([account], [{"id": "build-box", "identity": IDENTITY}])
+    with pytest.raises(ValidationError) as error:
+        PersonalisationSettings.model_validate(data)
+    assert problems(error) == [expected]
+    assert schema_problems(data) > 0
+
+
+@pytest.mark.parametrize("identity", ["", "5B1E" + "0" * 28, "5b1e", "5b1e" + "0" * 29, "g" * 32])
+def test_worker_identity_is_32_lowercase_hex(identity: str) -> None:
+    with pytest.raises(ValidationError):
+        PersonalisationSettings.model_validate(personalisation([], [{"id": "build-box", "identity": identity}]))
+
+
+def test_worker_id_uses_the_name_grammar() -> None:
+    with pytest.raises(ValidationError):
+        PersonalisationSettings.model_validate(personalisation([], [{"id": "Build Box", "identity": IDENTITY}]))

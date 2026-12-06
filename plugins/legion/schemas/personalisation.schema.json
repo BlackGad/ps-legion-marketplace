@@ -3,6 +3,16 @@
   "$defs": {
     "Agent": {
       "additionalProperties": false,
+      "else": {
+        "required": [
+          "configDir"
+        ]
+      },
+      "if": {
+        "required": [
+          "worker"
+        ]
+      },
       "properties": {
         "id": {
           "description": "Unique lowercase hyphenated account id.",
@@ -15,7 +25,7 @@
           "type": "string"
         },
         "configDir": {
-          "description": "Concrete account configuration folder. New accounts use ~/.legion/agents/<id>/.",
+          "description": "Concrete account configuration folder. New accounts use ~/.legion/agents/<id>/. A remote account has none: its folder is on the worker.",
           "minLength": 1,
           "type": "string"
         },
@@ -30,13 +40,25 @@
         "guest": {
           "description": "True for an account only Contained members use. The container mounts its folder, so Legion does not run it on the host.",
           "type": "boolean"
+        },
+        "worker": {
+          "description": "The worker that holds this account. When absent, the account is on this machine.",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "type": "string"
         }
       },
       "required": [
         "id",
-        "tool",
-        "configDir"
+        "tool"
       ],
+      "then": {
+        "properties": {
+          "configDir": false,
+          "provider": false,
+          "command": false,
+          "guest": false
+        }
+      },
       "type": "object"
     },
     "Channel": {
@@ -123,6 +145,26 @@
         "deployments"
       ],
       "type": "object"
+    },
+    "Worker": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Unique worker name. It is also the Host alias in the owner's SSH config.",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "type": "string"
+        },
+        "identity": {
+          "description": "Random ID that worker setup created on the worker. A different ID is refused.",
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "identity"
+      ],
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -143,6 +185,12 @@
     "channels": {
       "items": {
         "$ref": "#/$defs/Channel"
+      },
+      "type": "array"
+    },
+    "workers": {
+      "items": {
+        "$ref": "#/$defs/Worker"
       },
       "type": "array"
     },

@@ -13,6 +13,7 @@ from legion.core import _settings_io
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import home_path, owner_path_safe, resolve_directory
 from legion.core._settings_models import Agent
+from legion.services import workers
 from legion.services.accounts._reading_files import reading_path
 from legion.services.limits._models import (
     CheckFailure,
@@ -59,6 +60,9 @@ def _safe_rows(rows: list[LimitRow]) -> list[LimitRow]:
 
 
 def _binding(home: Path, agent: Agent) -> str:
+    if agent.worker is not None:
+        # A remote account's evidence belongs to the worker's identity, the account and its tool, so a repointed alias starts clean.
+        return hashlib.sha256(f"{workers.binding(home, agent)}:{agent.tool}".encode()).hexdigest()
     folder = resolve_directory(home_path(agent.config_dir, home))
     bound = agent.model_copy(update={"config_dir": os.path.normcase(str(folder))})
     return hashlib.sha256(bound.model_dump_json(exclude={"id"}).encode()).hexdigest()

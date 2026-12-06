@@ -1,0 +1,144 @@
+# The one builder of every ssh call to a worker: fixed options, the effective config check, plain-word operands.
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from typing import Literal
+
+from legion.core._run import hidden_creation_flags
+from legion.core._settings_models import NAME_PATTERN
+
+Failure = Literal["host key not trusted", "cannot connect", "legion not found", "ssh failed"]
+
+CONNECT_SECONDS = 15
+CONFIG_SECONDS = 15
+# Everything after the alias is one of these words; all other data travels on stdin.
+WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_WORKER = re.compile(NAME_PATTERN)
+_OFF = ("no", "false", "none")
+# Settings of the effective config that Legion refuses, by the key `ssh -G` prints.
+# UpdateHostKeys is left to the fixed option: `ssh -G` prints its default as `true`, so it cannot show an explicit choice.
+_REFUSED_WHEN_SET = {
+    "setenv": "SetEnv",
+    "sendenv": "SendEnv",
+    "localforward": "LocalForward",
+    "remoteforward": "RemoteForward",
+    "dynamicforward": "DynamicForward",
+    "localcommand": "LocalCommand",
+    "remotecommand": "RemoteCommand",
+}
+_REFUSED_UNLESS_OFF = {"forwardagent": "ForwardAgent", "forwardx11": "ForwardX11", "controlmaster": "ControlMaster", "controlpath": "ControlPath", "permitlocalcommand": "PermitLocalCommand"}
+_FIXED_OPTIONS = (
+    "BatchMode=yes",
+    "StrictHostKeyChecking=yes",
+    "UpdateHostKeys=no",
+    "ForwardAgent=no",
+    "ForwardX11=no",
+    "ClearAllForwardings=yes",
+    "GSSAPIDelegateCredentials=no",
+    "ControlMaster=no",
+    "ControlPath=none",
+    "PermitLocalCommand=no",
+    "RemoteCommand=none",
+    "RequestTTY={}",
+    f"ConnectTimeout={CONNECT_SECONDS}",
+    "ServerAliveInterval=15",
+    "ServerAliveCountMax=4",
+)
+_CONNECTION_FAILED = 255
+_MISSING_PROGRAM = ("not found", "not recognized")
+
+
+class WorkerError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Call:
+    command: list[str]
+    environment: dict[str, str]
+
+
+@dataclass(frozen=True)
+class Reply:
+    code: int
+    out: bytes
+    # Set when ssh or the worker's shell failed before a Legion verb answered; `out` is then not a verb reply.
+    failure: Failure | None
+
+
+def environment() -> dict[str, str]:
+    names = ["PATH", "HOME", "SSH_AUTH_SOCK"]
+    if sys.platform == "win32":
+        names += ["USERPROFILE", "SYSTEMROOT"]
+    return {name: os.environ[name] for name in names if name in os.environ}
+
+
+def _program(env: dict[str, str]) -> str:
+    program = shutil.which("ssh", path=env.get("PATH"))
+    if program is None:
+        raise WorkerError("ssh is not installed; install the OpenSSH client first.")
+    return program
+
+
+def _checked_worker(worker: str) -> str:
+    if not _WORKER.fullmatch(worker):
+        raise WorkerError(f"worker '{worker}' is not a valid worker name.")
+    return worker
+
+
+def classify(code: int, stderr: bytes) -> Failure | None:
+    # The text is read for its class and dropped; the caller never sees it.
+    text = stderr.decode("utf-8", errors="replace").lower()
+    if code == _CONNECTION_FAILED:
+        return "host key not trusted" if "host key verification failed" in text or "identification has changed" in text else "cannot connect"
+    if code != 0 and "legion" in text and any(phrase in text for phrase in _MISSING_PROGRAM):
+        return "legion not found"
+    return None
+
+
+def check_config(worker: str) -> None:
+    # `ssh -G` reads the effective config locally and never connects.
+    _checked_worker(worker)
+    env = environment()
+    try:
+        result = subprocess.run([_program(env), "-G", "--", worker], stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=CONFIG_SECONDS, creationflags=hidden_creation_flags(), check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        raise WorkerError(f"worker {worker}: ssh failed to read your SSH config.") from None
+    if result.returncode:
+        raise WorkerError(f"worker {worker}: ssh failed to read your SSH config.")
+    settings: dict[str, list[str]] = {}
+    for line in result.stdout.decode("utf-8", errors="replace").splitlines():
+        key, _, value = line.partition(" ")
+        settings.setdefault(key.lower(), []).append(value.strip().lower())
+    refused = [name for key, name in _REFUSED_WHEN_SET.items() if key in settings and any(value not in _OFF for value in settings[key])]
+    refused += [name for key, name in _REFUSED_UNLESS_OFF.items() if any(value not in _OFF for value in settings.get(key, []))]
+    if refused:
+        # Only the setting's name is printed, never its value.
+        raise WorkerError(f"worker {worker}: your SSH config sets {refused[0]} for this host; remove it for Host {worker}.")
+
+
+def connect(worker: str, verb: str, *operands: str, interactive: bool = False) -> Call:
+    # The check and the word pattern run before ssh starts; an interactive call is the same line with a terminal.
+    _checked_worker(worker)
+    words = [verb, *operands]
+    for word in words:
+        if not WORD.fullmatch(word):
+            raise WorkerError(f"worker {worker}: refused to send an operand that is not a plain word.")
+    check_config(worker)
+    env = environment()
+    terminal = "force" if interactive else "no"
+    options = ["-t" if interactive else "-T", *(item for option in _FIXED_OPTIONS for item in ("-o", option.format(terminal)))]
+    return Call([_program(env), *options, "--", worker, "legion", "_remote", *words], env)
+
+
+def run(worker: str, verb: str, *operands: str, stdin: bytes = b"", timeout: float) -> Reply:
+    call = connect(worker, verb, *operands)
+    try:
+        result = subprocess.run(call.command, input=stdin, capture_output=True, env=call.environment, timeout=timeout, creationflags=hidden_creation_flags(), check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return Reply(_CONNECTION_FAILED, b"", "ssh failed")
+    return Reply(result.returncode, result.stdout, classify(result.returncode, result.stderr))
