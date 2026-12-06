@@ -332,6 +332,14 @@ def test_cli_run_reports_an_unknown_account(tmp_path: Path, capsys: pytest.Captu
     assert capsys.readouterr().err.strip() == "unknown account 'nobody'"
 
 
+@pytest.mark.usefixtures("stock")
+def test_cli_run_refuses_a_remote_account(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    settings = {"schemaVersion": 1, "agents": [{"id": "codex-remote", "tool": "codex", "worker": "build-box"}], "channels": [], "workers": [{"id": "build-box", "identity": "5b1e" * 8}]}
+    save_settings(tmp_path, PersonalisationSettings.model_validate(settings))
+    assert run(["--home", str(tmp_path), "run", "--account", "codex-remote", "--", "x"]) == 1
+    assert capsys.readouterr().err.strip() == "account codex-remote runs on worker build-box; only accounts on this machine lead or run directly."
+
+
 @pytest.mark.integration
 def test_empty_account_run_registers_fresh_launches_and_clears_members(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))

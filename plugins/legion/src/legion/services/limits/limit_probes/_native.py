@@ -249,8 +249,12 @@ def _claude(pipe: Stdio) -> Measurement:
 # Run one exchange with an already selected command and account environment.
 def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Measurement:
     config_variable = {"codex": "CODEX_HOME", "copilot": "COPILOT_HOME", "claude": "CLAUDE_CONFIG_DIR"}[tool]
+    return probe_stdio(tool, command.words(ARGUMENTS[tool]), probe_account_environment(command, config_variable, cwd), cwd, deadline)
+
+
+def probe_account_environment(command: AccountCommand, config_variable: str, cwd: Path) -> dict[str, str]:
     environment = {key: value for key, value in command.environment().items() if key == config_variable or (not key.upper().startswith(AUTH_PREFIXES) and key.upper() not in AMBIENT_HOOKS)}
-    return probe_stdio(tool, command.words(ARGUMENTS[tool]), environment | probe_environment(cwd), cwd, deadline)
+    return environment | probe_environment(cwd)
 
 
 def probe_environment(cwd: PurePath) -> dict[str, str]:

@@ -7,6 +7,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Literal
@@ -14,16 +15,17 @@ from uuid import uuid4
 
 from legion.core import _exchange_archive, _home, _settings_io
 from legion.core._attachment_inbox import INBOX
-from legion.core._run import _native_command, launch_environment
+from legion.core._run import _native_command
 from legion.core._settings_models import NAME_PATTERN, Agent
 from legion.services.accounts import _accounts, _launchers
-from legion.services.limits.limit_probes import ARGUMENTS, PROBE_SECONDS, probe_environment
-from legion.services.workers import _lifetime, _ssh
+from legion.services.accounts._account_command import AccountCommand
+from legion.services.limits.limit_probes import ARGUMENTS, PROBE_SECONDS, probe_account_environment
+from legion.services.workers import _lifetime
 
 _OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
 _HEX_ID = r"[0-9a-f]{32}"
+_PROTOCOL = r"[0-9]{1,9}"
 _PATTERNS = {
-    "protocol": r"[0-9]{1,9}",
     "identity": _HEX_ID,
     "token": _HEX_ID,
     "account": NAME_PATTERN,
@@ -92,7 +94,7 @@ def worker_account(home: Path, account: str) -> tuple[Literal["absent", "ok", "m
     return "ok", agent
 
 
-def _account(home: Path, root: Path, verb: str, account: str, requested_tool: str | None) -> int:
+def _account(home: Path, verb: str, account: str, requested_tool: str | None) -> int:
     state, agent = worker_account(home, account)
     if verb == "account":
         print(json.dumps({"state": state, "tool": agent.tool if agent else None}))
@@ -115,14 +117,16 @@ def _account(home: Path, root: Path, verb: str, account: str, requested_tool: st
         tool = _accounts.get_tool(agent.tool)
         program, prefix = _launchers.command_prefix(_launchers.target(agent, tool, home))
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
+        account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)})
         if verb == "signin":
-            return 0 if subprocess.run(_native_command(str(program), prefix), env=launch_environment() | {tool.config_env: str(folder)}, check=False).returncode == 0 else 1
-        environment = _ssh.environment() | probe_environment(root) | {tool.config_env: str(folder)}
-        environment.pop("SSH_AUTH_SOCK", None)
+            return 0 if subprocess.run(_native_command(str(program), prefix), env=account_command.environment(), check=False).returncode == 0 else 1
         command = _native_command(str(program), [*prefix, *ARGUMENTS[tool.id]])
         try:
-            with _lifetime.own(command, cwd=root, env=environment, stdin=0, stdout=1) as owned:
-                return 0 if _lifetime.wait_bounded(owned, timeout=PROBE_SECONDS) == 0 else 1
+            with tempfile.TemporaryDirectory(prefix="legion-limits-") as scratch:
+                cwd = Path(scratch)
+                environment = probe_account_environment(account_command, tool.config_env, cwd)
+                with _lifetime.own(command, cwd=cwd, env=environment, stdin=0, stdout=1) as owned:
+                    return 0 if _lifetime.wait_bounded(owned, timeout=PROBE_SECONDS) == 0 else 1
         except subprocess.TimeoutExpired:
             raise RemoteRefusalError("worker probe timed out") from None
     return 0
@@ -170,14 +174,16 @@ def _run_verb(path: Path, verb: str, commit: str | None) -> None:
 
 def main(argv: Sequence[str], *, home: Path | None = None) -> int:
     try:
-        verb = argv[0] if argv else ""
-        fields = _OPERANDS.get(verb, ())
-        if not fields or len(argv) != len(fields) + 1 or any(not re.fullmatch(_PATTERNS[field], value) for field, value in zip(fields, argv[1:], strict=True)):
+        if len(argv) < 2 or not re.fullmatch(_PROTOCOL, argv[1]):
             raise RemoteRefusalError("invalid worker verb or operands")
-        operands = dict(zip(fields, argv[1:], strict=True))
-        protocol = int(operands["protocol"])
+        protocol = int(argv[1])
         if protocol != _exchange_archive.EXCHANGE_PROTOCOL:
             raise RemoteRefusalError(f"exchange protocol {protocol} expected, worker speaks {_exchange_archive.EXCHANGE_PROTOCOL}; update Legion on the side that is older.")
+        verb = argv[0]
+        fields = _OPERANDS.get(verb)
+        if fields is None or len(argv) != len(fields) + 1 or any(not re.fullmatch(_PATTERNS[field], value) for field, value in zip(fields[1:], argv[2:], strict=True)):
+            raise RemoteRefusalError("invalid worker verb or operands")
+        operands = dict(zip(fields[1:], argv[2:], strict=True))
         if _lifetime.administrator():
             raise RemoteRefusalError("Legion does not run as an administrator on a worker; use a dedicated login.")
         if sys.platform not in _OS:
@@ -192,7 +198,7 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
         elif operands["identity"] != _read_identity(identity_file):
             raise RemoteRefusalError("worker identity does not match")
         elif verb in _ACCOUNT_VERBS:
-            return _account(home, root, verb, operands["account"], operands.get("tool"))
+            return _account(home, verb, operands["account"], operands.get("tool"))
         elif verb in _RUN_VERBS:
             _run_verb(_checked_path(home, root / operands["token"]), verb, operands.get("commit"))
         else:
@@ -200,6 +206,8 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
         return 0
     except RemoteRefusalError as error:
         print(error)
+    except _launchers.StockProgramMissingError as error:
+        print(f"the {error.tool} program is not installed on this worker")
     except (_accounts.AccountError, _launchers.LauncherError, _settings_io.SettingsError, OSError, ValueError):
         print("could not complete the worker request")
     return 2

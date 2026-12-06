@@ -1018,6 +1018,19 @@ def test_explicit_selection_errors(home: Path, repo: Path, launched: list, accou
     assert not launched
 
 
+def test_remote_accounts_never_lead(home: Path, repo: Path, launched: list) -> None:
+    saved = json.loads(_home.settings_path(home).read_text(encoding="utf-8"))
+    saved["workers"] = [{"id": "build-box", "identity": "5b1e" * 8}]
+    saved["agents"] = [agent for agent in saved["agents"] if agent["tool"] == "claude"] + [{"id": "claude-remote", "tool": "claude", "worker": "build-box"}]
+    save_settings(home, PersonalisationSettings.model_validate(saved))
+    with pytest.raises(_channel.ChannelError) as refusal:
+        _overseer.run(repo, home, account="claude-remote")
+    assert str(refusal.value) == "account claude-remote runs on worker build-box; only accounts on this machine lead or run directly."
+    assert not launched
+    _overseer.run(repo, home, tool="claude")
+    assert launched[0][1].account == "claude-a"
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("account", "channel", "foreign", "error"),

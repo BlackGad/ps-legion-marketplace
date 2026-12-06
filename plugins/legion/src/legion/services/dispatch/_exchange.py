@@ -23,21 +23,20 @@ from filelock import FileLock, Timeout
 
 from legion.core import _home, _process, _stop_event
 from legion.core._attachment_inbox import DELIVERY_FAILED
-from legion.core._exchange_archive import INPUT_PACK, MAX_BUNDLE_BYTES, MAX_REPORT_BYTES
+from legion.core._exchange_archive import (
+    ARTIFACT_KEYS,
+    INPUT_PACK,
+    RESULT_BUNDLE,
+    RESULT_KEYS,
+    RESULT_LIMITS,
+    RESULT_MANIFEST,
+)
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.services.dispatch import _attachments, _contained_git, _journal
 from legion.services.dispatch._journal import DispatchError
 from legion.services.repository import _lease
 
-RESULT_MANIFEST = "result.json"
-REPORT_FILES = {"report.md": MAX_REPORT_BYTES, "report.md.last.md": MAX_REPORT_BYTES}
 STREAM_FILES = {"stdout.tail": ".member-stdout", "stderr.tail": ".member-stderr"}
-RESULT_LIMITS = {
-    **REPORT_FILES,
-    **dict.fromkeys(STREAM_FILES, MAX_REPORT_BYTES),
-    _contained_git.RESULT_BUNDLE: MAX_BUNDLE_BYTES,
-    RESULT_MANIFEST: MAX_REPORT_BYTES,
-}
 
 
 def pack_objects(target: _contained_git.Target, path: Path) -> None:
@@ -222,11 +221,11 @@ def _read_manifest(folder: Path, sizes: dict[str, int]) -> dict[str, object]:
     try:
         metadata = json.loads((folder / RESULT_MANIFEST).read_text(encoding="utf-8"))
         artifacts = metadata.get("artifacts") if isinstance(metadata, dict) else None
-        if not isinstance(artifacts, dict) or artifacts.keys() != sizes.keys():
+        if not isinstance(metadata, dict) or not metadata.keys() <= RESULT_KEYS or not isinstance(artifacts, dict) or artifacts.keys() != sizes.keys():
             raise DispatchError(failure)
         for name, size in sizes.items():
             artifact = artifacts[name]
-            if not isinstance(artifact, dict) or type(artifact.get("size")) is not int or artifact["size"] != size:
+            if not isinstance(artifact, dict) or artifact.keys() != ARTIFACT_KEYS or type(artifact["size"]) is not int or artifact["size"] != size:
                 raise DispatchError(failure)
             with (folder / name).open("rb") as stream:
                 if hashlib.file_digest(stream, "sha256").hexdigest() != artifact.get("sha256"):
@@ -276,7 +275,7 @@ def import_checked(target: _contained_git.Target, bundle: Path) -> str:
     with tempfile.TemporaryDirectory(dir=bundle.parent, prefix="ix-") as directory:
         exchange = _contained_git.Exchange(Path(directory))
         exchange.out.mkdir()
-        staged = exchange.out / _contained_git.RESULT_BUNDLE
+        staged = exchange.out / RESULT_BUNDLE
         try:
             shutil.copyfile(bundle, staged)
         except OSError:
@@ -354,7 +353,7 @@ def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mappin
         source = result.folder / name
         if source.is_file():
             publish_file(source, Path(destination), root=worktree, id=id)
-    bundle = result.folder / _contained_git.RESULT_BUNDLE
+    bundle = result.folder / RESULT_BUNDLE
     if mode == "build" and import_build and bundle.is_file():
         with _lease.guard(Path(request["repo"]), timeout=30):
             import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle)
