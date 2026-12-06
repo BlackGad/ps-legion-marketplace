@@ -19,7 +19,8 @@ def test_exchange_shape_is_pinned_to_protocol_one() -> None:
         ("discard", ("protocol", "identity", "token")),
         ("progress", ("protocol", "identity", "token")),
     )
-    assert exchange.INPUT_MEMBERS == ("brief.md", "input.pack", "launch.json", "inbox/<name>")
-    assert exchange.RESULT_MEMBERS == ("report.md", "report.md.last.md", "stdout.tail", "stderr.tail", "result.bundle")
+    assert (exchange.INPUT_BRIEF, exchange.INPUT_PACK, exchange.INPUT_LAUNCH, exchange.INBOX) == ("brief.md", "input.pack", "launch.json", "inbox")
+    assert exchange.RESULT_MANIFEST == "result.json"
+    assert {"report.md", "report.md.last.md", "stdout.tail", "stderr.tail", "result.bundle", "result.json"} == exchange.RESULT_LIMITS.keys()
     assert {"exit", "stopped", "session", "hit", "ended", "artifacts"} == exchange.RESULT_KEYS
     assert {"size", "sha256"} == exchange.ARTIFACT_KEYS

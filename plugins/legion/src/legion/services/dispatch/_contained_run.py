@@ -24,7 +24,13 @@ from filelock import Timeout
 from legion.core import _home, _stop_event
 from legion.core._attachment_inbox import DELIVERY_FAILED
 from legion.core._detach import DetachError, spawn_detached
-from legion.core._exchange_archive import INPUT_PACK, MAX_BUNDLE_BYTES, MAX_REPORT_BYTES
+from legion.core._exchange_archive import (
+    INPUT_PACK,
+    MAX_REPORT_BYTES,
+    RESULT_BUNDLE,
+    RESULT_LIMITS,
+    RESULT_REPORTS,
+)
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.services.dispatch import (
     _attachments,
@@ -166,7 +172,7 @@ class Guest:
             print("Contained build has no changes to import.", file=sys.stderr, flush=True)
             return False
         print("Packaging the Contained build result...", file=sys.stderr, flush=True)
-        destination = f"{self.paths.out}/{_contained_git.RESULT_BUNDLE}"
+        destination = f"{self.paths.out}/{RESULT_BUNDLE}"
         result = _contained.run([*command, *_contained_git.result_bundle_args(self.target.commit, destination)], env=env)
         if result.exit_code:
             raise SecurityError("the Contained build could not create its Git bundle")
@@ -201,9 +207,9 @@ class Guest:
             raise _attachments.AttachmentError(DELIVERY_FAILED) from None
 
     def receive(self, bundle: bool, *, clean: bool) -> None:
-        limits = {"report.md": MAX_REPORT_BYTES, "report.md.last.md": MAX_REPORT_BYTES}
+        limits = {name: RESULT_LIMITS[name] for name in RESULT_REPORTS}
         if bundle:
-            limits[_contained_git.RESULT_BUNDLE] = MAX_BUNDLE_BYTES
+            limits[RESULT_BUNDLE] = RESULT_LIMITS[RESULT_BUNDLE]
         archive = self.exchange.root / "output.tar"
         with archive.open("xb") as target:
             self.transfer(self.helper("collect", *limits), stdout=target)

@@ -15,6 +15,7 @@ from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX, portable_name
 INPUT_PACK = "input.pack"
 INPUT_BRIEF = "brief.md"
 INPUT_LAUNCH = "launch.json"
+# Pinned verbs still under development may change without raising the number before the first release.
 EXCHANGE_PROTOCOL = 1
 VERBS = (
     ("hello", ("protocol",)),
@@ -32,15 +33,25 @@ VERBS = (
     ("discard", ("protocol", "identity", "token")),
     ("progress", ("protocol", "identity", "token")),
 )
-INPUT_MEMBERS = (INPUT_BRIEF, INPUT_PACK, INPUT_LAUNCH, f"{INBOX}/<name>")
-RESULT_MEMBERS = ("report.md", "report.md.last.md", "stdout.tail", "stderr.tail", "result.bundle")
+RESULT_MANIFEST = "result.json"
+RESULT_BUNDLE = "result.bundle"
+RESULT_REPORTS = ("report.md", "report.md.last.md")
+RESULT_STDOUT = "stdout.tail"
+RESULT_STDERR = "stderr.tail"
+MAX_REPORT_BYTES = 8 * 1024 * 1024
+MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+RESULT_LIMITS = {
+    **dict.fromkeys(RESULT_REPORTS, MAX_REPORT_BYTES),
+    RESULT_STDOUT: MAX_REPORT_BYTES,
+    RESULT_STDERR: MAX_REPORT_BYTES,
+    RESULT_BUNDLE: MAX_BUNDLE_BYTES,
+    RESULT_MANIFEST: MAX_REPORT_BYTES,
+}
 # Exit is an integer or null. Stopped is boolean. Session and hit are strings or null.
 # Ended is an ISO-8601 UTC string. Artifacts map member names to a byte count and SHA-256 hex.
 RESULT_KEYS = frozenset({"exit", "stopped", "session", "hit", "ended", "artifacts"})
 ARTIFACT_KEYS = frozenset({"size", "sha256"})
 RESULT_BRANCH = "legion-result"
-MAX_REPORT_BYTES = 8 * 1024 * 1024
-MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 
 
 def git(repo: Path, *args: str, stdin: IO[bytes] | int = subprocess.DEVNULL, stderr: int | None = None) -> None:

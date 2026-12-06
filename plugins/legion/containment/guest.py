@@ -15,9 +15,19 @@ from pathlib import Path
 # The image stages Legion's source here. The shared format module uses only the standard library.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "plugin" / "src"))
 from legion.core._attachment_inbox import INBOX
-from legion.core._exchange_archive import INPUT_PACK, MAX_BUNDLE_BYTES, MAX_REPORT_BYTES, build_repository, git, unpack_input, write_output_archive
+from legion.core._exchange_archive import (
+    INPUT_BRIEF,
+    INPUT_PACK,
+    RESULT_BUNDLE,
+    RESULT_LIMITS,
+    RESULT_REPORTS,
+    build_repository,
+    git,
+    unpack_input,
+    write_output_archive,
+)
 
-OUTPUT_LIMITS = {"report.md": MAX_REPORT_BYTES, "report.md.last.md": MAX_REPORT_BYTES, "result.bundle": MAX_BUNDLE_BYTES}
+OUTPUT_LIMITS = {name: RESULT_LIMITS[name] for name in (*RESULT_REPORTS, RESULT_BUNDLE)}
 
 
 def stage(root: Path) -> None:
@@ -69,7 +79,7 @@ def collect(root: Path, *names: str) -> None:
 def cleanup(root: Path) -> None:
     owner = root.stat().st_uid
     for path in root.iterdir():
-        if path.name in {"brief.md", INPUT_PACK}:
+        if path.name in {INPUT_BRIEF, INPUT_PACK}:
             continue
         info = path.lstat()
         if stat.S_ISDIR(info.st_mode):
@@ -84,7 +94,7 @@ def discard(root: Path) -> None:
     if not inbox.is_symlink() and inbox.is_dir():
         inbox.chmod(0o700)
         shutil.rmtree(inbox)
-    (root / "brief.md").unlink()
+    (root / INPUT_BRIEF).unlink()
     (root / INPUT_PACK).unlink()
     root.rmdir()
 

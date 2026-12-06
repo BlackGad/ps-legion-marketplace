@@ -40,10 +40,7 @@ PROGRESS_BYTES = 64 * 1024
 POLL_SECONDS = 0.1
 _BEAT_SECONDS = 60
 _UNKNOWN = "unknown"
-_MANIFEST = "result.json"
-_REPORT, _FALLBACK, _STDOUT, _STDERR, _BUNDLE = exchange.RESULT_MEMBERS
 _LIMIT = exchange.MAX_REPORT_BYTES
-_RESULT_LIMITS = dict.fromkeys(exchange.RESULT_MEMBERS, _LIMIT) | {_BUNDLE: exchange.MAX_BUNDLE_BYTES, _MANIFEST: _LIMIT}
 
 
 class _Launch(BaseModel):
@@ -83,7 +80,7 @@ def _read(root: Path, name: str, size: int) -> bytes:
 
 def state(root: Path) -> str:
     sealed = root / RESULT
-    if _regular(root, sealed / _MANIFEST):
+    if _regular(root, sealed / exchange.RESULT_MANIFEST):
         return "finished"
     if not (root / STARTED).exists():
         return "staged" if root.is_dir() else "absent"
@@ -96,11 +93,11 @@ def state(root: Path) -> str:
                 return f"running {int(counter) if counter.isdigit() else 0}"
     except (ValueError, TypeError, psutil.Error):
         pass
-    return "finished" if _regular(root, sealed / _MANIFEST) else "unknown"
+    return "finished" if _regular(root, sealed / exchange.RESULT_MANIFEST) else "unknown"
 
 
 def write_result(root: Path, target: IO[bytes]) -> None:
-    exchange.write_output_archive(root / RESULT, target, _RESULT_LIMITS)
+    exchange.write_output_archive(root / RESULT, target, exchange.RESULT_LIMITS)
 
 
 def write_progress(root: Path, target: IO[bytes]) -> None:
@@ -163,7 +160,7 @@ def _bundle(repo: Path, admitted: str, destination: Path) -> None:
     if result.returncode or result.stdout.decode("ascii").strip() == admitted:
         return
     exchange.git(repo, *result_bundle_args(admitted, str(destination)), stderr=subprocess.DEVNULL)
-    if destination.stat().st_size > exchange.MAX_BUNDLE_BYTES:
+    if destination.stat().st_size > exchange.RESULT_LIMITS[exchange.RESULT_BUNDLE]:
         raise ValueError("worker result bundle exceeds the exchange limit")
 
 
@@ -171,34 +168,37 @@ def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str |
     partial = root / "result.partial"
     partial.mkdir(0o700)
     if failure:
-        (partial / _STDERR).write_bytes(f"{failure}\n".encode())
+        (partial / exchange.RESULT_STDERR).write_bytes(f"{failure}\n".encode())
     else:
-        for name in (_REPORT, _FALLBACK):
+        for name in exchange.RESULT_REPORTS:
             source = root / "out" / name
-            if _regular(root, source) and source.stat().st_size <= _LIMIT:
+            if _regular(root, source) and source.stat().st_size <= exchange.RESULT_LIMITS[name]:
                 shutil.copyfile(source, partial / name)
-        for name in (_STDOUT, _STDERR):
+        for name in (exchange.RESULT_STDOUT, exchange.RESULT_STDERR):
             source = root / name
             if _regular(root, source):
-                (partial / name).write_bytes(_tail(source, _LIMIT)[1])
+                (partial / name).write_bytes(_tail(source, exchange.RESULT_LIMITS[name])[1])
     if admitted is not None:
         try:
-            _bundle(root / "repo", admitted, partial / _BUNDLE)
+            _bundle(root / "repo", admitted, partial / exchange.RESULT_BUNDLE)
         except (OSError, ValueError, subprocess.CalledProcessError):
-            (partial / _BUNDLE).unlink(missing_ok=True)
-            with (partial / _STDERR).open("ab") as errors:
+            (partial / exchange.RESULT_BUNDLE).unlink(missing_ok=True)
+            stderr = partial / exchange.RESULT_STDERR
+            with stderr.open("ab") as errors:
                 errors.write(b"could not package the worker result commits\n")
-            error_tail = _tail(partial / _STDERR, _LIMIT)[1]
-            (partial / _STDERR).write_bytes(error_tail)
+            error_tail = _tail(stderr, exchange.RESULT_LIMITS[exchange.RESULT_STDERR])[1]
+            stderr.write_bytes(error_tail)
             code = 1
     artifacts = {}
-    for name in exchange.RESULT_MEMBERS:
+    for name in exchange.RESULT_LIMITS:
+        if name == exchange.RESULT_MANIFEST:
+            continue
         artifact = partial / name
         if artifact.is_file():
             with artifact.open("rb") as source:
                 artifacts[name] = {"size": artifact.stat().st_size, "sha256": hashlib.file_digest(source, "sha256").hexdigest()}
     metadata = {"exit": code, "stopped": stopped, "session": session, "hit": hit, "ended": datetime.now(UTC).isoformat(), "artifacts": artifacts}
-    (partial / _MANIFEST).write_text(json.dumps(metadata), encoding="utf-8")
+    (partial / exchange.RESULT_MANIFEST).write_text(json.dumps(metadata), encoding="utf-8")
     partial.rename(root / RESULT)
 
 
@@ -284,10 +284,10 @@ def _run(home: Path, root: Path, agent: Agent) -> None:
 
     with (
         (brief_path if launch.stdin else Path(os.devnull)).open("rb") as brief,
-        (root / _STDOUT).open("xb", buffering=0) as output,
-        (root / _STDERR).open("xb", buffering=0) as errors,
-        (root / _STDOUT).open("rb", buffering=0) as stdout,
-        (root / _STDERR).open("rb", buffering=0) as stderr,
+        (root / exchange.RESULT_STDOUT).open("xb", buffering=0) as output,
+        (root / exchange.RESULT_STDERR).open("xb", buffering=0) as errors,
+        (root / exchange.RESULT_STDOUT).open("rb", buffering=0) as stdout,
+        (root / exchange.RESULT_STDERR).open("rb", buffering=0) as stderr,
         (root / PROGRESS).open("xb", buffering=0) as progress,
         _lifetime.own(command, cwd=repo, env=env, stdin=brief, stdout=output, stderr=errors) as owned,
     ):
