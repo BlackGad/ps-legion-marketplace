@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import stat
 import subprocess
 import sys
@@ -72,24 +71,19 @@ class RecordedRequest(TypedDict):
     fallback: str
 
 
-def _copy(source: Path, source_root: Path, destination: Path, destination_root: Path, *, optional: bool = False) -> None:
+def _copy_brief(source: Path, source_root: Path, destination: Path, destination_root: Path) -> None:
     for path, root in ((source, source_root), (destination, destination_root)):
         if not _home.owner_path_safe(path, root):
             raise SecurityError(_home.link_refusal(path))
-    try:
-        info = source.lstat()
-    except FileNotFoundError:
-        if optional:
-            return
-        raise
+    info = source.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_REPORT_BYTES:
-        raise SecurityError("the Contained brief or report is not a bounded regular file")
+        raise SecurityError("the Contained brief is not a bounded regular file")
     with source.open("rb") as incoming:
         if not os.path.samestat(info, os.fstat(incoming.fileno())):
-            raise SecurityError("the Contained brief or report changed while opening it")
+            raise SecurityError("the Contained brief changed while opening it")
         data = incoming.read(MAX_REPORT_BYTES + 1)
     if len(data) > MAX_REPORT_BYTES:
-        raise SecurityError("the Contained brief or report is too large")
+        raise SecurityError("the Contained brief is too large")
     with destination.open("xb") as outgoing:
         outgoing.write(data)
 
@@ -173,10 +167,14 @@ class Guest:
             raise SecurityError("the Contained build could not create its Git bundle")
         return True
 
-    def collect(self, request: RecordedRequest) -> None:
-        _copy(self.exchange.out / "report.md", self.exchange.root, Path(request["report"]), self.target.worktree, optional=True)
+    def collect(self, request: RecordedRequest, result: _exchange.Result) -> None:
+        files = {"report.md": request["report"]}
         if request["fallback"] not in (request["report"], request["stdout"]):
-            _copy(self.exchange.out / "report.md.last.md", self.exchange.root, Path(request["fallback"]), self.target.worktree, optional=True)
+            files["report.md.last.md"] = request["fallback"]
+        for name, destination in files.items():
+            source = result.folder / name
+            if source.is_file():
+                _exchange.publish_file(source, Path(destination), root=self.target.worktree)
 
     def helper(self, action: str, *args: str, user: str = GUEST_USER, interactive: bool = False) -> list[str]:
         flags = ["--interactive"] if interactive else []
@@ -201,30 +199,21 @@ class Guest:
                 raise SecurityError("the Contained exchange failed") from None
             raise _attachments.AttachmentError(DELIVERY_FAILED) from None
 
-    def receive(self, bundle: bool, *, clean: bool) -> None:
-        limits = {"report.md": MAX_REPORT_BYTES, "report.md.last.md": MAX_REPORT_BYTES}
+    @contextmanager
+    def receive(self, bundle: bool, *, clean: bool) -> Iterator[_exchange.Result]:
+        limits = dict(_exchange.REPORT_FILES)
         if bundle:
             limits[_contained_git.RESULT_BUNDLE] = MAX_BUNDLE_BYTES
-        archive = self.exchange.root / "output.tar"
-        with archive.open("xb") as target:
-            self.transfer(self.helper("collect", *limits), stdout=target)
-        if clean:
-            self.transfer(self.helper("cleanup"))
-            self.transfer(self.helper("discard", user="root"))
-        # Treat the archive as guest data and open it only after Docker has stopped its writers.
-        self.stop()
-        try:
-            with tarfile.open(archive, "r:") as incoming:
-                for entry in incoming:
-                    limit = limits.pop(entry.name, None)
-                    if not entry.isfile() or limit is None or not 0 <= entry.size <= limit:
-                        raise SecurityError("the Contained output is not a bounded regular file")
-                    source = incoming.extractfile(entry)
-                    assert source is not None
-                    with source, (self.exchange.out / entry.name).open("xb") as target:
-                        shutil.copyfileobj(source, target)
-        except tarfile.TarError as error:
-            raise SecurityError("the Contained output archive is unreadable") from error
+        with tempfile.TemporaryFile(dir=self.exchange.root) as archive:
+            self.transfer(self.helper("collect", *limits), stdout=archive)
+            if clean:
+                self.transfer(self.helper("cleanup"))
+                self.transfer(self.helper("discard", user="root"))
+            # Treat the archive as guest data and open it only after Docker has stopped its writers.
+            self.stop()
+            archive.seek(0)
+            with _exchange.read_result(self.exchange.root, archive, limits=limits) as result:
+                yield result
 
     def transfer(self, command: list[str], *, stdout: IO[bytes] | int = subprocess.DEVNULL) -> None:
         try:
@@ -309,7 +298,7 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
     (root / "workspace").mkdir()
     (root / "docker-config").mkdir()
     brief = root / "brief.md"
-    _copy(Path(request["brief"]), target.worktree, brief, root)
+    _copy_brief(Path(request["brief"]), target.worktree, brief, root)
     mount = AccountMount(account)
     _render(root, launch["image"], mount)
     parked = False

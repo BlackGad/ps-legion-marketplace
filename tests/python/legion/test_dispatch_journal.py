@@ -42,6 +42,27 @@ print(reserve(Path(sys.argv[1]), "same-id"))
 HERE = str(Path(__file__).parent)
 
 
+def test_unsettled_filters_remote_runs_and_keeps_cleanup_until_cleared(tmp_path: Path) -> None:
+    assert _journal.unsettled(tmp_path) == []
+    assert reserve(tmp_path, "first", account="claude-a", launch={"worker": "worker-a", "remote": "pending"})
+    assert reserve(tmp_path, "second", account="claude-b", launch={"worker": "worker-a", "remote": "pending"})
+    assert reserve(tmp_path, "third", account="claude-b", launch={"worker": "worker-b", "remote": "pending"})
+    assert reserve(tmp_path, "local", account="claude-a")
+    pid = os.getpid()
+    assert _journal.claim(tmp_path, "first", pid, 1)
+    assert not _journal.clear_remote(tmp_path, "first")
+    assert not _journal.finish(tmp_path, "first", pid + 1, "done", exit_code=0, remote_cleanup=True)
+    assert _journal.unsettled(tmp_path, account="claude-a") == ["first"]
+    assert _journal.unsettled(tmp_path, account="claude-b") == ["second", "third"]
+    assert _journal.unsettled(tmp_path, worker="worker-a") == ["first", "second"]
+    assert _journal.unsettled(tmp_path, account="claude-b", worker="worker-a") == ["second"]
+    assert _journal.finish(tmp_path, "first", pid, "done", exit_code=0, remote_cleanup=True)
+    assert _journal.unsettled(tmp_path, worker="worker-a") == ["first", "second"]
+    assert _journal.clear_remote(tmp_path, "first")
+    assert not _journal.clear_remote(tmp_path, "first")
+    assert _journal.unsettled(tmp_path, worker="worker-a") == ["second"]
+
+
 def temp_file(home: Path, name: str) -> Path:
     return home / "wt" / ".legion" / "temp" / name
 

@@ -23,6 +23,7 @@ from legion.services.dispatch import (
     _attachments,
     _contained_git,
     _contained_run,
+    _exchange,
     _journal,
 )
 from legion.services.dispatch._admit import (
@@ -190,14 +191,14 @@ def _finish_guest(guest: _contained_run.Guest, request: _contained_run.RecordedR
     except SecurityError as error:
         failure = error
     reusable = succeeded and failure is None
-    guest.receive(bundle, clean=reusable)
-    guest.collect(request)
-    if failure is not None:
-        raise failure
-    if bundle:
-        # Separate guest accounts can finish builds on different worktrees together.
-        with _lease.guard(repo, timeout=30):
-            _contained_git.import_result(guest.target, guest.exchange)
+    with guest.receive(bundle, clean=reusable) as result:
+        guest.collect(request, result)
+        if failure is not None:
+            raise failure
+        if bundle:
+            # Separate guest accounts can finish builds on different worktrees together.
+            with _lease.guard(repo, timeout=30):
+                _exchange.import_checked(guest.target, result.folder / _contained_git.RESULT_BUNDLE)
     guest.reusable = reusable
 
 
