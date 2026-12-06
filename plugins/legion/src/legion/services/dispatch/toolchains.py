@@ -117,12 +117,12 @@ def _read_recipe(repo: Path) -> ToolchainRecipe | None:
     return _parse(blob)
 
 
-def _lock_path(repo: Path, home: Path) -> Path:
+def _lock_path(repo: Path, home: Path, worktree: Path | None) -> Path:
     key = hashlib.sha256(os.fsencode(os.path.normcase(str(repo)))).hexdigest()
     path = _home.full_path(_home.toolchain_locks(home) / f"{key}.json")
     if not _home.owner_path_safe(path, Path(path.anchor)):
         raise ToolchainError("Use a real file and folders for the toolchain lock.")
-    _security.check_toolchain_lock_location(home, repo)
+    _security.check_toolchain_lock_location(home, repo, *([_home.resolve_directory(worktree)] if worktree else []))
     return path
 
 
@@ -144,11 +144,11 @@ def _read_lock(path: Path) -> str | None:
     return selection
 
 
-def _selection(repo: Path, home: Path) -> tuple[ToolchainRecipe | None, Path, str | None]:
+def _selection(repo: Path, home: Path, worktree: Path | None = None) -> tuple[ToolchainRecipe | None, Path, str | None]:
     try:
         repo = _home.resolve_directory(repo)
         recipe = _read_recipe(repo)
-        path = _lock_path(repo, home)
+        path = _lock_path(repo, home, worktree)
         return recipe, path, _read_lock(path)
     except ToolchainError:
         raise
@@ -158,9 +158,10 @@ def _selection(repo: Path, home: Path) -> tuple[ToolchainRecipe | None, Path, st
         raise ToolchainError("Could not check the repository and its owner toolchain lock.") from None
 
 
-def approved_toolchain(repo: Path, home: Path) -> ToolchainRecipe | None:
-    # None selects the stock image. Pass the host repository, even for a run targeting another worktree.
-    recipe, _, locked = _selection(repo, home)
+def approved_toolchain(repo: Path, home: Path, worktree: Path | None = None) -> ToolchainRecipe | None:
+    # None selects the stock image. The host repository supplies the recipe; an imported result lands in the worktree,
+    # so the lock store must stay out of both.
+    recipe, _, locked = _selection(repo, home, worktree)
     if recipe is None and locked in (None, _STOCK):
         return None
     if recipe is not None and recipe.digest == locked:

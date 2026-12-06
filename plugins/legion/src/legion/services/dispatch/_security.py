@@ -46,9 +46,10 @@ def _folder(home: Path, agent: Agent) -> Path:
     return _home.resolve_directory(_home.home_path(agent.config_dir, home))
 
 
-def check_toolchain_lock_location(home: Path, repo: Path) -> None:
+# Each root is a resolved repository checkout: the host repository and, at admission, the target worktree.
+def check_toolchain_lock_location(home: Path, *roots: Path) -> None:
     store = _home.resolve_directory(_home.toolchain_locks(home))
-    if _overlap(store, repo):
+    if any(_overlap(store, root) for root in roots):
         raise SecurityError("The toolchain lock directory overlaps the repository; use a Legion home outside it.")
     for agent in _settings_io.load_or_empty(home).agents:
         if agent.guest and _overlap(store, _folder(home, agent)):
