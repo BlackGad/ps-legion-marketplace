@@ -57,7 +57,6 @@ from legion.services.limits.limit_probes import (
 GUEST_HELPER = "/opt/legion/guest.py"
 # Allow for the engine check, the timed startup and process teardown.
 UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
-AttachmentTransferStoppedError = _exchange.AttachmentTransferStoppedError
 
 
 class RecordedRequest(TypedDict):
@@ -192,7 +191,7 @@ class Guest:
             with tempfile.TemporaryFile(dir=directory) as archive:
                 _exchange.pack(home, archive, self.brief, objects, inbox=self.inbox)
                 _exchange.send_archive(home, launch_id, command, archive, environment=self.owner.environment(), label=label)
-        except AttachmentTransferStoppedError:
+        except _exchange.AttachmentTransferStoppedError:
             raise
         except (OSError, tarfile.TarError, _attachments.AttachmentError):
             if self.inbox is None:

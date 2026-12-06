@@ -1,0 +1,205 @@
+# The worker side of the SSH exchange. Its replies travel on stdout, separate from SSH diagnostics.
+
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+from legion.core import _exchange_archive, _home, _settings_io
+from legion.core._attachment_inbox import INBOX
+from legion.core._run import _native_command, launch_environment
+from legion.core._settings_models import NAME_PATTERN, Agent
+from legion.services.accounts import _accounts, _launchers
+from legion.services.limits.limit_probes import ARGUMENTS, PROBE_SECONDS, probe_environment
+from legion.services.workers import _lifetime, _ssh
+
+_OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
+_HEX_ID = r"[0-9a-f]{32}"
+_PATTERNS = {
+    "protocol": r"[0-9]{1,9}",
+    "identity": _HEX_ID,
+    "token": _HEX_ID,
+    "account": NAME_PATTERN,
+    "tool": r"claude|codex",
+    "commit": r"[0-9a-f]{40}|[0-9a-f]{64}",
+}
+_ACCOUNT_VERBS = {"account", "account-add", "account-remove", "signin", "probe"}
+_RUN_VERBS = {"stage", "discard", "state"}
+_OPERANDS = dict(_exchange_archive.VERBS)
+
+
+class RemoteRefusalError(Exception):
+    pass
+
+
+def _checked_path(home: Path, path: Path) -> Path:
+    if not _home.owner_path_safe(path, home):
+        raise RemoteRefusalError("worker run path contains a link")
+    return path
+
+
+def _identity_file(root: Path, home: Path) -> Path:
+    return _checked_path(home, root / "identity")
+
+
+def _read_identity(path: Path) -> str | None:
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise RemoteRefusalError("worker identity file is invalid")
+        with path.open("rb") as source:
+            value = source.read(34)
+    except FileNotFoundError:
+        return None
+    if not re.fullmatch(rb"[0-9a-f]{32}\n", value):
+        raise RemoteRefusalError("worker identity file is invalid")
+    return value[:32].decode("ascii")
+
+
+def _enroll(path: Path) -> str:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    identity = uuid4().hex
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        existing = _read_identity(path)
+        if existing is None:
+            raise RemoteRefusalError("worker identity file is invalid") from None
+        return existing
+    with os.fdopen(descriptor, "w", encoding="ascii", newline="\n") as stream:
+        stream.write(f"{identity}\n")
+    return identity
+
+
+def worker_account(home: Path, account: str) -> tuple[Literal["absent", "ok", "mismatch"], Agent | None]:
+    if not _home.owner_path_safe(_home.settings_path(home), home):
+        raise RemoteRefusalError("worker settings path contains a link")
+    agent = next((entry for entry in _settings_io.load_or_empty(home).agents if entry.id == account), None)
+    if agent is None:
+        return "absent", None
+    if agent.tool not in ("claude", "codex") or agent.worker or agent.provider or agent.command or agent.guest:
+        return "mismatch", agent
+    wanted = home / ".legion" / "agents" / account
+    configured = _home.home_path(agent.config_dir, home)
+    if not _home.owner_path_safe(wanted, home) or not _home.same_path(_home.resolve_directory(configured), _home.resolve_directory(wanted)):
+        return "mismatch", agent
+    return "ok", agent
+
+
+def _account(home: Path, root: Path, verb: str, account: str, requested_tool: str | None) -> int:
+    state, agent = worker_account(home, account)
+    if verb == "account":
+        print(json.dumps({"state": state, "tool": agent.tool if agent else None}))
+        return 0
+    if verb == "account-add" and requested_tool is not None and state == "absent":
+        _accounts.add_subscription(home, account, requested_tool)
+        print("added")
+        return 0
+    if verb == "account-remove" and state == "absent":
+        print(f"skip: account remove {account} (already done)")
+        return 0
+    if state != "ok" or agent is None or (requested_tool is not None and requested_tool != agent.tool):
+        raise RemoteRefusalError("account is not a stock worker account in its own folder")
+    if verb == "account-add":
+        print(f"skip: account {account} (already done)")
+    elif verb == "account-remove":
+        _accounts.remove(home, account)
+        print("removed")
+    else:
+        tool = _accounts.get_tool(agent.tool)
+        program, prefix = _launchers.command_prefix(_launchers.target(agent, tool, home))
+        folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
+        if verb == "signin":
+            return 0 if subprocess.run(_native_command(str(program), prefix), env=launch_environment() | {tool.config_env: str(folder)}, check=False).returncode == 0 else 1
+        environment = _ssh.environment() | probe_environment(root) | {tool.config_env: str(folder)}
+        environment.pop("SSH_AUTH_SOCK", None)
+        command = _native_command(str(program), [*prefix, *ARGUMENTS[tool.id]])
+        try:
+            with _lifetime.own(command, cwd=root, env=environment, stdin=0, stdout=1) as owned:
+                return 0 if _lifetime.wait_bounded(owned, timeout=PROBE_SECONDS) == 0 else 1
+        except subprocess.TimeoutExpired:
+            raise RemoteRefusalError("worker probe timed out") from None
+    return 0
+
+
+def _retry_readonly(run: Path, function: Callable[..., object], name: str, error: BaseException) -> None:
+    # Git and the archive may leave read-only files. Change only a regular file owned by this run.
+    path = Path(name)
+    if sys.platform != "win32" or function is not os.unlink or not isinstance(error, PermissionError) or not _home.owner_path_safe(path, run):
+        raise error
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise error
+    path.chmod(stat.S_IWRITE)
+    path.unlink()
+
+
+def _run_verb(path: Path, verb: str, commit: str | None) -> None:
+    if verb == "stage" and commit is not None:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            raise RemoteRefusalError("worker run folder already exists") from None
+        try:
+            _exchange_archive.unpack_input(path, sys.stdin.buffer, launch=True)
+            _exchange_archive.build_repository(path, commit, stderr=subprocess.DEVNULL)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            raise RemoteRefusalError("could not stage the worker run") from None
+        print("staged")
+        return
+    if path.exists() and not path.is_dir():
+        raise RemoteRefusalError("worker run path is not a directory")
+    if verb == "state":
+        print("staged" if path.is_dir() else "absent")
+    elif not path.is_dir():
+        print("skip: worker run (already done)")
+    else:
+        inbox = path / INBOX
+        if inbox.is_dir() and not _home.is_reparse(inbox):
+            inbox.chmod(0o700)
+        shutil.rmtree(path, onexc=lambda function, name, error: _retry_readonly(path, function, name, error))
+        print("discarded")
+
+
+def main(argv: Sequence[str], *, home: Path | None = None) -> int:
+    try:
+        verb = argv[0] if argv else ""
+        fields = _OPERANDS.get(verb, ())
+        if not fields or len(argv) != len(fields) + 1 or any(not re.fullmatch(_PATTERNS[field], value) for field, value in zip(fields, argv[1:], strict=True)):
+            raise RemoteRefusalError("invalid worker verb or operands")
+        operands = dict(zip(fields, argv[1:], strict=True))
+        protocol = int(operands["protocol"])
+        if protocol != _exchange_archive.EXCHANGE_PROTOCOL:
+            raise RemoteRefusalError(f"exchange protocol {protocol} expected, worker speaks {_exchange_archive.EXCHANGE_PROTOCOL}; update Legion on the side that is older.")
+        if _lifetime.administrator():
+            raise RemoteRefusalError("Legion does not run as an administrator on a worker; use a dedicated login.")
+        if sys.platform not in _OS:
+            raise RemoteRefusalError("this worker operating system is not supported")
+        home = _home.full_path(_home.legion_home(home))
+        root = _home.run_folder(home) / "remote"
+        identity_file = _identity_file(root, home)
+        if verb == "hello":
+            print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(root), "identity": _read_identity(identity_file)}))
+        elif verb == "enroll":
+            print(_enroll(identity_file))
+        elif operands["identity"] != _read_identity(identity_file):
+            raise RemoteRefusalError("worker identity does not match")
+        elif verb in _ACCOUNT_VERBS:
+            return _account(home, root, verb, operands["account"], operands.get("tool"))
+        elif verb in _RUN_VERBS:
+            _run_verb(_checked_path(home, root / operands["token"]), verb, operands.get("commit"))
+        else:
+            raise RemoteRefusalError("worker verb is unavailable")
+        return 0
+    except RemoteRefusalError as error:
+        print(error)
+    except (_accounts.AccountError, _launchers.LauncherError, _settings_io.SettingsError, OSError, ValueError):
+        print("could not complete the worker request")
+    return 2
