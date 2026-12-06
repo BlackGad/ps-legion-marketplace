@@ -232,13 +232,13 @@ class Guest:
         try:
             offset = 0
             now = time.monotonic()
-            deadline = now + STAGING_SECONDS
+            deadline = None
             idle_at = now + ATTACHMENT_IDLE_SECONDS
             report_at = now + _attachments.PROGRESS_SECONDS
             while True:
                 if _stop_event.stop_raised(home, launch_id=launch_id):
                     raise AttachmentTransferStoppedError
-                remaining = deadline - time.monotonic()
+                remaining = _stop_event.CHECK_SECONDS if deadline is None else deadline - time.monotonic()
                 if remaining <= 0:
                     raise _attachments.AttachmentError(DELIVERY_FAILED)
                 try:
@@ -247,14 +247,17 @@ class Guest:
                     pass
                 else:
                     break
-                # Docker inherits the archive's file position, which advances as it reads.
-                position = os.lseek(source.fileno(), 0, os.SEEK_CUR)
                 now = time.monotonic()
-                if position > offset:
-                    offset = position
-                    idle_at = now + ATTACHMENT_IDLE_SECONDS
-                if position < size and now >= idle_at:
-                    raise _attachments.AttachmentError(DELIVERY_FAILED)
+                if deadline is None:
+                    # Docker inherits the archive's file position, which advances as it reads.
+                    position = os.lseek(source.fileno(), 0, os.SEEK_CUR)
+                    if position >= size:
+                        deadline = now + STAGING_SECONDS
+                    elif position > offset:
+                        offset = position
+                        idle_at = now + ATTACHMENT_IDLE_SECONDS
+                    elif now >= idle_at:
+                        raise _attachments.AttachmentError(DELIVERY_FAILED)
                 if now >= report_at:
                     print("Still sending attachments to the Contained member...", file=sys.stderr, flush=True)
                     report_at = now + _attachments.PROGRESS_SECONDS

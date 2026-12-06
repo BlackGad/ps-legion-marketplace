@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
@@ -39,6 +40,7 @@ from legion.services.accounts._launchers import LauncherError
 from legion.core._settings_models import Agent, ProjectSettings
 from legion.services.dispatch import (
     DispatchError,
+    _admit,
     _attachments,
     _contained,
     _contained_up,
@@ -764,7 +766,16 @@ def test_contained_attachment_transfer_ends_while_docker_is_stalled(dispatch: Di
 
 
 @pytest.mark.parametrize("stage_mode", ["slow-stage", "delay-stage-after-eof"])
-def test_contained_attachment_transfer_allows_slow_staging(dispatch: DispatchBench, containers: Containers, tmp_path: Path, stage_mode: str) -> None:
+def test_contained_attachment_transfer_allows_slow_staging(dispatch: DispatchBench, containers: Containers, tmp_path: Path, stage_mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    spawn_detached = _admit.spawn_detached
+
+    def spawn_with_short_staging_limit(command: list[str], **options: Any) -> psutil.Process | None:
+        # Patch the limit inside the detached runner. The fake takes 32 seconds to read the archive.
+        script = "from legion.services.dispatch import _contained_run; _contained_run.STAGING_SECONDS = 10; from legion.cli import main; main()"
+        return spawn_detached([*command[:2], "-c", script, *command[4:]], **options)
+
+    if stage_mode == "slow-stage":
+        monkeypatch.setattr(_admit, "spawn_detached", spawn_with_short_staging_limit)
     configure_guest(dispatch)
     source = tmp_path / "input.txt"
     source.write_text("attachment", encoding="utf-8")
