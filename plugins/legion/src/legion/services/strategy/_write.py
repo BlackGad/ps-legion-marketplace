@@ -572,7 +572,7 @@ def _locked(repo: Path, codex_thread: str | None) -> Iterator[None]:
         lock.release()
 
 
-def _apply(change: Change) -> None:
+def apply_change(change: Change) -> None:
     try:
         if change.move is not None:
             source, destination = change.move
@@ -616,6 +616,45 @@ def _publish(state: Path, change: Change, subject: str, why: str) -> None:
             raise StrategyError("strategy change could not be committed; retry after checking Git")
 
 
+def plan_write(
+    state: Path,
+    group: Literal["goals", "backlog"],
+    action: BacklogAction,
+    item: Optional[dict[str, object]] = None,
+    why: Optional[str] = None,
+    target: Optional[Target] = None,
+    intent: Optional[str] = None,
+) -> Outcome:
+    # Decides one change from the stored state and the request, without writing or committing it.
+    target = target or Target()
+    _check_arguments(group, action, item, why, target)
+    kind = target.kind if group == "goals" else "backlog"
+    assert kind is not None or action == "pick_up"
+    shaped = (intent or "").strip()
+    if action == "add" and kind != "task":
+        if not shaped:
+            raise StrategyError("pass the owner's shaped words in intent")
+    elif intent is not None:
+        raise StrategyError("intent is only used when adding a backlog item, goal or milestone")
+    raw = item or {}
+    if action == "add":
+        assert kind is not None
+        return _add(state, group, kind, raw, target, shaped, why)
+    if action == "set":
+        assert kind is not None
+        return _set(state, group, kind, raw)
+    if action == "move":
+        assert kind is not None
+        return _move(state, group, kind, raw, why, target)
+    if action == "close":
+        assert kind is not None
+        return _close(state, group, kind, raw, why, target.history_file)
+    if action == "reorder":
+        assert kind is not None
+        return _reorder(state, group, kind, target)
+    return _pick_up(state, raw, why, target)
+
+
 def write(
     repo: Path,
     group: Literal["goals", "backlog"],
@@ -639,38 +678,11 @@ def write(
     if group == "goals" and action == "pick_up":
         raise StrategyError("pick_up is only used for backlog items")
 
-    target = target or Target()
-    _check_arguments(group, action, item, why, target)
     state = repo / ".legion" / "state"
-    kind = target.kind if group == "goals" else "backlog"
-    assert kind is not None or action == "pick_up"
-    shaped = (intent or "").strip()
-    if action == "add" and kind != "task":
-        if not shaped:
-            raise StrategyError("pass the owner's shaped words in intent")
-    elif intent is not None:
-        raise StrategyError("intent is only used when adding a backlog item, goal or milestone")
     with _locked(repo, codex_thread):
-        raw = item or {}
-        if action == "add":
-            assert kind is not None
-            outcome = _add(state, group, kind, raw, target, shaped, why)
-        elif action == "set":
-            assert kind is not None
-            outcome = _set(state, group, kind, raw)
-        elif action == "move":
-            assert kind is not None
-            outcome = _move(state, group, kind, raw, why, target)
-        elif action == "close":
-            assert kind is not None
-            outcome = _close(state, group, kind, raw, why, target.history_file)
-        elif action == "reorder":
-            assert kind is not None
-            outcome = _reorder(state, group, kind, target)
-        else:
-            outcome = _pick_up(state, raw, why, target)
+        outcome = plan_write(state, group, action, item, why, target, intent)
         if outcome.subject:
-            _apply(outcome.change)
+            apply_change(outcome.change)
             _publish(state, outcome.change, outcome.subject, outcome.why)
         if outcome.change.companions:
             outcome.result["markdown"] = str(next(iter(outcome.change.companions)))
