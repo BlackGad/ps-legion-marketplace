@@ -6,7 +6,7 @@ The Windows and POSIX bootstraps select `legion install`, `legion update` or `le
 
 ## Requirements
 
-- [uv](https://docs.astral.sh/uv/) on every machine. Legion runs in Python through uv.
+- [uv](https://docs.astral.sh/uv/) on every machine. Legion runs through uv with Python 3.12.4 or newer.
 - On Windows: the built-in Windows PowerShell 5.1 (or PowerShell 7) to start the bootstrap.
 - On macOS and Linux: `sh`, `curl` and `tar`.
 - At least one of: Claude Code, Codex CLI, Copilot CLI.

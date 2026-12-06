@@ -139,8 +139,8 @@ main() {
     export PATH
 
     # Previews never let uv download Python; an ordinary run asks first.
-    if ! "$uv" python find '>=3.12' >/dev/null 2>&1; then
-        printf '%s\n' 'Python 3.12 is missing. uv can download it for legion.'
+    if ! "$uv" python find '>=3.12.4' >/dev/null 2>&1; then
+        printf '%s\n' 'Legion needs Python 3.12.4 or newer. uv can download it.'
         [ "$dry_run" = 0 ] || return 0
         confirm 'Download Python with uv now?' || return 0
     fi

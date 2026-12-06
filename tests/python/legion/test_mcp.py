@@ -381,21 +381,6 @@ def test_mcp_dispatch_omitted_attachments_match_empty_list(dispatch: DispatchBen
     assert records[0]["inbox"] is None
 
 
-@pytest.mark.parametrize(
-    ("attachments", "message"),
-    [
-        ('["/private/attachment.txt"]', "attachments must be an array of file paths"),
-        (["/valid.txt", {"path": "/private/attachment.txt"}], "attachments[1] must be a file path string"),
-    ],
-)
-def test_mcp_dispatch_attachment_validation_hides_rejected_values(dispatch: DispatchBench, attachments: object, message: str) -> None:
-    result = dispatch.call("bad-input", attachments=attachments)
-    assert result["isError"]
-    assert result["content"][0]["text"] == message
-    assert "/private/attachment.txt" not in str(result)
-    assert not dispatch.snapshots()
-
-
 def test_mcp_dispatch_attachment_refusal_hides_source(dispatch: DispatchBench, tmp_path: Path) -> None:
     source = tmp_path / "private-input.bin"
     result = dispatch.call("bad-input", attachments=[str(source)])

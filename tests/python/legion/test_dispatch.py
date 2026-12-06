@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 import psutil
 import pytest
@@ -301,8 +301,9 @@ def test_mcp_dispatch_refuses_a_codex_call_without_thread_metadata(dispatch: Dis
     assert not (dispatch.temp / "starts").exists()
 
 
-def test_mcp_schema_refusal_creates_no_journal(dispatch: DispatchBench) -> None:
-    dispatch.refuse("invalid", "Input validation error", expected_minutes=0)
+@pytest.mark.parametrize("arguments", [{"expected_minutes": 0}, {"attachments": '["/input.txt"]'}, {"attachments": [{"path": "/input.txt"}]}])
+def test_mcp_schema_refusal_creates_no_journal(dispatch: DispatchBench, arguments: dict[str, object]) -> None:
+    dispatch.refuse("invalid", "Input validation error", **arguments)
     assert not _home.dispatch_journal(dispatch.home).exists()
 
 
@@ -888,28 +889,6 @@ def test_attachment_snapshot_accepts_an_aliased_legion_home(dispatch: DispatchBe
             alias.rmdir()
         else:
             alias.unlink()
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="the private directory mode depends on the Python version on Windows")
-def test_attachment_requires_windows_python_with_private_directory_support(
-    dispatch: DispatchBench,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class Version(NamedTuple):
-        major: int
-        minor: int
-        micro: int
-        releaselevel: str
-        serial: int
-
-    source = tmp_path / "input.txt"
-    source.touch()
-    monkeypatch.setattr(sys, "version_info", Version(3, 12, 3, "final", 0))
-    with pytest.raises(DispatchError, match=r"^Attachments on Windows need Python 3\.12\.4 or later; update legion's Python\.$"):
-        dispatch.admit("old-python", attachments=[source])
-    assert not dispatch.snapshots()
-    assert _journal.get(dispatch.home, "old-python") is None
 
 
 @pytest.mark.parametrize("component", ["inbox", "leaf", "hardlink", "subfolder", "absent"])

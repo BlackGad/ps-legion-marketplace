@@ -18,7 +18,7 @@ from anyio.abc import (
     Process,
 )
 from mcp.server.fastmcp import Context, FastMCP
-from mcp.types import CallToolRequest, CallToolResult, ServerResult, TextContent, ToolAnnotations
+from mcp.types import ToolAnnotations
 from pydantic import Field, TypeAdapter
 
 from legion.core import _process, _stop_event
@@ -228,36 +228,10 @@ def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
         return await _finish_in_thread(lambda: close_dispatch(legion_home(home), id, codex_thread=thread))
 
 
-def _enable_strict_tool_validation(server: FastMCP) -> None:
-    # FastMCP disables this SDK validator to permit coercion (including JSON strings
-    # into arrays). Validate the advertised schema before any tool conversion.
-    server._mcp_server.call_tool(validate_input=True)(server.call_tool)
-    handlers = server._mcp_server.request_handlers
-    validated_call = handlers[CallToolRequest]
-
-    async def call_tool(request: CallToolRequest) -> ServerResult:
-        # Catch attachment shape errors before the SDK formats them with the rejected value.
-        arguments = request.params.arguments or {}
-        if request.params.name == "dispatch" and "attachments" in arguments:
-            attachments = arguments["attachments"]
-            message = None
-            if not isinstance(attachments, list):
-                message = "attachments must be an array of file paths"
-            else:
-                for index, item in enumerate(attachments):
-                    if not isinstance(item, str):
-                        message = f"attachments[{index}] must be a file path string"
-                        break
-            if message is not None:
-                return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=message)]))
-        return await validated_call(request)
-
-    handlers[CallToolRequest] = call_tool
-
-
 def build(home: Optional[Path] = None) -> FastMCP:
     server = FastMCP("legion", log_level="ERROR")
-    _enable_strict_tool_validation(server)
+    # FastMCP permits coercion (including JSON strings into arrays) by default.
+    server._mcp_server.call_tool(validate_input=True)(server.call_tool)
 
     @server.tool(description="Read Legion status for a repository, with local version and process checks.", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def status(repo: Optional[str] = None) -> StatusReport:

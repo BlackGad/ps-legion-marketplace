@@ -101,8 +101,7 @@ def run_dispatch(home: Path, id: str) -> int:
             _discard_staging(guest.exchange.root, guest.target.worktree)
             state = _end_state(reason, exit_code, hit.terminal)
         elif level == "standard":
-            directory = launch.get("attachment_directory")
-            inbox = _attachments.inbox_path(home, Path(request["repo"]), worktree, directory) if directory is not None else None
+            inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))
             result = run_account_result(
                 agent,
                 launch["args"],

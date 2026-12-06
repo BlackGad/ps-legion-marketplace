@@ -564,7 +564,7 @@ def reconcile(home: Path, *, after_update_stop: bool = False, recover_contained:
 def close_dispatch(home: Path, id: str) -> str:
     reconcile(home, dispatch_id=id)
     with _transaction(home, create=False) as connection:
-        row = connection.execute("SELECT state, closed_at, launch, request FROM dispatches WHERE id = ?", (id,)).fetchone() if connection is not None else None
+        row = connection.execute("SELECT state, closed_at, launch FROM dispatches WHERE id = ?", (id,)).fetchone() if connection is not None else None
         if row is None:
             raise DispatchError(f"unknown dispatch {id}")
         if row["state"] in ACTIVE:
@@ -576,9 +576,8 @@ def close_dispatch(home: Path, id: str) -> str:
         if row["closed_at"] is not None:
             return f"skip: dispatch {id} (already closed)"
         if (directory := launch.get("attachment_directory")) is not None:
-            request = json.loads(row["request"])
             try:
-                _attachments.remove(home, Path(request["repo"]), Path(request["worktree"]), directory)
+                _attachments.remove(home, directory)
             except _attachments.AttachmentError as error:
                 raise DispatchError(str(error)) from None
         assert connection is not None

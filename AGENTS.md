@@ -53,7 +53,7 @@ Versions and the changelog are made by the release workflow. Task branches and p
 
 Unit tests and pytest cases marked `integration` use the fixture tools in `tests/` and replace download functions. They run without network access or real `az`, `claude`, `codex`, `copilot` or winget. The installed-client suite (`tests/integration/run.py`) and the opt-in playground deliberately use outside tools.
 
-Python uses uv only (Python >=3.12). The root `pyproject.toml` holds the tool settings, including standard-mode Pyright. Run the gate from the repository root for lint, formatting checks, type checks and unit tests. Extra arguments can narrow the unit selection by path, node ID or `-k` expression.
+Python uses uv only (Python >=3.12.4). The root `pyproject.toml` holds the tool settings, including standard-mode Pyright. Run the gate from the repository root for lint, formatting checks, type checks and unit tests. Extra arguments can narrow the unit selection by path, node ID or `-k` expression.
 
 ```powershell
 uv run --no-project python tools/check.py

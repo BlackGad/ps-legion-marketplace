@@ -359,8 +359,7 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
     target = _contained_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
     paths = GuestPaths(launch["run_token"])
     repo = Path(request["repo"])
-    directory = launch.get("attachment_directory")
-    inbox = _attachments.inbox_path(home, repo, target.worktree, directory) if directory is not None else None
+    inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))
     if warm_key(repo, account, launch["tag"], launch["image"]) != launch["warm_key"]:
         raise SecurityError("the Contained repository or account folder changed during admission")
     root = Path(request["temp"]) / f"contained-{owner.token}"

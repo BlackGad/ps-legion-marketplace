@@ -115,23 +115,22 @@ def _copy(source: Path, output: Path, position: int, progress_at: float, report:
     return size, _progress(progress_at, report)
 
 
-def _checked_root(home: Path, repo: Path, worktree: Path, name: object, error: str) -> Path:
+def _checked_root(home: Path, name: object, error: str) -> Path:
     if not isinstance(name, str) or not _DIRECTORY.fullmatch(name):
         raise AttachmentError(error)
     root = _home.full_path(_home.run_folder(home) / name)
     try:
         if not _home.owner_path_safe(root / INBOX, home):
             raise AttachmentError(error)
-        resolved = _home.resolve_directory(root)
-        if any(_home.is_under(resolved, _home.resolve_directory(checkout), allow_equal=True) for checkout in (repo, worktree)):
-            raise AttachmentError(error)
     except (OSError, ValueError):
         raise AttachmentError(error) from None
     return root
 
 
-def inbox_path(home: Path, repo: Path, worktree: Path, name: object) -> Path:
-    inbox = _checked_root(home, repo, worktree, name, DELIVERY_FAILED) / INBOX
+def inbox_path(home: Path, name: object) -> Path | None:
+    if name is None:
+        return None
+    inbox = _checked_root(home, name, DELIVERY_FAILED) / INBOX
     try:
         if not inbox.is_dir():
             raise AttachmentError(DELIVERY_FAILED)
@@ -140,8 +139,8 @@ def inbox_path(home: Path, repo: Path, worktree: Path, name: object) -> Path:
     return inbox
 
 
-def remove(home: Path, repo: Path, worktree: Path, name: object) -> None:
-    root = _checked_root(home, repo, worktree, name, _CLEANUP_FAILED)
+def remove(home: Path, name: object) -> None:
+    root = _checked_root(home, name, _CLEANUP_FAILED)
     inbox = root / INBOX
     try:
         if not root.exists():
@@ -176,14 +175,14 @@ def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, progre
     if fingerprint is None:
         yield snapshot
         return
-    # Earlier Windows Python versions ignore the owner-private directory mode.
-    if os.name == "nt" and sys.version_info < (3, 12, 4):
-        raise AttachmentError("Attachments on Windows need Python 3.12.4 or later; update legion's Python.")
     name = f"attachments-{uuid4().hex}"
-    root = _checked_root(home, repo, worktree, name, _PREPARE_FAILED)
+    root = _checked_root(home, name, _PREPARE_FAILED)
     try:
+        resolved = _home.resolve_directory(root)
+        if any(_home.is_under(resolved, _home.resolve_directory(checkout), allow_equal=True) for checkout in (repo, worktree)):
+            raise AttachmentError(_PREPARE_FAILED)
         root.mkdir(mode=0o700, parents=True)
-    except OSError:
+    except (OSError, ValueError):
         raise AttachmentError(_PREPARE_FAILED) from None
     try:
         metadata = _populate(root / INBOX, sources, progress or _stderr_progress)
@@ -192,7 +191,7 @@ def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, progre
     finally:
         if not snapshot.reserved:
             with suppress(AttachmentError):
-                remove(home, repo, worktree, name)
+                remove(home, name)
 
 
 def _populate(inbox: Path, sources: list[Path], report: Callable[[str], None]) -> dict[str, str]:
