@@ -102,6 +102,7 @@ def check(result: subprocess.CompletedProcess[str], case: str, *, copilot: bool,
     assert (json.loads(lines[0])["additionalContext"] if copilot else lines[0]).startswith(MEMBER)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("case", CASES)
 @pytest.mark.parametrize("key", ["command", "bash"])
 @pytest.mark.parametrize("shell", sorted(posix_shells()))
@@ -112,6 +113,7 @@ def test_posix_hook_command(plugin: Path, tmp_path: Path, shell: str, key: str, 
         check(result, case, copilot=key == "bash", member=member)
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only: Codex and Copilot run these keys in PowerShell")
 @pytest.mark.parametrize("case", CASES)
 @pytest.mark.parametrize("key", ["commandWindows", "powershell"])
@@ -123,6 +125,7 @@ def test_windows_hook_command(plugin: Path, tmp_path: Path, shell: str, key: str
         check(result, case, copilot=key == "powershell", member=member)
 
 
+@pytest.mark.integration
 def test_cached_run_imports_only_the_standard_library(plugin: Path, tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     (repo / ".legion" / "state").mkdir(parents=True)
@@ -155,6 +158,7 @@ sys.stderr.write(",".join(loaded))
     assert identity == NO_GUARDIAN
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("key", ["command", "bash", "commandWindows", "powershell"])
 def test_manifest_update_notice_is_one_line(plugin: Path, tmp_path: Path, key: str) -> None:
     repo = tmp_path / "repo"

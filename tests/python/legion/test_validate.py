@@ -164,6 +164,7 @@ def test_published_tool_schema_matches_the_recorded_verdicts(case: dict[str, Any
     assert Draft7Validator(schema).is_valid(edited_descriptor(case)) == case["valid"]
 
 
+@pytest.mark.integration
 def test_cli_validates_home_without_a_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     settings = _home.settings_path(tmp_path)
     settings.parent.mkdir(parents=True)
@@ -175,6 +176,7 @@ def test_cli_validates_home_without_a_repository(tmp_path: Path, monkeypatch: py
     assert capsys.readouterr().out == ""
 
 
+@pytest.mark.integration
 def test_cli_prints_issues_from_all_locations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home, repo = tmp_path / "home", tmp_path / "repo"
     settings = _home.settings_path(home)
@@ -198,6 +200,7 @@ def test_cli_prints_issues_from_all_locations(tmp_path: Path, monkeypatch: pytes
     assert any("schemaVersion:" in line for line in report)
 
 
+@pytest.mark.integration
 def test_validate_cli_prints_the_line_then_unrelated_issues_on_stdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home, repo = tmp_path / "home", tmp_path / "repo"
     settings = _home.settings_path(home)
@@ -225,6 +228,7 @@ def test_validate_cli_prints_the_line_then_unrelated_issues_on_stdout(tmp_path: 
     assert {path: path.read_bytes() for path in originals} == originals
 
 
+@pytest.mark.integration
 def test_validate_names_a_row_whose_guardian_profile_is_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home = tmp_path / "alternate"
     default = tmp_path / "default"
@@ -261,6 +265,7 @@ def test_cli_rejects_legacy_selectors(capsys: pytest.CaptureFixture[str], option
     assert option in error
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("home_source", ["flag", "default", "session"])
 def test_personalisation_validation_checks_guardians_in_the_selected_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], home_source: str) -> None:
     settings = tmp_path / ".legion/configuration/personalisation.json"
@@ -285,6 +290,7 @@ def test_personalisation_validation_checks_guardians_in_the_selected_home(tmp_pa
     assert any("missing-profile" in line and "profile.md" in line for line in lines)
 
 
+@pytest.mark.integration
 def test_personalisation_validation_refuses_a_linked_guardians_folder(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     settings = tmp_path / ".legion/configuration/personalisation.json"
     settings.parent.mkdir(parents=True)

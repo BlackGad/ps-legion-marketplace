@@ -38,6 +38,7 @@ def registration(home: Path, pid: int, launch: str = "first", guardian: str = "k
     return path
 
 
+@pytest.mark.integration
 def test_observe_reads_six_line_registrations_without_pruning(tmp_path: Path, sleeper: subprocess.Popen[bytes]) -> None:
     live = registration(tmp_path, sleeper.pid)
     dead = registration(tmp_path, 2147483647)
@@ -50,6 +51,7 @@ def test_observe_reads_six_line_registrations_without_pruning(tmp_path: Path, sl
     assert {path: path.read_bytes() for path in before} == before
 
 
+@pytest.mark.integration
 def test_observe_keeps_both_registrations_of_one_guardian_and_require_clear_refuses(tmp_path: Path, sleeper: subprocess.Popen[bytes]) -> None:
     registration(tmp_path, sleeper.pid)
     registration(tmp_path, os.getpid(), "second")
@@ -58,6 +60,7 @@ def test_observe_keeps_both_registrations_of_one_guardian_and_require_clear_refu
         require_clear(tmp_path, guardians=["keeper"], repos=[], channels=[])
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("endpoint", ["source", "destination"])
 def test_require_clear_refuses_a_foreign_guardian_at_either_endpoint(tmp_path: Path, sleeper: subprocess.Popen[bytes], endpoint: str) -> None:
     source, destination = tmp_path / "source", tmp_path / "destination"
@@ -75,6 +78,7 @@ def receiver(home: Path, name: str, pid: int) -> Path:
     return path
 
 
+@pytest.mark.integration
 def test_observe_finds_receiver_pid_files_across_tools(tmp_path: Path, sleeper: subprocess.Popen[bytes]) -> None:
     registration(tmp_path, 2147483647)
     bot = receiver(tmp_path, "bot.pid", sleeper.pid)
@@ -88,6 +92,7 @@ def test_observe_finds_receiver_pid_files_across_tools(tmp_path: Path, sleeper: 
     assert str(failure.value) == f"{bot} names live process {sleeper.pid}. Close that receiver, or delete the file if none runs."
 
 
+@pytest.mark.integration
 def test_reused_receiver_pid_still_refuses(tmp_path: Path, sleeper: subprocess.Popen[bytes]) -> None:
     path = receiver(tmp_path, "bridge.pid", sleeper.pid)
     os.utime(path, (1, 1))
@@ -96,6 +101,7 @@ def test_reused_receiver_pid_still_refuses(tmp_path: Path, sleeper: subprocess.P
     assert str(failure.value) == f"{path} names live process {sleeper.pid}. Close that receiver, or delete the file if none runs."
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("problem", ["permission", "partial", "link"])
 def test_unreadable_or_linked_registration_refuses(tmp_path: Path, sleeper: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch, problem: str) -> None:
     path = registration(tmp_path, sleeper.pid)
@@ -129,6 +135,7 @@ def test_unreadable_or_linked_registration_refuses(tmp_path: Path, sleeper: subp
             path.rmdir() if sys.platform == "win32" else path.unlink()
 
 
+@pytest.mark.integration
 def test_vanishing_registration_is_not_awake(tmp_path: Path, sleeper: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch) -> None:
     path = registration(tmp_path, sleeper.pid)
     read_text = Path.read_text
@@ -143,6 +150,7 @@ def test_vanishing_registration_is_not_awake(tmp_path: Path, sleeper: subprocess
     assert not path.exists()
 
 
+@pytest.mark.integration
 def test_require_no_update_refuses_on_worker_lock_or_global_stop(tmp_path: Path) -> None:
     lock = run_folder(tmp_path) / "self-update.lock"
     script = "import sys; from filelock import FileLock\nwith FileLock(sys.argv[1]):\n print('locked', flush=True); sys.stdin.read(1)"

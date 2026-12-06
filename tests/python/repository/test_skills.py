@@ -23,6 +23,7 @@ def test_reference_lists_bundled_skills() -> None:
     assert listed == {path.parent.name for path in SKILLS.glob("*/SKILL.md")}
 
 
+@pytest.mark.integration
 def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
     git = shutil.which("git")
     assert git is not None
