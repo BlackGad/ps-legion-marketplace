@@ -293,7 +293,7 @@ def _finish_guest(guest: _contained_run.Guest, request: _contained_run.RecordedR
         failure = error
     reusable = succeeded and failure is None
     with guest.receive(bundle, clean=reusable) as result:
-        guest.collect(request, result)
+        result.publish_outputs(guest.target.worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"])
         if failure is not None:
             raise failure
         if bundle:

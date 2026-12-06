@@ -153,6 +153,17 @@ class Result:
     folder: Path
     metadata: dict[str, object] | None
 
+    def publish_outputs(self, worktree: Path, *, report: str, fallback: str, stdout: str, log: str | None = None, id: str | None = None) -> None:
+        outputs = {"report.md": report}
+        if fallback not in (report, stdout):
+            outputs["report.md.last.md"] = fallback
+        if log is not None:
+            outputs.update({name: log + suffix for name, suffix in STREAM_FILES.items()})
+        for name, destination in outputs.items():
+            source = self.folder / name
+            if source.is_file():
+                publish_file(source, Path(destination), root=worktree, id=id)
+
 
 def _unlink_readonly(root: Path, function: Callable[..., object], name: str, error: BaseException) -> None:
     # A Git object can be read-only on Windows. Only retry an unlinked regular file in this scratch tree.
@@ -347,14 +358,7 @@ def settle(
 
 def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mapping[str, str], result: Result, import_build: bool) -> None:
     worktree = Path(request["worktree"])
-    outputs = {"report.md": request["report"]}
-    if request["fallback"] not in (request["report"], request["stdout"]):
-        outputs["report.md.last.md"] = request["fallback"]
-    outputs.update({name: request["log"] + suffix for name, suffix in STREAM_FILES.items()})
-    for name, destination in outputs.items():
-        source = result.folder / name
-        if source.is_file():
-            publish_file(source, Path(destination), root=worktree, id=id)
+    result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], log=request["log"], id=id)
     bundle = result.folder / RESULT_BUNDLE
     if mode == "build" and import_build and bundle.is_file():
         import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle)

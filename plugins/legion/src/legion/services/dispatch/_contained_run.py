@@ -172,15 +172,6 @@ class Guest:
             raise SecurityError("the Contained build could not create its Git bundle")
         return True
 
-    def collect(self, request: RecordedRequest, result: _exchange.Result) -> None:
-        files = {"report.md": request["report"]}
-        if request["fallback"] not in (request["report"], request["stdout"]):
-            files["report.md.last.md"] = request["fallback"]
-        for name, destination in files.items():
-            source = result.folder / name
-            if source.is_file():
-                _exchange.publish_file(source, Path(destination), root=self.target.worktree)
-
     def helper(self, action: str, *args: str, user: str = GUEST_USER, interactive: bool = False) -> list[str]:
         flags = ["--interactive"] if interactive else []
         return self.owner.docker_command("exec", *flags, "--user", user, self.id, "python3", "-I", GUEST_HELPER, action, self.paths.token, *args)
