@@ -49,15 +49,28 @@ def load_descriptors[Descriptor: BaseModel](model: type[Descriptor], file_name: 
     return [model.model_validate_json(path.read_text(encoding="utf-8")) for path in paths]
 
 
+# The tools a worker runs; Copilot runs on this machine only for now.
+REMOTE_TOOLS = ("claude", "codex")
+
+
 def _reference_issues(settings: PersonalisationSettings, tools: list[ToolDescriptor], channel_kinds: list[ChannelDescriptor]) -> list[str]:
     issues: list[str] = []
     tool_ids = [tool.id for tool in tools]
     ids: list[str] = []
+    worker_ids: list[str] = []
+    for worker in settings.workers or []:
+        if worker.id in worker_ids:
+            issues.append(f"workers: duplicate id '{worker.id}'")
+        worker_ids.append(worker.id)
     for agent in settings.agents:
         if agent.id in ids:
             issues.append(f"agents: duplicate id '{agent.id}'")
         if agent.tool not in tool_ids:
             issues.append(f"agents: unknown tool '{agent.tool}'")
+        if agent.worker is not None and agent.worker not in worker_ids:
+            issues.append(f"agents: account '{agent.id}' names unknown worker '{agent.worker}'")
+        if agent.worker is not None and agent.tool not in REMOTE_TOOLS:
+            issues.append(f"agents: account '{agent.id}' cannot run on a worker; tool '{agent.tool}' runs on this machine only")
         ids.append(agent.id)
     channel_ids: list[str] = []
     owners: dict[tuple[str, str], str] = {}

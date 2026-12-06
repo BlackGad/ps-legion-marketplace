@@ -1,0 +1,201 @@
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from ssh_fake import ECHO_LEGION, Workers
+
+from legion.services.workers import (
+    WorkerError,
+    check_config,
+    connect,
+    run,
+)
+from legion.services.workers._ssh import environment
+
+MARKER = "synthetic-secret-value"
+# Nothing in Legion's own options overrides these, so any value is refused.
+REFUSED = [
+    (f"setenv TOKEN={MARKER}", "SetEnv"),
+    ("sendenv TOKEN", "SendEnv"),
+    (f"localcommand echo {MARKER}", "LocalCommand"),
+]
+# The fixed options override these in the effective config, so the config check accepts them.
+OVERRIDDEN = [
+    "forwardagent yes",
+    "forwardx11 yes",
+    "localforward 8080 internal.invalid:80",
+    "remoteforward 8080 internal.invalid:80",
+    "dynamicforward 1080",
+    "controlmaster auto",
+    f"controlpath /tmp/{MARKER}",
+    "controlpath no",
+    "permitlocalcommand yes",
+    f"remotecommand echo {MARKER}",
+    "updatehostkeys yes",
+]
+# What an ssh that ignored Legion's options would print: each value must be the setting's own accepted one.
+NOT_OVERRIDDEN = [
+    ("forwardagent yes", "ForwardAgent"),
+    ("forwardx11 yes", "ForwardX11"),
+    ("localforward 8080 internal.invalid:80", "LocalForward"),
+    ("remoteforward 8080 internal.invalid:80", "RemoteForward"),
+    ("dynamicforward 1080", "DynamicForward"),
+    ("controlmaster auto", "ControlMaster"),
+    (f"controlpath /tmp/{MARKER}", "ControlPath"),
+    ("controlpath no", "ControlPath"),
+    ("permitlocalcommand yes", "PermitLocalCommand"),
+    (f"remotecommand echo {MARKER}", "RemoteCommand"),
+    ("updatehostkeys true", "UpdateHostKeys"),
+]
+
+
+@pytest.fixture
+def workers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Workers:
+    fake = Workers(tmp_path)
+    fake.on_path(monkeypatch)
+    fake.add("build-box")
+    return fake
+
+
+@pytest.mark.parametrize(("line", "setting"), REFUSED)
+def test_a_refused_config_setting_is_named_and_its_value_never_shown(workers: Workers, line: str, setting: str) -> None:
+    workers.configure("build-box", line)
+    with pytest.raises(WorkerError) as error:
+        run("build-box", "hello", "1", timeout=30)
+    assert str(error.value) == f"worker build-box: your SSH config sets {setting} for this host; remove it for Host build-box."
+    assert MARKER not in str(error.value)
+    assert workers.remote_calls() == []
+
+
+@pytest.mark.parametrize(("line", "setting"), NOT_OVERRIDDEN)
+def test_each_setting_must_show_its_own_accepted_value(workers: Workers, line: str, setting: str) -> None:
+    workers.mark("ignore-overrides")
+    workers.configure("build-box", line)
+    with pytest.raises(WorkerError) as error:
+        check_config("build-box")
+    assert str(error.value) == f"worker build-box: your SSH config sets {setting} for this host; remove it for Host build-box."
+    assert MARKER not in str(error.value)
+
+
+@pytest.mark.parametrize("line", OVERRIDDEN)
+def test_a_setting_that_the_fixed_options_override_passes_the_check(workers: Workers, line: str) -> None:
+    workers.configure("build-box", line)
+    check_config("build-box")
+
+
+def test_a_default_config_passes_the_check_with_the_fixed_options(workers: Workers) -> None:
+    check_config("build-box")
+    [call] = workers.calls()
+    argv = call["argv"]
+    assert argv[:2] == ["-G", "-T"]
+    assert argv[argv.index("--") :] == ["--", "build-box"]
+    assert {"ControlPath=none", "UpdateHostKeys=no", "ClearAllForwardings=yes"} <= set(argv)
+
+
+@pytest.mark.parametrize("operand", ["", "a b", "a;b", "$(id)", "`id`", "a|b", "-o", "../x", ".hidden", "a\nb", "ünï", "a'b", 'a"b', "a&b"])
+def test_a_bad_operand_is_refused_before_ssh_runs(workers: Workers, operand: str) -> None:
+    with pytest.raises(WorkerError):
+        run("build-box", "hello", operand, timeout=30)
+    with pytest.raises(WorkerError):
+        run("build-box", operand, timeout=30)
+    assert workers.calls() == []
+
+
+@pytest.mark.parametrize("worker", ["Build Box", "build;box", "-box", "", "build-box ; id"])
+def test_a_bad_worker_name_is_refused_before_ssh_runs(workers: Workers, worker: str) -> None:
+    with pytest.raises(WorkerError):
+        run(worker, "hello", timeout=30)
+    assert workers.calls() == []
+
+
+@pytest.mark.usefixtures("workers")
+def test_missing_ssh_client_is_one_plain_line(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(WorkerError, match="ssh is not installed"):
+        run("build-box", "hello", timeout=30)
+
+
+@pytest.mark.integration
+def test_the_line_is_fixed_options_a_separator_and_plain_words(workers: Workers) -> None:
+    reply = run("build-box", "stage", "1", "a" * 32, "b" * 40, stdin=b"data", timeout=30)
+    assert (reply.code, reply.failure) == (0, None)
+    assert json.loads(reply.out) == ["_remote", "stage", "1", "a" * 32, "b" * 40]
+    [argv] = workers.remote_calls()
+    assert argv[0] == "-T"
+    assert argv[argv.index("--") + 1 :][:3] == ["build-box", "legion", "_remote"]
+    assert {"RequestTTY=no", "StrictHostKeyChecking=yes", "BatchMode=yes"} <= set(argv)
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("workers")
+def test_the_interactive_call_is_the_same_line_with_a_terminal() -> None:
+    call = connect("build-box", "signin", "1", "claude-remote", interactive=True)
+    assert call.command[1] == "-t"
+    assert "RequestTTY=force" in call.command
+    assert "RequestTTY=no" not in call.command
+    result = subprocess.run(call.command, env=call.environment, capture_output=True, check=False)
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == ["_remote", "signin", "1", "claude-remote"]
+
+
+@pytest.mark.integration
+def test_the_ssh_child_gets_no_secret_from_the_parent_or_the_config(workers: Workers, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SYNTHETIC_TOKEN", MARKER)
+    monkeypatch.setenv("AWS_MARKER_ACCESS_KEY", MARKER)
+    workers.mark("stderr-build-box.txt", f"warning {MARKER}\n")
+    reply = run("build-box", "hello", "1", timeout=30)
+    assert reply.failure is None
+    calls = workers.calls()
+    assert MARKER not in json.dumps(calls)
+    assert MARKER not in repr(reply)
+    assert "SYNTHETIC_TOKEN" not in calls[-1]["env"]
+
+
+def test_the_local_environment_is_only_what_ssh_needs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SYNTHETIC_TOKEN", MARKER)
+    monkeypatch.setenv("SSH_AUTH_SOCK", "agent-socket")
+    assert {"SYNTHETIC_TOKEN"}.isdisjoint(environment())
+    assert environment()["SSH_AUTH_SOCK"] == "agent-socket"
+    assert set(environment()) <= {"PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "SSH_AUTH_SOCK"}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("marker", "failure"),
+    [("untrusted-build-box", "host key not trusted"), ("down-build-box", "cannot connect"), ("drop-request-hello", "cannot connect")],
+)
+def test_a_connection_failure_is_classified_and_its_text_dropped(workers: Workers, marker: str, failure: str) -> None:
+    workers.mark(marker)
+    reply = run("build-box", "hello", "1", timeout=30)
+    assert (reply.code, reply.out, reply.failure) == (255, b"", failure)
+
+
+@pytest.mark.integration
+def test_missing_legion_on_the_worker_is_classified(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = Workers(tmp_path)
+    fake.on_path(monkeypatch)
+    fake.add("bare-box", legion=None)
+    reply = run("bare-box", "hello", "1", timeout=30)
+    assert reply.failure == "legion not found"
+
+
+@pytest.mark.integration
+def test_an_exit_code_from_the_worker_is_its_own_reply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = Workers(tmp_path)
+    fake.on_path(monkeypatch)
+    fake.add("build-box", legion=ECHO_LEGION + "sys.exit(3)\n")
+    reply = run("build-box", "hello", "1", timeout=30)
+    assert (reply.code, reply.failure) == (3, None)
+    assert json.loads(reply.out) == ["_remote", "hello", "1"]
+
+
+@pytest.mark.integration
+def test_a_dropped_reply_keeps_the_side_effect_on_the_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = Workers(tmp_path)
+    fake.on_path(monkeypatch)
+    home = fake.add("build-box", legion="import sys\nfrom pathlib import Path\nPath('marker').write_text('done')\nprint('reply')\n")
+    fake.mark("drop-reply-start")
+    reply = run("build-box", "start", "1", timeout=30)
+    assert (reply.out, reply.failure) == (b"", "cannot connect")
+    assert (home / "marker").read_text(encoding="utf-8") == "done"
