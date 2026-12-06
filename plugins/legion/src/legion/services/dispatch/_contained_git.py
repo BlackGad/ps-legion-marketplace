@@ -12,12 +12,11 @@ from typing import NoReturn
 
 from legion.core import _home
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._exchange_archive import MAX_BUNDLE_BYTES, RESULT_BRANCH
+from legion.core._exchange_archive import MAX_BUNDLE_BYTES, RESULT_BRANCH, RESULT_BUNDLE
 from legion.core._run import hidden_creation_flags
 from legion.services.dispatch._journal import DispatchError
 
 RESULT_REF = f"refs/heads/{RESULT_BRANCH}"
-RESULT_BUNDLE = "result.bundle"
 _GIT_CONFIG_ENV = {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"}
 
 

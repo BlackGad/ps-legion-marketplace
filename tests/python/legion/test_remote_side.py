@@ -41,9 +41,8 @@ def remote(home: Path, verb: str, *operands: str, protocol: str = PROTOCOL, stdi
 
 
 @pytest.fixture
-def worker_home(tmp_path: Path) -> Path:
-    if _lifetime.administrator():
-        pytest.skip("worker success requires an unelevated login")
+def worker_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(_lifetime, "administrator", lambda: False)
     return tmp_path
 
 
@@ -83,13 +82,30 @@ def test_every_verb_checks_operands_and_protocol(worker_home: Path, identity: st
         assert (result.exit_code, result.stdout.strip()) == (2, "worker identity does not match")
 
 
-@pytest.mark.skipif(not _lifetime.administrator(), reason="requires an elevated login for the actual OS boundary")
+def test_new_protocol_takes_precedence_over_a_changed_operand_count(worker_home: Path) -> None:
+    result = remote(worker_home, "stage", "b" * 32, TOKEN, protocol="2")
+    assert (result.exit_code, result.stdout.strip()) == (2, "exchange protocol 2 expected, worker speaks 1; update Legion on the side that is older.")
+    assert not (worker_home / ".legion").exists()
+
+
 @pytest.mark.parametrize("verb", OPERANDS)
-def test_every_verb_refuses_elevated_logins(tmp_path: Path, verb: str) -> None:
+def test_every_verb_refuses_elevated_logins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verb: str) -> None:
+    monkeypatch.setattr(_lifetime, "administrator", lambda: True)
     operands = ("c" * 32, *OPERANDS[verb]) if OPERANDS[verb] else ()
     result = remote(tmp_path, verb, *operands)
     assert (result.exit_code, result.stdout.strip()) == (2, "Legion does not run as an administrator on a worker; use a dedicated login.")
     assert not (tmp_path / ".legion").exists()
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_account_add_names_a_missing_worker_program(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+    empty_bin = worker_home / "bin"
+    empty_bin.mkdir()
+    monkeypatch.chdir(empty_bin)
+    monkeypatch.setenv("PATH", str(empty_bin))
+    result = remote(worker_home, "account-add", identity, ACCOUNT, tool)
+    assert (result.exit_code, result.stdout.strip()) == (2, f"the {tool} program is not installed on this worker")
+    assert not (worker_home / ".legion/agents" / ACCOUNT).exists()
 
 
 @pytest.mark.parametrize(
@@ -184,7 +200,7 @@ def test_stage_builds_a_shallow_checkout_and_discard_repeats(worker_home: Path, 
         assert stat.S_IMODE(root.stat().st_mode) == 0o700
     assert (root / "repo/source.txt").read_text(encoding="ascii") == "current"
     assert (root / "inbox/file.txt").read_bytes() == b"attachment"
-    assert subprocess.check_output([executable, "-C", str(root / "repo"), "log", "--format=%H"], text=True).splitlines() == [commit]
+    assert subprocess.check_output([executable, "-c", "core.longpaths=true", "-C", str(root / "repo"), "log", "--format=%H"], text=True).splitlines() == [commit]
     assert remote(worker_home, "state", identity, TOKEN).stdout.strip() == "staged"
     assert remote(worker_home, "stage", identity, TOKEN, commit, stdin=payload).stdout.strip() == "worker run folder already exists"
     assert remote(worker_home, "discard", identity, TOKEN).stdout.strip() == "discarded"
@@ -195,9 +211,29 @@ def test_stage_builds_a_shallow_checkout_and_discard_repeats(worker_home: Path, 
 @pytest.mark.integration
 def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workers = Workers(worker_home)
-    home = workers.add("build-box", legion="import sys\nsys.path.pop(0)\nfrom legion.cli import main\nmain()\n")
+    home = workers.add(
+        "build-box",
+        legion=(
+            "import os, sys\n"
+            "sys.path.pop(0)\n"
+            "from legion.cli import main\n"
+            "from legion.services.workers import _lifetime\n"
+            "_lifetime.administrator = lambda: False\n"
+            "temp = os.path.abspath('login-temp')\n"
+            "os.makedirs(temp, exist_ok=True)\n"
+            "os.environ.update(TEMP=temp, TMP=temp, TMPDIR=temp, OPENAI_API_KEY='fixture-key', GIT_DIR='fixture-hook')\n"
+            "main()\n"
+        ),
+    )
     fake = home.parent / "stock.py"
-    fake.write_text("import json, os, sys\nprint(json.dumps([os.environ['CODEX_HOME'], sys.argv[1:], sys.stdin.read()]))\n", encoding="utf-8")
+    fake.write_text(
+        "import json, os, sys\n"
+        "reply = [os.environ['CODEX_HOME'], sys.argv[1:], sys.stdin.read()]\n"
+        "if sys.argv[1:]:\n"
+        "    reply += [os.getcwd(), *(os.environ.get(name) for name in ('GH_CONFIG_DIR', 'TMPDIR', 'OPENAI_API_KEY', 'GIT_DIR'))]\n"
+        "print(json.dumps(reply))\n",
+        encoding="utf-8",
+    )
     worker_bin = home.parent / "bin"
     if sys.platform == "win32":
         windows_executable(worker_bin / "codex.exe", [sys.executable, str(fake)])
@@ -221,7 +257,13 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
     folder = home / ".legion/agents" / ACCOUNT
     assert json.loads(call("account")) == {"state": "ok", "tool": "codex"}
     assert json.loads(call("signin", stdin=b"sign in")) == [str(folder), [], "sign in"]
-    assert json.loads(call("probe", stdin=b"request")) == [str(folder), ["app-server", "--listen", "stdio://"], "request"]
+    config, args, request, cwd, gh_config, login_temp, auth, hook = json.loads(call("probe", stdin=b"request"))
+    assert (config, args, request) == (str(folder), ["app-server", "--listen", "stdio://"], "request")
+    assert Path(cwd).parent.resolve() == (home / "login-temp").resolve()
+    assert gh_config == cwd
+    assert login_temp == str(home / "login-temp")
+    assert (auth, hook) == (None, None)
+    assert not Path(cwd).exists()
     assert call("account-remove").strip() == b"removed"
     assert call("account-remove").startswith(b"skip: account remove ")
     assert folder.is_dir()
