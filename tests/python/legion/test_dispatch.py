@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import psutil
 import pytest
@@ -866,7 +866,51 @@ def test_start_failure_leaves_snapshot_for_terminal_close(dispatch: DispatchBenc
     assert not snapshot.exists()
 
 
-@pytest.mark.parametrize("component", ["inbox", "leaf", "hardlink", "absent"])
+def test_attachment_snapshot_accepts_an_aliased_legion_home(dispatch: DispatchBench, tmp_path: Path) -> None:
+    alias = tmp_path / "redirected-home"
+    if sys.platform == "win32":
+        _winapi.CreateJunction(str(dispatch.home), str(alias))
+    else:
+        attachment_symlink(alias, dispatch.home, directory=True)
+    source = tmp_path / "input.txt"
+    source.write_bytes(b"attachment")
+    try:
+        start(alias, Request(**dispatch.arguments("aliased", attachments=[source])), codex_thread=SESSION)
+        assert dispatch.wait("aliased").returncode == 0
+        (snapshot,) = dispatch.snapshots()
+        assert (snapshot / "inbox/input.txt").read_bytes() == b"attachment"
+        assert close_run(alias, "aliased", codex_thread=SESSION) == "closed: dispatch aliased"
+        assert not snapshot.exists()
+    finally:
+        if sys.platform == "win32":
+            alias.rmdir()
+        else:
+            alias.unlink()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the private directory mode depends on the Python version on Windows")
+def test_attachment_requires_windows_python_with_private_directory_support(
+    dispatch: DispatchBench,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Version(NamedTuple):
+        major: int
+        minor: int
+        micro: int
+        releaselevel: str
+        serial: int
+
+    source = tmp_path / "input.txt"
+    source.touch()
+    monkeypatch.setattr(sys, "version_info", Version(3, 12, 3, "final", 0))
+    with pytest.raises(DispatchError, match=r"^Attachments on Windows need Python 3\.12\.4 or later; update legion's Python\.$"):
+        dispatch.admit("old-python", attachments=[source])
+    assert not dispatch.snapshots()
+    assert _journal.get(dispatch.home, "old-python") is None
+
+
+@pytest.mark.parametrize("component", ["inbox", "leaf", "hardlink", "subfolder", "absent"])
 def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dispatch: DispatchBench, tmp_path: Path, component: str) -> None:
     source = tmp_path / "input.txt"
     source.write_bytes(b"original")
@@ -876,6 +920,7 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
     inbox = snapshot / "inbox"
     saved = snapshot.with_name("saved-inbox")
     leaf = inbox / source.name
+    leftover = inbox / "scratch" / "leftover.txt"
     if os.name != "nt":
         inbox.chmod(0o700)
     outside = tmp_path / "unrelated"
@@ -894,6 +939,9 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
             _winapi.CreateJunction(str(outside), str(inbox))
         else:
             attachment_symlink(inbox, outside, directory=True)
+    elif component == "subfolder":
+        leftover.parent.mkdir()
+        leftover.write_bytes(b"keep")
     else:
         leaf.chmod(0o600)
         leaf.unlink()
@@ -901,12 +949,17 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
             attachment_symlink(leaf, target)
         else:
             leaf.hardlink_to(target)
+    can_close = component == "absent" or (component == "hardlink" and os.name != "nt")
     try:
-        if component != "absent":
-            with pytest.raises(DispatchError, match=r"^Could not remove the private attachment inbox\.$"):
+        if can_close:
+            assert close_run(dispatch.home, "first", codex_thread=SESSION) == "closed: dispatch first"
+        else:
+            with pytest.raises(DispatchError, match=r"Remove the leftover files in the run's attachment folder, then close again\.$"):
                 close_run(dispatch.home, "first", codex_thread=SESSION)
         assert target.read_bytes() == b"unrelated"
         assert not target.stat().st_mode & stat.S_IWRITE
+        if component == "subfolder":
+            assert leftover.read_bytes() == b"keep"
     finally:
         if component == "inbox":
             if sys.platform == "win32":
@@ -914,13 +967,17 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
             else:
                 inbox.unlink()
             saved.rename(inbox)
-        elif component in ("leaf", "hardlink"):
+        elif component == "subfolder":
+            leftover.unlink()
+            leftover.parent.rmdir()
+        elif component in ("leaf", "hardlink") and not can_close:
             # On Windows a hard link shares the read-only attribute with its target.
             if component == "hardlink":
                 target.chmod(0o600)
             leaf.unlink()
         target.chmod(0o600)
-    assert close_run(dispatch.home, "first", codex_thread=SESSION) == "closed: dispatch first"
+    if not can_close:
+        assert close_run(dispatch.home, "first", codex_thread=SESSION) == "closed: dispatch first"
     assert not snapshot.exists()
 
 

@@ -8,7 +8,7 @@ import stat
 import subprocess
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
 from pathlib import Path
 from typing import (
@@ -413,6 +413,7 @@ def _reserve_and_spawn(
     guest: GuestPaths | None,
     bound_account: list[str | None],
     check_failure: CheckFailure | None,
+    snapshot: _attachments.Snapshot,
 ) -> Receipt:
     level = project.security_level or "standard"
     key = os.path.normcase(str(request.worktree))
@@ -446,39 +447,38 @@ def _reserve_and_spawn(
         )
     if request.commit != commit:
         launch["requested_commit"] = request.commit
-    with _attachments.stage(home, request.repo, request.worktree, request.attachments) as attachments:
-        launch.update(attachments)
-        # Bind the final decision and reservation against concurrent settings and limit writes.
-        with _settings_io.writer(home):
-            if selected_account(home, request.account) != agent or fingerprint(home, agent) != bound_account:
-                raise _RefusalError("the account changed during admission; dispatch again")
-            if reset := active_block(home, agent):
-                raise _RefusalError(limit_reached_line(agent.id, reset))
-            reading = account_snapshot(home, agent, reason=check_failure)
-            launch["limits"] = reading.model_dump(mode="json")
-            if not _journal.reserve(
-                home,
-                request.id,
-                repo=str(request.repo),
-                worktree=str(request.worktree),
-                worktree_key=key,
-                brief=str(request.brief),
-                task=request.task,
-                report=str(report),
-                stdout=str(stdout),
-                log=str(log),
-                fallback=str(fallback),
-                temp=str(request.worktree / ".legion" / "temp"),
-                account=request.account,
-                tool=agent.tool,
-                model=request.model,
-                mode=request.mode,
-                caller=caller,
-                launch_id=launch_id,
-                expected_minutes=request.expected_minutes,
-                launch=launch,
-            ):
-                raise _RefusalError(f"dispatch {request.id} was already reserved; repeat the call")
+    launch.update(snapshot.metadata)
+    # Bind the final decision and reservation against concurrent settings and limit writes.
+    with _settings_io.writer(home):
+        if selected_account(home, request.account) != agent or fingerprint(home, agent) != bound_account:
+            raise _RefusalError("the account changed during admission; dispatch again")
+        if reset := active_block(home, agent):
+            raise _RefusalError(limit_reached_line(agent.id, reset))
+        reading = account_snapshot(home, agent, reason=check_failure)
+        launch["limits"] = reading.model_dump(mode="json")
+        _journal.reserve(
+            home,
+            request.id,
+            repo=str(request.repo),
+            worktree=str(request.worktree),
+            worktree_key=key,
+            brief=str(request.brief),
+            task=request.task,
+            report=str(report),
+            stdout=str(stdout),
+            log=str(log),
+            fallback=str(fallback),
+            temp=str(request.worktree / ".legion" / "temp"),
+            account=request.account,
+            tool=agent.tool,
+            model=request.model,
+            mode=request.mode,
+            caller=caller,
+            launch_id=launch_id,
+            expected_minutes=request.expected_minutes,
+            launch=launch,
+        )
+        snapshot.reserved = True
     stdin = request.brief if container is None and plan.stdin == "brief" else None
     pid = _spawn(home, request, stdin=stdin, stdout=stdout, log=log)
     return Receipt(
@@ -495,7 +495,7 @@ def _reserve_and_spawn(
         limits=reading,
         guest_check_pending=guest is not None,
         skip=False,
-        warning=attachments.get("attachment_warning"),
+        warning=snapshot.metadata.get("attachment_warning"),
     )
 
 
@@ -572,58 +572,75 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None) -> tuple[R
         guest = GuestPaths(uuid4().hex) if level == "contained" else None
         if row := _journal.get(home, request.id):
             return request, _repeat(request, row, level)
-        try:
-            agent = selected_account(home, request.account)
-            if agent is None:
-                raise _RefusalError(f"unknown account '{request.account}'")
-            bound_account = fingerprint(home, agent)
-            if request.resume and (prior := _journal.get(home, request.resume)):
-                session = prior["session_id"]
-            plan = _plan(agent, request, session, guest)
-            if level == "standard":
-                _require_repository(request.repo)
-                _require_active_dispatch(home, request.repo, codex_thread, launch_id)
-                _check_worktree_identity(request)
-                _check_standard_target(home, agent)
-                _check_resume(home, request, session, bound_account, level)
-                check_failure = check_account(home, agent).reason
-        except (DispatchError, SecurityError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, OSError, ValueError) as error:
-            preflight_error = error
-        if level == "contained" and preflight_error is None and agent is not None:
-            _require_active_dispatch(home, request.repo, codex_thread, launch_id)
-            container = _preflight_contained(home, request, agent)
-        with dispatch_lock(home):
-            project = _security.project_settings(request.repo)
-            current_level = project.security_level or "standard"
-            if row := _journal.get(home, request.id):
-                return request, _repeat(request, row, current_level)
-            if current_level != level:
-                raise _RefusalError("the repository security level changed during admission; dispatch again")
-            if preflight_error is not None:
-                raise preflight_error
-            assert plan is not None
-            assert agent is not None
-            assert bound_account is not None
-            _require_repository(request.repo)
-            with _lease.guard(request.repo):
-                _require_active_dispatch(home, request.repo, codex_thread, launch_id)
-                if container is None:
+        # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
+        with ExitStack() as staged:
+            try:
+                agent = selected_account(home, request.account)
+                if agent is None:
+                    raise _RefusalError(f"unknown account '{request.account}'")
+                bound_account = fingerprint(home, agent)
+                if request.resume and (prior := _journal.get(home, request.resume)):
+                    session = prior["session_id"]
+                plan = _plan(agent, request, session, guest)
+                if level == "standard":
+                    _require_repository(request.repo)
+                    _require_active_dispatch(home, request.repo, codex_thread, launch_id)
+                    _check_worktree_identity(request)
                     _check_standard_target(home, agent)
-                launch = read_guardian_launch(home, launch_id)
-                return request, _reserve_and_spawn(
-                    home,
-                    request,
-                    agent,
-                    plan,
-                    session,
-                    launch_id,
-                    launch.guardian if launch else "",
-                    project,
-                    container,
-                    guest,
-                    bound_account,
-                    check_failure,
-                )
+                    _check_resume(home, request, session, bound_account, level)
+                    check_failure = check_account(home, agent).reason
+                else:
+                    _require_active_dispatch(home, request.repo, codex_thread, launch_id)
+                    container = _preflight_contained(home, request, agent)
+                snapshot = staged.enter_context(_attachments.stage(home, request.repo, request.worktree, request.attachments))
+            except (
+                DispatchError,
+                _attachments.AttachmentError,
+                SecurityError,
+                _lease.LeaseError,
+                _guardian_state.GuardianStateError,
+                _settings_io.SettingsError,
+                AccountError,
+                LauncherError,
+                OSError,
+                ValueError,
+            ) as error:
+                preflight_error = error
+                snapshot = None
+            with dispatch_lock(home):
+                project = _security.project_settings(request.repo)
+                current_level = project.security_level or "standard"
+                if row := _journal.get(home, request.id):
+                    return request, _repeat(request, row, current_level)
+                if current_level != level:
+                    raise _RefusalError("the repository security level changed during admission; dispatch again")
+                if preflight_error is not None:
+                    raise preflight_error
+                assert plan is not None
+                assert agent is not None
+                assert bound_account is not None
+                assert snapshot is not None
+                _require_repository(request.repo)
+                with _lease.guard(request.repo):
+                    _require_active_dispatch(home, request.repo, codex_thread, launch_id)
+                    if container is None:
+                        _check_standard_target(home, agent)
+                    launch = read_guardian_launch(home, launch_id)
+                    return request, _reserve_and_spawn(
+                        home,
+                        request,
+                        agent,
+                        plan,
+                        session,
+                        launch_id,
+                        launch.guardian if launch else "",
+                        project,
+                        container,
+                        guest,
+                        bound_account,
+                        check_failure,
+                        snapshot,
+                    )
     except (
         _RefusalError,
         _attachments.AttachmentError,

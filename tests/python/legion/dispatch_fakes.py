@@ -7,6 +7,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 from typing import Any
 from unittest.mock import patch
 
@@ -62,6 +63,24 @@ def reserve(
         claim_seconds=claim_seconds,
         launch=launch,
     )
+
+
+@contextmanager
+def hold_attachment_open(source: Path) -> Iterator[Event]:
+    copying, release = Event(), Event()
+    real_open = builtins.open
+
+    def open_source(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if path == source and not copying.is_set():
+            copying.set()
+            assert release.wait(45), "the test did not release the attachment source"
+        return real_open(path, *args, **kwargs)
+
+    with patch.object(builtins, "open", open_source):
+        try:
+            yield copying
+        finally:
+            release.set()
 
 
 # Replace one external operation during real admission.

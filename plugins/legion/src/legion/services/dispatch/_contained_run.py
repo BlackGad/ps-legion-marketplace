@@ -176,31 +176,31 @@ class Guest:
         flags = ["--interactive"] if interactive else []
         return self.owner.docker_command("exec", *flags, "--user", user, self.id, "python3", "-I", GUEST_HELPER, action, self.paths.token, *args)
 
-    def stage(self, previous: str | None) -> None:
+    def stage(self, home: Path, previous: str | None) -> None:
         print("Preparing the private Contained checkout...", file=sys.stderr, flush=True)
         bundle_path = self.exchange.root / "input.bundle"
         bundle = bundle_path if _contained_git.mirror_bundle(self.target, bundle_path, previous) else None
         command = self.helper("stage", self.target.commit, user="root", interactive=True)
         if self.inbox is None:
             with (self.exchange.root / "input.tar").open("x+b") as archive:
-                self._pack(archive, bundle)
+                self._pack(home, archive, bundle)
                 self.transfer(command, stdin=archive, timeout=900)
             return
         try:
             # Keep attachment-bearing bytes beside the private host inbox for the duration of this transfer.
             with tempfile.TemporaryFile(dir=self.inbox.parent) as archive:
-                self._pack(archive, bundle)
+                self._pack(home, archive, bundle)
                 self._send_attachments(command, archive)
         except (OSError, tarfile.TarError):
             raise _attachments.AttachmentError(DELIVERY_FAILED) from None
 
-    def _pack(self, archive: IO[bytes], bundle: Path | None) -> None:
+    def _pack(self, home: Path, archive: IO[bytes], bundle: Path | None) -> None:
         with tarfile.open(fileobj=archive, mode="w") as outgoing:
             outgoing.add(self.brief, "brief.md")
             if bundle is not None:
                 outgoing.add(bundle, "input.bundle")
             if self.inbox is not None:
-                _attachments.add_to_archive(self.inbox, outgoing)
+                _attachments.add_to_archive(home, self.inbox, outgoing)
         archive.seek(0)
 
     def _send_attachments(self, command: list[str], source: IO[bytes]) -> None:
@@ -354,7 +354,7 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
         verify(owner, container_id, launch["image"], mount, warm=launch["warm_key"])
         _check_tool(owner, container_id, request["tool"])
         guest = Guest(owner, container_id, exchange, target, brief, paths, inbox)
-        guest.stage(previous)
+        guest.stage(home, previous)
         yield guest
         if guest.reusable and not _stop_event.stop_raised(home, launch_id=launch["launch_id"]):
             spawn_detached(

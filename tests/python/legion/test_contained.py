@@ -9,6 +9,7 @@ import sys
 import tarfile
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import psutil
 import pytest
 from click.testing import CliRunner
 from container_fakes import Containers
-from dispatch_fakes import reserve
+from dispatch_fakes import hold_attachment_open, reserve
 from launcher_fakes import only_on_path
 from pydantic import ValidationError
 from test_dispatch import (
@@ -37,6 +38,7 @@ from legion.services.accounts._launch import run_account_result
 from legion.services.accounts._launchers import LauncherError
 from legion.core._settings_models import Agent, ProjectSettings
 from legion.services.dispatch import (
+    DispatchError,
     _attachments,
     _contained,
     _contained_up,
@@ -617,6 +619,40 @@ def test_contained_build_with_no_commit_collects_report_without_import(dispatch:
     assert (dispatch.temp / "boxed.md").is_file()
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
     assert not any("bundle" in call for call in containers.calls())
+
+
+@pytest.mark.parametrize(("level", "changed"), [("standard", False), ("standard", True), ("contained", False)])
+@pytest.mark.usefixtures("containers")
+def test_attachment_copy_allows_competing_admission(
+    dispatch: DispatchBench,
+    tmp_path: Path,
+    level: str,
+    changed: bool,
+) -> None:
+    account = configure_guest(dispatch).id if level == "contained" else "claude-a"
+    source = tmp_path / "input.txt"
+    source.write_bytes(b"original")
+    winner_source = source
+    if changed:
+        winner_source = tmp_path / "different.txt"
+        winner_source.touch()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with hold_attachment_open(source) as copying:
+            pending = executor.submit(dispatch.admit, "same", account=account, attachments=[source])
+            assert copying.wait(20)
+            # A new reservation on this repository needs both admission locks.
+            winner = dispatch.admit("same", account=account, attachments=[winner_source])
+            assert not winner.skip
+        if changed:
+            with pytest.raises(DispatchError, match="exists with other inputs"):
+                pending.result(timeout=30)
+        else:
+            assert pending.result(timeout=30).skip
+    (snapshot,) = dispatch.snapshots()
+    assert [path.name for path in (snapshot / "inbox").iterdir()] == [winner_source.name]
+    assert dispatch.wait("same", CONTAINED_WAIT).returncode == 0
+    assert close_run(dispatch.home, "same", codex_thread=SESSION) == "closed: dispatch same"
+    assert not dispatch.snapshots()
 
 
 def test_contained_build_delivers_attachment_snapshot(

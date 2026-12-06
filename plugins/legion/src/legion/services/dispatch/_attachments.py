@@ -10,6 +10,7 @@ import tarfile
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 from uuid import uuid4
@@ -27,11 +28,17 @@ _CHUNK_BYTES = 1024**2
 PROGRESS_SECONDS = 3
 _DIRECTORY = re.compile(r"attachments-[a-f0-9]{32}")
 _PREPARE_FAILED = "Could not prepare the private attachment inbox outside the repository."
-_CLEANUP_FAILED = "Could not remove the private attachment inbox."
+_CLEANUP_FAILED = "Could not remove the private attachment inbox. Remove the leftover files in the run's attachment folder, then close again."
 
 
 class AttachmentError(Exception):
     pass
+
+
+@dataclass
+class Snapshot:
+    metadata: dict[str, str] = field(default_factory=dict)
+    reserved: bool = False
 
 
 def identity(sources: list[Path]) -> str | None:
@@ -70,11 +77,11 @@ def _progress(deadline: float) -> float:
 
 
 @contextmanager
-def _open_regular(source: Path, error: str) -> Iterator[tuple[IO[bytes], int]]:
+def _open_regular(source: Path, error: str, *, stop_root: Path | None = None) -> Iterator[tuple[IO[bytes], int]]:
     with ExitStack() as handles:
         try:
-            anchor = Path(source.anchor)
-            if _home.is_reparse(anchor) or not _home.owner_path_safe(source, anchor):
+            root = Path(source.anchor) if stop_root is None else stop_root
+            if (stop_root is None and _home.is_reparse(root)) or not _home.owner_path_safe(source, root):
                 raise AttachmentError(error)
             original = source.lstat()
             if not _regular(original):
@@ -109,8 +116,7 @@ def _checked_root(home: Path, repo: Path, worktree: Path, name: object, error: s
         raise AttachmentError(error)
     root = _home.full_path(_home.run_folder(home) / name)
     try:
-        anchor = Path(root.anchor)
-        if _home.is_reparse(anchor) or not _home.owner_path_safe(root / INBOX, anchor):
+        if not _home.owner_path_safe(root / INBOX, home):
             raise AttachmentError(error)
         resolved = _home.resolve_directory(root)
         if any(_home.is_under(resolved, _home.resolve_directory(checkout), allow_equal=True) for checkout in (repo, worktree)):
@@ -141,7 +147,11 @@ def remove(home: Path, repo: Path, worktree: Path, name: object) -> None:
         if inbox.exists():
             entries = list(inbox.iterdir())
             for entry in entries:
-                if _home.is_reparse(entry) or not _regular(entry.lstat()):
+                if _home.is_reparse(entry):
+                    raise AttachmentError(_CLEANUP_FAILED)
+                info = entry.lstat()
+                # Unlinking a POSIX hard link leaves the other names and the file mode alone.
+                if not stat.S_ISREG(info.st_mode) or (os.name == "nt" and info.st_nlink != 1):
                     raise AttachmentError(_CLEANUP_FAILED)
             if os.name != "nt":
                 inbox.chmod(0o700)
@@ -156,27 +166,29 @@ def remove(home: Path, repo: Path, worktree: Path, name: object) -> None:
 
 
 @contextmanager
-def stage(home: Path, repo: Path, worktree: Path, sources: list[Path]) -> Iterator[dict[str, str]]:
+def stage(home: Path, repo: Path, worktree: Path, sources: list[Path]) -> Iterator[Snapshot]:
+    snapshot = Snapshot()
     fingerprint = identity(sources)
     if fingerprint is None:
-        yield {}
+        yield snapshot
         return
+    # Earlier Windows Python versions ignore the owner-private directory mode.
+    if os.name == "nt" and sys.version_info < (3, 12, 4):
+        raise AttachmentError("Attachments on Windows need Python 3.12.4 or later; update legion's Python.")
     name = f"attachments-{uuid4().hex}"
     root = _checked_root(home, repo, worktree, name, _PREPARE_FAILED)
     try:
-        # Earlier Windows Python versions ignore the owner-private directory mode.
-        if os.name == "nt" and sys.version_info < (3, 12, 4):
-            raise AttachmentError(_PREPARE_FAILED)
-        root.mkdir(mode=0o700)
+        root.mkdir(mode=0o700, parents=True)
     except OSError:
         raise AttachmentError(_PREPARE_FAILED) from None
     try:
         metadata = _populate(root / INBOX, sources)
-        yield {"attachment_identity": fingerprint, "attachment_directory": name, **metadata}
-    except BaseException:
-        with suppress(AttachmentError):
-            remove(home, repo, worktree, name)
-        raise
+        snapshot.metadata = {"attachment_identity": fingerprint, "attachment_directory": name, **metadata}
+        yield snapshot
+    finally:
+        if not snapshot.reserved:
+            with suppress(AttachmentError):
+                remove(home, repo, worktree, name)
 
 
 def _populate(inbox: Path, sources: list[Path]) -> dict[str, str]:
@@ -217,7 +229,7 @@ class _ArchiveReader:
         return block
 
 
-def add_to_archive(inbox: Path, archive: tarfile.TarFile) -> None:
+def add_to_archive(home: Path, inbox: Path, archive: tarfile.TarFile) -> None:
     print("Packing attachments for the Contained member...", file=sys.stderr, flush=True)
     progress_at = time.monotonic() + PROGRESS_SECONDS
     seen: set[str] = set()
@@ -226,7 +238,7 @@ def add_to_archive(inbox: Path, archive: tarfile.TarFile) -> None:
         if not portable_name(path.name) or name in seen:
             raise AttachmentError(DELIVERY_FAILED)
         seen.add(name)
-        with _open_regular(path, DELIVERY_FAILED) as (source, size):
+        with _open_regular(path, DELIVERY_FAILED, stop_root=home) as (source, size):
             entry = tarfile.TarInfo(f"{INBOX}/{path.name}")
             entry.mode = 0o444
             entry.size = size
