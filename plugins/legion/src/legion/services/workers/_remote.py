@@ -7,6 +7,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Literal
@@ -14,11 +15,12 @@ from uuid import uuid4
 
 from legion.core import _exchange_archive, _home, _settings_io
 from legion.core._attachment_inbox import INBOX
+from legion.core._atomic_write import atomic_write_bytes
 from legion.core._run import _native_command, launch_environment
 from legion.core._settings_models import NAME_PATTERN, Agent
 from legion.services.accounts import _accounts, _launchers
 from legion.services.limits.limit_probes import ARGUMENTS, PROBE_SECONDS, probe_environment
-from legion.services.workers import _lifetime, _ssh
+from legion.services.workers import _lifetime, _ssh, _supervise
 
 _OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
 _HEX_ID = r"[0-9a-f]{32}"
@@ -31,7 +33,7 @@ _PATTERNS = {
     "commit": r"[0-9a-f]{40}|[0-9a-f]{64}",
 }
 _ACCOUNT_VERBS = {"account", "account-add", "account-remove", "signin", "probe"}
-_RUN_VERBS = {"stage", "discard", "state"}
+_RUN_VERBS = {"stage", "start", "state", "result", "stop", "discard", "progress"}
 _OPERANDS = dict(_exchange_archive.VERBS)
 
 
@@ -140,7 +142,49 @@ def _retry_readonly(run: Path, function: Callable[..., object], name: str, error
     path.unlink()
 
 
-def _run_verb(path: Path, verb: str, commit: str | None) -> None:
+def _start(home: Path, path: Path, account: str) -> None:
+    marker = _checked_path(path, path / _supervise.STARTED)
+    if marker.exists():
+        raise RemoteRefusalError("already started")
+    if not _checked_path(path, path / _supervise.STAGED).is_file():
+        raise RemoteRefusalError("worker run is not staged")
+    state, _ = worker_account(home, account)
+    if state != "ok":
+        raise RemoteRefusalError("account is not a stock worker account in its own folder")
+    try:
+        marker.touch(mode=0o600, exist_ok=False)
+    except FileExistsError:
+        raise RemoteRefusalError("already started") from None
+    try:
+        _lifetime.start_detached(
+            [sys.executable, "-I", "-m", "legion.services.workers._remote", str(home), str(path), account],
+            env=_supervise.environment(home),
+        )
+    except _lifetime.BreakawayDeniedError as error:
+        _supervise.seal_failure(path, str(error))
+        raise RemoteRefusalError(str(error)) from None
+    except OSError:
+        reason = "could not start the worker supervisor"
+        _supervise.seal_failure(path, reason)
+        raise RemoteRefusalError(reason) from None
+    print("started")
+
+
+def _stop(path: Path) -> None:
+    state = _supervise.state(path)
+    if state not in {"absent", "finished"}:
+        _checked_path(path, path / _supervise.STOP).touch(mode=0o600, exist_ok=True)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            state = _supervise.state(path)
+            if state in {"absent", "finished", "staged"} or (state == "unknown" and (path / _supervise.SUPERVISOR).exists()):
+                break
+            time.sleep(_supervise.POLL_SECONDS)
+    print("sealed" if state == "finished" else "unknown")
+
+
+def _run_verb(home: Path, path: Path, verb: str, operands: dict[str, str]) -> None:
+    commit = operands.get("commit")
     if verb == "stage" and commit is not None:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
@@ -150,6 +194,10 @@ def _run_verb(path: Path, verb: str, commit: str | None) -> None:
         try:
             _exchange_archive.unpack_input(path, sys.stdin.buffer, launch=True)
             _exchange_archive.build_repository(path, commit, stderr=subprocess.DEVNULL)
+            if sys.platform == "win32":
+                _exchange_archive.git(path / "repo", "config", "--local", "core.longpaths", "true", stderr=subprocess.DEVNULL)
+            (path / "out").mkdir(mode=0o700)
+            atomic_write_bytes(path / _supervise.STAGED, f"{commit}\n".encode("ascii"))
         except (OSError, ValueError, subprocess.CalledProcessError):
             raise RemoteRefusalError("could not stage the worker run") from None
         print("staged")
@@ -157,7 +205,17 @@ def _run_verb(path: Path, verb: str, commit: str | None) -> None:
     if path.exists() and not path.is_dir():
         raise RemoteRefusalError("worker run path is not a directory")
     if verb == "state":
-        print("staged" if path.is_dir() else "absent")
+        print(_supervise.state(path))
+    elif verb == "start":
+        _start(home, path, operands["account"])
+    elif verb == "result":
+        if _supervise.state(path) != "finished":
+            raise RemoteRefusalError("worker result is not sealed")
+        _supervise.write_result(path, sys.stdout.buffer)
+    elif verb == "stop":
+        _stop(path)
+    elif verb == "progress":
+        _supervise.write_progress(path, sys.stdout.buffer)
     elif not path.is_dir():
         print("skip: worker run (already done)")
     else:
@@ -194,7 +252,7 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
         elif verb in _ACCOUNT_VERBS:
             return _account(home, root, verb, operands["account"], operands.get("tool"))
         elif verb in _RUN_VERBS:
-            _run_verb(_checked_path(home, root / operands["token"]), verb, operands.get("commit"))
+            _run_verb(home, _checked_path(home, root / operands["token"]), verb, operands)
         else:
             raise RemoteRefusalError("worker verb is unavailable")
         return 0
@@ -203,3 +261,16 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
     except (_accounts.AccountError, _launchers.LauncherError, _settings_io.SettingsError, OSError, ValueError):
         print("could not complete the worker request")
     return 2
+
+
+if __name__ == "__main__":
+    worker_home, run = map(Path, sys.argv[1:3])
+    try:
+        account_state, verified = worker_account(worker_home, sys.argv[3])
+    except (_settings_io.SettingsError, RemoteRefusalError, OSError, ValueError):
+        verified = None
+        account_state = "mismatch"
+    if account_state != "ok" or verified is None:
+        _supervise.seal_failure(run, "account is not a stock worker account in its own folder")
+    else:
+        _supervise.supervise(worker_home, run, verified)
