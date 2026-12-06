@@ -19,6 +19,9 @@ on:
 
 permissions: {}
 
+env:
+  PYTHON_VERSION: '>=3.12.4,<3.13'
+
 concurrency:
   group: integration-${{ github.event_name }}-${{ inputs.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -35,6 +38,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      # The harness changes HOME and disables Python downloads in child processes.
+      UV_PYTHON_INSTALL_DIR: ${{ github.workspace }}/.legion/temp/python/managed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,7 +98,8 @@ jobs:
         run: |
           args=()
           if [ "$ALLOW_SOURCE_FALLBACK" = true ]; then args+=(--allow-source-fallback); fi
-          python="$(uv python find --no-project 3.12)"
+          uv python install --no-bin "$PYTHON_VERSION"
+          python="$(uv python find --no-project "$PYTHON_VERSION")"
           if command -v cygpath >/dev/null 2>&1; then python="$(cygpath -u "$python")"; fi
           "$python" tests/integration/run.py --out results "${args[@]}"
       - if: always()
@@ -128,7 +135,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          python-version: '3.12'
+          python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: false
       - shell: pwsh
         run: |
@@ -184,8 +191,12 @@ jobs:
           report_paths: results/**/*.xml
           check_name: integration results
           annotate_only: true
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: false
       - id: merge
-        run: python3 tests/integration/merge_benchmarks.py results integration-bench.json
+        run: uv run --no-project python tests/integration/merge_benchmarks.py results integration-bench.json
       - if: hashFiles('integration-bench.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
