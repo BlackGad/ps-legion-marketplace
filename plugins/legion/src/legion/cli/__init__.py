@@ -252,6 +252,7 @@ def _run_lifecycle(
     if intent in ("uninstall", "purge"):
         click.echo("Checking Legion installations...")
     commands = _lifecycle.checked_commands(report_timeout=True) if intent == "update" else nullcontext()
+    applying_update = False
     try:
         with _lifecycle.saved_path(), commands:
             if intent in ("uninstall", "purge"):
@@ -269,9 +270,13 @@ def _run_lifecycle(
                 account_id=account_id,
                 knowledge=knowledge,
             )
+            applying_update = intent == "update" and not dry_run
             code = apply(changes, yes=yes, errors=_lifecycle.ERRORS).exit_code
     except CommandTimeoutError:
-        click.echo("Update failed.", err=True)
+        result = "Update failed."
+        if applying_update:
+            result += " Earlier steps may already be applied. It is safe to run legion update again."
+        click.echo(result, err=True)
         context.exit(1)
     except _lifecycle.ERRORS as error:
         click.echo(" ".join(str(error).split()), err=True)

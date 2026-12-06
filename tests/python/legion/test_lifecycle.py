@@ -1164,7 +1164,7 @@ def test_update_reports_tool_progress(lifecycle: Lifecycle, dry_run: bool) -> No
 
 @pytest.mark.parametrize(
     ("flag", "stall", "command"),
-    [("--dry-run", "marketplace list", "plugin marketplace list"), ("--yes", "plugin remove", "plugin remove")],
+    [("--dry-run", "marketplace list", "plugin marketplace list"), ("--yes", "marketplace remove", "plugin marketplace remove")],
 )
 def test_update_stops_on_a_tool_timeout(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, flag: str, stall: str, command: str) -> None:
     lifecycle.enable("codex")
@@ -1178,13 +1178,19 @@ def test_update_stops_on_a_tool_timeout(lifecycle: Lifecycle, monkeypatch: pytes
     output = lifecycle.invoke_in_child("update", "--source", str(lifecycle.source), flag, answer="", code=1)
     timeout = f"timed out: codex {command}"
     ordered(output, "Checking installed tools for changes...", timeout, "Update failed.")
-    if flag == "--yes":
-        ordered(output, "checked: codex plugin marketplace list --json", timeout)
     assert output.count("timed out: ") == 1
-    assert output.splitlines()[-1] == "Update failed."
     assert " ".join(calls(log)[count:][-1]).startswith(command + " ")
-    lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), lifecycle.version)
     assert read_json(lifecycle.uv)["version"] == lifecycle.version
+    if flag == "--dry-run":
+        assert output.splitlines()[-1] == "Update failed."
+        lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), lifecycle.version)
+    else:
+        ordered(output, "checked: codex plugin remove", timeout)
+        assert output.splitlines()[-1] == "Update failed. Earlier steps may already be applied. It is safe to run legion update again."
+        assert not plugin_root("codex", lifecycle.outlander("codex")).exists()
+        monkeypatch.delenv("FAKE_CLI_STALL")
+        lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes")
+        lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), UPDATED)
 
 
 def test_update_with_a_failed_target(installed_accounts: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
