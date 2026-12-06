@@ -11,8 +11,9 @@ from typing import Any
 
 import anyio
 import pytest
+import test_dispatch
 from cli_runner import run
-from dispatch_fakes import reserve
+from dispatch_fakes import external_dispatch, reserve
 from launcher_fakes import only_on_path, write_executable
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -24,6 +25,7 @@ from strategy_fixtures import (
     seed,
     write_scaffold,
 )
+from test_dispatch import SESSION, DispatchBench
 from test_limits import (
     ACCOUNTS,
     COPILOT_AUTH,
@@ -35,8 +37,10 @@ from test_limits import (
 from legion.core._process import process_started_at
 from legion.core._run import run_command
 from legion.mcp.server import build
+from legion.services.dispatch import _attachments
 
 pytest_plugins = ["status_parity"]
+dispatch = test_dispatch.dispatch
 pytestmark = pytest.mark.integration
 
 
@@ -97,7 +101,11 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert remember["inputSchema"]["properties"]["scope"]["default"] == "repo"
     dispatch = next(tool for tool in tools if tool["name"] == "dispatch")
     assert set(dispatch["inputSchema"]["required"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree"}
-    assert set(dispatch["inputSchema"]["properties"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree", "model", "commit", "resume", "expected_minutes", "task"}
+    assert set(dispatch["inputSchema"]["properties"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree", "model", "commit", "resume", "expected_minutes", "task", "attachments"}
+    attachments = dispatch["inputSchema"]["properties"]["attachments"]
+    assert attachments["type"] == "array"
+    assert attachments["items"]["type"] == "string"
+    assert attachments["default"] == []
     assert dispatch["annotations"] == {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
     close = next(tool for tool in tools if tool["name"] == "dispatch_close")
     assert close["inputSchema"]["required"] == ["id"]
@@ -321,6 +329,85 @@ def test_member_connection_is_harmless(bench: Bench, monkeypatch: pytest.MonkeyP
 
     anyio.run(check)
     assert not list(bench.logs.iterdir())
+
+
+def test_mcp_dispatch_delivers_attachments_and_repeats(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "input file.bin"
+    source.write_bytes(b"\x00\xff\x01")
+    arguments = dispatch.arguments("with-input", attachments=[str(source)])
+    monkeypatch.setattr(_attachments, "WARNING_BYTES", 2)
+    updates: list[tuple[float, float | None, str | None]] = []
+    expected = [(1, None, "Copying attachments..."), (2, None, "Still copying attachments...")]
+
+    async def on_progress(progress: float, total: float | None, message: str | None) -> None:
+        updates.append((progress, total, message))
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(dispatch.home)) as session:
+            result = await session.call_tool("dispatch", arguments, meta={"threadId": SESSION}, progress_callback=on_progress)
+            assert not result.isError, result.content
+            receipt = result.structuredContent
+            assert receipt is not None
+            assert receipt["warning"] == "Warning: attachments exceed 2 bytes in total."
+            assert updates == expected
+            source.unlink()
+            repeat = await session.call_tool("dispatch", arguments, meta={"threadId": SESSION}, progress_callback=on_progress)
+            assert not repeat.isError, repeat.content
+            assert repeat.structuredContent is not None
+            assert repeat.structuredContent["skip"] is True
+            for key in ("id", "report", "warning"):
+                assert repeat.structuredContent[key] == receipt[key]
+            assert updates == expected
+
+    with external_dispatch("slow-source", str(source)):
+        anyio.run(check)
+    assert dispatch.wait("with-input").returncode == 0
+    records = dispatch.member_records()
+    assert len(records) == 1
+    assert records[0]["inbox_files"] == {source.name: ["00ff01", False]}
+
+
+def test_mcp_dispatch_omitted_attachments_match_empty_list(dispatch: DispatchBench) -> None:
+    with dispatch.connect() as connection:
+        receipt = dispatch.start("no-input", connection=connection)
+        repeat = dispatch.start("no-input", attachments=[], connection=connection)
+    assert receipt["warning"] is None
+    assert repeat["skip"] is True
+    assert repeat["id"] == receipt["id"]
+    assert repeat["report"] == receipt["report"]
+    assert dispatch.wait("no-input").returncode == 0
+    records = dispatch.member_records()
+    assert len(records) == 1
+    assert records[0]["inbox"] is None
+
+
+def test_mcp_dispatch_attachment_refusal_hides_source(dispatch: DispatchBench, tmp_path: Path) -> None:
+    source = tmp_path / "private-input.bin"
+    result = dispatch.call("bad-input", attachments=[str(source)])
+    assert result["isError"]
+    assert "Attachment 1 must be a readable regular file" in result["content"][0]["text"]
+    assert source.name not in str(result)
+    assert not dispatch.snapshots()
+    assert not (dispatch.temp / "starts").exists()
+
+
+@pytest.mark.parametrize("caller", ["non-holder", "missing-thread", "member"])
+def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str) -> None:
+    source = tmp_path / "input.txt"
+    source.touch()
+    thread = SESSION
+    if caller == "member":
+        monkeypatch.setenv("LEGION_ROLE", "member")
+        reason = "a member cannot dispatch another member"
+    elif caller == "non-holder":
+        thread = "other-thread"
+        reason = "dispatch requires the overseer lease"
+    else:
+        thread = None
+        reason = "the Codex thread of this call is unknown"
+    dispatch.refuse("not-overseer", reason, thread=thread, attachments=[str(source)])
+    assert not dispatch.snapshots()
+    assert not (dispatch.temp / "starts").exists()
 
 
 def test_member_strategy_reads_match_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

@@ -1,10 +1,15 @@
+import io
 import json
 import os
 import shutil
 import sqlite3
+import stat
+import subprocess
 import sys
+import tarfile
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,7 +17,8 @@ import psutil
 import pytest
 from click.testing import CliRunner
 from container_fakes import Containers
-from dispatch_fakes import reserve
+from dispatch_fakes import hold_attachment_open, reserve
+from launcher_fakes import only_on_path
 from pydantic import ValidationError
 from test_dispatch import (
     BRIEF_TEXT,
@@ -32,10 +38,13 @@ from legion.services.accounts._launch import run_account_result
 from legion.services.accounts._launchers import LauncherError
 from legion.core._settings_models import Agent, ProjectSettings
 from legion.services.dispatch import (
+    DispatchError,
+    _attachments,
     _contained,
     _contained_up,
     _journal,
     _security,
+    close_dispatch as close_run,
 )
 from legion.services.dispatch._security import SecurityError
 from legion.services.installation import _uv_tool
@@ -614,6 +623,226 @@ def test_contained_build_with_no_commit_collects_report_without_import(dispatch:
     assert not any("bundle" in call for call in containers.calls())
 
 
+@pytest.mark.parametrize(("level", "changed"), [("standard", False), ("standard", True), ("contained", False)])
+@pytest.mark.usefixtures("containers")
+def test_attachment_copy_allows_competing_admission(
+    dispatch: DispatchBench,
+    tmp_path: Path,
+    level: str,
+    changed: bool,
+) -> None:
+    account = configure_guest(dispatch).id if level == "contained" else "claude-a"
+    source = tmp_path / "input.txt"
+    source.write_bytes(b"original")
+    winner_source = source
+    if changed:
+        winner_source = tmp_path / "different.txt"
+        winner_source.touch()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with hold_attachment_open(source) as copying:
+            pending = executor.submit(dispatch.admit, "same", account=account, attachments=[source])
+            assert copying.wait(20)
+            # A new reservation on this repository needs both admission locks.
+            winner = dispatch.admit("same", account=account, attachments=[winner_source])
+            assert not winner.skip
+        if changed:
+            with pytest.raises(DispatchError, match="exists with other inputs"):
+                pending.result(timeout=30)
+        else:
+            assert pending.result(timeout=30).skip
+    (snapshot,) = dispatch.snapshots()
+    assert [path.name for path in (snapshot / "inbox").iterdir()] == [winner_source.name]
+    assert dispatch.wait("same", CONTAINED_WAIT).returncode == 0
+    assert close_run(dispatch.home, "same", codex_thread=SESSION) == "closed: dispatch same"
+    assert not dispatch.snapshots()
+
+
+def test_contained_build_delivers_attachment_snapshot(
+    dispatch: DispatchBench,
+    containers: Containers,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configure_guest(dispatch)
+    binary, note = tmp_path / "original.bin", tmp_path / "private note.txt"
+    binary.write_bytes(b"\x00\xff")
+    note.write_bytes(b"private attachment sentinel")
+    monkeypatch.setattr(_attachments, "WARNING_BYTES", 4)
+    before_start, during_stage = (containers.state / name for name in ("hold-before-create", "hold-stage"))
+    before_start.touch()
+    during_stage.touch()
+    try:
+        receipt = dispatch.admit("boxed", account="claude-g", attachments=[binary, note])
+        assert receipt.warning == "Warning: attachments exceed 4 bytes in total."
+        dispatch.wait_for_file(containers.state / "up-entered")
+        binary.write_bytes(b"changed")
+        note.unlink()
+        before_start.unlink()
+        dispatch.wait_for_file(containers.state / "stage-entered")
+        assert not list(dispatch.temp.rglob("input.tar"))
+        log = Path(receipt.log)
+        deadline = time.monotonic() + 30
+        while "Still sending attachments to the Contained member..." not in log.read_text(encoding="utf-8"):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+    finally:
+        before_start.unlink(missing_ok=True)
+        during_stage.unlink(missing_ok=True)
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
+    assert result.returncode == 0, result.stdout
+    member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
+    guest_root = member["workdir"].removesuffix("/repo")
+    assert member["inbox"] == f"{guest_root}/inbox"
+    assert member["inbox_files"] == {binary.name: "00ff", note.name: b"private attachment sentinel".hex()}
+    assert {mount["Destination"]: mount["RW"] for mount in member["mounts"]} == {"/member/account": True}
+    entries = json.loads((containers.state / "stage.json").read_text(encoding="utf-8"))
+    inbox_entries = [entry for entry in entries if entry["name"].startswith("inbox/")]
+    assert sorted((entry["name"], entry["size"]) for entry in inbox_entries) == [("inbox/original.bin", 2), ("inbox/private note.txt", 27)]
+    for entry in inbox_entries:
+        assert (entry["mode"], entry["uid"], entry["gid"], entry["uname"], entry["gname"], entry["pax_headers"]) == (0o444, 0, 0, "", "", {})
+    calls = containers.calls()
+    for action, user in (("stage", "root"), ("cleanup", "member"), ("discard", "root")):
+        (call,) = (call for call in calls if "/opt/legion/guest.py" in call and action in call)
+        assert call[call.index("--user") + 1] == user
+    output = "\n".join(" ".join(call) for call in calls) + log.read_text(encoding="utf-8") + receipt.model_dump_json()
+    assert all(private not in output for private in (str(binary), str(note), binary.name, note.name, "private attachment sentinel"))
+    assert git(dispatch.worktree, "log", "-1", "--format=%s") == "guest result"
+    assert git(dispatch.worktree, "status", "--porcelain") == ""
+    assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
+    assert dispatch.admit("boxed", account="claude-g", attachments=[note, binary]).warning == receipt.warning
+    (snapshot,) = dispatch.snapshots()
+    assert list(snapshot.iterdir()) == [snapshot / "inbox"]
+    assert close_run(dispatch.home, "boxed", codex_thread=SESSION) == "closed: dispatch boxed"
+    assert not snapshot.exists()
+
+
+def test_contained_attachment_transfer_failure_is_sanitized_and_discards_the_archive(
+    dispatch: DispatchBench,
+    containers: Containers,
+    tmp_path: Path,
+) -> None:
+    configure_guest(dispatch)
+    source = tmp_path / "private-source.txt"
+    source.write_text("private attachment sentinel", encoding="utf-8")
+    (containers.state / "fail-stage").write_text(f"{source}: private attachment sentinel", encoding="utf-8")
+    receipt = dispatch.admit("boxed", account="claude-g", attachments=[source])
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
+    assert result.returncode == 1, result.stdout
+    assert "Could not deliver the attachment inbox to the member." in result.stdout
+    output = result.stdout + Path(receipt.log).read_text(encoding="utf-8")
+    assert all(private not in output for private in (str(source), source.name, "private attachment sentinel"))
+    assert not (containers.state / "member.json").exists()
+    assert not list(containers.state.glob("*.container"))
+    assert not list(dispatch.temp.rglob("input.tar"))
+    (snapshot,) = dispatch.snapshots()
+    assert list(snapshot.iterdir()) == [snapshot / "inbox"]
+    assert close_run(dispatch.home, "boxed", codex_thread=SESSION) == "closed: dispatch boxed"
+    assert not snapshot.exists()
+
+
+def guest_input(*members: tuple[tarfile.TarInfo, bytes]) -> bytes:
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w") as archive:
+        for entry, data in ((tarfile.TarInfo("brief.md"), b"brief"), *members):
+            entry.size = len(data)
+            archive.addfile(entry, io.BytesIO(data))
+    return output.getvalue()
+
+
+def run_stock_helper(action: str, root: Path, *args: str, archive: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+    # Use the production handler in a separate process with a disposable equivalent of /work/runs/<token>.
+    driver = "import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])[sys.argv[2]](Path(sys.argv[3]), *sys.argv[4:])"
+    return subprocess.run(
+        [sys.executable, "-I", "-c", driver, str(PLUGIN_ROOT / "containment" / "guest.py"), action, str(root), *args],
+        input=archive,
+        capture_output=True,
+        timeout=20,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "previous"),
+    [
+        ("inbox/../outside.txt", tarfile.REGTYPE, None),
+        ("/inbox/outside.txt", tarfile.REGTYPE, None),
+        ("inbox/subfolder/private.txt", tarfile.REGTYPE, None),
+        ("inbox/CON.txt", tarfile.REGTYPE, None),
+        ("inbox/private.txt", tarfile.SYMTYPE, None),
+        ("inbox/private.txt", tarfile.LNKTYPE, None),
+        ("inbox/private.txt", tarfile.FIFOTYPE, None),
+        ("inbox/private.txt", tarfile.DIRTYPE, None),
+        ("inbox/private.txt", tarfile.REGTYPE, "inbox/private.txt"),
+        ("inbox/PRIVATE.txt", tarfile.REGTYPE, "inbox/private.txt"),
+    ],
+)
+def test_stock_guest_refuses_invalid_attachment_archive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    kind: bytes,
+    previous: str | None,
+) -> None:
+    only_on_path(monkeypatch, tmp_path)
+    entry = tarfile.TarInfo(name)
+    entry.type = kind
+    if kind in (tarfile.SYMTYPE, tarfile.LNKTYPE):
+        entry.linkname = "private link target"
+    members = [] if previous is None else [(tarfile.TarInfo(previous), b"prior bytes")]
+    members.append((entry, b"private attachment sentinel" if kind == tarfile.REGTYPE else b""))
+    result = run_stock_helper("stage", tmp_path / "root", "a" * 40, archive=guest_input(*members))
+    assert result.returncode != 0
+    assert not result.stdout
+    assert result.stderr.decode().strip() == "Could not deliver the attachment inbox to the member."
+    assert not (tmp_path / "root/repo").exists()
+    assert not (tmp_path / "root/outside.txt").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the guest directory and file modes are POSIX")
+def test_stock_guest_marks_attachments_read_only_and_discards_them_before_an_empty_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    commit = "a" * 40
+    fake_git = tmp_path / "git"
+    fake_git.write_text(f"#!/bin/sh\nprintf '%s\\n' '{commit}'\n", encoding="ascii")
+    fake_git.chmod(0o700)
+    only_on_path(monkeypatch, tmp_path)
+    root = tmp_path / "root"
+    result = run_stock_helper("stage", root, commit, archive=guest_input((tarfile.TarInfo("inbox/input.bin"), b"input")))
+    assert result.returncode == 0, result.stderr
+    inbox = root / "inbox"
+    assert stat.S_IMODE(inbox.stat().st_mode) == 0o555
+    entries = list(inbox.iterdir())
+    assert len(entries) == 1
+    assert (inbox / "input.bin").read_bytes() == b"input"
+    assert all(stat.S_IMODE(entry.stat().st_mode) == 0o444 and entry.stat().st_uid == root.stat().st_uid for entry in entries)
+    (root / "repo").mkdir()
+    (root / "out").mkdir()
+    assert run_stock_helper("cleanup", root).returncode == 0
+    assert sorted(entry.name for entry in root.iterdir()) == ["brief.md", "inbox"]
+    assert run_stock_helper("discard", root).returncode == 0
+    assert not root.exists()
+    assert run_stock_helper("stage", root, commit, archive=guest_input()).returncode == 0
+    assert not (root / "inbox").exists()
+
+
+def test_stock_guest_accepts_large_and_many_attachments(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    size = 9 * 1024**2
+    members = [(tarfile.TarInfo("inbox/large.bin"), bytes(size))]
+    members += [(tarfile.TarInfo(f"inbox/empty-{number}.txt"), b"") for number in range(33)]
+    result = run_stock_helper("unpack", root, archive=guest_input(*members))
+    assert result.returncode == 0, result.stderr
+    inbox = root / "inbox"
+    entries = list(inbox.iterdir())
+    try:
+        assert len(entries) == len(members)
+        assert (inbox / "large.bin").stat().st_size == size
+    finally:
+        inbox.chmod(0o700)
+        for entry in entries:
+            entry.chmod(0o600)
+
+
 def test_contained_second_build_reuses_its_account_container(dispatch: DispatchBench, containers: Containers) -> None:
     configure_guest(dispatch)
     dispatch.start("first", account="claude-g")
@@ -866,12 +1095,20 @@ def test_contained_second_review_reuses_container_and_only_imports_report(dispat
         assert (dispatch.temp / f"{run}.md").read_text(encoding="utf-8") == "guest report\n"
 
 
-def test_contained_codex_review_uses_guest_paths_and_can_resume(dispatch: DispatchBench, containers: Containers) -> None:
+def test_contained_codex_review_uses_guest_paths_and_can_resume(
+    dispatch: DispatchBench,
+    containers: Containers,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     agent = configure_guest(dispatch, tool="codex")
     git(dispatch.worktree, "switch", "--detach")
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
     options = {"mode": "review", "commit": commit, "account": "codex-g"}
-    dispatch.start("review", **options)
+    source, prior_only = tmp_path / "review.txt", tmp_path / "prior.txt"
+    source.write_bytes(b"first turn")
+    prior_only.touch()
+    dispatch.admit("review", attachments=[source, prior_only], **options)
     result = dispatch.wait("review", CONTAINED_WAIT)
     assert result.returncode == 0, result.stdout
     assert "checkout: unchanged" in result.stdout
@@ -879,19 +1116,45 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(dispatch: Dispat
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     root = member["workdir"].removesuffix("/repo")
     assert member["argv"][-6:] == ["--dangerously-bypass-approvals-and-sandbox", "-C", f"{root}/repo", "-o", f"{root}/out/report.md.last.md", "-"]
+    assert member["inbox"] == f"{root}/inbox"
+    assert member["inbox_files"] == {"review.txt": b"first turn".hex(), "prior.txt": ""}
+    container = member["container"]
     assert "CODEX_HOME=/member/account" in member["argv"]
     assert {mount["Destination"]: mount["RW"] for mount in member["mounts"]} == {"/member/account": True}
     reading = last_reading(dispatch.home, agent)
     assert reading is not None
     assert reading.rows[0].used == "12%"
-    dispatch.start("again", resume="review", **options)
+    source.write_bytes(b"next turn")
+    second_brief = dispatch.temp / "second-brief.md"
+    second_brief.write_bytes(b"Read review.txt in LEGION_INBOX.")
+    dispatch.admit("again", brief=second_brief, resume="review", attachments=[source], **options)
     result = dispatch.wait("again", CONTAINED_WAIT)
     assert result.returncode == 0, result.stdout
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     resumed_root = member["workdir"].removesuffix("/repo")
     assert resumed_root != root
     assert member["argv"][-7:] == ["exec", "resume", "--dangerously-bypass-approvals-and-sandbox", "-o", f"{resumed_root}/out/report.md.last.md", SESSION, "-"]
+    assert member["inbox"] == f"{resumed_root}/inbox"
+    assert member["inbox_files"] == {"review.txt": b"next turn".hex()}
+    assert member["container"] == container
+    assert member["stdin"] == member["brief"] == second_brief.read_text(encoding="utf-8")
+    monkeypatch.setenv("LEGION_INBOX", member["inbox"])
+    third_brief = dispatch.temp / "third-brief.md"
+    third_brief.write_bytes(b"This turn uses the checkout only.")
+    assert dispatch.admit("empty", brief=third_brief, resume="again", **options).warning is None
+    result = dispatch.wait("empty", CONTAINED_WAIT)
+    assert result.returncode == 0, result.stdout
+    member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
+    assert member["container"] == container
+    assert member["inbox"] is None
+    assert not member["inbox_exists"]
+    entries = json.loads((containers.state / "stage.json").read_text(encoding="utf-8"))
+    assert [entry["name"] for entry in entries] == ["brief.md"]
+    assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 1
     assert git(dispatch.worktree, "rev-parse", "HEAD") == commit
+    for id in ("review", "again", "empty"):
+        close_run(dispatch.home, id, codex_thread=SESSION)
+    assert not dispatch.snapshots()
 
 
 @pytest.mark.parametrize(
