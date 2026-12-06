@@ -77,9 +77,13 @@ def test_silence_expires_without_a_new_heartbeat(reply: str | None) -> None:
     assert _remote_run.silence_deadline(reply, 4, 900, 900) == ("lost", 4, 900)
 
 
+def test_supervisor_death_before_the_first_heartbeat_waits_for_the_deadline() -> None:
+    assert _remote_run.silence_deadline("unknown", 0, 900, 899) == ("waiting", 0, 900)
+    assert _remote_run.silence_deadline("unknown", 0, 900, 900) == ("lost", 0, 900)
+
+
 def test_finished_beats_the_deadline_and_only_an_advance_renews_it() -> None:
     assert _remote_run.silence_deadline("finished", 0, 900, 901) == ("finished", 0, 900)
-    assert _remote_run.silence_deadline("unknown", 0, 900, 900) == ("lost", 0, 900)
     assert _remote_run.silence_deadline("running 1", 0, 900, 60) == ("waiting", 1, 960)
 
 
@@ -153,7 +157,7 @@ class Bench:
 def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Iterator[Bench]:
     if administrator():
         pytest.skip("worker success requires an unelevated login")
-    # A short root leaves room for the real worker and the private import checkout on Windows.
+    # Git on Windows needs room for the private import path, including the settlement directory's hash.
     tmp_path = tmp_path_factory.mktemp("r")
     git = shutil.which("git")
     assert git is not None
@@ -229,7 +233,9 @@ def test_failed_stage_keeps_cleanup_without_starting(bench: Bench) -> None:
     assert bench.row()["state"] == "failed"
     assert bench.row()["reason"] == "worker build-box: the member did not start"
     assert json.loads(bench.row()["launch"])["remote"] == "cleanup"
-    assert bench.collect() == f"skip: dispatch {ID} (already collected)"
+    assert bench.collect() == f"skip: dispatch {ID} (failed)"
+    assert bench.verbs() == ["probe", "stage", "discard"]
+    assert _journal.unsettled(bench.home) == []
     assert not bench.run.exists()
 
 

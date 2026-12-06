@@ -194,7 +194,7 @@ def _finish_remote(home: Path, id: str, pid: int, state: str, reason: str, *, re
 def _collect_remote(home: Path, id: str, pid: int, *, stopped: bool = False) -> int:
     try:
         print(_remote_run.collect_result(home, id, runner_pid=pid, stopped=stopped), file=sys.stderr, flush=True)
-    except (DispatchError, OSError, ValueError) as error:
+    except (DispatchError, _lease.LeaseError, OSError, ValueError) as error:
         reason = " ".join(str(error).split())
         row = _journal.get(home, id)
         if row is not None and row["state"] == "running":
