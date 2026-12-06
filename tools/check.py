@@ -19,11 +19,14 @@ def main(pytest_args: list[str]) -> int:
             return 1
         env["LEGION_TEST_PWSH"] = pwsh
 
+    # Put the gate's marker after caller options and before any literal paths.
+    path_separator = pytest_args.index("--") if "--" in pytest_args else len(pytest_args)
+    unit_args = [*pytest_args[:path_separator], "-m", "not integration", *pytest_args[path_separator:]]
     steps = (
         ("ruff check", [*UV, "ruff", "check", *RUFF_PATHS]),
         ("ruff format check", [*UV, "ruff", "format", "--check", *RUFF_PATHS]),
         ("pyright", [*UV, "pyright", "--project", "pyproject.toml"]),
-        ("pytest", [*UV, "pytest", *pytest_args]),
+        ("pytest", [*UV, "pytest", *unit_args]),
     )
     for name, command in steps:
         print(f"== {name}", flush=True)

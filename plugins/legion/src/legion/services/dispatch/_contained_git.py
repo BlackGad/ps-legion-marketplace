@@ -210,6 +210,17 @@ def _refuse_path(reason: str, name: str) -> NoReturn:
     raise DispatchError(reason)
 
 
+def result_path_refusal(name: str, mode: str) -> str | None:
+    parts = name.split("/")
+    if parts[0].rstrip(" .").casefold() == ".legion":
+        return "contained result changes a Legion path"
+    if any(re.search(r"~\d", part) for part in parts):
+        return "contained result changes a path with a short name"
+    if mode == "120000":
+        return "contained result adds or changes a symbolic link"
+    return None
+
+
 def _check_result_paths(target: Target, staging: Path, tip: str) -> list[Path]:
     diff = _checked(staging, "diff", "--raw", "--no-renames", "-z", target.commit, tip, failure="could not check contained result paths", isolated=True)
     fields = diff.split("\0")[:-1]
@@ -219,13 +230,8 @@ def _check_result_paths(target: Target, staging: Path, tip: str) -> list[Path]:
     worktree = target.worktree
     for header, name in zip(fields[::2], fields[1::2], strict=True):
         _, mode, _, _, status = header.split()
-        parts = name.split("/")
-        if parts[0].rstrip(" .").casefold() == ".legion":
-            _refuse_path("contained result changes a Legion path", name)
-        if any(re.search(r"~\d", part) for part in parts):
-            _refuse_path("contained result changes a path with a short name", name)
-        if mode == "120000":
-            _refuse_path("contained result adds or changes a symbolic link", name)
+        if refusal := result_path_refusal(name, mode):
+            _refuse_path(refusal, name)
         if status == "D":
             deleted.add(worktree / name)
         else:

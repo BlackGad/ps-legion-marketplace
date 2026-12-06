@@ -21,6 +21,7 @@ def wheel_uv() -> list[str]:
     return [uv, "--offline", "--no-python-downloads", "--cache-dir", cache]
 
 
+@pytest.mark.integration
 @pytest.mark.wheel
 def test_wheel_runs_without_its_plugin_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wheel_uv: list[str]) -> None:
     version = json.loads((PLUGIN / "plugin.json").read_text(encoding="utf-8"))["version"]

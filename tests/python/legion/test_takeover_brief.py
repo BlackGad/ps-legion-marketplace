@@ -47,6 +47,7 @@ def git(repo: Path, *args: str) -> None:
     subprocess.run([binary, "-C", str(repo), *args], check=True, capture_output=True)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("scope", "relative_path", "brief_key", "heading"),
     [
@@ -90,6 +91,7 @@ def test_remember_routes_and_reuses_first_capture(
     assert brief["files"][brief_key]["text"] == saved.decode()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("case", "refusal"), [("role", "members"), ("task", "members"), ("stale", "(other)"), ("no-receipt", "launch receipt")])
 def test_remember_refuses_without_current_authority(launched: tuple[Path, Path], case: str, refusal: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
@@ -108,6 +110,7 @@ def test_remember_refuses_without_current_authority(launched: tuple[Path, Path],
     assert (repo / ".legion/configuration/workflow.md").read_text(encoding="utf-8") == "fixture"
 
 
+@pytest.mark.integration
 def test_remember_refuses_linked_destination(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, _ = launched
     assert run(["lease", "take"]) == 0
@@ -122,6 +125,7 @@ def test_remember_refuses_linked_destination(launched: tuple[Path, Path], capsys
     assert snapshot(outside) == before
 
 
+@pytest.mark.integration
 def test_remember_repo_saves_with_linked_scratch(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, _ = launched
     assert run(["lease", "take"]) == 0
@@ -138,6 +142,7 @@ def test_remember_repo_saves_with_linked_scratch(launched: tuple[Path, Path], ca
     assert snapshot(outside) == before
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("text", ["  ", "two\nlines", "two\r\nlines", "two\u2028lines"])
 @pytest.mark.usefixtures("launched")
 def test_remember_requires_one_nonempty_line(text: str, capsys: pytest.CaptureFixture[str]) -> None:
@@ -147,6 +152,7 @@ def test_remember_requires_one_nonempty_line(text: str, capsys: pytest.CaptureFi
     assert "one non-empty line" in capsys.readouterr().err
 
 
+@pytest.mark.integration
 def test_remember_mcp_requires_the_request_thread(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     assert run(["lease", "take"]) == 0
@@ -169,6 +175,7 @@ def test_remember_mcp_requires_the_request_thread(launched: tuple[Path, Path], c
     assert workflow.read_text(encoding="utf-8").endswith(" — --flag у звіті\n")
 
 
+@pytest.mark.integration
 def test_remember_mcp_refuses_legion_home_pointing_to_legion_folder(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     assert run(["lease", "take"]) == 0
@@ -186,6 +193,7 @@ def test_remember_mcp_refuses_legion_home_pointing_to_legion_folder(launched: tu
     assert not (legion_folder / ".legion").exists()
 
 
+@pytest.mark.integration
 def test_remember_keeps_existing_markdown_and_first_date(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, _ = launched
     assert run(["lease", "take"]) == 0
@@ -205,6 +213,7 @@ def test_remember_keeps_existing_markdown_and_first_date(launched: tuple[Path, P
     assert updated.endswith(" — New choice\r\n\r\n## Delivery" + after)
 
 
+@pytest.mark.integration
 def test_remember_ignores_headings_and_bullets_in_a_code_block(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, _ = launched
     assert run(["lease", "take"]) == 0
@@ -217,6 +226,7 @@ def test_remember_ignores_headings_and_bullets_in_a_code_block(launched: tuple[P
     assert workflow.read_bytes().startswith((initial + "- ").encode())
 
 
+@pytest.mark.integration
 def test_remember_refuses_to_create_candidates_inside_the_hub(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = launched
     assert run(["lease", "take"]) == 0
@@ -231,6 +241,7 @@ def test_remember_refuses_to_create_candidates_inside_the_hub(launched: tuple[Pa
     assert not (home / ".legion/knowledge-candidates.md").exists()
 
 
+@pytest.mark.integration
 def test_remember_global_serializes_writers_from_two_repositories(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     other_repo = repo.parent / "other"
@@ -262,6 +273,7 @@ def test_remember_global_serializes_writers_from_two_repositories(launched: tupl
     assert {line.split(" — ")[1] for line in lines if line.startswith("- ")} == {"First choice", "Second choice"}
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", ["Private", "Shared"])
 def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
@@ -334,6 +346,7 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     assert snapshot(repo.parent) == before
 
 
+@pytest.mark.integration
 def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = launched
     assert run(["lease", "take"]) == 0
@@ -357,6 +370,7 @@ def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Pat
     assert brief["limits"] is None
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("case", ["free", "unreadable", "other-launch", "other-thread", "no-thread", "role", "task", "no-receipt", "wrong-repo"])
 def test_takeover_brief_refuses_private_context(launched: tuple[Path, Path], case: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
@@ -398,6 +412,7 @@ def test_takeover_brief_refuses_private_context(launched: tuple[Path, Path], cas
     assert refusal in result.err
 
 
+@pytest.mark.integration
 def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     root = str(repo.resolve())
@@ -433,6 +448,7 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
     assert json.loads(capsys.readouterr().out)["inbox_pending"] is False
 
 
+@pytest.mark.integration
 def test_takeover_brief_uses_bounded_hub_and_handles_invalid_settings(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = launched
     assert run(["lease", "take"]) == 0

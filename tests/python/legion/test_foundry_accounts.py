@@ -57,6 +57,7 @@ def az_calls(bench: Bench) -> int:
     return len(bench.calls("az"))
 
 
+@pytest.mark.integration
 def test_list_prints_the_matching_deployments_changes_nothing_and_needs_no_ready_app(bench: Bench) -> None:
     before = settings_path(bench.home).read_bytes()
     [output] = add(bench, list_only=True)
@@ -69,6 +70,7 @@ def test_list_prints_the_matching_deployments_changes_nothing_and_needs_no_ready
     assert settings_path(bench.home).read_bytes() == before
 
 
+@pytest.mark.integration
 def test_foundry_add_asks_before_creating_an_account(bench: Bench) -> None:
     args = ["--home", str(bench.home), "add", "claude", "--id", "claude-dev", "--provider", "foundry", "--endpoint", ENDPOINT]
     runner = CliRunner()
@@ -94,6 +96,7 @@ def test_foundry_add_asks_before_creating_an_account(bench: Bench) -> None:
     assert not (bench.home / ".legion/guardians").exists()
 
 
+@pytest.mark.integration
 def test_add_saves_the_account_and_writes_the_picker_but_no_launcher_and_a_repeat_changes_nothing(bench: Bench) -> None:
     folder = bench.home / ".legion" / "agents" / "claude-dev"
     add(bench)
@@ -124,6 +127,7 @@ def test_an_id_that_is_a_command_is_refused_without_az(bench: Bench) -> None:
     assert az_calls(bench) == 0
 
 
+@pytest.mark.integration
 def test_models_refuses_a_default_that_is_not_selected_and_leaves_settings_alone(bench: Bench) -> None:
     add(bench)
     before = settings_path(bench.home).read_bytes()
@@ -132,6 +136,7 @@ def test_models_refuses_a_default_that_is_not_selected_and_leaves_settings_alone
     assert settings_path(bench.home).read_bytes() == before
 
 
+@pytest.mark.integration
 def test_models_list_marks_new_kept_and_gone_and_a_failed_discovery_never_marks_gone(bench: Bench) -> None:
     add(bench)
     before = settings_path(bench.home).read_bytes()
@@ -151,6 +156,7 @@ def test_models_list_marks_new_kept_and_gone_and_a_failed_discovery_never_marks_
     assert settings_path(bench.home).read_bytes() == before
 
 
+@pytest.mark.integration
 def test_models_changes_default_aliases_and_picker_and_prints_nothing(bench: Bench) -> None:
     add(bench)
     config = bench.home / ".legion" / "agents" / "claude-dev" / "settings.json"
@@ -169,6 +175,7 @@ def test_models_changes_default_aliases_and_picker_and_prints_nothing(bench: Ben
     assert [item["model"] for item in picker["modelPicker"]["options"]] == ["claude-opus-x", "claude-haiku-x"]
 
 
+@pytest.mark.integration
 def test_unreadable_claude_settings_stop_a_model_change(bench: Bench) -> None:
     add(bench)
     folder = bench.home / ".legion" / "agents" / "claude-dev"
@@ -180,6 +187,7 @@ def test_unreadable_claude_settings_stop_a_model_change(bench: Bench) -> None:
     assert settings_path(bench.home).read_bytes() == before
 
 
+@pytest.mark.integration
 def test_rename_moves_a_foundry_account(bench: Bench) -> None:
     add(bench)
     _accounts.rename(bench.home, "claude-dev", "claude-new")

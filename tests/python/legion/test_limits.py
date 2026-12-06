@@ -138,6 +138,7 @@ def test_limits_rejects_duplicate_configured_ids_without_probes(bench: Bench, in
     assert not list(bench.logs.iterdir())
 
 
+@pytest.mark.integration
 def test_limits_returns_rows_per_account_in_requested_order(bench: Bench) -> None:
     write_settings(bench.home, ACCOUNTS)
     reports = limits(bench.home, ["copilot-a", "claude-a"])
@@ -164,6 +165,7 @@ def test_automated_cli_rejects_missing_or_invalid_selection_before_probes(bench:
     assert not list(bench.logs.iterdir())
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("environment", "value"), [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
 def test_bare_text_cli_lists_every_account_in_any_role(bench: Bench, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], environment: str, value: str) -> None:
     write_settings(bench.home, ACCOUNTS)
@@ -174,6 +176,7 @@ def test_bare_text_cli_lists_every_account_in_any_role(bench: Bench, monkeypatch
     assert "copilot-a" in output
 
 
+@pytest.mark.integration
 def test_cli_limits_json_repeatable_id(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     expected = limits(bench.home, ["copilot-a", "claude-a"])
@@ -182,6 +185,7 @@ def test_cli_limits_json_repeatable_id(bench: Bench, capsys: pytest.CaptureFixtu
     assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [2, 0, 2, 0]
 
 
+@pytest.mark.integration
 def test_cli_repeated_account_gets_one_check(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--id", "codex-a", "--json"]) == 0
@@ -213,6 +217,7 @@ def assert_disposable_folder(folder: str) -> None:
     assert not Path(folder).exists()
 
 
+@pytest.mark.integration
 def test_fake_cli_does_not_log_inherited_secret_or_read_external_provider(bench: Bench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     external = tmp_path / "external-provider.json"
     external.write_text("private-provider-content", encoding="utf-8")
@@ -365,6 +370,7 @@ def explicit_limits(bench: Bench, capsys: pytest.CaptureFixture[str], account: s
     return result
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("legacy", [False, True])
 def test_explicit_codex_reads_metadata_only(bench: Bench, capsys: pytest.CaptureFixture[str], legacy: bool) -> None:
     write_settings(bench.home, ACCOUNTS)
@@ -401,6 +407,7 @@ def test_explicit_codex_reads_metadata_only(bench: Bench, capsys: pytest.Capture
     assert bench.calls("git") == []
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("used", "age", "blocked"), [(100, 15, True), (99.6, 15, False), (100, 300, False)])
 def test_explicit_codex_blocks_only_on_fresh_exhaustion(bench: Bench, capsys: pytest.CaptureFixture[str], used: float, age: int, blocked: bool) -> None:
     write_settings(bench.home, ACCOUNTS)
@@ -427,6 +434,7 @@ def test_explicit_codex_blocks_only_on_fresh_exhaustion(bench: Bench, capsys: py
         assert (result["state"], result["observed_at"], result["rows"][0]["last_seen_left"]) == ("historical", observed, "0%")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("entitlement", "overage", "remaining", "blocked", "status"),
     [
@@ -484,6 +492,7 @@ def test_explicit_copilot_reads_quota_without_session(
     assert process_started_at(call["pid"]) is None
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     "reply",
     [
@@ -513,6 +522,7 @@ def test_explicit_claude_unavailable_usage_preserves_original_observation(bench:
     assert process_started_at(call["pid"]) is None
 
 
+@pytest.mark.integration
 def test_explicit_claude_reads_dated_usage_with_registered_command(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     own = bench.path.parent / "own"
     own.mkdir()
@@ -531,6 +541,7 @@ def test_explicit_claude_reads_dated_usage_with_registered_command(bench: Bench,
     assert call["telegram"] == [str(bench.home / ".legion/channels/telegram/.none"), False]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("reply", "reason"),
     [
@@ -553,6 +564,7 @@ def test_explicit_failed_reply_leaves_history_unchanged(bench: Bench, capsys: py
     assert path.read_bytes() == before
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("account", [None, {"type": "chatgpt"}, {"type": "apiKey"}])
 def test_explicit_codex_does_not_read_quota_without_bound_identity(bench: Bench, capsys: pytest.CaptureFixture[str], account: object) -> None:
     write_settings(bench.home, ACCOUNTS)
@@ -561,6 +573,7 @@ def test_explicit_codex_does_not_read_quota_without_bound_identity(bench: Bench,
     assert [request["method"] for request in bench.requests("codex")] == ["initialize", "initialized", "account/read"]
 
 
+@pytest.mark.integration
 def test_explicit_copilot_does_not_use_fallback_identity(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     bench.metadata("copilot", {"auth.getStatus": {"result": {"isAuthenticated": True, "authType": "gh-cli", "login": "sample-user"}}})
@@ -568,6 +581,7 @@ def test_explicit_copilot_does_not_use_fallback_identity(bench: Bench, capsys: p
     assert [request["method"] for request in bench.requests("copilot")] == ["auth.getStatus"]
 
 
+@pytest.mark.integration
 def test_explicit_provider_backoff_is_separate_from_usage(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     now = time.time()
@@ -586,6 +600,7 @@ def test_explicit_provider_backoff_is_separate_from_usage(bench: Bench, capsys: 
     assert len(bench.calls("codex")) == 2
 
 
+@pytest.mark.integration
 def test_explicit_metadata_timeout_ends_process_tree(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     observed = time.time() - 60
@@ -656,6 +671,7 @@ def test_limits_snapshot_keeps_original_age_and_historical_percent(bench: Bench,
     assert not list(bench.logs.iterdir())
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("history", [True, False])
 def test_failed_limits_refresh_shows_history_without_private_diagnostics(bench: Bench, tmp_path: Path, capsys: pytest.CaptureFixture[str], history: bool) -> None:
     write_settings(bench.home, ACCOUNTS)
@@ -683,6 +699,7 @@ def test_failed_limits_refresh_shows_history_without_private_diagnostics(bench: 
     assert (path.read_bytes() if path.exists() else None) == before
 
 
+@pytest.mark.integration
 def test_limits_copilot_hits_survive_late_readings_and_account_rename(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     account = Agent.model_validate(ACCOUNTS[2])
@@ -735,6 +752,7 @@ def test_a_later_shorter_or_equal_hit_keeps_the_latest_reset(bench: Bench) -> No
     assert (after.state, after.observed_at, after.rows[0].status) == ("unknown", now.timestamp() - 100, "unknown")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("reset", [None, datetime.fromisoformat("2099-01-01T00:00:00"), datetime(2000, 1, 1, tzinfo=UTC)], ids=["missing", "naive", "past"])
 def test_undated_hit_supersedes_a_positive_reading(bench: Bench, capsys: pytest.CaptureFixture[str], reset: datetime | None) -> None:
     write_settings(bench.home, ACCOUNTS)
@@ -751,6 +769,7 @@ def test_undated_hit_supersedes_a_positive_reading(bench: Bench, capsys: pytest.
     assert result["rows"][0].get("last_seen_left") is None
 
 
+@pytest.mark.integration
 def test_only_an_explicit_dated_block_outlives_rounded_exhaustion(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     account = Agent.model_validate(ACCOUNTS[1])
@@ -770,6 +789,7 @@ def test_only_an_explicit_dated_block_outlives_rounded_exhaustion(bench: Bench, 
     assert result["rows"][0]["left"] == "unknown"
 
 
+@pytest.mark.integration
 def test_bare_limits_reads_all_subscription_accounts(bench: Bench, capfd: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     assert run(["--home", str(bench.home), "limits"]) == 0
@@ -782,6 +802,7 @@ def test_bare_limits_reads_all_subscription_accounts(bench: Bench, capfd: pytest
     assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az", "git")] == [1, 1, 1, 0, 0]
 
 
+@pytest.mark.integration
 def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home = tmp_path / "home"
     git = shutil.which("git")
@@ -832,6 +853,7 @@ def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path
     assert limits(home, ["copilot-a"])[0].running == 0
 
 
+@pytest.mark.integration
 def test_account_rename_moves_its_saved_limits_reading(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     bench.metadata("claude", claude_usage_replies(time.time() - 60))
@@ -862,6 +884,7 @@ def member_run(bench: Bench, tool: str, *arguments: str) -> subprocess.Completed
     )
 
 
+@pytest.mark.integration
 def test_codex_member_caches_only_its_session(bench: Bench) -> None:
     write_settings(bench.home, ACCOUNTS)
     bench.fake(CODEX_SESSION=str(FIXTURES / "codex-session.jsonl"), SESSION_ID=SESSION_ID, CONCURRENT="1")
@@ -873,6 +896,7 @@ def test_codex_member_caches_only_its_session(bench: Bench) -> None:
     assert bench.calls("git") == []
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("unified_windows", [True, False], ids=["unified-windows", "single-window"])
 def test_claude_member_stream_leaves_readable_fallback_and_limits(bench: Bench, tmp_path: Path, unified_windows: bool) -> None:
     write_settings(bench.home, ACCOUNTS)

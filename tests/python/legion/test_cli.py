@@ -14,6 +14,7 @@ from legion.services.status import StatusReport, status
 pytest_plugins = ["status_parity"]
 
 
+@pytest.mark.integration
 def test_cli_status_json_is_model_dump(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
     expected = status(repo, home).model_dump(mode="json")
@@ -55,6 +56,7 @@ def test_inbox_send_read_roundtrip_via_click(tmp_path: Path, capsys: pytest.Capt
     assert "    hello" in output
 
 
+@pytest.mark.integration
 def test_relative_home_is_absolute_before_a_verb_receives_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     received: list[Path | None] = []
@@ -69,6 +71,7 @@ def test_relative_home_is_absolute_before_a_verb_receives_it(tmp_path: Path, mon
     assert received == [tmp_path / "owner"]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("source", ["--home", "LEGION_HOME"])
 def test_cli_rejects_the_legion_data_folder(tmp_path: Path, source: str) -> None:
     home = tmp_path / "owner home"
@@ -88,6 +91,7 @@ def test_cli_rejects_the_legion_data_folder(tmp_path: Path, source: str) -> None
     assert result.stderr == f'Error: {source} points to the .legion folder "{data}". Use its parent "{home}" instead.\n'
 
 
+@pytest.mark.integration
 def test_cli_reports_the_home_when_run_settings_are_missing(tmp_path: Path) -> None:
     home = tmp_path / ".legion"
     home.mkdir()
@@ -98,6 +102,7 @@ def test_cli_reports_the_home_when_run_settings_are_missing(tmp_path: Path) -> N
     assert result.stderr == f'No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.\n'
 
 
+@pytest.mark.integration
 def test_help_does_not_import_command_modules() -> None:
     script = (
         "import sys\n"

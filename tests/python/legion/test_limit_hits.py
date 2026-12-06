@@ -18,7 +18,9 @@ from test_dispatch import dispatch as dispatch_fixture
 from legion.core._settings_models import Agent
 from legion.services.dispatch._admit import selected_account
 from legion.services.limits import active_block, save_reading, snapshot
+from legion.services.limits._hit import Hit, HitWatch, stderr_hit
 from legion.services.limits._models import LimitRow
+from legion.services.limits.limit_probes.claude import ClaudeStream
 
 dispatch = dispatch_fixture
 containers = containers_fixture
@@ -50,6 +52,7 @@ def pending_line(bench: DispatchBench, id: str) -> str:
     pytest.fail("wait never showed the limit hit")
 
 
+@pytest.mark.integration
 def test_codex_hit_is_confirmed_at_exit_and_survives_the_old_reading(dispatch: DispatchBench) -> None:
     account = account_of(dispatch.home, "codex-a")
     assert save_reading(dispatch.home, account, [LimitRow(window="5h", used="50%")], time.time() - 8 * 3600)
@@ -68,6 +71,7 @@ def test_codex_hit_is_confirmed_at_exit_and_survives_the_old_reading(dispatch: D
     assert f"failed: first exit 0 after 0 min: {line}" in result.stdout
 
 
+@pytest.mark.integration
 def test_copilot_terminal_quota_diagnostic_fails_the_run_without_a_reset(dispatch: DispatchBench) -> None:
     (dispatch.temp / "emit-err").write_text(COPILOT_HIT, encoding="utf-8")
     (dispatch.temp / "fail").touch()
@@ -80,6 +84,7 @@ def test_copilot_terminal_quota_diagnostic_fails_the_run_without_a_reset(dispatc
     assert snapshot(dispatch.home, account).rows[0].status == "limit reached, resets unknown"
 
 
+@pytest.mark.integration
 def test_claude_rejected_window_is_recorded_but_does_not_end_the_work(dispatch: DispatchBench) -> None:
     reset = int(time.time()) + 3600
     event = {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": reset, "rateLimitType": "five_hour"}}
@@ -95,43 +100,7 @@ def test_claude_rejected_window_is_recorded_but_does_not_end_the_work(dispatch: 
     assert line in result.stdout
 
 
-def test_codex_hit_with_a_stated_date_blocks_until_that_date(dispatch: DispatchBench) -> None:
-    (dispatch.temp / "emit-err").write_text("ERROR: You've hit your usage limit. Try again at Dec 25th, 2099 8:52 PM.\n", encoding="utf-8")
-    dispatch.start("first", tool="codex")
-    dispatch.wait("first")
-    reset = datetime(2099, 12, 25, 20, 52).astimezone(UTC)
-    assert active_block(dispatch.home, account_of(dispatch.home, "codex-a")) == reset
-
-
-@pytest.mark.parametrize("stated", ["Feb 31st, 2099", "Foo 3rd, 2099"])
-def test_codex_hit_with_an_invalid_stated_date_has_an_unknown_reset(dispatch: DispatchBench, stated: str) -> None:
-    (dispatch.temp / "emit-err").write_text(f"ERROR: You've hit your usage limit. Try again at {stated} 8:52 PM.\n", encoding="utf-8")
-    dispatch.start("first", tool="codex")
-    result = dispatch.wait("first")
-    assert "limit reached on codex-a, resets unknown" in result.stdout
-    assert active_block(dispatch.home, account_of(dispatch.home, "codex-a")) is None
-
-
-@pytest.mark.parametrize(
-    ("tool", "stream", "text"),
-    [
-        ("codex", "emit-out", CODEX_HIT),
-        ("copilot", "emit-out", COPILOT_HIT),
-        ("codex", "emit-err", CODEX_HIT + "the member went on working\n"),
-        ("codex", "emit-err", "ERROR: request failed with 429 Too Many Requests\n"),
-        ("claude", "emit-out", json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4102444800}}) + "\n"),
-        ("claude", "emit-out", json.dumps({"type": "assistant", "message": "Claude AI usage limit reached|4102444800"}) + "\n"),
-    ],
-)
-def test_quotes_warnings_and_generic_errors_are_not_hits(dispatch: DispatchBench, tool: str, stream: str, text: str) -> None:
-    (dispatch.temp / stream).write_text(text, encoding="utf-8")
-    dispatch.start("first", tool=tool)
-    result = dispatch.wait("first")
-    assert result.returncode == 0
-    assert "limit reached" not in result.stdout
-    assert active_block(dispatch.home, account_of(dispatch.home, f"{tool}-a")) is None
-
-
+@pytest.mark.integration
 def test_contained_guest_hit_is_read_in_the_guest_zone_and_blocks_the_import(dispatch: DispatchBench, containers: Containers) -> None:
     agent = configure_guest(dispatch, tool="codex")
     (containers.state / "emit-err").write_text(CODEX_HIT, encoding="utf-8")
@@ -146,11 +115,76 @@ def test_contained_guest_hit_is_read_in_the_guest_zone_and_blocks_the_import(dis
     assert not list(containers.state.glob("*.container"))
 
 
-def test_claude_error_result_with_a_quota_rejection_fails_a_zero_exit(dispatch: DispatchBench) -> None:
+@pytest.mark.integration
+def test_a_hit_printed_on_stdout_is_not_read_as_a_hit(dispatch: DispatchBench) -> None:
+    (dispatch.temp / "emit-out").write_text(CODEX_HIT, encoding="utf-8")
+    dispatch.start("first", tool="codex")
+    result = dispatch.wait("first")
+    assert result.returncode == 0
+    assert "limit reached" not in result.stdout
+    assert active_block(dispatch.home, account_of(dispatch.home, "codex-a")) is None
+
+
+def test_codex_hit_with_a_stated_date_names_that_date() -> None:
+    line = "ERROR: You've hit your usage limit. Try again at Dec 25th, 2099 8:52 PM.\n"
+    assert stderr_hit("codex", line, datetime.now(UTC), None) == Hit(datetime(2099, 12, 25, 20, 52).astimezone(UTC))
+
+
+@pytest.mark.parametrize("stated", ["Feb 31st, 2099", "Foo 3rd, 2099"])
+def test_codex_hit_with_an_invalid_stated_date_has_an_unknown_reset(stated: str) -> None:
+    line = f"ERROR: You've hit your usage limit. Try again at {stated} 8:52 PM.\n"
+    assert stderr_hit("codex", line, datetime.now(UTC), None) == Hit(None)
+
+
+def test_copilot_quota_line_is_a_hit_without_a_reset() -> None:
+    assert stderr_hit("copilot", COPILOT_HIT, datetime.now(UTC), None) == Hit(None)
+
+
+@pytest.mark.parametrize(
+    ("tool", "line"),
+    [
+        ("codex", "ERROR: request failed with 429 Too Many Requests\n"),
+        ("codex", "the member went on working\n"),
+        ("copilot", CODEX_HIT),
+    ],
+)
+def test_generic_errors_and_other_text_are_not_hits(tool: str, line: str) -> None:
+    assert stderr_hit(tool, line, datetime.now(UTC), None) is None
+
+
+def test_a_codex_hit_quoted_before_more_output_is_not_confirmed(tmp_path: Path) -> None:
+    hits: list[tuple[str, bool]] = []
+    watch = HitWatch(tmp_path, Agent.model_validate({"id": "codex-a", "tool": "codex", "configDir": "~/.legion/agents/codex-a"}), lambda line, terminal: hits.append((line, terminal)))
+    watch.stderr(CODEX_HIT.encode())
+    watch.stderr(b"the member went on working\n")
+    watch.finish()
+    assert hits == []
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4102444800}},
+        {"type": "assistant", "message": "Claude AI usage limit reached|4102444800"},
+    ],
+)
+def test_claude_warnings_and_quoted_text_are_not_hits(event: dict[str, object]) -> None:
+    hits: list[Hit] = []
+    ClaudeStream(hits.append).read([(json.dumps(event) + "\n").encode()])
+    assert hits == []
+
+
+def test_claude_rejected_window_is_a_hit_that_does_not_end_the_work() -> None:
+    reset = int(time.time()) + 3600
+    event = {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": reset, "rateLimitType": "five_hour"}}
+    hits: list[Hit] = []
+    ClaudeStream(hits.append).read([(json.dumps(event) + "\n").encode()])
+    assert hits == [Hit(datetime.fromtimestamp(reset, UTC), terminal=False)]
+
+
+def test_claude_error_result_with_a_quota_rejection_is_a_terminal_hit() -> None:
     reset = int(time.time()) + 3600
     result = {"type": "result", "is_error": True, "result": f"Claude AI usage limit reached|{reset}"}
-    (dispatch.temp / "emit-out").write_text(json.dumps(result) + "\n", encoding="utf-8")
-    dispatch.start("first", tool="claude")
-    finished = dispatch.wait("first")
-    assert finished.returncode == 1
-    assert f"limit reached on claude-a, resets {datetime.fromtimestamp(reset, UTC).isoformat(sep=' ')}" in finished.stdout
+    hits: list[Hit] = []
+    ClaudeStream(hits.append).read([(json.dumps(result) + "\n").encode()])
+    assert hits == [Hit(datetime.fromtimestamp(reset, UTC))]

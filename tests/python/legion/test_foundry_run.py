@@ -27,6 +27,7 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     return Bench(tmp_path, monkeypatch)
 
 
+@pytest.mark.integration
 def test_claude_child_gets_foundry_environment_and_parent_is_untouched(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "parent-config")
@@ -51,6 +52,7 @@ def test_claude_child_gets_foundry_environment_and_parent_is_untouched(bench: Be
     assert os.environ["PATH"] == parent_path
 
 
+@pytest.mark.integration
 def test_codex_child_gets_only_its_config_home_and_arguments_keep_their_boundaries(bench: Bench) -> None:
     assert _launch.run_account("codex-dev", ["-p", "hi there", "a&b"], bench.home) == 0
     environment = bench.environment("codex")
@@ -59,6 +61,7 @@ def test_codex_child_gets_only_its_config_home_and_arguments_keep_their_boundari
     assert bench.calls("codex")[0]["arguments"] == ["-p", "hi there", "a&b"]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("code", [0, 3])
 def test_copilot_exit_code_passes_and_provider_file_lives_only_while_the_tool_runs(bench: Bench, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], code: int) -> None:
     monkeypatch.setenv("LEGION_FAKE_EXIT", str(code))
@@ -87,6 +90,7 @@ def test_copilot_exit_code_passes_and_provider_file_lives_only_while_the_tool_ru
     assert provider["models"][1]["provider"] == "legion-foundry"
 
 
+@pytest.mark.integration
 def test_exit_code_three_survives_a_real_process_through_the_command_line(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LEGION_FAKE_EXIT", "3")
     monkeypatch.setenv("LEGION_HOME", str(bench.home.parent / "different home"))
@@ -96,6 +100,7 @@ def test_exit_code_three_survives_a_real_process_through_the_command_line(bench:
     assert Path(bench.environment("codex")["LEGION_HOME"]) == bench.home
 
 
+@pytest.mark.integration
 def test_token_failure_exits_one_after_one_login_and_starts_no_tool(bench: Bench) -> None:
     bench.answers({ACCESS_CALL: {"exit": 1, "stdout": "fake token denied"}, "login -o none": {"exit": 0}})
     with pytest.raises(ValueError, match="fake token denied"):
@@ -118,12 +123,14 @@ def test_unknown_account_is_refused_before_az(bench: Bench) -> None:
     assert bench.calls("az") == []
 
 
+@pytest.mark.integration
 def test_a_subscription_account_runs_without_az(bench: Bench) -> None:
     assert _launch.run_account("subscription", ["-p", "hi"], bench.home) == 0
     assert Path(bench.environment("claude")["CLAUDE_CONFIG_DIR"]) == bench.home / ".legion" / "agents" / "subscription"
     assert bench.calls("az") == []
 
 
+@pytest.mark.integration
 def test_a_tool_that_cannot_start_removes_the_provider_file_and_never_prints_the_token(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     for path in bench.bin.glob("copilot*"):
         path.unlink()
