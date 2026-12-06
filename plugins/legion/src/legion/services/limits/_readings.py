@@ -7,7 +7,7 @@ from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
-from pydantic import BaseModel, Field, FiniteFloat
+from pydantic import BaseModel, FiniteFloat
 
 from legion.core import _settings_io
 from legion.core._atomic_write import atomic_write_bytes
@@ -34,8 +34,10 @@ class Reading(BaseModel):
     observed_at: FiniteFloat | None = None
     rows: list[LimitRow]
     binding: str | None = None
-    hit: bool = False
-    blocks: list[Block] = Field(default_factory=list)
+    # The latest observation is a limit hit whose reset is unknown.
+    undated_hit: bool = False
+    # The latest-ending dated block; it outlives newer readings until its reset.
+    block: Block | None = None
 
 
 def _safe_rows(rows: list[LimitRow]) -> list[LimitRow]:
@@ -88,7 +90,7 @@ def last_reading(home: Path, agent: Agent) -> Reading | None:
     if not agent.provider and owner_path_safe(path, home):
         with suppress(OSError, ValueError):
             reading = Reading.model_validate_json(path.read_bytes())
-            if reading.binding == _binding(home, agent) or (reading.binding is None and not reading.blocks):
+            if reading.binding == _binding(home, agent) or (reading.binding is None and reading.block is None):
                 return reading
     return None
 
@@ -118,19 +120,19 @@ def _write_reading(home: Path, agent: Agent, *, rows: list[LimitRow], observed_a
             return False
         previous = last_reading(home, agent) or Reading(rows=[])
         latest = previous.observed_at
+        undated_hit = hit and block is None
         if latest is None or latest < observed_at or (latest == observed_at and hit):
             latest = observed_at
         elif block is None:
             # A hit is always saved; an older reading is saved only if it repeats the latest one.
-            return hit or (latest == observed_at and not previous.hit and previous.rows == rows)
+            return hit or (latest == observed_at and previous.rows == rows)
         else:
-            rows, hit = previous.rows, previous.hit
-        now = time.time()
-        # A reading taken before a block's reset cannot describe capacity after it.
-        blocks = [entry for entry in previous.blocks if entry.reset_at.timestamp() > min(now, latest)]
-        if block is not None and block not in blocks:
-            blocks.append(block)
-        reading = Reading(observed_at=latest, rows=rows, binding=_binding(home, agent), hit=hit, blocks=blocks)
+            rows, undated_hit = previous.rows, previous.undated_hit
+        # A reading taken before a block's reset cannot describe capacity after it, so the block stays until a later one.
+        kept = previous.block if previous.block and previous.block.reset_at.timestamp() > min(time.time(), latest) else None
+        if kept and (block is None or (block.reset_at, block.observed_at) < (kept.reset_at, kept.observed_at)):
+            block = kept
+        reading = Reading(observed_at=latest, rows=rows, binding=_binding(home, agent), undated_hit=undated_hit, block=block)
         if reading != previous:
             atomic_write_bytes(path, reading.model_dump_json(exclude_none=True).encode(), keep_mode=False)
         return True
@@ -138,11 +140,7 @@ def _write_reading(home: Path, agent: Agent, *, rows: list[LimitRow], observed_a
 
 
 def _active_block(reading: Reading, now: float) -> Block | None:
-    return max(
-        (block for block in reading.blocks if block.observed_at < block.reset_at.timestamp() and now < block.reset_at.timestamp()),
-        key=lambda block: (block.reset_at, block.observed_at),
-        default=None,
-    )
+    return reading.block if reading.block and now < reading.block.reset_at.timestamp() else None
 
 
 def active_block(home: Path, agent: Agent, *, now: float | None = None) -> datetime | None:
@@ -156,7 +154,7 @@ def render_reading(reading: Reading, *, reason: CheckFailure | None = None, now:
     if block := _active_block(reading, now):
         return LimitSnapshot(state="current", observed_at=block.observed_at, rows=[LimitRow()], reset_at=block.reset_at, reason=reason)
     observed_at = reading.observed_at
-    historical = reason is not None or observed_at is None or not 0 <= now - observed_at < FRESH_SECONDS or any(observed_at < block.reset_at.timestamp() for block in reading.blocks)
+    historical = reason is not None or observed_at is None or not 0 <= now - observed_at < FRESH_SECONDS or (reading.block is not None and observed_at < reading.block.reset_at.timestamp())
     rows = []
     for row in _safe_rows(reading.rows):
         if historical or (row.reset_at is not None and row.reset_at.timestamp() <= now):
@@ -171,8 +169,7 @@ def render_reading(reading: Reading, *, reason: CheckFailure | None = None, now:
     else:
         state = "unknown"
     if not rows:
-        undated_hit = reading.hit and not any(block.observed_at == observed_at for block in reading.blocks)
-        rows = [LimitRow(status="limit reached, resets unknown" if undated_hit else "unknown")]
+        rows = [LimitRow(status="limit reached, resets unknown" if reading.undated_hit else "unknown")]
     return LimitSnapshot(state=state, observed_at=observed_at, rows=rows, reason=reason)
 
 

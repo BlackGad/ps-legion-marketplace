@@ -720,6 +720,21 @@ def test_limits_copilot_hits_survive_late_readings_and_account_rename(bench: Ben
     assert result.get("reset_at") is None
 
 
+def test_a_later_shorter_or_equal_hit_keeps_the_latest_reset(bench: Bench) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    account = Agent.model_validate(ACCOUNTS[1])
+    now = datetime.now(UTC)
+    long_reset, short_reset = now + timedelta(hours=2), now + timedelta(hours=1)
+    assert record_hit(bench.home, account, now.timestamp() - 300, long_reset)
+    assert record_hit(bench.home, account, now.timestamp() - 200, long_reset)
+    assert record_hit(bench.home, account, now.timestamp() - 100, short_reset)
+    assert active_block(bench.home, account, now=short_reset.timestamp()) == long_reset
+    held = snapshot(bench.home, account, now=now.timestamp())
+    assert (held.reset_at, held.observed_at) == (long_reset, now.timestamp() - 200)
+    after = snapshot(bench.home, account, now=long_reset.timestamp())
+    assert (after.state, after.observed_at, after.rows[0].status) == ("unknown", now.timestamp() - 100, "unknown")
+
+
 @pytest.mark.parametrize("reset", [None, datetime.fromisoformat("2099-01-01T00:00:00"), datetime(2000, 1, 1, tzinfo=UTC)], ids=["missing", "naive", "past"])
 def test_undated_hit_supersedes_a_positive_reading(bench: Bench, capsys: pytest.CaptureFixture[str], reset: datetime | None) -> None:
     write_settings(bench.home, ACCOUNTS)
