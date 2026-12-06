@@ -8,7 +8,7 @@ import stat
 import sys
 import tarfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -68,10 +68,14 @@ def _open_readonly(name: str, flags: int) -> int:
     return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
 
 
-def _progress(deadline: float) -> float:
+def _stderr_progress(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def _progress(deadline: float, report: Callable[[str], None] = _stderr_progress) -> float:
     now = time.monotonic()
     if now >= deadline:
-        print("Still copying attachments...", file=sys.stderr, flush=True)
+        report("Still copying attachments...")
         return now + PROGRESS_SECONDS
     return deadline
 
@@ -95,7 +99,7 @@ def _open_regular(source: Path, error: str, *, stop_root: Path | None = None) ->
         yield incoming, opened.st_size
 
 
-def _copy(source: Path, output: Path, position: int, progress_at: float) -> tuple[int, float]:
+def _copy(source: Path, output: Path, position: int, progress_at: float, report: Callable[[str], None]) -> tuple[int, float]:
     error = f"Attachment {position} must be a readable regular file at an absolute path without links."
     with _open_regular(source, error) as (incoming, size), output.open("xb") as outgoing:
         # Copy the length observed at open so a source being appended to cannot prolong the copy.
@@ -106,9 +110,9 @@ def _copy(source: Path, output: Path, position: int, progress_at: float) -> tupl
                 raise AttachmentError(_PREPARE_FAILED)
             outgoing.write(chunk)
             remaining -= len(chunk)
-            progress_at = _progress(progress_at)
+            progress_at = _progress(progress_at, report)
     output.chmod(0o444)
-    return size, _progress(progress_at)
+    return size, _progress(progress_at, report)
 
 
 def _checked_root(home: Path, repo: Path, worktree: Path, name: object, error: str) -> Path:
@@ -166,7 +170,7 @@ def remove(home: Path, repo: Path, worktree: Path, name: object) -> None:
 
 
 @contextmanager
-def stage(home: Path, repo: Path, worktree: Path, sources: list[Path]) -> Iterator[Snapshot]:
+def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, progress: Callable[[str], None] | None = None) -> Iterator[Snapshot]:
     snapshot = Snapshot()
     fingerprint = identity(sources)
     if fingerprint is None:
@@ -182,7 +186,7 @@ def stage(home: Path, repo: Path, worktree: Path, sources: list[Path]) -> Iterat
     except OSError:
         raise AttachmentError(_PREPARE_FAILED) from None
     try:
-        metadata = _populate(root / INBOX, sources)
+        metadata = _populate(root / INBOX, sources, progress or _stderr_progress)
         snapshot.metadata = {"attachment_identity": fingerprint, "attachment_directory": name, **metadata}
         yield snapshot
     finally:
@@ -191,12 +195,12 @@ def stage(home: Path, repo: Path, worktree: Path, sources: list[Path]) -> Iterat
                 remove(home, repo, worktree, name)
 
 
-def _populate(inbox: Path, sources: list[Path]) -> dict[str, str]:
+def _populate(inbox: Path, sources: list[Path], report: Callable[[str], None]) -> dict[str, str]:
     total = 0
     seen: set[str] = set()
     try:
         inbox.mkdir()
-        print("Copying attachments...", file=sys.stderr, flush=True)
+        report("Copying attachments...")
         progress_at = time.monotonic() + PROGRESS_SECONDS
         for position, source in enumerate(sources, 1):
             if not source.is_absolute():
@@ -207,7 +211,7 @@ def _populate(inbox: Path, sources: list[Path]) -> dict[str, str]:
             if name in seen:
                 raise AttachmentError(f"Attachment {position} repeats an inbox file name.")
             seen.add(name)
-            size, progress_at = _copy(source, inbox / source.name, position, progress_at)
+            size, progress_at = _copy(source, inbox / source.name, position, progress_at, report)
             total += size
         if os.name != "nt":
             inbox.chmod(0o555)

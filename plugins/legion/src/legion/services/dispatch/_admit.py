@@ -7,7 +7,7 @@ import shutil
 import stat
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
 from pathlib import Path
@@ -545,8 +545,8 @@ def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contain
     return _contained.preflight(recipe=recipe, previous=partial(_journal.verified_image, home))
 
 
-def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
-    request, receipt = _admit(home, request, codex_thread=codex_thread)
+def start(home: Path, request: Request, *, codex_thread: str | None, copy_progress: Callable[[str], None] | None = None) -> Receipt:
+    request, receipt = _admit(home, request, codex_thread=codex_thread, copy_progress=copy_progress)
     found = attention(home, request.repo)
     payload: _AttentionPayload = {"wait": found.wait, "collect": found.collect}
     if found.error is not None:
@@ -555,7 +555,7 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
     return receipt
 
 
-def _admit(home: Path, request: Request, *, codex_thread: str | None) -> tuple[Request, Receipt]:
+def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progress: Callable[[str], None] | None) -> tuple[Request, Receipt]:
     launch_id = os.environ.get(LAUNCH_ID, "")
     try:
         if is_member(os.environ):
@@ -592,7 +592,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None) -> tuple[R
                 else:
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     container = _preflight_contained(home, request, agent)
-                snapshot = staged.enter_context(_attachments.stage(home, request.repo, request.worktree, request.attachments))
+                snapshot = staged.enter_context(_attachments.stage(home, request.repo, request.worktree, request.attachments, progress=copy_progress))
             except (
                 DispatchError,
                 _attachments.AttachmentError,
