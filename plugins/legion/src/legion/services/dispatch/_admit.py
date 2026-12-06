@@ -10,7 +10,12 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import (
+    Annotated,
+    Literal,
+    NotRequired,
+    TypedDict,
+)
 
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, Field
@@ -29,6 +34,7 @@ from legion.core._settings_models import NAME_PATTERN, Agent
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
 from legion.services.dispatch import _journal
+from legion.services.dispatch._attention import attention
 from legion.services.dispatch._journal import DispatchError
 from legion.services.limits import AccountLimits, limits
 from legion.services.limits.limit_probes import LimitsError
@@ -56,6 +62,12 @@ class Request(BaseModel):
     task: TaskTitle | None = None
 
 
+class _AttentionPayload(TypedDict):
+    wait: tuple[str, ...]
+    collect: tuple[str, ...]
+    error: NotRequired[str]
+
+
 class Receipt(BaseModel):
     id: str
     state: str
@@ -69,6 +81,7 @@ class Receipt(BaseModel):
     log: str
     limits: AccountLimits
     skip: bool
+    attention: _AttentionPayload = Field(default_factory=lambda: {"wait": (), "collect": ()})
 
 
 class _Plan(BaseModel, extra="forbid", strict=True):
@@ -372,6 +385,16 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
 
 
 def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
+    request, receipt = _admit(home, request, codex_thread=codex_thread)
+    found = attention(home, request.repo)
+    payload: _AttentionPayload = {"wait": found.wait, "collect": found.collect}
+    if found.error is not None:
+        payload["error"] = found.error
+    receipt.attention = payload
+    return receipt
+
+
+def _admit(home: Path, request: Request, *, codex_thread: str | None) -> tuple[Request, Receipt]:
     launch_id = os.environ.get(LAUNCH_ID, "")
     try:
         if is_member(os.environ):
@@ -390,7 +413,7 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
             preflight_error = error
         with dispatch_lock(home):
             if row := _journal.get(home, request.id):
-                return _repeat(request, row)
+                return request, _repeat(request, row)
             if preflight_error is not None:
                 raise preflight_error
             assert plan is not None
@@ -404,6 +427,6 @@ def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:
                     raise _RefusalError("this Guardian launch is stopping; dispatch from its next launch")
                 target(agent, get_tool(agent.tool), home)
                 launch = read_guardian_launch(home, launch_id)
-                return _reserve_and_spawn(home, request, agent, plan, session, launch_id, launch.guardian if launch else "")
+                return request, _reserve_and_spawn(home, request, agent, plan, session, launch_id, launch.guardian if launch else "")
     except (_RefusalError, _lease.LeaseError, _guardian_state.GuardianStateError, _settings_io.SettingsError, AccountError, LauncherError, LimitsError, OSError, ValueError) as error:
         raise DispatchError(" ".join(str(error).split())) from None
