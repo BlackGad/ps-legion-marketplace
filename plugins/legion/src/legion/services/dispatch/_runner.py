@@ -23,6 +23,7 @@ from legion.services.dispatch import (
     _attachments,
     _contained_git,
     _contained_run,
+    _exchange,
     _journal,
 )
 from legion.services.dispatch._admit import (
@@ -118,7 +119,7 @@ def run_dispatch(home: Path, id: str) -> int:
             reason = "the dispatch has an invalid security level"
     except (DetachError, DispatchError, LauncherError, SecurityError, SettingsError, _lease.LeaseError, _attachments.AttachmentError, OSError, ValueError, _FoundrySignInError) as error:
         failure = " ".join(str(error).split())
-        if reason or isinstance(error, _contained_run.AttachmentTransferStoppedError):
+        if reason or isinstance(error, _exchange.AttachmentTransferStoppedError):
             state = "stopped"
         reason = ". ".join(part for part in (reason, failure) if part)
     # The last limit hit stays in the final line next to any other reason.
