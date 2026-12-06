@@ -93,7 +93,7 @@ def guest_folder(home: Path, agent: Agent, agents: list[Agent], protected: Seque
         if _overlap(folder, _home.resolve_directory(root)):
             raise SecurityError(f"account '{agent.id}' folder overlaps the repository or worktree {root}; use a folder made for the container")
     for other in agents:
-        if other.id != agent.id and _overlap(folder, _folder(home, other)):
+        if other.id != agent.id and other.worker is None and _overlap(folder, _folder(home, other)):
             raise SecurityError(f"account '{agent.id}' shares its folder with account '{other.id}'; a guest account needs a folder of its own")
     login = folder / LOGIN_FILES[agent.tool]
     if _home.is_reparse(login) or not login.is_file():

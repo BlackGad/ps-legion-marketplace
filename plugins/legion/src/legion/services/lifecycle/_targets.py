@@ -28,6 +28,11 @@ LEGION_MARKETPLACE = "ps-legion-marketplace"
 LEGION_PLUGIN = f"legion@{LEGION_MARKETPLACE}"
 
 
+# Setup, update and removal act on accounts whose folder is on this machine, not on guest or remote accounts.
+def is_host_account(agent: Agent) -> bool:
+    return not agent.guest and agent.worker is None
+
+
 def account_folder(home: Path, agent: Agent) -> Path:
     return full_path(home_path(agent.config_dir, home))
 
@@ -54,7 +59,7 @@ def outlander(home: Path, tool: CatalogTool | ToolDescriptor) -> tuple[Path, str
 
 
 def folders(home: Path, tool: CatalogTool, agents: list[Agent]) -> list[tuple[Path, str | None]]:
-    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in agents if agent.tool == tool.id and not agent.guest]
+    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in agents if agent.tool == tool.id and is_host_account(agent)]
     targets: dict[str, tuple[Path, str | None]] = {}
     stock = outlander(home, tool)
     for folder, command in ([stock] if stock else []) + accounts:

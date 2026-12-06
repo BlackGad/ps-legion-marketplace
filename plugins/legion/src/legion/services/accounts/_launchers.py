@@ -18,6 +18,10 @@ class LauncherError(Exception):
     pass
 
 
+def remote_refusal(agent: Agent) -> str:
+    return f"account {agent.id} runs on worker {agent.worker}; only accounts on this machine lead or run directly."
+
+
 class StockProgramMissingError(LauncherError):
     def __init__(self, tool: str) -> None:
         self.tool = tool
@@ -59,6 +63,8 @@ def command_prefix(program: Path) -> tuple[Path, list[str]]:
 
 
 def target(agent: Agent, tool: ToolDescriptor, home: Path) -> Path:
+    if agent.worker is not None:
+        raise LauncherError(remote_refusal(agent))
     if agent.command is not None:
         command = registered_command(agent.command, home)
         if command is not None:

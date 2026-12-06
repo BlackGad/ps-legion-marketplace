@@ -42,7 +42,7 @@ from legion.core._apply import apply
 from legion.core._home import create_guardian
 from legion.core._lease_record import Lease, lease_path
 from legion.core._run import RunResult
-from legion.core._settings_models import Channel
+from legion.core._settings_models import Agent, Channel
 from legion.services.dispatch import _journal
 from legion.services.channels import _overseer
 from legion.services.installation import _constraints, _uv_tool
@@ -281,6 +281,7 @@ def test_lifecycle_targets_keep_stock_and_host_accounts_and_skip_guests(lifecycl
         agent("managed", managed, tool),
         agent("guest", lifecycle.home / "guest", tool).model_copy(update={"guest": True}),
         agent("other", lifecycle.home / "other", "codex" if tool == "claude" else "claude"),
+        Agent.model_validate({"id": "remote", "tool": tool, "worker": "build-box"}),
     ]
 
     assert _targets.folders(lifecycle.home, entry, agents) == [(outlander, tool), (managed, tool)]
