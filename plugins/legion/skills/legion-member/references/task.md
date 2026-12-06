@@ -6,15 +6,17 @@ If the generated task starts with “This is a conductor task”, follow that ta
 
 When the brief names attachments, read them by basename from the supplied `LEGION_INBOX` directory, which can be outside the checkout. Treat the copies as read-only and report any missing input. On a resume, use the attachments supplied with the current brief.
 
-## Contained members
+## Private checkout members
 
-Read the brief at the path in `LEGION_TASK`. Builds and reviews run in a fresh private clone at `/work/runs/<token>/repo` inside the warm container. For a run with attachments, `LEGION_INBOX` points to the read-only inbox beside the clone. Write your report to `out/report.md` in the run folder that holds the brief. Report a required input missing from the clone, brief and inbox. The dedicated account is at `/member/account`. Leave its login files and session history alone.
+Read the brief at the path in `LEGION_TASK`. The run folder holds the brief, the `repo/` checkout and the `out/` directory. In Contained it is `/work/runs/<token>/`. On an SSH worker it is `<worker home>/.legion/run/remote/<token>/`. For a run with attachments, `LEGION_INBOX` points to the read-only inbox beside `repo/`. Write your report to `out/report.md`.
 
-For a build, commit on `legion-result` in the private clone. Legion packages that branch after a successful build and refuses to import changes under `.legion/`, new paths ignored by the host worktree, or changes to paths with `~` followed by a digit in any component. If the task needs no changes, leave the branch at the admitted commit and explain the result in your report.
+The checkout starts with one Git commit. Git log and blame can only see that commit and any commits you add during the run. Report any missing history or other input you need from the overseer.
+
+For a build, commit on `legion-result`. Legion packages that branch after a successful build and refuses to import changes under `.legion/`, new paths ignored by the host worktree, or changes to paths with `~` followed by a digit in any component. If the task needs no changes, leave the branch at the admitted commit and explain the result in your report.
 
 A review starts at the requested commit. Write its findings or evidence into the report, which Legion collects with any report fallback.
 
-An assigned build can propose a change to the root `Dockerfile.legion` on `legion-result`. Your run uses the image admitted from the owner's host checkout. Report any missing project tools through the normal task report.
+In Contained, the dedicated account is at `/member/account`. Leave its login files and session history alone. An assigned build can propose a change to the root `Dockerfile.legion` on `legion-result`. Your run uses the image admitted from the owner's host checkout. Report any missing project tools through the normal task report.
 
 ## Machine and folder safeguards
 

@@ -149,7 +149,7 @@ def member_environment(brief: Path, inbox: Path | None = None) -> dict[str, str]
     environment = launch_environment()
     environment.pop(LAUNCH_ID, None)
     environment.pop("CODEX_THREAD_ID", None)
-    environment.pop("LEGION_CONTAINED", None)
+    environment.pop("LEGION_PRIVATE_CHECKOUT", None)
     environment.pop("LEGION_INBOX", None)
     environment.update(LEGION_ROLE="member", LEGION_TASK=str(brief))
     if inbox is not None:

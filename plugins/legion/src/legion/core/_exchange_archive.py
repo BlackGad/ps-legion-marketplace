@@ -1,0 +1,103 @@
+# The archive and checkout format shared by the Contained helper and SSH worker.
+
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tarfile
+from collections.abc import Mapping
+from pathlib import Path
+from typing import IO
+
+from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX, portable_name
+
+INPUT_PACK = "input.pack"
+RESULT_BRANCH = "legion-result"
+MAX_REPORT_BYTES = 8 * 1024 * 1024
+MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+
+
+def git(repo: Path, *args: str, stdin: IO[bytes] | int = subprocess.DEVNULL) -> None:
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", GIT_NO_REPLACE_OBJECTS="1")
+    command = ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "-c", "core.longpaths=true", *args]
+    subprocess.run(command, env=env, stdin=stdin, stdout=subprocess.DEVNULL, check=True)
+
+
+def build_repository(root: Path, commit: str) -> None:
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit):
+        raise ValueError("invalid admitted commit")
+    repo = root / "repo"
+    repo.mkdir()
+    object_format = "sha1" if len(commit) == 40 else "sha256"
+    git(repo, "init", "--quiet", "--template=", f"--object-format={object_format}")
+    with (root / INPUT_PACK).open("rb") as pack:
+        git(repo, "index-pack", "--stdin", stdin=pack)
+    (repo / ".git" / "shallow").write_text(f"{commit}\n", encoding="ascii", newline="\n")
+    git(repo, "switch", "--quiet", "--create", RESULT_BRANCH, commit)
+
+
+def unpack_input(root: Path, source: IO[bytes], *, launch: bool = False) -> None:
+    # Both receivers create the run directory exclusively before unpacking.
+    inbox = root / INBOX
+    required = {"brief.md", INPUT_PACK}
+    if launch:
+        required.add("launch.json")
+    try:
+        with tarfile.open(fileobj=source, mode="r|") as incoming:
+            seen = set()
+            for entry in incoming:
+                key = entry.name.lower()
+                if entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or entry.sparse is not None or entry.size < 0 or key in seen:
+                    raise ValueError(DELIVERY_FAILED)
+                seen.add(key)
+                if entry.name in required:
+                    path = root / entry.name
+                else:
+                    prefix, _, name = entry.name.partition("/")
+                    if prefix != INBOX or not portable_name(name):
+                        raise ValueError(DELIVERY_FAILED)
+                    inbox.mkdir(0o700, exist_ok=True)
+                    path = inbox / name
+                member = incoming.extractfile(entry)
+                assert member is not None
+                with member, path.open("xb") as target:
+                    shutil.copyfileobj(member, target)
+                path.chmod(0o444)
+        if not required <= seen:
+            raise ValueError(DELIVERY_FAILED)
+        if inbox.is_dir():
+            inbox.chmod(0o555)
+    except (OSError, ValueError, tarfile.TarError, OverflowError):
+        raise ValueError(DELIVERY_FAILED) from None
+
+
+def _reparse(info: os.stat_result) -> bool:
+    return os.name == "nt" and bool(info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def write_output_archive(root: Path, target: IO[bytes], limits: Mapping[str, int]) -> None:
+    directory = root.lstat()
+    if not stat.S_ISDIR(directory.st_mode) or _reparse(directory):
+        raise OSError("the exchange output directory is not a directory")
+    refusal = "the exchange output is not a bounded regular file"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with tarfile.open(fileobj=target, mode="w|") as archive:
+        for name, limit in limits.items():
+            if not portable_name(name):
+                raise OSError(refusal)
+            path = root / name
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode) or _reparse(info) or info.st_nlink != 1 or info.st_size > limit:
+                raise OSError(refusal)
+            with os.fdopen(os.open(path, flags), "rb") as source:
+                opened = os.fstat(source.fileno())
+                if not os.path.samestat(info, opened) or opened.st_nlink != 1 or opened.st_size != info.st_size:
+                    raise OSError(refusal)
+                entry = tarfile.TarInfo(name)
+                entry.size = info.st_size
+                archive.addfile(entry, source)

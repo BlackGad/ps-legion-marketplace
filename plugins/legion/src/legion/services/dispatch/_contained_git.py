@@ -12,12 +12,12 @@ from typing import NoReturn
 
 from legion.core import _home
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._exchange_archive import MAX_BUNDLE_BYTES, RESULT_BRANCH
 from legion.core._run import hidden_creation_flags
 from legion.services.dispatch._journal import DispatchError
 
-RESULT_REF = "refs/heads/legion-result"
+RESULT_REF = f"refs/heads/{RESULT_BRANCH}"
 RESULT_BUNDLE = "result.bundle"
-MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 _GIT_CONFIG_ENV = {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"}
 
 
@@ -42,7 +42,7 @@ def result_bundle_args(base: str, destination: str) -> list[str]:
     return ["bundle", "create", destination, RESULT_REF, f"^{base}"]
 
 
-def _git_command(folder: Path, *args: str, isolated: bool = False) -> tuple[list[str], dict[str, str]]:
+def git_command(folder: Path, *args: str, isolated: bool = False) -> tuple[list[str], dict[str, str]]:
     command = shutil.which("git")
     if command is None:
         raise DispatchError("Git is needed for a contained dispatch")
@@ -54,7 +54,7 @@ def _git_command(folder: Path, *args: str, isolated: bool = False) -> tuple[list
 
 
 def _git(folder: Path, *args: str, isolated: bool = False, input: str | None = None) -> subprocess.CompletedProcess[str]:
-    command, env = _git_command(folder, *args, isolated=isolated)
+    command, env = git_command(folder, *args, isolated=isolated)
     try:
         result = subprocess.run(
             command,
@@ -162,21 +162,6 @@ def author(target: Target) -> tuple[str, str]:
     identity = _checked(target.worktree, "var", "GIT_AUTHOR_IDENT", failure="contained builds need a Git author name and email")
     name, address = identity.rsplit(" <", 1)
     return name, address.split(">", 1)[0]
-
-
-def mirror_bundle(target: Target, path: Path, previous: str | None) -> bool:
-    if previous == target.commit:
-        return False
-    ref = target.ref or "HEAD"
-    base = []
-    if previous and _git(target.worktree, "merge-base", "--is-ancestor", previous, target.commit).returncode == 0:
-        base = [f"^{previous}"]
-    failure = "could not package the admitted Contained commit"
-    _checked(target.worktree, "bundle", "create", str(path), ref, *base, failure=failure)
-    advertised = _checked(target.worktree, "bundle", "list-heads", str(path), failure=failure).split()
-    if advertised != [target.commit, ref]:
-        raise DispatchError("the Contained checkout moved while packaging the admitted commit")
-    return True
 
 
 def _copy_bundle(exchange: Exchange, destination: Path) -> None:
@@ -292,7 +277,7 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
         failure=failure,
         isolated=True,
     )
-    command, env = _git_command(worktree, "-c", "core.filesRefLockTimeout=0", "-c", "core.packedRefsTimeout=0", "update-ref", "--stdin")
+    command, env = git_command(worktree, "-c", "core.filesRefLockTimeout=0", "-c", "core.packedRefsTimeout=0", "update-ref", "--stdin")
     try:
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, creationflags=hidden_creation_flags()) as transaction:
             assert transaction.stdin is not None

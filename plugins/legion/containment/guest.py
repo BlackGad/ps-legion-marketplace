@@ -8,89 +8,34 @@ import signal
 import stat
 import subprocess
 import sys
-import tarfile
 import time
 from contextlib import suppress
 from pathlib import Path
 
 # The image stages Legion's source here. The shared format module uses only the standard library.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "plugin" / "src"))
-from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX, portable_name
+from legion.core._attachment_inbox import INBOX
+from legion.core._exchange_archive import INPUT_PACK, MAX_BUNDLE_BYTES, MAX_REPORT_BYTES, build_repository, git, unpack_input, write_output_archive
 
-MIRROR = Path("/work/mirror.git")
-MIRROR_REF = "refs/heads/admitted"
-RESULT_BRANCH = "legion-result"
-MAX_REPORT = 8 * 1024 * 1024
-MAX_BUNDLE = 256 * 1024 * 1024
+OUTPUT_LIMITS = {"report.md": MAX_REPORT_BYTES, "report.md.last.md": MAX_REPORT_BYTES, "result.bundle": MAX_BUNDLE_BYTES}
 
 
-def git(folder: Path, *args: str) -> str:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_ATTR_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", GIT_NO_REPLACE_OBJECTS="1")
-    command = ["git", "-C", str(folder), "-c", f"safe.directory={MIRROR}", "-c", "core.hooksPath=/dev/null", *args]
-    return subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()  # noqa: S603 - Fixed Git executable and argument vector.
-
-
-def unpack(root: Path) -> None:
-    inbox = root / INBOX
-    try:
-        with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as incoming:
-            seen = set()
-            for entry in incoming:
-                key = entry.name.lower()
-                if entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or entry.sparse is not None or entry.size < 0 or key in seen:
-                    raise ValueError(DELIVERY_FAILED)
-                seen.add(key)
-                if entry.name in ("brief.md", "input.bundle"):
-                    path = root / entry.name
-                else:
-                    prefix, _, name = entry.name.partition("/")
-                    if prefix != INBOX or not portable_name(name):
-                        raise ValueError(DELIVERY_FAILED)
-                    inbox.mkdir(0o700, exist_ok=True)
-                    path = inbox / name
-                source = incoming.extractfile(entry)
-                assert source is not None
-                with source, path.open("xb") as target:
-                    shutil.copyfileobj(source, target)
-                if path.parent == inbox:
-                    path.chmod(0o444)
-        if inbox.is_dir():
-            inbox.chmod(0o555)
-    except (OSError, ValueError, tarfile.TarError, OverflowError):
-        raise SystemExit(DELIVERY_FAILED) from None
-
-
-def stage(root: Path, commit: str) -> None:
-    # Root owns the mirror, run directory, brief and inbox. The sticky run directory lets the member create repo and out.
+def stage(root: Path) -> None:
+    # Root owns the staged inputs. The sticky run directory lets the member create repo and out.
     root.mkdir(0o700)
-    unpack(root)
-    brief = root / "brief.md"
-    brief.chmod(0o444)
-    bundle = root / "input.bundle"
-    if bundle.is_file():
-        if not MIRROR.exists():
-            MIRROR.mkdir(0o755)
-            git(MIRROR, "init", "--quiet", "--bare", "--template=", "--object-format=" + ("sha1" if len(commit) == 40 else "sha256"))
-        advertised = git(MIRROR, "bundle", "list-heads", str(bundle)).split()
-        if len(advertised) != 2 or advertised[0] != commit or not (advertised[1] == "HEAD" or advertised[1].startswith("refs/heads/")):
-            raise ValueError("unexpected Contained input commit")
-        git(MIRROR, "fetch", "--no-tags", "--no-auto-maintenance", str(bundle), f"+{advertised[1]}:{MIRROR_REF}")
-        bundle.unlink()
-    if git(MIRROR, "rev-parse", "--verify", MIRROR_REF) != commit:
-        raise ValueError("the Contained mirror does not hold the admitted commit")
+    try:
+        unpack_input(root, sys.stdin.buffer)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
     root.chmod(0o1777)
 
 
 def member(root: Path, commit: str, name: str, email: str, tool: str, *args: str) -> int:
     if not (root / INBOX).is_dir():
         os.environ.pop("LEGION_INBOX", None)
+    build_repository(root, commit)
     repo = root / "repo"
-    repo.mkdir()
     (root / "out").mkdir()
-    git(repo, "init", "--quiet", "--template=", "--object-format=" + ("sha1" if len(commit) == 40 else "sha256"))
-    git(repo, "fetch", "--no-tags", "--no-auto-maintenance", str(MIRROR), MIRROR_REF)
-    git(repo, "switch", "--quiet", "-c", RESULT_BRANCH, commit)
     git(repo, "config", "user.name", name)
     git(repo, "config", "user.email", email)
     # Adopt even detached descendants so they cannot write to outputs after the tool exits.
@@ -118,29 +63,13 @@ def member(root: Path, commit: str, name: str, email: str, tool: str, *args: str
 def collect(root: Path, *names: str) -> None:
     if not (root / ".exited").is_file():
         raise OSError("the Contained member did not confirm exit")
-    out = root / "out"
-    if not stat.S_ISDIR(out.lstat().st_mode):
-        raise OSError("the Contained output directory is not a directory")
-    limits = {"report.md": MAX_REPORT, "report.md.last.md": MAX_REPORT, "result.bundle": MAX_BUNDLE}
-    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
-        for name in names:
-            try:
-                fd = os.open(out / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except FileNotFoundError:
-                continue
-            with os.fdopen(fd, "rb") as source:
-                info = os.fstat(source.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limits[name]:
-                    raise OSError("the Contained output is not a bounded regular file")
-                entry = tarfile.TarInfo(name)
-                entry.size = info.st_size
-                archive.addfile(entry, source)
+    write_output_archive(root / "out", sys.stdout.buffer, {name: OUTPUT_LIMITS[name] for name in names})
 
 
 def cleanup(root: Path) -> None:
     owner = root.stat().st_uid
     for path in root.iterdir():
-        if path.name == "brief.md":
+        if path.name in {"brief.md", INPUT_PACK}:
             continue
         info = path.lstat()
         if stat.S_ISDIR(info.st_mode):
@@ -156,6 +85,7 @@ def discard(root: Path) -> None:
         inbox.chmod(0o700)
         shutil.rmtree(inbox)
     (root / "brief.md").unlink()
+    (root / INPUT_PACK).unlink()
     root.rmdir()
 
 

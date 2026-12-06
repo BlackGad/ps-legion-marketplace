@@ -5,7 +5,8 @@ from pathlib import Path
 from shutil import which
 
 import pytest
-from legion.services.dispatch import DispatchError, _contained_git
+from legion.core import _exchange_archive
+from legion.services.dispatch import DispatchError, _contained_git, _exchange
 
 if sys.platform == "win32":
     import _winapi
@@ -164,7 +165,7 @@ def test_admission_refuses_unreproducible_build(worktree: Path, change: str) -> 
 
 
 @pytest.mark.integration
-def test_review_bundles_detached_head_and_cannot_import_results(worktree: Path) -> None:
+def test_review_packs_detached_head_and_cannot_import_results(worktree: Path) -> None:
     base = git(worktree, "rev-parse", "HEAD")
     with pytest.raises(DispatchError):
         _contained_git.capture(worktree, review_commit=base)
@@ -172,11 +173,54 @@ def test_review_bundles_detached_head_and_cannot_import_results(worktree: Path) 
     target = _contained_git.capture(worktree, review_commit=base)
     assert target.ref is None
     exchange = _contained_git.staging(target, worktree / ".legion" / "temp" / "dispatch-test")
-    bundle = exchange.root / "input.bundle"
-    assert _contained_git.mirror_bundle(target, bundle, None)
-    assert git(worktree, "bundle", "list-heads", str(bundle)) == f"{base} HEAD"
+    _exchange.pack_objects(target, exchange.root / _exchange_archive.INPUT_PACK)
+    _exchange_archive.build_repository(exchange.root, base)
+    assert git(exchange.root / "repo", "rev-list", "HEAD") == base
     with pytest.raises(DispatchError, match="review"):
         _contained_git.import_result(target, exchange)
+
+
+@pytest.mark.parametrize("object_format", ["sha1", "sha256"])
+@pytest.mark.integration
+def test_last_commit_pack_and_checked_result(tmp_path: Path, object_format: str) -> None:
+    worktree = tmp_path / "host"
+    worktree.mkdir()
+    git(worktree, "init", "-qb", "main", f"--object-format={object_format}")
+    git(worktree, "config", "user.name", "Fixture")
+    git(worktree, "config", "user.email", "fixture@example.invalid")
+    (worktree / "old.txt").write_text("older content\n", encoding="utf-8")
+    git(worktree, "add", ".")
+    git(worktree, "commit", "-qm", "older")
+    old = git(worktree, "rev-parse", "HEAD")
+    git(worktree, "tag", "host-only")
+    git(worktree, "rm", "old.txt")
+    (worktree / "nested").mkdir()
+    (worktree / "nested" / "current.txt").write_text("admitted content\n", encoding="utf-8")
+    (worktree / ".gitignore").write_text(".legion/temp/\n", encoding="utf-8")
+    git(worktree, "add", ".")
+    git(worktree, "commit", "-qm", "admitted")
+    target = _contained_git.capture(worktree)
+    exchange = _contained_git.staging(target, worktree / ".legion" / "temp" / "exchange")
+
+    _exchange.pack_objects(target, exchange.root / _exchange_archive.INPUT_PACK)
+    _exchange_archive.build_repository(exchange.root, target.commit)
+    repo = exchange.root / "repo"
+    from_pack = git(repo, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").splitlines()
+    from_tree = git(worktree, "ls-tree", "-rt", "--format=%(objectname)", "HEAD").splitlines()
+    assert set(from_pack) == {target.commit, git(worktree, "rev-parse", "HEAD^{tree}"), *from_tree}
+    assert old not in from_pack
+    assert git(repo, "rev-list", "HEAD") == target.commit
+    assert git(repo, "rev-parse", "--is-shallow-repository") == "true"
+    assert git(repo, "tag") == ""
+    assert git(repo, "branch", "--show-current") == "legion-result"
+
+    git(repo, "config", "user.name", "Member")
+    git(repo, "config", "user.email", "member@example.invalid")
+    tip = commit_result(repo, "nested/current.txt")
+    git(repo, *_contained_git.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
+    assert _contained_git.import_result(target, exchange) == tip
+    assert git(worktree, "rev-list", "HEAD").splitlines() == [tip, target.commit, old]
+    assert (worktree / "nested" / "current.txt").read_text(encoding="utf-8") == "member result\n"
 
 
 @pytest.mark.integration

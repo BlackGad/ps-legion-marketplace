@@ -11,7 +11,8 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO
+
+from legion.core._exchange_archive import INPUT_PACK, build_repository, unpack_input
 
 SESSION = "13131313-1313-1313-1313-131313131313"
 state = Path(os.environ["FAKE_STATE"])
@@ -99,11 +100,9 @@ def member(id: str, token: str, commit: str, name: str, email: str) -> None:
     mounts = {item["Destination"]: Path(item["Source"]) for item in record["Mounts"]}
     root = guest_paths(id, token)
     repo, out, brief = root / "repo", root / "out", root / "brief.md"
-    repo.mkdir()
+    assert args[args.index("--user") + 1] == "member"
+    build_repository(root, commit)
     out.mkdir()
-    git(repo, "init", "--quiet", "--object-format=" + ("sha1" if len(commit) == 40 else "sha256"))
-    git(repo, "fetch", "--quiet", str(root.parent / "mirror"), "refs/heads/admitted")
-    git(repo, "switch", "--quiet", "-c", "legion-result", commit)
     git(repo, "config", "user.name", name)
     git(repo, "config", "user.email", email)
     workdir = f"/work/runs/{token}/repo"
@@ -118,6 +117,8 @@ def member(id: str, token: str, commit: str, name: str, email: str) -> None:
         "container": id,
         "workdir": workdir,
         "commit": git(repo, "rev-parse", "HEAD").strip(),
+        "commits": git(repo, "rev-list", "HEAD").splitlines(),
+        "writable_inputs": [path.name for path in (brief, root / INPUT_PACK, *(inbox.iterdir() if inbox.is_dir() else ())) if path.stat().st_mode & 0o222],
         "inbox": inbox_env,
         "inbox_exists": inbox.is_dir(),
         "inbox_files": {file.name: file.read_bytes().hex() for file in inbox.iterdir()} if inbox_env else {},
@@ -173,25 +174,16 @@ def remove_readonly(function: Callable[[str], object], path: str, error: BaseExc
     if function is not os.unlink or not isinstance(error, PermissionError):
         raise error
     Path(path).chmod(0o600)
+    Path(path).parent.chmod(0o700)
     function(path)
 
 
 def unpack_stage(root: Path) -> None:
-    entries = []
-    source: IO[bytes] = sys.stdin.buffer
-    if (state / "slow-stage").exists():
-        prefix = bytearray()
-        for _ in range(8):
-            prefix.extend(os.read(source.fileno(), 512))
-            time.sleep(4)
-        source = io.BytesIO(prefix + source.read())
-    with tarfile.open(fileobj=source, mode="r|") as incoming:
-        for entry in incoming:
-            entries.append({key: getattr(entry, key) for key in ("name", "size", "mode", "uid", "gid", "uname", "gname", "pax_headers")})
-            incoming.extract(entry, root, filter="data")
-    if (state / "delay-stage-after-eof").exists():
-        source.read()
-        time.sleep(35)
+    source = io.BytesIO(sys.stdin.buffer.read())
+    with tarfile.open(fileobj=source) as incoming:
+        entries = [{key: getattr(entry, key) for key in ("name", "size", "mode", "uid", "gid", "uname", "gname", "pax_headers")} for entry in incoming]
+    source.seek(0)
+    unpack_input(root, source)
     (state / "stage.json").write_text(json.dumps(entries), encoding="utf-8")
 
 
@@ -201,25 +193,13 @@ def helper() -> None:
     action, token, *options = args[index + 1 :]
     root = guest_paths(id, token)
     if action == "stage":
+        assert args[args.index("--user") + 1] == "root"
         (state / "stage-entered").touch()
         wait_for_release("hold-stage")
         root.mkdir(parents=True)
         unpack_stage(root)
         if (state / "fail-stage").exists():
             raise SystemExit((state / "fail-stage").read_text(encoding="utf-8"))
-        mirror = root.parent / "mirror"
-        bundle = root / "input.bundle"
-        if bundle.is_file():
-            if not mirror.exists():
-                mirror.mkdir()
-                git(mirror, "init", "--quiet", "--bare", "--object-format=" + ("sha1" if len(options[0]) == 40 else "sha256"))
-                git(mirror, "config", "core.longpaths", "true")
-            # Like the real helper, fetch the sole advertised ref under the stable mirror name.
-            program = shutil.which("git")
-            assert program is not None
-            ref = subprocess.check_output([program, "bundle", "list-heads", str(bundle)], text=True).split()[1]
-            git(mirror, "fetch", "--quiet", str(bundle), f"+{ref}:refs/heads/admitted")
-            bundle.unlink()
     elif action == "member":
         member(id, token, *options[:3])
     elif action == "collect":
