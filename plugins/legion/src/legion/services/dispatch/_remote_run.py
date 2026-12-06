@@ -81,6 +81,14 @@ class RemoteLaunch(TypedDict):
     attachment_directory: NotRequired[str]
 
 
+def probe_account(worker: str, identity: str, agent: Agent, cwd: Path, deadline: float) -> Measurement:
+    try:
+        call = workers.connect(worker, "probe", _PROTOCOL, identity, agent.id, deadline=deadline)
+    except workers.WorkerError:
+        raise ProbeError("worker unreachable") from None
+    return probe_stdio(agent.tool, call.command, call.environment, cwd, deadline, wait_for_exit=True, unreachable_exit_code=255)
+
+
 @dataclass(frozen=True)
 class RemoteRun:
     worker: str
@@ -104,13 +112,6 @@ class RemoteRun:
         if reply.code:
             raise CollectError(_refusal(self.worker, reply.out))
         return reply.out
-
-    def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement:
-        try:
-            call = workers.connect(self.worker, "probe", _PROTOCOL, self.identity, agent.id, deadline=deadline)
-        except workers.WorkerError:
-            raise ProbeError("worker unreachable") from None
-        return probe_stdio(agent.tool, call.command, call.environment, cwd, deadline, wait_for_exit=True)
 
     def stage(self, home: Path, request: Mapping[str, str], launch: RemoteLaunch) -> None:
         root = _home.run_folder(home)

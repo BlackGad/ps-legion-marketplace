@@ -1402,7 +1402,8 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     assert row is not None
     launch = json.loads(row["launch"])
     assert (launch["worker"], launch["identity"], launch["root"], launch["remote"]) == ("build-box", "a" * 32, root, "pending")
-    assert (launch["commit"], launch["ref"], launch["stdin"]) == (git(dispatch.worktree, "rev-parse", "HEAD"), "refs/heads/fixture", "brief")
+    assert (launch["commit"], launch["ref"]) == (git(dispatch.worktree, "rev-parse", "HEAD"), "refs/heads/fixture")
+    assert launch["stdin"] is True
     token = launch["run_token"]
     assert len(token) == 32
     assert len(bytes.fromhex(token)) == 16

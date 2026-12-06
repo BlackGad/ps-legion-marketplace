@@ -11,20 +11,24 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
 from lease_fakes import write_lease
 from mcp_protocol_fake import Connection
 from ssh_fake import Workers, windows_executable
 
+from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._launch_record import LAUNCH_ID
 from legion.services.dispatch import (
+    Request,
     _attachments,
     _contained_git,
     _journal,
     _remote_run,
     progress,
     run_dispatch,
+    start,
     wait,
 )
 from legion.services.workers._lifetime import administrator
@@ -44,6 +48,10 @@ from pathlib import Path
 
 if '--no-session-persistence' in sys.argv:
     home = Path(os.environ['CLAUDE_CONFIG_DIR'])
+    if (home / 'hold-probe').exists():
+        (home / 'probing').touch()
+        while (home / 'hold-probe').exists():
+            time.sleep(0.01)
     for line in sys.stdin:
         request = json.loads(line)
         if request['request_id'] == 'initialize':
@@ -145,6 +153,9 @@ class Bench:
     def collect(self) -> str:
         return _remote_run.collect(self.home, ID, codex_thread=SESSION)
 
+    def cli(self, *words: str) -> Result:
+        return CliRunner().invoke(main, ["--home", str(self.home), *words])
+
     def wait_for(self, path: Path, text: str = "") -> None:
         deadline = time.monotonic() + 30
         while not path.exists() or (text and text.encode() not in path.read_bytes()):
@@ -162,17 +173,21 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
     git = shutil.which("git")
     assert git is not None
     home = tmp_path / "host"
-    output = home / "wt/.legion/temp"
-    output.mkdir(parents=True)
-    repo_git = [git, "-C", str(home / "wt"), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+    repo = home / "repo"
+    repo.mkdir(parents=True)
+    repo_git = [git, "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
     subprocess.run([*repo_git, "init", "-q"], check=True)
-    (home / "wt/.gitignore").write_text(".legion/temp/\n", encoding="ascii")
+    (repo / ".gitignore").write_text(".legion/temp/\n", encoding="ascii")
     subprocess.run([*repo_git, "add", ".gitignore"], check=True)
     subprocess.run([*repo_git, "commit", "-qm", "before admission"], check=True)
     subprocess.run([*repo_git, "commit", "--allow-empty", "-qm", "admitted commit"], check=True)
+    subprocess.run([*repo_git, "worktree", "add", "-qb", "lane", str(home / "wt")], check=True)
+    output = home / "wt/.legion/temp"
+    output.mkdir(parents=True)
     (output / "brief.md").write_text("brief contents + ", encoding="utf-8")
     write_lease(home / "repo", launchId=HOST_LAUNCH, session=SESSION)
     monkeypatch.setenv(LAUNCH_ID, HOST_LAUNCH)
+    monkeypatch.setenv("CODEX_THREAD_ID", SESSION)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     monkeypatch.delenv("LEGION_TASK", raising=False)
 
@@ -214,6 +229,117 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.integration
+def test_cli_and_mcp_limits_probe_the_worker_and_keep_saved_evidence(bench: Bench) -> None:
+    result = bench.cli("limits", "--json", "--id", ACCOUNT, "--id", ACCOUNT)
+    assert result.exit_code == 0, result.output
+    first, repeat = json.loads(result.stdout)
+    assert first == repeat
+    assert first["rows"][0]["left"] == "60%"
+    assert bench.verbs() == ["probe"]
+
+    connection = Connection(bench.home)
+    try:
+        connection.ready()
+        connection.send("tools/call", {"name": "limits", "arguments": {"accounts": [ACCOUNT]}}, request=3)
+        payload = connection.receive(3)["result"]
+        assert payload["structuredContent"]["result"][0]["rows"][0]["left"] == "60%"
+    finally:
+        connection.close()
+    assert bench.verbs() == ["probe", "probe"]
+
+    bench.workers.mark(f"down-{WORKER}")
+    result = bench.cli("limits", "--json", "--id", ACCOUNT)
+    assert result.exit_code == 0, result.output
+    (offline,) = json.loads(result.stdout)
+    assert offline["reason"] == "worker unreachable"
+    assert offline["rows"][0]["last_seen_left"] == "60%"
+    assert bench.verbs() == ["probe", "probe", "probe"]
+
+    config = bench.home / ".legion/agents/local"
+    config.mkdir(parents=True)
+    binary = bench.worker_home.parent / "bin" / ("claude.exe" if sys.platform == "win32" else "claude")
+    settings = _home.settings_path(bench.home)
+    payload = json.loads(settings.read_text(encoding="utf-8"))
+    payload["agents"].append({"id": "local", "tool": "claude", "configDir": str(config), "command": str(binary)})
+    settings.write_text(json.dumps(payload), encoding="utf-8")
+    calls = bench.workers.calls()
+    result = bench.cli("limits", "--json", "--id", "local")
+    assert result.exit_code == 0, result.output
+    (local,) = json.loads(result.stdout)
+    assert local["rows"][0]["left"] == "60%"
+    assert bench.workers.calls() == calls
+
+
+@pytest.mark.integration
+def test_limits_does_not_save_a_reading_for_a_replaced_worker(bench: Bench) -> None:
+    account = bench.worker_home / ".legion/agents" / ACCOUNT
+    hold = account / "hold-probe"
+    hold.touch()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        limits = executor.submit(bench.cli, "limits", "--json", "--id", ACCOUNT)
+        try:
+            bench.wait_for(account / "probing")
+            settings = _home.settings_path(bench.home)
+            payload = json.loads(settings.read_text(encoding="utf-8"))
+            payload["workers"][0]["identity"] = "f" * 32
+            settings.write_text(json.dumps(payload), encoding="utf-8")
+        finally:
+            hold.unlink()
+        result = limits.result(timeout=15)
+    assert result.exit_code == 0, result.output
+    (reading,) = json.loads(result.stdout)
+    assert reading["rows"][0]["left"] == "unknown"
+    assert not list((bench.home / ".legion/temp/limits").glob("*.json"))
+
+
+@pytest.mark.integration
+def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
+    worktree = bench.home / "wt"
+    output = worktree / ".legion/temp"
+    attachment = bench.home / "attachment.txt"
+    attachment.write_text("attachment contents", encoding="utf-8")
+    bench.workers.mark("drop-reply-discard")
+    receipt = start(
+        bench.home,
+        Request(
+            id=ID,
+            account=ACCOUNT,
+            mode="build",
+            brief=output / "brief.md",
+            report=output / "report.md",
+            repo=bench.home / "repo",
+            worktree=worktree,
+            attachments=[attachment],
+        ),
+        codex_thread=SESSION,
+    )
+    assert receipt.guest_check_pending
+    waited = bench.cli("wait", ID, "--timeout", "45")
+    assert waited.exit_code == 0, waited.output
+    assert waited.stdout.startswith(f"done: {ID}"), waited.output
+    assert (output / "report.md").read_text(encoding="utf-8") == "brief contents + attachment contents"
+    assert (worktree / "result.txt").read_text(encoding="utf-8") == "attachment contents"
+    bench.wait_for(Path(receipt.log), "to finish cleanup.")
+    refused = bench.cli("collect", ID)
+    assert refused.exit_code == 4, refused.output
+    assert "cannot be reached" in refused.stderr, refused.output
+    (bench.workers.state / "drop-reply-discard").unlink()
+    collected = bench.cli("collect", ID)
+    assert collected.exit_code == 0, collected.output
+    assert f"skip: dispatch {ID}" in collected.stdout, collected.output
+
+    connection = Connection(bench.home)
+    try:
+        connection.ready()
+        connection.send("tools/call", {"name": "dispatch_close", "arguments": {"id": ID}, "_meta": {"threadId": SESSION}}, request=3)
+        payload = connection.receive(3)["result"]
+        assert not payload.get("isError"), payload
+        assert f"closed: dispatch {ID}" in payload["content"][0]["text"]
+    finally:
+        connection.close()
+
+
+@pytest.mark.integration
 def test_limit_probe_blocks_before_staging(bench: Bench) -> None:
     (bench.worker_home / ".legion/agents" / ACCOUNT / "blocked").touch()
     bench.reserve()
@@ -249,6 +375,13 @@ def test_lost_start_request_is_not_retried(bench: Bench) -> None:
     assert bench.remote.state() == "staged"
     assert wait(bench.home, ID, 0).lines[0].startswith(f"lost: {ID}: no heartbeat from worker build-box since ")
     assert json.loads(bench.row()["launch"])["remote"] == "pending"
+    result = bench.cli("collect", ID)
+    assert result.exit_code == 1, result.output
+    assert "--abandon" in result.stderr, result.output
+    abandoned = bench.cli("collect", ID, "--abandon")
+    assert abandoned.exit_code == 0, abandoned.output
+    assert "remote cleanup done" in abandoned.stdout, abandoned.output
+    assert not bench.run.exists()
 
 
 @pytest.mark.integration
@@ -280,6 +413,9 @@ def test_silent_run_can_be_collected_later(bench: Bench) -> None:
     heartbeat = bench.run / "heartbeat"
     reply = bench.remote.state()
     assert reply.startswith("running ")
+    running = bench.cli("collect", ID)
+    assert running.exit_code == 5, running.output
+    assert "still running" in running.stderr, running.output
     # A jump in the worker's wall clock leaves the counter used by the host unchanged.
     wall_time = time.time()
     for stamp in (wall_time + 3600, wall_time - 3600):
@@ -307,6 +443,9 @@ def test_stop_collects_only_when_the_worker_confirms_the_seal(bench: Bench, seal
                 bench.wait_for(bench.run / "progress.log", "member output")
                 expected = "skipped 0 bytes\nmember output" + os.linesep
                 assert progress(bench.home, ID) == expected
+                output = bench.cli("progress", ID)
+                assert output.exit_code == 0, output.output
+                assert output.stdout == expected, output.output
                 connection = Connection(bench.home)
                 try:
                     connection.ready()

@@ -488,7 +488,7 @@ def _reserve_and_spawn(
         )
     if remote is not None:
         assert captured is not None
-        launch.update(worker=remote.worker, identity=remote.identity, root=remote.root, run_token=remote.directory.name, ref=captured.ref, stdin=plan.stdin, remote="pending")
+        launch.update(worker=remote.worker, identity=remote.identity, root=remote.root, run_token=remote.directory.name, ref=captured.ref, stdin=plan.stdin == "brief", remote="pending")
     if request.commit != commit:
         launch["requested_commit"] = request.commit
     launch.update(snapshot.metadata)

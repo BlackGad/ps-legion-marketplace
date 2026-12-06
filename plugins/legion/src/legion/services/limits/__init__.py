@@ -2,6 +2,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Optional
 
@@ -9,9 +10,10 @@ from pydantic import model_validator
 
 from legion.core import _stop_event
 from legion.core._home import legion_home, settings_path
-from legion.core._settings_io import missing_settings_message
+from legion.core._settings_io import SettingsError, missing_settings_message
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.core._validate import read_text
+from legion.services import workers
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.limits._models import (
@@ -88,7 +90,13 @@ def configured_accounts(home: Optional[Path]) -> list[Agent]:
     return agents
 
 
-def limits(home: Optional[Path], accounts: Sequence[str], *, progress: Callable[[str], None] | None = None) -> list[AccountLimits]:
+def limits(
+    home: Optional[Path],
+    accounts: Sequence[str],
+    *,
+    progress: Callable[[str], None] | None = None,
+    remote_probe: Callable[[str, Agent, float], Measurement] | None = None,
+) -> list[AccountLimits]:
     if isinstance(accounts, (str, bytes)):
         raise LimitsError("pass account ids as a list or tuple")
     if not accounts:
@@ -109,7 +117,14 @@ def limits(home: Optional[Path], accounts: Sequence[str], *, progress: Callable[
         if agent.id not in checked:
             if progress is not None:
                 progress(agent.id)
-            checked[agent.id] = check_account(home, agent)
+            if agent.worker and remote_probe is not None:
+                try:
+                    identity = workers.worker_identity(home, agent)
+                    checked[agent.id] = check_account(home, agent, guest_probe=partial(remote_probe, identity, agent), worker_identity=identity)
+                except (SettingsError, StopIteration):
+                    checked[agent.id] = LimitSnapshot(state="unknown", rows=[LimitRow()], reason="worker unreachable")
+            else:
+                checked[agent.id] = check_account(home, agent)
         reading = checked[agent.id]
         reports.append(AccountLimits(account=agent.id, tool=agent.tool, running=running[agent.tool, agent.id], **reading.model_dump()))
     return reports
@@ -125,7 +140,14 @@ def account_snapshot(home: Path, agent: Agent, *, reason: CheckFailure | None = 
     return AccountLimits(account=agent.id, tool=agent.tool, running=running, **reading.model_dump())
 
 
-def check_account(home: Path, agent: Agent, *, guest_probe: Callable[[float], Measurement] | None = None, unavailable: CheckFailure | None = None) -> LimitSnapshot:
+def check_account(
+    home: Path,
+    agent: Agent,
+    *,
+    guest_probe: Callable[[float], Measurement] | None = None,
+    unavailable: CheckFailure | None = None,
+    worker_identity: str | None = None,
+) -> LimitSnapshot:
     if agent.provider:
         return _foundry_snapshot()
     if (agent.guest or agent.worker) and guest_probe is None:
@@ -145,7 +167,7 @@ def check_account(home: Path, agent: Agent, *, guest_probe: Callable[[float], Me
             return snapshot(home, agent, reason="check timed out")
     except ThrottledError as error:
         if error.retry_at is not None:
-            save_retry_deadline(home, agent, error.retry_at)
+            save_retry_deadline(home, agent, error.retry_at, worker_identity=worker_identity)
         return snapshot(home, agent, reason=error.reason)
     except ProbeError as error:
         return snapshot(home, agent, reason=error.reason)
@@ -153,7 +175,7 @@ def check_account(home: Path, agent: Agent, *, guest_probe: Callable[[float], Me
         return snapshot(home, agent, reason="check timed out")
     except (KeyError, LauncherError, OSError, ValueError):
         return snapshot(home, agent, reason="check failed")
-    if save_reading(home, agent, reading.rows, reading.observed_at, blocked_until=reading.blocked_until):
+    if save_reading(home, agent, reading.rows, reading.observed_at, blocked_until=reading.blocked_until, worker_identity=worker_identity):
         return snapshot(home, agent)
     return snapshot(home, agent, reason="no limit readout")
 

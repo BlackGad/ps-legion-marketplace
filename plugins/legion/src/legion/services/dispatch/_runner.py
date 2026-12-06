@@ -164,7 +164,8 @@ def _run_remote(home: Path, id: str, pid: int, request: Mapping[str, str], launc
     try:
         agent = current_account()
         print(f"Checking limits on {account} on worker {remote.worker}...", file=sys.stderr, flush=True)
-        check_account(home, agent, guest_probe=partial(remote.probe, agent, Path(request["worktree"])))
+        probe = partial(_remote_run.probe_account, remote.worker, remote.identity, agent, Path(request["worktree"]))
+        check_account(home, agent, guest_probe=probe, worker_identity=remote.identity)
         agent = current_account()
         reset = active_block(home, agent)
     except (DispatchError, SettingsError, StopIteration, OSError, ValueError):

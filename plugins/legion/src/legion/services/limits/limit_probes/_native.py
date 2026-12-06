@@ -270,9 +270,18 @@ def probe_environment(cwd: PurePath) -> dict[str, str]:
     }
 
 
-def probe_stdio(tool: str, words: Sequence[str], environment: Mapping[str, str], cwd: Path, deadline: float, *, wait_for_exit: bool = False) -> Measurement:
+def probe_stdio(
+    tool: str,
+    words: Sequence[str],
+    environment: Mapping[str, str],
+    cwd: Path,
+    deadline: float,
+    *,
+    wait_for_exit: bool = False,
+    unreachable_exit_code: int | None = None,
+) -> Measurement:
     readers = {"codex": _codex, "copilot": _copilot, "claude": _claude}
-    with open_stdio(words, environment, cwd, deadline, framed=tool == "copilot", wait_for_exit=wait_for_exit) as pipe:
+    with open_stdio(words, environment, cwd, deadline, framed=tool == "copilot", wait_for_exit=wait_for_exit, unreachable_exit_code=unreachable_exit_code) as pipe:
         measurement = readers[tool](pipe)
     if time.monotonic() >= deadline:
         raise ProbeError("check timed out")

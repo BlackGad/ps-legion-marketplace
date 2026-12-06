@@ -5,11 +5,13 @@ import sys
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
 from filelock import FileLock, Timeout
 from settings_fakes import save_settings
 from ssh_fake import Workers, windows_executable
 
+from legion.cli import main
 from legion.core import _home, _settings_io
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts import _accounts, _remove
@@ -19,6 +21,8 @@ from legion.services.workers import (
     WorkerError,
     _setup,
 )
+
+from legion.services.workers._lifetime import administrator
 
 IDENTITY = "5b1e" * 8
 OTHER = "9c2d" * 8
@@ -365,6 +369,74 @@ def test_a_remote_account_cannot_be_renamed_or_taken_over_by_a_local_add(home: P
     with pytest.raises(_accounts.AccountError, match="already exists with other values"):
         _accounts.configure_subscription(home, "claude-remote", "claude", None)
     assert [(agent.id, agent.worker) for agent in stored(home).agents] == [("claude-remote", "build-box")]
+
+
+@pytest.mark.integration
+def test_worker_cli_refuses_config_and_untrusted_host_then_sets_up_account(home: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    if administrator():
+        pytest.skip("worker success requires an unelevated login")
+    workers = Workers(tmp_path_factory.mktemp("w"))
+    folder = workers.add("build-box", legion="import sys\nsys.path.pop(0)\nfrom legion.cli import main\nmain()\n")
+    binary = folder.parent / "bin"
+    script = folder.parent / "signin.py"
+    script.write_text("import os\nfrom pathlib import Path\nPath(os.environ['CODEX_HOME'], 'signed-in').touch()\n", encoding="utf-8")
+    if sys.platform == "win32":
+        windows_executable(binary / "codex.exe", [sys.executable, str(script)])
+    else:
+        executable = binary / "codex"
+        executable.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, str(script)])} "$@"\n', encoding="utf-8")
+        executable.chmod(0o700)
+    workers.on_path(monkeypatch)
+
+    def cli(*words: str) -> Result:
+        return CliRunner().invoke(main, ["--home", str(home), *words])
+
+    setup = ("worker", "setup", "build-box")
+    workers.configure("build-box", "sendenv SYNTHETIC")
+    refused = cli(*setup, "--yes")
+    assert refused.exit_code == 1
+    assert "SSH config sets SendEnv" in refused.stderr
+    assert not workers.remote_calls()
+
+    workers.configure("build-box")
+    workers.mark("untrusted-build-box")
+    untrusted = cli(*setup, "--yes")
+    assert untrusted.exit_code == 1
+    assert "host key is not trusted" in untrusted.stderr
+    assert not _home.settings_path(home).exists()
+    (workers.state / "untrusted-build-box").unlink()
+
+    preview = cli(*setup)
+    assert preview.exit_code == 0
+    assert "Nothing changed" in preview.stdout
+    assert not _home.settings_path(home).exists()
+    enrolled = cli(*setup, "--yes")
+    assert enrolled.exit_code == 0
+    assert "enrolled: worker build-box" in enrolled.stdout
+    repeat = cli(*setup, "--yes")
+    assert repeat.exit_code == 0
+    assert repeat.stdout.strip() == "skip: worker build-box (already done)"
+
+    add = ("add", "codex", "--id", "codex-remote", "--worker", "build-box")
+    account = folder / ".legion/agents/codex-remote"
+    preview = cli(*add)
+    assert preview.exit_code == 0
+    assert "Nothing changed" in preview.stdout
+    assert not account.exists()
+    added = cli(*add, "--yes")
+    assert added.exit_code == 0
+    assert "legion worker signin build-box --account codex-remote" in added.stdout
+    signed_in = cli("worker", "signin", "build-box", "--account", "codex-remote")
+    assert signed_in.exit_code == 0, signed_in.output
+    assert (account / "signed-in").is_file()
+    assert workers.remote_calls()[-1][0] == "-t"
+
+    held = cli("worker", "remove", "build-box")
+    assert held.exit_code == 1
+    assert "still has accounts" in held.stderr
+    assert cli("remove", "--id", "codex-remote").exit_code == 0
+    assert cli("worker", "remove", "build-box").exit_code == 0
+    assert account.is_dir()
 
 
 @pytest.mark.integration

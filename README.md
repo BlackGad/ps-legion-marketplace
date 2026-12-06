@@ -36,6 +36,8 @@ Bring every subscription you have, from any supported tool: today Claude Code, C
 
 ![The overseer sends a task to Codex, the subscription with the most room left, while Claude Code and Copilot have less room left.](docs/images/d2-balance.png)
 
+You can run Claude Code and Codex members on a Windows, Linux or macOS machine over SSH.
+
 ### The overseer remembers
 
 The plan, the decisions and the next step live in your repository, not in one chat. The overseer's own context stays small and clean because members do the heavy work. When a session ends or restarts, the next one, even in a different tool, reads the record and carries on where the last one stopped.
@@ -94,7 +96,7 @@ Legion grows with the way I work. Next on the road:
 - **More tools and models:** OpenCode, Google's Antigravity CLI, and local models through Ollama or LM Studio.
 - **More channels:** Zoom Team Chat and Slack next to Telegram, with one way of talking across all of them.
 - **A dashboard:** running members, pull requests, checks and limits at a glance.
-- **Work around the clock:** members on dedicated machines or cloud runners, and tasks queued for the moment a subscription's limit resets.
+- **Work around the clock:** tasks queued for the moment a subscription's limit resets.
 - **A safer default:** members confined to the folders, tools and sites you approve.
 - **One subscription is enough:** the full flow on a single account.
 - **Beyond GitHub:** GitLab and Azure DevOps.

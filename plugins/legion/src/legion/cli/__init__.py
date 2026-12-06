@@ -2,6 +2,7 @@ import io
 import math
 import os
 import sys
+import tempfile
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
@@ -9,12 +10,17 @@ from typing import (
     Any,
     Literal,
     Optional,
+    TYPE_CHECKING,
 )
 
 import click
 
 from legion.core import _home, _plugin
 from legion.core._plugin import DEFAULT_SOURCE
+
+if TYPE_CHECKING:
+    from legion.core._settings_models import Agent
+    from legion.services.limits.limit_probes import Measurement
 
 
 def _show_version(context: click.Context, _parameter: click.Parameter, value: bool) -> None:
@@ -381,7 +387,7 @@ def limits(context: click.Context, accounts: tuple[str, ...], as_json: bool) -> 
         def progress(account: str) -> None:
             click.echo(f"Checking limits for {account}...", err=True)
 
-        reports = limits_report(context.obj, accounts, progress=None if as_json else progress)
+        reports = limits_report(context.obj, accounts, progress=None if as_json else progress, remote_probe=_probe_worker_account)
     except LimitsError as error:
         click.echo(str(error), err=True)
         context.exit(1)
@@ -390,6 +396,14 @@ def limits(context: click.Context, accounts: tuple[str, ...], as_json: bool) -> 
         return
     for line in report_lines(reports):
         click.echo(line)
+
+
+def _probe_worker_account(identity: str, agent: "Agent", deadline: float) -> "Measurement":
+    from legion.services.dispatch._remote_run import probe_account
+
+    assert agent.worker is not None
+    with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
+        return probe_account(agent.worker, identity, agent, Path(folder), deadline)
 
 
 def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], as_json: bool) -> None:
@@ -792,10 +806,55 @@ def setup(context: click.Context, yes: bool, knowledge: Optional[bool]) -> None:
     _run_lifecycle(context, "setup", yes, knowledge=knowledge)
 
 
+@main.group(help="Set up and manage SSH workers")
+def worker() -> None:
+    pass
+
+
+@worker.command("setup", help="Check and enroll an SSH worker")
+@click.argument("worker_id")
+@click.option("--yes", is_flag=True, help="Apply the worker setup plan.")
+@click.pass_context
+def worker_setup(context: click.Context, worker_id: str, yes: bool) -> None:
+    from legion.services.workers import _setup
+
+    _report_worker(context, lambda: _setup.setup(_home.legion_home(context.obj), worker_id, yes))
+
+
+@worker.command("remove", help="Remove an SSH worker from local settings")
+@click.argument("worker_id")
+@click.pass_context
+def worker_remove(context: click.Context, worker_id: str) -> None:
+    from legion.services.workers import _setup
+
+    _report_worker(context, lambda: _setup.remove(_home.legion_home(context.obj), worker_id))
+
+
+@worker.command("signin", help="Open an interactive sign-in for a worker account")
+@click.argument("worker_id")
+@click.option("--account", required=True)
+@click.pass_context
+def worker_signin(context: click.Context, worker_id: str, account: str) -> None:
+    from legion.services.workers import _setup
+
+    def signin() -> list[str]:
+        context.exit(_setup.signin(_home.legion_home(context.obj), worker_id, account))
+
+    _report_worker(context, signin)
+
+
+def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> None:
+    from legion.core._settings_io import SettingsError
+    from legion.services.workers import WorkerError
+
+    _report_lines(context, change, (WorkerError, SettingsError, ValueError, OSError))
+
+
 @main.command("add", help="Add a new claude, codex or copilot account")
 @click.argument("tool")
 @click.option("--yes", is_flag=True, help="Apply without asking.")
 @click.option("--id", "account_id", help="Choose an account id.")
+@click.option("--worker", "worker_id", help="Place the account on an enrolled SSH worker.")
 @click.option("--source", hidden=True, help="where the plugin installer takes legion from")
 @click.option("--provider", type=click.Choice(["foundry"]))
 @click.option("--endpoint")
@@ -810,6 +869,7 @@ def add(
     tool: str,
     yes: bool,
     account_id: str | None,
+    worker_id: str | None,
     source: str | None,
     provider: str | None,
     endpoint: str | None,
@@ -821,6 +881,15 @@ def add(
 ) -> None:
     if standard and (aliases or default_model):
         raise click.UsageError("--standard cannot be combined with --alias or --default")
+    if worker_id is not None:
+        if account_id is None:
+            raise click.UsageError("--id is required with --worker")
+        if provider is not None or endpoint or deployments or default_model or aliases or standard or list_only or source is not None:
+            raise click.UsageError("--worker cannot be combined with Foundry or installer options")
+        from legion.services.accounts import _accounts
+
+        _report_account(context, lambda: _accounts.add_remote(_home.legion_home(context.obj), account_id, tool, worker_id, yes))
+        return
     if provider is None:
         if endpoint or deployments or default_model or aliases or standard or list_only:
             raise click.UsageError("Foundry options require --provider foundry")
@@ -938,6 +1007,37 @@ def wait_command(context: click.Context, dispatch_id: str, timeout: float | None
     for line in result.lines:
         click.echo(line, err=result.code == 2)
     context.exit(result.code)
+
+
+@main.command("collect", help="Settle a dispatched member's result on an SSH worker")
+@click.argument("dispatch_id")
+@click.option("--abandon", is_flag=True, help="Give up an unsettled result with the owner's approval.")
+@click.pass_context
+def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> None:
+    from legion.services.dispatch import DispatchError
+    from legion.services.dispatch._remote_run import CollectError, collect
+    from legion.services.repository._lease import LeaseError
+
+    try:
+        result = collect(_home.legion_home(context.meta["session_home"]), dispatch_id, abandon=abandon, codex_thread=os.environ.get("CODEX_THREAD_ID"))
+    except (DispatchError, LeaseError, OSError, ValueError) as error:
+        click.echo(" ".join(str(error).split()), err=True)
+        context.exit(error.exit_code if isinstance(error, CollectError) else 1)
+    click.echo(result)
+
+
+@main.command("progress", help="Read the latest output from a member on an SSH worker")
+@click.argument("dispatch_id")
+@click.pass_context
+def progress_command(context: click.Context, dispatch_id: str) -> None:
+    from legion.services.dispatch import DispatchError, progress
+
+    try:
+        output = progress(_home.legion_home(context.meta["session_home"]), dispatch_id)
+    except (DispatchError, OSError, ValueError) as error:
+        click.echo(" ".join(str(error).split()), err=True)
+        context.exit(1)
+    click.echo(output, nl=not output.endswith("\n"))
 
 
 @main.command("lock-toolchain", help="Lock this repository's reviewed Contained toolchain from the host")
