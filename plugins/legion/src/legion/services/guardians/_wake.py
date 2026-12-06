@@ -6,7 +6,7 @@ from pathlib import Path
 from legion.core import _guardian_state, _home, _settings_io
 from legion.core._guardian_state import GuardianStateError
 from legion.services.channels import _overseer
-from legion.services.lifecycle import _self_update
+from legion.services.lifecycle import _lifecycle, _self_update
 from legion.services.repository import _lease, _repository
 
 
@@ -37,7 +37,7 @@ def wake(home: Path, guardian: str, repo: Path, *, account: str | None, report: 
     except OSError as error:
         raise GuardianStateError(f"{guardian} did not start: {error}") from None
 
-    deadline = time.monotonic() + _self_update._timeout(_self_update.LEASE_SECONDS)
+    deadline = time.monotonic() + _lifecycle.update_timeout(_self_update.LEASE_SECONDS)
     while True:
         lease = _lease.state(repo).lease
         if lease is not None and lease.launch_id == launch.launch_id:

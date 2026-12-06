@@ -1,9 +1,10 @@
 # Plan and apply changes to Legion installations and accounts.
 
 import json
+import math
 import os
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager, suppress
 from functools import cache, cmp_to_key, partial
 from pathlib import Path
@@ -18,7 +19,12 @@ from legion.core._apply import (
     StepResult,
     apply,
 )
-from legion.core import _generated, _settings_io, _stop_event
+from legion.core import (
+    _generated,
+    _run,
+    _settings_io,
+    _stop_event,
+)
 from legion.core._home import (
     full_path,
     is_reparse,
@@ -59,6 +65,8 @@ Intent = Literal["setup", "install", "update"]
 Copy = tuple[str, Path]
 NOTES_TEMPLATE = PLUGIN_ROOT / "skills/legion-personalisation/references/notes-template.md"
 NEEDS_SETUP = "Some steps need approval. Run legion setup."
+CHECKING_TOOLS = "Checking installed tools for changes..."
+COMMAND_SECONDS = 180.0
 
 
 class LifecycleError(ValueError):
@@ -78,6 +86,26 @@ ERRORS = (
     FootprintError,
     OSError,
 )
+
+
+def update_timeout(default: float = COMMAND_SECONDS) -> float:
+    try:
+        seconds = float(os.environ.get("LEGION_SELF_UPDATE_TIMEOUT", default))
+    except ValueError:
+        return default
+    return seconds if math.isfinite(seconds) and seconds > 0 else default
+
+
+@contextmanager
+def checked_commands(*, total_seconds: float | None = None, report_timeout: bool = False) -> Iterator[None]:
+    def report(words: Sequence[str], result: _run.RunResult | None) -> None:
+        if result is None or (result.timed_out and not report_timeout):
+            return
+        label = "timed out" if result.timed_out else "checked"
+        click.echo(f"{label}: {Path(words[0]).stem} {' '.join(words[1:])}")
+
+    with _run.bound_commands(update_timeout(), report, total_seconds):
+        yield
 
 
 @contextmanager
@@ -146,6 +174,8 @@ def plan(
             changes.steps.append(_command_step(home, roots, changes, fallback=not agents))
         return changes
 
+    if intent == "update" and not self_update:
+        click.echo(CHECKING_TOOLS)
     _installation_steps(changes, home, catalog, settings, origin, roots, updating=intent == "update", rollback=self_update)
     if self_update:
         for step in changes.steps:

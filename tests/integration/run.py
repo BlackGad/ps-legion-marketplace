@@ -703,7 +703,9 @@ class Runner:
             restored = rf"^{re.escape(target)}\s+{re.escape(str(self.folder(target)))}\s+installed legion {re.escape(expected)}$"
             require(re.search(restored, output, re.MULTILINE) is not None, output)
         elif all(self.targets[tool][1] != "main" for tool in active):
-            require(output == UPDATE_NO_CHANGES, output)
+            lines = output.splitlines()
+            require(lines[-1:] == [UPDATE_NO_CHANGES], output)
+            require(all(line == "Checking installed tools for changes..." or line.startswith("checked: ") for line in lines[:-1]), output)
         else:
             contains(output, "already done")
         for tool in active:

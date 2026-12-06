@@ -541,7 +541,8 @@ def test_unchanged_checkout_update_reports_it_is_current(lifecycle: Lifecycle) -
     lifecycle.enable("codex")
     lifecycle.install()
     result = lifecycle.invoke("update", "--source", str(lifecycle.source))
-    assert result.output.splitlines() == ["Nothing to do. Legion is already up to date."]
+    assert result.output.splitlines()[-1] == "Nothing to do. Legion is already up to date."
+    assert "Update plan:" not in result.output
 
 
 def test_status_and_install_use_stock_default_folders(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1149,13 +1150,65 @@ def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) ->
     assert {agent["id"] for agent in read_json(env.settings)["agents"]} == {"claude1", "codex1"}
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_update_reports_tool_progress(lifecycle: Lifecycle, dry_run: bool) -> None:
+    lifecycle.enable("codex")
+    lifecycle.install()
+    lifecycle.publish_update()
+    result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run" if dry_run else "--yes")
+    ordered(result.output, "Checking installed tools for changes...", "checked: codex plugin marketplace list --json", "Update plan:")
+    if not dry_run:
+        ordered(result.output, "Update plan:", "checked: codex plugin remove", "checked: uv tool install")
+    assert result.output.splitlines()[-1] == ("Nothing changed (dry run)." if dry_run else f"legion {UPDATED} is installed; restart your sessions.")
+
+
+@pytest.mark.parametrize(
+    ("flag", "stall", "command"),
+    [("--dry-run", "marketplace list", "plugin marketplace list"), ("--yes", "marketplace remove", "plugin marketplace remove")],
+)
+def test_update_stops_on_a_tool_timeout(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, flag: str, stall: str, command: str) -> None:
+    lifecycle.enable("codex")
+    lifecycle.install()
+    lifecycle.publish_update()
+    monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "3")
+    monkeypatch.setenv("FAKE_CLI_STALL", stall)
+    monkeypatch.setenv("LEGION_HOME", str(lifecycle.home))
+    log = lifecycle.outlander("codex") / "fake-cli.log"
+    count = len(calls(log))
+    output = lifecycle.invoke_in_child("update", "--source", str(lifecycle.source), flag, answer="", code=1)
+    timeout = f"timed out: codex {command}"
+    ordered(output, "Checking installed tools for changes...", timeout, "Update failed.")
+    assert output.count("timed out: ") == 1
+    assert " ".join(calls(log)[count:][-1]).startswith(command + " ")
+    assert read_json(lifecycle.uv)["version"] == lifecycle.version
+    if flag == "--dry-run":
+        assert output.splitlines()[-1] == "Update failed."
+        lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), lifecycle.version)
+    else:
+        ordered(output, "checked: codex plugin remove", timeout)
+        assert output.splitlines()[-1] == "Update failed. Earlier steps may already be applied. It is safe to run legion update again."
+        assert not plugin_root("codex", lifecycle.outlander("codex")).exists()
+        monkeypatch.delenv("FAKE_CLI_STALL")
+        lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes")
+        lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), UPDATED)
+
+
 def test_update_with_a_failed_target(installed_accounts: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     env = installed_accounts
     env.publish_update()
     monkeypatch.setenv("FAKE_CLI_FAIL", "plugin update")
     monkeypatch.setenv("FAKE_CLI_FAIL_FOLDER", str(env.account("claude")))
     result = env.invoke("update", answer="y\n", code=1)
-    ordered(result.output, QUESTION + "\n", "fake claude: plugin update failed", "codex plugin marketplace upgrade", WAITING, "Results:", "failed: claude exited 1", "Update failed.")
+    ordered(
+        result.output,
+        QUESTION + "\n",
+        "checked: claude plugin update",
+        "checked: codex plugin marketplace upgrade",
+        WAITING,
+        "Results:",
+        "failed: claude exited 1 fake claude: plugin update failed",
+        "Update failed.",
+    )
     env.assert_plugin("claude", env.outlander("claude"), UPDATED)
     env.assert_plugin("claude", env.account("claude"), env.version)
     for folder in (env.outlander("codex"), env.account("codex")):
