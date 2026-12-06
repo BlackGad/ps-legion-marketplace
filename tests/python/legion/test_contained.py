@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psutil
@@ -17,6 +18,7 @@ from test_dispatch import (
     BRIEF_TEXT,
     SESSION,
     DispatchBench,
+    codex_metadata,
     git,
 )
 from test_dispatch import dispatch as dispatch_fixture
@@ -37,6 +39,7 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._security import SecurityError
 from legion.services.installation import _uv_tool
+from legion.services.limits import limit_reached_line, record_hit
 from legion.services.limits._readings import last_reading
 
 if sys.platform == "win32":
@@ -470,12 +473,85 @@ def test_contained_dispatch_runs_preflight_and_records_level_image_and_folder(di
     agent = configure_guest(dispatch)
     receipt = dispatch.start("boxed", account="claude-g")
     assert receipt["tool"] == "claude"
+    assert receipt["guest_check_pending"] is True
     ((_, launch),) = journal_rows(dispatch)
     assert launch["security"] == "contained"
     assert launch["image"] == "sha256:" + "cd" * 32
     assert len(containers.builds()) == 1
     assert Path(agent.config_dir).is_dir()
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
+
+
+def test_contained_refuses_a_stored_guest_block_before_reservation(dispatch: DispatchBench, containers: Containers) -> None:
+    agent = configure_guest(dispatch, tool="codex")
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    assert record_hit(dispatch.home, agent, time.time(), reset)
+    dispatch.refuse("boxed", limit_reached_line(agent.id, reset), account=agent.id)
+    assert not _home.dispatch_journal(dispatch.home).exists()
+    assert not list(dispatch.temp.glob("boxed*"))
+    assert not any(call[:2] == ["devcontainer", "up"] for call in containers.calls())
+    assert not (dispatch.home.parent / "probe/calls").exists()
+
+
+def test_contained_checks_the_verified_guest_before_its_member_command(dispatch: DispatchBench, containers: Containers) -> None:
+    agent = configure_guest(dispatch, tool="codex")
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    codex_metadata(containers.state / "probe.json", 100, reset)
+    receipt = dispatch.start("boxed", account=agent.id)
+    assert receipt["guest_check_pending"] is True
+    assert receipt["limits"]["state"] == "unknown"
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
+    line = limit_reached_line(agent.id, reset)
+    assert result.returncode == 1, result.stdout
+    assert line in result.stdout
+    assert not (dispatch.temp / "boxed.md").exists()
+    assert not (containers.state / "member.json").exists()
+    assert not (dispatch.home.parent / "probe/calls").exists()
+    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
+        assert db.execute("SELECT state, exit_code, session_id, reason FROM dispatches WHERE id = 'boxed'").fetchone() == ("failed", None, None, line)
+    calls = containers.calls()
+    verify = next(i for i, call in enumerate(calls) if call[3:4] == ["inspect"])
+    probe = next(i for i, call in enumerate(calls) if "probe" in call)
+    assert verify < probe
+    assert calls[probe][3:9] == ["exec", "--interactive", "--user", "member", "--workdir", "/"]
+    assert calls[probe][10:12] == ["/usr/bin/env", "-i"]
+    assert "CODEX_HOME=/member/account" in calls[probe]
+    assert "/usr/local/bin/codex" in calls[probe]
+    assert not any("bundle" in call for call in calls)
+    assert not list(containers.state.glob("*.container"))
+    assert not list(dispatch.temp.glob("contained-*"))
+    assert dispatch.start("boxed", account=agent.id)["guest_check_pending"] is True
+
+
+def test_explicit_guest_limits_do_not_use_a_busy_stopped_or_unverified_container(dispatch: DispatchBench, containers: Containers) -> None:
+    agent = configure_guest(dispatch, tool="codex")
+    hold = containers.state / "hold-member"
+    hold.touch()
+    try:
+        dispatch.start("boxed", account=agent.id)
+        dispatch.wait_for_file(containers.state / "member-entered")
+        assert_guest_check_unavailable(dispatch, containers, agent.id)
+    finally:
+        hold.unlink(missing_ok=True)
+    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
+    (container,) = containers.state.glob("*.container")
+    record = json.loads(container.read_text(encoding="utf-8"))
+    assert record["State"]["Running"] is False
+    assert_guest_check_unavailable(dispatch, containers, agent.id)
+    record["State"]["Running"] = True
+    record["Mounts"] = []
+    container.write_text(json.dumps(record), encoding="utf-8")
+    assert_guest_check_unavailable(dispatch, containers, agent.id)
+
+
+def assert_guest_check_unavailable(dispatch: DispatchBench, containers: Containers, account: str) -> None:
+    calls = containers.calls()
+    result = CliRunner().invoke(main, ["--home", str(dispatch.home), "limits", "--id", account, "--json"])
+    assert result.exit_code == 0, result.output
+    (reading,) = json.loads(result.output)
+    assert reading["reason"] == "guest check unavailable"
+    assert containers.calls() == calls
+    assert not (dispatch.home.parent / "probe/calls").exists()
 
 
 def test_contained_dispatch_checks_the_container_before_running_the_guest(dispatch: DispatchBench, containers: Containers) -> None:
@@ -489,7 +565,7 @@ def test_contained_dispatch_checks_the_container_before_running_the_guest(dispat
     assert all(call[1:3] == ["--host", endpoint] for call in calls if call[0] == "docker" and call[1] != "context")
     operations = [call[3] if call[0] == "docker" and call[1] == "--host" else call[1] for call in calls]
     assert operations.index("up") < operations.index("inspect") < operations.index("exec")
-    member_call = next(index for index, call in enumerate(calls) if call[3:5] == ["exec", "--interactive"] and "/usr/local/bin/claude" in call)
+    member_call = next(index for index, call in enumerate(calls) if "probe" not in call and "/opt/legion/guest.py" in call and "/usr/local/bin/claude" in call)
     bundle_call = next(index for index, call in enumerate(calls) if "bundle" in call)
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     root = member["workdir"].removesuffix("/repo")
@@ -547,7 +623,7 @@ def test_contained_second_build_reuses_its_account_container(dispatch: DispatchB
     second_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     assert second_member["container"] == first_member["container"]
     assert second_member["workdir"] != first_member["workdir"]
-    assert sum("member" in call and "/usr/local/bin/claude" in call and "--interactive" in call for call in calls) == 1
+    assert sum("probe" not in call and "/opt/legion/guest.py" in call and "/usr/local/bin/claude" in call for call in calls) == 1
     assert not any("rm" in call for call in calls)
     assert git(dispatch.worktree, "log", "-2", "--format=%s") == "guest result\nguest result"
     assert (dispatch.temp / "second.md").read_text(encoding="utf-8") == "guest report\n"

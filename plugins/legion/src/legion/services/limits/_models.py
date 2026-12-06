@@ -1,0 +1,70 @@
+import re
+from datetime import UTC, datetime
+from typing import Annotated, Literal
+
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    FiniteFloat,
+    computed_field,
+)
+
+
+def _utc(value: datetime) -> datetime:
+    try:
+        return value.astimezone(UTC)
+    except OverflowError as error:
+        raise ValueError("reset is outside the supported UTC range") from error
+
+
+ResetTime = Annotated[AwareDatetime, AfterValidator(_utc)]
+CheckFailure = Literal[
+    "check timed out",
+    "check failed",
+    "check unauthorized",
+    "check throttled",
+    "account identity unavailable",
+    "no limit readout",
+    "guest check unavailable",
+]
+
+
+class LimitRow(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    window: str = "-"
+    used: str = "unknown"
+    resets: str = "unknown"
+    status: str = "unknown"
+    reset_at: ResetTime | None = None
+    last_seen_left: str | None = None
+    limit_id: str | None = None
+    window_role: Literal["primary", "secondary"] | None = None
+    window_minutes: int | None = None
+
+    @computed_field
+    @property
+    def left(self) -> str:
+        if not re.fullmatch(r"-?\d{1,9}%", self.used):
+            return "-" if self.used == "-" else "unknown"
+        return f"{min(100, max(0, 100 - int(self.used.removesuffix('%'))))}%"
+
+
+class LimitSnapshot(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    state: Literal["current", "historical", "unknown"]
+    observed_at: FiniteFloat | None = None
+    rows: list[LimitRow]
+    reset_at: ResetTime | None = None
+    reason: CheckFailure | None = None
+
+
+def reset_label(reset_at: datetime) -> str:
+    return reset_at.astimezone(UTC).isoformat(sep=" ")
+
+
+def limit_reached_line(account: str, reset_at: datetime | None) -> str:
+    return f"limit reached on {account}, resets {reset_label(reset_at) if reset_at else 'unknown'}"

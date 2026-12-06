@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,12 @@ from legion.services.dispatch import (
     _journal,
     _wait,
     start,
+)
+from legion.services.limits import (
+    active_block,
+    configured_accounts,
+    limit_reached_line,
+    record_hit,
 )
 
 if sys.platform == "win32":
@@ -180,6 +187,22 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
         "import json, os, subprocess, sys, time\n"
         "from pathlib import Path\n"
         "tool, *args = sys.argv[1:]\n"
+        'if "app-server" in args or "--stdio" in args or "--setting-sources" in args:\n'
+        '    probe = Path(__file__).parent / "probe"\n'
+        '    with (probe / "calls").open("a", encoding="utf-8") as log:\n'
+        '        log.write(tool + "\\n")\n'
+        '    if (probe / "hold-first").exists():\n'
+        '        (probe / "hold-first").unlink()\n'
+        '        (probe / "probing").touch()\n'
+        '        while not (probe / "release").exists():\n'
+        "            time.sleep(0.02)\n"
+        '    fixture = probe / "reply.json"\n'
+        "    if not fixture.exists():\n"
+        "        raise SystemExit(1)\n"
+        f"    sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        "    from limits_fake_cli import metadata\n"
+        '    os.environ["LEGION_FAKE_LOG"] = str(probe)\n'
+        "    raise SystemExit(metadata(tool, str(fixture)))\n"
         'temp = Path(".legion/temp")\n'
         'record = dict(args=args, cwd=str(Path.cwd()), stdin=sys.stdin.buffer.read().decode("utf-8"), '
         'role=os.environ.get("LEGION_ROLE"), task=os.environ.get("LEGION_TASK"), '
@@ -189,6 +212,10 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
         "output = json.dumps(record)\n"
         f'print(json.dumps(dict(type="result", result=output, session_id={SESSION!r})) if tool == "claude" else output, flush=True)\n'
         f'print("session id: {SESSION}", file=sys.stderr, flush=True)\n'
+        'for name, stream in (("emit-out", sys.stdout), ("emit-err", sys.stderr)):\n'
+        "    if (temp / name).exists():\n"
+        '        stream.write((temp / name).read_text(encoding="utf-8"))\n'
+        "        stream.flush()\n"
         "for _ in range(1500):\n"
         '    if not (temp / "hold").exists():\n'
         "        break\n"
@@ -220,6 +247,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
     monkeypatch.setenv("CODEX_THREAD_ID", SESSION)
     assert run(["--home", str(home), "lease", "take", "--repo", str(repo)]) == 0
     bench = DispatchBench(home, repo, worktree, launch)
+    (home.parent / "probe").mkdir()
     bench.temp.mkdir(parents=True)
     (bench.temp / "brief-é.md").write_bytes(BRIEF_TEXT.encode("utf-8"))
     yield bench
@@ -553,6 +581,124 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
 
 
+def codex_metadata(path: Path, used: float, reset: datetime | None) -> None:
+    primary = {"usedPercent": used, "resetsAt": reset.timestamp() if reset else None}
+    path.write_text(
+        json.dumps(
+            {
+                "initialize": {"result": {}},
+                "account/read": {"result": {"account": {"type": "chatgpt", "email": "fixture@example.invalid"}}},
+                "account/rateLimits/read": {"result": {"rateLimitsByLimitId": {"other-model": {"primary": primary}}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_dispatch_refuses_a_stored_block_and_allows_the_account_after_reset(dispatch: DispatchBench) -> None:
+    agent = configured_accounts(dispatch.home)[1]
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    assert record_hit(dispatch.home, agent, time.time(), reset)
+    probe = dispatch.home.parent / "probe"
+    with dispatch.connect() as connection:
+        dispatch.refuse("unauthorized", "requires the overseer lease", tool="codex", thread="other", connection=connection)
+        dispatch.refuse("wrong-worktree", "builds run in a linked worktree", tool="codex", worktree=dispatch.repo, connection=connection)
+        assert not (probe / "calls").exists()
+        dispatch.refuse("blocked", limit_reached_line(agent.id, reset), tool="codex", connection=connection)
+        assert not _home.dispatch_journal(dispatch.home).exists()
+        assert not list(dispatch.temp.glob("blocked*"))
+        assert active_block(dispatch.home, agent, now=reset.timestamp() - 0.001) == reset
+        assert active_block(dispatch.home, agent, now=reset.timestamp()) is None
+        # A replacement account has independent evidence. An observation before its expired reset is still historical.
+        settings = _home.settings_path(dispatch.home)
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        data["agents"][1]["configDir"] = str(dispatch.home / "replacement")
+        settings.write_text(json.dumps(data), encoding="utf-8")
+        agent = configured_accounts(dispatch.home)[1]
+        assert record_hit(dispatch.home, agent, time.time() - 30, datetime.now(UTC) - timedelta(seconds=1))
+        receipt = dispatch.start("expired", tool="codex", connection=connection)
+    assert receipt["limits"]["state"] == "unknown"
+    assert dispatch.wait("expired").returncode == 0
+
+
+@pytest.mark.parametrize(("used", "dated", "refused"), [(100, True, True), (99.9, True, False), (100, False, False)])
+def test_dispatch_uses_provider_precision_and_whole_account_scope(dispatch: DispatchBench, used: float, dated: bool, refused: bool) -> None:
+    probe = dispatch.home.parent / "probe"
+    reset = datetime.now(UTC) + timedelta(hours=1) if dated else None
+    codex_metadata(probe / "reply.json", used, reset)
+    if refused:
+        dispatch.refuse("quota", limit_reached_line("codex-a", reset), tool="codex", model="chosen-model")
+        assert not _home.dispatch_journal(dispatch.home).exists()
+        assert not list(dispatch.temp.glob("quota*"))
+        assert not (dispatch.temp / "starts").exists()
+    else:
+        receipt = dispatch.start("quota", tool="codex", model="chosen-model")
+        assert receipt["limits"]["state"] == "current"
+        assert receipt["limits"]["rows"][0]["left"] == "0%"
+        assert dispatch.wait("quota").returncode == 0
+    assert (probe / "calls").read_text(encoding="utf-8").splitlines() == ["codex"]
+
+
+@pytest.mark.parametrize("during_probe", ["hit", "replacement", "repeat"])
+def test_dispatch_rechecks_admission_after_the_probe(dispatch: DispatchBench, during_probe: str) -> None:
+    probe = dispatch.home.parent / "probe"
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    codex_metadata(probe / "reply.json", 50, reset)
+    (probe / "hold-first").touch()
+    winner = None
+    with dispatch.connect() as slow, dispatch.connect() as fast:
+        send_dispatch(slow, dispatch.arguments("race", tool="codex"), 3)
+        dispatch.wait_for_file(probe / "probing")
+        try:
+            if during_probe == "hit":
+                agent = configured_accounts(dispatch.home)[1]
+                assert record_hit(dispatch.home, agent, time.time(), reset)
+            elif during_probe == "replacement":
+                settings = _home.settings_path(dispatch.home)
+                data = json.loads(settings.read_text(encoding="utf-8"))
+                data["agents"][1]["configDir"] = str(dispatch.home / "replacement")
+                settings.write_text(json.dumps(data), encoding="utf-8")
+            else:
+                winner = dispatch.start("race", tool="codex", connection=fast)
+                codex_metadata(probe / "reply.json", 100, reset)
+        finally:
+            (probe / "release").touch()
+        result = slow.receive(3)["result"]
+    if during_probe == "repeat":
+        assert winner is not None
+        assert not result["isError"]
+        replay = result["structuredContent"]
+        assert replay["skip"]
+        assert replay["limits"] == winner["limits"]
+        assert dispatch.wait("race").returncode == 0
+    else:
+        assert result["isError"]
+        line = limit_reached_line("codex-a", reset) if during_probe == "hit" else "account changed during admission"
+        assert line in result["content"][0]["text"]
+        assert not _home.dispatch_journal(dispatch.home).exists()
+        assert not list(dispatch.temp.glob("race*"))
+
+
+def test_dispatch_receipt_and_repeat_render_legacy_readings_as_history(dispatch: DispatchBench) -> None:
+    path = dispatch.home / ".legion/temp/limits/claude-a.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    observed = time.time() - 28800
+    rows = [{"window": "5h", "used": "50%", "left": "50%"}]
+    path.write_text(json.dumps({"observed_at": observed, "rows": rows}), encoding="utf-8")
+    receipt = dispatch.start("first")
+    assert dispatch.wait("first").returncode == 0
+    reading = receipt["limits"]
+    assert (reading["state"], reading["observed_at"]) == ("historical", observed)
+    assert (reading["rows"][0]["left"], reading["rows"][0]["last_seen_left"]) == ("unknown", "50%")
+    legacy = {"account": reading["account"], "tool": reading["tool"], "running": reading["running"], "observed_at": observed, "rows": rows}
+    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
+        db.execute("UPDATE dispatches SET launch = json_set(launch, '$.limits', json(?)) WHERE id = ?", (json.dumps(legacy), "first"))
+    path.unlink()
+    repeated = dispatch.start("first")
+    assert repeated["skip"]
+    assert repeated["limits"] == (reading | {"reason": None})
+
+
 def test_spawn_identity_write_failure_keeps_the_started_and_repeat_receipts(dispatch: DispatchBench) -> None:
     dispatch.start("seed")
     assert dispatch.wait("seed").returncode == 0
@@ -609,6 +755,25 @@ def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench) -> 
     first, resumed = [json.loads(line) for line in (dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()]
     assert "--resume" not in first["args"]
     assert resumed["args"][-2:] == ["--resume", SESSION]
+
+
+def test_resume_checks_the_selected_account_after_an_undated_hit(dispatch: DispatchBench) -> None:
+    agent = configured_accounts(dispatch.home)[1]
+    probe = dispatch.home.parent / "probe"
+    with dispatch.connect() as connection:
+        dispatch.start("first", tool="codex", connection=connection)
+        assert dispatch.wait("first").returncode == 0
+        assert record_hit(dispatch.home, agent, time.time(), None)
+        receipt = dispatch.start("undated", tool="codex", resume="first", connection=connection)
+        assert receipt["guest_check_pending"] is False
+        assert receipt["limits"]["state"] == "unknown"
+        assert receipt["limits"]["rows"][0]["status"] == "limit reached, resets unknown"
+        assert dispatch.wait("undated").returncode == 0
+        reset = datetime.now(UTC) + timedelta(hours=1)
+        codex_metadata(probe / "reply.json", 100, reset)
+        dispatch.refuse("dated", limit_reached_line(agent.id, reset), tool="codex", resume="undated", connection=connection)
+    assert dispatch.wait("dated", "0").returncode == 2
+    assert (probe / "calls").read_text(encoding="utf-8").splitlines() == ["codex"] * 3
 
 
 def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: DispatchBench) -> None:

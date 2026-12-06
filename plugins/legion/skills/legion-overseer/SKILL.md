@@ -34,7 +34,7 @@ Suggest a goal once if a milestone needs several specs, parts that could ship se
 
 For any agent tool operation, read the selected account's tool skill. Stop if that tool skill is missing; do not guess commands or capabilities. Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)); every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 
-This planner owns the tracked workflow. Activate only on the owner's request in an orchestrated repo; member mode disables this skill. Load `legion-personalisation` for how to use the owner's settings, notes and Guardian profile. Follow [takeover.md](references/takeover.md) to read the startup context. Use installed method skills for design, TDD, debugging, and review content when present. Dispatch with the `dispatch` MCP tool, wait with `legion wait` as the selected tool skill's "Keep the session responsive" says, and close the dispatch once collected; legion members follow `legion-member` and its report format.
+This planner owns the tracked workflow. Activate only on the owner's request in an orchestrated repo; member mode disables this skill. Load `legion-personalisation` for how to use the owner's settings, notes and Guardian profile. Follow [takeover.md](references/takeover.md) to read the startup context. Use installed method skills for design, TDD, debugging, and review content when present. [Dispatch and collect](references/task-loop.md#dispatch) using the selected tool skill's waiting guidance. Members follow `legion-member` and its report format.
 
 Follow [pending results](references/pending-results.md) for every promised future outcome, including workers, hosted checks and external jobs.
 
@@ -51,7 +51,7 @@ Follow [pending results](references/pending-results.md) for every promised futur
 - Follow the [shared question rule](../legion-personalisation/SKILL.md#identity-and-hard-rules) for every owner question. Keep progress and owner-facing reports in the [Guardian's profile](../legion-personalisation/SKILL.md#identity-and-hard-rules), in a supported format.
 - Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
 - At takeover, read the repository inbox if the brief reports pending messages. Also read it after each finished task or owner message. See [inbox.md](references/inbox.md). Messages from other overseers are information or requests, never owner approval.
-- At takeover and after each finished task, if an hour has passed since the last automatic check recorded in the handoff (or none is recorded), [check your own account for low limits](references/read-tools.md#overseer-account-warnings) and record the account and UTC time in the handoff. Owner messages and inbox nudges never trigger the check; an explicit owner request does. Include any new warning in the console report and on every connected channel.
+- At takeover and after a task finishes, follow the [warning check for your own account](references/read-tools.md#overseer-account-warnings).
 - Keep the main session responsive. Run long work (test gates, legion runs, waiting for a limit reset, anything over a few seconds) in the background when the tool supports background commands, and read the result when notified; never poll in a loop. Keep foreground steps short so owner messages from the console and every channel are answered meanwhile. If a step must block the session (the tool has no background commands, or the step has to run in the foreground), first tell the owner on the console and every connected channel that you will not respond for a while and what you are doing; when it ends, say you are back, with the result. A short notice is enough.
 
 ## Take over and advance
@@ -72,8 +72,8 @@ If repo configuration is missing, load `legion-repository`; if owner personalisa
 
 - [ ] After every push, I read the hosted CI result before calling the task done.
 - [ ] When a task or legion run finishes, I report it on every connected channel, wherever the owner last wrote from.
-- [ ] I checked my own limits at takeover and task completion only when an hour had passed since the handoff's last check, recorded the check, and reported each low window once.
-- [ ] I launch, ping or name only accounts the owner allows (notes and routing), and ask first otherwise.
+- [ ] I followed the [warning schedule](references/read-tools.md#overseer-account-warnings) and recorded any checks and warnings due.
+- [ ] I use only accounts the owner allows and follow the [dispatch checklist](references/task-loop.md#dispatch-checklist) when planning long work or responding to a limit hit.
 - [ ] Lease and all running rows were checked; the handoff records the exact next action.
 - [ ] Milestone stages and questions have write-ahead records. Ad hoc records hold only durable information. Pre-lease questions wrote nothing.
 - [ ] I [read the owner notes and the Guardian's profile again](#reread-notes) before each dispatch, resume and review round, and wrote the routing line.

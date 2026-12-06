@@ -122,6 +122,10 @@ def member(id: str, token: str, commit: str, name: str, email: str) -> None:
     later = state / "later-session"
     if later.is_file():
         print(f"session id: {later.read_text(encoding='utf-8')}", file=sys.stderr, flush=True)
+    for name, stream in (("emit-out", sys.stdout), ("emit-err", sys.stderr)):
+        if (state / name).exists():
+            stream.write((state / name).read_text(encoding="utf-8"))
+            stream.flush()
     (state / "member-entered").touch()
     wait_for_release("hold-member")
     (out / "report.md").write_text("guest report\n", encoding="utf-8")
@@ -248,6 +252,15 @@ elif args[:1] == ["rm"]:
         shutil.rmtree(state / args[-1][:8], onexc=remove_readonly)
 elif args[:1] == ["exec"] and "/bin/sh" in args:
     raise SystemExit(1 if (state / "missing-guest-tool").exists() else 0)
+elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args and "probe" in args:
+    from limits_fake_cli import metadata
+
+    fixture = state / "probe.json"
+    if not fixture.is_file():
+        raise SystemExit(1)
+    tool = "codex" if "/usr/local/bin/codex" in args else "claude"
+    os.environ["LEGION_FAKE_LOG"] = str(state)
+    raise SystemExit(metadata(tool, str(fixture)))
 elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args:
     helper()
 elif args[:3] == ["exec", "--user", "member"] and args[4:6] == ["git", "-C"]:

@@ -120,6 +120,14 @@ def cleanup(root: Path) -> None:
             path.unlink()
 
 
+def probe(deadline: str, tool: str, *args: str) -> None:
+    # Docker may lose its client before the exec exits. Bound the tool in the container too.
+    seconds = min(5, float(deadline) - time.time())
+    if seconds < 0.001:
+        raise SystemExit(124)
+    os.execv("/usr/bin/timeout", ["timeout", "--signal=KILL", f"{seconds:.6f}s", tool, *args])  # noqa: S606 - The verified runner supplies the stock tool and metadata arguments.
+
+
 def main() -> None:
     action, token, *args = sys.argv[1:]
     if not re.fullmatch(r"[0-9a-f]{32}", token):
@@ -129,6 +137,8 @@ def main() -> None:
         stage(root, *args)
     elif action == "member":
         raise SystemExit(member(root, *args))
+    elif action == "probe":
+        probe(*args)
     elif action == "collect":
         collect(root, *args)
     elif action == "cleanup":

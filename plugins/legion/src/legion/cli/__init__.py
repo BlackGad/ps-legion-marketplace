@@ -341,21 +341,14 @@ def status(context: click.Context, as_json: bool) -> None:
 @main.command(
     "limits",
     help=(
-        "Show live member counts and the last saved usage reading without launching any tools. A bare text call selects all accounts. "
-        "JSON and the MCP tool require explicit account IDs. Use --id <id> --ping to check one account. "
-        "A ping consumes quota and may be billable. It creates a disposable folder; Codex leaves a session record. Foundry runs az account get-access-token instead."
+        "Read account quota without a model turn, with up to five seconds per account. Show live member counts and saved history when a read fails. "
+        "A bare text call selects all accounts. JSON and the MCP tool require explicit account IDs."
     ),
 )
-@click.option("--id", "accounts", multiple=True, help="Account to show; repeat to select several.")
-@click.option("--ping", is_flag=True, help="Probe exactly one account named by --id.")
-@click.option("--timeout", type=click.FloatRange(min=0, min_open=True), default=120.0, show_default=True, help="Maximum seconds for a ping.")
+@click.option("--id", "accounts", multiple=True, help="Account to check. Repeat to select several.")
 @click.option("--json", "as_json", is_flag=True, help="Print typed limits as JSON; requires explicit --id values.")
 @click.pass_context
-def limits(context: click.Context, accounts: tuple[str, ...], ping: bool, timeout: float, as_json: bool) -> None:
-    if not math.isfinite(timeout):
-        raise click.BadParameter("must be finite", param_hint="--timeout")
-    if ping and len(accounts) != 1:
-        raise click.UsageError("--ping requires exactly one --id")
+def limits(context: click.Context, accounts: tuple[str, ...], as_json: bool) -> None:
     from pydantic import TypeAdapter
 
     from legion.services.limits.limit_probes import LimitsError
@@ -373,9 +366,11 @@ def limits(context: click.Context, accounts: tuple[str, ...], ping: bool, timeou
             if not accounts:
                 click.echo("No accounts yet; run legion add.")
                 return
-        if ping:
-            click.echo(f"Checking {accounts[0]}...", err=True)
-        reports = limits_report(context.obj, accounts, timeout, ping=ping)
+
+        def progress(account: str) -> None:
+            click.echo(f"Checking limits for {account}...", err=True)
+
+        reports = limits_report(context.obj, accounts, progress=None if as_json else progress)
     except LimitsError as error:
         click.echo(str(error), err=True)
         context.exit(1)
@@ -384,10 +379,6 @@ def limits(context: click.Context, accounts: tuple[str, ...], ping: bool, timeou
         return
     for line in report_lines(reports):
         click.echo(line)
-    if ping:
-        [report] = reports
-        result = "reading saved" if report.observed_at is not None else ", ".join(dict.fromkeys(row.status for row in report.rows))
-        click.echo(f"Limits check for {report.account}: {result.rstrip('.')}.")
 
 
 def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], as_json: bool) -> None:

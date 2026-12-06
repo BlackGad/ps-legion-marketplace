@@ -203,7 +203,7 @@ def test_every_dispatch_starts_with_one_checklist_and_a_routing_line() -> None:
     checklist = re.search(r"(?s)## Dispatch checklist.*?\n## ", task)
     assert checklist
     for phrase in (
-        "legion limits",
+        "legion limits --id <id>",
         "owner notes",
         "model tiers",
         "routing line",
@@ -212,7 +212,6 @@ def test_every_dispatch_starts_with_one_checklist_and_a_routing_line() -> None:
         "percent left",
         "column header",
         "clear quota error from the account establishes exhaustion",
-        "Ping only when the owner asks",
     ):
         assert phrase in checklist[0], phrase
     for tier in ("light", "fast", "working", "strong", "frontier", "on every provider"):

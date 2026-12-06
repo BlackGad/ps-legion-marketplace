@@ -31,6 +31,25 @@ REPO = Path(__file__).resolve().parents[3]
 REQUIRED = ("configuration/project.json", "configuration/workflow.md", "scripts/index.md")
 
 
+def test_status_shows_a_stale_limits_snapshot_without_private_fields(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _, home = parity_home
+    observed = time.time() - 28800
+    path = home / ".legion/temp/limits/codex-a.json"
+    write(path, json.dumps({"observed_at": observed, "rows": [{"window": "private path", "used": "50%", "status": "private diagnostic", "resets": "private reset"}]}))
+    before = path.read_bytes()
+    args = ["--home", str(home), "status"]
+    assert run(args) == 0
+    assert "unknown · last seen 50% left, 8 h ago" in capsys.readouterr().out
+    assert run([*args, "--json"]) == 0
+    output = capsys.readouterr().out
+    assert all(value not in output for value in ("private path", "private diagnostic", "private reset"))
+    [account] = [row for row in json.loads(output)["accounts"] if row["id"] == "codex-a"]
+    reading = account["limits"]
+    assert (reading["state"], reading["observed_at"]) == ("historical", observed)
+    assert (reading["rows"][0]["left"], reading["rows"][0]["last_seen_left"]) == ("unknown", "50%")
+    assert path.read_bytes() == before
+
+
 def test_status_omits_dispatches_text_when_the_journal_is_missing(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = parity_home
     args = ["--home", str(home), "status"]

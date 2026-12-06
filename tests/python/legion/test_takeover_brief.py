@@ -299,8 +299,24 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     assert brief["strategy"]["backlog"] == 0
     assert [row["id"] for row in brief["dispatches"]["items"]] == ["pending"]
     assert brief["limits"] == {
+        "state": "historical",
         "observed_at": 12345,
-        "rows": [{"window": "weekly", "used": "15%", "resets": "unknown", "status": "unknown", "left": "85%"}],
+        "rows": [
+            {
+                "window": "weekly",
+                "used": "unknown",
+                "resets": "unknown",
+                "status": "unknown",
+                "left": "unknown",
+                "last_seen_left": "85%",
+                "reset_at": None,
+                "limit_id": None,
+                "window_role": None,
+                "window_minutes": None,
+            }
+        ],
+        "reset_at": None,
+        "reason": None,
     }
     assert brief["knowledge"] is None
     assert brief["inbox_pending"] is False

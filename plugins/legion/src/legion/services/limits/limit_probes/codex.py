@@ -1,8 +1,7 @@
 # Codex prints no limits; its session file in the account folder holds the last rate_limits it saw.
 
-import re
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -14,18 +13,8 @@ from pydantic import (
 )
 
 from legion.core._home import owner_path_safe
-from legion.core._run import RunResult
-from legion.services.accounts._account_command import AccountCommand, reported_session_id
-from legion.services.limits.limit_probes._ping import (
-    LimitRow,
-    format_reset_time,
-    format_used_percent,
-    ping,
-    ping_failure,
-)
-
-ARGUMENTS = ["exec", "ping"]
-RETRY = re.compile(r"try again at (.+?)\.?\s*$", re.IGNORECASE)
+from legion.services.limits._models import LimitRow
+from legion.services.limits.limit_probes._format import format_reset_time, format_used_percent
 
 
 class Window(BaseModel):
@@ -57,29 +46,6 @@ class SessionPayload(BaseModel):
 class SessionMeta(BaseModel):
     type: Optional[str] = None
     payload: Optional[SessionPayload] = None
-
-
-# Codex needs a git folder to run.
-def read(command: AccountCommand, folder: Path, timeout: float) -> list[LimitRow]:
-    started = datetime.now(UTC)
-    return rows(ping(command, ARGUMENTS, timeout, git=True), folder, started)
-
-
-def rows(result: RunResult, folder: Path, started: datetime) -> list[LimitRow]:
-    if result.timed_out:
-        return [LimitRow(status="ping timed out")]
-    # A quota error names the time to try again.
-    text = result.error + "\n" + result.output
-    quota = next((line for line in text.splitlines() if re.search("hit your usage limit", line, re.IGNORECASE)), None)
-    if quota is not None:
-        retry = RETRY.search(quota)
-        return [LimitRow(resets=retry.group(1) if retry else "unknown", status="limit reached")]
-    if result.exit_code != 0:
-        return [LimitRow(status=ping_failure(result, "usage limit"))]
-    session_id = reported_session_id(result.error) or reported_session_id(result.output)
-    if session_id and (reading := member_reading(folder, session_id, started)):
-        return reading[0]
-    return [LimitRow(status="no limit readout")]
 
 
 def _window_rows(limits: RateLimits) -> list[LimitRow]:

@@ -65,21 +65,27 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
     reason = row["reason"]
     if state == "done":
         lines = [f"done: {id} exit {row['exit_code']} after {_minutes(row['ended_at'] - began)} min"]
+        if reason:
+            lines.append(reason)
     elif state == "failed":
         took = f" exit {row['exit_code']} after {_minutes(row['ended_at'] - began)} min" if row["exit_code"] is not None else ""
         lines = [f"failed: {id}{took}: {reason}" if reason else f"failed: {id}{took}"]
     elif state == "stopped":
         lines = [f"stopped: {id}: {reason}"]
-        if reason == _journal.UPDATE_FORCE_STOP:
+        if reason.startswith(_journal.UPDATE_FORCE_STOP):
             lines.append(f"worktree: {request['worktree']} is retired")
     elif state == "lost":
         lines = [f"lost: {id}: runner ended without a finish; {request['worktree']} is retired"]
+        if reason:
+            lines.append(reason)
     else:
         end = _expected_end(row)
         minutes = request.get("expected_minutes")
         label = "overdue" if end is not None and now > end else "pending"
         activity = f"running {_minutes(now - began)} min" if state == "running" else "starting"
         lines = [f"{label}: {id} {activity}" + (f" (expected {minutes})" if minutes else "")]
+        if reason:
+            lines.append(reason)
     lines.append(f"report: {_presence(request['report'])}")
     lines.append(f"fallback: {_presence(request['fallback'])}")
     lines.append(f"log: {request['log']}")

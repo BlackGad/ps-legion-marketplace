@@ -26,7 +26,9 @@ from strategy_fixtures import (
 )
 from test_limits import (
     ACCOUNTS,
+    COPILOT_AUTH,
     Bench,
+    claude_usage_replies,
     write_settings,
 )
 
@@ -80,8 +82,9 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     limits = next(tool for tool in tools if tool["name"] == "limits")
     status = next(tool for tool in tools if tool["name"] == "status")
     assert "accounts" in limits["inputSchema"]["required"]
-    assert limits["annotations"]["readOnlyHint"] is True
-    assert limits["annotations"]["openWorldHint"] is False
+    assert limits["annotations"]["readOnlyHint"] is False
+    assert limits["annotations"]["destructiveHint"] is False
+    assert limits["annotations"]["openWorldHint"] is True
     assert status["annotations"]["readOnlyHint"] is True
     takeover = next(tool for tool in tools if tool["name"] == "takeover_brief")
     assert set(takeover["inputSchema"]["properties"]) == {"repo"}
@@ -167,8 +170,23 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
 
 
 def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    observed = time.time() - 60
+    bench.metadata("claude", claude_usage_replies(observed))
+    bench.metadata(
+        "copilot",
+        {
+            "auth.getStatus": COPILOT_AUTH,
+            "account.getQuota": {
+                "result": {
+                    "observedAt": observed,
+                    "quotaSnapshots": {"premium_interactions": {"entitlement": 300, "remainingPercentage": 80}},
+                }
+            },
+        },
+    )
     assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--id", "claude-a", "--json"]) == 0
     expected = json.loads(capsys.readouterr().out)
+    assert [account["rows"][0]["left"] for account in expected] == ["80%", "31%"]
 
     async def check() -> None:
         params = StdioServerParameters(command=sys.executable, args=["-m", "legion.cli", "--home", str(bench.home), "mcp"], env=dict(os.environ))
@@ -180,7 +198,7 @@ def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.
             assert result.structuredContent == {"result": expected}
 
     anyio.run(check)
-    assert not list(bench.logs.iterdir())
+    assert len(bench.calls("claude")) == len(bench.calls("copilot")) == 2
 
 
 @pytest.mark.parametrize(
@@ -209,7 +227,8 @@ def test_default_single_account_is_usable(connection: Connection, bench: Bench) 
     result = connection.receive(3)["result"]
     assert not result.get("isError", False)
     assert result["structuredContent"]["result"][0]["account"] == "copilot-a"
-    assert not list(bench.logs.iterdir())
+    assert len(bench.calls("copilot")) == 1
+    assert bench.calls("claude") == []
 
 
 def test_default_multi_account_call_returns_results_in_selection_order(connection: Connection, bench: Bench) -> None:
@@ -217,15 +236,7 @@ def test_default_multi_account_call_returns_results_in_selection_order(connectio
     result = connection.receive(3)["result"]
     assert not result.get("isError", False), result
     assert [entry["account"] for entry in result["structuredContent"]["result"]] == ["copilot-a", "claude-a"]
-    assert not list(bench.logs.iterdir())
-
-
-@pytest.mark.parametrize("timeout", ["nan", "NaN", "inf", "+inf", "-inf"])
-def test_cli_rejects_nonfinite_timeout_without_probes(bench: Bench, timeout: str) -> None:
-    result = subprocess.run([sys.executable, "-m", "legion.cli", "--home", str(bench.home), "limits", "--id", "claude-a", "--timeout", timeout], capture_output=True, text=True, check=False)
-    assert result.returncode == 2
-    assert "--timeout" in result.stderr
-    assert not list(bench.logs.iterdir())
+    assert len(bench.calls("claude")) == len(bench.calls("copilot")) == 1
 
 
 def test_status_does_not_import_modules_from_the_repository(bench: Bench, tmp_path: Path) -> None:

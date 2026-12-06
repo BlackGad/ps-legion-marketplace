@@ -4,9 +4,10 @@ from typing import TYPE_CHECKING
 
 from legion.core._settings_io import missing_settings_message
 from legion.core._validate import OLD_CHANNEL_ROWS
+from legion.services.limits import row_display
 
 if TYPE_CHECKING:
-    from legion.services.status import RepositoryStatus, StatusReport
+    from legion.services.status import AccountStatus, RepositoryStatus, StatusReport
     from legion.services.strategy import StrategySummary
 
 
@@ -25,10 +26,19 @@ def strategy_line(strategy: StrategySummary) -> str:
     return "strategy: " + " | ".join(parts)
 
 
+def _account_lines(agent: AccountStatus) -> list[str]:
+    lines = [f"  {agent.id}  {agent.tool}  {agent.config_dir}  legion {agent.legion_version or 'missing'}"]
+    if agent.limits is not None:
+        for row in agent.limits.rows:
+            details = " · ".join(value for value in row_display(agent.limits, row) if value != "unknown") or "unknown"
+            lines.append(f"    limits {row.window}  {details}")
+    return lines
+
+
 def status_lines(report: StatusReport) -> list[str]:
     settings = report.settings
     if settings.state == "ok":
-        lines = ["accounts", *(f"  {agent.id}  {agent.tool}  {agent.config_dir}  legion {agent.legion_version or 'missing'}" for agent in report.accounts)]
+        lines = ["accounts", *(line for agent in report.accounts for line in _account_lines(agent))]
     elif settings.state == "missing":
         lines = [missing_settings_message(settings.path)]
     elif settings.state == "outdated":

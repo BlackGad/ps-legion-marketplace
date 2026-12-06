@@ -822,7 +822,9 @@ def test_readding_a_removed_account_starts_without_a_limits_reading(lifecycle: L
     output = lifecycle.invoke("limits", "--id", "claude1").output
     row = output.splitlines()[-1]
     assert row.split()[0] == "claude1"
-    assert row.split()[-1] == "unknown"
+    # The live check has no client to ask here, and no old reading is shown in its place.
+    assert row.split()[-1] == "failed"
+    assert "31%" not in output
     assert not reading.exists()
 
 

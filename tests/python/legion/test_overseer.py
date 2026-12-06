@@ -19,7 +19,7 @@ from typing import Any, cast
 import psutil
 import pytest
 from cli_runner import run
-from launcher_fakes import recording_cli
+from launcher_fakes import recording_cli, write_executable
 from settings_fakes import save_settings
 
 from legion.services.channels import (
@@ -38,10 +38,8 @@ from legion.core import (
     _stop_event,
     _validate,
 )
-from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.core._settings_models import PersonalisationSettings
 from legion.core._lease_record import Lease
-from legion.services.limits.limit_probes import LimitRow
-from legion.services import limits as limits_service
 
 TELEGRAM_SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> to pair on Claude, save the token in the named file, then run it again"
 THREAD = "12345678-1234-1234-1234-123456789abc"
@@ -1696,14 +1694,15 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     settings = _settings_io.load(home)
     agent = next(agent for agent in settings.agents if agent.tool == tool)
     launch = _overseer._launch(settings, agent, (), ("--model", "two words"), "", False, home, guardian="fixture")
-    probes: list[str] = []
+    bin_folder = home.parent / "limit-bin"
+    bin_folder.mkdir()
+    log_folder = home.parent / "limit-logs"
+    log_folder.mkdir()
+    for configured in settings.agents:
+        write_executable(bin_folder, configured.tool, {"LEGION_FAKE_LOG": str(log_folder)})
     calls: list[Any] = []
     real_run = subprocess.run
     real_which = shutil.which
-
-    def probe(agent: Agent, _home: Path, _timeout: float) -> list[LimitRow]:
-        probes.append(agent.id)
-        return [LimitRow(status="fake answer")]
 
     def child(command: Any, **kwargs: Any) -> SimpleNamespace | subprocess.CompletedProcess:
         if command[0] == "wt.exe":
@@ -1731,12 +1730,11 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
             # Run the CLI under precisely the environment supplied to the agent.
             session.setattr(os, "environ", environment.copy())
             assert "LEGION_ROLE" not in os.environ
-            assert run(["--home", str(home), "limits", "--id", agent.id, "--ping"]) == 0
-            assert probes == [agent.id]
-            probes.clear()
+            session.setenv("PATH", str(bin_folder))
+            assert run(["--home", str(home), "limits", "--id", agent.id]) == 0
+            assert [log.name for log in log_folder.iterdir()] == [f"{tool}.jsonl"]
         return 0
 
-    monkeypatch.setattr(limits_service, "account_rows", probe)
     monkeypatch.setattr(_overseer, "run_account", account)
     # The module entry of a new tab imports it again from the account launch module.
     monkeypatch.setattr(_launch, "run_account", account)
@@ -1747,8 +1745,10 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
         assert _overseer.start_launch(repo, launch, in_place=mode == "in-place") == 0
     assert len(calls) == (2 if mode == "new-tab" else 1)
     assert dict(os.environ) == before
-    assert run(["--home", str(home), "limits"]) == 0
-    assert probes == []
+    with monkeypatch.context() as shell:
+        shell.setenv("PATH", str(bin_folder))
+        assert run(["--home", str(home), "limits"]) == 0
+    assert {log.name for log in log_folder.iterdir()} == {f"{account.tool}.jsonl" for account in settings.agents}
     assert dict(os.environ) == before
 
 

@@ -11,7 +11,7 @@ Follow [owner notes](../legion-personalisation/references/fields.md) before choo
 
 Use this tool skill for Codex CLI operations only. Load `legion-personalisation` and its notes first. Pass a model only as the overseer's [model tiers](../legion-overseer/references/task-loop.md#model-tiers) allow. The overseer owns account and task selection and the handoff. Speak to the owner in plain words; show commands only when asked or when they must run them themselves.
 
-- `dispatch` applies the member settings itself; never turn an interactive session into member mode. The tool's wait rule and plan script are in [run.md](references/run.md).
+- Legion applies the member settings when it dispatches work. Keep interactive sessions separate. See [run.md](references/run.md) for waiting and collecting results.
 - Resume only on the same account and in the same repository folder. Never read credential files.
 - Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing.
 - Standard members use the owner's installed tools and host rights. Contained members use the image's Codex and a dedicated guest account. Follow the [member safeguards](../legion-member/SKILL.md#host-safety).
@@ -20,7 +20,7 @@ Use this tool skill for Codex CLI operations only. Load `legion-personalisation`
 ## Operations
 
 1. **Run or resume:** use [run.md](references/run.md) for task invocation, report output, and same-account resume.
-2. **Limits:** check the account's limits; [limits.md](references/limits.md) explains the readout.
+2. **Limits:** check the selected account's quota. Use [limits.md](references/limits.md) to read the Codex windows.
 3. **Accounts:** use [accounts.md](references/accounts.md) for this tool's login and Foundry setup; [create.md](../legion-personalisation/references/create.md) covers add, register, rename and remove. Setup installs legion before the owner logs in.
 4. **Missing CLI:** setup installs it with the owner's yes; use [install.md](references/install.md) only for a CLI-only install the owner asks for.
 

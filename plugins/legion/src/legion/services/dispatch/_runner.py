@@ -6,6 +6,7 @@ import shutil
 import stat
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -15,6 +16,7 @@ import psutil
 from legion.core import _home
 from legion.core._detach import DetachError
 from legion.core._settings_io import SettingsError
+from legion.core._settings_models import Agent
 from legion.services.accounts._launch import run_account_result, run_guest_member
 from legion.services.accounts._launchers import LauncherError
 from legion.services.dispatch import _contained_git, _contained_run, _journal
@@ -28,7 +30,12 @@ from legion.services.dispatch._admit import (
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.foundry._az import AzAccessToken, check_token
-from legion.services.limits._readings import save_reading
+from legion.services.limits import (
+    active_block,
+    check_account,
+    limit_reached_line,
+    save_reading,
+)
 from legion.services.limits.limit_probes import codex
 from legion.services.repository import _lease
 
@@ -54,6 +61,7 @@ def run_dispatch(home: Path, id: str) -> int:
     account = request["account"]
     worktree = Path(request["worktree"])
     state, exit_code, session_id, reason = "failed", None, None, None
+    hit = _LimitHit(home, id, pid)
     try:
         try:
             agent = selected_account(home, account)
@@ -66,23 +74,27 @@ def run_dispatch(home: Path, id: str) -> int:
             repo = Path(request["repo"])
             folder = guest_account(home, agent, repo, worktree)
             with _contained_run.ready(home, id, request, launch, folder) as guest:
+                reset = _guest_block(home, agent, guest)
                 begun = datetime.now(UTC)
-                with guest.stdin(launch["stdin"]) as source:
-                    result = run_guest_member(
-                        guest.command(agent.tool, launch["args"]),
-                        home,
-                        agent,
-                        cwd=guest.exchange.root,
-                        environment=guest.owner.environment(),
-                        stdin=source,
-                        launch_id=launch["launch_id"],
-                    )
-                exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
-                _finish_guest(guest, request, repo, exit_code, reason)
-            if agent.tool == "codex" and session_id and (reading := codex.member_reading(folder, session_id, begun)):
-                save_reading(home, agent, *reading)
+                if reset:
+                    hit(limit_reached_line(account, reset), True)
+                else:
+                    with guest.stdin(launch["stdin"]) as source:
+                        result = run_guest_member(
+                            guest.command(agent.tool, launch["args"]),
+                            home,
+                            agent,
+                            cwd=guest.exchange.root,
+                            environment=guest.owner.environment(),
+                            stdin=source,
+                            launch_id=launch["launch_id"],
+                            on_hit=hit,
+                        )
+                    exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
+                    _finish_guest(guest, request, repo, exit_code == 0 and not hit.terminal, reason)
+            _save_guest_reading(home, agent, folder, session_id, begun)
             _discard_staging(guest.exchange.root, guest.target.worktree)
-            state = "stopped" if reason else "failed" if exit_code else "done"
+            state = _end_state(reason, exit_code, hit.terminal)
         elif level == "standard":
             result = run_account_result(
                 agent,
@@ -92,18 +104,20 @@ def run_dispatch(home: Path, id: str) -> int:
                 environment=member_environment(Path(request["brief"])),
                 launch_id=launch["launch_id"],
                 token_check=_token,
+                on_hit=hit,
             )
             exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
-            state = "stopped" if reason else "failed" if exit_code else "done"
+            state = _end_state(reason, exit_code, hit.terminal)
         else:
             reason = "the dispatch has an invalid security level"
     except (DetachError, DispatchError, LauncherError, SecurityError, SettingsError, _lease.LeaseError, OSError, ValueError, _FoundrySignInError) as error:
         failure = " ".join(str(error).split())
         if reason:
-            reason = f"{reason}. {failure}"
             state = "stopped"
-        else:
-            reason = failure
+        reason = ". ".join(part for part in (reason, failure) if part)
+    # The last limit hit stays in the final line next to any other reason.
+    if hit.line and hit.line not in (reason or ""):
+        reason = ". ".join(part for part in (reason, hit.line) if part)
     checkout = None
     if request["mode"] == "review":
         try:
@@ -121,17 +135,55 @@ def run_dispatch(home: Path, id: str) -> int:
     return exit_code or (1 if state == "failed" else 0)
 
 
-def _finish_guest(guest: _contained_run.Guest, request: _contained_run.RecordedRequest, repo: Path, exit_code: int, reason: str | None) -> None:
+def _guest_block(home: Path, agent: Agent, guest: _contained_run.Guest) -> datetime | None:
+    if selected_account(home, agent.id) != agent:
+        raise SecurityError(f"account {agent.id} changed since dispatch; dispatch again")
+    print(f"Checking limits on {agent.id} in the Contained guest...", file=sys.stderr, flush=True)
+    check_account(home, agent, guest_probe=partial(guest.probe, agent.tool))
+    if selected_account(home, agent.id) != agent:
+        raise SecurityError(f"account {agent.id} changed since dispatch; dispatch again")
+    return active_block(home, agent)
+
+
+def _save_guest_reading(home: Path, agent: Agent, folder: Path, session_id: str | None, begun: datetime) -> None:
+    if agent.tool == "codex" and session_id and (reading := codex.member_reading(folder, session_id, begun)):
+        save_reading(home, agent, *reading)
+
+
+# The latest limit hit line is kept on the run while it works and in its final reason; any terminal hit fails the work.
+@dataclass
+class _LimitHit:
+    home: Path
+    id: str
+    pid: int
+    line: str | None = None
+    terminal: bool = False
+
+    def __call__(self, line: str, terminal: bool) -> None:
+        self.line, self.terminal = line, self.terminal or terminal
+        try:
+            recorded = _journal.record_quota(self.home, self.id, self.pid, line)
+        except (DispatchError, OSError, ValueError):
+            recorded = False
+        if not recorded:
+            print(f"legion: could not record the limit hit for dispatch {self.id}", file=sys.stderr, flush=True)
+
+
+def _end_state(reason: str | None, exit_code: int | None, terminal_hit: bool) -> str:
+    return "stopped" if reason else "failed" if exit_code or terminal_hit else "done"
+
+
+def _finish_guest(guest: _contained_run.Guest, request: _contained_run.RecordedRequest, repo: Path, succeeded: bool, reason: str | None) -> None:
     if reason:
         guest.stop()
         return
     failure = None
     bundle = False
     try:
-        bundle = guest.target.ref is not None and exit_code == 0 and guest.bundle_result()
+        bundle = guest.target.ref is not None and succeeded and guest.bundle_result()
     except SecurityError as error:
         failure = error
-    reusable = exit_code == 0 and failure is None
+    reusable = succeeded and failure is None
     guest.receive(bundle, clean=reusable)
     guest.collect(request)
     if failure is not None:
