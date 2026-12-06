@@ -7,9 +7,11 @@ import sys
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+import psutil
 import pytest
 from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
@@ -69,7 +71,10 @@ source = attachment.read_text(encoding='utf-8')
 assert subprocess.check_output(['git', 'rev-list', '--count', 'HEAD']).strip() == b'1'
 print('member output', flush=True)
 if 'hold' in sys.argv:
+    deadline = time.monotonic() + 70
     while not (root / 'release').exists():
+        if time.monotonic() >= deadline:
+            sys.exit('fixture member did not receive stop or release')
         time.sleep(0.05)
 (root / 'out' / 'report.md').write_text(sys.stdin.read() + source, encoding='utf-8')
 Path('result.txt').write_text(source, encoding='utf-8')
@@ -271,8 +276,11 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_saved_evidence(bench: Benc
 
 
 @pytest.mark.integration
-def test_limits_does_not_save_a_reading_for_a_replaced_worker(bench: Bench) -> None:
+@pytest.mark.parametrize("blocked", [False, True], ids=["available", "blocked"])
+def test_limits_discards_a_reading_for_a_replaced_worker(bench: Bench, blocked: bool) -> None:
     account = bench.worker_home / ".legion/agents" / ACCOUNT
+    if blocked:
+        (account / "blocked").touch()
     hold = account / "hold-probe"
     hold.touch()
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -288,6 +296,7 @@ def test_limits_does_not_save_a_reading_for_a_replaced_worker(bench: Bench) -> N
         result = limits.result(timeout=15)
     assert result.exit_code == 0, result.output
     (reading,) = json.loads(result.stdout)
+    assert reading["state"] == "unknown"
     assert reading["rows"][0]["left"] == "unknown"
     assert not list((bench.home / ".legion/temp/limits").glob("*.json"))
 
@@ -340,9 +349,15 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
 
 
 @pytest.mark.integration
-def test_limit_probe_blocks_before_staging(bench: Bench) -> None:
+@pytest.mark.parametrize("cache_writable", [True, False], ids=["saved", "unsaved"])
+def test_limit_probe_blocks_before_staging(bench: Bench, cache_writable: bool) -> None:
     (bench.worker_home / ".legion/agents" / ACCOUNT / "blocked").touch()
     bench.reserve()
+    if not cache_writable:
+        # A file where the cache directory should be prevents saving without affecting the journal.
+        cache = bench.home / ".legion/temp/limits"
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.touch()
     assert run_dispatch(bench.home, ID) == 1
     assert bench.verbs() == ["probe"]
     assert "limit reached on claude-a" in bench.row()["reason"]
@@ -371,7 +386,7 @@ def test_lost_start_request_is_not_retried(bench: Bench) -> None:
     bench.reserve()
     clock = iter([0.0, 900.0])
     assert run_dispatch(bench.home, ID, monotonic=lambda: next(clock)) == 0
-    assert bench.verbs() == ["probe", "stage", "start", "state"]
+    assert bench.verbs() == ["probe", "stage", "start"]
     assert bench.remote.state() == "staged"
     assert wait(bench.home, ID, 0).lines[0].startswith(f"lost: {ID}: no heartbeat from worker build-box since ")
     assert json.loads(bench.row()["launch"])["remote"] == "pending"
@@ -387,9 +402,33 @@ def test_lost_start_request_is_not_retried(bench: Bench) -> None:
 @pytest.mark.integration
 def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Bench) -> None:
     bench.workers.mark("drop-reply-start")
-    bench.reserve()
-    assert run_dispatch(bench.home, ID) == 0
-    assert bench.verbs()[:3] == ["probe", "stage", "start"]
+    worktree = bench.home / "wt"
+    temp = worktree / ".legion/temp"
+    attachment = bench.home / "attachment.txt"
+    attachment.write_text("attachment contents", encoding="utf-8")
+    request = Request(
+        id=ID,
+        repo=bench.home / "repo",
+        worktree=worktree,
+        brief=temp / "brief.md",
+        report=temp / "report.md",
+        task="Build with an attachment",
+        account=ACCOUNT,
+        mode="build",
+        attachments=[attachment],
+    )
+    receipt = start(bench.home, request, codex_thread=SESSION)
+    assert receipt.guest_check_pending
+    assert receipt.runner_pid is not None
+    try:
+        assert json.loads(bench.row()["launch"])["stdin"] is True
+        outcome = wait(bench.home, ID, 60)
+        assert outcome.code == 0, outcome.lines
+    finally:
+        # The detached runner may still hold fixture directories after recording its outcome.
+        with suppress(psutil.NoSuchProcess):
+            psutil.Process(receipt.runner_pid).wait(timeout=5)
+    assert bench.verbs()[:5] == ["hello", "account", "probe", "stage", "start"]
     assert bench.verbs().count("start") == 1
     assert bench.verbs()[-2:] == ["result", "discard"]
     assert bench.row()["state"] == "done"
@@ -403,7 +442,8 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
 def test_silent_run_can_be_collected_later(bench: Bench) -> None:
     bench.workers.mark("drop-request-state")
     bench.reserve("hold")
-    clock = iter([0.0, 900.0])
+    now = time.monotonic()
+    clock = iter([now, now, now + 900])
     assert run_dispatch(bench.home, ID, monotonic=lambda: next(clock)) == 0
     assert bench.row()["state"] == "lost"
     assert json.loads(bench.row()["launch"])["remote"] == "pending"
@@ -428,6 +468,38 @@ def test_silent_run_can_be_collected_later(bench: Bench) -> None:
     assert bench.row()["session_id"] is None
     assert "collected later" in bench.row()["reason"]
     assert _journal.unsettled(bench.home) == []
+
+
+def test_state_deadline_applies_before_checking_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workers = Workers(tmp_path)
+    workers.add(WORKER)
+    workers.on_path(monkeypatch)
+    remote = _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN)
+    with pytest.raises(_remote_run.CollectError, match="SSH deadline"):
+        remote.state(deadline=time.monotonic() - 1)
+    assert workers.calls() == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("payload", "error"),
+    [
+        ("b'skipped 2 bytes\\n' + b'\\xef\\xbf\\xbd' * (64 * 1024)", None),
+        ("b'member output only\\n'", "invalid progress reply"),
+        ("b'skipped -1 bytes\\nmember output'", "invalid progress reply"),
+        ("b'skipped 0 bytes\\n' + b'x' * (256 * 1024)", "progress reply exceeds the transfer limit"),
+    ],
+)
+def test_progress_reply_is_bounded_and_framed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: str, error: str | None) -> None:
+    workers = Workers(tmp_path)
+    workers.add(WORKER, legion=f"import sys\nsys.stdout.buffer.write({payload})\n")
+    workers.on_path(monkeypatch)
+    remote = _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN)
+    if error is None:
+        assert remote.progress() == "skipped 2 bytes\n" + "\ufffd" * (64 * 1024)
+    else:
+        with pytest.raises(_remote_run.CollectError, match=error):
+            remote.progress()
 
 
 @pytest.mark.integration

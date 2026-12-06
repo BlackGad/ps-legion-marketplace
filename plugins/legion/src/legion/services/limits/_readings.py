@@ -88,14 +88,14 @@ def retry_deadline(home: Path, agent: Agent) -> float | None:
     return None
 
 
-def _can_save(home: Path, agent: Agent, worker_identity: str | None) -> bool:
+def matches_account_binding(home: Path, agent: Agent, worker_identity: str | None) -> bool:
     settings = _settings_io.load_unchecked(home)
     return agent in settings.agents and (worker_identity is None or any(worker.id == agent.worker and worker.identity == worker_identity for worker in settings.workers or []))
 
 
 def save_retry_deadline(home: Path, agent: Agent, deadline: float, *, worker_identity: str | None = None) -> None:
     with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home):
-        if not _can_save(home, agent, worker_identity):
+        if not matches_account_binding(home, agent, worker_identity):
             return
         path = _retry_path(home, agent)
         if owner_path_safe(path, home) and deadline > (retry_deadline(home, agent) or time.time()):
@@ -136,7 +136,7 @@ def record_remote_hit(home: Path, account: str, admitted: list[str | None], obse
 def _write_reading(home: Path, agent: Agent, *, rows: list[LimitRow], observed_at: float, reset_at: datetime | None, hit: bool = False, worker_identity: str | None = None) -> bool:
     with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home):
         # A run can finish after its account was renamed, removed or replaced.
-        if _can_save(home, agent, worker_identity):
+        if matches_account_binding(home, agent, worker_identity):
             return _save_locked(home, agent, rows=rows, observed_at=observed_at, reset_at=reset_at, hit=hit)
     return False
 

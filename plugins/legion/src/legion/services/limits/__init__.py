@@ -2,6 +2,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import Optional
@@ -24,9 +25,11 @@ from legion.services.limits._models import (
     reset_label,
 )
 from legion.services.limits._readings import (
+    Block,
     Reading,
     active_block,
     age_label,
+    matches_account_binding,
     record_hit,
     record_remote_hit,
     render_reading,
@@ -177,7 +180,14 @@ def check_account(
         return snapshot(home, agent, reason="check failed")
     if save_reading(home, agent, reading.rows, reading.observed_at, blocked_until=reading.blocked_until, worker_identity=worker_identity):
         return snapshot(home, agent)
-    return snapshot(home, agent, reason="no limit readout")
+    saved = snapshot(home, agent, reason="no limit readout")
+    reset = reading.blocked_until
+    if reset is not None and reset.timestamp() > time.time() and (saved.reset_at is None or reset > saved.reset_at):
+        with suppress(OSError, ValueError, SettingsError):
+            if worker_identity is None or matches_account_binding(home, agent, worker_identity):
+                block = Block(observed_at=reading.observed_at, reset_at=reset)
+                return render_reading(Reading(rows=[], block=block), reason=saved.reason)
+    return saved
 
 
 COLUMNS = ["Account", "Tool", "Running", "Window", "Left", "Resets at", "Status"]

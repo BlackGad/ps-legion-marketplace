@@ -36,7 +36,6 @@ HEARTBEAT = "heartbeat"
 STOP = "stop"
 RESULT = "result"
 PROGRESS = "progress.log"
-PROGRESS_BYTES = 64 * 1024
 POLL_SECONDS = 0.1
 _BEAT_SECONDS = 60
 _UNKNOWN = "unknown"
@@ -102,7 +101,7 @@ def write_result(root: Path, target: IO[bytes]) -> None:
 
 def write_progress(root: Path, target: IO[bytes]) -> None:
     path = root / PROGRESS
-    skipped, data = _tail(path, PROGRESS_BYTES) if _regular(root, path) else (0, b"")
+    skipped, data = _tail(path, exchange.PROGRESS_BYTES) if _regular(root, path) else (0, b"")
     target.write(f"skipped {skipped} bytes\n".encode("ascii"))
     target.write(data.decode("utf-8", errors="replace").encode("utf-8"))
 
@@ -123,7 +122,7 @@ class _Stream:
     truncated: bool = False
 
     def copy(self, progress: IO[bytes], *, final: bool = False) -> bool:
-        while data := self.source.read(PROGRESS_BYTES):
+        while data := self.source.read(exchange.PROGRESS_BYTES):
             progress.write(data)
             *lines, last = data.split(b"\n")
             for part in lines:

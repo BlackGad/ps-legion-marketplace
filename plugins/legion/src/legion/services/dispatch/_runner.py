@@ -165,9 +165,12 @@ def _run_remote(home: Path, id: str, pid: int, request: Mapping[str, str], launc
         agent = current_account()
         print(f"Checking limits on {account} on worker {remote.worker}...", file=sys.stderr, flush=True)
         probe = partial(_remote_run.probe_account, remote.worker, remote.identity, agent, Path(request["worktree"]))
-        check_account(home, agent, guest_probe=probe, worker_identity=remote.identity)
+        reading = check_account(home, agent, guest_probe=probe, worker_identity=remote.identity)
         agent = current_account()
-        reset = active_block(home, agent)
+        now = time.time()
+        reset = active_block(home, agent, now=now)
+        if (fresh := reading.reset_at) is not None and fresh.timestamp() > now and (reset is None or fresh > reset):
+            reset = fresh
     except (DispatchError, SettingsError, StopIteration, OSError, ValueError):
         return _finish_remote(home, id, pid, "failed", changed, clear_pending=True)
     if reset:
@@ -217,11 +220,13 @@ def _wait_remote(home: Path, id: str, pid: int, account: str, remote: _remote_ru
     counter = 0
     while not stop.is_set():
         reply = None
-        with suppress(_remote_run.CollectError):
-            reply = remote.state()
+        now = monotonic()
+        if now < deadline:
+            with suppress(_remote_run.CollectError):
+                reply = remote.state(deadline=deadline)
+            now = monotonic()
         if stop.is_set():
             break
-        now = monotonic()
         state, seen, deadline = _remote_run.silence_deadline(reply, counter, deadline, now)
         if state == "finished":
             return _collect_remote(home, id, pid)
