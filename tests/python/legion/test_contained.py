@@ -326,6 +326,9 @@ def test_failed_build_is_a_refusal(containers: Containers) -> None:
         ({"User": ""}, "non-root"),
         ({"User": "root"}, "non-root"),
         ({"User": "0:0"}, "non-root"),
+        ({"User": "other"}, "member"),
+        ({"WorkingDir": "/unexpected"}, "working directory"),
+        ({"Healthcheck": {"Test": ["CMD-SHELL", "id"]}}, "health check"),
         ({"Volumes": {"/data": {}}}, "volumes"),
         ({"Entrypoint": ["/bin/sh"]}, "entrypoint"),
         ({"Labels": {"devcontainer.metadata": json.dumps([{"privileged": True}])}}, "privileged"),
@@ -397,7 +400,7 @@ def test_definition_missing_a_required_value_is_refused(tmp_path: Path, change: 
 
 
 def test_packaged_base_digest_is_not_a_placeholder() -> None:
-    assert "sha256:" + "0" * 64 not in (_contained.DEFINITION / "Dockerfile").read_text(encoding="utf-8")
+    assert "sha256:" + "0" * 64 not in (_contained.DEFINITION / "stock.Dockerfile").read_text(encoding="utf-8")
 
 
 def test_image_carries_the_hooks_and_the_code_they_import() -> None:
@@ -418,7 +421,7 @@ def test_rendered_keys_are_allowed_only_when_the_runner_names_them() -> None:
 
 def test_base_image_without_a_digest_is_refused(tmp_path: Path) -> None:
     folder = copy_definition(tmp_path)
-    dockerfile = folder / "Dockerfile"
+    dockerfile = folder / "stock.Dockerfile"
     lines = [line.split("@sha256:")[0] if line.startswith("FROM ") else line for line in dockerfile.read_text(encoding="utf-8").splitlines()]
     dockerfile.write_text("\n".join(lines) + "\n", encoding="utf-8")
     assert any("digest" in issue for issue in _contained.definition_issues(folder))
@@ -463,6 +466,7 @@ def journal_rows(bench: DispatchBench) -> list[tuple[str, dict[str, object]]]:
 
 def test_standard_dispatch_makes_no_docker_call_and_records_standard(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
     containers.on_path(monkeypatch)
+    (dispatch.repo / "Dockerfile.legion").write_text("unapproved", encoding="utf-8")
     dispatch.start("plain")
     assert dispatch.wait("plain").returncode == 0
     assert containers.calls() == []
@@ -478,6 +482,10 @@ def test_contained_dispatch_runs_preflight_and_records_level_image_and_folder(di
     assert launch["security"] == "contained"
     assert launch["image"] == "sha256:" + "cd" * 32
     assert len(containers.builds()) == 1
+    capture = json.loads((containers.state / "build.json").read_bytes())
+    assert capture["dockerfile"].startswith("FROM python:3.12-slim-bookworm@sha256:")
+    assert "apt-get install" in capture["dockerfile"]
+    assert capture["script"] is None
     assert Path(agent.config_dir).is_dir()
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
 
@@ -525,6 +533,7 @@ def test_contained_checks_the_verified_guest_before_its_member_command(dispatch:
 
 def test_explicit_guest_limits_do_not_use_a_busy_stopped_or_unverified_container(dispatch: DispatchBench, containers: Containers) -> None:
     agent = configure_guest(dispatch, tool="codex")
+    assert_guest_check_unavailable(dispatch, containers, agent.id)
     hold = containers.state / "hold-member"
     hold.touch()
     try:
@@ -698,9 +707,11 @@ def test_contained_parallel_builds_use_separate_account_containers(dispatch: Dis
         hold.unlink(missing_ok=True)
     assert dispatch.wait("first", CONTAINED_WAIT).returncode == 0
     assert dispatch.wait("second", CONTAINED_WAIT).returncode == 0
+    assert len(containers.builds()) == 1
 
 
-def test_contained_idle_timeout_removes_only_its_container(dispatch: DispatchBench, containers: Containers) -> None:
+@pytest.mark.parametrize("change", ["none", "engine", "tag"])
+def test_contained_idle_timeout_removes_only_its_container(dispatch: DispatchBench, containers: Containers, change: str) -> None:
     configure_guest(dispatch)
     write_project(dispatch.repo, '{"schemaVersion": 1, "securityLevel": "contained", "containedIdleSeconds": 2}')
     sibling = _sibling(containers)
@@ -710,6 +721,56 @@ def test_contained_idle_timeout_removes_only_its_container(dispatch: DispatchBen
     while list(containers.state.glob("*.container")) != [sibling]:
         assert time.monotonic() < deadline
         time.sleep(0.1)
+    if change == "engine":
+        (containers.state / "engine-replaced").touch()
+    elif change == "tag":
+        (containers.state / "retag").write_text("sha256:" + "ab" * 32, encoding="utf-8")
+    dispatch.start("again", account="claude-g")
+    assert dispatch.wait("again", CONTAINED_WAIT).returncode == 0
+    assert len(containers.builds()) == (1 if change == "none" else 2)
+    assert sibling.is_file()
+
+
+def test_contained_refuses_unsafe_image_and_does_not_trust_its_tag(dispatch: DispatchBench, containers: Containers) -> None:
+    agent = configure_guest(dispatch)
+    containers.set_image(Volumes={"/data": {}})
+    dispatch.refuse("unsafe", "the image declares volumes", account=agent.id)
+    assert not _home.dispatch_journal(dispatch.home).exists()
+    assert not any(call[:2] == ["devcontainer", "up"] for call in containers.calls())
+    containers.set_image()
+    dispatch.start("safe", account=agent.id)
+    assert dispatch.wait("safe", CONTAINED_WAIT).returncode == 0
+    assert len(containers.builds()) == 2
+    assert containers.builds()[0][5] == containers.builds()[1][5]
+
+
+def test_contained_changed_legion_layer_replaces_parked_container(dispatch: DispatchBench, containers: Containers, tmp_path: Path) -> None:
+    agent = configure_guest(dispatch)
+    dispatch.start("first", account=agent.id)
+    assert dispatch.wait("first", CONTAINED_WAIT).returncode == 0
+    (parked,) = containers.state.glob("*.container")
+
+    # Start the next MCP admission with the package and resources of a changed Legion build.
+    source = tmp_path / "changed-legion"
+    package = source / "legion"
+    shutil.copytree(_contained.PACKAGE, package, ignore=shutil.ignore_patterns("__pycache__", "_plugin_data"))
+    data = package / "_plugin_data"
+    data.mkdir()
+    for name in ("containment", "skills", "hooks"):
+        shutil.copytree(PLUGIN_ROOT / name, data / name, ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("plugin.json", "tools.json", "helpers.json"):
+        shutil.copyfile(PLUGIN_ROOT / name, data / name)
+    layer = data / "containment" / "Dockerfile"
+    layer.write_bytes(layer.read_bytes() + b"\nENV LAYER_REVISION=2\n")
+    run_mcp = "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module('legion.cli', run_name='__main__')"
+    server = [sys.executable, "-c", run_mcp, str(source), "--home", str(dispatch.home), "mcp"]
+    dispatch.start("second", account=agent.id, server=server)
+    assert dispatch.wait("second", CONTAINED_WAIT).returncode == 0
+    assert not parked.exists()
+    launches = dict(journal_rows(dispatch))
+    assert launches["first"]["image"] == launches["second"]["image"]
+    assert launches["first"]["tag"] != launches["second"]["tag"]
+    assert len(containers.builds()) == 2
 
 
 def test_contained_recovery_discards_a_warm_container_after_runner_loss(dispatch: DispatchBench, containers: Containers) -> None:

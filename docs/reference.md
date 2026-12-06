@@ -384,7 +384,7 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 
 A repository chooses how its members run with `securityLevel` in `.legion/configuration/project.json`. Without the property, or with `"standard"`, members run on your machine as described above and Legion makes no Docker call. A value other than `standard` or `contained` is refused and no dispatch starts.
 
-`"contained"` runs members in a container with a Legion-owned definition. Put `docker` and `devcontainer` on your PATH and select a local Docker engine through either `DOCKER_HOST` or the Docker context. Legion accepts a Unix socket or a named pipe on this machine and uses that endpoint for each Docker call. After level, lease and guest account checks, Legion builds the member image locally from the shipped definition and digest-pinned base when needed. Warm runs reuse the checked image while the packaged inputs and local image still match. Repeating a dispatch ID with the same inputs returns its receipt without building again.
+`"contained"` runs members in a container with a Legion-owned definition. Put `docker` and `devcontainer` on your PATH and select a local Docker engine through either `DOCKER_HOST` or the Docker context. Legion accepts a Unix socket or a named pipe on this machine and uses that endpoint for each Docker call. When a build is needed, Legion uses its packaged base or the digest-pinned base and install script from the owner-approved `Dockerfile.legion` in the host repository. Image reuse requires matching build inputs, local engine and recorded image ID. A matching image can be reused after its container expires. Repeating a dispatch ID with the same inputs returns its receipt without building again.
 
 The image carries the member skills, session-start hooks and the code they import under `/opt/legion/plugin`. The definition requires an unprivileged member user and both hardening arguments. Legion refuses privileged mode, devices, ports, extra mounts, features, lifecycle commands, image volumes and an image entrypoint. If a new container fails inspection, Legion refuses the dispatch and reports the reason.
 
@@ -405,7 +405,7 @@ The warm home, caches, uv environment and guest account folder can affect later 
 Keep the guest flag on these accounts and sign in to them only inside Contained.
 The Docker bridge can reach private services, the LAN, the host gateway and metadata endpoints depending on the host network.
 Legion trusts the host Git and Docker executables it finds by name.
-The base image is pinned by digest, while image builds use the latest released coding CLIs and resolve uv and apt packages without pins.
+The base image is pinned by digest. Image builds use the latest released coding CLIs and resolve uv and the stock base's apt packages without pins.
 Expanded Git bundles, logs and the output tar stream can exhaust host resources, and Legion sets no container memory or process limits.
 Retire the task worktree after a lost build because a runner can die partway through updating it.
 Treat run logs as sensitive and use revocable guest logins, since the guest can print or send its credentials.

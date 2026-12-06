@@ -7,7 +7,10 @@ import pytest
 from click.testing import CliRunner, Result
 from container_fakes import Containers
 from test_contained import (
+    CONTAINED_WAIT,
+    configure_guest,
     containers as containers_fixture,
+    journal_rows,
     link,
     write_project,
 )
@@ -15,6 +18,7 @@ from test_dispatch import DispatchBench, git
 from test_dispatch import dispatch as dispatch_fixture
 
 from legion.cli import main
+from legion.core import _home
 from legion.services.dispatch.toolchains import ToolchainError, approved_toolchain
 
 containers = containers_fixture
@@ -49,6 +53,105 @@ def locks(home: Path) -> Path:
 def only_record(home: Path) -> Path:
     (record,) = locks(home).iterdir()
     return record
+
+
+@pytest.mark.parametrize("dirty", [False, True])
+def test_contained_admission_refuses_unapproved_recipe_before_docker(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch, dirty: bool) -> None:
+    agent = configure_guest(dispatch)
+    commit_recipe(dispatch.repo)
+    if dirty:
+        result = lock(dispatch.home, dispatch.repo, monkeypatch)
+        assert result.exit_code == 0, result.output
+        (dispatch.repo / NAME).write_bytes(RECIPE + b"# dirty\n")
+    dispatch.refuse("boxed", "clean" if dirty else MISMATCH, account=agent.id)
+    assert containers.calls() == []
+    assert not _home.dispatch_journal(dispatch.home).exists()
+
+
+def test_contained_build_uses_only_captured_recipe_and_packaged_inputs(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent = configure_guest(dispatch)
+    git(dispatch.repo, "config", "core.autocrlf", "false")
+    commit_recipe(dispatch.repo, RECIPE.replace(b"\n", b"\r\n"))
+    result = lock(dispatch.home, dispatch.repo, monkeypatch)
+    assert result.exit_code == 0, result.output
+    recipe = dispatch.repo / NAME
+    (containers.state / "change-recipe").write_text(str(recipe), encoding="utf-8")
+    (dispatch.repo / ".devcontainer").mkdir()
+    (dispatch.repo / ".devcontainer/devcontainer.json").write_text('{"privileged": true}', encoding="utf-8")
+    dispatch.start("boxed", account=agent.id)
+    finished = dispatch.wait("boxed", CONTAINED_WAIT)
+    assert finished.returncode == 0, finished.stdout
+    assert recipe.read_bytes() == b"changed after admission\n"
+    (build,) = containers.builds()
+    assert build[4:-1:2] == ["--tag", "--iidfile", "--file"]
+    for folder in (dispatch.repo, dispatch.worktree, dispatch.home, Path(agent.config_dir)):
+        assert all(str(folder) not in argument for argument in build)
+    capture = json.loads((containers.state / "build.json").read_bytes())
+    assert capture["dockerfile"].startswith(f"FROM {BASE}\nUSER root\n")
+    assert "RUN /bin/sh -e " in capture["dockerfile"]
+    assert "apt-get" not in capture["dockerfile"]
+    assert "HEALTHCHECK NONE" in capture["dockerfile"]
+    assert "ENTRYPOINT []" in capture["dockerfile"]
+    assert capture["script"] == "# Packages\napt-get update\n"
+    assert {file.split("/")[0] for file in capture["files"]} == {"Dockerfile", "toolchain.sh", "check.sh", "guest.py", "skills", "hooks", "plugin.json", "legion"}
+    assert not any("__pycache__" in file for file in capture["files"])
+    ((_, launch),) = journal_rows(dispatch)
+    assert launch["tag"] == build[5]
+    assert len(build[5].split(":")[1]) == 64
+    assert launch["image"] == "sha256:" + "cd" * 32
+    assert dispatch.start("boxed", account=agent.id)["guest_check_pending"] is True
+
+
+def test_contained_warm_build_review_and_resume_require_the_current_lock(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent = configure_guest(dispatch, tool="codex")
+    commit_recipe(dispatch.repo)
+    assert lock(dispatch.home, dispatch.repo, monkeypatch).exit_code == 0
+    dispatch.start("build", account=agent.id)
+    assert dispatch.wait("build", CONTAINED_WAIT).returncode == 0
+    (parked,) = containers.state.glob("*.container")
+    dispatch.start("warm-build", account=agent.id)
+    assert dispatch.wait("warm-build", CONTAINED_WAIT).returncode == 0
+
+    git(dispatch.worktree, "switch", "--detach")
+    review = {"mode": "review", "commit": git(dispatch.worktree, "rev-parse", "HEAD"), "account": agent.id}
+    dispatch.start("review", **review)
+    assert dispatch.wait("review", CONTAINED_WAIT).returncode == 0
+    dispatch.start("resume", resume="review", **review)
+    assert dispatch.wait("resume", CONTAINED_WAIT).returncode == 0
+    assert list(containers.state.glob("*.container")) == [parked]
+    assert len(containers.builds()) == 1
+
+    git(dispatch.repo, "rm", "--", NAME)
+    commit(dispatch.repo)
+    calls = containers.calls()
+    dispatch.refuse("unlocked-review", MISMATCH, **review)
+    dispatch.refuse("unlocked-resume", MISMATCH, resume="review", **review)
+    git(dispatch.worktree, "switch", "fixture")
+    dispatch.refuse("unlocked-build", MISMATCH, account=agent.id)
+    assert containers.calls() == calls
+    assert parked.is_file()
+    assert lock(dispatch.home, dispatch.repo, monkeypatch).exit_code == 0
+    dispatch.start("stock", account=agent.id)
+    assert dispatch.wait("stock", CONTAINED_WAIT).returncode == 0
+    assert not parked.exists()
+    assert len(containers.builds()) == 2
+    launches = dict(journal_rows(dispatch))
+    assert launches["build"]["image"] == launches["stock"]["image"]
+    assert launches["build"]["tag"] != launches["stock"]["tag"]
+
+
+def test_contained_prerequisite_failure_precedes_reservation(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent = configure_guest(dispatch)
+    commit_recipe(dispatch.repo, f"FROM {BASE}\n".encode())
+    assert lock(dispatch.home, dispatch.repo, monkeypatch).exit_code == 0
+    failure = "Legion image requires Python 3.12 or newer. Check Dockerfile.legion."
+    (containers.state / "fail-build").write_text(f"#10 0.3 {failure}\n" + "docker summary " * 40, encoding="utf-8")
+    dispatch.refuse("boxed", failure, account=agent.id)
+    capture = json.loads((containers.state / "build.json").read_bytes())
+    assert capture["script"] is None
+    assert "toolchain.sh" not in capture["dockerfile"]
+    assert not _home.dispatch_journal(dispatch.home).exists()
+    assert not any(call[:2] == ["devcontainer", "up"] for call in containers.calls())
 
 
 def test_owner_locks_and_relocks_exact_committed_bytes(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:

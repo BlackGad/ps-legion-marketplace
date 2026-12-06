@@ -218,15 +218,29 @@ elif (state / "offline").exists():
 elif args[:2] == ["context", "inspect"]:
     print((state / "endpoint").read_text(encoding="utf-8") if (state / "endpoint").exists() else "unix:///var/run/docker.sock")
 elif args[:1] == ["info"]:
+    change = state / "change-recipe"
+    if change.is_file():
+        Path(change.read_text(encoding="utf-8")).write_bytes(b"changed after admission\n")
+        change.unlink()
     print("replacement-engine" if (state / "engine-replaced").exists() else "fixture-engine")
 elif args[:2] == ["image", "inspect"]:
     if args[2] != image["Id"] and not (state / args[2].replace(":", "-")).is_file():
         print("Error: No such image", file=sys.stderr)
         raise SystemExit(1)
+    retag = state / "retag"
+    if args[2].startswith("legion-member:") and retag.is_file():
+        image["Id"] = retag.read_text(encoding="utf-8")
     print(json.dumps([image]))
 elif args[:1] == ["build"]:
+    context = Path(args[-1])
+    capture = {
+        "dockerfile": Path(value("--file")).read_text(encoding="utf-8"),
+        "files": sorted(path.relative_to(context).as_posix() for path in context.rglob("*") if path.is_file()),
+        "script": (context / "toolchain.sh").read_bytes().decode("utf-8") if (context / "toolchain.sh").is_file() else None,
+    }
+    (state / "build.json").write_text(json.dumps(capture), encoding="utf-8")
     if (state / "fail-build").exists():
-        print("build failed", file=sys.stderr)
+        print((state / "fail-build").read_text(encoding="utf-8") or "build failed", file=sys.stderr)
         raise SystemExit(1)
     Path(value("--iidfile")).write_text(image["Id"], encoding="utf-8")
     (state / value("--tag").replace(":", "-")).touch()
