@@ -27,7 +27,7 @@ Judgment is an independent acceptance assessment, not another implementation or 
 
 - Judgment should preferably be performed by an independent agent with fresh context.
 - The evaluating agent should not inherit the reasoning or assumptions of the agents responsible for transformation without independently examining them.
-- Judgment is a read-only assessment; run only targeted tests or analysis tools that confirm or refute a suspected defect.
+- Judgment is a read-only assessment; running tests and analysis tools is permitted.
 - Findings must be evidence-based, actionable, and proportionate to their significance.
 - Subjective architectural preferences must not be presented as defects.
 - Avoid speculative findings and unnecessary defensive programming.
