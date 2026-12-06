@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.36.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.36.0...v0.36.1) (2026-12-06)
+
+
+### Fixes
+
+* **update:** show progress and bound each tool command ([#199](https://github.com/BlackGad/ps-legion-marketplace/issues/199)) ([a32fef2](https://github.com/BlackGad/ps-legion-marketplace/commit/a32fef2b987abd27e13ab8887fecbd018d751be6))
+
+
+### Documentation
+
+* **overseer:** pace check covers the whole request ([#200](https://github.com/BlackGad/ps-legion-marketplace/issues/200)) ([66e8651](https://github.com/BlackGad/ps-legion-marketplace/commit/66e8651738ec439f07fe4560845d8455ec2900d8))
+
+
+### Tests
+
+* fast unit suite, integration after merge and at release ([#203](https://github.com/BlackGad/ps-legion-marketplace/issues/203)) ([02f4ac1](https://github.com/BlackGad/ps-legion-marketplace/commit/02f4ac1f47d00dea4f7aa83532ee076ff9b4f910))
+
 ## [0.36.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.35.0...v0.36.0) (2026-12-06)
 
 
