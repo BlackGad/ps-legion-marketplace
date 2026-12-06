@@ -366,16 +366,19 @@ def finish(
     reason: str | None = None,
     checkout: str | None = None,
     remote_cleanup: bool = False,
+    clear_pending: bool = False,
 ) -> bool:
-    if state not in ("done", "failed", "stopped"):
+    if state not in TERMINAL or (state == "lost" and (remote_cleanup or clear_pending)):
         raise ValueError(f"a runner cannot finish as {state}")
+    if remote_cleanup and clear_pending:
+        raise ValueError("cannot both keep and clear remote cleanup")
     with _transaction(home) as connection:
         assert connection is not None
         moved = connection.execute(
             "UPDATE dispatches SET state = ?, ended_at = ?, exit_code = ?, session_id = ?, reason = ?, checkout = ?, "
-            "launch = CASE WHEN ? THEN json_set(launch, '$.remote', 'cleanup') ELSE launch END "
+            "launch = CASE WHEN ? THEN json_set(launch, '$.remote', 'cleanup') WHEN ? THEN json_remove(launch, '$.remote') ELSE launch END "
             "WHERE id = ? AND state = 'running' AND runner_pid = ? AND (NOT ? OR json_extract(launch, '$.remote') = 'pending')",
-            (state, time.time(), exit_code, session_id, reason, checkout, remote_cleanup, id, runner_pid, remote_cleanup),
+            (state, time.time(), exit_code, session_id, reason, checkout, remote_cleanup, clear_pending, id, runner_pid, remote_cleanup or clear_pending or state == "lost"),
         )
         return moved.rowcount == 1
 

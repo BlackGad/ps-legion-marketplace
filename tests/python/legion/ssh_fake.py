@@ -8,6 +8,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -47,16 +48,31 @@ FAILURE_LOG = "failure.txt"
 
 def sshd_environment(home: Path, bin: Path) -> dict[str, str]:
     # The environment of a login shell on the worker: nothing from the caller.
+    extra = bin.parent / "path.txt"
+    paths = [str(bin), *(extra.read_text(encoding="utf-8").splitlines() if extra.exists() else [])]
     if sys.platform == "win32":
         system = os.environ["SYSTEMROOT"]
-        return {"PATH": os.pathsep.join([str(bin), rf"{system}\System32", system]), "USERPROFILE": str(home), "SYSTEMROOT": system}
-    return {"PATH": os.pathsep.join([str(bin), "/usr/bin", "/bin"]), "HOME": str(home)}
+        return {"PATH": os.pathsep.join([*paths, rf"{system}\System32", system]), "USERPROFILE": str(home), "SYSTEMROOT": system, "TEMP": str(home), "TMP": str(home)}
+    return {"PATH": os.pathsep.join([*paths, "/usr/bin", "/bin"]), "HOME": str(home), "TMPDIR": str(home)}
 
 
-def run_line(words: list[str], home: Path, bin: Path, stdin: bytes) -> subprocess.CompletedProcess[bytes]:
+def run_line(words: list[str], home: Path, bin: Path, *, drop_reply: bool) -> int:
     line = " ".join(words)
     shell = ["cmd", "/c", line] if sys.platform == "win32" else ["/bin/sh", "-c", line]
-    return subprocess.run(shell, input=stdin, capture_output=True, env=sshd_environment(home, bin), cwd=home, check=False)
+    # Inherit the pipes so the child can answer a probe before the host closes its input.
+    return subprocess.run(shell, stdout=subprocess.DEVNULL if drop_reply else None, env=sshd_environment(home, bin), cwd=home, check=False).returncode
+
+
+def windows_executable(target: Path, command: list[str]) -> None:
+    if sys.platform != "win32":
+        raise RuntimeError("only Windows needs an executable stand-in")
+    with tempfile.TemporaryDirectory(dir=target.parent) as source:
+        script = Path(source) / target.with_suffix(".py").name
+        script.write_text(
+            f"#!/usr/bin/env python\nimport runpy, sys\nsys.argv = {command[1:]!r} + sys.argv[1:]\nrunpy.run_path({command[1]!r}, run_name='__main__')\n",
+            encoding="utf-8",
+        )
+        ScriptMaker(source, str(target.parent)).make(script.name)
 
 
 def expected_options(interactive: bool) -> list[str]:
@@ -116,13 +132,11 @@ def main(state: Path, args: list[str]) -> int:
     extra = state / f"stderr-{alias}.txt"
     if extra.exists():
         sys.stderr.write(extra.read_text(encoding="utf-8"))
+        sys.stderr.flush()
     home = state / "workers" / alias / "home"
-    result = run_line(words, home, state / "workers" / alias / "bin", sys.stdin.buffer.read())
-    sys.stderr.buffer.write(result.stderr)
-    if (state / f"drop-reply-{verb}").exists():
-        return 255
-    sys.stdout.buffer.write(result.stdout)
-    return result.returncode
+    drop_reply = (state / f"drop-reply-{verb}").exists()
+    code = run_line(words, home, state / "workers" / alias / "bin", drop_reply=drop_reply)
+    return 255 if drop_reply else code
 
 
 class Workers:
@@ -158,11 +172,13 @@ except Exception:
             shim.write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n', encoding="utf-8")
             shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
 
-    def add(self, alias: str, *, config: tuple[str, ...] = (), legion: str | None = ECHO_LEGION) -> Path:
+    def add(self, alias: str, *, config: tuple[str, ...] = (), legion: str | None = ECHO_LEGION, path: tuple[Path, ...] = ()) -> Path:
         # The worker's `legion` runs this Python script with the verb and operands; None leaves it off the PATH.
         folder = self.state / "workers" / alias
         (folder / "home").mkdir(parents=True)
         (folder / "bin").mkdir()
+        if path:
+            (folder / "path.txt").write_text("\n".join(map(str, path)), encoding="utf-8")
         if config:
             self.configure(alias, *config)
         if legion is not None:

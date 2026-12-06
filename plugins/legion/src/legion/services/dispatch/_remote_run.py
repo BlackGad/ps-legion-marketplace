@@ -1,33 +1,71 @@
-# Host-side collection of a worker's sealed result, by the runner or the overseer.
+# Host-side SSH exchange for a worker run.
 
 import json
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import IO, Self
+from typing import (
+    IO,
+    Literal,
+    NotRequired,
+    Self,
+    TypedDict,
+)
 
 from legion.core import _exchange_archive, _home, _settings_io
 from legion.core._run import hidden_creation_flags
+from legion.core._settings_models import Agent
 from legion.services import workers
 from legion.services.accounts._account_command import valid_session_id
-from legion.services.dispatch import _exchange, _journal
+from legion.services.dispatch import (
+    _attachments,
+    _contained_git,
+    _exchange,
+    _journal,
+)
 from legion.services.dispatch._admit import _require_lease, fingerprint, selected_account
 from legion.services.dispatch._journal import DispatchError
 from legion.services.limits import limit_reached_line, record_hit
+from legion.services.limits.limit_probes import Measurement, ProbeError, probe_stdio
 from legion.services.repository import _lease
 from legion.services.workers._setup import _refusal
 
 _PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
+SILENCE_SECONDS = 15 * 60
+
+
+def silence_deadline(reply: str | None, last_counter: int, deadline: float, now: float) -> tuple[Literal["finished", "waiting", "lost"], int, float]:
+    if reply == "finished":
+        return "finished", last_counter, deadline
+    if reply and reply.startswith("running "):
+        counter = int(reply.removeprefix("running "))
+        if counter > last_counter:
+            return "waiting", counter, now + SILENCE_SECONDS
+    return ("lost" if now >= deadline else "waiting"), last_counter, deadline
 
 
 class CollectError(DispatchError):
     def __init__(self, message: str, exit_code: int = 1) -> None:
         super().__init__(message)
         self.exit_code = exit_code
+
+
+class RemoteLaunch(TypedDict):
+    worker: str
+    identity: str
+    run_token: str
+    launch_id: str
+    args: list[str]
+    stdin: bool
+    commit: str
+    ref: str | None
+    fingerprint: list[str | None]
+    attachment_directory: NotRequired[str]
 
 
 @dataclass(frozen=True)
@@ -37,25 +75,57 @@ class RemoteRun:
     token: str
 
     @classmethod
-    def from_launch(cls, launch: Mapping[str, str]) -> Self:
+    def from_launch(cls, launch: RemoteLaunch) -> Self:
         return cls(launch["worker"], launch["identity"], launch["run_token"])
 
     def _unreachable(self) -> CollectError:
         return CollectError(f"worker {self.worker} cannot be reached; try again later.", exit_code=4)
 
-    def _call(self, verb: str, *, timeout: float = 30) -> bytes:
+    def _call(self, verb: str, *operands: str, timeout: float = 30) -> bytes:
         try:
-            reply = workers.run(self.worker, verb, _PROTOCOL, self.identity, self.token, timeout=timeout)
+            reply = workers.run(self.worker, verb, _PROTOCOL, self.identity, self.token, *operands, timeout=timeout)
         except workers.WorkerError as error:
             raise CollectError(str(error)) from None
         if reply.failure:
             raise self._unreachable()
         if reply.code:
             raise CollectError(_refusal(self.worker, reply.out))
-        return reply.out.rstrip(b"\r\n")
+        return reply.out
+
+    def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement:
+        try:
+            call = workers.connect(self.worker, "probe", _PROTOCOL, self.identity, agent.id, deadline=deadline)
+        except workers.WorkerError:
+            raise ProbeError("worker unreachable") from None
+        return probe_stdio(agent.tool, call.command, call.environment, cwd, deadline, wait_for_exit=True)
+
+    def stage(self, home: Path, request: Mapping[str, str], launch: RemoteLaunch) -> None:
+        root = _home.run_folder(home)
+        if not _home.owner_path_safe(root, home):
+            raise DispatchError(_home.link_refusal(root))
+        target = _contained_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
+        brief = Path(request["brief"])
+        if not _home.owner_path_safe(brief, target.worktree):
+            raise DispatchError(_home.link_refusal(brief))
+        try:
+            call = workers.connect(self.worker, "stage", _PROTOCOL, self.identity, self.token, target.commit)
+        except workers.WorkerError as error:
+            raise CollectError(str(error)) from None
+        with tempfile.TemporaryDirectory(dir=root, prefix="remote-") as scratch:
+            spec = Path(scratch) / "launch.json"
+            spec.write_text(json.dumps({"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"]}), encoding="utf-8")
+            objects = Path(scratch) / _exchange_archive.INPUT_PACK
+            _exchange.pack_objects(target, objects)
+            inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))
+            with tempfile.TemporaryFile(dir=scratch) as archive:
+                _exchange.pack(home, archive, brief, objects, inbox=inbox, launch=spec)
+                _exchange.send_archive(home, launch["launch_id"], call.command, archive, environment=call.environment, label=f"inputs to worker {self.worker}")
+
+    def start(self, account: str) -> None:
+        self._call("start", account)
 
     def state(self) -> str:
-        reply = self._call("state")
+        reply = self._call("state").rstrip(b"\r\n")
         if reply not in {b"absent", b"staged", b"finished", b"unknown"} and not re.fullmatch(rb"running [0-9]{1,32}", reply):
             raise CollectError(f"worker {self.worker}: invalid state reply.")
         return reply.decode("ascii")
@@ -87,14 +157,17 @@ class RemoteRun:
             raise CollectError(_refusal(self.worker, archive.read(512)))
 
     def stop(self) -> str:
-        reply = self._call("stop", timeout=45)
+        reply = self._call("stop", timeout=45).rstrip(b"\r\n")
         if reply not in {b"sealed", b"unknown"}:
             raise CollectError(f"worker {self.worker}: invalid stop reply.")
         return reply.decode("ascii")
 
     def discard(self) -> None:
-        if self._call("discard") not in {b"discarded", b"skip: worker run (already done)", b"absent"}:
+        if self._call("discard").rstrip(b"\r\n") not in {b"discarded", b"skip: worker run (already done)", b"absent"}:
             raise CollectError(f"worker {self.worker}: invalid discard reply.")
+
+    def progress(self) -> str:
+        return self._call("progress").decode("utf-8", errors="replace")
 
 
 @dataclass(frozen=True)
@@ -152,6 +225,15 @@ def _row(home: Path, id: str) -> _journal.Row:
     return row
 
 
+def progress(home: Path, id: str) -> str:
+    launch = json.loads(_row(home, id)["launch"])
+    if "worker" not in launch:
+        raise CollectError(f"dispatch {id} does not run on a remote worker.")
+    if launch.get("remote") is None:
+        raise CollectError(f"dispatch {id} has no remote progress to read.")
+    return RemoteRun.from_launch(launch).progress()
+
+
 def collect_result(home: Path, id: str, *, runner_pid: int | None = None, stopped: bool = False) -> str:
     row = _row(home, id)
     launch = json.loads(row["launch"])
@@ -173,7 +255,8 @@ def collect_result(home: Path, id: str, *, runner_pid: int | None = None, stoppe
         if runner_pid is None:
             return _journal.finish_late(home, id, row["state"], succeeded=outcome.succeeded, exit_code=outcome.exit_code, session_id=outcome.session, quota=quota)
         state = "stopped" if stopped or outcome.stopped else ("done" if outcome.succeeded else "failed")
-        return _journal.finish(home, id, runner_pid, state, exit_code=outcome.exit_code, session_id=outcome.session, reason=quota, remote_cleanup=True)
+        reason = ". ".join(part for part in ("stop requested" if state == "stopped" else None, quota) if part) or None
+        return _journal.finish(home, id, runner_pid, state, exit_code=outcome.exit_code, session_id=outcome.session, reason=reason, remote_cleanup=True)
 
     return _exchange.settle(home, id, receive=remote.result, should_import=should_import, record=record, discard=remote.discard)
 

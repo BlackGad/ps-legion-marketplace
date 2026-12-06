@@ -81,7 +81,7 @@ def assert_dead(pid: int) -> None:
 def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connection) -> None:
     connection.send("tools/list", request=3)
     tools = connection.receive(3)["result"]["tools"]
-    assert {tool["name"] for tool in tools} == {"status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close"}
+    assert {tool["name"] for tool in tools} == {"status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close", "progress"}
     assert all(tool["description"] and "\n" not in tool["description"] for tool in tools)
     assert all(tool["outputSchema"] for tool in tools)
     limits = next(tool for tool in tools if tool["name"] == "limits")
@@ -110,6 +110,9 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     close = next(tool for tool in tools if tool["name"] == "dispatch_close")
     assert close["inputSchema"]["required"] == ["id"]
     assert close["annotations"] == {**dispatch["annotations"], "openWorldHint": False}
+    progress = next(tool for tool in tools if tool["name"] == "progress")
+    assert progress["inputSchema"]["required"] == ["id"]
+    assert progress["annotations"] == {"readOnlyHint": True, "openWorldHint": True}
     for name in ("goals", "backlog"):
         reads = next(tool for tool in tools if tool["name"] == name)
         assert reads["inputSchema"]["required"] == ["action"]
@@ -130,7 +133,7 @@ def test_all_hosts_register_same_installed_command() -> None:
             "command": "legion",
             "args": ["mcp"],
             "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close"],
+            "tools": ["status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close", "progress"],
         }
     }
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"
