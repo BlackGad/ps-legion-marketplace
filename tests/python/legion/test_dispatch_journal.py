@@ -113,6 +113,22 @@ def test_wait_for_a_lost_remote_runner_works_without_ssh(tmp_path: Path, capsys:
     assert _journal.worktree_conflict(tmp_path, "wt", "build") == ("task-1", "pending")
 
 
+def test_remote_outputs_stay_reserved_until_the_phase_clears(tmp_path: Path) -> None:
+    assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"})
+    outputs = {temp_file(tmp_path, name) for name in ("report.md", "report.md.stdout.md", "report.md.log", "report.md.last.md")}
+    assert _journal.claim(tmp_path, "task-1", os.getpid(), 1)
+    assert not _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0)
+    _journal.reconcile(tmp_path)
+    row = _journal.get(tmp_path, "task-1")
+    assert row is not None
+    assert row["state"] == "lost"
+    assert _journal.reserved_outputs(tmp_path) == outputs
+    assert _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0)
+    assert _journal.reserved_outputs(tmp_path) == outputs
+    assert _journal.clear_remote(tmp_path, "task-1")
+    assert _journal.reserved_outputs(tmp_path) == set()
+
+
 @pytest.mark.parametrize("expired", [False, True])
 def test_a_remote_runner_that_never_claims_releases_the_worktree(tmp_path: Path, expired: bool) -> None:
     assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"}, claim_seconds=-1 if expired else 60)

@@ -143,7 +143,7 @@ class _RemoteRun:
 
     @property
     def report(self) -> str:
-        return str(self.directory / "out" / _exchange_archive.RESULT_MEMBERS[0])
+        return str(self.directory / "out" / _exchange_archive.RESULT_REPORTS[0])
 
 
 class _RefusalError(DispatchError):
@@ -688,27 +688,26 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 agent = selected_account(home, request.account)
                 if agent is None:
                     raise _RefusalError(f"unknown account '{request.account}'")
+                bound_account = fingerprint(home, agent)
+                if request.resume and (prior := _journal.get(home, request.resume)):
+                    session = prior["session_id"]
                 if agent.worker is not None:
                     if level == "contained":
                         raise _RefusalError(f"this repository runs Contained members; account {agent.id} runs on worker {agent.worker}.")
                     _require_repository(request.repo)
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     _check_worktree_identity(request)
-                    guest = _preflight_remote(home, agent)
-                bound_account = fingerprint(home, agent)
-                if request.resume and (prior := _journal.get(home, request.resume)):
-                    session = prior["session_id"]
-                plan = _plan(agent, request, session, guest)
-                if agent.worker is not None:
                     _check_resume(home, request, session, bound_account, level, remote=True)
-                elif level == "standard":
+                    guest = _preflight_remote(home, agent)
+                plan = _plan(agent, request, session, guest)
+                if agent.worker is None and level == "standard":
                     _require_repository(request.repo)
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     _check_worktree_identity(request)
                     _check_standard_target(home, agent)
                     _check_resume(home, request, session, bound_account, level)
                     check_failure = check_account(home, agent).reason
-                else:
+                elif agent.worker is None:
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     container = _preflight_contained(home, request, agent)
                 snapshot = staged.enter_context(_attachments.stage(home, request.repo, request.worktree, request.attachments, progress=copy_progress))

@@ -253,7 +253,7 @@ def reserved_outputs(home: Path) -> set[Path]:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return set()
-        rows = connection.execute("SELECT request FROM dispatches WHERE state IN ('starting', 'running')").fetchall()
+        rows = connection.execute("SELECT request FROM dispatches WHERE state IN ('starting', 'running') OR json_extract(launch, '$.remote') IS NOT NULL").fetchall()
     outputs = set()
     for row in rows:
         request = json.loads(row["request"])
@@ -389,6 +389,37 @@ def clear_remote(home: Path, id: str) -> bool:
             (id,),
         )
     return cleared.rowcount == 1
+
+
+def finish_late(home: Path, id: str, previous: str, *, succeeded: bool, exit_code: int | None, session_id: str | None = None, quota: str | None = None) -> bool:
+    if previous not in ("lost", "stopped"):
+        raise ValueError(f"cannot collect a dispatch in state {previous}")
+    state = "stopped" if previous == "stopped" else ("done" if succeeded else "failed")
+    note = ". ".join(part for part in ("collected later" if previous == "lost" else None, quota) if part)
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return False
+        recorded = connection.execute(
+            "UPDATE dispatches SET state = ?, exit_code = ?, session_id = ?, "
+            "reason = CASE WHEN ? = '' THEN reason ELSE COALESCE(reason || '. ', '') || ? END, "
+            "launch = json_set(launch, '$.remote', 'cleanup') "
+            "WHERE id = ? AND state = ? AND json_extract(launch, '$.remote') = 'pending'",
+            (state, exit_code, None if previous == "lost" else session_id, note, note, id, previous),
+        )
+    return recorded.rowcount == 1
+
+
+def abandon_remote(home: Path, id: str, *, confirmed: bool) -> bool:
+    cleanup = "remote cleanup done" if confirmed else "remote cleanup not confirmed"
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return False
+        abandoned = connection.execute(
+            "UPDATE dispatches SET launch = json_remove(launch, '$.remote'), reason = COALESCE(reason || '. ', '') || ? "
+            "WHERE id = ? AND state IN ('lost', 'stopped') AND json_extract(launch, '$.remote') = 'pending'",
+            (f"abandoned by the owner; {cleanup}", id),
+        )
+    return abandoned.rowcount == 1
 
 
 def unsettled(home: Path, *, account: str | None = None, worker: str | None = None) -> list[str]:

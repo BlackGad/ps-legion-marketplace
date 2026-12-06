@@ -66,6 +66,7 @@ _FIXED_OPTIONS = (
 )
 _CONNECTION_FAILED = 255
 _MISSING_PROGRAM = ("not found", "not recognized")
+_DEADLINE = "worker {worker} did not answer before the SSH deadline."
 
 
 def _options(terminal: str) -> list[str]:
@@ -145,7 +146,11 @@ def check_config(worker: str, *, deadline: float | None = None) -> None:
             creationflags=hidden_creation_flags(),
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise WorkerError(_DEADLINE.format(worker=worker)) from None
+        raise WorkerError(f"worker {worker}: ssh failed to read your SSH config.") from None
+    except OSError:
         raise WorkerError(f"worker {worker}: ssh failed to read your SSH config.") from None
     if result.returncode:
         raise WorkerError(f"worker {worker}: ssh failed to read your SSH config.")
@@ -186,6 +191,10 @@ def run(worker: str, verb: str, *operands: str, stdin: bytes = b"", timeout: flo
             creationflags=hidden_creation_flags(),
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise WorkerError(_DEADLINE.format(worker=worker)) from None
+        return Reply(_CONNECTION_FAILED, b"", "ssh failed")
+    except OSError:
         return Reply(_CONNECTION_FAILED, b"", "ssh failed")
     return Reply(result.returncode, result.stdout, classify(result.returncode, result.stderr))

@@ -1426,6 +1426,7 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
         ("lease", "dispatch requires the overseer lease"),
         ("update", "an update is running; try again after it"),
         ("transfer", "this Guardian launch is stopping"),
+        ("resume", "cannot resume earlier"),
     ],
 )
 def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBench, remote_dispatch: Workers, case: str, reason: str) -> None:
@@ -1437,7 +1438,7 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         stop_path(dispatch.home).touch()
     elif case == "transfer":
         stop_marker(dispatch.home, dispatch.launch).touch()
-    request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
+    request = Request.model_validate(dispatch.arguments("remote", account="codex-one", resume="earlier" if case == "resume" else None))
     with pytest.raises(DispatchError, match=reason):
         start(dispatch.home, request, codex_thread="other" if case == "lease" else SESSION)
     assert _journal.get(dispatch.home, "remote") is None

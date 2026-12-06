@@ -211,7 +211,7 @@ def test_a_shared_ssh_deadline_bounds_the_next_call(tmp_path: Path, monkeypatch:
     bin_dir = tmp_path / "bin"
     log = tmp_path / "calls"
     script = tmp_path / "ssh.py"
-    delays = {3: 6} if slow_call == 3 else {3: 2.7, 4: 2.7}
+    delays = {2: 1, slow_call: 12}
     script.write_text(
         "import sys, time\n"
         "from pathlib import Path\n"
@@ -227,11 +227,14 @@ def test_a_shared_ssh_deadline_bounds_the_next_call(tmp_path: Path, monkeypatch:
     else:
         write_shim(bin_dir, "ssh", script)
     monkeypatch.setenv("PATH", str(bin_dir))
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 8
     assert run("build-box", "hello", timeout=15, deadline=deadline).code == 0
-    if slow_call == 3:
-        with pytest.raises(WorkerError, match="ssh failed to read your SSH config"):
-            run("build-box", "account", timeout=15, deadline=deadline)
-    else:
-        assert run("build-box", "account", timeout=15, deadline=deadline).failure == "ssh failed"
+    with pytest.raises(WorkerError, match="worker build-box did not answer before the SSH deadline"):
+        run("build-box", "account", timeout=15, deadline=deadline)
     assert log.read_text(encoding="utf-8").splitlines() == ["build-box", "hello", "build-box", "account"][:slow_call]
+
+
+def test_an_exhausted_ssh_deadline_refuses_before_reading_config(workers: Workers) -> None:
+    with pytest.raises(WorkerError, match="worker build-box did not answer before the SSH deadline"):
+        run("build-box", "account", timeout=15, deadline=time.monotonic() - 1)
+    assert workers.calls() == []
