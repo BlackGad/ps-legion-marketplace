@@ -34,7 +34,6 @@ from legion.core._exchange_archive import (
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.services.dispatch import _attachments, _contained_git, _journal
 from legion.services.dispatch._journal import DispatchError
-from legion.services.repository import _lease
 
 STREAM_FILES = {"stdout.tail": ".member-stdout", "stderr.tail": ".member-stderr"}
 
@@ -301,46 +300,57 @@ def settlement_lock(home: Path, id: str) -> Iterator[Path]:
         lock.release()
 
 
+def settlement_status(id: str, row: _journal.Row) -> str:
+    launch = json.loads(row["launch"])
+    outcome = launch.get("remote_outcome")
+    if outcome is None:
+        # Rows written before the outcome was stored still have their terminal evidence.
+        if "abandoned by the owner; remote cleanup" in (row["reason"] or ""):
+            outcome = "abandoned"
+        elif row["exit_code"] is not None or row["state"] == "done":
+            outcome = "collected"
+        else:
+            outcome = row["state"]
+    label = f"already {outcome}" if outcome in ("collected", "abandoned") else outcome
+    return f"skip: dispatch {id} ({label})"
+
+
 def settle(
     home: Path,
     id: str,
+    directory: Path,
+    row: _journal.Row,
     *,
     receive: Callable[[IO[bytes]], None],
     should_import: Callable[[Result], bool],
     record: Callable[[Result], bool],
     discard: Callable[[], None],
 ) -> str:
-    # The adapter fetches a sealed archive and records the outcome with the pending-to-cleanup transition.
-    # For cleanup retries the adapter only has to confirm discard, including an already absent run.
-    with settlement_lock(home, id) as directory:
-        row = _journal.get(home, id)
-        if row is None:
-            raise DispatchError(f"unknown dispatch {id}")
-        launch = json.loads(row["launch"])
-        phase = launch.get("remote")
-        remove_scratch(directory, directory.parent)
-        skipped = f"skip: dispatch {id} (already collected)"
-        if phase is None:
-            return skipped
-        if phase == "pending":
-            request = json.loads(row["request"])
-            with tempfile.TemporaryFile(dir=directory.parent) as archive:
-                receive(archive)
-                archive.seek(0)
-                with read_result(directory, archive, require_manifest=True) as result:
-                    _apply_result(id, row["mode"], request, launch, result, should_import(result))
-                    if not record(result):
-                        raise DispatchError(f"dispatch {id} changed during collection")
-            recorded = _journal.get(home, id)
-            if recorded is None or json.loads(recorded["launch"]).get("remote") != "cleanup":
-                raise DispatchError(f"dispatch {id} has no recorded outcome for cleanup")
-        elif phase != "cleanup":
-            raise DispatchError(f"dispatch {id} has an invalid remote phase")
-        # The outcome is durable before discard. Only clear cleanup after the transport confirms it.
-        discard()
-        if not _journal.clear_remote(home, id):
-            raise DispatchError(f"dispatch {id} changed during cleanup")
-        return skipped if phase == "cleanup" else f"collected: dispatch {id}"
+    # The caller holds the dispatch settlement lock and repository takeover guard.
+    launch = json.loads(row["launch"])
+    phase = launch.get("remote")
+    remove_scratch(directory, directory.parent)
+    if phase is None:
+        return settlement_status(id, row)
+    if phase in ("pending", "abandon"):
+        request = json.loads(row["request"])
+        with tempfile.TemporaryFile(dir=directory.parent) as archive:
+            receive(archive)
+            archive.seek(0)
+            with read_result(directory, archive, require_manifest=True) as result:
+                _apply_result(id, row["mode"], request, launch, result, should_import(result))
+                if not record(result):
+                    raise DispatchError(f"dispatch {id} changed during collection")
+        recorded = _journal.get(home, id)
+        if recorded is None or json.loads(recorded["launch"]).get("remote") != "cleanup":
+            raise DispatchError(f"dispatch {id} has no recorded outcome for cleanup")
+    elif phase != "cleanup":
+        raise DispatchError(f"dispatch {id} has an invalid remote phase")
+    # The outcome is durable before discard. Only clear cleanup after the transport confirms it.
+    discard()
+    if not _journal.clear_remote(home, id):
+        raise DispatchError(f"dispatch {id} changed during cleanup")
+    return settlement_status(id, row) if phase == "cleanup" else f"collected: dispatch {id}"
 
 
 def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mapping[str, str], result: Result, import_build: bool) -> None:
@@ -355,5 +365,4 @@ def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mappin
             publish_file(source, Path(destination), root=worktree, id=id)
     bundle = result.folder / RESULT_BUNDLE
     if mode == "build" and import_build and bundle.is_file():
-        with _lease.guard(Path(request["repo"]), timeout=30):
-            import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle)
+        import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle)

@@ -119,6 +119,12 @@ def main(state: Path, args: list[str]) -> int:
     if (state / f"drop-reply-{verb}").exists():
         return 255
     sys.stdout.buffer.write(result.stdout)
+    if verb == "result" and (extra_size := state / "extra-result-bytes").exists():
+        remaining = int(extra_size.read_text(encoding="ascii"))
+        chunk = bytes(1024 * 1024)
+        while remaining > 0:
+            sys.stdout.buffer.write(chunk[:remaining])
+            remaining -= len(chunk)
     return result.returncode
 
 

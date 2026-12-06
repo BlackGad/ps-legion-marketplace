@@ -115,9 +115,28 @@ def record_hit(home: Path, agent: Agent, observed_at: float, reset_at: datetime 
     return _write_reading(home, agent, rows=[], observed_at=observed_at, reset_at=reset_at, hit=True)
 
 
+def record_remote_hit(home: Path, account: str, admitted: list[str | None], observed_at: float, reset_at: datetime | None) -> bool:
+    # An absent or changed account no longer owns this evidence.
+    with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home, require_existing=False):
+        settings = _settings_io.load_or_empty(home)
+        agent = next((agent for agent in settings.agents if agent.id == account), None)
+        if agent is None or agent.worker is None or [agent.tool, None, workers.binding(home, agent)] != admitted:
+            return True
+        return _save_locked(home, agent, rows=[], observed_at=observed_at, reset_at=reset_at, hit=True)
+    return False
+
+
 def _write_reading(home: Path, agent: Agent, *, rows: list[LimitRow], observed_at: float, reset_at: datetime | None, hit: bool = False) -> bool:
+    with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home):
+        # A run can finish after its account was renamed, removed or replaced.
+        if agent in _settings_io.load_unchecked(home).agents:
+            return _save_locked(home, agent, rows=rows, observed_at=observed_at, reset_at=reset_at, hit=hit)
+    return False
+
+
+def _save_locked(home: Path, agent: Agent, *, rows: list[LimitRow], observed_at: float, reset_at: datetime | None, hit: bool) -> bool:
     path = _reading_file(home, agent)
-    if agent.provider or not math.isfinite(observed_at) or not (rows or hit):
+    if not owner_path_safe(path, home) or agent.provider or not math.isfinite(observed_at) or not (rows or hit):
         return False
     block = None
     if reset_at is not None:
@@ -125,29 +144,24 @@ def _write_reading(home: Path, agent: Agent, *, rows: list[LimitRow], observed_a
             candidate = Block(observed_at=observed_at, reset_at=reset_at)
             if candidate.reset_at.timestamp() > observed_at:
                 block = candidate
-    with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home):
-        # A run can finish after its account was renamed, removed or replaced.
-        if not owner_path_safe(path, home) or agent not in _settings_io.load_unchecked(home).agents:
-            return False
-        previous = last_reading(home, agent) or Reading(rows=[])
-        latest = previous.observed_at
-        undated_hit = hit and block is None
-        if latest is None or latest < observed_at or (latest == observed_at and hit):
-            latest = observed_at
-        elif block is None:
-            # A hit is always saved; an older reading is saved only if it repeats the latest one.
-            return hit or (latest == observed_at and previous.rows == rows)
-        else:
-            rows, undated_hit = previous.rows, previous.undated_hit
-        # A reading taken before a block's reset cannot describe capacity after it, so the block stays until a later one.
-        kept = previous.block if previous.block and previous.block.reset_at.timestamp() > min(time.time(), latest) else None
-        if kept and (block is None or (block.reset_at, block.observed_at) < (kept.reset_at, kept.observed_at)):
-            block = kept
-        reading = Reading(observed_at=latest, rows=rows, binding=_binding(home, agent), undated_hit=undated_hit, block=block)
-        if reading != previous:
-            atomic_write_bytes(path, reading.model_dump_json(exclude_none=True).encode(), keep_mode=False)
-        return True
-    return False
+    previous = last_reading(home, agent) or Reading(rows=[])
+    latest = previous.observed_at
+    undated_hit = hit and block is None
+    if latest is None or latest < observed_at or (latest == observed_at and hit):
+        latest = observed_at
+    elif block is None:
+        # A hit is always saved; an older reading is saved only if it repeats the latest one.
+        return hit or (latest == observed_at and previous.rows == rows)
+    else:
+        rows, undated_hit = previous.rows, previous.undated_hit
+    # A reading taken before a block's reset cannot describe capacity after it, so the block stays until a later one.
+    kept = previous.block if previous.block and previous.block.reset_at.timestamp() > min(time.time(), latest) else None
+    if kept and (block is None or (block.reset_at, block.observed_at) < (kept.reset_at, kept.observed_at)):
+        block = kept
+    reading = Reading(observed_at=latest, rows=rows, binding=_binding(home, agent), undated_hit=undated_hit, block=block)
+    if reading != previous:
+        atomic_write_bytes(path, reading.model_dump_json(exclude_none=True).encode(), keep_mode=False)
+    return True
 
 
 def _active_block(reading: Reading, now: float) -> Block | None:
