@@ -136,7 +136,15 @@ def main(state: Path, args: list[str]) -> int:
     home = state / "workers" / alias / "home"
     drop_reply = (state / f"drop-reply-{verb}").exists()
     code = run_line(words, home, state / "workers" / alias / "bin", drop_reply=drop_reply)
-    return 255 if drop_reply else code
+    if drop_reply:
+        return 255
+    if verb == "result" and (extra_size := state / "extra-result-bytes").exists():
+        remaining = int(extra_size.read_text(encoding="ascii"))
+        chunk = bytes(1024 * 1024)
+        while remaining > 0:
+            sys.stdout.buffer.write(chunk[:remaining])
+            remaining -= len(chunk)
+    return code
 
 
 class Workers:

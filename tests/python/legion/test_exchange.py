@@ -9,6 +9,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from typing import IO
 
 import pytest
@@ -104,6 +105,13 @@ def test_publish_file_explains_when_hard_links_are_unsupported(tmp_path: Path, m
     assert list(tmp_path.iterdir()) == [source]
 
 
+def settle_locked(home: Path, id: str, **callbacks: Any) -> str:
+    with _exchange.settlement_lock(home, id) as directory:
+        row = _journal.get(home, id)
+        assert row is not None
+        return _exchange.settle(home, id, directory, row, **callbacks)
+
+
 def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
     id = "test-result"
     assert reserve(tmp_path, id, launch={"worker": "worker-a", "remote": "pending"})
@@ -133,7 +141,7 @@ def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
         return False
 
     def settle() -> str:
-        return _exchange.settle(tmp_path, id, receive=receive, should_import=should_import, record=record, discard=discard)
+        return settle_locked(tmp_path, id, receive=receive, should_import=should_import, record=record, discard=discard)
 
     with pytest.raises(ConnectionError, match="interrupted after reading"):
         settle()
@@ -173,7 +181,7 @@ def test_settle_refuses_a_concurrent_attempt_before_accessing_the_result(tmp_pat
         raise ConnectionError("transfer interrupted")
 
     def settle() -> str:
-        return _exchange.settle(tmp_path, id, receive=receive, should_import=lambda _: False, record=lambda _: pytest.fail("recorded"), discard=lambda: pytest.fail("discarded"))
+        return settle_locked(tmp_path, id, receive=receive, should_import=lambda _: False, record=lambda _: pytest.fail("recorded"), discard=lambda: pytest.fail("discarded"))
 
     with ThreadPoolExecutor(max_workers=1) as executor:
         attempt = executor.submit(settle)
@@ -217,7 +225,7 @@ def test_build_settlement_recovers_from_an_interrupted_checkout_and_a_recording_
         return _journal.finish(home, id, os.getpid(), "done", exit_code=0, remote_cleanup=True)
 
     def settle() -> str:
-        return _exchange.settle(home, id, receive=receive, should_import=lambda _: True, record=record, discard=lambda: discards.append(True))
+        return settle_locked(home, id, receive=receive, should_import=lambda _: True, record=record, discard=lambda: discards.append(True))
 
     # The old ref remains when the checkout write succeeds and its process dies before committing the ref.
     git(worktree, "read-tree", "-m", "-u", target.commit, tip)

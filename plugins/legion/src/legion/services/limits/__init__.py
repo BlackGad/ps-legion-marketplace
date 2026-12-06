@@ -26,6 +26,7 @@ from legion.services.limits._readings import (
     active_block,
     age_label,
     record_hit,
+    record_remote_hit,
     render_reading,
     save_reading,
     retry_deadline,
@@ -41,7 +42,20 @@ from legion.services.limits.limit_probes import (
     probe,
 )
 
-__all__ = ["AccountLimits", "active_block", "account_snapshot", "check_account", "configured_accounts", "limit_reached_line", "limits", "record_hit", "report_lines", "save_reading", "snapshot"]
+__all__ = [
+    "AccountLimits",
+    "active_block",
+    "account_snapshot",
+    "check_account",
+    "configured_accounts",
+    "limit_reached_line",
+    "limits",
+    "record_hit",
+    "record_remote_hit",
+    "report_lines",
+    "save_reading",
+    "snapshot",
+]
 
 
 class AccountLimits(LimitSnapshot):

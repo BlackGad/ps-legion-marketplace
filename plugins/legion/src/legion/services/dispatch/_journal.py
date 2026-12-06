@@ -367,6 +367,7 @@ def finish(
     checkout: str | None = None,
     remote_cleanup: bool = False,
     clear_pending: bool = False,
+    remote_collected: bool = False,
 ) -> bool:
     if state not in TERMINAL or (state == "lost" and (remote_cleanup or clear_pending)):
         raise ValueError(f"a runner cannot finish as {state}")
@@ -376,9 +377,23 @@ def finish(
         assert connection is not None
         moved = connection.execute(
             "UPDATE dispatches SET state = ?, ended_at = ?, exit_code = ?, session_id = ?, reason = ?, checkout = ?, "
-            "launch = CASE WHEN ? THEN json_set(launch, '$.remote', 'cleanup') WHEN ? THEN json_remove(launch, '$.remote') ELSE launch END "
+            "launch = CASE WHEN ? THEN json_set(launch, '$.remote', 'cleanup', '$.remote_outcome', ?) "
+            "WHEN ? THEN json_remove(launch, '$.remote') ELSE launch END "
             "WHERE id = ? AND state = 'running' AND runner_pid = ? AND (NOT ? OR json_extract(launch, '$.remote') = 'pending')",
-            (state, time.time(), exit_code, session_id, reason, checkout, remote_cleanup, clear_pending, id, runner_pid, remote_cleanup or clear_pending or state == "lost"),
+            (
+                state,
+                time.time(),
+                exit_code,
+                session_id,
+                reason,
+                checkout,
+                remote_cleanup,
+                "collected" if remote_collected or state == "done" else state,
+                clear_pending,
+                id,
+                runner_pid,
+                remote_cleanup or clear_pending or state == "lost",
+            ),
         )
         return moved.rowcount == 1
 
@@ -405,21 +420,32 @@ def finish_late(home: Path, id: str, previous: str, *, succeeded: bool, exit_cod
         recorded = connection.execute(
             "UPDATE dispatches SET state = ?, exit_code = ?, session_id = ?, "
             "reason = CASE WHEN ? = '' THEN reason ELSE COALESCE(reason || '. ', '') || ? END, "
-            "launch = json_set(launch, '$.remote', 'cleanup') "
-            "WHERE id = ? AND state = ? AND json_extract(launch, '$.remote') = 'pending'",
+            "launch = json_set(launch, '$.remote', 'cleanup', '$.remote_outcome', 'collected') "
+            "WHERE id = ? AND state = ? AND json_extract(launch, '$.remote') IN ('pending', 'abandon')",
             (state, exit_code, None if previous == "lost" else session_id, note, note, id, previous),
         )
     return recorded.rowcount == 1
 
 
-def abandon_remote(home: Path, id: str, *, confirmed: bool) -> bool:
+def abandon_remote(home: Path, id: str) -> bool:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return False
+        abandoned = connection.execute(
+            "UPDATE dispatches SET launch = json_set(launch, '$.remote', 'abandon') WHERE id = ? AND state IN ('lost', 'stopped') AND json_extract(launch, '$.remote') = 'pending'",
+            (id,),
+        )
+    return abandoned.rowcount == 1
+
+
+def finish_abandon(home: Path, id: str, *, confirmed: bool) -> bool:
     cleanup = "remote cleanup done" if confirmed else "remote cleanup not confirmed"
     with _transaction(home, create=False) as connection:
         if connection is None:
             return False
         abandoned = connection.execute(
-            "UPDATE dispatches SET launch = json_remove(launch, '$.remote'), reason = COALESCE(reason || '. ', '') || ? "
-            "WHERE id = ? AND state IN ('lost', 'stopped') AND json_extract(launch, '$.remote') = 'pending'",
+            "UPDATE dispatches SET launch = json_set(json_remove(launch, '$.remote'), '$.remote_outcome', 'abandoned'), "
+            "reason = COALESCE(reason || '. ', '') || ? WHERE id = ? AND json_extract(launch, '$.remote') = 'abandon'",
             (f"abandoned by the owner; {cleanup}", id),
         )
     return abandoned.rowcount == 1
@@ -430,7 +456,7 @@ def unsettled(home: Path, *, account: str | None = None, worker: str | None = No
         if connection is None:
             return []
         rows = connection.execute(
-            "SELECT id FROM dispatches WHERE json_extract(launch, '$.remote') IN ('pending', 'cleanup') "
+            "SELECT id FROM dispatches WHERE json_extract(launch, '$.remote') IS NOT NULL "
             "AND (? IS NULL OR json_extract(request, '$.account') = ?) AND (? IS NULL OR json_extract(launch, '$.worker') = ?) ORDER BY requested_at, id",
             (account, account, worker, worker),
         ).fetchall()
