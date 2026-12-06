@@ -12,7 +12,7 @@ Status lists this repository's active dispatches and finished dispatches until y
 
 For an owner's limits request, infer the account scope from the request, the roster and the owner's notes. Honor exclusions and ask only about scope or consent that remains unresolved. Use `legion limits --id <id>` for text or pass an explicit nonempty `accounts` list to the MCP `limits` tool. Each account gets one metadata attempt of up to five seconds without a model turn. Use the window, percent left, observation age and reset when reporting the result. `Running` counts live members on the account. An active block shows `out until` with its date and zone.
 
-Report old readings and failed checks as unknown with any last-seen percentage and its age. Status and takeover use saved evidence. An explicit guest check shows `guest check unavailable` with any saved history or block. Foundry reports pay per use with unknown deployment headroom. [Account limits guide](../../../../../docs/reference.md#account-limits) · [JSON and MCP fields](../../../../../AI.md#cli)
+Report old readings and failed checks as unknown with any last-seen percentage and its age. Status and takeover use saved evidence. An explicit guest check shows `guest check unavailable` with any saved history or block and leaves the container alone. Foundry reports pay per use with unknown deployment headroom. [Account limits guide](../../../../../docs/reference.md#account-limits) · [JSON and MCP fields](../../../../../AI.md#cli)
 
 ## Overseer account warnings
 

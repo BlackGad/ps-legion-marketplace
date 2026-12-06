@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
+from conftest import REPO
 from container_fakes import Containers
 from test_contained import (
     CONTAINED_WAIT,
@@ -53,6 +54,62 @@ def locks(home: Path) -> Path:
 def only_record(home: Path) -> Path:
     (record,) = locks(home).iterdir()
     return record
+
+
+def test_owner_adopts_a_member_proposed_toolchain(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
+    reference = REPO / "docs/reference.md"
+    assert f"> {MISMATCH}" in reference.read_text(encoding="utf-8")
+
+    agent = configure_guest(dispatch)
+    git(dispatch.repo, "config", "core.autocrlf", "false")
+    proposal = containers.state / NAME
+    proposal.write_bytes(RECIPE)
+    dispatch.start("propose", account=agent.id)
+    finished = dispatch.wait("propose", CONTAINED_WAIT)
+    assert finished.returncode == 0, finished.stdout
+    proposal.unlink()
+
+    assert git(dispatch.worktree, "show", f"HEAD:{NAME}") == RECIPE.decode().strip()
+    assert not (dispatch.repo / NAME).exists()
+    stock_builds = containers.builds()
+    assert len(stock_builds) == 1
+    assert json.loads((containers.state / "build.json").read_bytes())["script"] is None
+
+    dispatch.start("before-merge", account=agent.id)
+    finished = dispatch.wait("before-merge", CONTAINED_WAIT)
+    assert finished.returncode == 0, finished.stdout
+    assert containers.builds() == stock_builds
+
+    git(dispatch.repo, "merge", "--ff-only", "fixture")
+    calls = containers.calls()
+    refusal = dispatch.call("before-lock", account=agent.id)
+    assert refusal["isError"]
+    (message,) = refusal["content"]
+    assert message["text"].splitlines()[-1].endswith(MISMATCH)
+    assert containers.calls() == calls
+
+    help_result = CliRunner().invoke(main, ["lock-toolchain", "--help"])
+    assert help_result.exit_code == 0, help_result.output
+    assert "Lock this repository's reviewed Contained toolchain from the host" in help_result.output
+    assert lock(dispatch.home, dispatch.repo, monkeypatch).output == "locked: repository toolchain\n"
+    assert containers.calls() == calls
+
+    dispatch.start("custom", account=agent.id)
+    finished = dispatch.wait("custom", CONTAINED_WAIT)
+    assert finished.returncode == 0, finished.stdout
+    capture = json.loads((containers.state / "build.json").read_bytes())
+    assert capture["dockerfile"].startswith(f"FROM {BASE}\n")
+    assert capture["script"] == RECIPE.decode().split("\n", 1)[1]
+    assert len(containers.builds()) == 2
+
+    calls = containers.calls()
+    dispatch.start("warm", account=agent.id)
+    finished = dispatch.wait("warm", CONTAINED_WAIT)
+    assert finished.returncode == 0, finished.stdout
+    warm_calls = containers.calls()[len(calls) :]
+    assert any(call[:1] == ["docker"] and call[3:4] == ["start"] for call in warm_calls)
+    assert not any(call[:2] == ["devcontainer", "up"] for call in warm_calls)
+    assert len(containers.builds()) == 2
 
 
 @pytest.mark.parametrize("dirty", [False, True])
