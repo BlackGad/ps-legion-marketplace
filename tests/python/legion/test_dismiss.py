@@ -1,9 +1,11 @@
+import shutil
 from pathlib import Path
 from typing import Literal
 
 import pytest
 from click.testing import CliRunner, Result
 from lease_fakes import register_launch
+from test_repository import code_repo_template  # noqa: F401 - the session fixture the repo fixture requests by name
 
 from legion.cli import main
 from legion.core._run import run_command
@@ -21,16 +23,9 @@ def git(repo: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def repo(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "code repo"
-    path.mkdir()
-    git(path, "init", "--quiet")
-    git(path, "config", "user.name", "Fixture Owner")
-    git(path, "config", "user.email", "fixture@example.invalid")
-    (path / "AGENTS.md").write_text("owner rules\n", encoding="utf-8")
-    (path / ".gitignore").write_text("existing/\n", encoding="utf-8")
-    git(path, "add", ".")
-    git(path, "commit", "--quiet", "-m", "Fixture")
+    shutil.copytree(request.getfixturevalue("code_repo_template"), path)
     monkeypatch.chdir(path)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     return path

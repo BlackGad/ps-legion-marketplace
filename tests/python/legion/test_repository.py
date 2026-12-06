@@ -26,17 +26,28 @@ def git(repo: Path, *args: str) -> str:
     return result.output.strip()
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    path = tmp_path / "code repo"
+@pytest.fixture(scope="session")
+def code_repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    # Build the owner's repository once per run; each test copies it instead of repeating init and commit.
+    path = tmp_path_factory.mktemp("code-repo-template") / "code repo"
     path.mkdir()
-    git(path, "init", "--quiet")
-    git(path, "config", "user.name", "Fixture Owner")
-    git(path, "config", "user.email", "fixture@example.invalid")
-    (path / "AGENTS.md").write_text("owner rules\n", encoding="utf-8")
-    (path / ".gitignore").write_text("existing/\n", encoding="utf-8")
-    git(path, "add", ".")
-    git(path, "commit", "--quiet", "-m", "Fixture")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("GIT_CONFIG_GLOBAL", str(path.parent / "gitconfig"))
+        patch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        git(path, "init", "--quiet")
+        git(path, "config", "user.name", "Fixture Owner")
+        git(path, "config", "user.email", "fixture@example.invalid")
+        (path / "AGENTS.md").write_text("owner rules\n", encoding="utf-8")
+        (path / ".gitignore").write_text("existing/\n", encoding="utf-8")
+        git(path, "add", ".")
+        git(path, "commit", "--quiet", "-m", "Fixture")
+    return path
+
+
+@pytest.fixture
+def repo(tmp_path: Path, code_repo_template: Path) -> Path:
+    path = tmp_path / "code repo"
+    shutil.copytree(code_repo_template, path)
     return path
 
 

@@ -1,6 +1,7 @@
 import errno
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -25,14 +26,32 @@ ROW: dict[str, str | bool] = {"id": "chat", "kind": "telegram", "target": "1", "
 UNRELATED: dict[str, str | bool] = {"id": "spare", "kind": "telegram", "target": "2", "guardian": "other"}
 
 
+_TEMPLATES: dict[bool, Path] = {}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def repository_templates(tmp_path_factory: pytest.TempPathFactory) -> None:
+    # Build each repository shape once per run and copy it, so tests do not repeat git init and setup.
+    root = tmp_path_factory.mktemp("repository-templates")
+    with pytest.MonkeyPatch.context() as patch:
+        for name in ("HOME", "USERPROFILE"):
+            patch.setenv(name, str(root))
+        patch.setenv("GIT_CONFIG_GLOBAL", str(root / "gitconfig"))
+        patch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        for setup in (False, True):
+            repo = root / f"setup-{setup}"
+            repo.mkdir()
+            git(repo, "init", "--quiet")
+            git(repo, "config", "user.name", "Fixture Owner")
+            git(repo, "config", "user.email", "fixture@example.invalid")
+            git(repo, "commit", "--quiet", "--allow-empty", "-m", "Fixture")
+            if setup:
+                assert run(["repository", "setup", "--repo", str(repo)]) == 0
+            _TEMPLATES[setup] = repo
+
+
 def prepare(repo: Path, *, setup: bool = True) -> Path:
-    repo.mkdir()
-    git(repo, "init", "--quiet")
-    git(repo, "config", "user.name", "Fixture Owner")
-    git(repo, "config", "user.email", "fixture@example.invalid")
-    git(repo, "commit", "--quiet", "--allow-empty", "-m", "Fixture")
-    if setup:
-        assert run(["repository", "setup", "--repo", str(repo)]) == 0
+    shutil.copytree(_TEMPLATES[setup], repo)
     return _home.resolve_directory(repo)
 
 

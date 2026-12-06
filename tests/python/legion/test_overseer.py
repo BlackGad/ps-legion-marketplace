@@ -74,13 +74,21 @@ def home(tmp_path: Path) -> Path:
     return home
 
 
-@pytest.fixture
-def repo(tmp_path: Path, home: Path) -> Path:
-    repo = tmp_path / "my project"
+@pytest.fixture(scope="session")
+def initialized_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    # Run git init once per run; each test copies the result.
+    repo = tmp_path_factory.mktemp("initialized-repo") / "my project"
     repo.mkdir()
     git = shutil.which("git")
     assert git
     subprocess.run([git, "-C", str(repo), "init", "--quiet"], check=True)
+    return repo
+
+
+@pytest.fixture
+def repo(tmp_path: Path, home: Path, initialized_repo: Path) -> Path:
+    repo = tmp_path / "my project"
+    shutil.copytree(initialized_repo, repo)
     project = repo / ".legion/configuration/project.json"
     project.parent.mkdir(parents=True)
     project.write_text('{"schemaVersion":1}', encoding="utf-8")
@@ -685,6 +693,7 @@ def start_tab(repo: Path, launch: _overseer.Launch) -> subprocess.Popen[str]:
     )
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("same_guardian", [False, True])
 def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path, tmp_path: Path, same_guardian: bool) -> None:
     repo = unassigned_repo
@@ -736,6 +745,7 @@ def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path,
     assert not registration.exists()
 
 
+@pytest.mark.integration
 def test_simultaneous_guardian_creations_admit_only_one(unassigned_repo: Path, home: Path, tmp_path: Path) -> None:
     repo = unassigned_repo
     use_python_account(home)
@@ -767,6 +777,7 @@ def test_simultaneous_guardian_creations_admit_only_one(unassigned_repo: Path, h
     assert _home.guardian_profile(home, assigned).read_text(encoding="utf-8") == f"# {assigned}\n"
 
 
+@pytest.mark.integration
 def test_simultaneous_creations_of_one_guardian_leave_one_folder(unassigned_repo: Path, tmp_path: Path) -> None:
     other_repo = tmp_path / "other"
     shutil.copytree(unassigned_repo, other_repo)
@@ -1090,6 +1101,7 @@ def test_contaminated_unselected_kind_refuses_before_starting_the_selected_bridg
     assert (empty / "decoy").is_file()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", ["exits", "stays", "normal"])
 def test_only_hidden_resume_waits_for_a_live_receiver(home: Path, repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: str) -> None:
     monkeypatch.setattr(_overseer, "RESUME_RECEIVER_WAIT", 3)
@@ -1197,6 +1209,7 @@ def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo:
             receiver.wait(timeout=5)
 
 
+@pytest.mark.integration
 def test_hidden_resume_warns_once_for_the_new_claude_receiver(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     write_0311_launch(repo, home)
     folder = home / ".legion/channels/telegram/main"
