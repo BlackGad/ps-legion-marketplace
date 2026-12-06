@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import RunResult, run_command
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch._security import SecurityError
+
 
 DEFINITION = PLUGIN_ROOT / "containment"
 # The Legion package itself; the image carries it beside the hooks that import it.
@@ -22,9 +24,45 @@ CHECK_SECONDS = 60
 GUEST_USER = "member"
 # The only keys a Legion definition uses. The runner adds the keys that carry per-run paths and names them in `rendered`.
 ALLOWED_KEYS = frozenset({"name", "image", "remoteUser", "containerUser", "updateRemoteUserUID", "overrideCommand", "runArgs"})
-RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges"})
-ROOT_USERS = ("", "root", "0")
-PINNED_BASE = re.compile(r"^FROM\s+\S+@sha256:[0-9a-f]{64}(\s+AS\s+\S+)?\s*$", re.IGNORECASE)
+RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges", "--runtime=runc"})
+IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+# A build must not see the owner's proxy settings, which can carry credentials.
+PROXY_ARGS = [f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")]
+# A recipe is a digest-pinned FROM line and an optional POSIX shell script, for the stock toolchain and a repository alike.
+RECIPE = "Dockerfile.legion"
+_NAME = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+_REGISTRY = r"(?:[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?"
+_TAG = r":[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"
+_FROM = re.compile(rf"FROM ((?:{_REGISTRY}/)?(?:{_NAME}/)*{_NAME}(?:{_TAG})?@sha256:[0-9a-f]{{64}})")
+# Control characters other than tab, CR and LF, and the characters that reorder text, can hide recipe lines.
+_HIDING = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+@dataclass(frozen=True)
+class ToolchainRecipe:
+    blob: bytes
+    base_image: str
+    script: str
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self.blob).hexdigest()
+
+
+def parse_recipe(blob: bytes) -> ToolchainRecipe:
+    try:
+        text = blob.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        raise SecurityError(f"Save {RECIPE} as UTF-8.") from None
+    if "\r" in text:
+        raise SecurityError(f"Use LF or CRLF text in {RECIPE}.")
+    if _HIDING.search(text):
+        raise SecurityError(f"Remove control and text direction characters from {RECIPE}.")
+    first, _, script = text.partition("\n")
+    match = _FROM.fullmatch(first)
+    if match is None:
+        raise SecurityError(f"Start {RECIPE} with FROM <image>@sha256:<64 lowercase hex digits>.")
+    return ToolchainRecipe(blob, match[1], script)
 
 
 @dataclass(frozen=True)
@@ -66,13 +104,14 @@ def definition_profile_issues(config: object) -> list[str]:
 def definition_issues(folder: Path) -> list[str]:
     try:
         config = json.loads((folder / "devcontainer.json").read_text(encoding="utf-8"))
-        dockerfile = (folder / "Dockerfile").read_text(encoding="utf-8")
+        stock = (folder / RECIPE).read_bytes()
     except (OSError, ValueError) as error:
         return [f"the Legion container definition cannot be read: {error}"]
     issues = definition_profile_issues(config)
-    bases = [line.strip() for line in dockerfile.splitlines() if line.strip().upper().startswith("FROM ")]
-    if not bases or not all(PINNED_BASE.match(line) for line in bases):
-        issues.append("the base image is not pinned by digest")
+    try:
+        parse_recipe(stock)
+    except SecurityError as error:
+        issues.append(f"the stock toolchain is not a digest-pinned recipe: {error}")
     return issues
 
 
@@ -138,19 +177,26 @@ def _image_issues(image: dict[str, object]) -> list[str]:
     if not isinstance(config, dict):
         return ["the image has no configuration"]
     issues = []
-    if str(config.get("User") or "root").split(":")[0] in ROOT_USERS:
-        issues.append("the image does not run as a non-root user")
+    if config.get("User") != GUEST_USER:
+        issues.append("the image must run as the non-root user member")
+    if config.get("WorkingDir") != "/work":
+        issues.append("the image has an unexpected working directory")
     if config.get("Volumes"):
         issues.append("the image declares volumes")
     if config.get("Entrypoint"):
         issues.append("the image sets an entrypoint")
+    health = config.get("Healthcheck")
+    if health and (not isinstance(health, dict) or health.get("Test") != ["NONE"]):
+        issues.append("the image sets a health check")
     labels = config.get("Labels") or {}
     try:
-        metadata = json.loads(labels.get("devcontainer.metadata", "[]"))
-    except ValueError:
+        metadata = json.loads(labels.get("devcontainer.metadata", "[]")) if isinstance(labels, dict) else None
+    except (TypeError, ValueError):
         return [*issues, "the image metadata is not readable"]
-    for entry in metadata if isinstance(metadata, list) else [metadata]:
-        issues.extend(profile_issues(entry))
+    if metadata != [{"remoteUser": GUEST_USER}]:
+        entries = metadata if isinstance(metadata, list) else [metadata]
+        issues.extend(issue for entry in entries for issue in profile_issues(entry))
+        issues.append("the image has unexpected Dev Container metadata")
     return issues
 
 
@@ -161,20 +207,62 @@ def _required(name: str) -> Path:
     return found
 
 
-def _definition_tag(definition: Path) -> str:
-    digest = hashlib.sha256()
-    for folder in (definition, PLUGIN_ROOT / "skills", PLUGIN_ROOT / "hooks", PACKAGE):
+def _image_inputs(definition: Path, recipe: ToolchainRecipe | None) -> tuple[str, dict[str, bytes]]:
+    files = {name: (definition / name).read_bytes() for name in ("Dockerfile", RECIPE, "devcontainer.json", "guest.py", "check.sh")}
+    files["plugin.json"] = (PLUGIN_ROOT / "plugin.json").read_bytes()
+    for name, folder in (("skills", PLUGIN_ROOT / "skills"), ("hooks", PLUGIN_ROOT / "hooks"), ("legion", PACKAGE)):
         for path in sorted(folder.rglob("*")):
             relative = path.relative_to(folder)
-            if path.is_file() and "__pycache__" not in relative.parts:
-                digest.update(relative.as_posix().encode("utf-8") + b"\0")
-                digest.update(hashlib.sha256(path.read_bytes()).digest())
-    digest.update((PLUGIN_ROOT / "plugin.json").read_bytes())
-    return f"legion-member:{digest.hexdigest()[:16]}"
+            if path.is_file() and "__pycache__" not in relative.parts and relative.parts[0] != "_plugin_data":
+                files[f"{name}/{relative.as_posix()}"] = path.read_bytes()
+    digest = hashlib.sha256((recipe.digest if recipe else "stock").encode("ascii") + b"\0")
+    for name, data in sorted(files.items()):
+        digest.update(name.encode("utf-8") + b"\0")
+        digest.update(hashlib.sha256(data).digest())
+    # The stock toolchain has the same recipe format and build step as a repository's recipe.
+    stock = files.pop(RECIPE)
+    recipe = recipe or parse_recipe(stock)
+    del files["devcontainer.json"]
+    files["check.sh"] = files["check.sh"].replace(b"\r\n", b"\n")
+    script = ""
+    if recipe.script:
+        files["toolchain.sh"] = recipe.script.encode("utf-8")
+        script = "COPY toolchain.sh /opt/legion/toolchain.sh\nRUN /bin/sh -e /opt/legion/toolchain.sh\n"
+    setup = 'USER root\nWORKDIR /\nSHELL ["/bin/sh", "-c"]\nENV HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n'
+    files["Dockerfile"] = f"FROM {recipe.base_image}\n{setup}{script}".encode() + files["Dockerfile"]
+    return f"legion-member:{digest.hexdigest()}", files
 
 
-# A warm run can reuse the previously built image while the definition and local tag still name it.
-def preflight(definition: Path | None = None, *, previous: tuple[str, str] | None = None) -> Container:
+def _build(docker: Path, endpoint: str, tag: str, env: dict[str, str], files: dict[str, bytes]) -> str:
+    print("Preparing the Legion member image...", file=sys.stderr, flush=True)
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        context = root / "context"
+        for name, data in files.items():
+            path = context / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        id_file = root / "image-id"
+        build_args = [word for argument in PROXY_ARGS for word in ("--build-arg", argument)]
+        command = docker_command(docker, endpoint, "build", "--tag", tag, "--iidfile", str(id_file), "--file", str(context / "Dockerfile"), *build_args, str(context))
+        built = run(command, BUILD_SECONDS, env={**env, "BUILDKIT_PROGRESS": "plain"}, cwd=root)
+        image_id = id_file.read_text(encoding="utf-8").strip() if not built.exit_code and id_file.is_file() else ""
+    if not image_id:
+        # Build output comes from the recipe and the base image, so it goes to the log, not into the refusal.
+        print((built.output + "\n" + built.error)[-4000:], file=sys.stderr, flush=True)
+        raise SecurityError("docker build of the Legion member image failed; see the Legion log and check Dockerfile.legion")
+    if not IMAGE_ID.fullmatch(image_id):
+        raise SecurityError("the Docker image ID is not a full digest")
+    return image_id
+
+
+# The journal can authorize reuse after the account's container has gone away.
+def preflight(
+    definition: Path | None = None,
+    *,
+    recipe: ToolchainRecipe | None = None,
+    previous: Callable[[str, str, str], str | None] | None = None,
+) -> Container:
     definition = DEFINITION if definition is None else definition
     if issues := definition_issues(definition):
         raise SecurityError("; ".join(issues))
@@ -182,28 +270,17 @@ def preflight(definition: Path | None = None, *, previous: tuple[str, str] | Non
     endpoint = _local_endpoint(docker)
     env = docker_environment(endpoint)
     engine = engine_id(docker, endpoint)
-    tag = _definition_tag(definition)
-    if previous and previous[0] == tag:
-        cached = _inspect(docker, endpoint, tag, env)
-        if cached and cached.get("Id") == previous[1]:
-            return Container(docker, devcontainer, tag, previous[1], endpoint, engine)
-    if run([str(devcontainer), "--version"], env=env).exit_code:
-        raise SecurityError("the devcontainer command does not run")
-    print("Preparing the Legion member image...", file=sys.stderr, flush=True)
-    with tempfile.TemporaryDirectory() as scratch:
-        id_file = Path(scratch) / "image-id"
-        command = docker_command(docker, endpoint, "build", "--tag", tag, "--iidfile", str(id_file))
-        command += ["--build-context", f"plugin={PLUGIN_ROOT}", "--build-context", f"legion={PACKAGE}", "--file", str(definition / "Dockerfile"), str(definition)]
-        built = run(command, BUILD_SECONDS, env=env)
-        image_id = id_file.read_text(encoding="utf-8").strip() if not built.exit_code and id_file.is_file() else ""
-    if not image_id:
-        detail = " ".join(built.error.split())[-300:] or "the build returned no image ID"
-        raise SecurityError(f"docker build of the Legion member image failed: {detail}")
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
-        raise SecurityError("the Docker image ID is not a full digest")
+    tag, files = _image_inputs(definition, recipe)
+    recorded = previous(tag, endpoint, engine) if previous is not None else None
+    cached = _inspect(docker, endpoint, tag, env) if recorded and IMAGE_ID.fullmatch(recorded) else None
+    image_id = recorded if cached and cached.get("Id") == recorded else None
+    if image_id is None:
+        if run([str(devcontainer), "--version"], env=env).exit_code:
+            raise SecurityError("the devcontainer command does not run")
+        image_id = _build(docker, endpoint, tag, env, files)
     image = _inspect(docker, endpoint, image_id, env)
     if image is None or image.get("Id") != image_id:
-        raise SecurityError("the built Legion member image cannot be inspected by its ID")
+        raise SecurityError("the Legion member image cannot be inspected by its ID")
     if issues := _image_issues(image):
         raise SecurityError("; ".join(issues))
     return Container(docker, devcontainer, tag, image_id, endpoint, engine)

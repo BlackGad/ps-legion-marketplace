@@ -12,6 +12,8 @@ For a build, commit on `legion-result` in the private clone. Legion packages tha
 
 A review starts at the requested commit. Write its findings or evidence into the report, which Legion collects with any report fallback.
 
+An assigned build can propose a change to the root `Dockerfile.legion` on `legion-result`. Your run uses the image admitted from the owner's host checkout. Report any missing project tools through the normal task report.
+
 ## Machine and folder safeguards
 
 - Never start an interactive program such as a REPL, editor, or pager. Never start a real agent CLI, including `claude`, `codex`, `copilot`, and `legion`.

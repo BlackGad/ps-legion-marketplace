@@ -396,6 +396,21 @@ def idle_container(home: Path, repo: Path, account: Path) -> Row | None:
     return None
 
 
+def verified_image(home: Path, tag: str, endpoint: str, engine: str) -> str | None:
+    # Admission records the inspected image before the runner starts. Container cleanup leaves that evidence intact.
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return None
+        row = connection.execute(
+            "SELECT json_extract(launch, '$.image') AS image FROM dispatches"
+            " WHERE json_extract(launch, '$.security') = 'contained' AND json_extract(launch, '$.tag') = ?"
+            " AND json_extract(launch, '$.endpoint') = ? AND json_extract(launch, '$.engine') = ?"
+            " ORDER BY requested_at DESC LIMIT 1",
+            (tag, endpoint, engine),
+        ).fetchone()
+    return row["image"] if row is not None and isinstance(row["image"], str) else None
+
+
 def claim_idle_container(home: Path, previous: str, id: str, owner: Owner, container_id: str) -> bool:
     # The caller holds the container lock. The account reservation already belongs to the new dispatch.
     with _transaction(home) as connection:

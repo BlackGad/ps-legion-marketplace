@@ -11,7 +11,10 @@ import pytest
 from launcher_fakes import only_on_path
 
 FAKE_DOCKER = Path(__file__).with_name("docker_fake.py")
-SAFE_IMAGE = {"Id": "sha256:" + "cd" * 32, "Config": {"User": "member", "Volumes": None, "Labels": {"devcontainer.metadata": json.dumps([{"remoteUser": "member"}])}}}
+SAFE_IMAGE = {
+    "Id": "sha256:" + "cd" * 32,
+    "Config": {"User": "member", "WorkingDir": "/work", "Volumes": None, "Healthcheck": {"Test": ["NONE"]}, "Labels": {"devcontainer.metadata": json.dumps([{"remoteUser": "member"}])}},
+}
 
 
 def _script(folder: Path, name: str, target: Path, state: Path) -> None:

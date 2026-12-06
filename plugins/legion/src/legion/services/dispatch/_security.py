@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from pathlib import Path
 
-from legion.core import _home, _validate
+from legion.core import _home, _settings_io, _validate
 from legion.core._settings_models import Agent, ProjectSettings
 from legion.services.repository._repository import PROJECT_FILE
 
@@ -46,6 +46,16 @@ def _folder(home: Path, agent: Agent) -> Path:
     return _home.resolve_directory(_home.home_path(agent.config_dir, home))
 
 
+# Each root is a resolved repository checkout: the host repository and, at admission, the target worktree.
+def check_toolchain_lock_location(home: Path, *roots: Path) -> None:
+    store = _home.resolve_directory(_home.toolchain_locks(home))
+    if any(_overlap(store, root) for root in roots):
+        raise SecurityError("The toolchain lock directory overlaps the repository; use a Legion home outside it.")
+    for agent in _settings_io.load_or_empty(home).agents:
+        if agent.guest and _overlap(store, _folder(home, agent)):
+            raise SecurityError(f"The toolchain lock directory overlaps guest account '{agent.id}'; use separate folders.")
+
+
 def _owner_homes(home: Path) -> list[Path]:
     return [_home.resolve_directory(root) for root in dict.fromkeys((home, Path.home()))]
 
@@ -54,6 +64,8 @@ def _refuse_owner_data(folder: Path, home: Path) -> None:
     for owner in _owner_homes(home):
         if _home.same_path(folder, owner) or _home.is_under(owner, folder):
             raise SecurityError(f"{folder} holds the owner's home; use a folder made for the container")
+        if _overlap(folder, _home.toolchain_locks(owner)):
+            raise SecurityError(f"{folder} overlaps the owner's toolchain lock directory; use a folder made for the container")
         legion = owner / ".legion"
         if _home.is_under(folder, legion, allow_equal=True) and not _home.is_under(folder, legion / "agents"):
             raise SecurityError(f"{folder} is in the owner's Legion state; use a folder under {legion / 'agents'} or elsewhere")

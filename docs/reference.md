@@ -386,7 +386,7 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 
 A repository chooses how its members run with `securityLevel` in `.legion/configuration/project.json`. Without the property, or with `"standard"`, members run on your machine as described above and Legion makes no Docker call. A value other than `standard` or `contained` is refused and no dispatch starts.
 
-`"contained"` runs members in a container with a Legion-owned definition. Put `docker` and `devcontainer` on your PATH and select a local Docker engine through either `DOCKER_HOST` or the Docker context. Legion accepts a Unix socket or a named pipe on this machine and uses that endpoint for each Docker call. After level, lease and guest account checks, Legion builds the member image locally from the shipped definition and digest-pinned base when needed. Warm runs reuse the checked image while the packaged inputs and local image still match. Repeating a dispatch ID with the same inputs returns its receipt without building again.
+`"contained"` runs members in a container with a Legion-owned definition. Put `docker` and `devcontainer` on your PATH and select a local Docker engine through either `DOCKER_HOST` or the Docker context. Legion accepts a Unix socket or a named pipe on this machine and uses that endpoint for each Docker call. Legion ignores repository Dev Container configuration. Use the packaged image or approve a [project toolchain](#contained-toolchain).
 
 The image carries the member skills, session-start hooks and the code they import under `/opt/legion/plugin`. The definition requires an unprivileged member user and both hardening arguments. Legion refuses privileged mode, devices, ports, extra mounts, features, lifecycle commands, image volumes and an image entrypoint. If a new container fails inspection, Legion refuses the dispatch and reports the reason.
 
@@ -394,11 +394,36 @@ A contained member uses a dedicated Claude Code or Codex account with `"guest": 
 
 Builds and reviews use the warm container for their repository and guest account. Each run gets a fresh private clone at the admitted commit from the container's Git mirror. The clone includes reachable Git history and any Legion files committed there. Host logs and live Legion state stay on the host. Legion stages the output, stops the container, then copies the report. For a successful build, Legion also checks any result bundle from `legion-result` before updating the still-clean host worktree. Import refuses new ignored paths, changes under `.legion/`, changed files with Git filters, and changes to paths with `~` followed by a digit in any component. A review returns only its report and any report fallback. [Guest paths and build result](../plugins/legion/skills/legion-member/references/task.md#contained-members)
 
-The Dev Container startup command has a 60-second limit. Warm runs check the stopped container's identity and security profile, then use `docker start`. A changed definition, changed image, or failed check causes replacement, and a failed or interrupted run discards its container. Idle containers are removed after 30 minutes by default or when Legion updates or uninstalls. Set `containedIdleSeconds` in `.legion/configuration/project.json` to a positive number of seconds to change the idle timeout for new dispatches. To remove one sooner, run `legion stop-container <id>` with the dispatch ID that last used it.
+The Dev Container startup command has a 60-second limit. Warm runs check the stopped container's identity and security profile, then use `docker start`. A changed definition, changed image tag, or failed check causes replacement, and a failed or interrupted run discards its container. Legion can reuse a previously verified image after its container expires if the packaged build inputs and toolchain selection match and the tag on the same local engine still points to the recorded image ID. Repeating a dispatch ID with the same inputs returns its receipt without launching another run.
+
+Idle containers are removed after 30 minutes by default or when Legion updates or uninstalls. Set `containedIdleSeconds` in `.legion/configuration/project.json` to a positive number of seconds to change the idle timeout for new dispatches. To remove one sooner, run `legion stop-container <id>` with the dispatch ID that last used it.
 
 When a runner is interrupted, Legion checks the recorded Docker engine for the owned container. While startup or cleanup is pending, the account stays reserved and update, uninstall or dispatch closure can refuse. Retry shortly if startup is still in progress, or bring the same Docker engine online and retry.
 
 If the recorded engine and its containers are permanently gone, confirm that from a host terminal with `legion forget-container <id> --engine-gone`. The command requires the dispatch runner to have exited and the startup or cleanup lock to be free. It clears the named dispatch's pending cleanup or its idle container record and preserves the dispatch outcome and any worktree retirement. Then retry update, uninstall or dispatch closure. Guardian conduct requires Standard for the repositories involved.
+
+#### Contained toolchain
+
+For project-specific tools, commit `Dockerfile.legion` at the repository root. Its first line is `FROM <image>@sha256:<64 lowercase hex digits>` with a literal image reference. The rest is an optional POSIX shell script. Legion accepts UTF-8 with LF or CRLF, refuses control characters other than tab and text direction override characters, and runs the script once as root inside the image build using `/bin/sh -e`. `FROM` is the sole Dockerfile instruction. The script can use files from the base and fetch packages over the build network. The build context contains Legion's files and the script. Install tools where the member can use them, since shell exports apply only to that build step.
+
+This illustrative .NET SDK recipe uses an Ubuntu Noble base. Replace `<digest>` with the reviewed manifest digest before committing. Check the prerequisites against the exact image you select. [Custom image qualification](../plugins/legion/skills/legion-repository/references/contained.md#qualify-a-custom-image)
+
+```text
+FROM mcr.microsoft.com/dotnet/sdk:8.0-noble@sha256:<digest>
+apt-get update
+apt-get install -y --no-install-recommends ca-certificates git nodejs npm python3 python3-venv passwd coreutils
+rm -rf /var/lib/apt/lists/*
+```
+
+The Linux base and script need to provide `/bin/sh`, CA roots, Git, Node.js 18 or newer and npm compatible with the coding CLIs, Python 3.12 or newer with venv and pip, `useradd`, GNU `timeout` at `/usr/bin/timeout`, and `/usr/bin/env`. Leave the name `member`, UID 1000 and `/home/member` available, since Legion refuses a base that already holds them. Legion empties `/opt/legion` and `/work` before it adds its own files. The image must support the coding CLIs on the local engine's architecture. Legion creates the member user, installs uv, Claude Code and Codex, and checks the required tools on the guest PATH (`/usr/local/bin:/usr/bin:/bin`). A failed build is refused with one fixed line; the build output goes to the Legion log, where a prerequisite failure names what the recipe needs to provide.
+
+1. Review the base and script, then land the recipe in the host checkout that supplies the repository's security level. The recipe must be a regular tracked file whose index and checkout match HEAD.
+2. From that checkout's root, run `legion lock-toolchain` yourself in a host terminal. Legion records approval for the committed bytes in your local Legion configuration. The command prints `locked: repository toolchain`, or `skip: repository toolchain (already done)` for the same lock. It leaves Docker alone. A separate clone or a moved checkout needs its own approval. Keep the Legion home outside the repository and its worktrees; a run is refused when the lock folder sits inside the target worktree or holds it.
+3. Run a Contained build to try the new image. After a recipe change, review and land it, then run the same lock command again. To return to the packaged image, commit the deletion in the host checkout and run the command again. It prints `locked: stock toolchain` when it changes the selection. Repositories with an absent recipe and no prior recipe lock can use the packaged image without a setup step.
+
+A member can propose a recipe change in a build when you request it. The build and any review of that proposal still use the approved host toolchain. Each new build, review or resume checks the host recipe before contacting Docker, even with a warm container available. A missing or mismatched approval refuses the run with this line. A dirty or invalid recipe gets a separate message identifying the correction.
+
+> Contained toolchain differs from the owner lock. Review the recipe and run legion lock-toolchain on the host.
 
 #### Contained risks
 
@@ -407,12 +432,17 @@ The warm home, caches, uv environment and guest account folder can affect later 
 Keep the guest flag on these accounts and sign in to them only inside Contained.
 The Docker bridge can reach private services, the LAN, the host gateway and metadata endpoints depending on the host network.
 Legion trusts the host Git and Docker executables it finds by name.
-The base image is pinned by digest, while image builds use the latest released coding CLIs and resolve uv and apt packages without pins.
 Expanded Git bundles, logs and the output tar stream can exhaust host resources, and Legion sets no container memory or process limits.
 Retire the task worktree after a lost build because a runner can die partway through updating it.
 Treat run logs as sensitive and use revocable guest logins, since the guest can print or send its credentials.
 Choose a folder dedicated to the guest account, since Legion checks the path to it and leaves links inside it uninspected.
 Host helper processes that the runner starts inherit its environment, and a refused import can leave unreferenced objects from the result bundle in the host Git repository until Git's own cleanup prunes them.
+
+Review the base publisher, digest and script before approving a recipe. The base can carry inherited `ONBUILD` actions, and both the base and script can execute code, consume resources, and contact services reachable from the local builder. The approved image controls software used for guest staging and can read the dedicated guest login at runtime. Container inspection checks the Docker settings, and the container runs on the ordinary `runc` runtime.
+
+The lock covers the committed recipe bytes and its pinned base reference. A rebuild can resolve different packages, downloads, uv or coding CLIs. Pin project downloads in the recipe when repeatability matters. The local Docker daemon and host processes with your permissions can alter images or approval records. Approval is checked at admission. Changing it lets an already admitted run finish on its recorded image and leaves persistent guest account data in place.
+
+Legion accepts these further risks of an approved recipe. The base image's own environment variables, such as `LD_PRELOAD` or `NODE_OPTIONS`, reach the build and the run, since the approved base already controls the binaries. Build code reaches whatever network the builder reaches, including the LAN and metadata endpoints, so review the recipe and the base. Builds pass empty proxy settings and use a direct connection, so the owner's Docker proxy settings and credentials never reach build code. A relock during a build lets that run finish on the earlier approval, and a host process with your rights can rewrite the lock. Legion reads its own plugin files without link checks, like it trusts its own code.
 
 ## Files and folders
 

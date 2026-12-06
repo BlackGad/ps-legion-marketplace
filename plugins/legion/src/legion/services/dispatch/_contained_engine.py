@@ -151,6 +151,7 @@ def _closed_profile(host: dict[str, object], network: dict[str, object]) -> bool
     return (
         not any(host.get(name) for name in forbidden)
         and host.get("CapDrop") == ["ALL"]
+        and host.get("Runtime") == "runc"
         and host.get("SecurityOpt") in (["no-new-privileges"], ["no-new-privileges:true"])
         and host.get("NetworkMode") in ("default", "bridge")
         and host.get("PidMode") in ("", "private")

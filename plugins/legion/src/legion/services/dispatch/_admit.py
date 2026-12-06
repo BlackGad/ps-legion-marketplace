@@ -9,6 +9,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from functools import partial
 from pathlib import Path
 from typing import (
     Annotated,
@@ -49,6 +50,7 @@ from legion.services.dispatch._attention import attention
 from legion.services.dispatch._contained_engine import GuestPaths, warm_key
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
+from legion.services.dispatch.toolchains import approved_toolchain
 from legion.services.limits import (
     AccountLimits,
     account_snapshot,
@@ -523,14 +525,13 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
 
 
 def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contained.Container:
+    recipe = approved_toolchain(request.repo, home, request.worktree)
     folder = guest_account(home, agent, request.repo, request.worktree)
     if busy := _journal.account_dispatch(home, agent.id, folder):
         _journal.reconcile(home, dispatch_id=busy)
         if _journal.account_dispatch(home, agent.id, folder):
             raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
-    idle = _journal.idle_container(home, request.repo, folder)
-    previous = json.loads(idle["launch"]) if idle is not None else None
-    return _contained.preflight(previous=(previous["tag"], previous["image"]) if previous else None)
+    return _contained.preflight(recipe=recipe, previous=partial(_journal.verified_image, home))
 
 
 def start(home: Path, request: Request, *, codex_thread: str | None) -> Receipt:

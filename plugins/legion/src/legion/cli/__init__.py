@@ -929,6 +929,18 @@ def wait_command(context: click.Context, dispatch_id: str, timeout: float | None
     context.exit(result.code)
 
 
+@main.command("lock-toolchain", help="Lock this repository's reviewed Contained toolchain from the host")
+@click.pass_context
+def lock_toolchain_command(context: click.Context) -> None:
+    from legion.services.dispatch.toolchains import ToolchainError, lock_toolchain
+
+    try:
+        click.echo(lock_toolchain(Path.cwd(), _home.legion_home(context.meta["session_home"])))
+    except ToolchainError as error:
+        click.echo(" ".join(str(error).split()), err=True)
+        context.exit(1)
+
+
 @main.command("stop-container", help="Stop the idle Contained container left by a dispatch")
 @click.argument("dispatch_id")
 @click.pass_context
