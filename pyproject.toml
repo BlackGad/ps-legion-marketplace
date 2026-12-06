@@ -191,6 +191,7 @@ testpaths = ["tests/python"]
 addopts = [
     "-n",
     "auto",
+    "--strict-markers",
     "--basetemp=.legion/temp/python/pytest-tmp",
     "--cov=legion",
     "--cov-config=pyproject.toml",
@@ -199,7 +200,10 @@ addopts = [
     "--junitxml=.legion/temp/python/junit.xml",
 ]
 cache_dir = ".legion/temp/python/pytest-cache"
-markers = ["wheel: builds and installs a wheel offline using the local uv cache"]
+markers = [
+    "integration: exercises Legion across process or external tool boundaries",
+    "wheel: builds and installs a wheel offline using the local uv cache",
+]
 
 [tool.coverage.run]
 data_file = ".legion/temp/python/.coverage"

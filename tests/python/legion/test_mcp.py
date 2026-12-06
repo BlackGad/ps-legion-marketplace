@@ -37,6 +37,7 @@ from legion.core._run import run_command
 from legion.mcp.server import build
 
 pytest_plugins = ["status_parity"]
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture

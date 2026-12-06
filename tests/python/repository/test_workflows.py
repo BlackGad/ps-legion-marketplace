@@ -49,12 +49,13 @@ def gate_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GateTools:
     return run_gate, calls, environments, pwsh
 
 
-def test_gate_runs_ci_commands_in_order(gate_tools: GateTools, capsys: pytest.CaptureFixture[str]) -> None:
+def test_gate_runs_ci_static_checks_then_unit_tests(gate_tools: GateTools, capsys: pytest.CaptureFixture[str]) -> None:
     run_gate, calls, environments, pwsh = gate_tools
     jobs = job_blocks((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))
     python_commands = re.findall(r"(?m)^ +(?:- )?(?:run: )?(uv run [^\n]+)$", jobs["python"])
     expected = [shlex.split(command.removesuffix(" @pytestArgs")) for command in python_commands]
     assert len(expected) == 4
+    expected[-1].extend(["-m", "not integration"])
     assert run_gate() == 0
     assert calls == expected
     assert all(env["UV_PROJECT_ENVIRONMENT"] == str(REPO / ".legion/temp/python/env-gate") for env in environments)
@@ -73,9 +74,9 @@ def test_gate_passes_pytest_arguments_and_stops_on_failure(gate_tools: GateTools
     custom_env = {"UV_PROJECT_ENVIRONMENT": str(tmp_path / "env"), "LEGION_TEST_PWSH": str(tmp_path / "custom-pwsh")}
     for name, value in custom_env.items():
         monkeypatch.setenv(name, value)
-    assert run_gate("-n", "4", "-k", "a or b", fail_at=4) == 17
+    assert run_gate("-n", "4", "-k", "a or b", "--", "tests/python/repository", fail_at=4) == 17
     assert len(calls) == 4
-    assert calls[-1][-5:] == ["pytest", "-n", "4", "-k", "a or b"]
+    assert calls[-1][-9:] == ["pytest", "-n", "4", "-k", "a or b", "-m", "not integration", "--", "tests/python/repository"]
     assert all(all(env[name] == value for name, value in custom_env.items()) for env in environments)
     assert all(os.environ[name] == value for name, value in custom_env.items())
     assert capsys.readouterr().out.splitlines()[-1] == f"FAILED at pytest (exit 17) in {REPO}"

@@ -45,6 +45,8 @@ from legion.services.limits._readings import last_reading
 if sys.platform == "win32":
     import _winapi
 
+pytestmark = pytest.mark.integration
+
 # The dispatch bench fixture of test_dispatch.py, under the name the tests ask for.
 dispatch = dispatch_fixture
 lifecycle = lifecycle_fixture

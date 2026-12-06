@@ -53,10 +53,16 @@ Versions and the changelog are made by the release workflow. Task branches and p
 
 Unit tests never call real `az`, `claude`, `codex`, `copilot`, winget or the network; the integration suite and the opt-in playground are the deliberate exceptions. Use the fakes in `tests/` and replace download functions.
 
-Python uses uv only (Python >=3.12). The root `pyproject.toml` holds the tool settings, including standard-mode Pyright. Run the gate from the repository root. Extra arguments go to pytest.
+Python uses uv only (Python >=3.12). The root `pyproject.toml` holds the tool settings, including standard-mode Pyright. Run the gate from the repository root for lint, formatting checks, type checks and pytest cases outside the `integration` marker. Extra arguments can narrow the pytest selection by path, node ID or `-k` expression.
 
 ```powershell
 uv run --no-project python tools/check.py
+```
+
+Run the cases marked `integration` from the repository root with the same project environment.
+
+```powershell
+uv run --project plugins/legion --frozen --extra mcp --group dev pytest -m integration
 ```
 
 Parallel worktrees each need their own `UV_PROJECT_ENVIRONMENT` (for example `.legion/temp/python/env-<lane>`): a shared environment's editable install can point at another worktree.
