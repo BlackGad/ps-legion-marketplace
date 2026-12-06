@@ -400,7 +400,7 @@ def test_definition_missing_a_required_value_is_refused(tmp_path: Path, change: 
 
 
 def test_packaged_base_digest_is_not_a_placeholder() -> None:
-    assert "sha256:" + "0" * 64 not in (_contained.DEFINITION / "stock.Dockerfile").read_text(encoding="utf-8")
+    assert "sha256:" + "0" * 64 not in (_contained.DEFINITION / "Dockerfile.legion").read_text(encoding="utf-8")
 
 
 def test_image_carries_the_hooks_and_the_code_they_import() -> None:
@@ -421,7 +421,7 @@ def test_rendered_keys_are_allowed_only_when_the_runner_names_them() -> None:
 
 def test_base_image_without_a_digest_is_refused(tmp_path: Path) -> None:
     folder = copy_definition(tmp_path)
-    dockerfile = folder / "stock.Dockerfile"
+    dockerfile = folder / "Dockerfile.legion"
     lines = [line.split("@sha256:")[0] if line.startswith("FROM ") else line for line in dockerfile.read_text(encoding="utf-8").splitlines()]
     dockerfile.write_text("\n".join(lines) + "\n", encoding="utf-8")
     assert any("digest" in issue for issue in _contained.definition_issues(folder))
@@ -484,8 +484,8 @@ def test_contained_dispatch_runs_preflight_and_records_level_image_and_folder(di
     assert len(containers.builds()) == 1
     capture = json.loads((containers.state / "build.json").read_bytes())
     assert capture["dockerfile"].startswith("FROM python:3.12-slim-bookworm@sha256:")
-    assert "apt-get install" in capture["dockerfile"]
-    assert capture["script"] is None
+    assert "COPY toolchain.sh" in capture["dockerfile"]
+    assert "apt-get install" in capture["script"]
     assert Path(agent.config_dir).is_dir()
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
 

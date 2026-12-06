@@ -9,15 +9,12 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import RunResult, run_command
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch._security import SecurityError
 
-if TYPE_CHECKING:
-    from legion.services.dispatch.toolchains import ToolchainRecipe
 
 DEFINITION = PLUGIN_ROOT / "containment"
 # The Legion package itself; the image carries it beside the hooks that import it.
@@ -28,10 +25,44 @@ GUEST_USER = "member"
 # The only keys a Legion definition uses. The runner adds the keys that carry per-run paths and names them in `rendered`.
 ALLOWED_KEYS = frozenset({"name", "image", "remoteUser", "containerUser", "updateRemoteUserUID", "overrideCommand", "runArgs"})
 RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges", "--runtime=runc"})
-PINNED_BASE = re.compile(r"^FROM\s+\S+@sha256:[0-9a-f]{64}(\s+AS\s+\S+)?\s*$", re.IGNORECASE)
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 # A build must not see the owner's proxy settings, which can carry credentials.
 PROXY_ARGS = [f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")]
+# A recipe is a digest-pinned FROM line and an optional POSIX shell script, for the stock toolchain and a repository alike.
+RECIPE = "Dockerfile.legion"
+_NAME = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+_REGISTRY = r"(?:[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?"
+_TAG = r":[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"
+_FROM = re.compile(rf"FROM ((?:{_REGISTRY}/)?(?:{_NAME}/)*{_NAME}(?:{_TAG})?@sha256:[0-9a-f]{{64}})")
+# Control characters other than tab, CR and LF, and the characters that reorder text, can hide recipe lines.
+_HIDING = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+@dataclass(frozen=True)
+class ToolchainRecipe:
+    blob: bytes
+    base_image: str
+    script: str
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self.blob).hexdigest()
+
+
+def parse_recipe(blob: bytes) -> ToolchainRecipe:
+    try:
+        text = blob.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        raise SecurityError(f"Save {RECIPE} as UTF-8.") from None
+    if "\r" in text:
+        raise SecurityError(f"Use LF or CRLF text in {RECIPE}.")
+    if _HIDING.search(text):
+        raise SecurityError(f"Remove control and text direction characters from {RECIPE}.")
+    first, _, script = text.partition("\n")
+    match = _FROM.fullmatch(first)
+    if match is None:
+        raise SecurityError(f"Start {RECIPE} with FROM <image>@sha256:<64 lowercase hex digits>.")
+    return ToolchainRecipe(blob, match[1], script)
 
 
 @dataclass(frozen=True)
@@ -73,12 +104,14 @@ def definition_profile_issues(config: object) -> list[str]:
 def definition_issues(folder: Path) -> list[str]:
     try:
         config = json.loads((folder / "devcontainer.json").read_text(encoding="utf-8"))
-        base = (folder / "stock.Dockerfile").read_text(encoding="utf-8").split("\n", 1)[0]
+        stock = (folder / RECIPE).read_bytes()
     except (OSError, ValueError) as error:
         return [f"the Legion container definition cannot be read: {error}"]
     issues = definition_profile_issues(config)
-    if not PINNED_BASE.fullmatch(base):
-        issues.append("the base image is not pinned by digest")
+    try:
+        parse_recipe(stock)
+    except SecurityError as error:
+        issues.append(f"the stock toolchain is not a digest-pinned recipe: {error}")
     return issues
 
 
@@ -174,8 +207,8 @@ def _required(name: str) -> Path:
     return found
 
 
-def _image_inputs(definition: Path, recipe: "ToolchainRecipe | None") -> tuple[str, dict[str, bytes]]:
-    files = {name: (definition / name).read_bytes() for name in ("Dockerfile", "stock.Dockerfile", "devcontainer.json", "guest.py", "check.sh")}
+def _image_inputs(definition: Path, recipe: ToolchainRecipe | None) -> tuple[str, dict[str, bytes]]:
+    files = {name: (definition / name).read_bytes() for name in ("Dockerfile", RECIPE, "devcontainer.json", "guest.py", "check.sh")}
     files["plugin.json"] = (PLUGIN_ROOT / "plugin.json").read_bytes()
     for name, folder in (("skills", PLUGIN_ROOT / "skills"), ("hooks", PLUGIN_ROOT / "hooks"), ("legion", PACKAGE)):
         for path in sorted(folder.rglob("*")):
@@ -186,17 +219,17 @@ def _image_inputs(definition: Path, recipe: "ToolchainRecipe | None") -> tuple[s
     for name, data in sorted(files.items()):
         digest.update(name.encode("utf-8") + b"\0")
         digest.update(hashlib.sha256(data).digest())
-    base, _, prerequisites = files.pop("stock.Dockerfile").decode("utf-8").replace("\r\n", "\n").partition("\n")
+    # The stock toolchain has the same recipe format and build step as a repository's recipe.
+    stock = files.pop(RECIPE)
+    recipe = recipe or parse_recipe(stock)
     del files["devcontainer.json"]
     files["check.sh"] = files["check.sh"].replace(b"\r\n", b"\n")
-    if recipe is not None:
-        base = f"FROM {recipe.base_image}"
-        prerequisites = ""
-        if recipe.script:
-            files["toolchain.sh"] = recipe.script.encode("utf-8")
-            prerequisites = "COPY toolchain.sh /opt/legion/toolchain.sh\nRUN /bin/sh -e /opt/legion/toolchain.sh\n"
+    script = ""
+    if recipe.script:
+        files["toolchain.sh"] = recipe.script.encode("utf-8")
+        script = "COPY toolchain.sh /opt/legion/toolchain.sh\nRUN /bin/sh -e /opt/legion/toolchain.sh\n"
     setup = 'USER root\nWORKDIR /\nSHELL ["/bin/sh", "-c"]\nENV HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n'
-    files["Dockerfile"] = f"{base}\n{setup}{prerequisites}".encode() + files["Dockerfile"]
+    files["Dockerfile"] = f"FROM {recipe.base_image}\n{setup}{script}".encode() + files["Dockerfile"]
     return f"legion-member:{digest.hexdigest()}", files
 
 
@@ -227,7 +260,7 @@ def _build(docker: Path, endpoint: str, tag: str, env: dict[str, str], files: di
 def preflight(
     definition: Path | None = None,
     *,
-    recipe: "ToolchainRecipe | None" = None,
+    recipe: ToolchainRecipe | None = None,
     previous: Callable[[str, str, str], str | None] | None = None,
 ) -> Container:
     definition = DEFINITION if definition is None else definition

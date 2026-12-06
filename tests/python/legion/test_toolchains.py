@@ -73,7 +73,7 @@ def test_owner_adopts_a_member_proposed_toolchain(dispatch: DispatchBench, conta
     assert not (dispatch.repo / NAME).exists()
     stock_builds = containers.builds()
     assert len(stock_builds) == 1
-    assert json.loads((containers.state / "build.json").read_bytes())["script"] is None
+    assert "apt-get install --no-install-recommends --yes ca-certificates git nodejs npm" in json.loads((containers.state / "build.json").read_bytes())["script"]
 
     dispatch.start("before-merge", account=agent.id)
     finished = dispatch.wait("before-merge", CONTAINED_WAIT)
