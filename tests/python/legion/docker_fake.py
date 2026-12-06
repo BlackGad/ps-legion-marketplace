@@ -1,5 +1,6 @@
 # The fake docker and devcontainer: they log each call and answer from files in FAKE_STATE.
 
+import io
 import json
 import os
 import shutil
@@ -10,6 +11,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import IO
 
 SESSION = "13131313-1313-1313-1313-131313131313"
 state = Path(os.environ["FAKE_STATE"])
@@ -184,7 +186,14 @@ def helper() -> None:
         wait_for_release("hold-stage")
         root.mkdir(parents=True)
         entries = []
-        with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as incoming:
+        source: IO[bytes] = sys.stdin.buffer
+        if (state / "slow-stage").exists():
+            prefix = bytearray()
+            for _ in range(8):
+                prefix.extend(os.read(source.fileno(), 512))
+                time.sleep(4)
+            source = io.BytesIO(prefix + source.read())
+        with tarfile.open(fileobj=source, mode="r|") as incoming:
             for entry in incoming:
                 entries.append({key: getattr(entry, key) for key in ("name", "size", "mode", "uid", "gid", "uname", "gname", "pax_headers")})
                 incoming.extract(entry, root, filter="data")

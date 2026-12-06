@@ -10,14 +10,15 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO, TypedDict
 
+import psutil
 from filelock import Timeout
 
-from legion.core import _home, _stop_event
+from legion.core import _home, _process, _stop_event
 from legion.core._attachment_inbox import DELIVERY_FAILED
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._run import _native_command, hidden_creation_flags
@@ -53,6 +54,12 @@ MAX_REPORT_BYTES = 8 * 1024 * 1024
 GUEST_HELPER = "/opt/legion/guest.py"
 # Allow for the engine check, the timed startup and process teardown.
 UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
+ATTACHMENT_IDLE_SECONDS = 30
+
+
+class AttachmentTransferStoppedError(_attachments.AttachmentError):
+    def __init__(self) -> None:
+        super().__init__("stop requested during attachment transfer")
 
 
 class RecordedRequest(TypedDict):
@@ -176,7 +183,7 @@ class Guest:
         flags = ["--interactive"] if interactive else []
         return self.owner.docker_command("exec", *flags, "--user", user, self.id, "python3", "-I", GUEST_HELPER, action, self.paths.token, *args)
 
-    def stage(self, home: Path, previous: str | None) -> None:
+    def stage(self, home: Path, previous: str | None, launch_id: str) -> None:
         print("Preparing the private Contained checkout...", file=sys.stderr, flush=True)
         bundle_path = self.exchange.root / "input.bundle"
         bundle = bundle_path if _contained_git.mirror_bundle(self.target, bundle_path, previous) else None
@@ -190,7 +197,7 @@ class Guest:
             # Keep attachment-bearing bytes beside the private host inbox for the duration of this transfer.
             with tempfile.TemporaryFile(dir=self.inbox.parent) as archive:
                 self._pack(home, archive, bundle)
-                self._send_attachments(command, archive)
+                self._send_attachments(home, launch_id, command, archive)
         except (OSError, tarfile.TarError):
             raise _attachments.AttachmentError(DELIVERY_FAILED) from None
 
@@ -203,23 +210,52 @@ class Guest:
                 _attachments.add_to_archive(home, self.inbox, outgoing)
         archive.seek(0)
 
-    def _send_attachments(self, command: list[str], source: IO[bytes]) -> None:
+    def _send_attachments(self, home: Path, launch_id: str, command: list[str], source: IO[bytes]) -> None:
+        if _stop_event.stop_raised(home, launch_id=launch_id):
+            raise AttachmentTransferStoppedError
         print("Sending attachments to the Contained member...", file=sys.stderr, flush=True)
-        with subprocess.Popen(
+        process = subprocess.Popen(
             _native_command(command[0], command[1:]),
             env=self.owner.environment(),
             stdin=source,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=hidden_creation_flags(),
-        ) as process:
+        )
+        try:
+            offset = 0
+            now = time.monotonic()
+            idle_at = now + ATTACHMENT_IDLE_SECONDS
+            report_at = now + _attachments.PROGRESS_SECONDS
             while True:
+                if _stop_event.stop_raised(home, launch_id=launch_id):
+                    raise AttachmentTransferStoppedError
                 try:
-                    code = process.wait(timeout=_attachments.PROGRESS_SECONDS)
+                    code = process.wait(timeout=_stop_event.CHECK_SECONDS)
                 except subprocess.TimeoutExpired:
-                    print("Still sending attachments to the Contained member...", file=sys.stderr, flush=True)
+                    pass
                 else:
                     break
+                # Docker inherits the archive's file position, which advances as it reads.
+                position = os.lseek(source.fileno(), 0, os.SEEK_CUR)
+                now = time.monotonic()
+                if position > offset:
+                    offset = position
+                    idle_at = now + ATTACHMENT_IDLE_SECONDS
+                if now >= idle_at:
+                    raise _attachments.AttachmentError(DELIVERY_FAILED)
+                if now >= report_at:
+                    print("Still sending attachments to the Contained member...", file=sys.stderr, flush=True)
+                    report_at = now + _attachments.PROGRESS_SECONDS
+        finally:
+            # Avoid Popen's context manager here because its exit waits without a timeout.
+            if process.poll() is None:
+                with suppress(psutil.Error):
+                    _process.end_tree(psutil.Process(process.pid))
+                with suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=_stop_event.CHECK_SECONDS)
+        if _stop_event.stop_raised(home, launch_id=launch_id):
+            raise AttachmentTransferStoppedError
         if code:
             raise _attachments.AttachmentError(DELIVERY_FAILED)
 
@@ -354,7 +390,7 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
         verify(owner, container_id, launch["image"], mount, warm=launch["warm_key"])
         _check_tool(owner, container_id, request["tool"])
         guest = Guest(owner, container_id, exchange, target, brief, paths, inbox)
-        guest.stage(home, previous)
+        guest.stage(home, previous, launch["launch_id"])
         yield guest
         if guest.reusable and not _stop_event.stop_raised(home, launch_id=launch["launch_id"]):
             spawn_detached(

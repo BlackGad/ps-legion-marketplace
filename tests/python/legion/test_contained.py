@@ -740,6 +740,41 @@ def test_contained_attachment_transfer_failure_is_sanitized_and_discards_the_arc
     assert not snapshot.exists()
 
 
+@pytest.mark.parametrize(("stop", "timeout", "exit_code"), [(False, "38", 1), (True, "8", 3)])
+def test_contained_attachment_transfer_ends_while_docker_is_stalled(dispatch: DispatchBench, containers: Containers, tmp_path: Path, stop: bool, timeout: str, exit_code: int) -> None:
+    configure_guest(dispatch)
+    source = tmp_path / "input.txt"
+    source.write_text("attachment", encoding="utf-8")
+    hold = containers.state / "hold-stage"
+    hold.touch()
+    try:
+        dispatch.admit("boxed", account="claude-g", attachments=[source])
+        dispatch.wait_for_file(containers.state / "stage-entered")
+        if stop:
+            _stop_event.stop_marker(dispatch.home, dispatch.launch).touch()
+        result = dispatch.wait("boxed", timeout)
+        assert result.returncode == exit_code, result.stdout
+        assert ("stopped:" if stop else "Could not deliver the attachment inbox to the member.") in result.stdout
+    finally:
+        hold.unlink()
+    assert not (containers.state / "member.json").exists()
+    assert not list(containers.state.glob("*.container"))
+    assert close_run(dispatch.home, "boxed", codex_thread=SESSION) == "closed: dispatch boxed"
+    assert not dispatch.snapshots()
+
+
+def test_contained_attachment_transfer_continues_while_docker_reads_slowly(dispatch: DispatchBench, containers: Containers, tmp_path: Path) -> None:
+    configure_guest(dispatch)
+    source = tmp_path / "input.txt"
+    source.write_text("attachment", encoding="utf-8")
+    (containers.state / "slow-stage").touch()
+    dispatch.admit("boxed", account="claude-g", attachments=[source])
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
+    assert result.returncode == 0, result.stdout
+    member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
+    assert member["inbox_files"] == {"input.txt": b"attachment".hex()}
+
+
 def guest_input(*members: tuple[tarfile.TarInfo, bytes]) -> bytes:
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode="w") as archive:
