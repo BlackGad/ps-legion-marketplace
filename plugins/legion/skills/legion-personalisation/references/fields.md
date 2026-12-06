@@ -36,6 +36,8 @@ For tool operations read `skills/legion-<agent.tool>/SKILL.md`; stop if missing.
 
 ## Account setup
 
-Create the account with `legion add <tool>`. It gets a fresh folder at `~/.legion/agents/<id>`. Never read credentials or test sign-in. Only the owner logs in, by starting the tool itself with the account's folder variable set, as setup's `log in:` column shows; `legion` and `legion pick` start only the overseer. Use the matching tool's account guide for commands.
+Create a local account with `legion add <tool>`. It gets a fresh folder at `~/.legion/agents/<id>`. Never read credentials or test sign-in. Only the owner logs in, by starting the tool itself with the account's folder variable set, as setup's `log in:` column shows; `legion` and `legion pick` start only the overseer. Use the matching tool's account guide for commands.
 
-Every account needs a registered marketplace and an enabled legion plugin in its recorded config folder. Setup repairs a missing registration or disabled plugin. Use the update flow to change versions. Explain the install and get the owner's yes. Reuse approval already given. Expand `~/` against the chosen home. Use `legion setup` and `legion add` after the owner approves installing a missing CLI or legion. Report setup as incomplete if installation fails or is declined.
+Each local account needs a registered marketplace and an enabled legion plugin in its recorded config folder. Setup repairs a missing registration or disabled plugin. Use the update flow to change versions. Explain the install and get the owner's yes. Reuse approval already given. Expand `~/` against the chosen home. Use `legion setup` and `legion add` after the owner approves installing a missing CLI or legion. Report setup as incomplete if installation fails or is declined.
+
+For an SSH account, follow the [worker account commands](../../../../../docs/reference.md#ssh-worker-accounts). The owner signs in with `legion worker signin <worker> --account <id>`. If the account record is missing on the worker, repeat `legion add <tool> --id <id> --worker <worker> --yes` with the owner's approval to recreate it.

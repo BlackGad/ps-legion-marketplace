@@ -189,7 +189,7 @@ Add preferences later in your own words. The overseer saves how it talks to you 
 
 Open the repository with `legion` and run `legion lease take` from the resulting Guardian session, including after self-update. Taking the lease replaces the previous holder. While a lease is held, only its holder can change goals or the backlog. An overseer that loses the lease stops overseeing and tells you where to continue.
 
-Run `legion status` before making changes. It has separate `accounts` and `outlanders` headings and reads plugin versions from disk without launching the coding CLIs. The outlanders heading appears when a stock command is available. Status lists valid Guardians, shows where each awake Guardian is registered, and names the current repository's assigned Guardian. A missing assignment or Guardian appears as `none`. The JSON and MCP reports include `outlanders`, `guardians` and `repository.guardian`. Before setup, with no stock CLI on PATH and outside an orchestrated repository, status prints:
+Run `legion status` before making changes. It has separate `accounts` and `outlanders` headings and reads local plugin versions from disk without launching the coding CLIs. A remote account row shows its ID, tool and worker, for example `claude-remote  claude  worker build-box`. The outlanders heading appears when a stock command is available. Status lists valid Guardians, shows where each awake Guardian is registered, and names the current repository's assigned Guardian. A missing assignment or Guardian appears as `none`. The JSON and MCP reports include `outlanders`, `guardians` and `repository.guardian`. Before setup, with no stock CLI on PATH and outside an orchestrated repository, status prints:
 
 ```text
 No legion settings yet at "<home>/.legion/configuration/personalisation.json". Run legion add <tool> to add an account.
@@ -237,6 +237,14 @@ These are the main commands; `legion help` lists all of them:
 | `legion update --self --yes [--source <source>] [--ref release\|main] [--session-id <id>]` | Stop, update and resume the launched overseer. Supply the conversation ID for Copilot |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove Legion once all dispatches have finished. Purge also removes settings, notes and Legion-made logins. |
 | `legion help` | List commands, including Guardian transfer commands |
+
+#### SSH worker accounts
+
+With SSH configured for the worker alias and Legion on the worker's PATH, run `legion worker setup <worker> --yes`. Setup checks the worker's exchange protocol before recording its identity. Run `legion add <tool> --id <id> --worker <worker> --yes` to record a matching account or create one on the worker. On repeat, the same command checks the account and can recreate a missing record on the worker. Without `--yes`, both commands show their plan when changes are needed.
+
+Use `legion worker signin <worker> --account <id>` to sign in interactively. Legion checks that the worker account is ready and matches the recorded tool before opening it.
+
+`legion remove --id <id>` requires the remote account's runs to be settled first. A worker refusal keeps the host record and shows the reason. If the SSH connection fails, Legion removes the host record and tells you to remove the account on the worker yourself. Account folders are kept.
 
 #### Member dispatches
 

@@ -1015,9 +1015,9 @@ def account_rename(context: click.Context, account_id: str, new_id: str) -> None
 @_account_id_option
 @click.pass_context
 def remove(context: click.Context, account_id: str) -> None:
-    from legion.services.accounts import _accounts
+    from legion.services.accounts import _remove
 
-    _report_account(context, lambda: _accounts.remove(_home.legion_home(context.obj), account_id))
+    _report_account(context, lambda: _remove.remove(_home.legion_home(context.obj), account_id))
 
 
 main.add_command(_launch_command("pick"))

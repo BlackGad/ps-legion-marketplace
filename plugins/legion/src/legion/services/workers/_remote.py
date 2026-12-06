@@ -17,7 +17,7 @@ from legion.core import _exchange_archive, _home, _settings_io
 from legion.core._attachment_inbox import INBOX
 from legion.core._run import _native_command
 from legion.core._settings_models import NAME_PATTERN, Agent
-from legion.services.accounts import _accounts, _launchers
+from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits.limit_probes import ARGUMENTS, PROBE_SECONDS, probe_account_environment
 from legion.services.workers import _lifetime
@@ -111,7 +111,7 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
     if verb == "account-add":
         print(f"skip: account {account} (already done)")
     elif verb == "account-remove":
-        _accounts.remove(home, account)
+        _remove.remove(home, account)
         print("removed")
     else:
         tool = _accounts.get_tool(agent.tool)
