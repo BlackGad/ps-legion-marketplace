@@ -13,6 +13,8 @@ from dispatch_fakes import reserve
 
 from legion.services import dispatch
 
+pytestmark = pytest.mark.integration
+
 SLEEP = "import time; print('ready', flush=True); time.sleep(90)"
 TEST_BUDGET = 30
 

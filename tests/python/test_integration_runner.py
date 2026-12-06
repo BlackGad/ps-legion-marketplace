@@ -36,6 +36,7 @@ def test_listing_compares_the_whole_plugin_id_on_text_rows() -> None:
     assert runner.listed(entry, "  • legion@ps-legion-marketplace (v1.0.0) (enabled)\n      from /x/checkout")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("current", "expected"), [("0.17.0", "0.17.1"), ("0.17.1-rc.1+build", "0.17.2")])
 def test_stage_candidate_commits_distinct_versions_only_in_the_fixture(tmp_path: Path, current: str, expected: str) -> None:
     instance = make_runner(tmp_path)
@@ -88,6 +89,7 @@ def test_report_writes_all_evidence_and_omits_failed_benchmark(tmp_path: Path) -
     assert "| install | 1.250 | 0.500 | failed |" in (tmp_path / "summary.md").read_text(encoding="utf-8")
 
 
+@pytest.mark.integration
 def test_pwsh_trap_records_an_attempt(tmp_path: Path) -> None:
     instance = make_runner(tmp_path)
     with pytest.raises(AssertionError, match="a command called pwsh"), instance.without_pwsh():
@@ -795,16 +797,19 @@ def probe(tmp_path: Path, script: str, seconds: float) -> list[dict[str, Any]]:
     return runner.probe_codex_mcp([sys.executable, "-c", script], os.environ.copy(), tmp_path, seconds)
 
 
+@pytest.mark.integration
 def test_codex_probe_asks_for_legion_and_returns_its_status(tmp_path: Path) -> None:
     servers = probe(tmp_path, "LISTS_BEFORE_LEGION = 1" + FAKE_APP_SERVER, 30)
     assert runner.codex_legion_server(servers) == servers[0]
 
 
+@pytest.mark.integration
 def test_codex_probe_fails_when_app_server_exits(tmp_path: Path) -> None:
     with pytest.raises(AssertionError, match="closed its output"):
         probe(tmp_path, "", 30)
 
 
+@pytest.mark.integration
 def test_codex_probe_fails_on_unreadable_output(tmp_path: Path) -> None:
     with pytest.raises(AssertionError, match="JSONDecodeError"):
         probe(tmp_path, "print('not json', flush=True); import time; time.sleep(60)", 30)
@@ -821,6 +826,7 @@ def pid_exists(pid: int) -> bool:
     return True
 
 
+@pytest.mark.integration
 def test_codex_probe_stops_at_one_deadline_and_ends_the_process_tree(tmp_path: Path) -> None:
     # The fake ignores closed stdin and keeps a child alive, like an npm shim around a native server.
     pid_file = tmp_path / "child.pid"
@@ -844,6 +850,7 @@ time.sleep(120)
     assert not pid_exists(child_pid)
 
 
+@pytest.mark.integration
 def test_codex_probe_retries_until_legion_appears(tmp_path: Path) -> None:
     assert runner.codex_legion_server(probe(tmp_path, "LISTS_BEFORE_LEGION = 3" + FAKE_APP_SERVER, 30)) is not None
 

@@ -181,6 +181,7 @@ def without_pwsh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(empty))
 
 
+@pytest.mark.integration
 def test_send_nudges_lease_account_once(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
     monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "decoy"))
@@ -255,6 +256,7 @@ def test_nudge_with_text_cmd_could_change_is_declined_on_windows(
 
 
 # Everything else cmd.exe treats as syntax stays literal through the .cmd program.
+@pytest.mark.integration
 @windows_only
 def test_nudge_text_with_cmd_syntax_arrives_literally_through_the_cmd_program(
     inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -282,6 +284,7 @@ def test_send_without_eligible_lease_does_not_nudge(
 
 # A second cmd.exe pass in the account's own .cmd chain (a call) would expand %NAME% in the sender,
 # so free-form text that a cmd.exe pass could change is never sent through a .cmd target.
+@pytest.mark.integration
 @windows_only
 def test_nudge_through_a_nested_forwarder_keeps_percent_text_literal(
     inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -303,6 +306,7 @@ def test_nudge_through_a_nested_forwarder_keeps_percent_text_literal(
     assert json.loads(fake_wrapper.read_text(encoding="utf-8-sig"))[2] == "fixture-thread"
 
 
+@pytest.mark.integration
 def test_failed_nudge_preserves_message_and_success(inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
     monkeypatch.setenv("LEGION_TEST_QUEUE_EXIT", "1")
@@ -326,6 +330,7 @@ def test_timed_out_nudge_warns_and_keeps_the_message(inbox_home: Path, repo: Pat
     assert InboxMessage.model_validate_json(saved.read_text(encoding="utf-8")).text == "hello"
 
 
+@pytest.mark.integration
 def test_nudge_runs_the_account_program_and_never_looks_for_powershell(repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
     # A pwsh first on PATH leaves a marker if anything starts it.

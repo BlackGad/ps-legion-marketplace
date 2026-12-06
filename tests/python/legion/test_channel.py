@@ -207,6 +207,7 @@ def wait_for_file(path: Path, child: subprocess.Popen[str]) -> None:
         time.sleep(0.05)
 
 
+@pytest.mark.integration
 def test_remove_refuses_while_the_owning_guardian_is_awake(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     repo = home / "active-repo"
     ready = home / "registered"
@@ -233,6 +234,7 @@ with registered(Path(sys.argv[1]), account=("claude", "claude1"), launch_id="fix
     assert legion(home, *REMOVE) == 0
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("edit", ["add", "remove"])
 def test_edits_take_the_guardians_lock_before_the_settings_writer(home: Path, edit: str) -> None:
     if edit == "remove":
@@ -279,6 +281,7 @@ main(sys.argv[2:], prog_name="legion")
     assert bool(saved_channels(home)) == (edit == "add")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("winner", ["remove", "admission"])
 def test_remove_and_admission_race_one_wins(home: Path, monkeypatch: pytest.MonkeyPatch, winner: str) -> None:
     assert GIT

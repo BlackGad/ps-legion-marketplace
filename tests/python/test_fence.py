@@ -63,6 +63,7 @@ def test_fence_catches_a_change_to_the_fake_real_folder(fence: Fence) -> None:
     fence.check()
 
 
+@pytest.mark.integration
 def test_child_inherits_cache_and_network_fences(fence: Fence) -> None:
     names = ["UV_CACHE_DIR", "LOCALAPPDATA", "APPDATA", "XDG_CACHE_HOME", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]
     script = "import json, os, sys; print(json.dumps({name: os.environ.get(name) for name in sys.argv[1:]}))"
@@ -77,12 +78,14 @@ def test_child_inherits_cache_and_network_fences(fence: Fence) -> None:
     assert not environment["NO_PROXY"]
 
 
+@pytest.mark.integration
 def test_child_socketpair_allows_asyncio_without_network() -> None:
     script = "import asyncio, socket\na, b = socket.socketpair()\na.send(b'x')\nassert b.recv(1) == b'x'\na.close()\nb.close()\nasyncio.run(asyncio.sleep(0))"
     child = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=10, check=False)
     assert child.returncode == 0, child.stderr
 
 
+@pytest.mark.integration
 def test_child_socket_denial_records_even_swallowed_requests(fence: Fence) -> None:
     script = """
 import socket, urllib.error, urllib.request
@@ -113,6 +116,7 @@ for method in ('connect', 'connect_ex'):
 
 
 # Fixture Git never writes outside the fixture through an inherited setting, such as an index or a trace file.
+@pytest.mark.integration
 def test_fixture_git_ignores_inherited_settings(fence: Fence, tmp_path: Path) -> None:
     git = shutil.which("git")
     assert git is not None

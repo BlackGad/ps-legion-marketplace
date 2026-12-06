@@ -1,14 +1,12 @@
-import contextlib
+import ctypes
 import errno
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
 from unittest.mock import Mock
 
 import pytest
@@ -58,13 +56,17 @@ def read_pid(marker: Path) -> int:
     return int(marker.read_text(encoding="utf-8"))
 
 
-def test_success_captures_both_streams() -> None:
-    result = run_command(PYTHON, ["-c", "import sys; sys.stdout.buffer.write('out ✓'.encode()); print('err', file=sys.stderr)"], timeout=30)
+@pytest.mark.integration
+def test_success_captures_both_streams_with_closed_stdin_and_literal_arguments() -> None:
+    code = "import sys; print(repr(sys.stdin.read())); print(sys.argv[1:]); print('err', file=sys.stderr)"
+    arguments = ["two words", 'say "hi"', "", "out ✓"]
+    result = run_command(PYTHON, ["-c", code, *arguments], timeout=30, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     assert (result.exit_code, result.timed_out) == (0, False)
-    assert result.output.strip() == "out ✓"
+    assert result.output.splitlines() == ["''", str(arguments)]
     assert result.error.strip() == "err"
 
 
+@pytest.mark.integration
 def test_foreground_output_is_relayed_and_the_exit_code_is_returned(capfd: pytest.CaptureFixture[str]) -> None:
     code = "import sys; sys.stdout.buffer.write('out … ✔ →'.encode('utf-8')); print('err', file=sys.stderr); raise SystemExit(7)"
     assert _run.run_foreground(PYTHON, ["-c", code]) == 7
@@ -73,25 +75,19 @@ def test_foreground_output_is_relayed_and_the_exit_code_is_returned(capfd: pytes
     assert output.err.strip() == "err"
 
 
-def test_non_zero_exit_code_is_returned() -> None:
-    result = run_command(PYTHON, ["-c", "raise SystemExit(7)"], timeout=30)
+def test_non_zero_exit_code_is_returned(monkeypatch: pytest.MonkeyPatch) -> None:
+    process, _ = fake_process(monkeypatch)
+    process.returncode = 7
+    process.communicate.return_value = (b"", b"")
+    result = run_command("fake", [], timeout=30)
     assert (result.exit_code, result.timed_out) == (7, False)
 
 
-def test_stdin_is_closed() -> None:
-    result = run_command(PYTHON, ["-c", "import sys; print(repr(sys.stdin.read()))"], timeout=30)
-    assert result.output.strip() == "''"
-
-
-def test_arguments_keep_spaces_and_quotes() -> None:
-    result = run_command(PYTHON, ["-c", "import sys; print(sys.argv[1:])", "two words", 'say "hi"', ""], timeout=30)
-    assert result.output.strip() == str(["two words", 'say "hi"', ""])
-
-
+@pytest.mark.integration
 def test_timeout_kills_the_whole_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     marker = tmp_path / "grandchild.pid"
     ready = timeout_after_ready(monkeypatch, Path(f"{marker}.ready"))
-    result = run_command(PYTHON, ["-c", TREE, str(marker)], timeout=3)
+    result = run_command(PYTHON, ["-c", TREE, str(marker)], timeout=0.2)
     assert time.monotonic() - ready[0] < 30
     assert (result.exit_code, result.timed_out) == (-1, True)
     assert "tree started" in result.output
@@ -116,82 +112,82 @@ def test_group_permission_error_keeps_timeout_only_for_an_exited_group(monkeypat
             run_command("fake", [], timeout=0)
 
 
+@pytest.mark.integration
 def test_child_that_starts_a_process_and_exits_at_once_is_still_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     marker = tmp_path / "grandchild.pid"
     ready = timeout_after_ready(monkeypatch, marker)
-    result = run_command(PYTHON, ["-c", QUICK_PARENT, str(marker)], timeout=3)
+    result = run_command(PYTHON, ["-c", QUICK_PARENT, str(marker)], timeout=0.2)
     assert time.monotonic() - ready[0] < 30
     assert (result.exit_code, result.timed_out) == (-1, True)
     wait_until_gone(read_pid(marker))
 
 
-def test_tree_stop_is_retried_when_a_descendant_keeps_pipes_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    marker = tmp_path / "grandchild.pid"
-    ready = timeout_after_ready(monkeypatch, marker)
-    kill_tree = _run._kill_tree
-    attempts = 0
-
-    # Hand-built, reason: a missed first stop makes the existing drain fallback observable.
-    def miss_once(process: "subprocess.Popen[bytes]", job: Optional[int]) -> None:
-        nonlocal attempts
-        attempts += 1
-        if attempts > 1:
-            kill_tree(process, job)
-
-    monkeypatch.setattr(_run, "_kill_tree", miss_once)
-    grandchild = None
-    try:
-        result = run_command(PYTHON, ["-c", QUICK_PARENT, str(marker)], timeout=3)
-        grandchild = read_pid(marker)
-        assert time.monotonic() - ready[0] < 3 + 2 * _run.DRAIN_SECONDS + 10
-        assert (result.exit_code, result.timed_out) == (-1, True)
-        wait_until_gone(grandchild)
-    finally:
-        if grandchild is not None and process_started_at(grandchild) is not None:
-            with contextlib.suppress(OSError):
-                os.kill(grandchild, signal.SIGTERM)
-            wait_until_gone(grandchild)
+def fake_process(monkeypatch: pytest.MonkeyPatch) -> tuple[Mock, Mock]:
+    process = Mock(spec=subprocess.Popen, pid=101, returncode=-9)
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=process))
+    api = Mock()
+    if sys.platform == "win32":
+        api.CreateJobObjectW.return_value = api.OpenProcess.return_value = 1
+        api.NtResumeProcess.return_value = 0
+        monkeypatch.setattr(ctypes, "WinDLL", Mock(return_value=api))
+    else:
+        monkeypatch.setattr(os, "killpg", api.TerminateJobObject)
+    return process, api
 
 
-# A survivor that keeps the pipes open must not keep the caller waiting past the drain bound.
-def test_drain_after_a_timeout_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def kill_only_the_child(process: "subprocess.Popen[bytes]", job: Optional[int]) -> None:
-        del job
-        process.kill()
+@pytest.mark.parametrize("pipes_close", [True, False], ids=["retry-drains", "drain-stays-bounded"])
+def test_tree_stop_retries_once_if_a_descendant_keeps_pipes_open(monkeypatch: pytest.MonkeyPatch, pipes_close: bool) -> None:
+    process, api = fake_process(monkeypatch)
+    timeout = subprocess.TimeoutExpired("fake", 0.2)
+    process.communicate.side_effect = [timeout, timeout, (b"started", b"error") if pipes_close else timeout]
 
-    monkeypatch.setattr(_run, "_kill_tree", kill_only_the_child)
-    marker = tmp_path / "grandchild.pid"
-    ready = timeout_after_ready(monkeypatch, Path(f"{marker}.ready"))
-    result = run_command(PYTHON, ["-c", TREE, str(marker)], timeout=3)
-    grandchild = read_pid(marker)
-    try:
-        assert time.monotonic() - ready[0] < 3 + _run.DRAIN_SECONDS + 10
-        assert (result.exit_code, result.timed_out) == (-1, True)
-    finally:
-        with contextlib.suppress(OSError):
-            os.kill(grandchild, signal.SIGTERM)
-    wait_until_gone(grandchild)
+    result = run_command("fake", [], timeout=0.2)
+
+    assert (result.exit_code, result.timed_out) == (-1, True)
+    assert (result.output, result.error) == (("started", "error") if pipes_close else ("", ""))
+    assert api.TerminateJobObject.call_count == 2
+    assert [call.kwargs["timeout"] for call in process.communicate.call_args_list] == [0.2, _run.DRAIN_SECONDS, _run.DRAIN_SECONDS]
+    assert process.kill.called is (not pipes_close)
+    assert process.wait.called is (not pipes_close)
+
+
+def test_command_budget_limits_an_inflight_command_to_the_remaining_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    process, api = fake_process(monkeypatch)
+    clock = SimpleNamespace(monotonic=Mock(side_effect=[0, 0, 4, 4]))
+    monkeypatch.setattr(_run, "time", clock)
+    process.communicate.side_effect = [(b"first listing", b""), subprocess.TimeoutExpired("second", 2), (b"", b"")]
+
+    with _run.bound_commands(6, total_seconds=6):
+        assert run_command("first", []).output == "first listing"
+        with pytest.raises(_run.CommandTimeoutError, match="Child command timed out"):
+            run_command("second", [])
+
+    assert [call.kwargs["timeout"] for call in process.communicate.call_args_list] == [6, 2, _run.DRAIN_SECONDS]
+    api.TerminateJobObject.assert_called_once()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows jobs")
-def test_failed_job_assignment_never_runs_the_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_run, "_assign_to_job", lambda *_: False)
-    marker = tmp_path / "ran"
+def test_failed_job_assignment_never_resumes_the_child(monkeypatch: pytest.MonkeyPatch) -> None:
+    process, api = fake_process(monkeypatch)
+    api.AssignProcessToJobObject.return_value = 0
+
     with pytest.raises(OSError, match="job"):
-        run_command(PYTHON, ["-c", "import sys; from pathlib import Path; Path(sys.argv[1]).write_text('ran')", str(marker)], timeout=30)
-    time.sleep(1)
-    assert not marker.exists()
+        run_command("fake", [], timeout=30)
+
+    api.NtResumeProcess.assert_not_called()
+    process.kill.assert_called_once_with()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="cmd wrappers exist only on Windows")
+@pytest.mark.integration
 def test_cmd_wrapper_keeps_every_character_literal(tmp_path: Path) -> None:
     script = tmp_path / "show.py"
-    script.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+    script.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\nraise SystemExit(3)\n", encoding="utf-8")
     wrapper = tmp_path / "my tool.cmd"
     wrapper.write_text(f'@"{PYTHON}" "{script}" %*\r\n', encoding="utf-8")
     arguments = ["%PATH%", "%cd%", 'say "hi"', 'back\\"slash', "& | < > ^ ! ( )", "%%", "x%", "end\\", ""]
     result = run_command(str(wrapper), arguments, timeout=30)
-    assert result.exit_code == 0, result.error
+    assert result.exit_code == 3, result.error
     assert result.output.strip() == json.dumps(arguments)
 
 
@@ -199,12 +195,3 @@ def test_cmd_wrapper_keeps_every_character_literal(tmp_path: Path) -> None:
 def test_cmd_wrapper_refuses_a_line_break() -> None:
     with pytest.raises(ValueError, match="line break"):
         run_command("tool.cmd", ["two\nlines"], timeout=30)
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="cmd wrappers exist only on Windows")
-def test_cmd_wrapper_runs_through_cmd(tmp_path: Path) -> None:
-    wrapper = tmp_path / "my tool.cmd"
-    wrapper.write_text("@echo off\r\necho [%~1] [%~2]\r\nexit /b 3\r\n", encoding="utf-8")
-    result = run_command(str(wrapper), ["two words", "x"], timeout=30)
-    assert result.exit_code == 3
-    assert result.output.strip() == "[two words] [x]"

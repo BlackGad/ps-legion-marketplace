@@ -42,7 +42,7 @@ A settings field exists only if a script reads it, so every field has a runtime 
 - Against an edge case, narrow the behaviour first (refuse, require a stopped session, one owner step) before adding locks, rechecks or retries.
 - Client flow stays out of Legion: CI host, merge strategy, stacked pull requests, conflict handling and gates belong to each client repository's own configuration and scripts; this repository is not the template.
 - **Progress and result:** a command that can take more than a few seconds shows what it is doing and ends with one plain result line.
-- **Test at the boundary:** tests replace only external tools and check what the owner sees; never patch private helpers.
+- **Test at the boundary.** Unit tests call Legion's public Python functions directly and cover decision variants with input data and small fixtures. Replace external dependencies at their boundary. Keep one integration test per behavior that needs real subprocesses, Git, shell or protocol transport. Assert what the owner sees and leave private helpers unpatched.
 - No shims or migration, so Legion maintains one current path through the code.
 
 ## Release
@@ -51,19 +51,25 @@ Versions and the changelog are made by the release workflow. Task branches and p
 
 ## Tests
 
-Unit tests never call real `az`, `claude`, `codex`, `copilot`, winget or the network; the integration suite and the opt-in playground are the deliberate exceptions. Use the fakes in `tests/` and replace download functions.
+Unit tests and pytest cases marked `integration` use the fixture tools in `tests/` and replace download functions. They run without network access or real `az`, `claude`, `codex`, `copilot` or winget. The installed-client suite (`tests/integration/run.py`) and the opt-in playground deliberately use outside tools.
 
-Python uses uv only (Python >=3.12). The root `pyproject.toml` holds the tool settings, including standard-mode Pyright. Run the gate from the repository root. Extra arguments go to pytest.
+Python uses uv only (Python >=3.12). The root `pyproject.toml` holds the tool settings, including standard-mode Pyright. Run the gate from the repository root for lint, formatting checks, type checks and unit tests. Extra arguments can narrow the unit selection by path, node ID or `-k` expression.
 
 ```powershell
 uv run --no-project python tools/check.py
+```
+
+Run the process tests marked `integration` from the repository root with the same project environment. Set `LEGION_TEST_PWSH` to the absolute path to `pwsh`. On Windows the process tests also parse `install.ps1` with Windows PowerShell 5.1.
+
+```powershell
+uv run --project plugins/legion --frozen --extra mcp --group dev pytest -m integration
 ```
 
 Parallel worktrees each need their own `UV_PROJECT_ENVIRONMENT` (for example `.legion/temp/python/env-<lane>`): a shared environment's editable install can point at another worktree.
 
 The gate defaults `UV_PROJECT_ENVIRONMENT` to an absolute path under `.legion/temp/python/` outside the plugin cache and `LEGION_TEST_PWSH` to the absolute pwsh path. To override them, use absolute paths such as `(Join-Path $PWD '.legion/temp/python/env')` and `(Get-Command pwsh).Source`.
 
-CI runs the test gates on Windows, macOS and Linux; the bootstrap tests parse `install.ps1` with Windows PowerShell 5.1 on Windows. The test gate and the integration suite (`tests/integration/run.py`) are required checks.
+CI runs the unit gate on Windows, macOS and Linux for ordinary pull requests. The marked process tests and the installed-client suite run on all three systems after each merge to main. Both integration suites must pass on the release pull request's head commit.
 
 ## Not committed
 

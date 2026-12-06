@@ -638,6 +638,7 @@ def fake_cli(folder: Path, name: str, exit_code: int = 0) -> None:
         path.chmod(0o755)
 
 
+@pytest.mark.integration
 def test_detection_runs_the_declared_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_cli(tmp_path / "bin", "fourth-cli")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
@@ -648,6 +649,7 @@ def test_detection_runs_the_declared_check(tmp_path: Path, monkeypatch: pytest.M
     assert "space value" in version
 
 
+@pytest.mark.integration
 def test_a_failing_check_or_a_missing_command_is_not_installed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_cli(tmp_path / "bin", "fourth-cli", exit_code=7)
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
@@ -729,6 +731,7 @@ def test_the_verb_exits_with_the_installer_code(bench: Bench, monkeypatch: pytes
 # --- review fixes ---
 
 
+@pytest.mark.integration
 def test_execute_gives_the_child_the_terminal_streams(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     answer = tmp_path / "answer.txt"
     child = f"answer = input('proceed? '); open({str(answer)!r}, 'w').write(answer); raise SystemExit(3)"

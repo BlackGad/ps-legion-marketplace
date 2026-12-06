@@ -26,10 +26,14 @@ from legion.core import (
     _settings_io,
     _stop_event,
 )
+from legion.core._guardian_state import GuardianStateError
+from legion.core._run import RunResult
 from legion.core._lease_record import Lease, lease_path
 from legion.core._settings_models import Channel, PersonalisationSettings
 from legion.services.channels import _overseer
 from legion.services.dispatch import _journal
+from legion.services.guardians._sleep import sleep
+from legion.services.guardians._wake import wake
 from legion.services.repository import _lease, _repository
 
 GUARDIAN = "fixture"
@@ -38,17 +42,29 @@ TRANSFER_STOP = "legion: stopped for a Guardian transfer; it continues from the 
 
 
 @pytest.fixture
-def prepared(tmp_path: Path) -> tuple[Path, Path]:
+def prepared(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     home = tmp_path / "home"
     repo = tmp_path / "repo"
-    git = shutil.which("git")
-    assert git
-    subprocess.run([git, "init", "--quiet", str(repo)], check=True)
+    if request.node.get_closest_marker("integration"):
+        git = shutil.which("git")
+        assert git
+        subprocess.run([git, "init", "--quiet", str(repo)], check=True)
+    else:
+
+        def git_root(command: str, arguments: list[str]) -> RunResult:
+            assert command == "git"
+            assert arguments == ["--literal-pathspecs", "-C", arguments[2], "rev-parse", "--show-toplevel"]
+            return RunResult(exit_code=0, output=arguments[2] + "\n", error="", timed_out=False)
+
+        monkeypatch.setattr(_repository, "run_command", git_root)
     project = repo / _repository.PROJECT_FILE
     project.parent.mkdir(parents=True)
     project.write_text('{"schemaVersion":1}', encoding="utf-8")
     _home.create_guardian(home, GUARDIAN, "# Fixture\n")
-    _repository.write_guardian(repo, GUARDIAN)
+    if request.node.get_closest_marker("integration"):
+        _repository.write_guardian(repo, GUARDIAN)
+    else:
+        (repo / _repository.GUARDIAN_FILE).write_text(f"{GUARDIAN}\n", encoding="utf-8")
     fake = tmp_path / "tool.py"
     fake.write_text(
         "import json, os, subprocess, sys, time\n"
@@ -106,6 +122,7 @@ def guardian(home: Path, *arguments: str) -> int:
     return run(["--home", str(home), "guardian", *arguments])
 
 
+@pytest.mark.integration
 def test_sleep_stops_launch_and_descendants_and_removes_only_its_marker(prepared: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     home, repo = prepared
     with running_guardian(home, repo) as (launcher, child, launch_id):
@@ -120,37 +137,37 @@ def test_sleep_stops_launch_and_descendants_and_removes_only_its_marker(prepared
         assert list(_home.run_folder(home).glob("*.stop")) == [unrelated]
 
 
-def test_sleep_repeat_skips(prepared: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+def test_sleep_repeat_skips(prepared: tuple[Path, Path]) -> None:
     home, _ = prepared
     for _ in range(2):
-        assert guardian(home, "sleep", GUARDIAN) == 0
-        assert capsys.readouterr().out == f"skip: sleep {GUARDIAN} (already asleep)\n"
+        assert sleep(home, GUARDIAN, launch_id=None) == [f"skip: sleep {GUARDIAN} (already asleep)"]
 
 
 @pytest.mark.parametrize("claimed", [False, True])
-def test_sleep_refuses_active_dispatch_without_writing_stop_marker(prepared: tuple[Path, Path], capsys: pytest.CaptureFixture[str], claimed: bool) -> None:
+def test_sleep_refuses_active_dispatch_without_writing_stop_marker(prepared: tuple[Path, Path], claimed: bool) -> None:
     home, repo = prepared
-    with running_guardian(home, repo) as (launcher, _, launch_id):
+    launch_id = "a" * 32
+    with _stop_event.registered(home, account=("claude", ACCOUNT), launch_id=launch_id, guardian=GUARDIAN, repo=_overseer.repo_key(repo)):
         assert reserve(home, "active-dispatch", repo=repo, launch_id=launch_id)
         if claimed:
             runner = psutil.Process()
             assert _journal.claim(home, "active-dispatch", runner.pid, runner.create_time())
-        assert guardian(home, "sleep", GUARDIAN) == 1
-        assert capsys.readouterr().err == f"{GUARDIAN} has active dispatches (active-dispatch); wait for them, then run this again\n"
-        assert launcher.poll() is None
+        with pytest.raises(GuardianStateError, match=r"has active dispatches \(active-dispatch\); wait for them"):
+            sleep(home, GUARDIAN, launch_id=None)
         assert not _stop_event.stop_marker(home, launch_id).exists()
 
 
-def test_sleep_refuses_other_launch_id_and_leaves_replacement_running(prepared: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+def test_sleep_refuses_other_launch_id_and_leaves_replacement_running(prepared: tuple[Path, Path]) -> None:
     home, repo = prepared
-    with running_guardian(home, repo) as (launcher, child, launch_id):
-        assert guardian(home, "sleep", GUARDIAN, "--launch-id", "f" * 32) == 1
-        assert capsys.readouterr().err == f"{GUARDIAN} is awake in {_overseer.repo_key(repo)} with launch {launch_id}; check legion status and use that launch id\n"
-        assert launcher.poll() is None
-        assert _stop_event.still_running(child)
+    launch_id = "a" * 32
+    with _stop_event.registered(home, account=("claude", ACCOUNT), launch_id=launch_id, guardian=GUARDIAN, repo=_overseer.repo_key(repo)):
+        with pytest.raises(GuardianStateError) as error:
+            sleep(home, GUARDIAN, launch_id="f" * 32)
+        assert str(error.value) == f"{GUARDIAN} is awake in {_overseer.repo_key(repo)} with launch {launch_id}; check legion status and use that launch id"
         assert not list(_home.run_folder(home).glob("*.stop"))
 
 
+@pytest.mark.integration
 def test_sleep_refuses_when_run_inside_the_target_launch(prepared: tuple[Path, Path]) -> None:
     home, repo = prepared
     (repo / "try-self-stop").touch()
@@ -170,17 +187,15 @@ def test_wake_refuses_console_only_when_no_terminal(prepared: tuple[Path, Path],
     assert not list(_stop_event.awake_launches(home))
 
 
-def test_wake_repeat_skips_and_refuses_awake_elsewhere(prepared: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+def test_wake_repeat_skips_and_refuses_awake_elsewhere(prepared: tuple[Path, Path]) -> None:
     home, repo = prepared
     other = repo.with_name("other")
-    git = shutil.which("git")
-    assert git
-    subprocess.run([git, "init", "--quiet", str(other)], check=True)
-    with running_guardian(home, repo):
-        assert guardian(home, "wake", GUARDIAN, str(repo)) == 0
-        assert capsys.readouterr().out == f"skip: wake {GUARDIAN} (already awake in {repo})\n"
-        assert guardian(home, "wake", GUARDIAN, str(other)) == 1
-        assert capsys.readouterr().err == f"{GUARDIAN} is awake in {_overseer.repo_key(repo)}; close it first\n"
+    other.mkdir()
+    with _stop_event.registered(home, account=("claude", ACCOUNT), launch_id="a" * 32, guardian=GUARDIAN, repo=_overseer.repo_key(repo)):
+        assert wake(home, GUARDIAN, repo, account=None, report=None) == [f"skip: wake {GUARDIAN} (already awake in {repo})"]
+        with pytest.raises(GuardianStateError, match="close it first") as error:
+            wake(home, GUARDIAN, other, account=None, report=None)
+        assert str(error.value) == f"{GUARDIAN} is awake in {_overseer.repo_key(repo)}; close it first"
 
 
 @pytest.mark.parametrize("update", ["worker", "global"])
@@ -198,6 +213,7 @@ def test_sleep_and_wake_refuse_while_update_runs(prepared: tuple[Path, Path], ca
     assert not list(folder.glob("*.stop"))
 
 
+@pytest.mark.integration
 def test_sleep_refuses_two_live_launches(prepared: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     home, repo = prepared
     with running_guardian(home, repo) as (_, _, actual):
@@ -211,6 +227,7 @@ def test_sleep_refuses_two_live_launches(prepared: tuple[Path, Path], capsys: py
             assert not list(_home.run_folder(home).glob("*.stop"))
 
 
+@pytest.mark.integration
 def test_sleep_leaves_unrelated_members_running(prepared: tuple[Path, Path]) -> None:
     home, repo = prepared
     script = (
@@ -246,6 +263,7 @@ def connect(home: Path) -> Path:
     return folder
 
 
+@pytest.mark.integration
 def test_sleep_timeout_names_survivor(prepared: tuple[Path, Path], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     home, repo = prepared
     monkeypatch.setenv("LEGION_SLEEP_TIMEOUT", "3")
@@ -264,6 +282,7 @@ def test_sleep_timeout_names_survivor(prepared: tuple[Path, Path], capsys: pytes
             receiver.terminate()
 
 
+@pytest.mark.integration
 def test_sleep_launcher_exits_between_capture_and_marker(prepared: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home, repo = prepared
     with running_guardian(home, repo) as (launcher, _, launch_id):
@@ -282,22 +301,19 @@ def test_sleep_launcher_exits_between_capture_and_marker(prepared: tuple[Path, P
         assert not marker.exists()
 
 
-def test_sleep_refuses_when_process_inspection_is_denied(prepared: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_sleep_refuses_when_process_inspection_is_denied(prepared: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     home, repo = prepared
-    with running_guardian(home, repo) as (launcher, _, launch_id):
-        (registration,) = _stop_event.registrations(home)
-        pid = registration[0].pid
-        children = psutil.Process.children
+    launch_id = "a" * 32
+    pid = os.getpid()
 
-        def denied(process: psutil.Process, recursive: bool = False) -> list[psutil.Process]:
-            if process.pid == pid:
-                raise psutil.AccessDenied(pid)
-            return children(process, recursive=recursive)
+    def denied(process: psutil.Process, recursive: bool = False) -> list[psutil.Process]:
+        assert recursive
+        raise psutil.AccessDenied(process.pid)
 
+    with _stop_event.registered(home, account=("claude", ACCOUNT), launch_id=launch_id, guardian=GUARDIAN, repo=_overseer.repo_key(repo)):
         monkeypatch.setattr(psutil.Process, "children", denied)
-        assert guardian(home, "sleep", GUARDIAN, "--launch-id", launch_id) == 1
-        assert capsys.readouterr().err == f"cannot inspect {pid}; run this again\n"
-        assert launcher.poll() is None
+        with pytest.raises(GuardianStateError, match=f"cannot inspect {pid}; run this again"):
+            sleep(home, GUARDIAN, launch_id=launch_id)
         assert not list(_home.run_folder(home).glob("*.stop"))
 
 
@@ -407,6 +423,7 @@ def test_wake_terminal_handoff_is_not_a_lease(prepared: tuple[Path, Path], capsy
 
 
 @pytest.mark.parametrize("competing_start", [False, True])
+@pytest.mark.integration
 def test_wake_detached_child_uses_admission_and_confirms_its_own_lease(prepared: tuple[Path, Path], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, competing_start: bool) -> None:
     home, original = prepared
     # The repository component is a literal part of the terminal payload.
@@ -473,6 +490,7 @@ def test_wake_detached_child_uses_admission_and_confirms_its_own_lease(prepared:
                 process.wait(timeout=5)
 
 
+@pytest.mark.integration
 def test_two_admissions_through_path_aliases_admit_one(prepared: tuple[Path, Path]) -> None:
     home, repo = prepared
     (repo / "alias").mkdir()

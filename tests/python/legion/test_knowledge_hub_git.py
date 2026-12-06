@@ -25,6 +25,7 @@ def isolated_git(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("EMAIL", raising=False)
 
 
+@pytest.mark.integration
 @needs_git
 def test_a_new_hub_becomes_a_repository_with_one_commit(tmp_path: Path) -> None:
     lines: list[str] = []
@@ -38,6 +39,7 @@ def test_a_new_hub_becomes_a_repository_with_one_commit(tmp_path: Path) -> None:
     assert subprocess.run([GIT, "-C", str(hub), "config", "--global", "user.name"], capture_output=True, text=True, check=False).stdout == ""
 
 
+@pytest.mark.integration
 @needs_git
 def test_a_configured_identity_is_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = tmp_path / "global-config"
@@ -48,6 +50,7 @@ def test_a_configured_identity_is_used(tmp_path: Path, monkeypatch: pytest.Monke
     assert author == "Owner <owner@example.com>"
 
 
+@pytest.mark.integration
 @needs_git
 def test_an_existing_hub_that_is_not_a_repository_is_adopted_once(tmp_path: Path) -> None:
     hub = tmp_path / ".legion/knowledge/topics"
@@ -60,6 +63,7 @@ def test_an_existing_hub_that_is_not_a_repository_is_adopted_once(tmp_path: Path
     assert "skip: knowledge hub git repository (already done)" in again
 
 
+@pytest.mark.integration
 @needs_git
 def test_an_existing_repository_with_a_commit_is_left_alone(tmp_path: Path) -> None:
     _knowledge_hub.initialize(tmp_path, [])
@@ -71,6 +75,7 @@ def test_an_existing_repository_with_a_commit_is_left_alone(tmp_path: Path) -> N
     assert len(commits(hub)) == 1
 
 
+@pytest.mark.integration
 @needs_git
 def test_a_repository_without_a_commit_gets_its_first_commit(tmp_path: Path) -> None:
     hub = tmp_path / ".legion/knowledge"
@@ -80,6 +85,7 @@ def test_a_repository_without_a_commit_gets_its_first_commit(tmp_path: Path) -> 
     assert len(commits(hub)) == 1
 
 
+@pytest.mark.integration
 @needs_git
 def test_adopting_keeps_an_existing_gitignore(tmp_path: Path) -> None:
     hub = tmp_path / ".legion/knowledge"
@@ -89,6 +95,7 @@ def test_adopting_keeps_an_existing_gitignore(tmp_path: Path) -> None:
     assert (hub / ".gitignore").read_text(encoding="utf-8") == "*.tmp\n.sessions/\n"
 
 
+@pytest.mark.integration
 @needs_git
 def test_a_hub_inside_a_parent_repository_gets_its_own_repository(tmp_path: Path) -> None:
     subprocess.run([GIT, "init", str(tmp_path)], capture_output=True, check=True)

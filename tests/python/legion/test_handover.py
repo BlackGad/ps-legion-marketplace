@@ -1,9 +1,11 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import TextIO
 
 import pytest
 from app_fakes import make_link
@@ -19,14 +21,14 @@ def test_purge_retries_after_a_locked_file(tmp_path: Path, monkeypatch: pytest.M
     file = tmp_path / "locked"
     file.touch()
     pauses: list[int] = []
-    remove = _handover._remove
+    unlink = Path.unlink
 
-    def remove_after_pause(path: Path) -> None:
-        if not pauses:
+    def unlink_after_pause(path: Path, missing_ok: bool = False) -> None:
+        if path == file and not pauses:
             raise PermissionError("file is locked")
-        remove(path)
+        unlink(path, missing_ok=missing_ok)
 
-    monkeypatch.setattr(_handover, "_remove", remove_after_pause)
+    monkeypatch.setattr(Path, "unlink", unlink_after_pause)
     monkeypatch.setattr(_handover.time, "sleep", pauses.append)
     _handover.purge_folder(file)
     assert pauses == [1]
@@ -40,11 +42,7 @@ def test_cleanup_only_purge_spares_link_targets(tmp_path: Path, root_link: bool)
     outside.mkdir()
     (outside / "keep.txt").write_text("owner", encoding="utf-8")
     make_link(legion if root_link else legion / "configuration/link", outside)
-    code = "import sys; from pathlib import Path; from legion.services.installation import _handover; _handover.start([], [], purge=[Path(sys.argv[1])], log=None)"
-    subprocess.run([sys.executable, "-c", code, str(legion)], check=True, timeout=60)
-    deadline = time.monotonic() + 60
-    while os.path.lexists(legion) and time.monotonic() < deadline:
-        time.sleep(0.5)
+    _handover.purge_folder(legion)
     assert not os.path.lexists(legion)
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "owner"
 
@@ -78,73 +76,84 @@ def test_cleanup_only_purge_starts_when_it_cannot_create_the_log(tmp_path: Path,
 
 
 @pytest.mark.parametrize(("exit_code", "purge"), [(0, False), (2, False), (0, True), (2, True), (None, True), ("missing", True)])
-def test_uv_handover_waits_for_exit_logs_the_result_and_cleans_up(tmp_path: Path, exit_code: int | str | None, purge: bool, monkeypatch: pytest.MonkeyPatch) -> None:
-    folder = tmp_path / "constraints %PATH%"
-    folder.mkdir()
+def test_handover_result_controls_purge(tmp_path: Path, exit_code: int | str | None, purge: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    purge_root = tmp_path / ".legion"
+    log = tmp_path / _uv_tool.HANDOVER_LOG
+    log.parent.mkdir(parents=True)
     stop = tmp_path / "stop"
     stop.touch()
-    log = tmp_path / ".legion/temp/uv-tool.log"
+    command = ["fake-uv", "legion[mcp] & 100% !x!"]
+
+    def run(arguments: list[str], *, stdout: TextIO, stderr: TextIO, **_options: object) -> subprocess.CompletedProcess[bytes]:
+        assert arguments == command
+        assert stdout is stderr
+        if exit_code == "missing":
+            raise FileNotFoundError("uv is missing")
+        assert isinstance(exit_code, int)
+        print("uv output", file=stdout)
+        print("uv error", file=stderr)
+        return subprocess.CompletedProcess(arguments, exit_code)
+
+    pids = [os.getpid()] if exit_code is None else []
+    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([pids, 0, [str(stop)], [str(purge_root)] if purge else [], command, str(log), None, 0])])
+    monkeypatch.setattr(subprocess, "run", run)
+    assert _handover.main() == (exit_code if isinstance(exit_code, int) else 1)
+    assert not stop.exists()
+    assert purge_root.exists() is (not purge or exit_code != 0)
+    monkeypatch.setattr(shutil, "which", lambda _command: None)
+    assert any("Legion handover failed" in line and str(log) in line for line in status(tmp_path, tmp_path).warnings) is (exit_code != 0)
+    if purge_root.exists():
+        output = log.read_text(encoding="utf-8")
+        if exit_code is None:
+            assert "Timed out waiting for the legion command to exit" in output
+        elif exit_code == "missing":
+            assert "legion handover failed: uv is missing" in output
+        else:
+            assert "uv output" in output
+            assert "uv error" in output
+            assert f"exited {exit_code}" in output
+        assert (_handover.FAILURE_PREFIX in output) is (exit_code != 0)
+
+
+@pytest.mark.integration
+def test_uv_handover_waits_for_exit_before_running_uv(tmp_path: Path) -> None:
+    folder = tmp_path / "constraints %PATH%"
+    folder.mkdir()
+    log = tmp_path / "uv.log"
     ready = tmp_path / "ready"
-    purge_root = log.parent.parent
     result_file = tmp_path / "uv ran"
-    code = """import sys
+    code = """
+import sys
 from pathlib import Path
 from legion.services.installation import _handover
-log, folder, stop, ready, result_file = map(Path, sys.argv[1:6])
-command = [
-    sys.executable, "-c",
-    "import sys; from pathlib import Path; Path(sys.argv[2]).write_text(sys.argv[3]); "
-    "print('uv output', flush=True); print('uv error', file=sys.stderr, end=''); sys.exit(int(sys.argv[1]))",
-    sys.argv[6], str(result_file), "legion[mcp] & 100% !x!",
-]
-if sys.argv[6] == "None":
-    _handover.UV_WAIT_SECONDS = 3
-if sys.argv[6] == "missing":
-    command = [str(folder / "missing-uv")]
-_handover.start(command, [folder, stop], purge=[log.parent.parent] if sys.argv[7] == "True" else [], log=log)
+log, folder, ready, result_file = map(Path, sys.argv[1:])
+command = [sys.executable, "-c", "import sys; from pathlib import Path; Path(sys.argv[1]).write_text(sys.argv[2]); print('uv output')", str(result_file), "legion[mcp] & 100% !x!"]
+_handover.start(command, [folder], purge=[], log=log)
 ready.touch()
 sys.stdin.read()
 """
-    with subprocess.Popen([sys.executable, "-c", code, str(log), str(folder), str(stop), str(ready), str(result_file), str(exit_code), str(purge)], stdin=subprocess.PIPE) as parent:
+    command = [sys.executable, "-c", code, str(log), str(folder), str(ready), str(result_file)]
+    environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=environment) as parent:
         try:
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 30
             while not ready.exists() and parent.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.05)
-            assert ready.exists()
-            time.sleep(1.5)
-            assert folder.is_dir()
-            assert stop.is_file()
-            assert "uv output" not in log.read_text(encoding="utf-8")
-            if exit_code is None:
-                deadline = time.monotonic() + 10
-                while (folder.exists() or stop.exists()) and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                assert not folder.exists()
-                assert not stop.exists()
-                assert parent.poll() is None
+            if not ready.exists():
+                _, errors = parent.communicate(timeout=30)
+                pytest.fail(f"Handover parent did not report readiness: {errors.decode(errors='replace')}")
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                assert folder.is_dir()
+                assert not result_file.exists()
+                time.sleep(0.05)
         finally:
-            parent.communicate(timeout=10)
-    deadline = time.monotonic() + 10
-    while (folder.exists() or stop.exists() or (purge and exit_code == 0 and purge_root.exists())) and time.monotonic() < deadline:
+            if parent.poll() is None:
+                parent.communicate(timeout=30)
+    deadline = time.monotonic() + 30
+    while folder.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not folder.exists()
-    assert not stop.exists()
-    assert purge_root.exists() is (not purge or exit_code != 0)
-    if isinstance(exit_code, int):
-        assert result_file.read_text() == "legion[mcp] & 100% !x!"
-    if not purge_root.exists():
-        return
-    output = log.read_text(encoding="utf-8")
-    if exit_code is None:
-        assert "Timed out waiting for the legion command to exit" in output
-        assert "uv output" not in output
-    elif exit_code == "missing":
-        assert "legion handover failed:" in output
-        assert not result_file.exists()
-    else:
-        assert "uv output" in output
-        assert "uv error" in output
-        assert f"exited {exit_code}" in output
-    monkeypatch.setattr(_uv_tool, "find_uv", lambda: None)
-    warnings = status(tmp_path, tmp_path).warnings
-    assert any("Legion handover failed" in line and str(log) in line for line in warnings) is (exit_code != 0)
+    assert result_file.read_text(encoding="utf-8") == "legion[mcp] & 100% !x!"
+    assert "uv output" in log.read_text(encoding="utf-8")
+    assert _handover.FAILURE_PREFIX not in log.read_text(encoding="utf-8")

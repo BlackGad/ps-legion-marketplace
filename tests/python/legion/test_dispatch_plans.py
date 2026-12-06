@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.integration
+
 SKILLS = Path(__file__).resolve().parents[3] / "plugins" / "legion" / "skills"
 SENTINEL = "LEGION_PLAN_PARENT_SENTINEL"
 

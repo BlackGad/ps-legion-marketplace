@@ -26,17 +26,28 @@ def git(repo: Path, *args: str) -> str:
     return result.output.strip()
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    path = tmp_path / "code repo"
+@pytest.fixture(scope="session")
+def code_repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    # Build the owner's repository once per run; each test copies it instead of repeating init and commit.
+    path = tmp_path_factory.mktemp("code-repo-template") / "code repo"
     path.mkdir()
-    git(path, "init", "--quiet")
-    git(path, "config", "user.name", "Fixture Owner")
-    git(path, "config", "user.email", "fixture@example.invalid")
-    (path / "AGENTS.md").write_text("owner rules\n", encoding="utf-8")
-    (path / ".gitignore").write_text("existing/\n", encoding="utf-8")
-    git(path, "add", ".")
-    git(path, "commit", "--quiet", "-m", "Fixture")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("GIT_CONFIG_GLOBAL", str(path.parent / "gitconfig"))
+        patch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        git(path, "init", "--quiet")
+        git(path, "config", "user.name", "Fixture Owner")
+        git(path, "config", "user.email", "fixture@example.invalid")
+        (path / "AGENTS.md").write_text("owner rules\n", encoding="utf-8")
+        (path / ".gitignore").write_text("existing/\n", encoding="utf-8")
+        git(path, "add", ".")
+        git(path, "commit", "--quiet", "-m", "Fixture")
+    return path
+
+
+@pytest.fixture
+def repo(tmp_path: Path, code_repo_template: Path) -> Path:
+    path = tmp_path / "code repo"
+    shutil.copytree(code_repo_template, path)
     return path
 
 
@@ -58,6 +69,7 @@ def test_guardian_creation_is_exclusive(tmp_path: Path) -> None:
     assert not (tmp_path / ".legion/configuration").exists()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", MODES)
 def test_guardian_assignment_stays_out_of_git(repo: Path, tmp_path: Path, mode: Literal["private", "shared"]) -> None:
     setup(repo, mode)
@@ -80,6 +92,7 @@ def test_guardian_assignment_stays_out_of_git(repo: Path, tmp_path: Path, mode: 
     assert _repository.write_guardian(repo, "my-guardian") == ["skip: guardian ignore (already done)"]
 
 
+@pytest.mark.integration
 def test_guardian_assignment_follows_a_copy_but_stays_out_of_a_clone(repo: Path, tmp_path: Path) -> None:
     setup(repo, "shared")
     _home.create_guardian(tmp_path, "my-guardian", "# My Guardian\n")
@@ -93,6 +106,7 @@ def test_guardian_assignment_follows_a_copy_but_stays_out_of_a_clone(repo: Path,
     assert _repository.read_guardian(copied, tmp_path) is None
 
 
+@pytest.mark.integration
 def test_assignment_reads_raw_ids_and_refuses_to_overwrite(repo: Path) -> None:
     setup(repo)
     assert _repository.read_assignment(repo) == _repository.Assignment(None, False)
@@ -109,6 +123,7 @@ def test_assignment_reads_raw_ids_and_refuses_to_overwrite(repo: Path) -> None:
     assert _repository.read_assignment(repo) == _repository.Assignment(None, False)
 
 
+@pytest.mark.integration
 def test_linked_worktrees_share_a_guardian_exclude_rule(repo: Path, tmp_path: Path) -> None:
     setup(repo, "shared")
     worktrees = [tmp_path / name for name in ("first", "second")]
@@ -120,6 +135,7 @@ def test_linked_worktrees_share_a_guardian_exclude_rule(repo: Path, tmp_path: Pa
     assert exclude.read_text(encoding="utf-8").splitlines().count(".legion/guardian") == 1
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("mode", "tracked_in"), [("shared", "code"), ("private", "legion"), ("private", "code")])
 def test_guardian_assignment_refuses_a_tracked_file(repo: Path, tmp_path: Path, mode: Literal["private", "shared"], tracked_in: str) -> None:
     setup(repo, mode)
@@ -142,6 +158,7 @@ def test_guardian_assignment_refuses_a_tracked_file(repo: Path, tmp_path: Path, 
     assert assignment.read_text(encoding="utf-8") == "committed-guardian\n"
 
 
+@pytest.mark.integration
 def test_guardian_assignment_refuses_a_malformed_id_in_one_line(repo: Path, tmp_path: Path) -> None:
     setup(repo, "shared")
     assignment = repo / ".legion/guardian"
@@ -151,6 +168,7 @@ def test_guardian_assignment_refuses_a_malformed_id_in_one_line(repo: Path, tmp_
     assert str(error.value).splitlines() == [r".legion/guardian: Guardian id 'Bad\nextra' must match ^[a-z][a-z0-9-]*$"]
 
 
+@pytest.mark.integration
 def test_guardian_assignment_refuses_a_linked_legion_folder(repo: Path, tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -166,6 +184,7 @@ def test_guardian_assignment_refuses_a_linked_legion_folder(repo: Path, tmp_path
     assert list(outside.iterdir()) == []
 
 
+@pytest.mark.integration
 def test_setup_handoff_rewrite_keeps_git_diff_small(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     template_dir = Path("skills/legion-repository/references")
     shutil.copytree(_repository.PLUGIN_ROOT / template_dir, tmp_path / template_dir)
@@ -186,6 +205,7 @@ def test_setup_handoff_rewrite_keeps_git_diff_small(repo: Path, tmp_path: Path, 
     assert git(repo, "show", "--format=", "--numstat", "HEAD", "--", relative) == f"1\t1\t{relative}"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", MODES)
 def test_fresh_and_repeat(repo: Path, mode: Literal["private", "shared"]) -> None:
     before = git(repo, "rev-parse", "HEAD")
@@ -232,6 +252,7 @@ def test_fresh_and_repeat(repo: Path, mode: Literal["private", "shared"]) -> Non
     assert git(owner, "status", "--porcelain") == ""
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("agents", "claude", "requested", "expected"),
     [
@@ -255,6 +276,7 @@ def test_rules_choice(repo: Path, agents: Optional[str], claude: Optional[str], 
     assert "## legion orchestration" in (repo / expected).read_text(encoding="utf-8")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("case", "message"), [("ambiguous", "choose --rules-file"), ("none", "Shared needs a rules file"), ("outside", "inside the repository")])
 def test_rules_refusal(repo: Path, case: str, message: str) -> None:
     if case == "ambiguous":
@@ -267,12 +289,14 @@ def test_rules_refusal(repo: Path, case: str, message: str) -> None:
     assert snapshot(repo) == tree
 
 
+@pytest.mark.integration
 def test_private_without_rules(repo: Path) -> None:
     (repo / "AGENTS.md").unlink()
     setup(repo)
     assert "Rules file: none" in (repo / ".legion/configuration/workflow.md").read_text(encoding="utf-8")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", MODES)
 def test_preserves_existing_and_owner_edits(repo: Path, mode: Literal["private", "shared"]) -> None:
     legion = repo / ".legion"
@@ -297,6 +321,7 @@ def test_preserves_existing_and_owner_edits(repo: Path, mode: Literal["private",
     assert git(owner, "diff", "--name-only")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("kind", ["deleted", "staged-deleted", "renamed", "partial-stage"])
 def test_pending_setup_refusal(repo: Path, mode: Literal["private", "shared"], kind: str) -> None:
@@ -322,6 +347,7 @@ def test_pending_setup_refusal(repo: Path, mode: Literal["private", "shared"], k
     assert git(owner, "rev-parse", "HEAD") == head
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("name", ["AGENTS.md", ".gitignore"])
 def test_uncommitted_write_destination(repo: Path, name: str) -> None:
     (repo / name).write_text("owner edits", encoding="utf-8")
@@ -331,6 +357,7 @@ def test_uncommitted_write_destination(repo: Path, name: str) -> None:
     assert snapshot(repo) == tree
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", MODES)
 def test_partial_setup_and_unrelated_files(repo: Path, mode: Literal["private", "shared"]) -> None:
     setup(repo, mode)
@@ -349,6 +376,7 @@ def test_partial_setup_and_unrelated_files(repo: Path, mode: Literal["private", 
     assert "scripts/mine.ps1" not in git(owner, "ls-files")
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("gate", [None, "echo first", "Get-Item -LiteralPath ./missing-for-gate"])
 def test_gate_index_and_workflow(repo: Path, gate: Optional[str]) -> None:
     lines = setup(repo, gate=gate)
@@ -364,6 +392,7 @@ def test_gate_index_and_workflow(repo: Path, gate: Optional[str]) -> None:
         assert script == f"# Gate for this repository: one command, run after each task.\n$ErrorActionPreference = 'Stop'\n{gate}\nexit $LASTEXITCODE\n"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("edited", "requested", "quoted"), [(False, None, False), (False, "echo first", True), (True, "echo second", False), (True, None, False)])
 def test_rebuilt_index_does_not_parse_gate(repo: Path, edited: bool, requested: Optional[str], quoted: bool) -> None:
     setup(repo, "shared", "echo first")
@@ -385,6 +414,7 @@ def test_rebuilt_index_does_not_parse_gate(repo: Path, edited: bool, requested: 
         assert "skip: .legion/scripts/check-task.ps1 (already done)" in lines
 
 
+@pytest.mark.integration
 def test_changed_gate_repeat(repo: Path) -> None:
     setup(repo, gate="echo first")
     tree = snapshot(repo)
@@ -395,6 +425,7 @@ def test_changed_gate_repeat(repo: Path) -> None:
     assert snapshot(repo) == tree
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("pointer", [False, True])
 def test_private_history_and_nested_start(repo: Path, tmp_path: Path, pointer: bool) -> None:
     legion = repo / ".legion"
@@ -415,6 +446,7 @@ def test_private_history_and_nested_start(repo: Path, tmp_path: Path, pointer: b
         setup(repo, "shared")
 
 
+@pytest.mark.integration
 def test_private_refuses_shared(repo: Path) -> None:
     setup(repo, "shared")
     tree = snapshot(repo)
@@ -423,6 +455,7 @@ def test_private_refuses_shared(repo: Path) -> None:
     assert snapshot(repo) == tree
 
 
+@pytest.mark.integration
 def test_nested_private_root_finds_code_toplevel(repo: Path) -> None:
     nested = repo / "subfolder/.legion"
     nested.mkdir(parents=True)
@@ -433,6 +466,7 @@ def test_nested_private_root_finds_code_toplevel(repo: Path) -> None:
     assert not (nested / ".legion").exists()
 
 
+@pytest.mark.integration
 def test_private_root_without_code_git_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     nested = tmp_path / "plain/.legion"
@@ -444,6 +478,7 @@ def test_private_root_without_code_git_refuses(tmp_path: Path, monkeypatch: pyte
     assert snapshot(tmp_path) == tree
 
 
+@pytest.mark.integration
 def test_linked_worktree_exclude(repo: Path, tmp_path: Path) -> None:
     lane = tmp_path / "lane"
     git(repo, "worktree", "add", "--quiet", "--detach", str(lane), "HEAD")
@@ -454,6 +489,7 @@ def test_linked_worktree_exclude(repo: Path, tmp_path: Path) -> None:
     assert git(lane, "status", "--porcelain") == ""
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("name", [".legion", ".legion/docs", ".legion/state", ".legion/configuration", "rules", ".git/info"])
 def test_directory_link_refused_before_writes(repo: Path, tmp_path: Path, name: str) -> None:
     outside = tmp_path / "outside"
@@ -480,6 +516,7 @@ def test_directory_link_refused_before_writes(repo: Path, tmp_path: Path, name: 
             link.unlink()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("name", "mode"), [(".gitignore", "shared"), (".legion/.gitignore", "private"), ("RULES.md", "shared"), (".git/info/exclude", "private")])
 def test_file_link_refused(repo: Path, tmp_path: Path, name: str, mode: Literal["private", "shared"]) -> None:
     target = tmp_path / "target"
@@ -498,6 +535,7 @@ def test_file_link_refused(repo: Path, tmp_path: Path, name: str, mode: Literal[
     assert target.read_text(encoding="utf-8") == "keep"
 
 
+@pytest.mark.integration
 def test_failed_commit_recovery_and_literal_name(repo: Path) -> None:
     hook = repo / ".git/hooks/pre-commit"
     hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
@@ -509,12 +547,14 @@ def test_failed_commit_recovery_and_literal_name(repo: Path) -> None:
     assert git(repo, "status", "--porcelain") == ""
 
 
+@pytest.mark.integration
 def test_hidden_untracked_files(repo: Path) -> None:
     git(repo, "config", "status.showUntrackedFiles", "no")
     setup(repo, "shared")
     assert ".legion/state/handoff.md" in git(repo, "ls-files")
 
 
+@pytest.mark.integration
 def test_invalid_project(repo: Path) -> None:
     project = repo / ".legion/configuration/project.json"
     project.parent.mkdir(parents=True)
@@ -523,6 +563,7 @@ def test_invalid_project(repo: Path) -> None:
         setup(repo)
 
 
+@pytest.mark.integration
 def test_cli_usage_and_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     runner = CliRunner()
@@ -534,6 +575,7 @@ def test_cli_usage_and_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert invalid.exit_code == 2
 
 
+@pytest.mark.integration
 def test_cli_default_cwd_and_case_insensitive_mode(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(repo)
     result = CliRunner().invoke(main, ["repository", "setup", "--mode", "SHARED", "--gate", "echo gate", "--rules-file", "AGENTS.md"])
@@ -541,6 +583,7 @@ def test_cli_default_cwd_and_case_insensitive_mode(repo: Path, monkeypatch: pyte
     assert result.stdout.endswith("prepared: Shared orchestration\n")
 
 
+@pytest.mark.integration
 def test_git_calls_use_literal_status(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
 
@@ -556,6 +599,7 @@ def test_git_calls_use_literal_status(repo: Path, monkeypatch: pytest.MonkeyPatc
     assert not any("--path-format" in arg for args in calls for arg in args)
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(os.name == "nt", reason="Git root trailing spaces require a case-sensitive filesystem")
 def test_repository_name_trailing_space_keeps_sibling_heads(tmp_path: Path) -> None:
     plain = tmp_path / "project"
@@ -575,6 +619,7 @@ def test_repository_name_trailing_space_keeps_sibling_heads(tmp_path: Path) -> N
     assert git(spaced, "rev-parse", "HEAD") != spaced_head
 
 
+@pytest.mark.integration
 def test_shared_refuses_ignored_scaffold_before_writing(repo: Path) -> None:
     (repo / ".gitignore").write_text("existing/\n.legion/\n", encoding="utf-8")
     git(repo, "add", ".gitignore")
@@ -586,6 +631,7 @@ def test_shared_refuses_ignored_scaffold_before_writing(repo: Path) -> None:
     assert not (repo / ".legion").exists()
 
 
+@pytest.mark.integration
 def test_existing_directory_at_file_destination_is_refused(repo: Path) -> None:
     handoff = repo / ".legion/state/handoff.md"
     handoff.mkdir(parents=True)
@@ -598,6 +644,7 @@ def test_existing_directory_at_file_destination_is_refused(repo: Path) -> None:
     assert (handoff / "notes.txt").read_text(encoding="utf-8") == "owner notes"
 
 
+@pytest.mark.integration
 def test_private_refuses_linked_git_directory(repo: Path, tmp_path: Path) -> None:
     other = tmp_path / "other"
     other.mkdir()
@@ -624,6 +671,7 @@ def test_private_refuses_linked_git_directory(repo: Path, tmp_path: Path) -> Non
         link.rmdir() if sys.platform == "win32" else link.unlink()
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows repository names are case insensitive")
 def test_uppercase_private_root_finds_code_repository(repo: Path) -> None:
     setup(repo)
@@ -637,6 +685,7 @@ def test_uppercase_private_root_finds_code_repository(repo: Path) -> None:
     assert not (upper / ".legion").exists()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("name", ["handoff-template.md", "scripts-index-template.md"])
 def test_missing_required_template_refuses_before_writes(repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str) -> None:
     references = tmp_path / "skills/legion-repository/references"
@@ -653,6 +702,7 @@ def test_missing_required_template_refuses_before_writes(repo: Path, monkeypatch
     assert not (repo / ".legion").exists()
 
 
+@pytest.mark.integration
 def test_malformed_index_template_refuses_before_writes(repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     references = tmp_path / "skills/legion-repository/references"
     shutil.copytree(_repository.PLUGIN_ROOT / "skills/legion-repository/references", references)

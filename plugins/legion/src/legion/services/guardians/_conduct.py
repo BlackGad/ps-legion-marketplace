@@ -316,7 +316,7 @@ def _commands(brief: Brief) -> dict[str, str]:
     return {name: shlex.join(argv) for name, argv in commands.items()}
 
 
-def _render_task(brief: Brief) -> str:
+def render_task(brief: Brief) -> str:
     template = PLUGIN_ROOT / "skills/legion-overseer/references/conductor.md"
     try:
         return template.read_text(encoding="utf-8").format_map(_commands(brief))
@@ -444,7 +444,7 @@ def conduct(home: Path, brief_path: Path, account: str, operation: Operation, *,
             return ["skip: conductor dispatch (already done)"]
         try:
             with output:
-                output.write(_render_task(brief))
+                output.write(render_task(brief))
         except (ConductError, OSError):
             task.unlink(missing_ok=True)
             raise

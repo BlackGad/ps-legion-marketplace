@@ -29,6 +29,7 @@ from legion.core import (
 )
 from legion.core._apply import Plan, Step, apply
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
+from legion.core._settings_models import Channel
 from legion.services.channels import _channel, _overseer
 from legion.services.channels._overseer import HANDOFF, RESULT
 from legion.services.installation import _uv_tool
@@ -257,6 +258,10 @@ def _write_result(repo: Path, line: str, details: str = "") -> None:
             time.sleep(0.025)
 
 
+def failure_recipients(rows: Sequence[Channel], saved_channels: Sequence[str], guardian: str) -> list[Channel]:
+    return [row for row in rows if row.id in saved_channels and row.guardian == guardian and row.kind == "telegram"]
+
+
 def _report_failure(home: Path, repo: Path, channels: list[str], guardian: str, line: str, details: str = "") -> None:
     with suppress(OSError, ValueError):
         _write_result(repo, line, details)
@@ -266,16 +271,15 @@ def _report_failure(home: Path, repo: Path, channels: list[str], guardian: str, 
     except _settings_io.SettingsError:
         failed = 1
     else:
-        for channel in settings.channels:
-            if channel.id in channels and channel.guardian == guardian and channel.kind == "telegram":
-                try:
-                    with _run.bound_commands(_lifecycle.update_timeout(TELEGRAM_SECONDS)):
-                        result = _run.run_command(sys.executable, ["-m", "legion.cli", "--home", str(home), "telegram", "send", "--channel", channel.id, "--chat", channel.target, "--text", line])
-                except (OSError, ValueError, _run.CommandTimeoutError):
-                    failed += 1
-                else:
-                    sent += result.exit_code == 0
-                    failed += result.exit_code != 0
+        for channel in failure_recipients(settings.channels, channels, guardian):
+            try:
+                with _run.bound_commands(_lifecycle.update_timeout(TELEGRAM_SECONDS)):
+                    result = _run.run_command(sys.executable, ["-m", "legion.cli", "--home", str(home), "telegram", "send", "--channel", channel.id, "--chat", channel.target, "--text", line])
+            except (OSError, ValueError, _run.CommandTimeoutError):
+                failed += 1
+            else:
+                sent += result.exit_code == 0
+                failed += result.exit_code != 0
     outcomes = []
     if sent:
         outcomes.append(f"Telegram fallback sent ({sent}).")

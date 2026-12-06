@@ -16,6 +16,8 @@ from dispatch_fakes import reserve
 from legion.core import _stop_event
 from legion.services.dispatch import _journal, active_for_launch, wait
 
+pytestmark = pytest.mark.integration
+
 RUNNER = """
 import sys, time
 from pathlib import Path

@@ -128,6 +128,10 @@ def approved_toolchain(repo: Path, home: Path, worktree: Path | None = None) -> 
     # None selects the stock image. The host repository supplies the recipe; an imported result lands in the worktree,
     # so the lock store must stay out of both.
     recipe, _, locked = _selection(repo, home, worktree)
+    return match_approved_recipe(recipe, locked)
+
+
+def match_approved_recipe(recipe: ToolchainRecipe | None, locked: str | None) -> ToolchainRecipe | None:
     if recipe is None and locked in (None, _STOCK):
         return None
     if recipe is not None and recipe.digest == locked:
