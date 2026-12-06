@@ -19,6 +19,7 @@ from legion.services.dispatch._journal import DispatchError
 RESULT_REF = f"refs/heads/{RESULT_BRANCH}"
 RESULT_BUNDLE = "result.bundle"
 _GIT_CONFIG_ENV = {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"}
+_CLEAN_CHECKOUT = "contained dispatch needs a clean Git worktree at its root"
 
 
 @dataclass(frozen=True)
@@ -96,10 +97,10 @@ def _check_filters(worktree: Path, paths: str, *, isolated: bool = False) -> Non
         raise DispatchError("contained dispatch needs a checkout without Git filters such as LFS")
 
 
-def capture(worktree: Path, *, review_commit: str | None = None) -> Target:
+def capture(worktree: Path, *, review_commit: str | None = None, require_clean: bool = True) -> Target:
     # Admission calls this while holding its repository guard, after the linked-worktree check.
     worktree = _home.resolve_directory(worktree)
-    failure = "contained dispatch needs a clean Git worktree at its root"
+    failure = _CLEAN_CHECKOUT
     top = Path(_checked(worktree, "rev-parse", "--show-toplevel", failure=failure).rstrip("\r\n"))
     if not _home.same_path(_home.resolve_directory(top), worktree):
         raise DispatchError(failure)
@@ -118,10 +119,16 @@ def capture(worktree: Path, *, review_commit: str | None = None) -> Target:
             raise DispatchError("contained builds do not have the host's Git signing setup")
     elif head.returncode != 1 or commit != review_commit:
         raise DispatchError("contained reviews need a detached Git worktree at the requested commit")
-    _check_files(worktree)
-    if _checked(worktree, "status", "--porcelain=v1", "--untracked-files=all", failure=failure):
-        raise DispatchError(failure)
+    if require_clean:
+        _check_files(worktree)
+        if _dirty_paths(worktree):
+            raise DispatchError(failure)
     return Target(worktree, commit, ref)
+
+
+def _dirty_paths(worktree: Path) -> list[str]:
+    status = _checked(worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", failure=_CLEAN_CHECKOUT)
+    return [entry[3:] for entry in status.split("\0") if entry]
 
 
 def _init(folder: Path, target: Target) -> None:
@@ -206,22 +213,34 @@ def result_path_refusal(name: str, mode: str) -> str | None:
     return None
 
 
-def _check_result_paths(target: Target, staging: Path, tip: str) -> list[Path]:
-    diff = _checked(staging, "diff", "--raw", "--no-renames", "-z", target.commit, tip, failure="could not check contained result paths", isolated=True)
+@dataclass(frozen=True)
+class _Blob:
+    mode: str
+    oid: str
+
+
+def _changes(staging: Path, base: str, tip: str) -> dict[str, tuple[_Blob | None, _Blob | None]]:
+    diff = _checked(staging, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, tip, failure="could not check contained result paths", isolated=True)
     fields = diff.split("\0")[:-1]
+    changes = {}
+    for header, name in zip(fields[::2], fields[1::2], strict=True):
+        before_mode, after_mode, before_oid, after_oid, _ = header[1:].split()
+        changes[name] = (_Blob(before_mode, before_oid) if before_mode != "000000" else None, _Blob(after_mode, after_oid) if after_mode != "000000" else None)
+    return changes
+
+
+def _check_result_paths(worktree: Path, changes: dict[str, tuple[_Blob | None, _Blob | None]], residue: dict[str, _Blob | None]) -> list[Path]:
     added = []
     changed = []
     deleted = set()
-    worktree = target.worktree
-    for header, name in zip(fields[::2], fields[1::2], strict=True):
-        _, mode, _, _, status = header.split()
-        if refusal := result_path_refusal(name, mode):
+    for name, (before, after) in changes.items():
+        if refusal := result_path_refusal(name, after.mode if after is not None else "000000"):
             _refuse_path(refusal, name)
-        if status == "D":
+        if after is None:
             deleted.add(worktree / name)
         else:
             changed.append(name)
-        if status == "A":
+        if before is None:
             added.append(name)
     if changed:
         _check_filters(worktree, "\0".join([*changed, ""]))
@@ -236,12 +255,81 @@ def _check_result_paths(target: Target, staging: Path, tip: str) -> list[Path]:
         path = worktree / name
         # Git can replace a deleted tracked file with a directory. Walk links up to that file.
         existing = next((parent for parent in path.parents if parent in deleted), path)
-        if not _home.is_under(path, worktree) or not _home.owner_path_safe(existing, worktree) or (existing == path and path.exists()):
+        if not _home.is_under(path, worktree) or not _home.owner_path_safe(existing, worktree) or (existing == path and path.exists() and name not in residue):
             _refuse_path("contained result would overwrite an existing checkout path", name)
         if any(parent.is_file() for parent in existing.parents if _home.is_under(parent, worktree)):
             _refuse_path("contained result needs a directory at an existing checkout file", name)
         paths.append(path)
     return paths
+
+
+def _matches_checkout(worktree: Path, name: str, versions: tuple[_Blob | None, _Blob | None]) -> bool:
+    path = worktree / name
+    if not _home.is_under(path, worktree) or not _home.owner_path_safe(path, worktree):
+        return False
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None in versions
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return False
+    blob = _git(worktree, "hash-object", "--no-filters", "--", name)
+    mode = "100755" if info.st_mode & stat.S_IXUSR else "100644"
+    return blob.returncode == 0 and any(
+        version is not None and version.mode in ("100644", "100755") and version.oid == blob.stdout.strip() and (os.name == "nt" or version.mode == mode) for version in versions
+    )
+
+
+def _checkout_residue(worktree: Path, changes: dict[str, tuple[_Blob | None, _Blob | None]]) -> dict[str, _Blob | None]:
+    dirty = _dirty_paths(worktree)
+    if not dirty:
+        return {}
+    indexed = {}
+    unmerged = set()
+    for entry in _checked(worktree, "ls-files", "--stage", "-z", failure=_CLEAN_CHECKOUT).split("\0"):
+        if entry:
+            header, name = entry.split("\t", 1)
+            mode, oid, stage = header.split()
+            if stage == "0":
+                indexed[name] = _Blob(mode, oid)
+            else:
+                unmerged.add(name)
+    residue = {}
+    foreign = []
+    for name in dirty:
+        versions = changes.get(name)
+        entry = indexed.get(name)
+        if versions is not None and name not in unmerged and entry in versions and _matches_checkout(worktree, name, versions):
+            residue[name] = entry
+        else:
+            foreign.append(name)
+    if foreign:
+        raise DispatchError(f"{_CLEAN_CHECKOUT}. Unrelated changes in {', '.join(repr(name) for name in foreign)}")
+    return residue
+
+
+def _reset_residue(target: Target, changes: dict[str, tuple[_Blob | None, _Blob | None]], residue: dict[str, _Blob | None]) -> None:
+    restore = []
+    for name, entry in residue.items():
+        if entry is None and changes[name][0] is None:
+            (target.worktree / name).unlink(missing_ok=True)
+        else:
+            restore.append(name)
+    if restore:
+        _checked(
+            target.worktree,
+            "--literal-pathspecs",
+            "restore",
+            f"--source={target.commit}",
+            "--staged",
+            "--worktree",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+            input="\0".join([*restore, ""]),
+            failure="could not restore the admitted checkout",
+        )
 
 
 def _restore_checkout(target: Target, index: Path, original_index: bytes, added: list[Path], directories: dict[Path, bool]) -> None:
@@ -287,9 +375,16 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
             transaction.stdin.flush()
             if transaction.stdout.readline().strip() != b"start: ok" or transaction.stdout.readline().strip() != b"prepare: ok":
                 raise DispatchError("contained target moved or its Git ref is locked")
-            if capture(worktree) != target:
+            if capture(worktree, require_clean=False) != target:
                 raise DispatchError("contained target moved since admission")
-            added = _check_result_paths(target, staging, tip)
+            changes = _changes(staging, target.commit, tip)
+            residue = _checkout_residue(worktree, changes)
+            _check_files(worktree)
+            added = _check_result_paths(worktree, changes, residue)
+            if residue:
+                _reset_residue(target, changes, residue)
+                if capture(worktree) != target:
+                    raise DispatchError("contained target moved since admission")
             directories = {parent: parent.is_dir() for path in added for parent in path.parents if _home.is_under(parent, worktree)}
             index = Path(_checked(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index", failure=failure).rstrip("\r\n"))
             original_index = index.read_bytes()
@@ -313,8 +408,10 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
 
 def import_result(target: Target, exchange: Exchange) -> str:
     # The runner calls this after guest writers have stopped, under the repository guard.
-    if target.ref is None:
+    ref = target.ref
+    if ref is None:
         raise DispatchError("contained reviews do not accept Git results")
+    target = Target(_home.resolve_directory(target.worktree), target.commit, ref)
     bundle = exchange.root / RESULT_BUNDLE
     staging = exchange.root / "import"
     _copy_bundle(exchange, bundle)
@@ -334,8 +431,13 @@ def import_result(target: Target, exchange: Exchange) -> str:
     _checked(staging, "fsck", "--strict", "--no-dangling", tip, failure=failure, isolated=True)
     _checked(staging, "read-tree", tip, failure=failure, isolated=True)
     _check_files(staging, isolated=True)
-    if capture(target.worktree) != target:
+    current = capture(target.worktree, require_clean=False)
+    if current.ref != ref or current.commit not in (target.commit, tip):
         raise DispatchError("contained target moved since admission")
-    if tip != target.commit:
-        _advance(target, target.ref, staging, bundle, tip)
+    if current.commit == tip:
+        if dirty := _dirty_paths(target.worktree):
+            raise DispatchError(f"{_CLEAN_CHECKOUT}. Unrelated changes in {', '.join(repr(name) for name in dirty)}")
+        _check_files(target.worktree)
+    else:
+        _advance(target, ref, staging, bundle, tip)
     return tip

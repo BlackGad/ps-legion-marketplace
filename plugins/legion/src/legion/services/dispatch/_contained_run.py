@@ -212,7 +212,7 @@ class Guest:
             # Treat the archive as guest data and open it only after Docker has stopped its writers.
             self.stop()
             archive.seek(0)
-            with _exchange.read_result(self.exchange.root, archive, limits=limits) as result:
+            with _exchange.read_result(self.exchange.root / "result", archive, limits=limits) as result:
                 yield result
 
     def transfer(self, command: list[str], *, stdout: IO[bytes] | int = subprocess.DEVNULL) -> None:

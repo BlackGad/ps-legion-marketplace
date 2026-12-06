@@ -352,7 +352,7 @@ def git_replies(monkeypatch: pytest.MonkeyPatch) -> dict[tuple[str, ...], bytes 
     return replies
 
 
-@pytest.mark.parametrize("status", [b"M  tracked.txt\n", b" M tracked.txt\n", b"?? new.txt\n"], ids=["staged", "unstaged", "untracked"])
+@pytest.mark.parametrize("status", [b"M  tracked.txt\0", b" M tracked.txt\0", b"?? new.txt\0"], ids=["staged", "unstaged", "untracked"])
 def test_capture_refuses_dirty_git_status(tmp_path: Path, git_replies: dict[tuple[str, ...], bytes | None], status: bytes) -> None:
     git_replies.update(
         {
@@ -365,7 +365,7 @@ def test_capture_refuses_dirty_git_status(tmp_path: Path, git_replies: dict[tupl
             ("config", "--type=bool", "--get", "commit.gpgSign"): None,
             ("ls-files", "-v", "--stage", "-z"): b"H 100644 " + b"b" * 40 + b" 0\ttracked.txt\0",
             ("check-attr", "--cached", "-z", "--stdin", "filter"): b"tracked.txt\0filter\0unspecified\0",
-            ("status", "--porcelain=v1", "--untracked-files=all"): status,
+            ("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"): status,
         }
     )
     with pytest.raises(DispatchError, match="needs a clean Git worktree"):

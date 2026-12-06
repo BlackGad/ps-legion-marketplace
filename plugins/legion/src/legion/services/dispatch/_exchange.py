@@ -1,10 +1,11 @@
 # Host-side exchange shared by Contained and SSH dispatch.
 
+import errno
 import hashlib
 import json
 import os
-import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -13,6 +14,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import IO
 
@@ -154,16 +156,44 @@ class Result:
     metadata: dict[str, object] | None
 
 
+def _unlink_readonly(root: Path, function: Callable[..., object], name: str, error: BaseException) -> None:
+    # A Git object can be read-only on Windows. Only retry an unlinked regular file in this scratch tree.
+    path = Path(name)
+    if os.name != "nt" or function is not os.unlink or not isinstance(error, PermissionError) or not _home.owner_path_safe(path, root):
+        raise error
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise error
+    path.chmod(stat.S_IWRITE)
+    path.unlink()
+
+
+def remove_scratch(folder: Path, root: Path) -> None:
+    if not _home.is_under(folder, root) or not _home.owner_path_safe(folder, root) or (folder.is_dir() and _home.tree_has_reparse(folder)):
+        raise DispatchError(_home.link_refusal(folder))
+    if folder.exists():
+        shutil.rmtree(folder, onexc=partial(_unlink_readonly, folder))
+
+
+@contextmanager
+def _scratch(folder: Path) -> Iterator[None]:
+    remove_scratch(folder, folder.parent)
+    folder.mkdir(mode=0o700)
+    try:
+        yield
+    finally:
+        remove_scratch(folder, folder.parent)
+
+
 @contextmanager
 def read_result(
-    parent: Path,
+    folder: Path,
     archive: IO[bytes],
     *,
     limits: Mapping[str, int] = RESULT_LIMITS,
     require_manifest: bool = False,
 ) -> Iterator[Result]:
-    with tempfile.TemporaryDirectory(dir=parent, prefix="rx-") as directory:
-        folder = Path(directory)
+    with _scratch(folder):
         sizes: dict[str, int] = {}
         try:
             with tarfile.open(fileobj=archive, mode="r|") as incoming:
@@ -210,9 +240,11 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
     if not _home.owner_path_safe(destination, root):
         raise DispatchError(_home.link_refusal(destination))
     data = source.read_bytes()
+    key = hashlib.sha256(os.fsencode(f"{id or ''}/{os.path.normcase(destination.name)}")).hexdigest()[:24]
+    folder = destination.parent / f".publish-{key}"
     if not destination.exists():
-        with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".publish-") as directory:
-            staged = Path(directory) / "file"
+        with _scratch(folder):
+            staged = folder / "file"
             with staged.open("xb") as outgoing:
                 outgoing.write(data)
                 outgoing.flush()
@@ -221,8 +253,14 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
                 os.link(staged, destination)
             except FileExistsError:
                 pass
+            except OSError as error:
+                if error.errno in (errno.ENOTSUP, errno.ENOSYS, errno.EXDEV) or getattr(error, "winerror", None) in (1, 50):
+                    raise DispatchError(f"cannot publish {destination}: its filesystem does not support hard links") from None
+                raise DispatchError(f"cannot publish {destination}: could not create its hard link") from None
             else:
                 return
+    else:
+        remove_scratch(folder, root)
     if _home.owner_path_safe(destination, root) and destination.is_file():
         with destination.open("rb") as existing:
             if existing.read(len(data) + 1) == data:
@@ -231,28 +269,10 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
     raise DispatchError(f"{destination} already exists with other content; move it aside{retry}.")
 
 
-def import_checked(target: _contained_git.Target, bundle: Path, *, id: str | None = None) -> str:
+def import_checked(target: _contained_git.Target, bundle: Path) -> str:
     # The bundle is a regular file in the private directory from read_result.
     if target.ref is None:
         raise DispatchError("contained reviews do not accept Git results")
-    git = _contained_git._checked
-    moved = "contained target moved since admission"
-    try:
-        current = _contained_git.capture(target.worktree)
-    except DispatchError:
-        try:
-            ref = git(target.worktree, "symbolic-ref", "--quiet", "HEAD", failure=moved).strip()
-            commit = git(target.worktree, "rev-parse", "--verify", "HEAD^{commit}", failure=moved).strip()
-            dirty = ref == target.ref and commit == target.commit and git(target.worktree, "status", "--porcelain=v1", "--untracked-files=no", failure=moved)
-        except DispatchError:
-            dirty = False
-        if dirty:
-            retry = f", then legion collect {id}" if id is not None else ""
-            path = f'"{target.worktree}"' if os.name == "nt" else shlex.quote(str(target.worktree))
-            raise DispatchError(f"the import into {target.worktree} was interrupted; run git -C {path} reset --hard {target.commit}{retry}.") from None
-        raise
-    if current.ref != target.ref:
-        raise DispatchError(moved)
     with tempfile.TemporaryDirectory(dir=bundle.parent, prefix="ix-") as directory:
         exchange = _contained_git.Exchange(Path(directory))
         exchange.out.mkdir()
@@ -261,12 +281,7 @@ def import_checked(target: _contained_git.Target, bundle: Path, *, id: str | Non
             shutil.copyfile(bundle, staged)
         except OSError:
             raise DispatchError("contained result needs a bounded regular Git bundle") from None
-        if current.commit != target.commit:
-            heads = git(target.worktree, "bundle", "list-heads", str(staged), failure="contained result bundle is invalid or incomplete", isolated=True).split()
-            if heads != [current.commit, _contained_git.RESULT_REF] or _contained_git._git(target.worktree, "merge-base", "--is-ancestor", target.commit, current.commit, isolated=True).returncode:
-                raise DispatchError(moved)
-            # Validate the bundle against the already checked-out tip without advancing it again.
-        return _contained_git.import_result(current, exchange)
+        return _contained_git.import_result(target, exchange)
 
 
 @contextmanager
@@ -282,7 +297,7 @@ def settlement_lock(home: Path, id: str) -> Iterator[Path]:
     except Timeout:
         raise DispatchError(f"dispatch {id} is being collected; try again shortly.") from None
     try:
-        yield directory
+        yield path.with_suffix("")
     finally:
         lock.release()
 
@@ -304,11 +319,13 @@ def settle(
             raise DispatchError(f"unknown dispatch {id}")
         launch = json.loads(row["launch"])
         phase = launch.get("remote")
+        remove_scratch(directory, directory.parent)
+        skipped = f"skip: dispatch {id} (already collected)"
         if phase is None:
-            return f"skip: dispatch {id} (already collected)"
+            return skipped
         if phase == "pending":
             request = json.loads(row["request"])
-            with tempfile.TemporaryFile(dir=directory) as archive:
+            with tempfile.TemporaryFile(dir=directory.parent) as archive:
                 receive(archive)
                 archive.seek(0)
                 with read_result(directory, archive, require_manifest=True) as result:
@@ -324,7 +341,7 @@ def settle(
         discard()
         if not _journal.clear_remote(home, id):
             raise DispatchError(f"dispatch {id} changed during cleanup")
-        return f"collected: dispatch {id}"
+        return skipped if phase == "cleanup" else f"collected: dispatch {id}"
 
 
 def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mapping[str, str], result: Result, import_build: bool) -> None:
@@ -340,4 +357,4 @@ def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mappin
     bundle = result.folder / _contained_git.RESULT_BUNDLE
     if mode == "build" and import_build and bundle.is_file():
         with _lease.guard(Path(request["repo"]), timeout=30):
-            import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle, id=id)
+            import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle)
