@@ -59,12 +59,11 @@ def exercise(root: Path, mode: str) -> None:
             _lifetime.start_detached([sys.executable, SCRIPT, str(root), "detached-writer"])
         return
     if mode == "intermediate":
-        windows = sys.platform == "win32"
-        subprocess.Popen(
-            [sys.executable, SCRIPT, str(root), "writer"],
-            creationflags=subprocess.DETACHED_PROCESS if windows else 0,
-            start_new_session=not windows,
-        )
+        command = [sys.executable, SCRIPT, str(root), "writer"]
+        if sys.platform == "win32":
+            subprocess.Popen(command, creationflags=subprocess.DETACHED_PROCESS)
+        else:
+            subprocess.Popen(command, start_new_session=True)
         await_file(root / "release")
         return
     if mode in ("writer", "detached-writer"):
