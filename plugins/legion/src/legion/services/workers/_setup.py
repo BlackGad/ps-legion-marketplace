@@ -27,9 +27,14 @@ _REFUSALS = {
     "worker identity does not match": DIFFERENT_MACHINE,
     "Legion does not run as an administrator on a worker; use a dedicated login.": "worker {w}: Legion does not run as an administrator on a worker; use a dedicated login.",
     "this worker operating system is not supported": "worker {w}: Legion workers on this operating system are not supported yet.",
+    "account is not a stock worker account in its own folder": "worker {w}: the account is not a stock worker account in its own folder.",
 }
 _PROTOCOL_REFUSAL = re.compile(r"exchange protocol [0-9]+ expected, worker speaks [0-9]+; update Legion on the side that is older\.")
 _PROGRAM_MISSING = re.compile(r"the (claude|codex) program is not installed on this worker")
+
+
+class WorkerConnectionError(WorkerError):
+    pass
 
 
 def _refusal(worker: str, output: bytes) -> str:
@@ -48,7 +53,10 @@ def ask(worker: str, verb: str, *operands: str, stdin: bytes = b"") -> bytes:
     # The reply of a verb that succeeded; every other outcome is one plain line.
     reply = run(worker, verb, PROTOCOL, *operands, stdin=stdin, timeout=STEP_SECONDS)
     if reply.failure is not None:
-        raise WorkerError(_FAILURES[reply.failure].format(w=worker))
+        message = _FAILURES[reply.failure].format(w=worker)
+        if reply.failure == "legion not found":
+            raise WorkerError(message)
+        raise WorkerConnectionError(message)
     if reply.code:
         raise WorkerError(_refusal(worker, reply.out))
     return reply.out
@@ -85,6 +93,11 @@ def _enroll(worker: str) -> str:
 
 def setup(home: Path, worker: str, yes: bool) -> list[str]:
     hello = ask_json(worker, "hello")
+    protocol = hello.get("protocol")
+    if type(protocol) is not int:
+        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+    if protocol != _exchange_archive.EXCHANGE_PROTOCOL:
+        raise WorkerError(f"worker {worker}: exchange protocol {PROTOCOL} expected, worker speaks {protocol}; update Legion on the side that is older.")
     if hello.get("os") not in SYSTEMS:
         raise WorkerError(_REFUSALS["this worker operating system is not supported"].format(w=worker))
     entry = recorded(_settings_io.load_or_empty(home), worker)
@@ -133,7 +146,8 @@ def signin(home: Path, worker: str, account: str) -> int:
     if agent.worker != worker:
         raise WorkerError(f"account {account} runs on worker {agent.worker}, not {worker}.")
     # The identity is checked here and again by the worker's own verb, before the account's program opens.
-    if ask_json(worker, "account", entry.identity, account).get("state") != "ok":
+    state = ask_json(worker, "account", entry.identity, account)
+    if state.get("state") != "ok" or state.get("tool") != agent.tool:
         raise WorkerError(f"account {account} on {worker} is not ready; run legion add {agent.tool} --id {account} --worker {worker}.")
     call = connect(worker, "signin", PROTOCOL, entry.identity, account, interactive=True)
     return subprocess.run(call.command, env=call.environment, check=False).returncode

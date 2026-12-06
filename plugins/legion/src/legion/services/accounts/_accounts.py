@@ -23,7 +23,6 @@ from legion.core._settings_models import (
     Agent,
     PersonalisationSettings,
     ToolDescriptor,
-    Worker,
 )
 from legion.core._validate import REMOTE_TOOLS, load_descriptors, settings_issues
 from legion.services.accounts._reading_files import change_account_reading
@@ -165,25 +164,35 @@ def add_remote(home: Path, account: str, tool_id: str, worker: str, yes: bool) -
         settings = _settings_io.load_or_empty(home)
         entry = _setup.require_recorded(settings, worker)
         existing = _find(settings, account)
-        if existing is not None and existing.worker == worker and existing.tool == tool_id:
-            return [f"skip: account {account} (already done)", sign_in]
-        check_new_id(settings, account)
+        repeat = existing is not None and existing.worker == worker and existing.tool == tool_id
+        if not repeat:
+            check_new_id(settings, account)
         state = _setup.ask_json(worker, "account", entry.identity, account)
-        if state.get("state") == "ok" and state.get("tool") == tool_id:
-            plan = [f"record account {account} on worker {worker}"]
-        elif state.get("state") == "absent":
-            plan = [f"add account {account} on worker {worker}", f"record account {account} on worker {worker}"]
-        else:
-            raise AccountError(f"account {account} on {worker} is not a stock {tool_id} account in its own folder; choose another id.")
+        absent = state.get("state") == "absent"
+        mismatch = f"account {account} on {worker} is not a stock {tool_id} account in its own folder; choose another id."
+        if not absent and (state.get("state") != "ok" or state.get("tool") != tool_id):
+            raise AccountError(mismatch)
+        if repeat and not absent:
+            return [f"skip: account {account} (already done)", sign_in]
         if not yes:
+            plan = [f"add account {account} on worker {worker}"] if absent else []
+            if not repeat:
+                plan.append(f"record account {account} on worker {worker}")
             return [*plan, "Nothing changed. Run again with --yes to apply."]
-        if state.get("state") == "absent":
+        if absent:
             _setup.ask(worker, "account-add", entry.identity, account, tool_id)
             checked = _setup.ask_json(worker, "account", entry.identity, account)
             if checked.get("state") != "ok" or checked.get("tool") != tool_id:
-                raise AccountError(f"account {account} on {worker} is not a stock {tool_id} account in its own folder; choose another id.")
+                raise AccountError(mismatch)
         with _settings_io.writer(home, require_existing=False):
             settings = _settings_io.load_or_empty(home)
+            current_worker = _setup.recorded(settings, worker)
+            if current_worker is None or current_worker.identity != entry.identity:
+                raise AccountError(f"worker {worker} changed during account verification; run the command again.")
+            if repeat:
+                if _find(settings, account) != existing:
+                    raise AccountError(f"account {account} changed during verification; run the command again.")
+                return [f"added: account {account} on worker {worker}", sign_in]
             check_new_id(settings, account)
             settings.agents.append(Agent.model_validate({"id": account, "tool": tool_id, "worker": worker}))
             _settings_io.save_locked(home, settings)
@@ -297,40 +306,3 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
         with change_account_reading(home, account, new_id):
             _settings_io.save_locked(home, settings)
     return [f"Config folder kept at {old.config_dir}; rename it yourself only if you want to."]
-
-
-def remove(home: Path, account: str) -> list[str]:
-    with _settings_io.writer(home):
-        settings = _settings_io.load_unchecked(home)
-        agent = _find(settings, account)
-        if agent is None:
-            return [f"skip: account remove {account} (already done)"]
-        if agent.worker is not None:
-            worker = _setup.recorded(settings, agent.worker)
-        else:
-            settings.agents = [other for other in settings.agents if other.id != account]
-            with change_account_reading(home, account):
-                _settings_io.save_locked(home, settings)
-            return [f"Config folder kept at {agent.config_dir}."]
-    return _remove_remote(home, account, agent.worker, worker)
-
-
-def _remove_remote(home: Path, account: str, name: str, worker: Worker | None) -> list[str]:
-    # Dispatch imports the accounts, so the journal is imported only here.
-    from legion.services.dispatch import _journal
-
-    unsettled = _journal.unsettled(home, account=account)
-    if unsettled:
-        raise AccountError(f"account {account} has runs to settle on {name}: {', '.join(unsettled)}.")
-    line = f"Config folder kept on worker {name}."
-    try:
-        if worker is None:
-            raise WorkerError("the worker is not set up")
-        _setup.ask(name, "account-remove", worker.identity, account)
-    except WorkerError:
-        line = f"account {account} is still set up on {name}; remove it there yourself if you no longer need it."
-    with _settings_io.writer(home):
-        settings = _settings_io.load_unchecked(home)
-        settings.agents = [other for other in settings.agents if other.id != account]
-        _settings_io.save_locked(home, settings)
-    return [line]

@@ -221,7 +221,7 @@ def _read_manifest(folder: Path, sizes: dict[str, int]) -> dict[str, object]:
     try:
         metadata = json.loads((folder / RESULT_MANIFEST).read_text(encoding="utf-8"))
         artifacts = metadata.get("artifacts") if isinstance(metadata, dict) else None
-        if not isinstance(metadata, dict) or not metadata.keys() <= RESULT_KEYS or not isinstance(artifacts, dict) or artifacts.keys() != sizes.keys():
+        if not isinstance(metadata, dict) or metadata.keys() != RESULT_KEYS or not isinstance(artifacts, dict) or artifacts.keys() != sizes.keys():
             raise DispatchError(failure)
         for name, size in sizes.items():
             artifact = artifacts[name]

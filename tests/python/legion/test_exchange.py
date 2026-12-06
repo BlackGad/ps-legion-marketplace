@@ -25,6 +25,7 @@ from legion.services.dispatch import (
 )
 
 LAUNCH_ID = "a" * 32
+OUTCOME = {"exit": 0, "stopped": False, "session": None, "hit": None, "ended": "2026-01-01T00:00:00Z"}
 worktree = worktree_fixture
 
 
@@ -40,13 +41,13 @@ def result_archive(**files: bytes) -> bytes:
 
 def sealed_result(**artifacts: bytes) -> bytes:
     manifest = {name: {"size": len(content), "sha256": hashlib.sha256(content).hexdigest()} for name, content in artifacts.items()}
-    return result_archive(**artifacts, **{"result.json": json.dumps({"artifacts": manifest}).encode()})
+    return result_archive(**artifacts, **{"result.json": json.dumps({**OUTCOME, "artifacts": manifest}).encode()})
 
 
 def test_read_result_checks_artifact_hash_and_clears_its_private_folder(tmp_path: Path) -> None:
     report = b"result"
     folder = tmp_path / "result"
-    manifest = json.dumps({"artifacts": {"report.md": {"size": len(report), "sha256": hashlib.sha256(report).hexdigest()}}}).encode()
+    manifest = json.dumps({**OUTCOME, "artifacts": {"report.md": {"size": len(report), "sha256": hashlib.sha256(report).hexdigest()}}}).encode()
     with (
         pytest.raises(_journal.DispatchError, match="does not match"),
         _exchange.read_result(folder, io.BytesIO(result_archive(**{"report.md": b"forged", "result.json": manifest})), require_manifest=True),
@@ -61,6 +62,12 @@ def test_read_result_checks_artifact_hash_and_clears_its_private_folder(tmp_path
         assert (result.folder / "report.md").read_bytes() == report
         assert result.metadata == json.loads(manifest)
     assert not list(tmp_path.iterdir())
+
+
+def test_read_result_refuses_a_sealed_result_without_outcome_fields(tmp_path: Path) -> None:
+    partial = io.BytesIO(result_archive(**{"result.json": b'{"artifacts":{}}'}))
+    with pytest.raises(_journal.DispatchError, match="does not match"), _exchange.read_result(tmp_path / "result", partial, require_manifest=True):
+        pytest.fail("the sealed result must include the outcome fields")
 
 
 def test_publish_file_creates_once_and_refuses_other_bytes(tmp_path: Path) -> None:
