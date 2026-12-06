@@ -30,12 +30,23 @@ from legion.core._exchange_archive import (
     RESULT_KEYS,
     RESULT_LIMITS,
     RESULT_MANIFEST,
+    RESULT_STDERR,
+    RESULT_STDOUT,
 )
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.services.dispatch import _attachments, _contained_git, _journal
 from legion.services.dispatch._journal import DispatchError
 
-STREAM_FILES = {"stdout.tail": ".member-stdout", "stderr.tail": ".member-stderr"}
+
+def stream_destinations(log: str) -> dict[str, str]:
+    return {RESULT_STDOUT: log + ".member-stdout", RESULT_STDERR: log + ".member-stderr"}
+
+
+def advertised_fallback(request: Mapping[str, str], *, remote: bool) -> str:
+    # Earlier SSH runs published the tail beside the log and used stdout for the host runner.
+    if remote and "streams" not in request and request["fallback"] == request["stdout"]:
+        return stream_destinations(request["log"])[RESULT_STDOUT]
+    return request["fallback"]
 
 
 def pack_objects(target: _contained_git.Target, path: Path) -> None:
@@ -153,13 +164,12 @@ class Result:
     folder: Path
     metadata: dict[str, object] | None
 
-    def publish_outputs(self, worktree: Path, *, report: str, fallback: str, stdout: str, log: str | None = None, id: str | None = None) -> None:
-        outputs = {"report.md": report}
+    def publish_outputs(self, worktree: Path, *, report: str, fallback: str, stdout: str, streams: Mapping[str, str] | None = None, id: str | None = None) -> None:
+        outputs = {report: "report.md"}
         if fallback not in (report, stdout):
-            outputs["report.md.last.md"] = fallback
-        if log is not None:
-            outputs.update({name: log + suffix for name, suffix in STREAM_FILES.items()})
-        for name, destination in outputs.items():
+            outputs[fallback] = "report.md.last.md"
+        outputs.update(streams or {})
+        for destination, name in outputs.items():
             source = self.folder / name
             if source.is_file():
                 publish_file(source, Path(destination), root=worktree, id=id)
@@ -245,15 +255,34 @@ def _read_manifest(folder: Path, sizes: dict[str, int]) -> dict[str, object]:
     return metadata
 
 
+def _clear_publication(staged: Path, root: Path) -> None:
+    folder = staged.parent
+    if not _home.owner_path_safe(staged, root):
+        raise DispatchError(_home.link_refusal(staged))
+    if not folder.exists():
+        return
+    if not folder.is_dir() or (staged.exists() and not staged.is_file()):
+        raise DispatchError(f"publication staging path has unexpected contents: {folder}")
+    staged.unlink(missing_ok=True)
+    try:
+        folder.rmdir()
+    except OSError as error:
+        if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            raise
+        raise DispatchError(f"publication staging path has unexpected contents: {folder}") from None
+
+
 def publish_file(source: Path, destination: Path, *, root: Path, id: str | None = None) -> None:
     if not _home.owner_path_safe(destination, root):
         raise DispatchError(_home.link_refusal(destination))
     data = source.read_bytes()
     key = hashlib.sha256(os.fsencode(f"{id or ''}/{os.path.normcase(destination.name)}")).hexdigest()[:24]
     folder = destination.parent / f".publish-{key}"
+    staged = folder / "file"
+    _clear_publication(staged, root)
     if not destination.exists():
-        with _scratch(folder):
-            staged = folder / "file"
+        folder.mkdir(mode=0o700)
+        try:
             with staged.open("xb") as outgoing:
                 outgoing.write(data)
                 outgoing.flush()
@@ -268,8 +297,8 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
                 raise DispatchError(f"cannot publish {destination}: could not create its hard link") from None
             else:
                 return
-    else:
-        remove_scratch(folder, root)
+        finally:
+            _clear_publication(staged, root)
     if _home.owner_path_safe(destination, root) and destination.is_file():
         with destination.open("rb") as existing:
             if existing.read(len(data) + 1) == data:
@@ -341,7 +370,7 @@ def settle(
             receive(archive)
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
-                _apply_result(id, row["mode"], request, launch, result, should_import(result))
+                _apply_result(id, row["mode"], request, launch, result, should_import(result), streams=request.get("streams"))
                 if not record(result):
                     raise DispatchError(f"dispatch {id} changed during collection")
         recorded = _journal.get(home, id)
@@ -356,9 +385,11 @@ def settle(
     return settlement_status(id, row) if phase == "cleanup" else f"collected: dispatch {id}"
 
 
-def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mapping[str, str], result: Result, import_build: bool) -> None:
+def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mapping[str, str], result: Result, import_build: bool, *, streams: Mapping[str, str] | None) -> None:
     worktree = Path(request["worktree"])
-    result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], log=request["log"], id=id)
+    if streams is None:
+        streams = {destination: name for name, destination in stream_destinations(request["log"]).items()}
+    result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
     bundle = result.folder / RESULT_BUNDLE
     if mode == "build" and import_build and bundle.is_file():
         import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle)

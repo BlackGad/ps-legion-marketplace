@@ -258,6 +258,7 @@ def reserved_outputs(home: Path) -> set[Path]:
     for row in rows:
         request = json.loads(row["request"])
         outputs.update(Path(request[key]) for key in ("report", "stdout", "log", "fallback"))
+        outputs.update(Path(path) for path in request.get("streams", {}))
     return outputs
 
 
@@ -299,6 +300,7 @@ def reserve(
     caller: str,
     launch_id: str,
     expected_minutes: int | None,
+    streams: Mapping[str, str] | None = None,
     launch: Mapping[str, object] | None = None,
     claim_seconds: float = 60,
     requested_at: float | None = None,
@@ -312,6 +314,7 @@ def reserve(
         "stdout": stdout,
         "log": log,
         "fallback": fallback,
+        **({"streams": dict(streams)} if streams else {}),
         "temp": temp,
         "account": account,
         "tool": tool,

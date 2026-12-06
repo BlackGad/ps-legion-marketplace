@@ -54,6 +54,7 @@ from legion.services.dispatch import (
     _attachments,
     _contained,
     _contained_git,
+    _exchange,
     _journal,
     _security,
 )
@@ -312,7 +313,7 @@ def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) 
     return commit
 
 
-def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _RemoteRun | None) -> tuple[Path, Path, Path, Path]:
+def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _RemoteRun | None) -> tuple[Path, Path, Path, Path, dict[str, str]]:
     temp = request.worktree / ".legion" / "temp"
     report = request.report
     stdout, log, last = (report.with_name(report.name + suffix) for suffix in (".stdout.md", ".log", ".last.md"))
@@ -326,7 +327,12 @@ def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _Rem
         fallback = Path(plan.fallback)
     if fallback not in (report, stdout, last) or any("\0" in arg for arg in plan.args):
         raise _RefusalError("invalid dispatch plan")
-    outputs = (report, stdout, log, fallback)
+    streams: dict[str, str] = {}
+    if isinstance(guest, _RemoteRun):
+        streams = {destination: name for name, destination in _exchange.stream_destinations(str(log)).items()}
+        if fallback == stdout:
+            streams[str(fallback)] = _exchange_archive.RESULT_STDOUT
+    outputs = (report, stdout, log, fallback, *(Path(path) for path in streams))
     for path in dict.fromkeys((request.brief, *outputs)):
         if not _home.is_under(path, temp):
             raise _RefusalError(f"{path} must be inside {temp}")
@@ -340,7 +346,7 @@ def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _Rem
             raise _RefusalError(f"output exists: {path}")
         if path in reserved:
             raise _RefusalError(f"output is reserved by an active dispatch: {path}")
-    return outputs
+    return report, stdout, log, fallback, streams
 
 
 def _recorded_level(launch: dict[str, object]) -> object:
@@ -362,6 +368,7 @@ def _repeat(request: Request, row: _journal.Row, level: str) -> Receipt:
         if value != stored:
             raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     metadata = {key: previous[key] for key in ("account", "tool", "model", "report", "fallback", "stdout", "log")}
+    metadata["fallback"] = _exchange.advertised_fallback(previous, remote="worker" in launch)
     return Receipt.model_validate(
         {
             **metadata,
@@ -376,11 +383,13 @@ def _repeat(request: Request, row: _journal.Row, level: str) -> Receipt:
     )
 
 
-def _spawn(home: Path, request: Request, *, stdin: Path | None, stdout: Path, log: Path) -> int | None:
+def _spawn(home: Path, request: Request, *, stdin: Path | None, stdout: Path | None, log: Path) -> int | None:
     created: list[tuple[Path, os.stat_result]] = []
     opening: Path | None = None
     try:
         for opening in (stdout, log):
+            if opening is None:
+                continue
             with opening.open("xb") as stream:
                 created.append((opening, os.fstat(stream.fileno())))
         opening = None
@@ -466,7 +475,7 @@ def _reserve_and_spawn(
         captured = _contained_git.capture(request.worktree, review_commit=commit)
         commit = captured.commit
     _check_resume(home, request, session, bound_account, level, remote=remote is not None)
-    report, stdout, log, fallback = _outputs(home, request, plan, guest)
+    report, stdout, log, fallback, streams = _outputs(home, request, plan, guest)
     launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "security": level, "guest_check_pending": guest is not None}
     if container is not None:
         assert captured is not None
@@ -514,6 +523,7 @@ def _reserve_and_spawn(
             stdout=str(stdout),
             log=str(log),
             fallback=str(fallback),
+            streams=streams,
             temp=str(request.worktree / ".legion" / "temp"),
             account=request.account,
             tool=agent.tool,
@@ -526,7 +536,7 @@ def _reserve_and_spawn(
         )
         snapshot.reserved = True
     stdin = request.brief if guest is None and plan.stdin == "brief" else None
-    pid = _spawn(home, request, stdin=stdin, stdout=stdout, log=log)
+    pid = _spawn(home, request, stdin=stdin, stdout=None if str(stdout) in streams else stdout, log=log)
     return Receipt(
         id=request.id,
         state="starting",

@@ -23,6 +23,7 @@ from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._launch_record import LAUNCH_ID
 from legion.services.dispatch import (
+    DispatchError,
     Request,
     _attachments,
     _contained_git,
@@ -70,6 +71,9 @@ attachment = Path(os.environ['LEGION_INBOX'], 'attachment.txt')
 source = attachment.read_text(encoding='utf-8')
 assert subprocess.check_output(['git', 'rev-list', '--count', 'HEAD']).strip() == b'1'
 print('member output', flush=True)
+if (Path(os.environ['CLAUDE_CONFIG_DIR']) / 'stdout-only').exists():
+    print('final response', flush=True)
+    sys.exit(0)
 if 'hold' in sys.argv:
     deadline = time.monotonic() + 70
     while not (root / 'release').exists():
@@ -346,6 +350,54 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
         assert f"closed: dispatch {ID}" in payload["content"][0]["text"]
     finally:
         connection.close()
+
+
+@pytest.mark.integration
+def test_wait_returns_the_remote_claude_response_when_no_report_was_written(bench: Bench) -> None:
+    (bench.worker_home / ".legion/agents" / ACCOUNT / "stdout-only").touch()
+    worktree = bench.home / "wt"
+    output = worktree / ".legion/temp"
+    attachment = bench.home / "attachment.txt"
+    attachment.write_text("attachment contents", encoding="utf-8")
+    request = Request(
+        id=ID,
+        account=ACCOUNT,
+        mode="build",
+        brief=output / "brief.md",
+        report=output / "report.md",
+        repo=bench.home / "repo",
+        worktree=worktree,
+        attachments=[attachment],
+    )
+    receipt = start(bench.home, request, codex_thread=SESSION)
+    assert receipt.runner_pid is not None
+    try:
+        outcome = wait(bench.home, ID, 45)
+    finally:
+        with suppress(psutil.NoSuchProcess):
+            psutil.Process(receipt.runner_pid).wait(timeout=5)
+    assert outcome.code == 0, outcome.lines
+    assert f"report: {receipt.report} (missing)" in outcome.lines
+    fallback = next(line for line in outcome.lines if line.startswith("fallback: "))
+    path, status = fallback.removeprefix("fallback: ").rsplit(" ", 1)
+    assert (path, status) == (receipt.fallback, "(present)")
+    assert Path(path).read_bytes() == b"member output" + os.linesep.encode() + b"final response" + os.linesep.encode()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("suffix", [".log.member-stdout", ".log.member-stderr"])
+def test_admission_refuses_an_existing_remote_stream_tail(bench: Bench, suffix: str) -> None:
+    worktree = bench.home / "wt"
+    output = worktree / ".legion/temp"
+    tail = output / f"report.md{suffix}"
+    tail.write_bytes(b"existing evidence")
+    request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree)
+    with pytest.raises(DispatchError, match="output exists") as refused:
+        start(bench.home, request, codex_thread=SESSION)
+    assert str(tail) in str(refused.value)
+    assert tail.read_bytes() == b"existing evidence"
+    assert _journal.get(bench.home, ID) is None
+    assert bench.verbs() == ["hello", "account"]
 
 
 @pytest.mark.integration

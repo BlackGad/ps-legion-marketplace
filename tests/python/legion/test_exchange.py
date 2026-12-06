@@ -92,6 +92,26 @@ def test_publish_file_creates_once_and_refuses_other_bytes(tmp_path: Path) -> No
     assert destination.read_bytes() == b"report"
 
 
+@pytest.mark.parametrize("already_published", [False, True])
+def test_publish_file_preserves_unexpected_staging_contents(tmp_path: Path, already_published: bool) -> None:
+    source = tmp_path / "source"
+    source.write_bytes(b"report")
+    destination = tmp_path / "report.md"
+    if already_published:
+        destination.write_bytes(b"report")
+    id = "test-result"
+    key = hashlib.sha256(f"{id}/{destination.name}".encode()).hexdigest()[:24]
+    leftover = tmp_path / f".publish-{key}"
+    leftover.mkdir()
+    (leftover / "file").write_bytes(b"partial")
+    sibling = leftover / "keep"
+    sibling.write_bytes(b"owner evidence")
+    with pytest.raises(_journal.DispatchError, match="unexpected contents"):
+        _exchange.publish_file(source, destination, root=tmp_path, id=id)
+    assert sibling.read_bytes() == b"owner evidence"
+    assert destination.exists() == already_published
+
+
 def test_publish_file_explains_when_hard_links_are_unsupported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def unsupported_link(_source: Path, _destination: Path) -> None:
         raise OSError(errno.ENOTSUP, "filesystem error details")

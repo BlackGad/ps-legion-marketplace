@@ -114,8 +114,13 @@ def test_wait_for_a_lost_remote_runner_works_without_ssh(tmp_path: Path, capsys:
 
 
 def test_remote_outputs_stay_reserved_until_the_phase_clears(tmp_path: Path) -> None:
-    assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"})
+    streams = {
+        str(temp_file(tmp_path, "report.md.log.member-stdout")): "stdout.tail",
+        str(temp_file(tmp_path, "report.md.log.member-stderr")): "stderr.tail",
+    }
+    assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"}, streams=streams)
     outputs = {temp_file(tmp_path, name) for name in ("report.md", "report.md.stdout.md", "report.md.log", "report.md.last.md")}
+    outputs.update(Path(path) for path in streams)
     assert _journal.claim(tmp_path, "task-1", os.getpid(), 1)
     assert not _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0)
     _journal.reconcile(tmp_path)

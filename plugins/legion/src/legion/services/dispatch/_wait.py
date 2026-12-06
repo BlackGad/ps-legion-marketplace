@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from legion.services.dispatch import _journal
+from legion.services.dispatch import _exchange, _journal
 
 POLL_SECONDS = 1.0
 EXIT_CODES = {"done": 0, "failed": 1, "stopped": 3, "lost": 4}
@@ -91,7 +91,7 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
         if reason:
             lines.append(reason)
     lines.append(f"report: {_presence(request['report'])}")
-    lines.append(f"fallback: {_presence(request['fallback'])}")
+    lines.append(f"fallback: {_presence(_exchange.advertised_fallback(request, remote=bool(worker)))}")
     lines.append(f"log: {request['log']}")
     if row["session_id"]:
         lines.append(f"session: {row['session_id']}")
