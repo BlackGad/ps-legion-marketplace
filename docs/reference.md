@@ -229,6 +229,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion limits --id <id> --ping [--timeout <seconds>]` | Check one account. Sends a real prompt in a disposable working folder that Legion cleans up when the probe ends, or checks the Azure token for Foundry. The prompt can consume quota |
 | `legion lease take\|status\|release` | Take, check or release this repository's overseer lease; the overseer skill runs it |
 | `legion wait <id> [--timeout <seconds>]` | Collect a dispatched member's result or poll with `--timeout 0`. |
+| `legion forget-container <id> --engine-gone` | Clear one dispatch's pending cleanup after confirming permanent loss of its Docker engine and containers. |
 | `legion install [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Install legion in the available CLI targets and set up the legion command with uv |
 | `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update every listed target along the registered marketplace track (release or `main`). On Windows, run from a terminal after closing the Legion session. Registered processes exit before uv replaces the command |
 | `legion update --check [--force]` | Check for a newer release; `--force` refreshes the cached result |
@@ -364,15 +365,49 @@ After taking the lease, the overseer reads the brief once. It includes the repos
 
 The lease holder can use `remember` to save one line in the owner's words. Repository choices go in the workflow file by default. Choose `global` for a preference that applies across repositories, or `knowledge` to queue a lesson candidate for Reflect. Filing a candidate in the knowledge hub requires the owner's approval. A repeated line keeps its original date. The receipt gives the scope, file path and whether Legion saved or skipped the line. [Shared memory contract](../AI.md#shared-memory)
 
-## Security: legion runs without a sandbox
+<a name="security-legion-runs-without-a-sandbox"></a>
 
-Legion workers run with your full user rights so they can edit, run checks, and commit using your installed SDKs, user PATH, and tools. Sandboxes can hide installed tools; agents then download their own SDKs and drift from your machine's setup. Before the first legion dispatch, the overseer explains this and asks once. It records approval or refusal in notes and follows that answer without asking again.
+## Member security
 
-The overseer starts legion only inside an assigned repository worktree and only for planned tasks. Workers must stay inside that repository or worktree, never push or touch other folders, and never download or install an SDK, runtime, package manager, or tool. If a needed tool is missing or the wrong version, they stop and report it so the overseer can ask you. These safeguards are instructions, not an enforced access boundary. Reviewer runs keep their read-only restrictions.
+In Standard, Legion workers run with your user rights and use your installed SDKs, PATH and tools. Before the first Legion dispatch, the overseer explains how the worker will run and asks for consent. It records approval or refusal in notes.
+
+The overseer assigns a repository worktree and a task. Workers are instructed to stay within the assignment and leave pushes and tool installation to you. They report a missing or incompatible tool. In Standard, the worker follows these rules with the access of your host account.
 
 Members can read goals and backlog through MCP. The overseer edits the handoff while holding the lease. MCP strategy writes refuse members, callers other than the holder, and unreadable leases. A free lease allows writes. If Legion reports an unreadable lease, run `legion lease take`.
 
 To opt out, leave legion unused. To limit its use, route legion only to accounts you trust.
+
+### Security levels
+
+A repository chooses how its members run with `securityLevel` in `.legion/configuration/project.json`. Without the property, or with `"standard"`, members run on your machine as described above and Legion makes no Docker call. A value other than `standard` or `contained` is refused and no dispatch starts.
+
+`"contained"` runs members in a container with a Legion-owned definition. Put `docker` and `devcontainer` on your PATH and select a local Docker engine through either `DOCKER_HOST` or the Docker context. Legion accepts a Unix socket or a named pipe on this machine and uses that endpoint for each Docker call. After level, lease and guest account checks, Legion builds the member image locally from the shipped definition and digest-pinned base when needed. Warm runs reuse the checked image while the packaged inputs and local image still match. Repeating a dispatch ID with the same inputs returns its receipt without building again.
+
+The image carries the member skills, session-start hooks and the code they import under `/opt/legion/plugin`. The definition requires an unprivileged member user and both hardening arguments. Legion refuses privileged mode, devices, ports, extra mounts, features, lifecycle commands, image volumes and an image entrypoint. If a new container fails inspection, Legion refuses the dispatch and reports the reason.
+
+A contained member uses a dedicated Claude Code or Codex account with `"guest": true` and a file-backed login (`.credentials.json` or `auth.json`). A folder under `~/.legion/agents/<id>` is the usual location. Legion checks each component from the filesystem root for links and refuses overlaps with the host checkout, worktree, Git directories, other accounts, or host tool and credential folders. If your home path passes through a symbolic link or junction, use a guest account folder with an unlinked path. Use a folder that neither holds your home nor sits in Legion state outside `.legion/agents`. Legion refuses host launches, provider overrides and custom commands for guest accounts. Setup, update and removal skip guest folders. One dispatch at a time can use a guest folder, even if its account is renamed. Code in the container can read and change the mounted account's files. Contained is intended for trusted repositories and permits public network access.
+
+Builds and reviews use the warm container for their repository and guest account. Each run gets a fresh private clone at the admitted commit from the container's Git mirror. The clone includes reachable Git history and any Legion files committed there. Host logs and live Legion state stay on the host. Legion stages the output, stops the container, then copies the report. For a successful build, Legion also checks any result bundle from `legion-result` before updating the still-clean host worktree. Import refuses new ignored paths, changes under `.legion/`, changed files with Git filters, and changes to paths with `~` followed by a digit in any component. A review returns only its report and any report fallback. [Guest paths and build result](../plugins/legion/skills/legion-member/references/task.md#contained-members)
+
+The Dev Container startup command has a 60-second limit. Warm runs check the stopped container's identity and security profile, then use `docker start`. A changed definition, changed image, or failed check causes replacement, and a failed or interrupted run discards its container. Idle containers are removed after 30 minutes by default or when Legion updates or uninstalls. Set `containedIdleSeconds` in `.legion/configuration/project.json` to a positive number of seconds to change the idle timeout for new dispatches. To remove one sooner, run `legion stop-container <id>` with the dispatch ID that last used it.
+
+When a runner is interrupted, Legion checks the recorded Docker engine for the owned container. While startup or cleanup is pending, the account stays reserved and update, uninstall or dispatch closure can refuse. Retry shortly if startup is still in progress, or bring the same Docker engine online and retry.
+
+If the recorded engine and its containers are permanently gone, confirm that from a host terminal with `legion forget-container <id> --engine-gone`. The command requires the dispatch runner to have exited and the startup or cleanup lock to be free. It clears the named dispatch's pending cleanup or its idle container record and preserves the dispatch outcome and any worktree retirement. Then retry update, uninstall or dispatch closure. Guardian conduct requires Standard for the repositories involved.
+
+#### Contained risks
+
+Treat the imported branch as untrusted code, review the diff before running it on the host, and run member reviews in Contained.
+The warm home, caches, uv environment and guest account folder can affect later runs, so use a separate guest account for each repository and for reviews.
+Keep the guest flag on these accounts and sign in to them only inside Contained.
+The Docker bridge can reach private services, the LAN, the host gateway and metadata endpoints depending on the host network.
+Legion trusts the host Git and Docker executables it finds by name.
+The base image is pinned by digest, while image builds use the latest released coding CLIs and resolve uv and apt packages without pins.
+Expanded Git bundles, logs and the output tar stream can exhaust host resources, and Legion sets no container memory or process limits.
+Retire the task worktree after a lost build because a runner can die partway through updating it.
+Treat run logs as sensitive and use revocable guest logins, since the guest can print or send its credentials.
+Choose a folder dedicated to the guest account, since Legion checks the path to it and leaves links inside it uninspected.
+Host helper processes that the runner starts inherit its environment, and a refused import can leave unreferenced objects from the result bundle in the host Git repository until Git's own cleanup prunes them.
 
 ## Files and folders
 

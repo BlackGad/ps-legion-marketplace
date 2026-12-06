@@ -10,6 +10,7 @@ from legion.services.dispatch._attention import Attention, attention, attention_
 from legion.services.dispatch._journal import (
     DispatchError,
     active_for_launch,
+    pending_containers,
     read_dispatches,
     reconcile,
     record_update_stop,
@@ -28,6 +29,7 @@ __all__ = [
     "attention_reason",
     "close_dispatch",
     "dispatch_lock",
+    "pending_containers",
     "read_dispatches",
     "reconcile",
     "record_update_stop",

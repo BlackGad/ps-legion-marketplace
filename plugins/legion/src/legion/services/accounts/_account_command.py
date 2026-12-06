@@ -26,7 +26,11 @@ from legion.services.foundry._types import ProviderFile
 
 # A session or thread id as the tools print it, such as "session id: <uuid>" or {"session_id": "<uuid>"}.
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-SESSION_ID = re.compile(rf"(?:session|thread)[ _-]?id\W{{1,4}}({UUID})", re.IGNORECASE)
+SESSION_ID = re.compile(rf'(?:session|thread)[ _-]?id\W{{1,4}}({UUID})(?=$|[\s",}}])', re.IGNORECASE)
+
+
+def valid_session_id(value: str) -> bool:
+    return re.fullmatch(UUID, value, re.IGNORECASE) is not None
 
 
 def reported_session_id(text: str) -> str | None:
@@ -55,6 +59,8 @@ class AccountCommand:
 
 # The account's own program, or the tool's stock one; the config folder variable comes from the tool, Foundry from its recipe.
 def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | None = None, token_check: Callable[[], AzAccessToken] = check_token) -> AccountCommand:
+    if agent.guest:
+        raise LauncherError(f"account '{agent.id}' is for Contained members only; the host does not run it")
     tool = get_tool(agent.tool)
     program, prefix = command_prefix(target(agent, tool, home))
     environment = {"LEGION_HOME": str(full_path(home))}

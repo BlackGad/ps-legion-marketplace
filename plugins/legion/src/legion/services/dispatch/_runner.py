@@ -2,23 +2,35 @@
 
 import json
 import os
+import shutil
+import stat
 import sys
+from collections.abc import Callable
+from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 import psutil
 
+from legion.core import _home
+from legion.core._detach import DetachError
 from legion.core._settings_io import SettingsError
-from legion.services.accounts._launch import run_account_result
+from legion.services.accounts._launch import run_account_result, run_guest_member
 from legion.services.accounts._launchers import LauncherError
-from legion.services.dispatch import _journal
+from legion.services.dispatch import _contained_git, _contained_run, _journal
 from legion.services.dispatch._admit import (
     fingerprint,
+    guest_account,
     member_environment,
     review_unchanged,
     selected_account,
 )
 from legion.services.dispatch._journal import DispatchError
+from legion.services.dispatch._security import SecurityError
 from legion.services.foundry._az import AzAccessToken, check_token
+from legion.services.limits._readings import save_reading
+from legion.services.limits.limit_probes import codex
+from legion.services.repository import _lease
 
 
 class _FoundrySignInError(Exception):
@@ -47,9 +59,31 @@ def run_dispatch(home: Path, id: str) -> int:
             agent = selected_account(home, account)
         except SettingsError:
             agent = None
+        level = launch.get("security", "standard")
         if agent is None or fingerprint(home, agent) != launch["fingerprint"]:
             reason = f"account {account} changed since dispatch; dispatch again"
-        else:
+        elif level == "contained":
+            repo = Path(request["repo"])
+            folder = guest_account(home, agent, repo, worktree)
+            with _contained_run.ready(home, id, request, launch, folder) as guest:
+                begun = datetime.now(UTC)
+                with guest.stdin(launch["stdin"]) as source:
+                    result = run_guest_member(
+                        guest.command(agent.tool, launch["args"]),
+                        home,
+                        agent,
+                        cwd=guest.exchange.root,
+                        environment=guest.owner.environment(),
+                        stdin=source,
+                        launch_id=launch["launch_id"],
+                    )
+                exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
+                _finish_guest(guest, request, repo, exit_code, reason)
+            if agent.tool == "codex" and session_id and (reading := codex.member_reading(folder, session_id, begun)):
+                save_reading(home, agent, *reading)
+            _discard_staging(guest.exchange.root, guest.target.worktree)
+            state = "stopped" if reason else "failed" if exit_code else "done"
+        elif level == "standard":
             result = run_account_result(
                 agent,
                 launch["args"],
@@ -61,8 +95,15 @@ def run_dispatch(home: Path, id: str) -> int:
             )
             exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
             state = "stopped" if reason else "failed" if exit_code else "done"
-    except (LauncherError, SettingsError, OSError, ValueError, _FoundrySignInError) as error:
-        reason = " ".join(str(error).split())
+        else:
+            reason = "the dispatch has an invalid security level"
+    except (DetachError, DispatchError, LauncherError, SecurityError, SettingsError, _lease.LeaseError, OSError, ValueError, _FoundrySignInError) as error:
+        failure = " ".join(str(error).split())
+        if reason:
+            reason = f"{reason}. {failure}"
+            state = "stopped"
+        else:
+            reason = failure
     checkout = None
     if request["mode"] == "review":
         try:
@@ -75,6 +116,50 @@ def run_dispatch(home: Path, id: str) -> int:
     except (DispatchError, OSError, ValueError) as error:
         print(f"dispatch {id} finished {state} (exit {exit_code}), but could not record it: {error}", file=sys.stderr)
         return 1
-    if state == "failed" and reason:
+    if reason and state == "failed":
         print(reason, file=sys.stderr, flush=True)
-    return exit_code if exit_code is not None else 1
+    return exit_code or (1 if state == "failed" else 0)
+
+
+def _finish_guest(guest: _contained_run.Guest, request: _contained_run.RecordedRequest, repo: Path, exit_code: int, reason: str | None) -> None:
+    if reason:
+        guest.stop()
+        return
+    failure = None
+    bundle = False
+    try:
+        bundle = guest.target.ref is not None and exit_code == 0 and guest.bundle_result()
+    except SecurityError as error:
+        failure = error
+    reusable = exit_code == 0 and failure is None
+    guest.receive(bundle, clean=reusable)
+    guest.collect(request)
+    if failure is not None:
+        raise failure
+    if bundle:
+        # Separate guest accounts can finish builds on different worktrees together.
+        with _lease.guard(repo, timeout=30):
+            _contained_git.import_result(guest.target, guest.exchange)
+    guest.reusable = reusable
+
+
+def _discard_staging(root: Path, worktree: Path) -> None:
+    temp = worktree / ".legion" / "temp"
+    if not _home.owner_path_safe(root, worktree) or not _home.is_under(_home.resolve_directory(root), _home.resolve_directory(temp)):
+        return
+    try:
+        shutil.rmtree(root, onexc=partial(_unlink_readonly, root))
+    except OSError:
+        print("Could not remove the Contained staging folder from worktree temp.", file=sys.stderr, flush=True)
+
+
+def _unlink_readonly(root: Path, function: Callable[..., object], name: str, error: BaseException) -> None:
+    # Git for Windows leaves read-only objects. Only retry a regular, unlinked file owned by this staging tree.
+    path = Path(name)
+    if sys.platform != "win32" or function is not os.unlink or not isinstance(error, PermissionError) or not _home.owner_path_safe(path, root):
+        raise error
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise error
+    path.chmod(stat.S_IWRITE)
+    path.unlink()

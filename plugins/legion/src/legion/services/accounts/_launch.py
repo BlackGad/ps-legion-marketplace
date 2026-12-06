@@ -20,9 +20,14 @@ import psutil
 from legion.core import _process, _settings_io, _stop_event
 from legion.core._home import full_path, home_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
-from legion.core._run import _cmd_line, is_member
+from legion.core._run import (
+    _cmd_line,
+    _native_command,
+    hidden_creation_flags,
+    is_member,
+)
 from legion.core._settings_models import Agent
-from legion.services.accounts._account_command import account_command, reported_session_id
+from legion.services.accounts._account_command import account_command, reported_session_id, valid_session_id
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.foundry.copilot import write_provider
@@ -53,13 +58,13 @@ class LaunchResult:
     stop_reason: str | None
 
 
-# Copies what the account's program prints to ours unchanged, and keeps the last session id it printed.
+# Copies what the account's program prints to ours unchanged, and keeps the first session id it printed.
 def _copy(stream: IO[bytes], sink: IO[bytes], session: list[str]) -> None:
     for line in stream:
         sink.write(line)
         sink.flush()
-        if session_id := reported_session_id(line.decode("utf-8", errors="replace")):
-            session[:] = [session_id]
+        if not session and (session_id := reported_session_id(line.decode("utf-8", errors="replace"))):
+            session.append(session_id)
 
 
 # A terminal stays attached to the program itself; a redirected stream passes through legion, which reads the session id from it.
@@ -156,7 +161,8 @@ def _finish_session(child: "subprocess.Popen[bytes]", home: Path, agent: Agent, 
             result = claude_stream.result
             sys.stdout.buffer.write((result if result.endswith("\n") else result + "\n").encode("utf-8"))
             sys.stdout.buffer.flush()
-        session_id = claude_stream.session_id or session_id
+        reported = claude_stream.session_id
+        session_id = reported if reported and (not agent.guest or valid_session_id(reported)) else None
         reading = claude_stream.reading
     elif read_codex_usage and session_id:
         folder = home_path(agent.config_dir, home)
@@ -185,6 +191,41 @@ def run_account(
 ) -> int:
     result = run_account_result(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id, guardian=guardian, channels=channels, before_start=before_start)
     return 0 if result.stop_reason else result.code
+
+
+def run_guest_member(command: list[str], home: Path, agent: Agent, *, cwd: Path, environment: Mapping[str, str], stdin: IO[bytes] | int, launch_id: str) -> LaunchResult:
+    ready = threading.Event()
+    identity: psutil.Process | None = None
+    reason: str | None = None
+
+    def stop() -> None:
+        nonlocal reason
+        ready.wait()
+        if reason is None:
+            reason = TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
+            _end_child(identity, reason)
+
+    with _stop_event.registered(home, account=(agent.tool, agent.id, "member")), _stop_event.watching(home, stop, wait_for_stop=True, launch_id=launch_id):
+        try:
+            if _stop_event.stop_raised(home, launch_id=launch_id):
+                reason = TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
+                return LaunchResult(0, None, reason)
+            child = subprocess.Popen(
+                _native_command(command[0], command[1:]),
+                cwd=cwd,
+                env=environment,
+                stdin=stdin,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=hidden_creation_flags(),
+            )
+            with suppress(psutil.Error, OSError):
+                identity = psutil.Process(child.pid)
+        finally:
+            ready.set()
+        claude_stream = claude.ClaudeStream() if agent.tool == "claude" else None
+        code, session_id = _finish_session(child, home, agent, datetime.now(UTC), claude_stream, read_codex_usage=False)
+    return LaunchResult(code, session_id, reason)
 
 
 def run_account_result(

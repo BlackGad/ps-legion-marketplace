@@ -495,6 +495,17 @@ def test_run_account_result_keeps_the_claude_stream_session_and_report(tmp_path:
     assert captured.err == f"legion: session id {SESSION}\n"
 
 
+def test_run_account_result_ignores_a_claude_session_id_on_stderr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", getattr(sys, "_base_executable", sys.executable)))
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    script = f"import sys; print('session id: {SESSION}', file=sys.stderr)"
+
+    result = _launch.run_account_result("claude-a", ["-c", script, "--output-format", "stream-json"], tmp_path)
+
+    assert result == _launch.LaunchResult(0, None, None)
+    assert capfd.readouterr().err.splitlines() == [f"session id: {SESSION}"]
+
+
 def test_run_account_result_checks_stop_after_guardian_setup(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     python_account(tmp_path)
     launch_id = "a" * 32

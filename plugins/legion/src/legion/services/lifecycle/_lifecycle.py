@@ -127,7 +127,7 @@ def plan(
     changes.source_label = _source_label(origin)
     roots: list[Copy] = []
     if intent == "setup":
-        agents = list(settings.agents)
+        agents = [agent for agent in settings.agents if not agent.guest]
         requested = None
         if account_tool is not None:
             catalog_tool(catalog, account_tool)
@@ -229,7 +229,7 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
 
 
 def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
-    wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents} if settings.knowledge_enabled else set()
+    wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if not agent.guest} if settings.knowledge_enabled else set()
     for entry in catalog.tools:
         for folder, command in _targets.folders(home, entry, settings.agents):
             with_wiki = (entry.id, _targets.folder_key(folder)) in wiki_folders and not _targets.is_default_folder(home, entry, folder)
@@ -395,6 +395,8 @@ def _account_request(home: Path, settings: PersonalisationSettings, tool: str, a
         account_id = _accounts.next_id(home, settings, tool)
     existing = next((agent for agent in settings.agents if agent.id == account_id), None)
     if existing is not None:
+        if existing.guest:
+            raise LifecycleError(f"account '{account_id}' is for Contained members only; the host does not run it")
         if existing.tool != tool or existing.provider is not None:
             raise LifecycleError(f"account '{account_id}' already exists with other values")
         return existing
@@ -650,7 +652,7 @@ def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agen
 
     by_tool = {entry.id: entry for entry in entries}
     seen: set[tuple[str, str]] = set()
-    for agent in agents:
+    for agent in (agent for agent in agents if not agent.guest):
         entry = by_tool[agent.tool]
         folder = _targets.account_folder(home, agent)
         key = agent.tool, _targets.folder_key(folder)

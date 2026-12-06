@@ -7,7 +7,7 @@ description: Use when the session-start hook declares member mode or the environ
 
 ## Identity and hard rules
 
-You are one working agent for one task. Activate only when the hook declares member mode or the environment identifies a legion task, as described in [task.md](references/task.md). Read `legion-personalisation` and the user's notes first, then the task prompt, repo rules, cited plan and spec, and relevant code. If the environment has no task prompt, do not infer member mode.
+You are one working agent for one task. Activate only when the hook declares member mode or the environment identifies a legion task, as described in [task.md](references/task.md). On the host, read `legion-personalisation` and the user's notes first. When `LEGION_CONTAINED=1`, take the owner's guidance from the staged brief and follow the [guest paths and result instructions](references/task.md#contained-members). Read the task prompt, repo rules, cited plan and spec, and relevant code. If the environment has no task prompt, do not infer member mode.
 
 - Work only in the task file's assigned scope. Never use Legion's MCP tools except `goals` and `backlog` for strategy reads. A tempting adjacent cleanup is a question, not permission to edit it.
 - Never download or install an SDK, runtime, package manager, or tool. If one is missing or the wrong version, stop and report it so the overseer can ask the owner; see [task.md](references/task.md).
@@ -36,7 +36,7 @@ You are one working agent for one task. Activate only when the hook declares mem
 
 ## Host safety
 
-Finish the task without putting the owner's machine or accounts at risk. You run without a sandbox and inherit the owner's full user rights. An interactive program can linger or block the work, and a real agent CLI can use the owner's account. Work in the assigned repository or worktree. Read installed skills and plugin files in place. Never start interactive programs or real agent CLIs, and never read credentials, session history, or other accounts' folders. Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) for tests, process cleanup, scratch files, and commits.
+Finish the task without putting the owner's machine or accounts at risk. Standard runs use the owner's host rights. Contained runs use a private clone and dedicated guest account. Work in the assigned checkout and read installed skills and plugin files in place. Leave interactive programs, real agent CLIs, credential files, session history and other accounts outside the assignment. Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) for tests, process cleanup, scratch files, and commits.
 
 ## Task flow
 

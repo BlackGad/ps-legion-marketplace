@@ -938,6 +938,37 @@ def wait_command(context: click.Context, dispatch_id: str, timeout: float | None
     context.exit(result.code)
 
 
+@main.command("stop-container", help="Stop the idle Contained container left by a dispatch")
+@click.argument("dispatch_id")
+@click.pass_context
+def stop_container_command(context: click.Context, dispatch_id: str) -> None:
+    from legion.core._run import is_member
+    from legion.services.dispatch._journal import DispatchError, stop_idle_container
+
+    if is_member(os.environ):
+        raise click.ClickException("the owner must stop an idle container from a host terminal")
+    try:
+        click.echo(stop_idle_container(_home.legion_home(context.meta["session_home"]), dispatch_id))
+    except (DispatchError, OSError, ValueError) as error:
+        raise click.ClickException(str(error)) from None
+
+
+@main.command("forget-container", help="Clear pending cleanup for a dispatch whose Docker engine is permanently gone")
+@click.argument("dispatch_id")
+@click.option("--engine-gone", is_flag=True, required=True, expose_value=False, help="Confirm that the recorded engine and its containers are permanently gone.")
+@click.pass_context
+def forget_container_command(context: click.Context, dispatch_id: str) -> None:
+    from legion.core._run import is_member
+    from legion.services.dispatch._journal import DispatchError, forget_container
+
+    if is_member(os.environ):
+        raise click.ClickException("the owner must clear pending container cleanup from a host terminal")
+    try:
+        click.echo(forget_container(_home.legion_home(context.meta["session_home"]), dispatch_id))
+    except (DispatchError, OSError, ValueError) as error:
+        raise click.ClickException(str(error)) from error
+
+
 # Starts an account's program with its config folder: `legion run --account <id> -- <tool arguments>`.
 @main.command("run", hidden=True, context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False})
 @click.option("--account", required=True)

@@ -100,6 +100,19 @@ def test_preflight_refuses_unknown_route_repository(approved: tuple[Path, Path, 
     assert list(brief.parent.iterdir()) == [brief]
 
 
+@pytest.mark.parametrize("route", ["from", "to"])
+def test_conduct_refuses_contained_repositories_before_claiming_the_task(approved: tuple[Path, Path, dict[str, Any]], route: str, capsys: pytest.CaptureFixture[str]) -> None:
+    _, brief, data = approved
+    project = Path(data[route]) / ".legion/configuration/project.json"
+    settings = json.loads(project.read_text(encoding="utf-8"))
+    settings["securityLevel"] = "contained"
+    project.write_text(json.dumps(settings), encoding="utf-8")
+    for flags in (("--check",), ()):
+        assert conduct(approved, *flags) == 1
+        assert "Guardian conduct is unavailable for Contained repositories" in capsys.readouterr().err
+        assert list(brief.parent.iterdir()) == [brief]
+
+
 def test_preflight_accepts_only_the_initiator_awake(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:
     home, brief, data = approved
     with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read(1)"], stdin=subprocess.PIPE) as child:
