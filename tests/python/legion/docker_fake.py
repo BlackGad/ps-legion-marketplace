@@ -106,6 +106,8 @@ def member(id: str, token: str, commit: str, name: str, email: str) -> None:
     git(repo, "config", "user.email", email)
     workdir = f"/work/runs/{token}/repo"
     stdin = sys.stdin.buffer.read()
+    inbox = root / "inbox"
+    inbox_env = next((word.removeprefix("LEGION_INBOX=") for word in args if word.startswith("LEGION_INBOX=")), None)
     details = {
         "argv": args,
         "stdin": stdin.decode("utf-8"),
@@ -114,6 +116,9 @@ def member(id: str, token: str, commit: str, name: str, email: str) -> None:
         "container": id,
         "workdir": workdir,
         "commit": git(repo, "rev-parse", "HEAD").strip(),
+        "inbox": inbox_env,
+        "inbox_exists": inbox.is_dir(),
+        "inbox_files": {file.name: file.read_bytes().hex() for file in inbox.iterdir()} if inbox_env else {},
     }
     (state / "member.json").write_text(json.dumps(details), encoding="utf-8")
     invalid = state / "invalid-session"
@@ -175,9 +180,17 @@ def helper() -> None:
     action, token, *options = args[index + 1 :]
     root = guest_paths(id, token)
     if action == "stage":
+        (state / "stage-entered").touch()
+        wait_for_release("hold-stage")
         root.mkdir(parents=True)
+        entries = []
         with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as incoming:
-            incoming.extractall(root, filter="data")
+            for entry in incoming:
+                entries.append({key: getattr(entry, key) for key in ("name", "size", "mode", "uid", "gid", "uname", "gname", "pax_headers")})
+                incoming.extract(entry, root, filter="data")
+        (state / "stage.json").write_text(json.dumps(entries), encoding="utf-8")
+        if (state / "fail-stage").exists():
+            raise SystemExit((state / "fail-stage").read_text(encoding="utf-8"))
         mirror = root.parent / "mirror"
         bundle = root / "input.bundle"
         if bundle.is_file():

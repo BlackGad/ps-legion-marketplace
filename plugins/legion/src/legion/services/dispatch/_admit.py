@@ -426,8 +426,6 @@ def _reserve_and_spawn(
         commit = captured.commit
     _check_resume(home, request, session, bound_account, level)
     report, stdout, log, fallback = _outputs(home, request, plan, guest)
-    if container is not None and request.attachments:
-        raise _RefusalError("Attachment delivery is only available for Standard members.")
     launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "security": level, "guest_check_pending": guest is not None}
     if container is not None:
         assert captured is not None

@@ -4,11 +4,11 @@ Activate only when the hook declares member mode or `LEGION_ROLE=member` and `LE
 
 If the generated task starts with “This is a conductor task”, follow that task in full. It replaces the routine member flow below. Read only the task's folder, write only `report.md`, and run only the listed commands with their exact operands. The task includes the cutover, recovery and owner report.
 
-For a Standard dispatch with `LEGION_INBOX` set, read each attachment named in the brief by joining its basename to that directory. Leave the copies in place and report any missing input.
+When `LEGION_INBOX` is set, read each attachment named in the brief by joining its basename to that directory. Leave the copies in place and report any missing input.
 
 ## Contained members
 
-Read the brief at the path in `LEGION_TASK`. Builds and reviews run in a fresh private clone at `/work/runs/<token>/repo` inside the warm container. Write your report to `out/report.md` in the run folder that holds the brief. If a required input is missing from the clone and the brief, report it. The dedicated account is at `/member/account`. Leave its login files and session history alone.
+Read the brief at the path in `LEGION_TASK`. Builds and reviews run in a fresh private clone at `/work/runs/<token>/repo` inside the warm container. For a run with attachments, `LEGION_INBOX` points to the read-only inbox beside the clone. Write your report to `out/report.md` in the run folder that holds the brief. Report a required input missing from the clone, brief and inbox. The dedicated account is at `/member/account`. Leave its login files and session history alone.
 
 For a build, commit on `legion-result` in the private clone. Legion packages that branch after a successful build and refuses to import changes under `.legion/`, new paths ignored by the host worktree, or changes to paths with `~` followed by a digit in any component. If the task needs no changes, leave the branch at the admitted commit and explain the result in your report.
 
