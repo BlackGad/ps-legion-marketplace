@@ -276,7 +276,7 @@ Status and takeover omit quota. The limits table rounds reset times to the neare
 
 An explicit limits request for a remote account checks over SSH. An unreachable worker produces `unknown` with `worker unreachable`. An explicit check for a Contained guest shows `guest check unavailable` without starting a container.
 
-When a member hits a quota during a run, `wait` reports the hit and its reset in UTC when known, even if the member has no session ID. A later dispatch checks again, even before that reset. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
+When a member hits a quota during a run, `wait` reports the hit and its reset in UTC when known, even if the member has no session ID. After a member's own quota hit, dispatch to that account is refused until the reset. A limit reading taken before a member starts stays on that run, and the next dispatch checks again. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
 
 #### Strategy commands and tools
 

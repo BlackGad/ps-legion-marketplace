@@ -545,9 +545,11 @@ def test_contained_checks_the_verified_guest_before_its_member_command(dispatch:
     assert not list(dispatch.temp.glob("contained-*"))
     assert dispatch.start("boxed", account=agent.id, model=model)["guest_check_pending"] is True
     assert not any("stage" in call for call in calls)
-    before = containers.calls()
-    dispatch.refuse("blocked", line, account=agent.id, model=model)
-    assert containers.calls() == before
+    # A reading taken before the member starts blocks only that run: the next dispatch probes the guest again.
+    probes = sum("probe" in call for call in containers.calls())
+    dispatch.start("again", account=agent.id, model=model)
+    assert line in dispatch.wait("again", CONTAINED_WAIT).stdout
+    assert sum("probe" in call for call in containers.calls()) == probes + 1
 
 
 def test_explicit_guest_limits_do_not_use_a_busy_stopped_or_unverified_container(dispatch: DispatchBench, containers: Containers) -> None:

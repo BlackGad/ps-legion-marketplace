@@ -125,9 +125,9 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
         return _stop_event.stop_raised(home, pid=pid, launch_id=launch_id)
 
     # The Contained container exists from the probe on, so it owes cleanup even before staging and is discarded at once.
-    def non_start(state: str, reason: str, *, reset: datetime | None = None, staged: bool = False) -> int:
+    def non_start(state: str, reason: str, *, staged: bool = False) -> int:
         if contained or staged:
-            code = _finish_exchange(home, id, pid, state, reason, settlement_cleanup=True, quota_reset=reset)
+            code = _finish_exchange(home, id, pid, state, reason, settlement_cleanup=True)
             if contained:
                 _collect_exchange(home, id, pid, placement, stopped)
             return code
@@ -151,7 +151,8 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
         except (DetachError, SecurityError, DispatchError, SettingsError, StopIteration, OSError, ValueError, _local_run.FoundrySignInError) as error:
             return refused(error, changed)
         if reset:
-            return non_start("failed", limit_reached_line(account, reset), reset=reset)
+            # A reading before the member starts stays on this run; only a collected terminal hit blocks later dispatches.
+            return non_start("failed", limit_reached_line(account, reset))
         if stopped():
             return non_start("stopped", _stop_reason(home, launch_id))
         if error := _stage(home, request, launch, placement, stopped):
