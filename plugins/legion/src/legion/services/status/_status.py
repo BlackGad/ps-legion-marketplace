@@ -27,6 +27,8 @@ def strategy_line(strategy: StrategySummary) -> str:
 
 
 def _account_lines(agent: AccountStatus) -> list[str]:
+    if agent.worker is not None:
+        return [f"  {agent.id}  {agent.tool}  worker {agent.worker}"]
     lines = [f"  {agent.id}  {agent.tool}  {agent.config_dir}  legion {agent.legion_version or 'missing'}"]
     if agent.limits is not None:
         for row in agent.limits.rows:

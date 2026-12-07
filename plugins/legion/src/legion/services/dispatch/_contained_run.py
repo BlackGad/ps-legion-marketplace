@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import stat
 import subprocess
 import sys
@@ -14,23 +13,29 @@ from contextlib import (
     AbstractContextManager,
     contextmanager,
     nullcontext,
-    suppress,
 )
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO, TypedDict
 
-import psutil
 from filelock import Timeout
 
-from legion.core import _home, _process, _stop_event
+from legion.core import _home, _stop_event
 from legion.core._attachment_inbox import DELIVERY_FAILED
 from legion.core._detach import DetachError, spawn_detached
+from legion.core._exchange_archive import (
+    INPUT_PACK,
+    MAX_REPORT_BYTES,
+    RESULT_BUNDLE,
+    RESULT_LIMITS,
+    RESULT_REPORTS,
+)
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.services.dispatch import (
     _attachments,
     _contained,
     _contained_git,
+    _exchange,
     _journal,
 )
 from legion.services.dispatch._contained import GUEST_USER
@@ -55,17 +60,9 @@ from legion.services.limits.limit_probes import (
     probe_stdio,
 )
 
-MAX_REPORT_BYTES = 8 * 1024 * 1024
 GUEST_HELPER = "/opt/legion/guest.py"
 # Allow for the engine check, the timed startup and process teardown.
 UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
-STAGING_SECONDS = 900
-ATTACHMENT_IDLE_SECONDS = 30
-
-
-class AttachmentTransferStoppedError(_attachments.AttachmentError):
-    def __init__(self) -> None:
-        super().__init__("stop requested during attachment transfer")
 
 
 class RecordedRequest(TypedDict):
@@ -79,24 +76,19 @@ class RecordedRequest(TypedDict):
     fallback: str
 
 
-def _copy(source: Path, source_root: Path, destination: Path, destination_root: Path, *, optional: bool = False) -> None:
+def _copy_brief(source: Path, source_root: Path, destination: Path, destination_root: Path) -> None:
     for path, root in ((source, source_root), (destination, destination_root)):
         if not _home.owner_path_safe(path, root):
             raise SecurityError(_home.link_refusal(path))
-    try:
-        info = source.lstat()
-    except FileNotFoundError:
-        if optional:
-            return
-        raise
+    info = source.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_REPORT_BYTES:
-        raise SecurityError("the Contained brief or report is not a bounded regular file")
+        raise SecurityError("the Contained brief is not a bounded regular file")
     with source.open("rb") as incoming:
         if not os.path.samestat(info, os.fstat(incoming.fileno())):
-            raise SecurityError("the Contained brief or report changed while opening it")
+            raise SecurityError("the Contained brief changed while opening it")
         data = incoming.read(MAX_REPORT_BYTES + 1)
     if len(data) > MAX_REPORT_BYTES:
-        raise SecurityError("the Contained brief or report is too large")
+        raise SecurityError("the Contained brief is too large")
     with destination.open("xb") as outgoing:
         outgoing.write(data)
 
@@ -148,7 +140,7 @@ class Guest:
         environment = {
             "HOME": "/home/member",
             "LEGION_ROLE": "member",
-            "LEGION_CONTAINED": "1",
+            "LEGION_PRIVATE_CHECKOUT": "1",
             "TZ": "UTC",
             "LEGION_TASK": self.paths.brief,
             "LEGION_HOME": "/home/member",
@@ -174,140 +166,61 @@ class Guest:
             print("Contained build has no changes to import.", file=sys.stderr, flush=True)
             return False
         print("Packaging the Contained build result...", file=sys.stderr, flush=True)
-        destination = f"{self.paths.out}/{_contained_git.RESULT_BUNDLE}"
+        destination = f"{self.paths.out}/{RESULT_BUNDLE}"
         result = _contained.run([*command, *_contained_git.result_bundle_args(self.target.commit, destination)], env=env)
         if result.exit_code:
             raise SecurityError("the Contained build could not create its Git bundle")
         return True
 
-    def collect(self, request: RecordedRequest) -> None:
-        _copy(self.exchange.out / "report.md", self.exchange.root, Path(request["report"]), self.target.worktree, optional=True)
-        if request["fallback"] not in (request["report"], request["stdout"]):
-            _copy(self.exchange.out / "report.md.last.md", self.exchange.root, Path(request["fallback"]), self.target.worktree, optional=True)
-
     def helper(self, action: str, *args: str, user: str = GUEST_USER, interactive: bool = False) -> list[str]:
         flags = ["--interactive"] if interactive else []
         return self.owner.docker_command("exec", *flags, "--user", user, self.id, "python3", "-I", GUEST_HELPER, action, self.paths.token, *args)
 
-    def stage(self, home: Path, previous: str | None, launch_id: str) -> None:
+    def stage(self, home: Path, launch_id: str) -> None:
         print("Preparing the private Contained checkout...", file=sys.stderr, flush=True)
-        bundle_path = self.exchange.root / "input.bundle"
-        bundle = bundle_path if _contained_git.mirror_bundle(self.target, bundle_path, previous) else None
-        command = self.helper("stage", self.target.commit, user="root", interactive=True)
-        if self.inbox is None:
-            with (self.exchange.root / "input.tar").open("x+b") as archive:
-                self._pack(home, archive, bundle)
-                self.transfer(command, stdin=archive, timeout=STAGING_SECONDS)
-            return
+        objects = self.exchange.root / INPUT_PACK
+        _exchange.pack_objects(self.target, objects)
+        command = self.helper("stage", user="root", interactive=True)
+        directory = self.inbox.parent if self.inbox is not None else self.exchange.root
+        label = "attachments to the Contained member" if self.inbox is not None else "inputs to the Contained member"
         try:
             # Keep attachment-bearing bytes beside the private host inbox for the duration of this transfer.
-            with tempfile.TemporaryFile(dir=self.inbox.parent) as archive:
-                self._pack(home, archive, bundle)
-                self._send_attachments(home, launch_id, command, archive)
-        except (OSError, tarfile.TarError):
+            with tempfile.TemporaryFile(dir=directory) as archive:
+                _exchange.pack(home, archive, self.brief, objects, inbox=self.inbox)
+                _exchange.send_archive(home, launch_id, command, archive, environment=self.owner.environment(), label=label)
+        except _exchange.AttachmentTransferStoppedError:
+            raise
+        except (OSError, tarfile.TarError, _attachments.AttachmentError):
+            if self.inbox is None:
+                raise SecurityError("the Contained exchange failed") from None
             raise _attachments.AttachmentError(DELIVERY_FAILED) from None
 
-    def _pack(self, home: Path, archive: IO[bytes], bundle: Path | None) -> None:
-        with tarfile.open(fileobj=archive, mode="w") as outgoing:
-            outgoing.add(self.brief, "brief.md")
-            if bundle is not None:
-                outgoing.add(bundle, "input.bundle")
-            if self.inbox is not None:
-                _attachments.add_to_archive(home, self.inbox, outgoing)
-        archive.seek(0)
-
-    def _send_attachments(self, home: Path, launch_id: str, command: list[str], source: IO[bytes]) -> None:
-        if _stop_event.stop_raised(home, launch_id=launch_id):
-            raise AttachmentTransferStoppedError
-        size = os.fstat(source.fileno()).st_size
-        print("Sending attachments to the Contained member...", file=sys.stderr, flush=True)
-        process = subprocess.Popen(
-            _native_command(command[0], command[1:]),
-            env=self.owner.environment(),
-            stdin=source,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=hidden_creation_flags(),
-        )
-        try:
-            offset = 0
-            now = time.monotonic()
-            deadline = None
-            idle_at = now + ATTACHMENT_IDLE_SECONDS
-            report_at = now + _attachments.PROGRESS_SECONDS
-            while True:
-                if _stop_event.stop_raised(home, launch_id=launch_id):
-                    raise AttachmentTransferStoppedError
-                remaining = _stop_event.CHECK_SECONDS if deadline is None else deadline - time.monotonic()
-                if remaining <= 0:
-                    raise _attachments.AttachmentError(DELIVERY_FAILED)
-                try:
-                    code = process.wait(timeout=min(_stop_event.CHECK_SECONDS, remaining))
-                except subprocess.TimeoutExpired:
-                    pass
-                else:
-                    break
-                now = time.monotonic()
-                if deadline is None:
-                    # Docker inherits the archive's file position, which advances as it reads.
-                    position = os.lseek(source.fileno(), 0, os.SEEK_CUR)
-                    if position >= size:
-                        deadline = now + STAGING_SECONDS
-                    elif position > offset:
-                        offset = position
-                        idle_at = now + ATTACHMENT_IDLE_SECONDS
-                    elif now >= idle_at:
-                        raise _attachments.AttachmentError(DELIVERY_FAILED)
-                if now >= report_at:
-                    print("Still sending attachments to the Contained member...", file=sys.stderr, flush=True)
-                    report_at = now + _attachments.PROGRESS_SECONDS
-        finally:
-            # Avoid Popen's context manager here because its exit waits without a timeout.
-            if process.poll() is None:
-                with suppress(psutil.Error):
-                    _process.end_tree(psutil.Process(process.pid))
-                with suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=_stop_event.CHECK_SECONDS)
-        if _stop_event.stop_raised(home, launch_id=launch_id):
-            raise AttachmentTransferStoppedError
-        if code:
-            raise _attachments.AttachmentError(DELIVERY_FAILED)
-
-    def receive(self, bundle: bool, *, clean: bool) -> None:
-        limits = {"report.md": MAX_REPORT_BYTES, "report.md.last.md": MAX_REPORT_BYTES}
+    @contextmanager
+    def receive(self, bundle: bool, *, clean: bool) -> Iterator[_exchange.Result]:
+        limits = {name: RESULT_LIMITS[name] for name in RESULT_REPORTS}
         if bundle:
-            limits[_contained_git.RESULT_BUNDLE] = _contained_git.MAX_BUNDLE_BYTES
-        archive = self.exchange.root / "output.tar"
-        with archive.open("xb") as target:
-            self.transfer(self.helper("collect", *limits), stdout=target)
-        if clean:
-            self.transfer(self.helper("cleanup"))
-            self.transfer(self.helper("discard", user="root"))
-        # Treat the archive as guest data and open it only after Docker has stopped its writers.
-        self.stop()
-        try:
-            with tarfile.open(archive, "r:") as incoming:
-                for entry in incoming:
-                    limit = limits.pop(entry.name, None)
-                    if not entry.isfile() or limit is None or not 0 <= entry.size <= limit:
-                        raise SecurityError("the Contained output is not a bounded regular file")
-                    source = incoming.extractfile(entry)
-                    assert source is not None
-                    with source, (self.exchange.out / entry.name).open("xb") as target:
-                        shutil.copyfileobj(source, target)
-        except tarfile.TarError as error:
-            raise SecurityError("the Contained output archive is unreadable") from error
+            limits[RESULT_BUNDLE] = RESULT_LIMITS[RESULT_BUNDLE]
+        with tempfile.TemporaryFile(dir=self.exchange.root) as archive:
+            self.transfer(self.helper("collect", *limits), stdout=archive)
+            if clean:
+                self.transfer(self.helper("cleanup"))
+                self.transfer(self.helper("discard", user="root"))
+            # Treat the archive as guest data and open it only after Docker has stopped its writers.
+            self.stop()
+            archive.seek(0)
+            with _exchange.read_result(self.exchange.root / "result", archive, limits=limits) as result:
+                yield result
 
-    def transfer(self, command: list[str], *, stdin: IO[bytes] | int = subprocess.DEVNULL, stdout: IO[bytes] | int = subprocess.DEVNULL, timeout: int = _contained.CHECK_SECONDS) -> None:
+    def transfer(self, command: list[str], *, stdout: IO[bytes] | int = subprocess.DEVNULL) -> None:
         try:
             result = subprocess.run(
                 _native_command(command[0], command[1:]),
                 env=self.owner.environment(),
-                stdin=stdin,
+                stdin=subprocess.DEVNULL,
                 stdout=stdout,
                 stderr=subprocess.PIPE,
                 creationflags=hidden_creation_flags(),
-                timeout=timeout,
+                timeout=_contained.CHECK_SECONDS,
                 check=False,
             )
         except subprocess.TimeoutExpired:
@@ -381,18 +294,17 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
     (root / "workspace").mkdir()
     (root / "docker-config").mkdir()
     brief = root / "brief.md"
-    _copy(Path(request["brief"]), target.worktree, brief, root)
+    _copy_brief(Path(request["brief"]), target.worktree, brief, root)
     mount = AccountMount(account)
     _render(root, launch["image"], mount)
     parked = False
     try:
         reused = _reuse(home, id, launch, repo, mount)
         if reused:
-            owner, container_id, previous = reused
+            owner, container_id = reused
             if _contained.run(owner.docker_command("start", container_id), env=owner.environment()).exit_code:
                 raise SecurityError("Docker could not start the idle Contained container")
         else:
-            previous = None
             try:
                 container_id = _start(home, id, root)
             except (DetachError, OSError, SecurityError, ValueError):
@@ -403,7 +315,7 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
         verify(owner, container_id, launch["image"], mount, warm=launch["warm_key"])
         _check_tool(owner, container_id, request["tool"])
         guest = Guest(owner, container_id, exchange, target, brief, paths, inbox)
-        guest.stage(home, previous, launch["launch_id"])
+        guest.stage(home, launch["launch_id"])
         yield guest
         if guest.reusable and not _stop_event.stop_raised(home, launch_id=launch["launch_id"]):
             spawn_detached(
@@ -425,7 +337,7 @@ def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch,
                 raise SecurityError("the guest account stays reserved until Docker confirms removal of the Contained container") from error
 
 
-def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, mount: AccountMount) -> tuple[Owner, str, str] | None:
+def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, mount: AccountMount) -> tuple[Owner, str] | None:
     row = _journal.idle_container(home, repo, mount.source)
     if row is None:
         return None
@@ -447,7 +359,7 @@ def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, mount: Accou
                     pass
                 else:
                     if _journal.claim_idle_container(home, row["id"], id, owner, container_id):
-                        return owner, container_id, previous["commit"]
+                        return owner, container_id
     except Timeout:
         raise SecurityError("the idle Contained container is being stopped; dispatch again") from None
     _journal.stop_idle_container(home, row["id"])

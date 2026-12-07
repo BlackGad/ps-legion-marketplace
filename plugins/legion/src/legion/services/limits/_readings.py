@@ -13,6 +13,7 @@ from legion.core import _settings_io
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import home_path, owner_path_safe, resolve_directory
 from legion.core._settings_models import Agent
+from legion.services import workers
 from legion.services.accounts._reading_files import reading_path
 from legion.services.limits._models import (
     CheckFailure,
@@ -59,13 +60,22 @@ def _safe_rows(rows: list[LimitRow]) -> list[LimitRow]:
 
 
 def _binding(home: Path, agent: Agent) -> str:
+    if agent.worker is not None:
+        # A remote account's evidence belongs to the worker's identity, the account and its tool, so a repointed alias starts clean.
+        return hashlib.sha256(f"{workers.binding(home, agent)}:{agent.tool}".encode()).hexdigest()
     folder = resolve_directory(home_path(agent.config_dir, home))
     bound = agent.model_copy(update={"config_dir": os.path.normcase(str(folder))})
-    return hashlib.sha256(bound.model_dump_json(exclude={"id"}).encode()).hexdigest()
+    # A local account keeps the binding it had before workers existed, so saved readings stay valid.
+    return hashlib.sha256(bound.model_dump_json(exclude={"id", "worker"}).encode()).hexdigest()
+
+
+def _reading_file(home: Path, agent: Agent) -> Path:
+    # A remote account's file is named by its binding, so another worker identity never reads or replaces it.
+    return reading_path(home, _binding(home, agent) if agent.worker is not None else agent.id)
 
 
 def _retry_path(home: Path, agent: Agent) -> Path:
-    return reading_path(home, agent.id).parent / "retry" / _binding(home, agent)
+    return _reading_file(home, agent).parent / "retry" / _binding(home, agent)
 
 
 def retry_deadline(home: Path, agent: Agent) -> float | None:
@@ -78,35 +88,62 @@ def retry_deadline(home: Path, agent: Agent) -> float | None:
     return None
 
 
-def save_retry_deadline(home: Path, agent: Agent, deadline: float) -> None:
-    path = _retry_path(home, agent)
+def matches_account_binding(home: Path, agent: Agent, worker_identity: str | None) -> bool:
+    settings = _settings_io.load_unchecked(home)
+    return agent in settings.agents and (worker_identity is None or any(worker.id == agent.worker and worker.identity == worker_identity for worker in settings.workers or []))
+
+
+def save_retry_deadline(home: Path, agent: Agent, deadline: float, *, worker_identity: str | None = None) -> None:
     with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home):
-        if owner_path_safe(path, home) and agent in _settings_io.load_unchecked(home).agents and deadline > (retry_deadline(home, agent) or time.time()):
+        if not matches_account_binding(home, agent, worker_identity):
+            return
+        path = _retry_path(home, agent)
+        if owner_path_safe(path, home) and deadline > (retry_deadline(home, agent) or time.time()):
             atomic_write_bytes(path, str(deadline).encode("ascii"), keep_mode=False)
 
 
 def last_reading(home: Path, agent: Agent) -> Reading | None:
-    path = reading_path(home, agent.id)
+    path = _reading_file(home, agent)
     if not agent.provider and owner_path_safe(path, home):
         with suppress(OSError, ValueError):
             reading = Reading.model_validate_json(path.read_bytes())
-            if reading.binding == _binding(home, agent) or (reading.binding is None and reading.block is None):
+            legacy = reading.binding is None and reading.block is None and agent.worker is None
+            if reading.binding == _binding(home, agent) or legacy:
                 return reading
     return None
 
 
-def save_reading(home: Path, agent: Agent, rows: list[LimitRow], observed_at: float, *, blocked_until: datetime | None = None) -> bool:
+def save_reading(home: Path, agent: Agent, rows: list[LimitRow], observed_at: float, *, blocked_until: datetime | None = None, worker_identity: str | None = None) -> bool:
     # The live reader supplies a block only after judging the original provider values.
-    return _write_reading(home, agent, rows=_safe_rows(rows), observed_at=observed_at, reset_at=blocked_until)
+    return _write_reading(home, agent, rows=_safe_rows(rows), observed_at=observed_at, reset_at=blocked_until, worker_identity=worker_identity)
 
 
 def record_hit(home: Path, agent: Agent, observed_at: float, reset_at: datetime | None) -> bool:
     return _write_reading(home, agent, rows=[], observed_at=observed_at, reset_at=reset_at, hit=True)
 
 
-def _write_reading(home: Path, agent: Agent, *, rows: list[LimitRow], observed_at: float, reset_at: datetime | None, hit: bool = False) -> bool:
-    path = reading_path(home, agent.id)
-    if agent.provider or not math.isfinite(observed_at) or not (rows or hit):
+def record_remote_hit(home: Path, account: str, admitted: list[str | None], observed_at: float, reset_at: datetime | None) -> bool:
+    # An absent or changed account no longer owns this evidence.
+    with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home, require_existing=False):
+        settings = _settings_io.load_or_empty(home)
+        agent = next((agent for agent in settings.agents if agent.id == account), None)
+        if agent is None or agent.worker is None or [agent.tool, None, workers.binding(home, agent)] != admitted:
+            return True
+        return _save_locked(home, agent, rows=[], observed_at=observed_at, reset_at=reset_at, hit=True)
+    return False
+
+
+def _write_reading(home: Path, agent: Agent, *, rows: list[LimitRow], observed_at: float, reset_at: datetime | None, hit: bool = False, worker_identity: str | None = None) -> bool:
+    with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home):
+        # A run can finish after its account was renamed, removed or replaced.
+        if matches_account_binding(home, agent, worker_identity):
+            return _save_locked(home, agent, rows=rows, observed_at=observed_at, reset_at=reset_at, hit=hit)
+    return False
+
+
+def _save_locked(home: Path, agent: Agent, *, rows: list[LimitRow], observed_at: float, reset_at: datetime | None, hit: bool) -> bool:
+    path = _reading_file(home, agent)
+    if not owner_path_safe(path, home) or agent.provider or not math.isfinite(observed_at) or not (rows or hit):
         return False
     block = None
     if reset_at is not None:
@@ -114,29 +151,24 @@ def _write_reading(home: Path, agent: Agent, *, rows: list[LimitRow], observed_a
             candidate = Block(observed_at=observed_at, reset_at=reset_at)
             if candidate.reset_at.timestamp() > observed_at:
                 block = candidate
-    with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home):
-        # A run can finish after its account was renamed, removed or replaced.
-        if not owner_path_safe(path, home) or agent not in _settings_io.load_unchecked(home).agents:
-            return False
-        previous = last_reading(home, agent) or Reading(rows=[])
-        latest = previous.observed_at
-        undated_hit = hit and block is None
-        if latest is None or latest < observed_at or (latest == observed_at and hit):
-            latest = observed_at
-        elif block is None:
-            # A hit is always saved; an older reading is saved only if it repeats the latest one.
-            return hit or (latest == observed_at and previous.rows == rows)
-        else:
-            rows, undated_hit = previous.rows, previous.undated_hit
-        # A reading taken before a block's reset cannot describe capacity after it, so the block stays until a later one.
-        kept = previous.block if previous.block and previous.block.reset_at.timestamp() > min(time.time(), latest) else None
-        if kept and (block is None or (block.reset_at, block.observed_at) < (kept.reset_at, kept.observed_at)):
-            block = kept
-        reading = Reading(observed_at=latest, rows=rows, binding=_binding(home, agent), undated_hit=undated_hit, block=block)
-        if reading != previous:
-            atomic_write_bytes(path, reading.model_dump_json(exclude_none=True).encode(), keep_mode=False)
-        return True
-    return False
+    previous = last_reading(home, agent) or Reading(rows=[])
+    latest = previous.observed_at
+    undated_hit = hit and block is None
+    if latest is None or latest < observed_at or (latest == observed_at and hit):
+        latest = observed_at
+    elif block is None:
+        # A hit is always saved; an older reading is saved only if it repeats the latest one.
+        return hit or (latest == observed_at and previous.rows == rows)
+    else:
+        rows, undated_hit = previous.rows, previous.undated_hit
+    # A reading taken before a block's reset cannot describe capacity after it, so the block stays until a later one.
+    kept = previous.block if previous.block and previous.block.reset_at.timestamp() > min(time.time(), latest) else None
+    if kept and (block is None or (block.reset_at, block.observed_at) < (kept.reset_at, kept.observed_at)):
+        block = kept
+    reading = Reading(observed_at=latest, rows=rows, binding=_binding(home, agent), undated_hit=undated_hit, block=block)
+    if reading != previous:
+        atomic_write_bytes(path, reading.model_dump_json(exclude_none=True).encode(), keep_mode=False)
+    return True
 
 
 def _active_block(reading: Reading, now: float) -> Block | None:

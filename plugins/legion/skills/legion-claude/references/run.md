@@ -6,6 +6,8 @@ Pass `model` to `dispatch` only as [model tiers](../../legion-overseer/reference
 
 `--strict-mcp-config` with no MCP config makes the member load no MCP servers: only the overseer connects channels, and a member must never start a channel plugin or any other MCP server, or two programs poll one bot and the run swallows the owner's messages. The member writes `<report>`. When it is missing, `legion wait` names the fallback file holding the member's last response. To continue after a question, dispatch again with `resume` set to that dispatch's ID, on the same account and worktree. Never resume a Claude session with another account.
 
+For SSH runs, the fallback holds the collected tail of the member's stdout.
+
 The member stream can supply saved quota readings. A rejected window event can record a hit while the member continues. A recognized terminal quota error fails the run. Follow the [limit hit guidance](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) when wait reports the hit.
 
 For the Judge, read-only reviews and reviewer follow-ups, dispatch with `mode` `review` from the frozen detached worktree with the read-only brief. The reviewer may run repository gates there and writes its report under ignored scratch. The brief governs reviewer conduct. The overseer verifies the checkout after the run using the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route).

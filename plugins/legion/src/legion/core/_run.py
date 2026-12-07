@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from ctypes import wintypes
 from pathlib import Path
 from typing import Iterator, Optional
 
@@ -276,10 +277,37 @@ _CREATE_SUSPENDED = 0x00000004
 _PROCESS_SET_QUOTA = 0x0100
 _PROCESS_TERMINATE = 0x0001
 _PROCESS_SUSPEND_RESUME = 0x0800
+_JOB_EXTENDED_LIMITS = 9
+_KILL_ON_JOB_CLOSE = 0x2000
+
+
+class _BasicLimits(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    ]
+
+
+class _ExtendedLimits(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", _BasicLimits),
+        ("IoInfo", ctypes.c_uint64 * 6),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
 
 
 # Put the suspended process in a job, so a timeout can end its children after their parent exits, then let it run.
-def _windows_job(pid: int) -> int:
+def _windows_job(pid: int, *, kill_on_close: bool = False) -> int:
     assert sys.platform == "win32"
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateJobObjectW.restype = ctypes.c_void_p
@@ -290,17 +318,25 @@ def _windows_job(pid: int) -> int:
     job = kernel32.CreateJobObjectW(None, None)
     if not job:
         raise OSError("could not create a job for the process")
-    process = kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE | _PROCESS_SUSPEND_RESUME, False, pid)
     try:
-        if not process or not _assign_to_job(job, process):
-            _close_job(job)
+        if kill_on_close:
+            limits = _ExtendedLimits()
+            limits.BasicLimitInformation.LimitFlags = _KILL_ON_JOB_CLOSE
+            if not kernel32.SetInformationJobObject(ctypes.c_void_p(job), _JOB_EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)):
+                raise OSError("could not make the job end its processes on close")
+        process = kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE | _PROCESS_SUSPEND_RESUME, False, pid)
+        if not process:
             raise OSError("could not put the process in a job")
-        if ntdll.NtResumeProcess(process) != 0:
-            _close_job(job)
-            raise OSError("could not start the process in its job")
-    finally:
-        if process:
+        try:
+            if not _assign_to_job(job, process):
+                raise OSError("could not put the process in a job")
+            if ntdll.NtResumeProcess(process) != 0:
+                raise OSError("could not start the process in its job")
+        finally:
             kernel32.CloseHandle(process)
+    except BaseException:
+        _close_job(job)
+        raise
     return job
 
 

@@ -215,13 +215,15 @@ def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None
         if connection is None:
             return None
         row = connection.execute(
-            """SELECT id, state FROM dispatches WHERE worktree_key = ?
-               AND (state = 'lost' OR (state = 'stopped' AND reason LIKE ? || '%')
-                    OR (state IN ('starting', 'running') AND (? = 'build' OR mode = 'build')))
+            """SELECT id, COALESCE(json_extract(launch, '$.remote'), state) AS conflict FROM dispatches WHERE worktree_key = ?
+               AND (json_extract(launch, '$.remote') IS NOT NULL
+                    OR (json_extract(launch, '$.worker') IS NULL
+                        AND (state = 'lost' OR (state = 'stopped' AND reason LIKE ? || '%')
+                             OR (state IN ('starting', 'running') AND (? = 'build' OR mode = 'build')))))
                ORDER BY state IN ('starting', 'running'), requested_at, id LIMIT 1""",
             (key, UPDATE_FORCE_STOP, mode),
         ).fetchone()
-    return (row["id"], row["state"]) if row else None
+    return (row["id"], row["conflict"]) if row else None
 
 
 # The active dispatch that holds an account's folder, if any.
@@ -230,7 +232,8 @@ def account_dispatch(home: Path, account: str, folder: Path, *, contained_only: 
         if connection is None:
             return None
         rows = connection.execute(
-            "SELECT id, request, launch FROM dispatches WHERE state IN ('starting', 'running') OR json_extract(launch, '$.container_pending') = 1 ORDER BY requested_at, id"
+            "SELECT id, request, launch FROM dispatches WHERE json_extract(launch, '$.worker') IS NULL "
+            "AND (state IN ('starting', 'running') OR json_extract(launch, '$.container_pending') = 1) ORDER BY requested_at, id"
         ).fetchall()
     for row in rows:
         launch = json.loads(row["launch"])
@@ -250,18 +253,22 @@ def reserved_outputs(home: Path) -> set[Path]:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return set()
-        rows = connection.execute("SELECT request FROM dispatches WHERE state IN ('starting', 'running')").fetchall()
+        rows = connection.execute("SELECT request FROM dispatches WHERE state IN ('starting', 'running') OR json_extract(launch, '$.remote') IS NOT NULL").fetchall()
     outputs = set()
     for row in rows:
         request = json.loads(row["request"])
         outputs.update(Path(request[key]) for key in ("report", "stdout", "log", "fallback"))
+        outputs.update(Path(path) for path in request.get("streams", {}))
     return outputs
 
 
 def fail_unclaimed(home: Path, id: str, reason: str) -> None:
     with _transaction(home) as connection:
         assert connection is not None
-        connection.execute("UPDATE dispatches SET state = 'failed', ended_at = ?, reason = ? WHERE id = ? AND state = 'starting'", (time.time(), reason, id))
+        connection.execute(
+            "UPDATE dispatches SET state = 'failed', ended_at = ?, reason = ?, launch = json_remove(launch, '$.remote') WHERE id = ? AND state = 'starting'",
+            (time.time(), reason, id),
+        )
 
 
 def record_spawn_identity(home: Path, id: str, pid: int, started: float) -> None:
@@ -293,6 +300,7 @@ def reserve(
     caller: str,
     launch_id: str,
     expected_minutes: int | None,
+    streams: Mapping[str, str] | None = None,
     launch: Mapping[str, object] | None = None,
     claim_seconds: float = 60,
     requested_at: float | None = None,
@@ -306,6 +314,7 @@ def reserve(
         "stdout": stdout,
         "log": log,
         "fallback": fallback,
+        **({"streams": dict(streams)} if streams else {}),
         "temp": temp,
         "account": account,
         "tool": tool,
@@ -349,16 +358,108 @@ def record_quota(home: Path, id: str, runner_pid: int, line: str) -> bool:
 
 
 # running -> a terminal state, only for the runner that holds the claim.
-def finish(home: Path, id: str, runner_pid: int, state: str, *, exit_code: int | None, session_id: str | None = None, reason: str | None = None, checkout: str | None = None) -> bool:
-    if state not in ("done", "failed", "stopped"):
+def finish(
+    home: Path,
+    id: str,
+    runner_pid: int,
+    state: str,
+    *,
+    exit_code: int | None,
+    session_id: str | None = None,
+    reason: str | None = None,
+    checkout: str | None = None,
+    remote_cleanup: bool = False,
+    clear_pending: bool = False,
+    remote_collected: bool = False,
+) -> bool:
+    if state not in TERMINAL or (state == "lost" and (remote_cleanup or clear_pending)):
         raise ValueError(f"a runner cannot finish as {state}")
+    if remote_cleanup and clear_pending:
+        raise ValueError("cannot both keep and clear remote cleanup")
     with _transaction(home) as connection:
         assert connection is not None
         moved = connection.execute(
-            "UPDATE dispatches SET state = ?, ended_at = ?, exit_code = ?, session_id = ?, reason = ?, checkout = ? WHERE id = ? AND state = 'running' AND runner_pid = ?",
-            (state, time.time(), exit_code, session_id, reason, checkout, id, runner_pid),
+            "UPDATE dispatches SET state = ?, ended_at = ?, exit_code = ?, session_id = ?, reason = ?, checkout = ?, "
+            "launch = CASE WHEN ? THEN json_set(launch, '$.remote', 'cleanup', '$.remote_outcome', ?) "
+            "WHEN ? THEN json_remove(launch, '$.remote') ELSE launch END "
+            "WHERE id = ? AND state = 'running' AND runner_pid = ? AND (NOT ? OR json_extract(launch, '$.remote') = 'pending')",
+            (
+                state,
+                time.time(),
+                exit_code,
+                session_id,
+                reason,
+                checkout,
+                remote_cleanup,
+                "collected" if remote_collected or state == "done" else state,
+                clear_pending,
+                id,
+                runner_pid,
+                remote_cleanup or clear_pending or state == "lost",
+            ),
         )
         return moved.rowcount == 1
+
+
+def clear_remote(home: Path, id: str) -> bool:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return False
+        cleared = connection.execute(
+            "UPDATE dispatches SET launch = json_remove(launch, '$.remote') WHERE id = ? AND json_extract(launch, '$.remote') = 'cleanup'",
+            (id,),
+        )
+    return cleared.rowcount == 1
+
+
+def finish_late(home: Path, id: str, previous: str, *, succeeded: bool, exit_code: int | None, session_id: str | None = None, quota: str | None = None) -> bool:
+    if previous not in ("lost", "stopped"):
+        raise ValueError(f"cannot collect a dispatch in state {previous}")
+    state = "stopped" if previous == "stopped" else ("done" if succeeded else "failed")
+    note = ". ".join(part for part in ("collected later" if previous == "lost" else None, quota) if part)
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return False
+        recorded = connection.execute(
+            "UPDATE dispatches SET state = ?, exit_code = ?, session_id = ?, "
+            "reason = CASE WHEN ? = '' THEN reason ELSE COALESCE(reason || '. ', '') || ? END, "
+            "launch = json_set(launch, '$.remote', 'cleanup', '$.remote_outcome', 'collected') "
+            "WHERE id = ? AND state = ? AND json_extract(launch, '$.remote') = 'pending'",
+            (state, exit_code, None if previous == "lost" else session_id, note, note, id, previous),
+        )
+    return recorded.rowcount == 1
+
+
+def abandon_remote(home: Path, id: str, reason: str) -> bool:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return False
+        abandoned = connection.execute(
+            "UPDATE dispatches SET launch = json_set(json_remove(launch, '$.remote'), '$.remote_outcome', 'abandoned'), reason = ? "
+            "WHERE id = ? AND state IN ('lost', 'stopped') AND json_extract(launch, '$.remote') = 'pending'",
+            (reason, id),
+        )
+    return abandoned.rowcount == 1
+
+
+def confirm_abandon_cleanup(home: Path, id: str, reason: str) -> bool:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return False
+        confirmed = connection.execute("UPDATE dispatches SET reason = ? WHERE id = ? AND json_extract(launch, '$.remote_outcome') = 'abandoned'", (reason, id))
+    return confirmed.rowcount == 1
+
+
+def unsettled(home: Path, *, account: str | None = None, worker: str | None = None) -> list[str]:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return []
+        rows = connection.execute(
+            "SELECT id FROM dispatches WHERE json_extract(launch, '$.remote') IS NOT NULL "
+            "AND (? IS NULL OR json_extract(request, '$.account') = ?) AND (? IS NULL OR json_extract(launch, '$.worker') = ?) ORDER BY requested_at, id",
+            (account, account, worker, worker),
+        ).fetchall()
+    return [row["id"] for row in rows]
 
 
 def record_update_stop(home: Path, dispatch: Dispatch) -> None:
@@ -554,7 +655,10 @@ def reconcile(home: Path, *, after_update_stop: bool = False, recover_contained:
                 continue
             outcome = ("failed", "runner did not claim in time") if row["state"] == "starting" else ("lost", None)
             connection.execute(
-                "UPDATE dispatches SET state = ?, reason = COALESCE(?, reason), ended_at = ? WHERE id = ? AND state = ? AND runner_pid IS ? AND runner_started IS ?",
+                "UPDATE dispatches SET state = ?, reason = CASE WHEN state = 'running' AND json_extract(launch, '$.remote') IS NOT NULL "
+                "THEN 'the host runner ended; legion collect ' || id || COALESCE('. ' || reason, '') ELSE COALESCE(?, reason) END, ended_at = ?, "
+                "launch = CASE WHEN state = 'starting' THEN json_remove(launch, '$.remote') ELSE launch END "
+                "WHERE id = ? AND state = ? AND runner_pid IS ? AND runner_started IS ?",
                 (*outcome, now, row["id"], row["state"], row["runner_pid"], row["runner_started"]),
             )
     if recover_contained:
@@ -567,9 +671,11 @@ def close_dispatch(home: Path, id: str) -> str:
         row = connection.execute("SELECT state, closed_at, launch FROM dispatches WHERE id = ?", (id,)).fetchone() if connection is not None else None
         if row is None:
             raise DispatchError(f"unknown dispatch {id}")
+        launch = json.loads(row["launch"])
+        if launch.get("remote"):
+            raise DispatchError(f"dispatch {id} still has a result to settle on worker {launch['worker']}; run legion collect {id}.")
         if row["state"] in ACTIVE:
             raise DispatchError(f"dispatch {id} is still {row['state']}")
-        launch = json.loads(row["launch"])
         if launch.get("container_pending"):
             hint = FORGET_CONTAINER_HINT.format(id=id)
             raise DispatchError(f"dispatch {id} is waiting for Docker to confirm container removal. Retry after startup or recovery of the same engine. Otherwise, {hint}.")

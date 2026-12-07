@@ -49,7 +49,7 @@ class Connection:
         self.send("notifications/initialized")
         self.send("tools/list", request=2)
         tools = self.receive(2)["result"]["tools"]
-        assert {tool["name"] for tool in tools} == {"status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close"}
+        assert {tool["name"] for tool in tools} == {"status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close", "progress"}
 
     def eof(self) -> None:
         assert self.process.stdin is not None

@@ -42,6 +42,27 @@ print(reserve(Path(sys.argv[1]), "same-id"))
 HERE = str(Path(__file__).parent)
 
 
+def test_unsettled_filters_remote_runs_and_keeps_cleanup_until_cleared(tmp_path: Path) -> None:
+    assert _journal.unsettled(tmp_path) == []
+    assert reserve(tmp_path, "first", account="claude-a", launch={"worker": "worker-a", "remote": "pending"})
+    assert reserve(tmp_path, "second", account="claude-b", launch={"worker": "worker-a", "remote": "pending"})
+    assert reserve(tmp_path, "third", account="claude-b", launch={"worker": "worker-b", "remote": "pending"})
+    assert reserve(tmp_path, "local", account="claude-a")
+    pid = os.getpid()
+    assert _journal.claim(tmp_path, "first", pid, 1)
+    assert not _journal.clear_remote(tmp_path, "first")
+    assert not _journal.finish(tmp_path, "first", pid + 1, "done", exit_code=0, remote_cleanup=True)
+    assert _journal.unsettled(tmp_path, account="claude-a") == ["first"]
+    assert _journal.unsettled(tmp_path, account="claude-b") == ["second", "third"]
+    assert _journal.unsettled(tmp_path, worker="worker-a") == ["first", "second"]
+    assert _journal.unsettled(tmp_path, account="claude-b", worker="worker-a") == ["second"]
+    assert _journal.finish(tmp_path, "first", pid, "done", exit_code=0, remote_cleanup=True)
+    assert _journal.unsettled(tmp_path, worker="worker-a") == ["first", "second"]
+    assert _journal.clear_remote(tmp_path, "first")
+    assert not _journal.clear_remote(tmp_path, "first")
+    assert _journal.unsettled(tmp_path, worker="worker-a") == ["second"]
+
+
 def temp_file(home: Path, name: str) -> Path:
     return home / "wt" / ".legion" / "temp" / name
 
@@ -61,6 +82,67 @@ def collect(home: Path, id: str, capsys: pytest.CaptureFixture[str], *extra: str
     code = run(["--home", str(home), "wait", id, *extra])
     captured = capsys.readouterr()
     return code, (captured.out + captured.err).splitlines()
+
+
+def test_remote_worktree_and_close_wait_for_cleanup(tmp_path: Path) -> None:
+    assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"})
+    assert _journal.worktree_conflict(tmp_path, "wt", "review") == ("task-1", "pending")
+    assert _journal.account_dispatch(tmp_path, "claude-a", tmp_path / "account") is None
+    message = r"dispatch task-1 still has a result to settle on worker worker-a; run legion collect task-1\."
+    with pytest.raises(_journal.DispatchError, match=message):
+        _journal.close_dispatch(tmp_path, "task-1")
+    me = psutil.Process()
+    assert _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
+    assert _journal.finish(tmp_path, "task-1", me.pid, "done", exit_code=0, remote_cleanup=True)
+    assert _journal.worktree_conflict(tmp_path, "wt", "review") == ("task-1", "cleanup")
+    with pytest.raises(_journal.DispatchError, match=message):
+        _journal.close_dispatch(tmp_path, "task-1")
+    assert _journal.clear_remote(tmp_path, "task-1")
+    assert _journal.worktree_conflict(tmp_path, "wt", "build") is None
+    assert _journal.close_dispatch(tmp_path, "task-1") == "closed: dispatch task-1"
+
+
+def test_wait_for_a_lost_remote_runner_works_without_ssh(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"})
+    assert _journal.claim(tmp_path, "task-1", os.getpid(), 1)
+    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
+    assert code == 4
+    assert lines[0] == "lost: task-1: the host runner ended; legion collect task-1"
+    assert all("retired" not in line for line in lines)
+    assert _journal.worktree_conflict(tmp_path, "wt", "build") == ("task-1", "pending")
+
+
+def test_remote_outputs_stay_reserved_until_the_phase_clears(tmp_path: Path) -> None:
+    streams = {
+        str(temp_file(tmp_path, "report.md.log.member-stdout")): "stdout.tail",
+        str(temp_file(tmp_path, "report.md.log.member-stderr")): "stderr.tail",
+    }
+    assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"}, streams=streams)
+    outputs = {temp_file(tmp_path, name) for name in ("report.md", "report.md.stdout.md", "report.md.log", "report.md.last.md")}
+    outputs.update(Path(path) for path in streams)
+    assert _journal.claim(tmp_path, "task-1", os.getpid(), 1)
+    assert not _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0)
+    _journal.reconcile(tmp_path)
+    row = _journal.get(tmp_path, "task-1")
+    assert row is not None
+    assert row["state"] == "lost"
+    assert _journal.reserved_outputs(tmp_path) == outputs
+    assert _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0)
+    assert _journal.reserved_outputs(tmp_path) == outputs
+    assert _journal.clear_remote(tmp_path, "task-1")
+    assert _journal.reserved_outputs(tmp_path) == set()
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_a_remote_runner_that_never_claims_releases_the_worktree(tmp_path: Path, expired: bool) -> None:
+    assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"}, claim_seconds=-1 if expired else 60)
+    if expired:
+        _journal.reconcile(tmp_path)
+    else:
+        _journal.fail_unclaimed(tmp_path, "task-1", "runner did not start")
+    assert _journal.worktree_conflict(tmp_path, "wt", "build") is None
+    assert _journal.close_dispatch(tmp_path, "task-1") == "closed: dispatch task-1"
 
 
 def test_wait_for_an_unknown_id_exits_2_and_creates_no_journal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -1,0 +1,269 @@
+import io
+import json
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner, Result
+from ssh_fake import Workers, windows_executable
+
+from legion.cli import main
+from legion.core import _home
+from legion.services.workers import _lifetime, run
+
+if sys.platform == "win32":
+    import _winapi
+
+PROTOCOL = "1"
+TOKEN = "a" * 32
+ACCOUNT = "worker-account"
+OPERANDS = {
+    "hello": (),
+    "enroll": (),
+    "account": (ACCOUNT,),
+    "account-add": (ACCOUNT, "codex"),
+    "account-remove": (ACCOUNT,),
+    "signin": (ACCOUNT,),
+    "probe": (ACCOUNT,),
+    "stage": (TOKEN, "b" * 40),
+    "state": (TOKEN,),
+    "discard": (TOKEN,),
+}
+
+
+def remote(home: Path, verb: str, *operands: str, protocol: str = PROTOCOL, stdin: bytes = b"") -> Result:
+    return CliRunner().invoke(main, ["--home", str(home), "_remote", verb, protocol, *operands], input=stdin)
+
+
+@pytest.fixture
+def worker_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(_lifetime, "administrator", lambda: False)
+    return tmp_path
+
+
+@pytest.fixture
+def identity(worker_home: Path) -> str:
+    result = remote(worker_home, "enroll")
+    assert result.exit_code == 0, result.output
+    return result.stdout.strip()
+
+
+def test_hello_is_read_only_and_enrollment_keeps_its_identity(worker_home: Path) -> None:
+    hello = remote(worker_home, "hello")
+    assert hello.exit_code == 0, hello.output
+    assert json.loads(hello.stdout) == {"protocol": 1, "identity": None, "os": {"win32": "windows", "darwin": "macos", "linux": "linux"}[sys.platform], "root": str(worker_home / ".legion/run/remote")}
+    assert not (worker_home / ".legion").exists()
+    enrolled = remote(worker_home, "enroll")
+    assert enrolled.exit_code == 0, enrolled.output
+    identity = enrolled.stdout.strip()
+    assert len(identity) == 32
+    assert int(identity, 16) >= 0
+    assert remote(worker_home, "enroll").stdout == enrolled.stdout
+    assert json.loads(remote(worker_home, "hello").stdout)["identity"] == identity
+    assert "_remote" not in CliRunner().invoke(main, ["--help"]).output
+
+
+@pytest.mark.parametrize("verb", OPERANDS)
+def test_every_verb_checks_operands_and_protocol(worker_home: Path, identity: str, verb: str) -> None:
+    operands = (identity, *OPERANDS[verb]) if OPERANDS[verb] else ()
+    malformed = (*operands[:-1], "../bad") if operands else ("../bad",)
+    result = remote(worker_home, verb, *malformed)
+    assert (result.exit_code, result.stdout.strip()) == (2, "invalid worker verb or operands")
+    result = remote(worker_home, verb, *operands, protocol="9")
+    assert (result.exit_code, result.stdout.strip()) == (2, "exchange protocol 9 expected, worker speaks 1; update Legion on the side that is older.")
+    if operands:
+        wrong = "0" * 32 if identity != "0" * 32 else "1" * 32
+        result = remote(worker_home, verb, wrong, *operands[1:])
+        assert (result.exit_code, result.stdout.strip()) == (2, "worker identity does not match")
+
+
+def test_new_protocol_takes_precedence_over_a_changed_operand_count(worker_home: Path) -> None:
+    result = remote(worker_home, "stage", "b" * 32, TOKEN, protocol="2")
+    assert (result.exit_code, result.stdout.strip()) == (2, "exchange protocol 2 expected, worker speaks 1; update Legion on the side that is older.")
+    assert not (worker_home / ".legion").exists()
+
+
+@pytest.mark.parametrize("verb", OPERANDS)
+def test_every_verb_refuses_elevated_logins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verb: str) -> None:
+    monkeypatch.setattr(_lifetime, "administrator", lambda: True)
+    operands = ("c" * 32, *OPERANDS[verb]) if OPERANDS[verb] else ()
+    result = remote(tmp_path, verb, *operands)
+    assert (result.exit_code, result.stdout.strip()) == (2, "Legion does not run as an administrator on a worker; use a dedicated login.")
+    assert not (tmp_path / ".legion").exists()
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_account_add_names_a_missing_worker_program(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+    empty_bin = worker_home / "bin"
+    empty_bin.mkdir()
+    monkeypatch.chdir(empty_bin)
+    monkeypatch.setenv("PATH", str(empty_bin))
+    result = remote(worker_home, "account-add", identity, ACCOUNT, tool)
+    assert (result.exit_code, result.stdout.strip()) == (2, f"the {tool} program is not installed on this worker")
+    assert not (worker_home / ".legion/agents" / ACCOUNT).exists()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"command": "custom-command"},
+        {"guest": True},
+        {"configDir": "~/other-folder"},
+        {"provider": {"kind": "foundry", "endpoint": "https://example.invalid", "default": "test-deployment", "deployments": [{"name": "test-deployment"}]}},
+    ],
+)
+def test_account_returns_the_actual_tool_and_detects_nonstock_accounts(worker_home: Path, identity: str, overrides: dict[str, object]) -> None:
+    assert json.loads(remote(worker_home, "account", identity, ACCOUNT).stdout) == {"state": "absent", "tool": None}
+    settings = _home.settings_path(worker_home)
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    agent = {"id": ACCOUNT, "tool": "claude", "configDir": f"~/.legion/agents/{ACCOUNT}", **overrides}
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [agent], "channels": []}), encoding="utf-8")
+    result = remote(worker_home, "account", identity, ACCOUNT)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {"state": "mismatch" if overrides else "ok", "tool": "claude"}
+
+
+def archive(*entries: tuple[str, bytes]) -> bytes:
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as stream:
+        for name, content in entries:
+            item = tarfile.TarInfo(name)
+            item.size = len(content)
+            stream.addfile(item, io.BytesIO(content))
+    return raw.getvalue()
+
+
+@pytest.mark.parametrize("name", ["../outside", "inbox/../../outside", "BRIEF.md", "repo/file"])
+def test_stage_refuses_bad_archive_entries(worker_home: Path, identity: str, name: str) -> None:
+    staged = remote(worker_home, "stage", identity, TOKEN, "b" * 40, stdin=archive(("brief.md", b"brief"), (name, b"bad")))
+    assert (staged.exit_code, staged.stdout.strip()) == (2, "could not stage the worker run")
+    assert not (worker_home / "outside").exists()
+
+
+@pytest.mark.integration
+def test_stage_refuses_a_bad_pack_with_one_reply(worker_home: Path, identity: str, capfd: pytest.CaptureFixture[str]) -> None:
+    payload = archive(("brief.md", b"brief"), ("input.pack", b"bad pack"), ("launch.json", b"{}"))
+    staged = remote(worker_home, "stage", identity, TOKEN, "b" * 40, stdin=payload)
+    assert (staged.exit_code, staged.output.strip()) == (2, "could not stage the worker run")
+    assert capfd.readouterr().err == ""
+    assert remote(worker_home, "discard", identity, TOKEN).stdout.strip() == "discarded"
+
+
+def test_run_path_refuses_a_link_before_reading_or_discarding(worker_home: Path, identity: str) -> None:
+    target = worker_home / "elsewhere"
+    target.mkdir()
+    link = worker_home / ".legion/run/remote" / TOKEN
+    if sys.platform == "win32":
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+    try:
+        for verb in ("state", "discard", "stage"):
+            result = remote(worker_home, verb, identity, *OPERANDS[verb])
+            assert (result.exit_code, result.stdout.strip()) == (2, "worker run path contains a link")
+        assert target.is_dir()
+    finally:
+        if sys.platform == "win32":
+            link.rmdir()
+        else:
+            link.unlink()
+
+
+@pytest.mark.integration
+def test_stage_builds_a_shallow_checkout_and_discard_repeats(worker_home: Path, identity: str) -> None:
+    checkout = worker_home / "source"
+    checkout.mkdir()
+    executable = shutil.which("git")
+    assert executable is not None
+    git = [executable, "-C", str(checkout), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+    subprocess.run([*git, "init", "--quiet"], check=True)
+    file = checkout / "source.txt"
+    for content in ("older", "current"):
+        file.write_text(content, encoding="ascii")
+        subprocess.run([*git, "add", "source.txt"], check=True)
+        subprocess.run([*git, "commit", "--quiet", "-m", content], check=True)
+    commit = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    objects = subprocess.check_output([*git, "rev-list", "--objects", "-n", "1", commit])
+    pack = subprocess.run([*git, "pack-objects", "--stdout"], input=objects, capture_output=True, check=True).stdout
+    payload = archive(("brief.md", b"brief"), ("input.pack", pack), ("launch.json", b'{"args":[],"stdin":false,"mode":"build"}'), ("inbox/file.txt", b"attachment"))
+    assert remote(worker_home, "state", identity, TOKEN).stdout.strip() == "absent"
+    staged = remote(worker_home, "stage", identity, TOKEN, commit, stdin=payload)
+    assert (staged.exit_code, staged.stdout.strip()) == (0, "staged"), staged.output
+    root = worker_home / ".legion/run/remote" / TOKEN
+    if sys.platform != "win32":
+        assert stat.S_IMODE(root.stat().st_mode) == 0o700
+    assert (root / "repo/source.txt").read_text(encoding="ascii") == "current"
+    assert (root / "inbox/file.txt").read_bytes() == b"attachment"
+    assert subprocess.check_output([executable, "-c", "core.longpaths=true", "-C", str(root / "repo"), "log", "--format=%H"], text=True).splitlines() == [commit]
+    assert remote(worker_home, "state", identity, TOKEN).stdout.strip() == "staged"
+    assert remote(worker_home, "stage", identity, TOKEN, commit, stdin=payload).stdout.strip() == "worker run folder already exists"
+    assert remote(worker_home, "discard", identity, TOKEN).stdout.strip() == "discarded"
+    assert remote(worker_home, "discard", identity, TOKEN).stdout.strip() == "skip: worker run (already done)"
+    assert remote(worker_home, "state", identity, TOKEN).stdout.strip() == "absent"
+
+
+@pytest.mark.integration
+def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workers = Workers(worker_home)
+    home = workers.add(
+        "build-box",
+        legion=(
+            "import os, sys\n"
+            "sys.path.pop(0)\n"
+            "from legion.cli import main\n"
+            "from legion.services.workers import _lifetime\n"
+            "_lifetime.administrator = lambda: False\n"
+            "temp = os.path.abspath('login-temp')\n"
+            "os.makedirs(temp, exist_ok=True)\n"
+            "os.environ.update(TEMP=temp, TMP=temp, TMPDIR=temp, OPENAI_API_KEY='fixture-key', GIT_DIR='fixture-hook')\n"
+            "main()\n"
+        ),
+    )
+    fake = home.parent / "stock.py"
+    fake.write_text(
+        "import json, os, sys\n"
+        "reply = [os.environ['CODEX_HOME'], sys.argv[1:], sys.stdin.read()]\n"
+        "if sys.argv[1:]:\n"
+        "    reply += [os.getcwd(), *(os.environ.get(name) for name in ('GH_CONFIG_DIR', 'TMPDIR', 'OPENAI_API_KEY', 'GIT_DIR'))]\n"
+        "print(json.dumps(reply))\n",
+        encoding="utf-8",
+    )
+    worker_bin = home.parent / "bin"
+    if sys.platform == "win32":
+        windows_executable(worker_bin / "codex.exe", [sys.executable, str(fake)])
+    else:
+        executable = worker_bin / "codex"
+        executable.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, str(fake)])} "$@"\n', encoding="utf-8")
+        executable.chmod(0o700)
+    workers.on_path(monkeypatch)
+    enrolled = run("build-box", "enroll", PROTOCOL, timeout=25)
+    assert enrolled.code == 0, enrolled
+    identity = enrolled.out.decode().strip()
+    assert json.loads(run("build-box", "hello", PROTOCOL, timeout=25).out)["identity"] == identity
+
+    def call(verb: str, *operands: str, stdin: bytes = b"") -> bytes:
+        reply = run("build-box", verb, PROTOCOL, identity, ACCOUNT, *operands, stdin=stdin, timeout=25)
+        assert (reply.code, reply.failure) == (0, None), reply
+        return reply.out
+
+    assert call("account-add", "codex").strip() == b"added"
+    assert call("account-add", "codex").startswith(b"skip: account ")
+    folder = home / ".legion/agents" / ACCOUNT
+    assert json.loads(call("account")) == {"state": "ok", "tool": "codex"}
+    assert json.loads(call("signin", stdin=b"sign in")) == [str(folder), [], "sign in"]
+    config, args, request, cwd, gh_config, login_temp, auth, hook = json.loads(call("probe", stdin=b"request"))
+    assert (config, args, request) == (str(folder), ["app-server", "--listen", "stdio://"], "request")
+    assert Path(cwd).parent.resolve() == (home / "login-temp").resolve()
+    assert gh_config == cwd
+    assert login_temp == str(home / "login-temp")
+    assert (auth, hook) == (None, None)
+    assert not Path(cwd).exists()
+    assert call("account-remove").strip() == b"removed"
+    assert call("account-remove").startswith(b"skip: account remove ")
+    assert folder.is_dir()

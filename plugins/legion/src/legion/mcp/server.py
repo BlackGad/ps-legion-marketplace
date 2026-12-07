@@ -28,6 +28,7 @@ from legion.services.dispatch import (
     Receipt,
     Request,
     close_dispatch,
+    progress as dispatch_progress,
     start,
 )
 from legion.services.dispatch._admit import (
@@ -226,6 +227,14 @@ def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
         _refuse_member("a member cannot close a dispatch")
         thread = _request_thread(ctx)
         return await _finish_in_thread(lambda: close_dispatch(legion_home(home), id, codex_thread=thread))
+
+    @server.tool(
+        description="Read the latest output from a remote member, with a count of skipped bytes.",
+        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+    )
+    async def progress(id: DispatchId) -> str:
+        _refuse_member("a member cannot read dispatch progress")
+        return await anyio.to_thread.run_sync(lambda: dispatch_progress(legion_home(home), id))
 
 
 def build(home: Optional[Path] = None) -> FastMCP:

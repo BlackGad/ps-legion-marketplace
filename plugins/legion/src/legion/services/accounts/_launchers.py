@@ -18,6 +18,16 @@ class LauncherError(Exception):
     pass
 
 
+def remote_refusal(agent: Agent) -> str:
+    return f"account {agent.id} runs on worker {agent.worker}; only accounts on this machine lead or run directly."
+
+
+class StockProgramMissingError(LauncherError):
+    def __init__(self, tool: str) -> None:
+        self.tool = tool
+        super().__init__(f"{tool} is not installed; run legion tool install --tool {tool}")
+
+
 # shutil.which spells the extension as PATHEXT does (codex.CMD); the folder entry has the file's own spelling.
 def _on_disk(path: Path) -> Path:
     for entry in path.parent.iterdir():
@@ -53,6 +63,8 @@ def command_prefix(program: Path) -> tuple[Path, list[str]]:
 
 
 def target(agent: Agent, tool: ToolDescriptor, home: Path) -> Path:
+    if agent.worker is not None:
+        raise LauncherError(remote_refusal(agent))
     if agent.command is not None:
         command = registered_command(agent.command, home)
         if command is not None:
@@ -60,5 +72,5 @@ def target(agent: Agent, tool: ToolDescriptor, home: Path) -> Path:
         raise LauncherError(f"target needed: {agent.id}; ask the owner for the registered executable")
     stock = stock_command(tool)
     if stock is None:
-        raise LauncherError(f"{tool.id} is not installed; run legion tool install --tool {tool.id}")
+        raise StockProgramMissingError(tool.id)
     return stock

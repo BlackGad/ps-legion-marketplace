@@ -12,13 +12,13 @@ from typing import NoReturn
 
 from legion.core import _home
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._exchange_archive import MAX_BUNDLE_BYTES, RESULT_BRANCH, RESULT_BUNDLE
 from legion.core._run import hidden_creation_flags
 from legion.services.dispatch._journal import DispatchError
 
-RESULT_REF = "refs/heads/legion-result"
-RESULT_BUNDLE = "result.bundle"
-MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+RESULT_REF = f"refs/heads/{RESULT_BRANCH}"
 _GIT_CONFIG_ENV = {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"}
+_CLEAN_CHECKOUT = "contained dispatch needs a clean Git worktree at its root"
 
 
 @dataclass(frozen=True)
@@ -42,7 +42,7 @@ def result_bundle_args(base: str, destination: str) -> list[str]:
     return ["bundle", "create", destination, RESULT_REF, f"^{base}"]
 
 
-def _git_command(folder: Path, *args: str, isolated: bool = False) -> tuple[list[str], dict[str, str]]:
+def git_command(folder: Path, *args: str, isolated: bool = False) -> tuple[list[str], dict[str, str]]:
     command = shutil.which("git")
     if command is None:
         raise DispatchError("Git is needed for a contained dispatch")
@@ -54,7 +54,7 @@ def _git_command(folder: Path, *args: str, isolated: bool = False) -> tuple[list
 
 
 def _git(folder: Path, *args: str, isolated: bool = False, input: str | None = None) -> subprocess.CompletedProcess[str]:
-    command, env = _git_command(folder, *args, isolated=isolated)
+    command, env = git_command(folder, *args, isolated=isolated)
     try:
         result = subprocess.run(
             command,
@@ -99,7 +99,7 @@ def _check_filters(worktree: Path, paths: str, *, isolated: bool = False) -> Non
 def capture(worktree: Path, *, review_commit: str | None = None) -> Target:
     # Admission calls this while holding its repository guard, after the linked-worktree check.
     worktree = _home.resolve_directory(worktree)
-    failure = "contained dispatch needs a clean Git worktree at its root"
+    failure = _CLEAN_CHECKOUT
     top = Path(_checked(worktree, "rev-parse", "--show-toplevel", failure=failure).rstrip("\r\n"))
     if not _home.same_path(_home.resolve_directory(top), worktree):
         raise DispatchError(failure)
@@ -119,9 +119,14 @@ def capture(worktree: Path, *, review_commit: str | None = None) -> Target:
     elif head.returncode != 1 or commit != review_commit:
         raise DispatchError("contained reviews need a detached Git worktree at the requested commit")
     _check_files(worktree)
-    if _checked(worktree, "status", "--porcelain=v1", "--untracked-files=all", failure=failure):
-        raise DispatchError(failure)
+    if dirty := _dirty_paths(worktree):
+        raise DispatchError(f"{failure}. Inspect and restore the dirty paths before retrying: {', '.join(map(repr, dirty))}")
     return Target(worktree, commit, ref)
+
+
+def _dirty_paths(worktree: Path) -> list[str]:
+    status = _checked(worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", failure=_CLEAN_CHECKOUT)
+    return [entry[3:] for entry in status.split("\0") if entry]
 
 
 def _init(folder: Path, target: Target) -> None:
@@ -162,21 +167,6 @@ def author(target: Target) -> tuple[str, str]:
     identity = _checked(target.worktree, "var", "GIT_AUTHOR_IDENT", failure="contained builds need a Git author name and email")
     name, address = identity.rsplit(" <", 1)
     return name, address.split(">", 1)[0]
-
-
-def mirror_bundle(target: Target, path: Path, previous: str | None) -> bool:
-    if previous == target.commit:
-        return False
-    ref = target.ref or "HEAD"
-    base = []
-    if previous and _git(target.worktree, "merge-base", "--is-ancestor", previous, target.commit).returncode == 0:
-        base = [f"^{previous}"]
-    failure = "could not package the admitted Contained commit"
-    _checked(target.worktree, "bundle", "create", str(path), ref, *base, failure=failure)
-    advertised = _checked(target.worktree, "bundle", "list-heads", str(path), failure=failure).split()
-    if advertised != [target.commit, ref]:
-        raise DispatchError("the Contained checkout moved while packaging the admitted commit")
-    return True
 
 
 def _copy_bundle(exchange: Exchange, destination: Path) -> None:
@@ -221,22 +211,21 @@ def result_path_refusal(name: str, mode: str) -> str | None:
     return None
 
 
-def _check_result_paths(target: Target, staging: Path, tip: str) -> list[Path]:
-    diff = _checked(staging, "diff", "--raw", "--no-renames", "-z", target.commit, tip, failure="could not check contained result paths", isolated=True)
+def _check_result_paths(worktree: Path, staging: Path, base: str, tip: str) -> list[Path]:
+    diff = _checked(staging, "diff", "--raw", "--no-renames", "-z", base, tip, failure="could not check contained result paths", isolated=True)
     fields = diff.split("\0")[:-1]
     added = []
     changed = []
     deleted = set()
-    worktree = target.worktree
     for header, name in zip(fields[::2], fields[1::2], strict=True):
-        _, mode, _, _, status = header.split()
-        if refusal := result_path_refusal(name, mode):
+        before, after, *_ = header[1:].split()
+        if refusal := result_path_refusal(name, after):
             _refuse_path(refusal, name)
-        if status == "D":
+        if after == "000000":
             deleted.add(worktree / name)
         else:
             changed.append(name)
-        if status == "A":
+        if before == "000000":
             added.append(name)
     if changed:
         _check_filters(worktree, "\0".join([*changed, ""]))
@@ -292,7 +281,7 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
         failure=failure,
         isolated=True,
     )
-    command, env = _git_command(worktree, "-c", "core.filesRefLockTimeout=0", "-c", "core.packedRefsTimeout=0", "update-ref", "--stdin")
+    command, env = git_command(worktree, "-c", "core.filesRefLockTimeout=0", "-c", "core.packedRefsTimeout=0", "update-ref", "--stdin")
     try:
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, creationflags=hidden_creation_flags()) as transaction:
             assert transaction.stdin is not None
@@ -304,7 +293,7 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
                 raise DispatchError("contained target moved or its Git ref is locked")
             if capture(worktree) != target:
                 raise DispatchError("contained target moved since admission")
-            added = _check_result_paths(target, staging, tip)
+            added = _check_result_paths(worktree, staging, target.commit, tip)
             directories = {parent: parent.is_dir() for path in added for parent in path.parents if _home.is_under(parent, worktree)}
             index = Path(_checked(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index", failure=failure).rstrip("\r\n"))
             original_index = index.read_bytes()
@@ -328,8 +317,10 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
 
 def import_result(target: Target, exchange: Exchange) -> str:
     # The runner calls this after guest writers have stopped, under the repository guard.
-    if target.ref is None:
+    ref = target.ref
+    if ref is None:
         raise DispatchError("contained reviews do not accept Git results")
+    target = Target(_home.resolve_directory(target.worktree), target.commit, ref)
     bundle = exchange.root / RESULT_BUNDLE
     staging = exchange.root / "import"
     _copy_bundle(exchange, bundle)
@@ -349,8 +340,9 @@ def import_result(target: Target, exchange: Exchange) -> str:
     _checked(staging, "fsck", "--strict", "--no-dangling", tip, failure=failure, isolated=True)
     _checked(staging, "read-tree", tip, failure=failure, isolated=True)
     _check_files(staging, isolated=True)
-    if capture(target.worktree) != target:
+    current = capture(target.worktree)
+    if current.ref != ref or current.commit not in (target.commit, tip):
         raise DispatchError("contained target moved since admission")
-    if tip != target.commit:
-        _advance(target, target.ref, staging, bundle, tip)
+    if current.commit != tip:
+        _advance(target, ref, staging, bundle, tip)
     return tip

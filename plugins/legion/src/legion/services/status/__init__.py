@@ -50,9 +50,10 @@ class AccountStatus(BaseModel):
 
     id: str
     tool: str
-    config_dir: str
-    legion_version: Optional[str]
+    config_dir: str | None = None
+    legion_version: str | None = None
     limits: LimitSnapshot | None = None
+    worker: str | None = None
 
 
 class OutlanderStatus(BaseModel):
@@ -142,7 +143,7 @@ def channel_token_warnings(home: Path, settings: PersonalisationSettings | None)
         if folder := _targets.default_folder(home, tool):
             config_dirs.setdefault(tool.id, []).append(folder)
     if settings is not None:
-        for agent in settings.agents:
+        for agent in (agent for agent in settings.agents if agent.worker is None):
             config_dirs.setdefault(agent.tool, []).append(_targets.account_folder(home, agent))
     seen: set[str] = set()
     warnings = []
@@ -200,6 +201,9 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     pin = load_catalog(DEFAULT_SOURCE, "release").wiki if knowledge else None
     if settings is not None:
         for agent in settings.agents:
+            if agent.worker is not None:
+                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, worker=agent.worker))
+                continue
             matches = [tool for tool in tools if tool.id == agent.tool]
             tool = matches[0] if len(matches) == 1 else None
             config = _targets.account_folder(home, agent)

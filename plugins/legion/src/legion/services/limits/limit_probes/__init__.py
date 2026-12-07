@@ -5,12 +5,26 @@ from legion.services.limits.limit_probes._native import (
     Measurement,
     ThrottledError,
     probe,
+    probe_account_environment,
     probe_environment,
     probe_stdio,
 )
 from legion.services.limits.limit_probes._stdio import CLEANUP_SECONDS, ProbeError
 
-__all__ = ["ARGUMENTS", "CLEANUP_SECONDS", "LimitRow", "LimitsError", "Measurement", "PROBE_SECONDS", "ProbeError", "ThrottledError", "probe", "probe_environment", "probe_stdio"]
+__all__ = [
+    "ARGUMENTS",
+    "CLEANUP_SECONDS",
+    "LimitRow",
+    "LimitsError",
+    "Measurement",
+    "PROBE_SECONDS",
+    "ProbeError",
+    "ThrottledError",
+    "probe",
+    "probe_account_environment",
+    "probe_environment",
+    "probe_stdio",
+]
 
 
 class LimitsError(Exception):

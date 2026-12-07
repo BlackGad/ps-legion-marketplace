@@ -93,6 +93,23 @@ def test_status_reports_busy_when_sqlite_needs_write_access_to_recover(parity_ho
     assert report["warnings"] == ["dispatch journal is busy; try again"]
 
 
+def test_status_shows_remote_accounts_with_their_worker(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _, home = parity_home
+    path = home / ".legion/configuration/personalisation.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["workers"] = [{"id": "build-box", "identity": "5b1e" * 8}]
+    saved["agents"].append({"id": "claude-remote", "tool": "claude", "worker": "build-box"})
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    args = ["--home", str(home), "status"]
+    assert run([*args, "--json"]) == 0
+    rows = {row["id"]: row for row in json.loads(capsys.readouterr().out)["accounts"]}
+    assert sorted(rows) == ["claude-a", "claude-remote", "codex-a"]
+    remote = rows["claude-remote"]
+    assert (remote["tool"], remote["worker"], remote.get("config_dir"), remote.get("legion_version")) == ("claude", "build-box", None, None)
+    assert run(args) == 0
+    assert "  claude-remote  claude  worker build-box" in capsys.readouterr().out.splitlines()
+
+
 @pytest.mark.integration
 def test_status_reads_active_and_unclosed_dispatches_for_this_repository(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home

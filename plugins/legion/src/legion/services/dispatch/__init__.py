@@ -15,6 +15,7 @@ from legion.services.dispatch._journal import (
     reconcile,
     record_update_stop,
 )
+from legion.services.dispatch._remote_run import progress
 from legion.services.dispatch._runner import run_dispatch
 from legion.services.dispatch._wait import WaitResult, wait
 
@@ -30,6 +31,7 @@ __all__ = [
     "close_dispatch",
     "dispatch_lock",
     "pending_containers",
+    "progress",
     "read_dispatches",
     "reconcile",
     "record_update_stop",

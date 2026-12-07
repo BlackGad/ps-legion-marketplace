@@ -36,6 +36,7 @@ def reserve(
     requested_at: float | None = None,
     claim_seconds: float = 60,
     launch: dict[str, object] | None = None,
+    streams: dict[str, str] | None = None,
 ) -> bool:
     worktree = home / "wt"
     temp = worktree / ".legion" / "temp"
@@ -51,6 +52,7 @@ def reserve(
         stdout=str(temp / "report.md.stdout.md"),
         log=str(temp / "report.md.log"),
         fallback=str(temp / "report.md.last.md"),
+        streams=streams,
         temp=str(temp),
         account=account,
         tool="claude",

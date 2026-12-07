@@ -249,8 +249,12 @@ def _claude(pipe: Stdio) -> Measurement:
 # Run one exchange with an already selected command and account environment.
 def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Measurement:
     config_variable = {"codex": "CODEX_HOME", "copilot": "COPILOT_HOME", "claude": "CLAUDE_CONFIG_DIR"}[tool]
+    return probe_stdio(tool, command.words(ARGUMENTS[tool]), probe_account_environment(command, config_variable, cwd), cwd, deadline)
+
+
+def probe_account_environment(command: AccountCommand, config_variable: str, cwd: Path) -> dict[str, str]:
     environment = {key: value for key, value in command.environment().items() if key == config_variable or (not key.upper().startswith(AUTH_PREFIXES) and key.upper() not in AMBIENT_HOOKS)}
-    return probe_stdio(tool, command.words(ARGUMENTS[tool]), environment | probe_environment(cwd), cwd, deadline)
+    return environment | probe_environment(cwd)
 
 
 def probe_environment(cwd: PurePath) -> dict[str, str]:
@@ -266,9 +270,18 @@ def probe_environment(cwd: PurePath) -> dict[str, str]:
     }
 
 
-def probe_stdio(tool: str, words: Sequence[str], environment: Mapping[str, str], cwd: Path, deadline: float, *, wait_for_exit: bool = False) -> Measurement:
+def probe_stdio(
+    tool: str,
+    words: Sequence[str],
+    environment: Mapping[str, str],
+    cwd: Path,
+    deadline: float,
+    *,
+    wait_for_exit: bool = False,
+    unreachable_exit_code: int | None = None,
+) -> Measurement:
     readers = {"codex": _codex, "copilot": _copilot, "claude": _claude}
-    with open_stdio(words, environment, cwd, deadline, framed=tool == "copilot", wait_for_exit=wait_for_exit) as pipe:
+    with open_stdio(words, environment, cwd, deadline, framed=tool == "copilot", wait_for_exit=wait_for_exit, unreachable_exit_code=unreachable_exit_code) as pipe:
         measurement = readers[tool](pipe)
     if time.monotonic() >= deadline:
         raise ProbeError("check timed out")
