@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
@@ -26,16 +27,18 @@ from legion.services.dispatch import (
     DispatchError,
     Request,
     _attachments,
-    _contained_git,
+    _target_git,
     _exchange,
     _journal,
     _remote_run,
+    _runner,
+    collect,
     progress,
     run_dispatch,
     start,
     wait,
 )
-from legion.services.workers._lifetime import administrator
+from legion.core._lifetime import administrator
 
 ID = "task-1"
 WORKER = "build-box"
@@ -118,7 +121,8 @@ print('member output', flush=True)
 if (Path(os.environ['CLAUDE_CONFIG_DIR']) / 'stdout-only').exists():
     print('final response', flush=True)
     sys.exit(0)
-if 'hold' in sys.argv:
+config = Path(os.environ['CLAUDE_CONFIG_DIR'])
+if 'hold' in sys.argv or (config / 'hold').exists():
     deadline = time.monotonic() + 70
     while not (root / 'release').exists():
         if time.monotonic() >= deadline:
@@ -127,32 +131,32 @@ if 'hold' in sys.argv:
 (root / 'out' / 'report.md').write_text(sys.stdin.read() + source, encoding='utf-8')
 Path('result.txt').write_text(source, encoding='utf-8')
 subprocess.run(['git', 'add', 'result.txt'], check=True)
-subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-                '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'member result'], check=True)
+subprocess.run(['git', '-c', 'user.useConfigOnly=true', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'member result'], check=True)
+sys.exit(3 if (config / 'fail').exists() else 0)
 """
 
 
 @pytest.mark.parametrize("reply", [None, "staged", "absent", "unknown", "running 4", "running 3"])
 def test_silence_expires_without_a_new_heartbeat(reply: str | None) -> None:
-    assert _remote_run.silence_deadline(reply, 4, 900, 899) == ("waiting", 4, 900)
-    assert _remote_run.silence_deadline(reply, 4, 900, 900) == ("lost", 4, 900)
+    assert _runner.silence_deadline(reply, 4, 900, 899) == ("waiting", 4, 900)
+    assert _runner.silence_deadline(reply, 4, 900, 900) == ("lost", 4, 900)
 
 
 def test_supervisor_death_before_the_first_heartbeat_waits_for_the_deadline() -> None:
-    assert _remote_run.silence_deadline("unknown", 0, 900, 899) == ("waiting", 0, 900)
-    assert _remote_run.silence_deadline("unknown", 0, 900, 900) == ("lost", 0, 900)
+    assert _runner.silence_deadline("unknown", 0, 900, 899) == ("waiting", 0, 900)
+    assert _runner.silence_deadline("unknown", 0, 900, 900) == ("lost", 0, 900)
 
 
 def test_finished_beats_the_deadline_and_only_an_advance_renews_it() -> None:
-    assert _remote_run.silence_deadline("finished", 0, 900, 901) == ("finished", 0, 900)
-    assert _remote_run.silence_deadline("running 1", 0, 900, 60) == ("waiting", 1, 960)
+    assert _runner.silence_deadline("finished", 0, 900, 901) == ("finished", 0, 900)
+    assert _runner.silence_deadline("running 1", 0, 900, 60) == ("waiting", 1, 960)
 
 
 def test_advancing_heartbeats_keep_a_long_run_alive() -> None:
     counter, deadline = 0, 900.0
     for beat in range(1, 121):
         now = beat * 60
-        status, counter, deadline = _remote_run.silence_deadline(f"running {beat}", counter, deadline, now)
+        status, counter, deadline = _runner.silence_deadline(f"running {beat}", counter, deadline, now)
         assert (status, counter, deadline) == ("waiting", beat, now + 900)
 
 
@@ -180,7 +184,7 @@ class Bench:
 
     def reserve(self, *args: str, model: str | None = None) -> None:
         worktree = self.home / "wt"
-        target = _contained_git.capture(worktree)
+        target = _target_git.capture(worktree)
         attachment = self.home / "attachment.txt"
         attachment.write_text("attachment contents", encoding="utf-8")
         with _attachments.stage(self.home, self.home / "repo", worktree, [attachment]) as snapshot:
@@ -206,7 +210,7 @@ class Bench:
             snapshot.reserved = True
 
     def collect(self) -> str:
-        return _remote_run.collect(self.home, ID, codex_thread=SESSION)
+        return collect(self.home, ID, codex_thread=SESSION)
 
     def cli(self, *words: str) -> Result:
         return CliRunner().invoke(main, ["--home", str(self.home), *words])
@@ -230,8 +234,10 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
     home = tmp_path / "host"
     repo = home / "repo"
     repo.mkdir(parents=True)
-    repo_git = [git, "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+    repo_git = [git, "-C", str(repo)]
     subprocess.run([*repo_git, "init", "-q"], check=True)
+    subprocess.run([*repo_git, "config", "user.name", "Target Author"], check=True)
+    subprocess.run([*repo_git, "config", "user.email", "target@example.invalid"], check=True)
     (repo / ".gitignore").write_text(".legion/temp/\n", encoding="ascii")
     subprocess.run([*repo_git, "add", ".gitignore"], check=True)
     subprocess.run([*repo_git, "commit", "-qm", "before admission"], check=True)
@@ -405,6 +411,10 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
     assert waited.stdout.startswith(f"done: {ID}"), waited.output
     assert (output / "report.md").read_text(encoding="utf-8") == "brief contents + attachment contents"
     assert (worktree / "result.txt").read_text(encoding="utf-8") == "attachment contents"
+    git = shutil.which("git")
+    assert git is not None
+    author = subprocess.check_output([git, "-C", str(worktree), "log", "-1", "--format=%an <%ae>"], text=True).strip()
+    assert author == "Target Author <target@example.invalid>"
     bench.wait_for(Path(receipt.log), "to finish cleanup.")
     refused = bench.cli("collect", ID)
     assert refused.exit_code == 4, refused.output
@@ -493,7 +503,7 @@ def test_failed_stage_keeps_cleanup_without_starting(bench: Bench) -> None:
     assert run_dispatch(bench.home, ID) == 1
     assert bench.verbs() == ["probe", "stage"]
     assert bench.row()["state"] == "failed"
-    assert bench.row()["reason"] == "worker build-box: the member did not start"
+    assert bench.row()["reason"] == f"Could not send inputs to worker {WORKER}: cannot connect."
     assert json.loads(bench.row()["launch"])["remote"] == "cleanup"
     assert bench.collect() == f"skip: dispatch {ID} (failed)"
     assert bench.verbs() == ["probe", "stage", "discard"]
@@ -556,7 +566,7 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
     assert _journal.unsettled(bench.home) == []
     assert (bench.home / "wt/result.txt").read_text(encoding="utf-8") == "attachment contents"
     assert (bench.home / "wt/.legion/temp/report.md").read_text(encoding="utf-8") == "brief contents + attachment contents"
-    assert _contained_git.capture(bench.home / "wt").commit != json.loads(bench.row()["launch"])["commit"]
+    assert _target_git.capture(bench.home / "wt").commit != json.loads(bench.row()["launch"])["commit"]
 
 
 @pytest.mark.integration
@@ -596,7 +606,7 @@ def test_state_deadline_applies_before_checking_config(tmp_path: Path, monkeypat
     workers.add(WORKER)
     workers.on_path(monkeypatch)
     remote = _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN)
-    with pytest.raises(_remote_run.CollectError, match="SSH deadline"):
+    with pytest.raises(_exchange.CollectError, match="SSH deadline"):
         remote.state(deadline=time.monotonic() - 1)
     assert workers.calls() == []
 
@@ -619,7 +629,7 @@ def test_progress_reply_is_bounded_and_framed(tmp_path: Path, monkeypatch: pytes
     if error is None:
         assert remote.progress() == "skipped 2 bytes\n" + "\ufffd" * (64 * 1024)
     else:
-        with pytest.raises(_remote_run.CollectError, match=error):
+        with pytest.raises(_exchange.CollectError, match=error):
             remote.progress()
 
 
@@ -659,4 +669,50 @@ def test_stop_collects_only_when_the_worker_confirms_the_seal(bench: Bench, seal
     assert ("result" in bench.verbs()) == sealed
     assert json.loads(row["launch"]).get("remote") == (None if sealed else "pending")
     if not sealed:
-        assert row["reason"] == "the member may still run on worker build-box; legion collect task-1 settles it"
+        assert row["reason"].endswith("The member may still run on worker build-box; legion collect task-1 settles it.")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("timing", ["before-collection", "late-collection", "during-import"])
+def test_stop_wins_over_a_successful_build_seal(bench: Bench, monkeypatch: pytest.MonkeyPatch, timing: str) -> None:
+    if timing == "during-import":
+        run = subprocess.run
+
+        def stop_after_git_check(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+            result = run(command, **kwargs)
+            if "fsck" in command:
+                _stop_event.raise_stop(bench.home)
+            return result
+
+        monkeypatch.setattr(subprocess, "run", stop_after_git_check)
+    else:
+        bench.workers.mark("drop-request-state")
+    if timing == "late-collection":
+        bench.workers.mark("drop-request-stop")
+    bench.reserve("hold")
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        runner = executor.submit(run_dispatch, bench.home, ID)
+        try:
+            bench.wait_for(bench.run / "progress.log", "member output")
+            if timing == "before-collection":
+                assert run_dispatch(bench.home, ID) == 0
+                assert bench.verbs().count("start") == 1
+            (bench.run / "release").touch()
+            if timing != "during-import":
+                bench.wait_for(bench.run / "result/result.json")
+        finally:
+            if timing != "during-import":
+                _stop_event.raise_stop(bench.home)
+        assert runner.result(timeout=50) == 0
+
+    if timing == "late-collection":
+        (bench.workers.state / "drop-request-state").unlink()
+        assert bench.collect() == f"collected: dispatch {ID}"
+    outcome = wait(bench.home, ID, 0)
+    assert outcome.code == 3
+    assert bench.row()["exit_code"] == 0
+    assert ("may still run" if timing == "late-collection" else "stopped for an update") in outcome.lines[0]
+    worktree = bench.home / "wt"
+    assert (worktree / ".legion/temp/report.md").is_file()
+    assert not (worktree / "result.txt").exists()
+    assert _journal.unsettled(bench.home) == []

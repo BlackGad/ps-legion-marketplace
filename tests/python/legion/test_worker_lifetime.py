@@ -12,8 +12,8 @@ import psutil
 import pytest
 
 from detach_job import kill_on_close_job
+from legion.core import _lifetime
 from legion.core._run import hidden_creation_flags
-from legion.services.workers import _lifetime
 
 SCRIPT = str(Path(__file__).resolve())
 

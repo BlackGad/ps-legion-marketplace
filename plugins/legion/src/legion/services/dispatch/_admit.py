@@ -47,13 +47,13 @@ from legion.core._settings_models import (
     ProjectSettings,
 )
 from legion.services import workers
-from legion.services.accounts._account_command import valid_session_id
+from legion.core._session_id import valid_session_id
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
 from legion.services.dispatch import (
     _attachments,
     _contained,
-    _contained_git,
+    _target_git,
     _exchange,
     _journal,
     _security,
@@ -63,13 +63,6 @@ from legion.services.dispatch._contained_engine import GuestPaths, warm_key
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.toolchains import approved_toolchain
-from legion.services.limits import (
-    AccountLimits,
-    account_limits,
-    check_account,
-    limit_reached_line,
-)
-from legion.services.limits._models import LimitSnapshot
 from legion.services.repository import _lease
 
 
@@ -113,8 +106,6 @@ class Receipt(BaseModel):
     fallback: str
     stdout: str
     log: str
-    # The live check of this admission; absent on a repeat and where the guest or worker checks.
-    limits: AccountLimits | None = None
     guest_check_pending: bool
     skip: bool
     warning: str | None = None
@@ -128,10 +119,7 @@ class _Plan(BaseModel, extra="forbid", strict=True):
 
 
 @dataclass(frozen=True)
-class _RemoteRun:
-    worker: str
-    identity: str
-    root: str
+class _PrivateRun:
     directory: PurePath
 
     @property
@@ -145,6 +133,17 @@ class _RemoteRun:
     @property
     def report(self) -> str:
         return str(self.directory / "out" / _exchange_archive.RESULT_REPORTS[0])
+
+
+@dataclass(frozen=True)
+class _RemoteRun(_PrivateRun):
+    worker: str
+    identity: str
+    root: str
+
+
+class _LocalRun(_PrivateRun):
+    pass
 
 
 class _RefusalError(DispatchError):
@@ -202,7 +201,7 @@ def _normalize(request: Request) -> Request:
     return request.model_copy(update=paths)
 
 
-def _plan(agent: Agent, request: Request, session: str | None, guest: GuestPaths | _RemoteRun | None) -> _Plan:
+def _plan(agent: Agent, request: Request, session: str | None, guest: GuestPaths | _PrivateRun) -> _Plan:
     script = PLUGIN_ROOT / "skills" / f"legion-{agent.tool}" / "plan.py"
     if not script.is_file():
         raise _RefusalError(f"{agent.tool} plan is missing")
@@ -210,8 +209,7 @@ def _plan(agent: Agent, request: Request, session: str | None, guest: GuestPaths
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     payload = request.model_dump(mode="json", include={"brief", "report", "worktree", "model"})
-    if guest is not None:
-        payload.update(brief=guest.brief, report=guest.report, worktree=guest.repo)
+    payload.update(brief=guest.brief, report=guest.report, worktree=guest.repo)
     payload["resume"] = session
     failure = f"{agent.tool} plan failed"
     try:
@@ -296,7 +294,7 @@ def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) 
     if conflict := _journal.worktree_conflict(home, key, request.mode):
         id, state = conflict
         if state in ("pending", "cleanup"):
-            raise _RefusalError(f"{request.worktree} has unsettled remote dispatch {id}")
+            raise _RefusalError(f"{request.worktree} has unsettled dispatch {id}")
         if state in ("lost", "stopped"):
             raise _RefusalError(f"{request.worktree} is retired after {state} dispatch {id}; recover in a fresh worktree")
         raise _RefusalError(f"{request.worktree} has active dispatch {id}")
@@ -313,25 +311,16 @@ def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) 
     return commit
 
 
-def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _RemoteRun | None) -> tuple[Path, Path, Path, Path, dict[str, str]]:
+def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _PrivateRun) -> tuple[Path, Path, Path, Path, dict[str, str]]:
     temp = request.worktree / ".legion" / "temp"
     report = request.report
     stdout, log, last = (report.with_name(report.name + suffix) for suffix in (".stdout.md", ".log", ".last.md"))
-    if guest is not None:
-        guest_outputs = {guest.report: report, guest.report + ".stdout.md": stdout, guest.report + ".last.md": last}
-        if plan.fallback not in guest_outputs:
-            placement = "Contained" if isinstance(guest, GuestPaths) else "remote"
-            raise _RefusalError(f"invalid {placement} dispatch plan")
-        fallback = guest_outputs[plan.fallback]
-    else:
-        fallback = Path(plan.fallback)
-    if fallback not in (report, stdout, last) or any("\0" in arg for arg in plan.args):
-        raise _RefusalError("invalid dispatch plan")
-    streams: dict[str, str] = {}
-    if isinstance(guest, _RemoteRun):
-        streams = _exchange.stream_destinations(str(log))
-        if fallback == stdout:
-            streams[str(fallback)] = _exchange_archive.RESULT_STDOUT
+    guest_outputs = {guest.report: report, guest.report + ".stdout.md": stdout, guest.report + ".last.md": last}
+    if plan.fallback not in guest_outputs or any("\0" in arg for arg in plan.args):
+        placement = "Contained" if isinstance(guest, GuestPaths) else "remote" if isinstance(guest, _RemoteRun) else "local"
+        raise _RefusalError(f"invalid {placement} dispatch plan")
+    fallback = guest_outputs[plan.fallback]
+    streams = _exchange.stream_destinations(str(log), stdout_fallback=str(fallback) if fallback == stdout else None)
     outputs = (report, stdout, log, fallback, *(Path(path) for path in streams))
     for path in dict.fromkeys((request.brief, *outputs)):
         if not _home.is_under(path, temp):
@@ -381,7 +370,7 @@ def _repeat(request: Request, row: _journal.Row, level: str) -> Receipt:
     )
 
 
-def _spawn(home: Path, request: Request, *, stdin: Path | None, stdout: Path | None, log: Path) -> int | None:
+def _spawn(home: Path, request: Request, *, stdout: Path | None, log: Path) -> int | None:
     created: list[tuple[Path, os.stat_result]] = []
     opening: Path | None = None
     try:
@@ -394,7 +383,7 @@ def _spawn(home: Path, request: Request, *, stdin: Path | None, stdout: Path | N
         runner = spawn_detached(
             [sys.executable, "-I", "-m", "legion.cli", "--home", str(home), "_dispatch-run", request.id],
             cwd=request.worktree,
-            stdin=stdin,
+            stdin=None,
             stdout=stdout,
             stderr=log,
             environment=member_environment(request.brief),
@@ -426,7 +415,7 @@ def guest_account(home: Path, agent: Agent, repo: Path, worktree: Path) -> Path:
     return _security.guest_folder(home, agent, _settings_io.load(home).agents, (repo, worktree, common, worktree_common, git_dir))
 
 
-def _check_resume(home: Path, request: Request, session: str | None, bound_account: list[str | None], level: str, *, remote: bool = False) -> None:
+def _check_resume(home: Path, request: Request, session: str | None, bound_account: list[str | None], level: str) -> None:
     if not request.resume:
         return
     prior = _journal.get(home, request.resume)
@@ -434,7 +423,7 @@ def _check_resume(home: Path, request: Request, session: str | None, bound_accou
     if (
         prior is None
         or not session
-        or ((remote or level == "contained") and not valid_session_id(session))
+        or not valid_session_id(session)
         or prior["session_id"] != session
         or prior["worktree_key"] != os.path.normcase(str(request.worktree))
         or previous.get("fingerprint") != bound_account
@@ -454,9 +443,8 @@ def _reserve_and_spawn(
     caller: str,
     project: ProjectSettings,
     container: _contained.Container | None,
-    guest: GuestPaths | _RemoteRun | None,
+    guest: GuestPaths | _PrivateRun,
     bound_account: list[str | None],
-    limits: LimitSnapshot | None,
     snapshot: _attachments.Snapshot,
 ) -> Receipt:
     level = project.security_level or "standard"
@@ -464,38 +452,54 @@ def _reserve_and_spawn(
     commit = _check_worktree(home, request, key, contained=container is not None)
     remote = guest if isinstance(guest, _RemoteRun) else None
     folder = None
-    if remote is None:
-        folder = _account_folder(home, agent) if container is None else guest_account(home, agent, request.repo, request.worktree)
-        if busy := _journal.account_dispatch(home, agent.id, folder, contained_only=container is None):
-            raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
-    captured = None
-    if guest is not None:
-        captured = _contained_git.capture(request.worktree, review_commit=commit)
-        commit = captured.commit
-    _check_resume(home, request, session, bound_account, level, remote=remote is not None)
-    report, stdout, log, fallback, streams = _outputs(home, request, plan, guest)
-    launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "security": level, "guest_check_pending": guest is not None}
     if container is not None:
-        assert captured is not None
+        folder = guest_account(home, agent, request.repo, request.worktree)
+    elif remote is None:
+        folder = _account_folder(home, agent)
+        if busy := _journal.account_dispatch(home, agent.id, folder, contained_only=True):
+            raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
+    if isinstance(guest, _LocalRun) and Path(guest.directory).exists():
+        raise _RefusalError(f"{guest.directory} is left from an earlier run; remove it before dispatching again")
+    _check_resume(home, request, session, bound_account, level)
+    report, stdout, log, fallback, streams = _outputs(home, request, plan, guest)
+    captured = _target_git.capture(request.worktree, review_commit=commit)
+    commit = captured.commit
+    launch = {
+        "args": plan.args,
+        "fingerprint": bound_account,
+        "commit": commit,
+        "resume": request.resume,
+        "security": level,
+        "guest_check_pending": True,
+        "ref": captured.ref,
+        "stdin": plan.stdin == "brief",
+        "remote": "pending",
+        "run_token": guest.token if isinstance(guest, GuestPaths) else guest.directory.name,
+    }
+    if container is not None:
         assert isinstance(guest, GuestPaths)
         assert folder is not None
+        if request.resume:
+            prior = _journal.get(home, request.resume)
+            previous = json.loads(prior["launch"]) if prior is not None else {}
+            if (
+                previous.get("engine") != container.engine
+                or previous.get("endpoint") != container.endpoint
+                or previous.get("warm_key") != warm_key(request.repo, folder, previous["tag"], previous["image"])
+            ):
+                raise _RefusalError(f"cannot resume {request.resume}; the Contained placement changed")
         launch.update(
             image=container.image,
             tag=container.tag,
-            ref=captured.ref,
-            stdin=plan.stdin,
             container_owner=uuid4().hex,
-            run_token=guest.token,
             warm_key=warm_key(request.repo, folder, container.tag, container.image),
-            idle_seconds=project.contained_idle_seconds,
             docker=str(container.docker),
             devcontainer=str(container.devcontainer),
             endpoint=container.endpoint,
             engine=container.engine,
         )
     if remote is not None:
-        assert captured is not None
-        launch.update(worker=remote.worker, identity=remote.identity, root=remote.root, run_token=remote.directory.name, ref=captured.ref, stdin=plan.stdin == "brief", remote="pending")
+        launch.update(worker=remote.worker, identity=remote.identity, root=remote.root)
     if request.commit != commit:
         launch["requested_commit"] = request.commit
     launch.update(snapshot.metadata)
@@ -505,8 +509,6 @@ def _reserve_and_spawn(
             raise _RefusalError("the account changed during admission; dispatch again")
         if remote is not None and workers.worker_identity(home, agent) != remote.identity:
             raise _RefusalError("the account changed during admission; dispatch again")
-        if limits is not None and limits.reset_at is not None:
-            raise _RefusalError(limit_reached_line(agent.id, limits.reset_at))
         _journal.reserve(
             home,
             request.id,
@@ -531,8 +533,7 @@ def _reserve_and_spawn(
             launch=launch,
         )
         snapshot.reserved = True
-    stdin = request.brief if guest is None and plan.stdin == "brief" else None
-    pid = _spawn(home, request, stdin=stdin, stdout=None if str(stdout) in streams else stdout, log=log)
+    pid = _spawn(home, request, stdout=None if str(stdout) in streams else stdout, log=log)
     return Receipt(
         id=request.id,
         state="starting",
@@ -544,8 +545,7 @@ def _reserve_and_spawn(
         fallback=str(fallback),
         stdout=str(stdout),
         log=str(log),
-        limits=account_limits(home, agent, limits) if limits is not None else None,
-        guest_check_pending=guest is not None,
+        guest_check_pending=True,
         skip=False,
         warning=snapshot.metadata.get("attachment_warning"),
     )
@@ -589,11 +589,7 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
 
 def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contained.Container:
     recipe = approved_toolchain(request.repo, home, request.worktree)
-    folder = guest_account(home, agent, request.repo, request.worktree)
-    if busy := _journal.account_dispatch(home, agent.id, folder):
-        _journal.reconcile(home, dispatch_id=busy)
-        if _journal.account_dispatch(home, agent.id, folder):
-            raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
+    guest_account(home, agent, request.repo, request.worktree)
     return _contained.preflight(recipe=recipe, previous=partial(_journal.verified_image, home))
 
 
@@ -636,7 +632,7 @@ def _remote_reply(worker: str, verb: str, *operands: str, deadline: float) -> di
     return data
 
 
-def _preflight_remote(home: Path, agent: Agent) -> _RemoteRun:
+def _preflight_remote(home: Path, agent: Agent, token: str) -> _RemoteRun:
     assert agent.worker is not None
     worker = agent.worker
     try:
@@ -658,7 +654,7 @@ def _preflight_remote(home: Path, agent: Agent) -> _RemoteRun:
     account = _remote_reply(worker, "account", identity, agent.id, deadline=deadline)
     if account.get("state") != "ok" or account.get("tool") != agent.tool:
         raise _RefusalError(f"account {agent.id} on {worker} is not ready; run legion add {agent.tool} --id {agent.id} --worker {worker}.")
-    return _RemoteRun(worker, identity, root, path / uuid4().hex)
+    return _RemoteRun(path / token, worker, identity, root)
 
 
 def start(home: Path, request: Request, *, codex_thread: str | None, copy_progress: Callable[[str], None] | None = None) -> Receipt:
@@ -680,14 +676,14 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         preflight_error: Exception | None = None
         plan, agent, session = None, None, None
         bound_account = None
-        limits = None
         container = None
         # The level and a matching earlier request come first: an invalid project file stops a repeat as it stops a new call, and
         # a repeat never contacts a worker or starts an image build.
         level = _security.security_level(request.repo)
         if row := _journal.get(home, request.id):
             return request, _repeat(request, row, level)
-        guest: GuestPaths | _RemoteRun | None = GuestPaths(uuid4().hex) if level == "contained" else None
+        token = _exchange.run_token(os.path.normcase(str(request.worktree)))
+        guest: GuestPaths | _PrivateRun | None = GuestPaths(token) if level == "contained" else None
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
         with ExitStack() as staged:
             try:
@@ -703,17 +699,18 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                     _require_repository(request.repo)
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     _check_worktree_identity(request)
-                    _check_resume(home, request, session, bound_account, level, remote=True)
-                    guest = _preflight_remote(home, agent)
-                plan = _plan(agent, request, session, guest)
-                if agent.worker is None and level == "standard":
+                    _check_resume(home, request, session, bound_account, level)
+                    guest = _preflight_remote(home, agent, token)
+                elif level == "standard":
                     _require_repository(request.repo)
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     _check_worktree_identity(request)
                     _check_standard_target(home, agent)
                     _check_resume(home, request, session, bound_account, level)
-                    limits = check_account(home, agent, model=request.model)
-                elif agent.worker is None:
+                    guest = _LocalRun(_exchange.local_run_folder(home, token))
+                assert guest is not None
+                plan = _plan(agent, request, session, guest)
+                if agent.worker is None and level == "contained":
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     container = _preflight_contained(home, request, agent)
                 snapshot = staged.enter_context(_attachments.stage(home, request.repo, request.worktree, request.attachments, progress=copy_progress))
@@ -744,6 +741,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 assert agent is not None
                 assert bound_account is not None
                 assert snapshot is not None
+                assert guest is not None
                 _require_repository(request.repo)
                 with _lease.guard(request.repo):
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
@@ -762,7 +760,6 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                         container,
                         guest,
                         bound_account,
-                        limits,
                         snapshot,
                     )
     except (

@@ -50,16 +50,16 @@ def test_unsettled_filters_remote_runs_and_keeps_cleanup_until_cleared(tmp_path:
     assert reserve(tmp_path, "local", account="claude-a")
     pid = os.getpid()
     assert _journal.claim(tmp_path, "first", pid, 1)
-    assert not _journal.clear_remote(tmp_path, "first")
-    assert not _journal.finish(tmp_path, "first", pid + 1, "done", exit_code=0, remote_cleanup=True)
+    assert not _journal.clear_cleanup(tmp_path, "first")
+    assert not _journal.finish(tmp_path, "first", pid + 1, "done", exit_code=0, settlement_cleanup=True)
     assert _journal.unsettled(tmp_path, account="claude-a") == ["first"]
     assert _journal.unsettled(tmp_path, account="claude-b") == ["second", "third"]
     assert _journal.unsettled(tmp_path, worker="worker-a") == ["first", "second"]
     assert _journal.unsettled(tmp_path, account="claude-b", worker="worker-a") == ["second"]
-    assert _journal.finish(tmp_path, "first", pid, "done", exit_code=0, remote_cleanup=True)
+    assert _journal.finish(tmp_path, "first", pid, "done", exit_code=0, settlement_cleanup=True)
     assert _journal.unsettled(tmp_path, worker="worker-a") == ["first", "second"]
-    assert _journal.clear_remote(tmp_path, "first")
-    assert not _journal.clear_remote(tmp_path, "first")
+    assert _journal.clear_cleanup(tmp_path, "first")
+    assert not _journal.clear_cleanup(tmp_path, "first")
     assert _journal.unsettled(tmp_path, worker="worker-a") == ["second"]
 
 
@@ -89,15 +89,15 @@ def test_remote_worktree_and_close_wait_for_cleanup(tmp_path: Path) -> None:
     assert _journal.worktree_conflict(tmp_path, "wt", "review") == ("task-1", "pending")
     assert _journal.account_dispatch(tmp_path, "claude-a", tmp_path / "account") is None
     message = r"dispatch task-1 still has a result to settle on worker worker-a; run legion collect task-1\."
-    with pytest.raises(_journal.DispatchError, match=message):
+    with pytest.raises(_journal.DispatchError, match="dispatch task-1 is still starting"):
         _journal.close_dispatch(tmp_path, "task-1")
     me = psutil.Process()
     assert _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
-    assert _journal.finish(tmp_path, "task-1", me.pid, "done", exit_code=0, remote_cleanup=True)
+    assert _journal.finish(tmp_path, "task-1", me.pid, "done", exit_code=0, settlement_cleanup=True)
     assert _journal.worktree_conflict(tmp_path, "wt", "review") == ("task-1", "cleanup")
     with pytest.raises(_journal.DispatchError, match=message):
         _journal.close_dispatch(tmp_path, "task-1")
-    assert _journal.clear_remote(tmp_path, "task-1")
+    assert _journal.clear_cleanup(tmp_path, "task-1")
     assert _journal.worktree_conflict(tmp_path, "wt", "build") is None
     assert _journal.close_dispatch(tmp_path, "task-1") == "closed: dispatch task-1"
 
@@ -130,7 +130,7 @@ def test_remote_outputs_stay_reserved_until_the_phase_clears(tmp_path: Path) -> 
     assert _journal.reserved_outputs(tmp_path) == outputs
     assert _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0)
     assert _journal.reserved_outputs(tmp_path) == outputs
-    assert _journal.clear_remote(tmp_path, "task-1")
+    assert _journal.clear_cleanup(tmp_path, "task-1")
     assert _journal.reserved_outputs(tmp_path) == set()
 
 
@@ -467,27 +467,3 @@ def test_journal_without_closure_column_refuses_without_migrating(tmp_path: Path
         connection.execute("ALTER TABLE dispatches DROP COLUMN closed_at")
     with pytest.raises(_journal.DispatchError, match="has another format"):
         wait(tmp_path, "task-1", 0)
-
-
-@pytest.mark.parametrize("end", ["lost", "update"])
-def test_a_recorded_limit_hit_survives_a_lost_runner_or_an_update_stop(tmp_path: Path, capsys: pytest.CaptureFixture[str], end: str) -> None:
-    reserve(tmp_path)
-    me = psutil.Process()
-    started = me.create_time() - 3600 if end == "lost" else me.create_time()
-    line = "limit reached on codex-a, resets unknown"
-    assert _journal.claim(tmp_path, "task-1", me.pid, started)
-    assert _journal.record_quota(tmp_path, "task-1", me.pid, line)
-    if end == "update":
-        assert collect(tmp_path, "task-1", capsys, "--timeout", "0")[1][1] == line
-        [running] = _journal.read_dispatches(tmp_path)
-        _journal.record_update_stop(tmp_path, running)
-    code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
-    assert code == (4 if end == "lost" else 3)
-    assert lines[0].startswith(f"lost: task-1: runner ended without a finish; {tmp_path / 'wt'} is retired" if end == "lost" else "stopped: task-1: force-stopped by legion update")
-    assert any(line in shown for shown in lines[:2])
-    row = _journal.get(tmp_path, "task-1")
-    assert row is not None
-    assert _journal.worktree_conflict(tmp_path, row["worktree_key"], "review") == ("task-1", row["state"])
-    if end == "update":
-        assert f"worktree: {tmp_path / 'wt'} is retired" in lines
-        assert [dispatch.id for dispatch in _journal.read_dispatches(tmp_path, include_update_stopped=True)] == ["task-1"]

@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from legion.core._run import _native_command
-from legion.services.workers import _lifetime
+from legion.core import _lifetime
 
 
 def report(out: Path, name: str) -> None:

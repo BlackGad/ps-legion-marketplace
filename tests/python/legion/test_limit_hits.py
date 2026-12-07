@@ -15,13 +15,7 @@ from test_contained import containers as containers_fixture
 from test_dispatch import DispatchBench, git
 from test_dispatch import dispatch as dispatch_fixture
 
-from legion.core._settings_models import Agent
-from legion.services.limits._hit import (
-    ClaudeStream,
-    Hit,
-    HitWatch,
-    stderr_hit,
-)
+from legion.core._limit_hit import ClaudeStream, Hit, stderr_hit
 
 dispatch = dispatch_fixture
 containers = containers_fixture
@@ -40,17 +34,6 @@ def next_clock(zone: tzinfo | None) -> datetime:
     return clock if clock > now else clock + timedelta(days=1)
 
 
-def pending_line(bench: DispatchBench, id: str) -> str:
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline:
-        result = bench.wait(id, "1")
-        if "limit reached on" in result.stdout:
-            assert result.stdout.startswith("pending: " + id) or result.stdout.startswith("overdue: " + id)
-            return next(line for line in result.stdout.splitlines() if line.startswith("limit reached on"))
-        time.sleep(0.1)
-    pytest.fail("wait never showed the limit hit")
-
-
 @pytest.mark.integration
 def test_codex_hit_is_confirmed_at_exit_and_stays_a_run_event(dispatch: DispatchBench) -> None:
     (dispatch.temp / "emit-err").write_text(CODEX_HIT, encoding="utf-8")
@@ -61,6 +44,9 @@ def test_codex_hit_is_confirmed_at_exit_and_stays_a_run_event(dispatch: Dispatch
     assert_nothing_saved(dispatch.home)
     assert result.returncode == 1
     assert f"failed: first exit 0 after 0 min: {line}" in result.stdout
+    (dispatch.temp / "emit-err").unlink()
+    assert dispatch.start("second", tool="codex")["guest_check_pending"]
+    assert dispatch.wait("second").returncode == 0
 
 
 @pytest.mark.integration
@@ -75,19 +61,29 @@ def test_copilot_terminal_quota_diagnostic_fails_the_run_without_a_reset(dispatc
 
 
 @pytest.mark.integration
-def test_claude_rejected_window_is_shown_but_does_not_end_the_work(dispatch: DispatchBench) -> None:
+def test_copilot_quota_blocks_a_zero_exit(dispatch: DispatchBench) -> None:
+    before = git(dispatch.worktree, "rev-parse", "HEAD")
+    (dispatch.temp / "emit-err").write_text(COPILOT_HIT, encoding="utf-8")
+    (dispatch.temp / "commit").touch()
+    dispatch.start("first", tool="copilot")
+    result = dispatch.wait("first")
+    assert result.returncode == 1, result.stdout
+    assert "limit reached on copilot-a, resets unknown" in result.stdout
+    assert git(dispatch.worktree, "rev-parse", "HEAD") == before
+    assert_nothing_saved(dispatch.home)
+
+
+@pytest.mark.integration
+def test_claude_rejected_window_does_not_end_the_work(dispatch: DispatchBench) -> None:
     reset = int(time.time()) + 3600
     event = {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": reset, "rateLimitType": "five_hour"}}
     (dispatch.temp / "emit-out").write_text(json.dumps(event) + "\n", encoding="utf-8")
-    (dispatch.temp / "hold").touch()
     dispatch.start("first", tool="claude")
-    line = pending_line(dispatch, "first")
-    assert line == f"limit reached on claude-a, resets {datetime.fromtimestamp(reset, UTC).isoformat(sep=' ')}"
-    (dispatch.temp / "hold").unlink()
     result = dispatch.wait("first")
     assert result.returncode == 0
     assert result.stdout.startswith("done: first")
-    assert line in result.stdout
+    assert "limit reached" not in result.stdout
+    assert_nothing_saved(dispatch.home)
 
 
 @pytest.mark.integration
@@ -102,7 +98,8 @@ def test_contained_guest_hit_is_read_in_the_guest_zone_and_blocks_the_import(dis
     assert result.returncode == 1, result.stdout
     assert line in result.stdout
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
-    assert not list(containers.state.glob("*.container"))
+    (container,) = containers.state.glob("*.container")
+    assert json.loads(container.read_text(encoding="utf-8"))["State"]["Running"] is False
 
 
 @pytest.mark.integration
@@ -142,13 +139,12 @@ def test_generic_errors_and_other_text_are_not_hits(tool: str, line: str) -> Non
     assert stderr_hit(tool, line, datetime.now(UTC), None) is None
 
 
-def test_a_codex_hit_quoted_before_more_output_is_not_confirmed() -> None:
-    hits: list[tuple[str, bool]] = []
-    watch = HitWatch(Agent.model_validate({"id": "codex-a", "tool": "codex", "configDir": "~/.legion/agents/codex-a"}), lambda line, terminal: hits.append((line, terminal)))
-    watch.stderr(CODEX_HIT.encode())
-    watch.stderr(b"the member went on working\n")
-    watch.finish()
-    assert hits == []
+def test_only_the_last_nonempty_codex_stderr_line_counts() -> None:
+    now = datetime.now(UTC)
+    hit = stderr_hit("codex", CODEX_HIT, now, None)
+    assert hit is not None
+    assert stderr_hit("codex", "  \n", now, None, hit) == hit
+    assert stderr_hit("codex", "the member went on working\n", now, None, hit) is None
 
 
 @pytest.mark.parametrize(

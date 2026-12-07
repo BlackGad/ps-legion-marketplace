@@ -38,8 +38,17 @@ class RecordedLaunch(TypedDict):
     run_token: str
     tag: str
     warm_key: str
-    idle_seconds: float
     attachment_directory: NotRequired[str]
+
+
+def run_folder(home: Path, launch: RecordedLaunch) -> Path:
+    token = launch["run_token"]
+    if not re.fullmatch(r"[0-9a-f]{32}", token):
+        raise SecurityError("the recorded Contained run token is invalid")
+    folder = _home.run_folder(home) / f"contained-{token}"
+    if not _home.owner_path_safe(folder, home):
+        raise SecurityError(_home.link_refusal(folder))
+    return folder
 
 
 def warm_key(repo: Path, account: Path, tag: str, image: str) -> str:
@@ -143,6 +152,24 @@ class Owner:
             _contained.run(self.docker_command("rm", "--force", id), env=self.environment())
         if self._list():
             raise SecurityError("Docker has not confirmed removal of the Contained container")
+        self.require_engine()
+
+    def running(self, id: str) -> bool:
+        checked = _contained.run(self.docker_command("inspect", "--type", "container", id), env=self.environment())
+        if checked.exit_code:
+            if not self._list():
+                self.require_engine()
+                return False
+            raise SecurityError("Docker could not confirm the Contained container stopped")
+        try:
+            (container,) = json.loads(checked.output)
+            running = container["State"]["Running"]
+            if container["Id"] == id and container["Config"]["Labels"][OWNER_LABEL] == self.token and type(running) is bool:
+                self.require_engine()
+                return running
+        except (KeyError, TypeError, ValueError):
+            pass
+        raise SecurityError("Docker could not confirm the Contained container identity")
 
     def _list(self) -> list[str]:
         listed = _contained.run(self.docker_command("ps", "--all", "--no-trunc", "--filter", f"label={self.label}", "--format", "{{.ID}}"), env=self.environment())

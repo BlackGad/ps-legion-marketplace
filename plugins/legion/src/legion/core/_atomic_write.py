@@ -3,7 +3,7 @@ import stat
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Optional
+from typing import IO, Optional
 
 
 class AtomicWriteError(OSError):
@@ -20,6 +20,10 @@ class FileChangedError(OSError):
 
 # verify runs after the temporary file is staged and just before the replace; False keeps the current file.
 def atomic_write_bytes(path: Path, data: bytes, *, keep_mode: bool = True, add_mode: int = 0, verify: Optional[Callable[[], bool]] = None) -> None:
+    atomic_write(path, lambda stream: stream.write(data), keep_mode=keep_mode, add_mode=add_mode, verify=verify)
+
+
+def atomic_write(path: Path, write: Callable[[IO[bytes]], object], *, keep_mode: bool = True, add_mode: int = 0, verify: Optional[Callable[[], bool]] = None) -> None:
     temp: Optional[Path] = None
     copied_read_only = False
     replacing = False
@@ -27,7 +31,7 @@ def atomic_write_bytes(path: Path, data: bytes, *, keep_mode: bool = True, add_m
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as stream:
             temp = Path(stream.name)
-            stream.write(data)
+            write(stream)
             stream.flush()
             os.fsync(stream.fileno())
         if keep_mode and path.is_file():
@@ -40,7 +44,7 @@ def atomic_write_bytes(path: Path, data: bytes, *, keep_mode: bool = True, add_m
             raise FileChangedError(f"{path} changed while it was being written")
         replacing = True
         temp.replace(path)
-    except OSError as failure:
+    except BaseException as failure:
         cleanup_failure: Optional[OSError] = None
         if temp is not None:
             try:
@@ -50,4 +54,6 @@ def atomic_write_bytes(path: Path, data: bytes, *, keep_mode: bool = True, add_m
                 temp.unlink(missing_ok=True)
             except OSError as error:
                 cleanup_failure = error
-        raise AtomicWriteError(failure, replacing=replacing, cleanup_failure=cleanup_failure) from failure
+        if isinstance(failure, OSError):
+            raise AtomicWriteError(failure, replacing=replacing, cleanup_failure=cleanup_failure) from failure
+        raise

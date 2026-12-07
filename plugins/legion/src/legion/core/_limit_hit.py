@@ -1,4 +1,4 @@
-# Recognize a limit hit in the stream a member prints and report it to the run the moment it is seen.
+# Recognize limit hits in tool output.
 
 import re
 from collections.abc import Callable, Iterable
@@ -21,9 +21,6 @@ from pydantic import (
     FiniteFloat,
     ValidationError,
 )
-
-from legion.core._settings_models import Agent
-from legion.services.limits._models import limit_reached_line
 
 CODEX_HIT = re.compile(r"ERROR: You've hit your usage limit\.")
 CODEX_RETRY = re.compile(r"try again at (?:([A-Za-z]{3}) (\d{1,2})(?:st|nd|rd|th)?, (\d{4}) )?(\d{1,2}):(\d\d) ?([AP]M)\.?\s*$", re.IGNORECASE)
@@ -130,10 +127,12 @@ def _stated_day(retry: re.Match[str]) -> date | None:
     return None
 
 
-def stderr_hit(tool: str, line: str, now: datetime, zone: tzinfo | None) -> Hit | None:
+def stderr_hit(tool: str, line: str, now: datetime, zone: tzinfo | None, previous: Hit | None = None) -> Hit | None:
     text = line.strip()
-    if tool == "copilot":
-        return Hit(None) if text == COPILOT_HIT else None
+    if not text:
+        return previous
+    if tool == "copilot" and text == COPILOT_HIT:
+        return Hit(None)
     if tool == "codex" and CODEX_HIT.match(text):
         retry = CODEX_RETRY.search(text)
         day = _stated_day(retry) if retry and retry[1] else None
@@ -141,32 +140,5 @@ def stderr_hit(tool: str, line: str, now: datetime, zone: tzinfo | None) -> Hit 
         if retry is None or (retry[1] and day is None):
             return Hit(None)
         return Hit(next_clock(int(retry[4]), int(retry[5]), retry[6], now, zone, day))
-    return None
-
-
-class HitWatch:
-    def __init__(self, agent: Agent, on_hit: Callable[[str, bool], None] | None, *, zone: tzinfo | None = None) -> None:
-        self.agent, self.on_hit, self.zone = agent, on_hit, zone
-        self.candidate: Hit | None = None
-
-    # Codex prints quoted text and command output on stderr too, so its line counts only if it is the last one
-    # the process printed; finish() confirms it.
-    def stderr(self, line: bytes) -> None:
-        text = line.decode("utf-8", errors="replace")
-        if not text.strip():
-            return
-        hit = stderr_hit(self.agent.tool, text, datetime.now(UTC), self.zone)
-        if self.agent.tool == "codex":
-            self.candidate = hit
-        elif hit:
-            self.seen(hit)
-
-    def finish(self) -> None:
-        if self.candidate:
-            self.seen(self.candidate)
-            self.candidate = None
-
-    # The hit stays a run event; the reset is a suggested time to check again, and a later dispatch checks live.
-    def seen(self, hit: Hit) -> None:
-        if self.on_hit is not None:
-            self.on_hit(limit_reached_line(self.agent.id, hit.reset_at), hit.terminal)
+    # Codex can quote diagnostics on stderr. Only its last nonempty line counts.
+    return None if tool == "codex" else previous

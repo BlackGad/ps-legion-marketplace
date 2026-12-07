@@ -1,22 +1,25 @@
-# Host-side exchange shared by Contained and SSH dispatch.
+# Host-side dispatch inputs, sealed results and publication.
 
 import errno
 import hashlib
 import json
 import os
+import re
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import IO
+from threading import Event, Timer
+from typing import IO, NotRequired, TypedDict
 
 import psutil
 from filelock import FileLock, Timeout
@@ -26,6 +29,7 @@ from legion.core._attachment_inbox import DELIVERY_FAILED
 from legion.core._exchange_archive import (
     ARTIFACT_KEYS,
     INPUT_PACK,
+    PROGRESS_BYTES,
     RESULT_BUNDLE,
     RESULT_KEYS,
     RESULT_LIMITS,
@@ -34,17 +38,128 @@ from legion.core._exchange_archive import (
     RESULT_STDOUT,
 )
 from legion.core._run import _native_command, hidden_creation_flags
-from legion.services.dispatch import _attachments, _contained_git, _journal
+from legion.core._session_id import valid_session_id
+from legion.services.dispatch import _attachments, _target_git, _journal
 from legion.services.dispatch._journal import DispatchError
 
 
-def stream_destinations(log: str) -> dict[str, str]:
-    return {log + ".member-stdout": RESULT_STDOUT, log + ".member-stderr": RESULT_STDERR}
+class CollectError(DispatchError):
+    def __init__(self, message: str, exit_code: int = 1) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
 
 
-def pack_objects(target: _contained_git.Target, path: Path) -> None:
-    revision_list, env = _contained_git.git_command(target.worktree, "rev-list", "--objects", "--no-object-names", "-n", "1", target.commit, isolated=True)
-    pack_command, _ = _contained_git.git_command(target.worktree, "pack-objects", "--stdout", isolated=True)
+# One header and at most one padding block per named member, then the end marker and record padding.
+RESULT_WIRE_LIMIT = sum(RESULT_LIMITS.values()) + tarfile.BLOCKSIZE * (2 * len(RESULT_LIMITS) + 2) + tarfile.RECORDSIZE
+# Each invalid source byte can become a three-byte replacement character.
+_PROGRESS_TEXT_LIMIT = 3 * PROGRESS_BYTES
+_DIAGNOSTIC_BYTES = 4096
+PROGRESS_WIRE_LIMIT = _PROGRESS_TEXT_LIMIT + len(b"skipped 18446744073709551615 bytes\n")
+
+
+def read_state(reply: bytes, location: str) -> str:
+    reply = reply.rstrip(b"\r\n")
+    if reply not in {b"absent", b"staged", b"finished", b"unknown"} and not re.fullmatch(rb"running [0-9]{1,32}", reply):
+        raise CollectError(f"{location}: invalid state reply.")
+    return reply.decode("ascii")
+
+
+def read_progress(data: bytes, location: str) -> str:
+    header, newline, body = data.partition(b"\n")
+    if not newline or not re.fullmatch(rb"skipped [0-9]{1,20} bytes", header) or len(body) > _PROGRESS_TEXT_LIMIT:
+        raise CollectError(f"{location}: invalid progress reply.")
+    return data.decode("utf-8", errors="replace")
+
+
+def _read_diagnostic(stderr: IO[bytes]) -> bytes:
+    prefix = stderr.read(4096)
+    while stderr.read(65536):
+        pass
+    return prefix
+
+
+def receive_bytes(
+    command: list[str],
+    environment: Mapping[str, str],
+    destination: IO[bytes],
+    *,
+    limit: int,
+    timeout: float,
+    label: str,
+) -> tuple[int, bytes]:
+    with (
+        subprocess.Popen(
+            _native_command(command[0], command[1:]),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=environment,
+            creationflags=hidden_creation_flags(),
+        ) as process,
+        ThreadPoolExecutor(max_workers=1) as executor,
+    ):
+        assert process.stdout is not None
+        assert process.stderr is not None
+        timed_out = Event()
+
+        def kill() -> None:
+            with suppress(OSError):
+                process.kill()
+
+        def expire() -> None:
+            timed_out.set()
+            kill()
+
+        timer = Timer(timeout, expire)
+        timer.start()
+        try:
+            diagnostic = executor.submit(_read_diagnostic, process.stderr)
+            remaining = limit
+            while chunk := process.stdout.read(min(remaining + 1, 65536)):
+                if len(chunk) > remaining:
+                    raise CollectError(f"{label} exceeds the transfer limit")
+                destination.write(chunk)
+                remaining -= len(chunk)
+            code = process.wait()
+            stderr = diagnostic.result()
+            if timed_out.is_set():
+                raise subprocess.TimeoutExpired(command, timeout)
+            return code, stderr
+        finally:
+            timer.cancel()
+            kill()
+            process.stdout.close()
+
+
+class Launch(TypedDict):
+    launch_id: str
+    args: list[str]
+    stdin: bool
+    commit: str
+    ref: str | None
+    fingerprint: list[str | None]
+    attachment_directory: NotRequired[str]
+
+
+def local_run_folder(home: Path, token: str) -> Path:
+    return _home.run_folder(home) / "local" / token
+
+
+# One logical worktree has one run at a time. A stable folder lets tools reopen sessions by path.
+def run_token(worktree_key: str) -> str:
+    return hashlib.sha256(worktree_key.encode()).hexdigest()[:32]
+
+
+def stream_destinations(log: str, *, stdout_fallback: str | None = None) -> dict[str, str]:
+    streams = {log + ".member-stdout": RESULT_STDOUT, log + ".member-stderr": RESULT_STDERR}
+    if stdout_fallback is not None:
+        streams[stdout_fallback] = RESULT_STDOUT
+    return streams
+
+
+def pack_objects(target: _target_git.Target, path: Path) -> None:
+    revision_list, env = _target_git.git_command(target.worktree, "rev-list", "--objects", "--no-object-names", "-n", "1", target.commit, isolated=True)
+    pack_command, _ = _target_git.git_command(target.worktree, "pack-objects", "--stdout", isolated=True)
     flags = hidden_creation_flags()
     failure = "could not pack the admitted commit"
     try:
@@ -81,6 +196,26 @@ def pack(home: Path, archive: IO[bytes], brief: Path, objects: Path, *, inbox: P
     archive.seek(0)
 
 
+@contextmanager
+def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Iterator[IO[bytes]]:
+    root = _home.run_folder(home)
+    if not _home.owner_path_safe(root, home):
+        raise DispatchError(_home.link_refusal(root))
+    target = _target_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
+    brief = Path(request["brief"])
+    if not _home.owner_path_safe(brief, target.worktree):
+        raise DispatchError(_home.link_refusal(brief))
+    with tempfile.TemporaryDirectory(dir=root, prefix="input-") as scratch:
+        spec = Path(scratch) / "launch.json"
+        spec.write_text(json.dumps({"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}), encoding="utf-8")
+        objects = Path(scratch) / INPUT_PACK
+        pack_objects(target, objects)
+        inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))
+        with tempfile.TemporaryFile(dir=scratch) as archive:
+            pack(home, archive, brief, objects, inbox=inbox, launch=spec)
+            yield archive
+
+
 class AttachmentTransferStoppedError(_attachments.AttachmentError):
     def __init__(self) -> None:
         super().__init__("stop requested during input transfer")
@@ -96,60 +231,68 @@ def send_archive(
     label: str,
     idle_seconds: float = 30,
     finish_seconds: float = 900,
-) -> None:
+    explain: Callable[[int, bytes], str | None] | None = None,
+) -> float:
     if _stop_event.stop_raised(home, launch_id=launch_id):
         raise AttachmentTransferStoppedError
     size = os.fstat(source.fileno()).st_size
     print(f"Sending {label}...", file=sys.stderr, flush=True)
+    # The transport's own text may name private paths. Only the caller's short class for it is reported.
+    reason: str | None = None
     try:
-        process = subprocess.Popen(
-            _native_command(command[0], command[1:]),
-            env=environment,
-            stdin=source,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=hidden_creation_flags(),
-        )
-        try:
-            now = time.monotonic()
-            deadline = now + (idle_seconds if size else finish_seconds)
-            report_at = now + _attachments.PROGRESS_SECONDS
-            offset = 0
-            while True:
-                if _stop_event.stop_raised(home, launch_id=launch_id):
-                    raise AttachmentTransferStoppedError
-                remaining = deadline - time.monotonic()
-                try:
-                    code = process.wait(timeout=max(0, min(_stop_event.CHECK_SECONDS, remaining)))
-                except subprocess.TimeoutExpired:
-                    pass
-                else:
-                    break
+        with tempfile.TemporaryFile() as diagnostics:
+            process = subprocess.Popen(
+                _native_command(command[0], command[1:]),
+                env=environment,
+                stdin=source,
+                stdout=subprocess.DEVNULL,
+                stderr=diagnostics,
+                creationflags=hidden_creation_flags(),
+            )
+            try:
                 now = time.monotonic()
-                if offset < size:
-                    # The transport inherits the archive's file position, which advances as it reads.
-                    position = os.lseek(source.fileno(), 0, os.SEEK_CUR)
-                    if position > offset:
-                        offset = position
-                        deadline = now + (finish_seconds if position >= size else idle_seconds)
-                if now >= deadline:
-                    raise _attachments.AttachmentError(DELIVERY_FAILED)
-                if now >= report_at:
-                    print(f"Still sending {label}...", file=sys.stderr, flush=True)
-                    report_at = now + _attachments.PROGRESS_SECONDS
-        finally:
-            # Popen's context manager waits without a timeout.
-            if process.poll() is None:
-                with suppress(psutil.Error):
-                    _process.end_tree(psutil.Process(process.pid))
-                with suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=_stop_event.CHECK_SECONDS)
+                deadline = now + (idle_seconds if size else finish_seconds)
+                report_at = now + _attachments.PROGRESS_SECONDS
+                offset = 0
+                while True:
+                    if _stop_event.stop_raised(home, launch_id=launch_id):
+                        raise AttachmentTransferStoppedError
+                    remaining = deadline - time.monotonic()
+                    try:
+                        code = process.wait(timeout=max(0, min(_stop_event.CHECK_SECONDS, remaining)))
+                    except subprocess.TimeoutExpired:
+                        pass
+                    else:
+                        break
+                    now = time.monotonic()
+                    if offset < size:
+                        # The transport inherits the archive's file position, which advances as it reads.
+                        position = os.lseek(source.fileno(), 0, os.SEEK_CUR)
+                        if position > offset:
+                            offset = position
+                            deadline = now + (finish_seconds if position >= size else idle_seconds)
+                    if now >= deadline:
+                        raise _attachments.AttachmentError(DELIVERY_FAILED)
+                    if now >= report_at:
+                        print(f"Still sending {label}...", file=sys.stderr, flush=True)
+                        report_at = now + _attachments.PROGRESS_SECONDS
+                if code:
+                    diagnostics.seek(max(0, diagnostics.seek(0, os.SEEK_END) - _DIAGNOSTIC_BYTES))
+                    reason = explain(code, diagnostics.read()) if explain else None
+            finally:
+                # Popen's context manager waits without a timeout.
+                if process.poll() is None:
+                    with suppress(psutil.Error):
+                        _process.end_tree(psutil.Process(process.pid))
+                    with suppress(subprocess.TimeoutExpired):
+                        process.wait(timeout=_stop_event.CHECK_SECONDS)
     except OSError:
         raise _attachments.AttachmentError(DELIVERY_FAILED) from None
     if _stop_event.stop_raised(home, launch_id=launch_id):
         raise AttachmentTransferStoppedError
     if code:
-        raise _attachments.AttachmentError(DELIVERY_FAILED)
+        raise _attachments.AttachmentError(f"Could not send {label}" + (f": {reason}." if reason else "."))
+    return deadline if offset >= size else time.monotonic() + finish_seconds
 
 
 @dataclass(frozen=True)
@@ -168,23 +311,11 @@ class Result:
                 publish_file(source, Path(destination), root=worktree, id=id)
 
 
-def _unlink_readonly(root: Path, function: Callable[..., object], name: str, error: BaseException) -> None:
-    # A Git object can be read-only on Windows. Only retry an unlinked regular file in this scratch tree.
-    path = Path(name)
-    if os.name != "nt" or function is not os.unlink or not isinstance(error, PermissionError) or not _home.owner_path_safe(path, root):
-        raise error
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise error
-    path.chmod(stat.S_IWRITE)
-    path.unlink()
-
-
 def remove_scratch(folder: Path, root: Path) -> None:
     if not _home.is_under(folder, root) or not _home.owner_path_safe(folder, root) or (folder.is_dir() and _home.tree_has_reparse(folder)):
         raise DispatchError(_home.link_refusal(folder))
     if folder.exists():
-        shutil.rmtree(folder, onexc=partial(_unlink_readonly, folder))
+        shutil.rmtree(folder, onexc=partial(_home.unlink_readonly, folder))
 
 
 @contextmanager
@@ -300,19 +431,59 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
     raise DispatchError(f"{destination} already exists with other content; move it aside{retry}.")
 
 
-def import_checked(target: _contained_git.Target, bundle: Path) -> str:
+def import_checked(target: _target_git.Target, bundle: Path, *, stop_requested: Callable[[], bool] | None = None) -> str | None:
     # The bundle is a regular file in the private directory from read_result.
     if target.ref is None:
-        raise DispatchError("contained reviews do not accept Git results")
+        raise DispatchError("reviews do not accept Git results")
     with tempfile.TemporaryDirectory(dir=bundle.parent, prefix="ix-") as directory:
-        exchange = _contained_git.Exchange(Path(directory))
+        exchange = _target_git.Exchange(Path(directory))
         exchange.out.mkdir()
         staged = exchange.out / RESULT_BUNDLE
         try:
             shutil.copyfile(bundle, staged)
         except OSError:
-            raise DispatchError("contained result needs a bounded regular Git bundle") from None
-        return _contained_git.import_result(target, exchange)
+            raise DispatchError("result needs a bounded regular Git bundle") from None
+        return _target_git.import_result(target, exchange, stop_requested=stop_requested)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    exit_code: int | None
+    stopped: bool
+    session: str | None
+    hit: bool
+    reset_at: datetime | None
+
+    @property
+    def succeeded(self) -> bool:
+        return self.exit_code == 0 and not self.stopped and not self.hit
+
+
+def _timestamp(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise TypeError
+    instant = datetime.fromisoformat(value)
+    if instant.utcoffset() is None:
+        raise ValueError
+    return instant
+
+
+def _read_outcome(result: Result) -> Outcome:
+    metadata = result.metadata
+    if metadata is None or metadata.keys() != RESULT_KEYS:
+        raise DispatchError("the result has invalid outcome fields")
+    code, stopped, session, hit = (metadata[key] for key in ("exit", "stopped", "session", "hit"))
+    # SQLite INTEGER is signed 64-bit. A stop can occur before the member produces an exit code.
+    if code is not None and (type(code) is not int or not -(2**63) <= code < 2**63):
+        raise DispatchError("the result has invalid outcome fields")
+    if type(stopped) is not bool or (code is None and not stopped) or (session is not None and not isinstance(session, str)) or (hit is not None and not isinstance(hit, str)):
+        raise DispatchError("the result has invalid outcome fields")
+    try:
+        _timestamp(metadata["ended"])
+        reset = _timestamp(hit) if hit is not None and hit != "unknown" else None
+    except (OSError, OverflowError, TypeError, ValueError):
+        raise DispatchError("the result has invalid outcome timestamps") from None
+    return Outcome(code, stopped, session if session and valid_session_id(session) else None, hit is not None, reset)
 
 
 @contextmanager
@@ -347,9 +518,9 @@ def settle(
     row: _journal.Row,
     *,
     receive: Callable[[IO[bytes]], None],
-    should_import: Callable[[Result], bool],
-    record: Callable[[Result], bool],
+    record: Callable[[Outcome, bool], bool],
     discard: Callable[[], None],
+    stop_requested: Callable[[], bool] = lambda: False,
 ) -> str:
     # The caller holds the dispatch settlement lock and repository takeover guard.
     launch = json.loads(row["launch"])
@@ -364,8 +535,15 @@ def settle(
             receive(archive)
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
-                _apply_result(id, row["mode"], request, launch, result, should_import(result), streams=streams)
-                if not record(result):
+                outcome = _read_outcome(result)
+                worktree = Path(request["worktree"])
+                result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
+                stopped = row["state"] == "stopped" or stop_requested()
+                bundle = result.folder / RESULT_BUNDLE
+                if outcome.succeeded and not stopped and row["mode"] == "build" and bundle.is_file():
+                    tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested)
+                    stopped = tip is None
+                if not record(outcome, stopped):
                     raise DispatchError(f"dispatch {id} changed during collection")
         recorded = _journal.get(home, id)
         if recorded is None or json.loads(recorded["launch"]).get("remote") != "cleanup":
@@ -374,14 +552,6 @@ def settle(
         raise DispatchError(f"dispatch {id} has an invalid remote phase")
     # The outcome is durable before discard. Only clear cleanup after the transport confirms it.
     discard()
-    if not _journal.clear_remote(home, id):
+    if not _journal.clear_cleanup(home, id):
         raise DispatchError(f"dispatch {id} changed during cleanup")
     return settlement_status(id, row) if phase == "cleanup" else f"collected: dispatch {id}"
-
-
-def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mapping[str, str], result: Result, import_build: bool, *, streams: Mapping[str, str]) -> None:
-    worktree = Path(request["worktree"])
-    result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
-    bundle = result.folder / RESULT_BUNDLE
-    if mode == "build" and import_build and bundle.is_file():
-        import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle)

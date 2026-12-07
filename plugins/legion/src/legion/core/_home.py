@@ -3,6 +3,7 @@
 import os
 import re
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
@@ -99,6 +100,18 @@ def owner_path_safe(path: Path, stop_root: Path) -> bool:
             return False
         current = current.parent
     return True
+
+
+# An rmtree error handler: Git objects can be read-only on Windows. Retry only an unlink of a regular, unshared file under root.
+def unlink_readonly(root: Path, function: Callable[..., object], name: str, error: BaseException) -> None:
+    path = Path(name)
+    if os.name != "nt" or function is not os.unlink or not isinstance(error, PermissionError) or not owner_path_safe(path, root):
+        raise error
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise error
+    path.chmod(stat.S_IWRITE)
+    path.unlink()
 
 
 def link_refusal(path: Path) -> str:

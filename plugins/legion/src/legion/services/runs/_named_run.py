@@ -1,3 +1,5 @@
+# The destination-side operations for one named run.
+
 import hashlib
 import json
 import os
@@ -9,7 +11,8 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
+from functools import partial
 from pathlib import Path
 from typing import IO, Literal
 
@@ -17,16 +20,11 @@ import psutil
 from pydantic import BaseModel, ConfigDict
 
 from legion.core import _exchange_archive as exchange
-from legion.core import _home
+from legion.core import _home, _lifetime
 from legion.core._attachment_inbox import INBOX
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
-from legion.core._run import _native_command, launch_environment
-from legion.core._settings_models import Agent
-from legion.services.accounts import _accounts, _launchers
-from legion.services.accounts._account_command import reported_session_id, valid_session_id
-from legion.services.dispatch._contained_git import git_command, result_bundle_args
-from legion.services.limits._hit import ClaudeStream, Hit, stderr_hit
-from legion.services.workers import _lifetime
+from legion.core._session_id import reported_session_id, valid_session_id
+from legion.core._limit_hit import ClaudeStream, Hit, stderr_hit
 
 STAGED = "staged"
 STARTED = "started"
@@ -41,21 +39,158 @@ _UNKNOWN = "unknown"
 _LIMIT = exchange.MAX_REPORT_BYTES
 
 
-class _Launch(BaseModel):
+class Launch(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     args: list[str]
     stdin: bool
     mode: Literal["build", "review"]
+    author: tuple[str, str]
 
 
-def environment(home: Path) -> dict[str, str]:
-    parent = launch_environment()
-    names = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "PATHEXT", "COMSPEC", "APPDATA", "LOCALAPPDATA") if sys.platform == "win32" else ("PATH",)
-    env = {name: parent[name] for name in names if name in parent}
-    env["HOME"] = str(home)
+@dataclass(frozen=True)
+class MemberCommand:
+    tool: str
+    command: str | list[str]
+    env: dict[str, str]
+    # Provider-backed accounts print no subscription limits. The zone is the member's own clock for stated times.
+    eligible: bool = True
+    zone: tzinfo | None = UTC
+
+
+class RunRefusalError(Exception):
+    pass
+
+
+def _checked_path(boundary: Path, path: Path) -> Path:
+    if not _home.owner_path_safe(path, boundary):
+        raise RunRefusalError("run path contains a link")
+    return path
+
+
+class NamedRun:
+    def __init__(self, root: Path, *, within: Path) -> None:
+        self._root = _home.full_path(root)
+        self._within = _home.full_path(within)
+        if not _home.is_under(self._root, self._within):
+            raise RunRefusalError("run path must be inside its run boundary")
+
+    def _path(self) -> Path:
+        return _checked_path(self._within, self._root)
+
+    def _directory(self) -> Path:
+        root = self._path()
+        if root.exists() and not root.is_dir():
+            raise RunRefusalError("run path is not a directory")
+        return root
+
+    def stage(self, commit: str, source: IO[bytes]) -> None:
+        root = self._path()
+        root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            root.mkdir(mode=0o700)
+        except FileExistsError:
+            raise RunRefusalError("run folder already exists") from None
+        try:
+            exchange.unpack_input(root, source, launch=True)
+            stage_checkout(root, commit)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            raise RunRefusalError("could not stage the run") from None
+
+    def start(self, supervisor: Callable[[], tuple[list[str], dict[str, str]]]) -> None:
+        root = self._directory()
+        marker = _checked_path(root, root / STARTED)
+        if marker.exists():
+            raise RunRefusalError("already started")
+        if not _checked_path(root, root / STAGED).is_file():
+            raise RunRefusalError("run is not staged")
+        command, env = supervisor()
+        try:
+            marker.touch(mode=0o600, exist_ok=False)
+        except FileExistsError:
+            raise RunRefusalError("already started") from None
+        try:
+            _lifetime.start_detached(command, env=env)
+        except _lifetime.BreakawayDeniedError as error:
+            self.seal_failure(str(error))
+            raise RunRefusalError(str(error)) from None
+        except OSError:
+            reason = "could not start the supervisor"
+            self.seal_failure(reason)
+            raise RunRefusalError(reason) from None
+
+    def state(self) -> str:
+        return _state(self._directory())
+
+    def stop(self) -> Literal["sealed", "unknown"]:
+        root = self._directory()
+        state = _state(root)
+        if state not in {"absent", "finished"}:
+            _checked_path(root, root / STOP).touch(mode=0o600, exist_ok=True)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                state = _state(root)
+                if state in {"absent", "finished", "staged"} or (state == "unknown" and (root / SUPERVISOR).exists()):
+                    break
+                time.sleep(POLL_SECONDS)
+        return "sealed" if state == "finished" else "unknown"
+
+    def result(self, target: IO[bytes]) -> None:
+        root = self._directory()
+        if _state(root) != "finished":
+            raise RunRefusalError("result is not sealed")
+        exchange.write_output_archive(root / RESULT, target, exchange.RESULT_LIMITS)
+
+    def progress(self, target: IO[bytes]) -> None:
+        root = self._directory()
+        path = root / PROGRESS
+        skipped, data = _tail(path, exchange.PROGRESS_BYTES) if _regular(root, path) else (0, b"")
+        target.write(f"skipped {skipped} bytes\n".encode("ascii"))
+        target.write(data.decode("utf-8", errors="replace").encode("utf-8"))
+
+    def discard(self) -> bool:
+        root = self._directory()
+        if not root.is_dir():
+            return False
+        if _state(root).startswith("running "):
+            raise RunRefusalError("the member is still running; stop it first")
+        inbox = root / INBOX
+        if inbox.is_dir() and not _home.is_reparse(inbox):
+            inbox.chmod(0o700)
+        shutil.rmtree(root, onexc=partial(_home.unlink_readonly, root))
+        return True
+
+    def seal_failure(self, reason: str) -> None:
+        _seal(self._path(), code=1, failure=reason)
+
+    def supervise(self, prepare: Callable[[Launch], MemberCommand]) -> None:
+        root = self._directory()
+        try:
+            _run(root, prepare)
+        except (OSError, ValueError, psutil.Error):
+            with suppress(OSError):
+                atomic_write_bytes(root / _UNKNOWN, b"supervision did not complete\n")
+
+
+def _read_launch(root: Path) -> Launch:
+    data = _read(root, exchange.INPUT_LAUNCH, _LIMIT + 1)
+    if len(data) > _LIMIT:
+        raise ValueError("launch exceeds the exchange limit")
+    launch = Launch.model_validate_json(data)
+    if any("\0" in argument for argument in launch.args):
+        raise ValueError("invalid launch argument")
+    return launch
+
+
+def stage_checkout(root: Path, commit: str) -> None:
+    # Contained stages the protected inputs as root and creates the checkout as the guest UID.
+    name, email = _read_launch(root).author
+    exchange.build_repository(root, commit, stderr=subprocess.DEVNULL)
+    exchange.git(root / "repo", "config", "--local", "user.name", name, stderr=subprocess.DEVNULL)
+    exchange.git(root / "repo", "config", "--local", "user.email", email, stderr=subprocess.DEVNULL)
     if sys.platform == "win32":
-        env["USERPROFILE"] = str(home)
-    return env
+        exchange.git(root / "repo", "config", "--local", "core.longpaths", "true", stderr=subprocess.DEVNULL)
+    (root / "out").mkdir(mode=0o700)
+    atomic_write_bytes(root / STAGED, f"{commit}\n".encode("ascii"))
 
 
 def _regular(root: Path, path: Path) -> bool:
@@ -76,7 +211,7 @@ def _read(root: Path, name: str, size: int) -> bytes:
         return source.read(size)
 
 
-def state(root: Path) -> str:
+def _state(root: Path) -> str:
     sealed = root / RESULT
     if _regular(root, sealed / exchange.RESULT_MANIFEST):
         return "finished"
@@ -92,17 +227,6 @@ def state(root: Path) -> str:
     except (ValueError, TypeError, psutil.Error):
         pass
     return "finished" if _regular(root, sealed / exchange.RESULT_MANIFEST) else "unknown"
-
-
-def write_result(root: Path, target: IO[bytes]) -> None:
-    exchange.write_output_archive(root / RESULT, target, exchange.RESULT_LIMITS)
-
-
-def write_progress(root: Path, target: IO[bytes]) -> None:
-    path = root / PROGRESS
-    skipped, data = _tail(path, exchange.PROGRESS_BYTES) if _regular(root, path) else (0, b"")
-    target.write(f"skipped {skipped} bytes\n".encode("ascii"))
-    target.write(data.decode("utf-8", errors="replace").encode("utf-8"))
 
 
 def _tail(path: Path, limit: int) -> tuple[int, bytes]:
@@ -151,15 +275,16 @@ class _Stream:
 
 def _bundle(repo: Path, admitted: str, destination: Path) -> None:
     if not _home.owner_path_safe(repo, repo.parent):
-        raise ValueError("worker repository path contains a link")
-    ref = f"refs/heads/{exchange.RESULT_BRANCH}"
-    command, env = git_command(repo, "rev-parse", "--verify", ref, isolated=True)
-    result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
-    if result.returncode or result.stdout.decode("ascii").strip() == admitted:
+        raise ValueError("repository path contains a link")
+    try:
+        result = exchange.git(repo, "rev-parse", "--verify", exchange.RESULT_REF, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError:
         return
-    exchange.git(repo, *result_bundle_args(admitted, str(destination)), stderr=subprocess.DEVNULL)
+    if result.stdout.decode("ascii").strip() == admitted:
+        return
+    exchange.git(repo, *exchange.result_bundle_args(admitted, str(destination)), stderr=subprocess.DEVNULL)
     if destination.stat().st_size > exchange.RESULT_LIMITS[exchange.RESULT_BUNDLE]:
-        raise ValueError("worker result bundle exceeds the exchange limit")
+        raise ValueError("result bundle exceeds the exchange limit")
 
 
 def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str | None = None, hit: str | None = None, admitted: str | None = None, failure: str | None = None) -> None:
@@ -183,7 +308,7 @@ def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str |
             (partial / exchange.RESULT_BUNDLE).unlink(missing_ok=True)
             stderr = partial / exchange.RESULT_STDERR
             with stderr.open("ab") as errors:
-                errors.write(b"could not package the worker result commits\n")
+                errors.write(b"could not package the result commits\n")
             error_tail = _tail(stderr, exchange.RESULT_LIMITS[exchange.RESULT_STDERR])[1]
             stderr.write_bytes(error_tail)
             code = 1
@@ -198,10 +323,6 @@ def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str |
     metadata = {"exit": code, "stopped": stopped, "session": session, "hit": hit, "ended": datetime.now(UTC).isoformat(), "artifacts": artifacts}
     (partial / exchange.RESULT_MANIFEST).write_text(json.dumps(metadata), encoding="utf-8")
     partial.rename(root / RESULT)
-
-
-def seal_failure(root: Path, reason: str) -> None:
-    _seal(root, code=1, failure=reason)
 
 
 def _watch(root: Path, owned: _lifetime.OwnedProcess, out: _Stream, err: _Stream, progress: IO[bytes]) -> tuple[int | None, bool]:
@@ -227,7 +348,7 @@ def _watch(root: Path, owned: _lifetime.OwnedProcess, out: _Stream, err: _Stream
     return code, (root / STOP).exists()
 
 
-def _run(home: Path, root: Path, agent: Agent) -> None:
+def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
     atomic_write_bytes(root / SUPERVISOR, json.dumps([os.getpid(), psutil.Process().create_time()]).encode("ascii"))
     if (root / STOP).exists():
         _seal(root, code=None, stopped=True)
@@ -236,30 +357,13 @@ def _run(home: Path, root: Path, agent: Agent) -> None:
         brief_path = root / exchange.INPUT_BRIEF
         repo = root / "repo"
         if not _regular(root, brief_path) or not _home.owner_path_safe(repo, root) or not repo.is_dir():
-            raise ValueError("worker inputs are missing or linked")
-        data = _read(root, exchange.INPUT_LAUNCH, _LIMIT + 1)
-        if len(data) > _LIMIT:
-            raise ValueError("worker launch exceeds the exchange limit")
-        launch = _Launch.model_validate_json(data)
-        if any("\0" in argument for argument in launch.args):
-            raise ValueError("invalid launch argument")
+            raise ValueError("inputs are missing or linked")
+        launch = _read_launch(root)
         admitted = _read(root, STAGED, 65).decode("ascii").strip()
-        tool = _accounts.get_tool(agent.tool)
-        program, prefix = _launchers.command_prefix(_launchers.target(agent, tool, home))
-        command = _native_command(str(program), [*prefix, *launch.args])
-    except (OSError, ValueError, _accounts.AccountError, _launchers.LauncherError):
-        seal_failure(root, "could not prepare the worker member")
+        member = prepare(launch)
+    except (OSError, ValueError):
+        _seal(root, code=1, failure="could not prepare the member")
         return
-    env = environment(home) | {
-        "TZ": "UTC",
-        "LEGION_ROLE": "member",
-        "LEGION_TASK": str(brief_path),
-        "LEGION_PRIVATE_CHECKOUT": "1",
-        tool.config_env: str(_home.resolve_directory(_home.home_path(agent.config_dir, home))),
-    }
-    inbox = root / INBOX
-    if inbox.is_dir() and _home.owner_path_safe(inbox, root):
-        env["LEGION_INBOX"] = str(inbox)
     session: str | None = None
     hit: Hit | None = None
 
@@ -268,7 +372,7 @@ def _run(home: Path, root: Path, agent: Agent) -> None:
         if value.terminal:
             hit = value
 
-    claude = ClaudeStream(on_hit) if tool.id == "claude" else None
+    claude = ClaudeStream(on_hit if member.eligible else None) if member.tool == "claude" else None
 
     def read_line(line: bytes, *, stderr: bool = False) -> None:
         nonlocal hit, session
@@ -276,9 +380,8 @@ def _run(home: Path, root: Path, agent: Agent) -> None:
         session = session or reported_session_id(text)
         if claude is not None and not stderr:
             claude.read((line,))
-        if tool.id == "codex" and stderr and text.strip():
-            # A Codex quota line counts only if it is the final nonempty line on stderr.
-            hit = stderr_hit(tool.id, text, datetime.now(UTC), UTC)
+        if member.eligible and stderr:
+            hit = stderr_hit(member.tool, text, datetime.now(UTC), member.zone, hit)
 
     with (
         (brief_path if launch.stdin else Path(os.devnull)).open("rb") as brief,
@@ -287,13 +390,13 @@ def _run(home: Path, root: Path, agent: Agent) -> None:
         (root / exchange.RESULT_STDOUT).open("rb", buffering=0) as stdout,
         (root / exchange.RESULT_STDERR).open("rb", buffering=0) as stderr,
         (root / PROGRESS).open("xb", buffering=0) as progress,
-        _lifetime.own(command, cwd=repo, env=env, stdin=brief, stdout=output, stderr=errors) as owned,
+        _lifetime.own(member.command, cwd=repo, env=member.env, stdin=brief, stdout=output, stderr=errors) as owned,
     ):
         out = _Stream(stdout, read_line)
         err = _Stream(stderr, lambda line: read_line(line, stderr=True))
         code, stopped = _watch(root, owned, out, err, progress)
         if not _lifetime.end_and_confirm(owned):
-            (root / _UNKNOWN).write_text("worker writer shutdown could not be confirmed\n", encoding="utf-8")
+            (root / _UNKNOWN).write_text("writer shutdown could not be confirmed\n", encoding="utf-8")
             return
         out.copy(progress, final=True)
         err.copy(progress, final=True)
@@ -302,11 +405,3 @@ def _run(home: Path, root: Path, agent: Agent) -> None:
     reset = (hit.reset_at.isoformat() if hit.reset_at else "unknown") if hit else None
     eligible = launch.mode == "build" and code == 0 and not stopped and hit is None
     _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if eligible else None)
-
-
-def supervise(home: Path, root: Path, agent: Agent) -> None:
-    try:
-        _run(home, root, agent)
-    except (OSError, ValueError, psutil.Error):
-        with suppress(OSError):
-            atomic_write_bytes(root / _UNKNOWN, b"worker supervision did not complete\n")

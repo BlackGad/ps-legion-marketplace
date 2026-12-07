@@ -21,7 +21,7 @@ from cli_runner import run
 from click.testing import CliRunner
 from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
 from fake_cli import write_shim
-from foundry_fakes import ACCESS_CALL, foundry
+from foundry_fakes import ACCESS_CALL, TOKEN_ANSWER, foundry
 from lease_fakes import register_launch
 from launcher_fakes import only_on_path, write_executable
 from mcp_protocol_fake import Connection
@@ -36,9 +36,11 @@ from legion.services.dispatch import (
     Receipt,
     Request,
     _attachments,
+    _exchange,
     _journal,
     _wait,
     close_dispatch as close_run,
+    collect as collect_run,
     start,
 )
 from legion.services.dispatch._admit import fingerprint
@@ -96,6 +98,11 @@ class DispatchBench:
     @property
     def temp(self) -> Path:
         return self.worktree / ".legion" / "temp"
+
+    @property
+    def private(self) -> Path:
+        # The member's private folder: its checkout is private/repo and its brief private/brief.md.
+        return _exchange.local_run_folder(self.home, _exchange.run_token(os.path.normcase(str(self.worktree))))
 
     def arguments(self, id: str, *, tool: str = "claude", worktree: Path | None = None, **options: Any) -> dict[str, Any]:
         root = self.worktree if worktree is None else worktree
@@ -157,10 +164,20 @@ class DispatchBench:
     def cli(self, *args: str) -> list[str]:
         return [sys.executable, "-I", "-m", "legion.cli", "--home", str(self.home), *args]
 
-    def wait(self, id: str, timeout: str = "15") -> Result:
+    def wait(self, id: str, timeout: str = "40") -> Result:
         # In process with a short poll: the runner stays a real process, only the reader skips interpreter start-up.
         result = CliRunner().invoke(main, ["--home", str(self.home), "wait", id, "--timeout", timeout])
+        self.wait_for_settlement(id)
         return Result(result.exit_code, result.output)
+
+    def wait_for_settlement(self, id: str) -> None:
+        # The runner discards the private folder and releases the target after it records the outcome.
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            row = _journal.get(self.home, id)
+            if row is None or json.loads(row["launch"]).get("remote") != "cleanup":
+                return
+            time.sleep(0.05)
 
     @contextmanager
     def held_dispatch(self, id: str, connection: Connection) -> Iterator[dict[str, Any]]:
@@ -195,17 +212,19 @@ class DispatchBench:
 def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Iterator[DispatchBench]:
     home, repo, worktree = (tmp_path / name for name in ("home", "repo", "worktree-é"))
     repo.mkdir()
-    git(repo, "init", "--quiet")
+    checkout = getattr(request, "param", None)
+    git(repo, "init", "--quiet", *(["--object-format=sha256"] if checkout == "sha256" else []))
     (repo / ".gitignore").write_text("/.legion/temp/\n", encoding="utf-8")
     git(repo, "add", ".gitignore")
-    git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
+    git(repo, "config", "user.name", "Fixture")
+    git(repo, "config", "user.email", "fixture@example.invalid")
+    git(repo, "commit", "-qm", "initial")
     git(repo, "worktree", "add", "-qb", "fixture", str(worktree))
-    checkout = getattr(request, "param", None)
-    if checkout is not None:
+    if checkout in ("repo", "worktree"):
         home = (repo if checkout == "repo" else worktree) / ".legion/temp/home"
     fake = tmp_path / "tool.py"
     fake.write_text(
-        "import json, os, stat, subprocess, sys, time\n"
+        "import hashlib, json, os, stat, subprocess, sys, time\n"
         "from pathlib import Path\n"
         "tool, *args = sys.argv[1:]\n"
         'if "app-server" in args or "--stdio" in args:\n'
@@ -224,13 +243,21 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         "    from limits_fake_cli import metadata\n"
         '    os.environ["LEGION_FAKE_LOG"] = str(probe)\n'
         "    raise SystemExit(metadata(tool, str(fixture)))\n"
-        'temp = Path(".legion/temp")\n'
+        f"temp = Path({str(worktree / '.legion/temp')!r})\n"
         'record = dict(args=args, cwd=str(Path.cwd()), stdin=sys.stdin.buffer.read().decode("utf-8"), '
         'role=os.environ.get("LEGION_ROLE"), task=os.environ.get("LEGION_TASK"), '
         'launch=os.environ.get("LEGION_LAUNCH_ID"), thread=os.environ.get("CODEX_THREAD_ID"))\n'
         f"{MEMBER_INBOX_RECORD}"
+        'if (temp / "history").exists():\n'
+        '    record["history"] = subprocess.run(["git", "rev-list", "--count", "HEAD"], capture_output=True, text=True).stdout.strip()\n'
+        '    record["legion_folder"] = Path(".legion").exists()\n'
         'with (temp / "starts").open("a", encoding="utf-8") as starts:\n'
         '    starts.write(json.dumps(record) + "\\n")\n'
+        f"sessions = Path({str(tmp_path / 'sessions')!r}) / hashlib.sha256(os.getcwd().encode()).hexdigest()\n"
+        'if "--resume" in args and not (sessions / args[args.index("--resume") + 1]).exists():\n'
+        "    raise SystemExit(4)\n"
+        "sessions.mkdir(parents=True, exist_ok=True)\n"
+        f"(sessions / {SESSION!r}).touch()\n"
         "output = json.dumps(record)\n"
         f'print(json.dumps(dict(type="result", result=output, session_id={SESSION!r})) if tool == "claude" else output, flush=True)\n'
         f'print("session id: {SESSION}", file=sys.stderr, flush=True)\n'
@@ -242,10 +269,12 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    if not (temp / "hold").exists():\n'
         "        break\n"
         "    time.sleep(0.02)\n"
-        'if (temp / "dirty").exists():\n'
-        '    Path("new-file").touch()\n'
-        'if (temp / "attach").exists():\n'
-        '    subprocess.run(["git", "switch", "--quiet", "fixture"], check=True)\n'
+        'if (temp / "commit").exists():\n'
+        '    Path("result.txt").write_text("member result", encoding="utf-8")\n'
+        '    subprocess.run(["git", "add", "result.txt"], check=True)\n'
+        '    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "member result"], check=True)\n'
+        'if (temp / "report").exists():\n'
+        '    (Path(os.environ["LEGION_TASK"]).parent / "out" / "report.md").write_text("member report", encoding="utf-8")\n'
         'raise SystemExit(3 if (temp / "fail").exists() else 0)\n',
         encoding="utf-8",
     )
@@ -462,7 +491,7 @@ if finish_home:
             result = dispatch.wait("first", "0")
             assert result.returncode == 3, result.stdout
             assert "stopped: first: force-stopped by legion update" in result.stdout
-            dispatch.refuse("next", "is retired after stopped dispatch first")
+            dispatch.refuse("next", "unsettled dispatch first")
         finally:
             release.touch()
 
@@ -522,14 +551,14 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
     assert receipt["id"] == "first"
     assert receipt["tool"] == tool
     assert not receipt["skip"]
-    assert receipt["limits"]["account"] == f"{tool}-a"
+    assert receipt["guest_check_pending"]
     result = dispatch.wait("first")
     assert result.returncode == 0, result.stdout
     assert f"session: {SESSION}" in result.stdout
     record = json.loads((dispatch.temp / "starts").read_text(encoding="utf-8"))
-    assert Path(record["cwd"]) == dispatch.worktree
+    assert Path(record["cwd"]) == dispatch.private / "repo"
     assert record["role"] == "member"
-    assert Path(record["task"]) == dispatch.temp / "brief-é.md"
+    assert Path(record["task"]) == dispatch.private / "brief.md"
     assert record["launch"] is None
     assert record["thread"] is None
     assert record["stdin"] == ("" if tool == "copilot" else BRIEF_TEXT)
@@ -537,12 +566,23 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
         record["args"]
         == {
             "claude": ["-p", "--model", "fixture-model", "--permission-mode", "bypassPermissions", "--strict-mcp-config", "--output-format", "stream-json", "--verbose"],
-            "codex": ["exec", "-m", "fixture-model", "--dangerously-bypass-approvals-and-sandbox", "-C", str(dispatch.worktree), "-o", str(dispatch.temp / "first.md.last.md"), "-"],
-            "copilot": ["--model", "fixture-model", "-p", f"Read and follow the task in {dispatch.temp / 'brief-é.md'}.", "-s", "--allow-all-tools", "--deny-tool=shell(git push)"],
+            "codex": [
+                "exec",
+                "-m",
+                "fixture-model",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "-C",
+                str(dispatch.private / "repo"),
+                "-o",
+                str(dispatch.private / "out" / "report.md.last.md"),
+                "-",
+            ],
+            "copilot": ["--model", "fixture-model", "-p", f"Read and follow the task in {dispatch.private / 'brief.md'}.", "-s", "--allow-all-tools", "--deny-tool=shell(git push)"],
         }[tool]
     )
-    assert json.loads(Path(receipt["stdout"]).read_text(encoding="utf-8").splitlines()[0]) == record
-    assert f"session id: {SESSION}" in Path(receipt["log"]).read_text(encoding="utf-8")
+    printed = json.loads(Path(receipt["log"] + ".member-stdout").read_text(encoding="utf-8").splitlines()[0])
+    assert (json.loads(printed["result"]) if tool == "claude" else printed) == record
+    assert f"session id: {SESSION}" in Path(receipt["log"] + ".member-stderr").read_text(encoding="utf-8")
     with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
         request, launch, runner, started = db.execute("SELECT request, launch, runner_pid, runner_started FROM dispatches").fetchone()
         assert BRIEF_TEXT not in request + launch
@@ -564,6 +604,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
             "mode": "build",
             "caller": "fixture-guardian",
             "expected_minutes": 15,
+            "streams": _exchange.stream_destinations(receipt["log"], stdout_fallback=receipt["stdout"] if receipt["fallback"] == receipt["stdout"] else None),
         }
         assert json.loads(launch)["launch_id"] == dispatch.launch
         assert runner
@@ -578,8 +619,8 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         'request = json.loads(sys.stdin.buffer.read().decode("utf-8"))\n'
         'if sys.flags.utf8_mode != 1: raise SystemExit("planner Python must use UTF-8 mode")\n'
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'
-        'if not Path.cwd().samefile(request["worktree"]): raise SystemExit("planner ran outside its worktree")\n'
-        'if not Path(request["brief"]).samefile(".legion/temp/brief-é.md"): raise SystemExit("planner received the wrong brief path")\n'
+        'if not Path(".legion/temp/brief-é.md").is_file(): raise SystemExit("planner ran outside the host worktree")\n'
+        'if Path(request["worktree"]).name != "repo" or Path(request["brief"]).name != "brief.md": raise SystemExit("planner did not receive the member paths")\n'
         'sys.stdout.buffer.write(json.dumps(dict(args=["modèle"], stdin="none", fallback=request["report"]), ensure_ascii=False).encode("utf-8"))\n',
         encoding="utf-8",
     )
@@ -620,17 +661,16 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     spaced.unlink()
     assert dispatch.wait("first").returncode == 0
     (record,) = dispatch.member_records()
-    assert record["task"] == str(dispatch.temp / "brief-é.md")
+    assert record["task"] == str(dispatch.private / "brief.md")
     assert record["stdin"] == (BRIEF_TEXT if mode == "build" else "")
     inbox = Path(record["inbox"])
     assert inbox.is_absolute()
-    assert inbox.parent.parent == _home.run_folder(dispatch.home)
+    assert inbox.parent == dispatch.private
     assert not inbox.is_relative_to(dispatch.worktree)
     assert not inbox.is_relative_to(dispatch.repo)
     assert record["inbox_files"] == {"binary.dat": [original.hex(), False], "with spaces.txt": [b"note".hex(), False]}
     if os.name != "nt":
         assert record["inbox_mode"] == 0o555
-        assert inbox.parent.stat().st_mode & 0o777 == 0o700
     assert binary.read_bytes() == b"changed"
     assert not git(dispatch.worktree, "status", "--porcelain", "--untracked-files=all")
     assert receipt.warning is None
@@ -686,9 +726,8 @@ def test_resume_has_only_the_new_attachment_snapshot(dispatch: DispatchBench, tm
     dispatch.admit("second", brief=second_brief, resume="first", attachments=[source])
     assert dispatch.wait("second").returncode == 0
     first, second = dispatch.member_records()
-    assert first["inbox"] != second["inbox"]
+    assert first["inbox_files"] == {"input.txt": [b"original".hex(), False], "previous.txt": ["", False]}
     assert second["inbox_files"] == {"input.txt": [b"fresh".hex(), False]}
-    assert (Path(first["inbox"]) / source.name).read_bytes() == b"original"
     monkeypatch.setenv("LEGION_INBOX", first["inbox"])
     third_brief = dispatch.temp / "third-brief.md"
     third_brief.write_bytes(b"This turn has no extra inputs.")
@@ -977,7 +1016,7 @@ def codex_metadata(path: Path, used: float, reset: datetime | None, *, limit_id:
     )
 
 
-def test_dispatch_refuses_a_live_block_and_the_next_dispatch_checks_again(dispatch: DispatchBench) -> None:
+def test_a_live_block_fails_the_reserved_run_and_the_next_dispatch_checks_again(dispatch: DispatchBench) -> None:
     reset = datetime.now(UTC) + timedelta(hours=1)
     probe = dispatch.home.parent / "probe"
     with dispatch.connect() as connection:
@@ -985,20 +1024,22 @@ def test_dispatch_refuses_a_live_block_and_the_next_dispatch_checks_again(dispat
         dispatch.refuse("wrong-worktree", "builds run in a linked worktree", tool="codex", worktree=dispatch.repo, connection=connection)
         assert not (probe / "calls").exists()
         codex_metadata(probe / "reply.json", 100, reset)
-        dispatch.refuse("blocked", limit_reached_line("codex-a", reset), tool="codex", connection=connection)
-        assert not _home.dispatch_journal(dispatch.home).exists()
-        assert not list(dispatch.temp.glob("blocked*"))
+        receipt = dispatch.start("blocked", tool="codex", connection=connection)
+        assert receipt["guest_check_pending"]
+        result = dispatch.wait("blocked")
+        assert result.returncode == 1
+        assert limit_reached_line("codex-a", reset) in result.stdout
+        assert not (dispatch.temp / "starts").exists()
+        assert not dispatch.private.exists()
         # Nothing was kept: the very next dispatch reads the account again, before the earlier reset.
         codex_metadata(probe / "reply.json", 50, reset)
-        receipt = dispatch.start("recovered", tool="codex", connection=connection)
-    assert receipt["limits"]["state"] == "current"
-    assert receipt["limits"]["rows"][0]["left"] == "50%"
+        dispatch.start("recovered", tool="codex", connection=connection)
     assert dispatch.wait("recovered").returncode == 0
     assert not (dispatch.home / ".legion/temp/limits").exists()
 
 
 @pytest.mark.parametrize(
-    ("used", "dated", "limit_id", "model", "refused"),
+    ("used", "dated", "limit_id", "model", "blocked"),
     [
         (100, True, "codex", "chosen-model", True),
         (99.9, True, "codex", "chosen-model", False),
@@ -1009,71 +1050,38 @@ def test_dispatch_refuses_a_live_block_and_the_next_dispatch_checks_again(dispat
         (100, True, "chosen-model", None, False),
     ],
 )
-def test_dispatch_uses_provider_precision_and_bucket_scope(dispatch: DispatchBench, used: float, dated: bool, limit_id: str, model: str | None, refused: bool) -> None:
+def test_dispatch_uses_provider_precision_and_bucket_scope(dispatch: DispatchBench, used: float, dated: bool, limit_id: str, model: str | None, blocked: bool) -> None:
     probe = dispatch.home.parent / "probe"
     reset = datetime.now(UTC) + timedelta(hours=1) if dated else None
     codex_metadata(probe / "reply.json", used, reset, limit_id=limit_id)
-    if refused:
-        dispatch.refuse("quota", limit_reached_line("codex-a", reset), tool="codex", model=model)
-        assert not _home.dispatch_journal(dispatch.home).exists()
-        assert not list(dispatch.temp.glob("quota*"))
+    dispatch.start("quota", tool="codex", model=model)
+    result = dispatch.wait("quota")
+    if blocked:
+        assert result.returncode == 1
+        assert limit_reached_line("codex-a", reset) in result.stdout
         assert not (dispatch.temp / "starts").exists()
     else:
-        receipt = dispatch.start("quota", tool="codex", model=model)
-        assert receipt["limits"]["state"] == "current"
-        assert receipt["limits"]["rows"][0]["left"] == "0%"
-        assert dispatch.wait("quota").returncode == 0
+        assert result.returncode == 0, result.stdout
     assert (probe / "calls").read_text(encoding="utf-8").splitlines() == ["codex"]
 
 
-@pytest.mark.parametrize("during_probe", ["replacement", "repeat"])
-def test_dispatch_rechecks_admission_after_the_probe(dispatch: DispatchBench, during_probe: str) -> None:
+def test_the_runner_rechecks_the_account_after_the_probe(dispatch: DispatchBench) -> None:
     probe = dispatch.home.parent / "probe"
-    reset = datetime.now(UTC) + timedelta(hours=1)
-    codex_metadata(probe / "reply.json", 50, reset)
+    codex_metadata(probe / "reply.json", 50, datetime.now(UTC) + timedelta(hours=1))
     (probe / "hold-first").touch()
-    winner = None
-    with dispatch.connect() as slow, dispatch.connect() as fast:
-        send_dispatch(slow, dispatch.arguments("race", tool="codex"), 3)
-        dispatch.wait_for_file(probe / "probing")
-        try:
-            if during_probe == "replacement":
-                settings = _home.settings_path(dispatch.home)
-                data = json.loads(settings.read_text(encoding="utf-8"))
-                data["agents"][1]["configDir"] = str(dispatch.home / "replacement")
-                settings.write_text(json.dumps(data), encoding="utf-8")
-            else:
-                winner = dispatch.start("race", tool="codex", connection=fast)
-                codex_metadata(probe / "reply.json", 100, reset)
-        finally:
-            (probe / "release").touch()
-        result = slow.receive(3)["result"]
-    if during_probe == "repeat":
-        assert winner is not None
-        assert not result["isError"]
-        replay = result["structuredContent"]
-        assert replay["skip"]
-        assert winner["limits"] is not None
-        assert replay["limits"] is None
-        assert dispatch.wait("race").returncode == 0
-    else:
-        assert result["isError"]
-        assert "account changed during admission" in result["content"][0]["text"]
-        assert not _home.dispatch_journal(dispatch.home).exists()
-        assert not list(dispatch.temp.glob("race*"))
-
-
-def test_a_repeated_dispatch_receipt_omits_quota(dispatch: DispatchBench) -> None:
-    receipt = dispatch.start("first")
-    assert dispatch.wait("first").returncode == 0
-    assert receipt["limits"]["account"] == "claude-a"
-    # A launch receipt written by an older Legion still carries a quota reading; it is never shown.
-    old = {"account": "claude-a", "tool": "claude", "running": 0, "state": "current", "observed_at": time.time(), "rows": [{"window": "5h", "used": "50%"}]}
-    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-        db.execute("UPDATE dispatches SET launch = json_set(launch, '$.limits', json(?)) WHERE id = ?", (json.dumps(old), "first"))
-    repeated = dispatch.start("first")
-    assert repeated["skip"]
-    assert repeated["limits"] is None
+    dispatch.start("race", tool="codex")
+    dispatch.wait_for_file(probe / "probing")
+    try:
+        settings = _home.settings_path(dispatch.home)
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        data["agents"][1]["configDir"] = str(dispatch.home / "replacement")
+        settings.write_text(json.dumps(data), encoding="utf-8")
+    finally:
+        (probe / "release").touch()
+    result = dispatch.wait("race")
+    assert result.returncode == 1
+    assert "account codex-a changed since dispatch" in result.stdout
+    assert not (dispatch.temp / "starts").exists()
 
 
 def test_spawn_identity_write_failure_keeps_the_started_and_repeat_receipts(dispatch: DispatchBench) -> None:
@@ -1153,14 +1161,14 @@ def test_resume_checks_the_selected_account_live(dispatch: DispatchBench) -> Non
     with dispatch.connect() as connection:
         dispatch.start("first", tool="codex", connection=connection)
         assert dispatch.wait("first").returncode == 0
-        receipt = dispatch.start("undated", tool="codex", resume="first", connection=connection)
-        assert receipt["guest_check_pending"] is False
-        assert receipt["limits"]["account"] == agent.id
+        dispatch.start("undated", tool="codex", resume="first", connection=connection)
         assert dispatch.wait("undated").returncode == 0
         reset = datetime.now(UTC) + timedelta(hours=1)
         codex_metadata(probe / "reply.json", 100, reset)
-        dispatch.refuse("dated", limit_reached_line(agent.id, reset), tool="codex", resume="undated", connection=connection)
-    assert dispatch.wait("dated", "0").returncode == 2
+        dispatch.start("dated", tool="codex", resume="undated", connection=connection)
+    blocked = dispatch.wait("dated")
+    assert blocked.returncode == 1
+    assert limit_reached_line(agent.id, reset) in blocked.stdout
     assert (probe / "calls").read_text(encoding="utf-8").splitlines() == ["codex"] * 3
 
 
@@ -1171,32 +1179,53 @@ def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: Disp
         dispatch.refuse("attached", "clean, detached", commit=commit, mode="review", connection=connection)
         git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
         (dispatch.temp / "hold").touch()
-        (dispatch.temp / "dirty").touch()
         dispatch.start("first", commit=short_commit, mode="review", connection=connection)
         assert dispatch.start("first", commit=short_commit, mode="review", connection=connection)["skip"]
         with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
             (launch,) = db.execute("SELECT launch FROM dispatches WHERE id = 'first'").fetchone()
         assert json.loads(launch)["commit"] == commit
-        dispatch.refuse("collision", "output is reserved by an active dispatch", commit=commit, report=str(dispatch.temp / "first.md"), mode="review", connection=connection)
-        dispatch.start("second", commit=commit, mode="review", connection=connection)
+        # One target has one run until it settles, so a second review waits for the first.
+        dispatch.refuse("collision", "unsettled dispatch first", commit=commit, report=str(dispatch.temp / "first.md"), mode="review", connection=connection)
+        dispatch.refuse("second", "unsettled dispatch first", commit=commit, mode="review", connection=connection)
+        dispatch.wait_for_start()
+        (dispatch.worktree / "edited-while-reviewing").touch()
     (dispatch.temp / "hold").unlink()
     result = dispatch.wait("first")
     assert result.returncode == 0
     assert "checkout: changed" in result.stdout
-    assert dispatch.wait("second").returncode == 0
+    (dispatch.worktree / "edited-while-reviewing").unlink()
+    dispatch.start("second", commit=commit, mode="review")
+    result = dispatch.wait("second")
+    assert result.returncode == 0
+    assert "checkout: unchanged" in result.stdout
 
 
 def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench) -> None:
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
     git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
-    (dispatch.temp / "attach").touch()
+    (dispatch.temp / "hold").touch()
     dispatch.start("reattached", mode="review", commit=commit)
+    dispatch.wait_for_start()
+    git(dispatch.worktree, "switch", "--quiet", "fixture")
+    (dispatch.temp / "hold").unlink()
     result = dispatch.wait("reattached")
     assert result.returncode == 0
     assert git(dispatch.worktree, "symbolic-ref", "--short", "HEAD") == "fixture"
     assert git(dispatch.worktree, "rev-parse", "HEAD") == commit
     assert not git(dispatch.worktree, "status", "--porcelain")
     assert "checkout: changed" in result.stdout
+
+
+def collect_when_sealed(dispatch: DispatchBench, id: str) -> str:
+    # The supervisor outlives the runner and seals the result when the member ends.
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            return collect_run(dispatch.home, id, codex_thread=SESSION)
+        except _exchange.CollectError as error:
+            if error.exit_code != 5 or time.monotonic() > deadline:
+                raise
+            time.sleep(0.1)
 
 
 @pytest.mark.parametrize("kind", ["transfer", "update", "lost"])
@@ -1218,12 +1247,19 @@ def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench,
         runner.kill()
         runner.wait(timeout=8)
         (dispatch.temp / "hold").unlink()
-        assert not dispatch.close_dispatch("first")["isError"]
-        assert not dispatch.snapshots()
         result = dispatch.wait("first")
         assert result.returncode == 4
-        assert "is retired" in result.stdout
-        dispatch.refuse("retired", "retired after lost dispatch first")
+        assert "legion collect first" in result.stdout
+        # The target and the inputs stay reserved until the result is settled.
+        assert dispatch.close_dispatch("first")["isError"]
+        dispatch.refuse("busy", "unsettled dispatch first")
+        assert dispatch.snapshots()
+        assert collect_when_sealed(dispatch, "first").startswith("collected: dispatch first")
+        assert not dispatch.close_dispatch("first")["isError"]
+        assert not dispatch.snapshots()
+        assert dispatch.wait("first").returncode == 0
+        dispatch.start("again")
+        assert dispatch.wait("again").returncode == 0
     else:
         marker = stop_marker(dispatch.home, dispatch.launch) if kind == "transfer" else stop_path(dispatch.home)
         marker.touch()
@@ -1250,7 +1286,7 @@ def test_failed_start_is_terminal_and_leaves_worktree_available(dispatch: Dispat
     assert dispatch.wait("next").returncode == 0
 
 
-@pytest.mark.parametrize("failure", ["expired", "account changed", "launcher error", "os error", "before-start stop"])
+@pytest.mark.parametrize("failure", ["expired", "account changed", "launcher error", "before-start stop"])
 def test_runner_rechecks_its_reservation(
     dispatch: DispatchBench,
     failure: str,
@@ -1272,21 +1308,18 @@ def test_runner_rechecks_its_reservation(
         expected = "account claude-a changed since dispatch; dispatch again"
     elif failure == "launcher error":
         Path(settings["agents"][0]["command"]).unlink()
-        expected = "target needed: claude-a"
-    elif failure == "os error":
-        invalid = dispatch.temp / "invalid-program.exe"
-        invalid.write_bytes(b"invalid executable")
-        invalid.chmod(0o700)
-        settings["agents"][0]["command"] = str(invalid)
-        settings_file.write_text(json.dumps(settings), encoding="utf-8")
-        expected = "[WinError " if os.name == "nt" else "Exec format error"
+        expected = "could not prepare the member"
     else:
         stop_marker(dispatch.home, dispatch.launch).touch()
         expected = "stopped for a Guardian transfer"
     invoke(dispatch.cli("_dispatch-run", "first"))
     result = dispatch.wait("first")
     assert result.returncode == (3 if failure == "before-start stop" else 1)
-    assert expected in result.stdout
+    if failure == "launcher error":
+        # The supervisor prepares the program where the member runs; the owner reads the reason in the member's error stream.
+        assert expected in Path(dispatch.arguments("first")["report"] + ".log.member-stderr").read_text(encoding="utf-8")
+    else:
+        assert expected in result.stdout
     assert not (dispatch.temp / "starts").exists()
     if failure != "expired":
         with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
@@ -1396,8 +1429,7 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     assert (launch["commit"], launch["ref"]) == (git(dispatch.worktree, "rev-parse", "HEAD"), "refs/heads/fixture")
     assert launch["stdin"] is True
     token = launch["run_token"]
-    assert len(token) == 32
-    assert len(bytes.fromhex(token)) == 16
+    assert token == dispatch.private.name
     args = launch["args"]
     run_folder = root + sep + token + sep
     assert args[args.index("-C") + 1] == run_folder + "repo"
@@ -1492,3 +1524,112 @@ def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench,
     assert _journal.get(dispatch.home, "remote") is None
     if case == "config":
         assert remote_dispatch.remote_calls() == []
+
+
+def head(dispatch: DispatchBench) -> str:
+    return git(dispatch.worktree, "rev-parse", "HEAD")
+
+
+def member_triggers(dispatch: DispatchBench, *names: str) -> None:
+    for name in ("history", *names):
+        (dispatch.temp / name).touch()
+
+
+def test_a_private_checkout_keeps_the_target_author_when_git_needs_a_configured_one(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "global.gitconfig"
+    config.write_text("[user]\n\tuseConfigOnly = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    git(dispatch.worktree, "config", "user.name", "Project Author")
+    git(dispatch.worktree, "config", "user.email", "project@example.invalid")
+    member_triggers(dispatch, "commit")
+    dispatch.start("first")
+    assert dispatch.wait("first").returncode == 0
+    assert git(dispatch.worktree, "log", "-1", "--format=%an <%ae>") == "Project Author <project@example.invalid>"
+
+
+@pytest.mark.parametrize("dispatch", ["sha1", "sha256"], indirect=True)
+def test_a_build_works_from_one_commit_in_a_fresh_checkout_and_returns_checked_commits(dispatch: DispatchBench) -> None:
+    (dispatch.worktree / "notes.txt").write_text("history the member must not see", encoding="utf-8")
+    git(dispatch.worktree, "add", "notes.txt")
+    git(dispatch.worktree, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "second")
+    admitted = head(dispatch)
+    assert git(dispatch.worktree, "rev-list", "--count", "HEAD") == "2"
+    member_triggers(dispatch, "commit")
+    dispatch.start("first")
+    assert dispatch.wait("first").returncode == 0
+    (record,) = dispatch.member_records()
+    # The member never saw the host checkout or its history, and its folder is gone after settlement.
+    assert Path(record["cwd"]) == dispatch.private / "repo"
+    assert record["history"] == "1"
+    assert not record["legion_folder"]
+    assert not dispatch.private.exists()
+    assert len(admitted) == (64 if git(dispatch.repo, "rev-parse", "--show-object-format") == "sha256" else 40)
+    # Its commit came back on top of the admitted one, and the target is clean.
+    assert git(dispatch.worktree, "rev-parse", "HEAD^") == admitted
+    assert git(dispatch.worktree, "log", "-1", "--format=%s") == "member result"
+    assert (dispatch.worktree / "result.txt").read_text(encoding="utf-8") == "member result"
+    assert not git(dispatch.worktree, "status", "--porcelain", "--untracked-files=all")
+
+
+def test_a_dirty_target_is_refused_at_admission_and_import_naming_the_paths(dispatch: DispatchBench) -> None:
+    (dispatch.worktree / "draft.txt").write_text("owner edit", encoding="utf-8")
+    dispatch.refuse("first", "draft.txt")
+    assert not _home.dispatch_journal(dispatch.home).exists()
+    (dispatch.worktree / "draft.txt").unlink()
+    admitted = head(dispatch)
+    member_triggers(dispatch, "commit", "hold")
+    dispatch.start("first")
+    dispatch.wait_for_start()
+    (dispatch.worktree / "late.txt").write_text("owner edit while the member works", encoding="utf-8")
+    (dispatch.temp / "hold").unlink()
+    result = dispatch.wait("first")
+    assert result.returncode == 4
+    assert "late.txt" in result.stdout
+    assert head(dispatch) == admitted
+    assert (dispatch.worktree / "late.txt").read_text(encoding="utf-8") == "owner edit while the member works"
+    (dispatch.worktree / "late.txt").unlink()
+    assert collect_when_sealed(dispatch, "first").startswith("collected: dispatch first")
+    assert git(dispatch.worktree, "rev-parse", "HEAD^") == admitted
+    assert dispatch.wait("first").returncode == 0
+
+
+def test_resume_reopens_the_session_in_a_fresh_checkout(dispatch: DispatchBench) -> None:
+    dispatch.start("first")
+    assert dispatch.wait("first").returncode == 0
+    assert not dispatch.private.exists()
+    dispatch.start("second", resume="first")
+    # The fixture tool keeps sessions per working folder and exits 4 when it cannot reopen one.
+    assert dispatch.wait("second").returncode == 0
+    first, second = dispatch.member_records()
+    assert second["args"][-2:] == ["--resume", SESSION]
+    assert first["cwd"] == second["cwd"]
+
+
+def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings_file = _home.settings_path(dispatch.home)
+    settings = json.loads(settings_file.read_text(encoding="utf-8"))
+    settings["agents"].append(foundry("foundry-a", "copilot", "fixture-model", [{"name": "fixture-model"}]))
+    settings_file.write_text(json.dumps(settings), encoding="utf-8")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    write_executable(tmp_path, "az", {})
+    write_executable(tmp_path, "copilot", {})
+    git_exe = shutil.which("git")
+    assert git_exe is not None
+    monkeypatch.setenv("PATH", os.pathsep.join((str(tmp_path), str(Path(git_exe).parent))))
+    if os.name == "nt":
+        monkeypatch.setenv("PATHEXT", ".EXE;.CMD")
+    monkeypatch.setenv("LEGION_FAKE_LOG", str(logs))
+    monkeypatch.setenv("LEGION_FAKE_HOME", str(dispatch.home))
+    answers = tmp_path / "answers.json"
+    answers.write_text(json.dumps({ACCESS_CALL: TOKEN_ANSWER}), encoding="utf-8")
+    monkeypatch.setenv("LEGION_FAKE_AZ_ANSWERS", str(answers))
+    dispatch.start("foundry", account="foundry-a", tool="copilot")
+    result = dispatch.wait("foundry")
+    assert result.returncode == 0, result.stdout
+    (call,) = (json.loads(line) for line in (logs / "copilot.jsonl").read_text(encoding="utf-8").splitlines())
+    assert Path(call["folder"]) == dispatch.private / "repo"
+    assert call["providers"] is not None
+    assert "fake-token" in call["providers"]
+    assert not list((dispatch.home / ".legion" / "temp").glob("copilot-providers-*.json"))

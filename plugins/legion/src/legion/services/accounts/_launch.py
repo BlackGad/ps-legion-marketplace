@@ -9,7 +9,6 @@ import threading
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
-from datetime import UTC
 from itertools import pairwise, takewhile
 from pathlib import Path
 from typing import IO, Optional
@@ -22,16 +21,15 @@ from legion.core._home import full_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
 from legion.core._run import (
     _cmd_line,
-    _native_command,
-    hidden_creation_flags,
     is_member,
 )
 from legion.core._settings_models import Agent
-from legion.services.accounts._account_command import account_command, reported_session_id, valid_session_id
+from legion.core._session_id import reported_session_id, valid_session_id
+from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.foundry.copilot import write_provider
-from legion.services.limits._hit import ClaudeStream, HitWatch
+from legion.core._limit_hit import ClaudeStream
 
 
 # True when this process is in the terminal's foreground group: a Ctrl+C typed there reached the account's program too.
@@ -58,12 +56,10 @@ class LaunchResult:
 
 
 # Copies what the account's program prints to ours unchanged, and keeps the first session id it printed.
-def _copy(stream: IO[bytes], sink: IO[bytes], session: list[str], watch: Callable[[bytes], None] | None = None) -> None:
+def _copy(stream: IO[bytes], sink: IO[bytes], session: list[str]) -> None:
     for line in stream:
         sink.write(line)
         sink.flush()
-        if watch is not None:
-            watch(line)
         if not session and (session_id := reported_session_id(line.decode("utf-8", errors="replace"))):
             session.append(session_id)
 
@@ -73,7 +69,6 @@ def _start_readers(
     child: "subprocess.Popen[bytes]",
     session: list[str],
     read_claude: Callable[[IO[bytes], IO[bytes]], None] | None,
-    watch: HitWatch | None,
 ) -> list[threading.Thread]:
     readers: list[threading.Thread] = []
     for stream, sink in ((child.stdout, sys.stdout), (child.stderr, sys.stderr)):
@@ -81,7 +76,7 @@ def _start_readers(
             if sink is sys.stdout and read_claude is not None:
                 reader = threading.Thread(target=read_claude, args=(stream, sink.buffer), daemon=True)
             else:
-                reader = threading.Thread(target=_copy, args=(stream, sink.buffer, session, watch.stderr if watch and sink is sys.stderr else None), daemon=True)
+                reader = threading.Thread(target=_copy, args=(stream, sink.buffer, session), daemon=True)
             reader.start()
             readers.append(reader)
     return readers
@@ -150,14 +145,12 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     return arguments, launch_path(home, child_env[LAUNCH_ID])
 
 
-def _finish_session(child: "subprocess.Popen[bytes]", agent: Agent, claude_stream: ClaudeStream | None, watch: HitWatch | None) -> tuple[int, str | None]:
+def _finish_session(child: "subprocess.Popen[bytes]", agent: Agent, claude_stream: ClaudeStream | None) -> tuple[int, str | None]:
     session: list[str] = []
-    readers = _start_readers(child, session, claude_stream.read if claude_stream else None, watch)
+    readers = _start_readers(child, session, claude_stream.read if claude_stream else None)
     code = _wait(child)
     for reader in readers:
         reader.join(READER_SECONDS)
-    if watch is not None:
-        watch.finish()
     session_id = session[0] if session else None
     if claude_stream:
         if claude_stream.result:
@@ -190,53 +183,6 @@ def run_account(
     return 0 if result.stop_reason else result.code
 
 
-def run_guest_member(
-    command: list[str],
-    home: Path,
-    agent: Agent,
-    *,
-    cwd: Path,
-    environment: Mapping[str, str],
-    stdin: IO[bytes] | int,
-    launch_id: str,
-    on_hit: Callable[[str, bool], None] | None = None,
-) -> LaunchResult:
-    ready = threading.Event()
-    identity: psutil.Process | None = None
-    reason: str | None = None
-
-    def stop() -> None:
-        nonlocal reason
-        ready.wait()
-        if reason is None:
-            reason = TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
-            _end_child(identity, reason)
-
-    with _stop_event.registered(home, account=(agent.tool, agent.id, "member")), _stop_event.watching(home, stop, wait_for_stop=True, launch_id=launch_id):
-        try:
-            if _stop_event.stop_raised(home, launch_id=launch_id):
-                reason = TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
-                return LaunchResult(0, None, reason)
-            child = subprocess.Popen(
-                _native_command(command[0], command[1:]),
-                cwd=cwd,
-                env=environment,
-                stdin=stdin,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                creationflags=hidden_creation_flags(),
-            )
-            with suppress(psutil.Error, OSError):
-                identity = psutil.Process(child.pid)
-        finally:
-            ready.set()
-        # The guest command sets its zone to UTC, so a clock the tool prints is read in UTC.
-        watch = HitWatch(agent, on_hit, zone=UTC)
-        claude_stream = ClaudeStream(watch.seen) if agent.tool == "claude" else None
-        code, session_id = _finish_session(child, agent, claude_stream, watch)
-    return LaunchResult(code, session_id, reason)
-
-
 def run_account_result(
     account: str | Agent,
     arguments: list[str],
@@ -249,7 +195,6 @@ def run_account_result(
     guardian: str = "",
     channels: Mapping[str, Path] | None = None,
     before_start: Callable[[dict[str, str]], None] | None = None,
-    on_hit: Callable[[str, bool], None] | None = None,
 ) -> LaunchResult:
     agent = account if isinstance(account, Agent) else next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
@@ -260,8 +205,7 @@ def run_account_result(
     arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=bool(guardian), member=member, launch_id=launch_id)
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     stream_json = "--output-format=stream-json" in arguments or ("--output-format", "stream-json") in pairwise(arguments)
-    watch = HitWatch(agent, on_hit) if member and agent.provider is None else None
-    claude_stream = ClaudeStream(watch.seen if watch else None) if member and agent.tool == "claude" and stream_json else None
+    claude_stream = ClaudeStream() if member and agent.tool == "claude" and stream_json else None
     path = command.provider_file[0] if command.provider_file else None
     ready = threading.Event()
     identity: psutil.Process | None = None
@@ -299,7 +243,7 @@ def run_account_result(
                 batch = sys.platform == "win32" and command.program.suffix.lower() in (".cmd", ".bat")
                 line = _cmd_line(words) if batch else words
                 stdout = None if sys.stdout.isatty() and claude_stream is None else subprocess.PIPE
-                stderr = None if sys.stderr.isatty() and watch is None else subprocess.PIPE
+                stderr = None if sys.stderr.isatty() and not (member and agent.provider is None) else subprocess.PIPE
                 if launch is not None and not guardian:
                     publish_launch(launch, agent.tool, agent.id, guardian="", repo=cwd, channel="")
                 if stop_before_start():
@@ -313,7 +257,7 @@ def run_account_result(
                     identity = psutil.Process(child.pid)
             finally:
                 ready.set()
-            code, session_id = _finish_session(child, agent, claude_stream, watch)
+            code, session_id = _finish_session(child, agent, claude_stream)
         return LaunchResult(code, session_id, stop_reason)
     finally:
         if launch is not None and not guardian:

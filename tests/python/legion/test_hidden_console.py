@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from legion.core._detach import spawn_detached
-from legion.services.workers import _lifetime
+from legion.core import _lifetime
 
 PROBE = Path(__file__).with_name("console_probe.py")
 

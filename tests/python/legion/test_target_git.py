@@ -6,7 +6,7 @@ from shutil import which
 
 import pytest
 from legion.core import _exchange_archive
-from legion.services.dispatch import DispatchError, _contained_git, _exchange
+from legion.services.dispatch import DispatchError, _target_git, _exchange
 
 if sys.platform == "win32":
     import _winapi
@@ -39,13 +39,13 @@ def worktree(tmp_path: Path) -> Path:
     return worktree
 
 
-def stage(worktree: Path) -> tuple[_contained_git.Target, _contained_git.Exchange, Path]:
-    target = _contained_git.capture(worktree)
+def stage(worktree: Path) -> tuple[_target_git.Target, _target_git.Exchange, Path]:
+    target = _target_git.capture(worktree)
     temp = worktree / ".legion" / "temp"
     temp.mkdir(parents=True)
     (temp / "host-only.txt").write_text("host", encoding="utf-8")
     # Stand in for the guest's private clone with a writable result branch at the admitted commit.
-    exchange = _contained_git.staging(target, temp / "dispatch-test")
+    exchange = _target_git.staging(target, temp / "dispatch-test")
     guest = exchange.root / "repo"
     git(exchange.root, "clone", "-q", "--no-local", "--no-checkout", str(worktree), str(guest))
     git(guest, "switch", "-qc", "legion-result", target.commit)
@@ -81,11 +81,11 @@ def test_independent_clone_and_checked_out_fast_forward(worktree: Path) -> None:
     assert not list(exchange.out.iterdir())
 
     tip = commit_result(guest)
-    git(guest, *_contained_git.result_bundle_args(base, str(exchange.out / "result.bundle")))
+    git(guest, *_exchange_archive.result_bundle_args(base, str(exchange.out / "result.bundle")))
     assert git(worktree, "rev-parse", "HEAD") == base
     (guest / ".git/config").write_text("invalid guest config\n", encoding="utf-8")
 
-    assert _contained_git.import_result(target, exchange) == tip
+    assert _target_git.import_result(target, exchange) == tip
     assert git(worktree, "rev-parse", "HEAD") == tip
     assert git(worktree, "rev-parse", "main") == main
     assert git(worktree, "status", "--porcelain") == ""
@@ -104,10 +104,10 @@ def test_import_refuses_new_ignored_or_legion_paths(worktree: Path, name: str, c
     blob = git(guest, "rev-parse", "HEAD:tracked.txt")
     git(guest, "update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
     git(guest, "commit", "-qm", "member result")
-    git(guest, *_contained_git.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
+    git(guest, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
     before = host_state(worktree)
     with pytest.raises(DispatchError, match=r"ignored|Legion|short name") as refusal:
-        _contained_git.import_result(target, exchange)
+        _target_git.import_result(target, exchange)
     assert name not in str(refusal.value)
     assert name in capsys.readouterr().err
     assert host_state(worktree) == before
@@ -120,8 +120,8 @@ def test_import_can_replace_a_tracked_file_with_a_directory(worktree: Path) -> N
     git(guest, "rm", "tracked.txt")
     (guest / "tracked.txt").mkdir()
     tip = commit_result(guest, "tracked.txt/example.txt")
-    git(guest, *_contained_git.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
-    assert _contained_git.import_result(target, exchange) == tip
+    git(guest, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
+    assert _target_git.import_result(target, exchange) == tip
     assert (worktree / "tracked.txt/example.txt").is_file()
 
 
@@ -129,12 +129,12 @@ def test_import_can_replace_a_tracked_file_with_a_directory(worktree: Path) -> N
 def test_import_rechecks_host_filters_for_changed_files(worktree: Path) -> None:
     target, exchange, guest = stage(worktree)
     commit_result(guest)
-    git(guest, *_contained_git.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
+    git(guest, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
     attributes = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/attributes"))
     attributes.write_text("tracked.txt filter=example\n", encoding="utf-8")
     before = host_state(worktree)
     with pytest.raises(DispatchError, match="Git filters"):
-        _contained_git.import_result(target, exchange)
+        _target_git.import_result(target, exchange)
     assert host_state(worktree) == before
 
 
@@ -160,7 +160,7 @@ def test_admission_refuses_unreproducible_build(worktree: Path, change: str) -> 
         git(worktree, "commit", "-qm", "lfs")
     before = host_state(worktree)
     with pytest.raises(DispatchError):
-        _contained_git.capture(worktree)
+        _target_git.capture(worktree)
     assert host_state(worktree) == before
 
 
@@ -168,16 +168,16 @@ def test_admission_refuses_unreproducible_build(worktree: Path, change: str) -> 
 def test_review_packs_detached_head_and_cannot_import_results(worktree: Path) -> None:
     base = git(worktree, "rev-parse", "HEAD")
     with pytest.raises(DispatchError):
-        _contained_git.capture(worktree, review_commit=base)
+        _target_git.capture(worktree, review_commit=base)
     git(worktree, "switch", "--detach")
-    target = _contained_git.capture(worktree, review_commit=base)
+    target = _target_git.capture(worktree, review_commit=base)
     assert target.ref is None
-    exchange = _contained_git.staging(target, worktree / ".legion" / "temp" / "dispatch-test")
+    exchange = _target_git.staging(target, worktree / ".legion" / "temp" / "dispatch-test")
     _exchange.pack_objects(target, exchange.root / _exchange_archive.INPUT_PACK)
     _exchange_archive.build_repository(exchange.root, base)
     assert git(exchange.root / "repo", "rev-list", "HEAD") == base
     with pytest.raises(DispatchError, match="review"):
-        _contained_git.import_result(target, exchange)
+        _target_git.import_result(target, exchange)
 
 
 @pytest.mark.parametrize("object_format", ["sha1", "sha256"])
@@ -199,8 +199,8 @@ def test_last_commit_pack_and_checked_result(tmp_path: Path, object_format: str)
     (worktree / ".gitignore").write_text(".legion/temp/\n", encoding="utf-8")
     git(worktree, "add", ".")
     git(worktree, "commit", "-qm", "admitted")
-    target = _contained_git.capture(worktree)
-    exchange = _contained_git.staging(target, worktree / ".legion" / "temp" / "exchange")
+    target = _target_git.capture(worktree)
+    exchange = _target_git.staging(target, worktree / ".legion" / "temp" / "exchange")
 
     _exchange.pack_objects(target, exchange.root / _exchange_archive.INPUT_PACK)
     _exchange_archive.build_repository(exchange.root, target.commit)
@@ -217,8 +217,8 @@ def test_last_commit_pack_and_checked_result(tmp_path: Path, object_format: str)
     git(repo, "config", "user.name", "Member")
     git(repo, "config", "user.email", "member@example.invalid")
     tip = commit_result(repo, "nested/current.txt")
-    git(repo, *_contained_git.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
-    assert _contained_git.import_result(target, exchange) == tip
+    git(repo, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
+    assert _target_git.import_result(target, exchange) == tip
     assert git(worktree, "rev-list", "HEAD").splitlines() == [tip, target.commit, old]
     assert (worktree / "nested" / "current.txt").read_text(encoding="utf-8") == "member result\n"
 
@@ -237,7 +237,7 @@ def test_import_refuses_a_linked_output_directory(worktree: Path, tmp_path: Path
     before = host_state(worktree)
     try:
         with pytest.raises(DispatchError, match="contains a link"):
-            _contained_git.import_result(target, exchange)
+            _target_git.import_result(target, exchange)
         assert host_state(worktree) == before
     finally:
         if sys.platform == "win32":
@@ -255,7 +255,7 @@ def test_import_refuses_a_locked_host_ref_without_modifying_checkout(worktree: P
     lock.touch()
     before = host_state(worktree)
     with pytest.raises(DispatchError, match="Git ref is locked"):
-        _contained_git.import_result(target, exchange)
+        _target_git.import_result(target, exchange)
     assert host_state(worktree) == before
 
 
@@ -282,7 +282,7 @@ def test_failed_checkout_or_ref_commit_restores_host(worktree: Path, blocked: st
     handle = win32file.CreateFile(str(locked), win32con.GENERIC_READ, win32con.FILE_SHARE_READ, None, win32con.OPEN_EXISTING, 0, None)
     try:
         with pytest.raises(DispatchError, match="could not advance"):
-            _contained_git.import_result(target, exchange)
+            _target_git.import_result(target, exchange)
         assert host_state(worktree) == before
         assert tracked.read_text(encoding="utf-8") == "host data\n"
         assert not (worktree / "new-folder").exists()
@@ -293,8 +293,8 @@ def test_failed_checkout_or_ref_commit_restores_host(worktree: Path, blocked: st
 
 @pytest.mark.parametrize("kind", ["missing", "directory", "empty", "oversized", "hardlink"])
 def test_import_requires_a_bounded_regular_bundle(tmp_path: Path, kind: str) -> None:
-    target = _contained_git.Target(tmp_path, "a" * 40, "refs/heads/topic/build")
-    exchange = _contained_git.staging(target, tmp_path / ".legion/temp/exchange")
+    target = _target_git.Target(tmp_path, "a" * 40, "refs/heads/topic/build")
+    exchange = _target_git.staging(target, tmp_path / ".legion/temp/exchange")
     source = exchange.out / "result.bundle"
     if kind == "directory":
         source.mkdir()
@@ -309,33 +309,33 @@ def test_import_requires_a_bounded_regular_bundle(tmp_path: Path, kind: str) -> 
         os.link(original, source)
 
     with pytest.raises(DispatchError, match="bounded regular Git bundle"):
-        _contained_git.import_result(target, exchange)
+        _target_git.import_result(target, exchange)
     assert not (exchange.root / "result.bundle").exists()
 
 
 def test_staging_creates_missing_parents_but_requires_a_fresh_root(tmp_path: Path) -> None:
-    target = _contained_git.Target(tmp_path, "a" * 40, "refs/heads/topic/build")
+    target = _target_git.Target(tmp_path, "a" * 40, "refs/heads/topic/build")
     root = tmp_path / ".legion/temp/staging/dispatch"
-    assert _contained_git.staging(target, root).out.is_dir()
+    assert _target_git.staging(target, root).out.is_dir()
     with pytest.raises(DispatchError):
-        _contained_git.staging(target, root)
+        _target_git.staging(target, root)
 
 
 @pytest.mark.parametrize(
     ("path", "mode", "refusal"),
     [
-        (".legion/configuration/example.txt", "100644", "contained result changes a Legion path"),
-        (".LEGION ./settings.json", "000000", "contained result changes a Legion path"),
-        ("LEGION~1/configuration/example.txt", "100644", "contained result changes a path with a short name"),
-        ("nested/SHORT~2.txt", "100644", "contained result changes a path with a short name"),
-        ("new-link", "120000", "contained result adds or changes a symbolic link"),
-        ("tracked.txt", "120000", "contained result adds or changes a symbolic link"),
+        (".legion/configuration/example.txt", "100644", "result changes a Legion path"),
+        (".LEGION ./settings.json", "000000", "result changes a Legion path"),
+        ("LEGION~1/configuration/example.txt", "100644", "result changes a path with a short name"),
+        ("nested/SHORT~2.txt", "100644", "result changes a path with a short name"),
+        ("new-link", "120000", "result adds or changes a symbolic link"),
+        ("tracked.txt", "120000", "result adds or changes a symbolic link"),
         ("nested/.legion/file", "100644", None),
         ("tracked.txt", "000000", None),
     ],
 )
 def test_result_path_validation(path: str, mode: str, refusal: str | None) -> None:
-    assert _contained_git.result_path_refusal(path, mode) == refusal
+    assert _target_git.result_path_refusal(path, mode) == refusal
 
 
 @pytest.fixture
@@ -369,7 +369,7 @@ def test_capture_refuses_dirty_git_status(tmp_path: Path, git_replies: dict[tupl
         }
     )
     with pytest.raises(DispatchError, match="needs a clean Git worktree"):
-        _contained_git.capture(tmp_path)
+        _target_git.capture(tmp_path)
 
 
 @pytest.mark.integration
@@ -382,7 +382,7 @@ def test_import_refuses_link_modes_without_modifying_host(worktree: Path) -> Non
     git(guest, "bundle", "create", str(exchange.out / "result.bundle"), "refs/heads/legion-result")
     before = host_state(worktree)
     with pytest.raises(DispatchError, match="symbolic link"):
-        _contained_git.import_result(target, exchange)
+        _target_git.import_result(target, exchange)
     assert host_state(worktree) == before
 
 
@@ -395,8 +395,8 @@ def test_import_keeps_a_preexisting_unchanged_link(worktree: Path) -> None:
     git(worktree, "checkout-index", "--", "old-link")
     target, exchange, guest = stage(worktree)
     tip = commit_result(guest)
-    git(guest, *_contained_git.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
-    assert _contained_git.import_result(target, exchange) == tip
+    git(guest, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
+    assert _target_git.import_result(target, exchange) == tip
     assert git(worktree, "ls-files", "--stage", "old-link").startswith(f"120000 {blob}")
 
 
@@ -417,7 +417,7 @@ def test_import_refuses_changed_host_without_modifying_it(worktree: Path, change
         (worktree / path).write_text("ignored host data", encoding="utf-8")
     before = host_state(worktree)
     with pytest.raises(DispatchError):
-        _contained_git.import_result(target, exchange)
+        _target_git.import_result(target, exchange)
     assert host_state(worktree) == before
     if change == "ignored collision":
         assert (worktree / path).read_text(encoding="utf-8") == "ignored host data"
@@ -444,14 +444,14 @@ def test_import_refuses_invalid_bundle_without_modifying_host(worktree: Path, ki
         bundle.write_bytes(bundle.read_bytes()[:-1])
     before = host_state(worktree)
     with pytest.raises(DispatchError):
-        _contained_git.import_result(target, exchange)
+        _target_git.import_result(target, exchange)
     assert host_state(worktree) == before
 
 
 @pytest.mark.parametrize("extra_ref", ["refs/heads/extra", "refs/tags/extra"])
 def test_bundle_advertises_only_the_result_ref(tmp_path: Path, git_replies: dict[tuple[str, ...], bytes | None], extra_ref: str) -> None:
-    target = _contained_git.Target(tmp_path, "a" * 40, "refs/heads/topic/build")
-    exchange = _contained_git.staging(target, tmp_path / ".legion/temp/exchange")
+    target = _target_git.Target(tmp_path, "a" * 40, "refs/heads/topic/build")
+    exchange = _target_git.staging(target, tmp_path / ".legion/temp/exchange")
     (exchange.out / "result.bundle").write_bytes(b"fixture")
     heads = f"{'b' * 40} refs/heads/legion-result\n{'c' * 40} {extra_ref}\n".encode()
 
@@ -463,4 +463,4 @@ def test_bundle_advertises_only_the_result_ref(tmp_path: Path, git_replies: dict
         }
     )
     with pytest.raises(DispatchError, match="must advertise only refs/heads/legion-result"):
-        _contained_git.import_result(target, exchange)
+        _target_git.import_result(target, exchange)

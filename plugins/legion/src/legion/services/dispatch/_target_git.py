@@ -1,4 +1,4 @@
-# Host-side Git exchange for a contained dispatch.
+# Host-side Git exchange for a dispatch.
 
 import os
 import re
@@ -6,19 +6,19 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
 from legion.core import _home
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._exchange_archive import MAX_BUNDLE_BYTES, RESULT_BRANCH, RESULT_BUNDLE
+from legion.core._exchange_archive import MAX_BUNDLE_BYTES, RESULT_BUNDLE, RESULT_REF
 from legion.core._run import hidden_creation_flags
 from legion.services.dispatch._journal import DispatchError
 
-RESULT_REF = f"refs/heads/{RESULT_BRANCH}"
 _GIT_CONFIG_ENV = {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"}
-_CLEAN_CHECKOUT = "contained dispatch needs a clean Git worktree at its root"
+_CLEAN_CHECKOUT = "dispatch needs a clean Git worktree at its root"
 
 
 @dataclass(frozen=True)
@@ -37,15 +37,10 @@ class Exchange:
         return self.root / "out"
 
 
-def result_bundle_args(base: str, destination: str) -> list[str]:
-    # The runner uses these arguments in the guest only when the result ref differs from the admitted SHA.
-    return ["bundle", "create", destination, RESULT_REF, f"^{base}"]
-
-
 def git_command(folder: Path, *args: str, isolated: bool = False) -> tuple[list[str], dict[str, str]]:
     command = shutil.which("git")
     if command is None:
-        raise DispatchError("Git is needed for a contained dispatch")
+        raise DispatchError("Git is needed for a dispatch")
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_") or key in _GIT_CONFIG_ENV}
     env.update(GIT_ALLOW_PROTOCOL="file", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
     if isolated:
@@ -68,7 +63,7 @@ def _git(folder: Path, *args: str, isolated: bool = False, input: str | None = N
         )
         return subprocess.CompletedProcess(result.args, result.returncode, result.stdout.decode("utf-8", errors="surrogateescape"), result.stderr.decode("utf-8", errors="surrogateescape"))
     except (OSError, subprocess.TimeoutExpired):
-        raise DispatchError(f"Git {args[0]} did not finish during the contained exchange") from None
+        raise DispatchError(f"Git {args[0]} did not finish during the exchange") from None
 
 
 def _checked(folder: Path, *args: str, failure: str, isolated: bool = False, input: str | None = None) -> str:
@@ -79,21 +74,21 @@ def _checked(folder: Path, *args: str, failure: str, isolated: bool = False, inp
 
 
 def _check_files(worktree: Path, *, isolated: bool = False) -> None:
-    failure = "contained dispatch could not check the Git index"
+    failure = "dispatch could not check the Git index"
     entries = _checked(worktree, "ls-files", "-v", "--stage", "-z", failure=failure, isolated=isolated).split("\0")
     paths = []
     for entry in filter(None, entries):
         flags, mode, *_ = entry.split(" ", 3)
         if flags != "H" or mode == "160000":
-            raise DispatchError("contained dispatch needs a complete index without submodules, skipped or hidden files")
+            raise DispatchError("dispatch needs a complete index without submodules, skipped or hidden files")
         paths.append(entry.split("\t", 1)[1])
     _check_filters(worktree, "\0".join([*paths, ""]), isolated=isolated)
 
 
 def _check_filters(worktree: Path, paths: str, *, isolated: bool = False) -> None:
-    attrs = _checked(worktree, "check-attr", "--cached", "-z", "--stdin", "filter", failure="could not check contained Git filters", isolated=isolated, input=paths).split("\0")
+    attrs = _checked(worktree, "check-attr", "--cached", "-z", "--stdin", "filter", failure="could not check Git filters", isolated=isolated, input=paths).split("\0")
     if any(value not in ("unspecified", "unset") for value in attrs[2::3]):
-        raise DispatchError("contained dispatch needs a checkout without Git filters such as LFS")
+        raise DispatchError("dispatch needs a checkout without Git filters such as LFS")
 
 
 def capture(worktree: Path, *, review_commit: str | None = None) -> Target:
@@ -105,19 +100,19 @@ def capture(worktree: Path, *, review_commit: str | None = None) -> Target:
         raise DispatchError(failure)
     shallow = _checked(worktree, "rev-parse", "--is-shallow-repository", failure=failure).strip()
     if shallow == "true" or _git(worktree, "config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.promisor)$").returncode == 0:
-        raise DispatchError("contained dispatch needs a complete Git repository")
+        raise DispatchError("dispatch needs a complete Git repository")
     if _git(worktree, "config", "--type=bool", "--get", "core.sparseCheckout").stdout.strip() == "true":
-        raise DispatchError("contained dispatch needs a full Git checkout")
+        raise DispatchError("dispatch needs a full Git checkout")
     head = _git(worktree, "symbolic-ref", "--quiet", "HEAD")
     commit = _checked(worktree, "rev-parse", "--verify", "HEAD^{commit}", failure=failure).strip()
     ref = head.stdout.strip() if head.returncode == 0 else None
     if review_commit is None:
         if ref is None or not ref.startswith("refs/heads/"):
-            raise DispatchError("contained builds need an attached Git branch")
+            raise DispatchError("builds need an attached Git branch")
         if _git(worktree, "config", "--type=bool", "--get", "commit.gpgSign").stdout.strip() == "true":
-            raise DispatchError("contained builds do not have the host's Git signing setup")
+            raise DispatchError("builds do not have the host's Git signing setup")
     elif head.returncode != 1 or commit != review_commit:
-        raise DispatchError("contained reviews need a detached Git worktree at the requested commit")
+        raise DispatchError("reviews need a detached Git worktree at the requested commit")
     _check_files(worktree)
     if dirty := _dirty_paths(worktree):
         raise DispatchError(f"{failure}. Inspect and restore the dirty paths before retrying: {', '.join(map(repr, dirty))}")
@@ -132,7 +127,7 @@ def _dirty_paths(worktree: Path) -> list[str]:
 def _init(folder: Path, target: Target) -> None:
     object_format = "sha256" if len(target.commit) == 64 else "sha1"
     folder.mkdir()
-    _checked(folder, "init", "--quiet", "--template=", f"--object-format={object_format}", failure="could not initialize the contained exchange", isolated=True)
+    _checked(folder, "init", "--quiet", "--template=", f"--object-format={object_format}", failure="could not initialize the exchange", isolated=True)
     _checked(
         folder,
         "fetch",
@@ -142,7 +137,7 @@ def _init(folder: Path, target: Target) -> None:
         "--no-auto-maintenance",
         target.worktree.as_uri(),
         target.commit,
-        failure="could not seed the contained exchange at the admitted commit",
+        failure="could not seed the exchange at the admitted commit",
         isolated=True,
     )
 
@@ -151,27 +146,27 @@ def staging(target: Target, root: Path) -> Exchange:
     root = _home.full_path(root)
     temp = target.worktree / ".legion" / "temp"
     if not _home.is_under(root, temp) or not _home.owner_path_safe(root, target.worktree):
-        raise DispatchError("contained staging needs a fresh unlinked directory inside the worktree temp folder")
+        raise DispatchError("staging needs a fresh unlinked directory inside the worktree temp folder")
     try:
         root.mkdir(parents=True)
         exchange = Exchange(root)
         exchange.out.mkdir()
     except OSError as error:
-        raise DispatchError("could not create the contained exchange in worktree temp") from error
+        raise DispatchError("could not create the exchange in worktree temp") from error
     return exchange
 
 
 def author(target: Target) -> tuple[str, str]:
     if target.ref is None:
         return "Legion Member", "member@example.invalid"
-    identity = _checked(target.worktree, "var", "GIT_AUTHOR_IDENT", failure="contained builds need a Git author name and email")
+    identity = _checked(target.worktree, "var", "GIT_AUTHOR_IDENT", failure="builds need a Git author name and email")
     name, address = identity.rsplit(" <", 1)
     return name, address.split(">", 1)[0]
 
 
 def _copy_bundle(exchange: Exchange, destination: Path) -> None:
     source = exchange.out / RESULT_BUNDLE
-    refusal = "contained result needs a bounded regular Git bundle"
+    refusal = "result needs a bounded regular Git bundle"
     if not _home.owner_path_safe(source, exchange.root):
         raise DispatchError(_home.link_refusal(source))
     try:
@@ -203,16 +198,16 @@ def _refuse_path(reason: str, name: str) -> NoReturn:
 def result_path_refusal(name: str, mode: str) -> str | None:
     parts = name.split("/")
     if parts[0].rstrip(" .").casefold() == ".legion":
-        return "contained result changes a Legion path"
+        return "result changes a Legion path"
     if any(re.search(r"~\d", part) for part in parts):
-        return "contained result changes a path with a short name"
+        return "result changes a path with a short name"
     if mode == "120000":
-        return "contained result adds or changes a symbolic link"
+        return "result adds or changes a symbolic link"
     return None
 
 
 def _check_result_paths(worktree: Path, staging: Path, base: str, tip: str) -> list[Path]:
-    diff = _checked(staging, "diff", "--raw", "--no-renames", "-z", base, tip, failure="could not check contained result paths", isolated=True)
+    diff = _checked(staging, "diff", "--raw", "--no-renames", "-z", base, tip, failure="could not check result paths", isolated=True)
     fields = diff.split("\0")[:-1]
     added = []
     changed = []
@@ -232,24 +227,24 @@ def _check_result_paths(worktree: Path, staging: Path, base: str, tip: str) -> l
     if added:
         ignored = _git(worktree, "check-ignore", "--no-index", "-z", "--stdin", input="\0".join([*added, ""]))
         if ignored.returncode == 0:
-            _refuse_path("contained result adds a path ignored by the host worktree", ignored.stdout.split("\0", 1)[0])
+            _refuse_path("result adds a path ignored by the host worktree", ignored.stdout.split("\0", 1)[0])
         if ignored.returncode != 1:
-            raise DispatchError("could not check contained result paths against host Git ignore rules")
+            raise DispatchError("could not check result paths against host Git ignore rules")
     paths = []
     for name in added:
         path = worktree / name
         # Git can replace a deleted tracked file with a directory. Walk links up to that file.
         existing = next((parent for parent in path.parents if parent in deleted), path)
         if not _home.is_under(path, worktree) or not _home.owner_path_safe(existing, worktree) or (existing == path and path.exists()):
-            _refuse_path("contained result would overwrite an existing checkout path", name)
+            _refuse_path("result would overwrite an existing checkout path", name)
         if any(parent.is_file() for parent in existing.parents if _home.is_under(parent, worktree)):
-            _refuse_path("contained result needs a directory at an existing checkout file", name)
+            _refuse_path("result needs a directory at an existing checkout file", name)
         paths.append(path)
     return paths
 
 
 def _restore_checkout(target: Target, index: Path, original_index: bytes, added: list[Path], directories: dict[Path, bool]) -> None:
-    failure = "contained checkout could not be restored after import failed"
+    failure = "checkout could not be restored after import failed"
     try:
         _checked(target.worktree, "read-tree", "--reset", "-u", target.commit, failure=failure)
         for path in added:
@@ -266,9 +261,9 @@ def _restore_checkout(target: Target, index: Path, original_index: bytes, added:
         raise DispatchError(f"{failure}: {error}") from None
 
 
-def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) -> None:
+def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str, stop_requested: Callable[[], bool] | None) -> bool:
     worktree = target.worktree
-    failure = "Git could not advance the clean contained target"
+    failure = "Git could not advance the clean target"
     _checked(
         worktree,
         "fetch",
@@ -290,13 +285,15 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
             transaction.stdin.write(f"start\nupdate {ref} {tip} {target.commit}\nprepare\n".encode("utf-8", errors="surrogateescape"))
             transaction.stdin.flush()
             if transaction.stdout.readline().strip() != b"start: ok" or transaction.stdout.readline().strip() != b"prepare: ok":
-                raise DispatchError("contained target moved or its Git ref is locked")
+                raise DispatchError("target moved or its Git ref is locked")
             if capture(worktree) != target:
-                raise DispatchError("contained target moved since admission")
+                raise DispatchError("target moved since admission")
             added = _check_result_paths(worktree, staging, target.commit, tip)
             directories = {parent: parent.is_dir() for path in added for parent in path.parents if _home.is_under(parent, worktree)}
             index = Path(_checked(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index", failure=failure).rstrip("\r\n"))
             original_index = index.read_bytes()
+            if stop_requested is not None and stop_requested():
+                return False
             try:
                 _checked(worktree, "read-tree", "-m", "-u", target.commit, tip, failure=failure)
                 transaction.stdin.write(b"commit\n")
@@ -306,20 +303,21 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
             except (DispatchError, OSError):
                 current = _git(worktree, "rev-parse", "--verify", ref).stdout.strip()
                 if current == tip:
-                    return
+                    return True
                 if current != target.commit:
-                    raise DispatchError("could not confirm the contained target tip after the checkout write") from None
+                    raise DispatchError("could not confirm the target tip after the checkout write") from None
                 _restore_checkout(target, index, original_index, added, directories)
                 raise
     except OSError:
         raise DispatchError(failure) from None
+    return True
 
 
-def import_result(target: Target, exchange: Exchange) -> str:
+def import_result(target: Target, exchange: Exchange, *, stop_requested: Callable[[], bool] | None = None) -> str | None:
     # The runner calls this after guest writers have stopped, under the repository guard.
     ref = target.ref
     if ref is None:
-        raise DispatchError("contained reviews do not accept Git results")
+        raise DispatchError("reviews do not accept Git results")
     target = Target(_home.resolve_directory(target.worktree), target.commit, ref)
     bundle = exchange.root / RESULT_BUNDLE
     staging = exchange.root / "import"
@@ -327,22 +325,22 @@ def import_result(target: Target, exchange: Exchange) -> str:
     try:
         _init(staging, target)
     except OSError as error:
-        raise DispatchError("could not create private contained import staging") from error
-    failure = "contained result bundle is invalid or incomplete"
+        raise DispatchError("could not create private import staging") from error
+    failure = "result bundle is invalid or incomplete"
     heads = _checked(staging, "bundle", "list-heads", str(bundle), failure=failure, isolated=True).split()
     if len(heads) != 2 or heads[1] != RESULT_REF:
-        raise DispatchError(f"contained result bundle must advertise only {RESULT_REF}")
+        raise DispatchError(f"result bundle must advertise only {RESULT_REF}")
     _checked(staging, "bundle", "verify", str(bundle), failure=failure, isolated=True)
     _checked(staging, "fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", str(bundle), f"{RESULT_REF}:{RESULT_REF}", failure=failure, isolated=True)
     tip = _checked(staging, "rev-parse", "--verify", f"{RESULT_REF}^{{commit}}", failure=failure, isolated=True).strip()
     if tip != heads[0] or _git(staging, "merge-base", "--is-ancestor", target.commit, tip, isolated=True).returncode:
-        raise DispatchError("contained result must descend from the admitted commit")
+        raise DispatchError("result must descend from the admitted commit")
     _checked(staging, "fsck", "--strict", "--no-dangling", tip, failure=failure, isolated=True)
     _checked(staging, "read-tree", tip, failure=failure, isolated=True)
     _check_files(staging, isolated=True)
     current = capture(target.worktree)
     if current.ref != ref or current.commit not in (target.commit, tip):
-        raise DispatchError("contained target moved since admission")
-    if current.commit != tip:
-        _advance(target, ref, staging, bundle, tip)
+        raise DispatchError("target moved since admission")
+    if current.commit != tip and not _advance(target, ref, staging, bundle, tip, stop_requested):
+        return None
     return tip

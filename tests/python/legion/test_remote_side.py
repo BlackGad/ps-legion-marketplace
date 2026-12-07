@@ -15,7 +15,9 @@ from ssh_fake import Workers, windows_executable
 from legion.cli import main
 from legion.core import _home
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.services.workers import _lifetime, run
+from legion.core import _lifetime
+from legion.services.runs._named_run import NamedRun, RunRefusalError
+from legion.services.workers import run
 
 if sys.platform == "win32":
     import _winapi
@@ -32,7 +34,11 @@ OPERANDS = {
     "signin": (ACCOUNT,),
     "probe": (ACCOUNT,),
     "stage": (TOKEN, "b" * 40),
+    "start": (TOKEN, ACCOUNT),
     "state": (TOKEN,),
+    "stop": (TOKEN,),
+    "result": (TOKEN,),
+    "progress": (TOKEN,),
     "discard": (TOKEN,),
 }
 
@@ -148,7 +154,7 @@ def archive(*entries: tuple[str, bytes]) -> bytes:
 @pytest.mark.parametrize("name", ["../outside", "inbox/../../outside", "BRIEF.md", "repo/file"])
 def test_stage_refuses_bad_archive_entries(worker_home: Path, identity: str, name: str) -> None:
     staged = remote(worker_home, "stage", identity, TOKEN, "b" * 40, stdin=archive(("brief.md", b"brief"), (name, b"bad")))
-    assert (staged.exit_code, staged.stdout.strip()) == (2, "could not stage the worker run")
+    assert (staged.exit_code, staged.stdout.strip()) == (2, "could not stage the run")
     assert not (worker_home / "outside").exists()
 
 
@@ -156,23 +162,35 @@ def test_stage_refuses_bad_archive_entries(worker_home: Path, identity: str, nam
 def test_stage_refuses_a_bad_pack_with_one_reply(worker_home: Path, identity: str, capfd: pytest.CaptureFixture[str]) -> None:
     payload = archive(("brief.md", b"brief"), ("input.pack", b"bad pack"), ("launch.json", b"{}"))
     staged = remote(worker_home, "stage", identity, TOKEN, "b" * 40, stdin=payload)
-    assert (staged.exit_code, staged.output.strip()) == (2, "could not stage the worker run")
+    assert (staged.exit_code, staged.output.strip()) == (2, "could not stage the run")
     assert capfd.readouterr().err == ""
     assert remote(worker_home, "discard", identity, TOKEN).stdout.strip() == "discarded"
+
+
+def test_named_run_requires_a_path_inside_its_boundary(tmp_path: Path) -> None:
+    boundary = tmp_path / "runs"
+    boundary.mkdir()
+    with pytest.raises(RunRefusalError, match="inside its run boundary"):
+        NamedRun(boundary, within=boundary)
+    with pytest.raises(RunRefusalError, match="inside its run boundary"):
+        NamedRun(boundary / "token/../../outside", within=boundary)
 
 
 def test_run_path_refuses_a_link_before_reading_or_discarding(worker_home: Path, identity: str) -> None:
     target = worker_home / "elsewhere"
     target.mkdir()
     link = worker_home / ".legion/run/remote" / TOKEN
+    named_run = NamedRun(link, within=worker_home)
     if sys.platform == "win32":
         _winapi.CreateJunction(str(target), str(link))
     else:
         link.symlink_to(target, target_is_directory=True)
     try:
+        with pytest.raises(RunRefusalError, match="contains a link"):
+            named_run.discard()
         for verb in ("state", "discard", "stage"):
             result = remote(worker_home, verb, identity, *OPERANDS[verb])
-            assert (result.exit_code, result.stdout.strip()) == (2, "worker run path contains a link")
+            assert (result.exit_code, result.stdout.strip()) == (2, "run path contains a link")
         assert target.is_dir()
     finally:
         if sys.platform == "win32":
@@ -197,7 +215,8 @@ def test_stage_builds_a_shallow_checkout_and_discard_repeats(worker_home: Path, 
     commit = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
     objects = subprocess.check_output([*git, "rev-list", "--objects", "-n", "1", commit])
     pack = subprocess.run([*git, "pack-objects", "--stdout"], input=objects, capture_output=True, check=True).stdout
-    payload = archive(("brief.md", b"brief"), ("input.pack", pack), ("launch.json", b'{"args":[],"stdin":false,"mode":"build"}'), ("inbox/file.txt", b"attachment"))
+    launch = b'{"args":[],"stdin":false,"mode":"build","author":["Member","member@example.invalid"]}'
+    payload = archive(("brief.md", b"brief"), ("input.pack", pack), ("launch.json", launch), ("inbox/file.txt", b"attachment"))
     assert remote(worker_home, "state", identity, TOKEN).stdout.strip() == "absent"
     staged = remote(worker_home, "stage", identity, TOKEN, commit, stdin=payload)
     assert (staged.exit_code, staged.stdout.strip()) == (0, "staged"), staged.output
@@ -208,7 +227,7 @@ def test_stage_builds_a_shallow_checkout_and_discard_repeats(worker_home: Path, 
     assert (root / "inbox/file.txt").read_bytes() == b"attachment"
     assert subprocess.check_output([executable, "-c", "core.longpaths=true", "-C", str(root / "repo"), "log", "--format=%H"], text=True).splitlines() == [commit]
     assert remote(worker_home, "state", identity, TOKEN).stdout.strip() == "staged"
-    assert remote(worker_home, "stage", identity, TOKEN, commit, stdin=payload).stdout.strip() == "worker run folder already exists"
+    assert remote(worker_home, "stage", identity, TOKEN, commit, stdin=payload).stdout.strip() == "run folder already exists"
     assert remote(worker_home, "discard", identity, TOKEN).stdout.strip() == "discarded"
     assert remote(worker_home, "discard", identity, TOKEN).stdout.strip() == "skip: worker run (already done)"
     assert remote(worker_home, "state", identity, TOKEN).stdout.strip() == "absent"
@@ -223,7 +242,7 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
             "import os, sys\n"
             "sys.path.pop(0)\n"
             "from legion.cli import main\n"
-            "from legion.services.workers import _lifetime\n"
+            "from legion.core import _lifetime\n"
             "_lifetime.administrator = lambda: False\n"
             "temp = os.path.abspath('login-temp')\n"
             "os.makedirs(temp, exist_ok=True)\n"

@@ -1009,13 +1009,13 @@ def wait_command(context: click.Context, dispatch_id: str, timeout: float | None
     context.exit(result.code)
 
 
-@main.command("collect", help="Settle a dispatched member's result on an SSH worker")
+@main.command("collect", help="Settle a dispatched member's result")
 @click.argument("dispatch_id")
 @click.option("--abandon", is_flag=True, help="Give up an unsettled result with the owner's approval.")
 @click.pass_context
 def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> None:
-    from legion.services.dispatch import DispatchError
-    from legion.services.dispatch._remote_run import CollectError, collect
+    from legion.services.dispatch import DispatchError, collect
+    from legion.services.dispatch._exchange import CollectError
     from legion.services.repository._lease import LeaseError
 
     try:
@@ -1026,7 +1026,7 @@ def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> 
     click.echo(result)
 
 
-@main.command("progress", help="Read the latest output from a member on an SSH worker")
+@main.command("progress", help="Read the latest output from a dispatched member")
 @click.argument("dispatch_id")
 @click.pass_context
 def progress_command(context: click.Context, dispatch_id: str) -> None:

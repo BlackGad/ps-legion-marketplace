@@ -1,0 +1,363 @@
+# One run lifecycle: the same cases run over Standard, Contained (Docker fake) and SSH (fake worker).
+# The placement-specific boundaries stay in test_dispatch, test_contained, test_remote_dispatch and test_exchange.
+
+import json
+import time
+from contextlib import suppress
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+import psutil
+import pytest
+from click.testing import CliRunner
+from container_fakes import Containers
+from test_contained import CONTAINED_WAIT, configure_guest
+from test_contained import containers as containers_fixture
+from test_dispatch import SESSION, DispatchBench, git
+from test_dispatch import dispatch as dispatch_fixture
+from test_remote_dispatch import ACCOUNT, Bench
+from test_remote_dispatch import bench as ssh_bench_fixture
+
+from legion.cli import main
+from legion.core import _home, _stop_event
+from legion.services.dispatch import (
+    DispatchError,
+    Request,
+    _exchange,
+    _journal,
+    close_dispatch,
+    collect,
+    start,
+)
+from legion.services.dispatch._exchange import CollectError
+from legion.services.repository import _lease
+
+pytestmark = pytest.mark.integration
+
+dispatch = dispatch_fixture
+containers = containers_fixture
+ssh_bench = ssh_bench_fixture
+
+ID = "task-1"
+NEXT = "task-2"
+Mode = Literal["build", "review"]
+
+
+@dataclass(frozen=True)
+class Waited:
+    code: int
+    text: str
+
+
+class Placement:
+    # The member writes a report and one commit. A hold keeps it running until released; a failure exits non-zero.
+    name: str
+    home: Path
+    worktree: Path
+
+    @property
+    def temp(self) -> Path:
+        return self.worktree / ".legion" / "temp"
+
+    @property
+    def report(self) -> Path:
+        return self.temp / f"{ID}.md"
+
+    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False, id: str = ID) -> None:
+        raise NotImplementedError
+
+    def member_running(self) -> None:
+        raise NotImplementedError
+
+    def release(self) -> None:
+        raise NotImplementedError
+
+    def run_folder(self) -> Path:
+        raise NotImplementedError
+
+    def detach(self) -> str:
+        git(self.worktree, "switch", "--detach")
+        return git(self.worktree, "rev-parse", "HEAD")
+
+    def row(self, id: str = ID) -> _journal.Row:
+        row = _journal.get(self.home, id)
+        assert row is not None
+        return row
+
+    def phase(self, id: str = ID) -> str | None:
+        return json.loads(self.row(id)["launch"]).get("remote")
+
+    def sealed(self) -> bool:
+        return (self.run_folder() / "result" / "result.json").is_file()
+
+    def kill_runner(self) -> None:
+        runner = psutil.Process(self.row()["runner_pid"])
+        runner.kill()
+        runner.wait(20)
+
+    def kill_supervisor(self) -> None:
+        pid, _ = json.loads((self.run_folder() / "supervisor").read_text(encoding="ascii"))
+        supervisor = psutil.Process(pid)
+        supervisor.kill()
+        supervisor.wait(20)
+
+    def wait(self, id: str = ID) -> Waited:
+        result = CliRunner().invoke(main, ["--home", str(self.home), "wait", id, "--timeout", CONTAINED_WAIT])
+        deadline = time.monotonic() + 30
+        while self.phase(id) == "cleanup" and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return Waited(result.exit_code, result.output)
+
+    def collect(self, *, abandon: bool = False) -> str:
+        return collect(self.home, ID, abandon=abandon, codex_thread=SESSION)
+
+    def collect_when_sealed(self) -> str:
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                return self.collect()
+            except CollectError as error:
+                if error.exit_code != 5 or time.monotonic() > deadline:
+                    raise
+                time.sleep(0.2)
+
+    def imported(self) -> bool:
+        return git(self.worktree, "log", "-1", "--format=%s") != self.baseline
+
+    baseline = "initial"
+
+    def assert_released(self, mode: Mode = "build") -> None:
+        row = self.row()
+        assert self.phase() is None
+        assert _journal.worktree_conflict(self.home, row["worktree_key"], "build") is None
+        assert _journal.reserved_outputs(self.home) == set()
+        assert _journal.unsettled(self.home) == []
+        assert not git(self.worktree, "status", "--porcelain", "--untracked-files=all")
+        assert close_dispatch(self.home, ID, codex_thread=SESSION) == f"closed: dispatch {ID}"
+        # The target and outputs are free in practice: after the owner clears the old results, another public dispatch on them is admitted, stages and ends on its own.
+        for output in self.temp.glob(f"{ID}.md*"):
+            output.unlink()
+        self.admit(mode, id=NEXT)
+        waited = self.wait(NEXT)
+        assert waited.code in (0, 1), waited.text
+        assert "legion collect" not in waited.text
+        assert self.phase(NEXT) is None
+
+    def assert_held(self) -> None:
+        row = self.row()
+        assert _journal.worktree_conflict(self.home, row["worktree_key"], "build") is not None
+        assert _journal.reserved_outputs(self.home)
+        with pytest.raises(DispatchError, match=f"legion collect {ID}"):
+            close_dispatch(self.home, ID, codex_thread=SESSION)
+
+
+class Standard(Placement):
+    name = "standard"
+
+    def __init__(self, bench: DispatchBench) -> None:
+        self.bench, self.home, self.worktree = bench, bench.home, bench.worktree
+
+    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False, id: str = ID) -> None:
+        for flag, wanted in (("commit", True), ("report", True), ("hold", hold), ("fail", fail)):
+            if wanted:
+                (self.temp / flag).touch()
+        options = {"commit": self.detach()} if mode == "review" else {}
+        self.bench.admit(id, mode=mode, report=str(self.report), **options)
+
+    def member_running(self) -> None:
+        self.bench.wait_for_start()
+
+    def release(self) -> None:
+        (self.temp / "hold").unlink(missing_ok=True)
+
+    def run_folder(self) -> Path:
+        return _exchange.local_run_folder(self.home, json.loads(self.row()["launch"])["run_token"])
+
+
+class Contained(Placement):
+    name = "contained"
+
+    def __init__(self, bench: DispatchBench, fakes: Containers) -> None:
+        self.bench, self.fakes, self.home, self.worktree = bench, fakes, bench.home, bench.worktree
+        configure_guest(bench)
+
+    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False, id: str = ID) -> None:
+        for flag, wanted in (("hold-member", hold), ("fail-member", fail)):
+            if wanted:
+                (self.fakes.state / flag).touch()
+        options = {"commit": self.detach()} if mode == "review" else {}
+        self.bench.admit(id, mode=mode, account="claude-g", report=str(self.report), **options)
+
+    def member_running(self) -> None:
+        self.bench.wait_for_file(self.fakes.state / "member-entered")
+
+    def release(self) -> None:
+        (self.fakes.state / "hold-member").unlink(missing_ok=True)
+
+    def run_folder(self) -> Path:
+        (container,) = self.fakes.state.glob("*.container")
+        return self.fakes.state / container.stem[:8] / json.loads(self.row()["launch"])["run_token"][:8]
+
+
+class Ssh(Placement):
+    name = "ssh"
+    baseline = "admitted commit"
+
+    def __init__(self, bench: Bench) -> None:
+        self.bench, self.home, self.worktree = bench, bench.home, bench.home / "wt"
+        self.account = bench.worker_home / ".legion/agents" / ACCOUNT
+
+    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False, id: str = ID) -> None:
+        for flag, wanted in (("hold", hold), ("fail", fail)):
+            if wanted:
+                (self.account / flag).touch()
+        attachment = self.home / "attachment.txt"
+        attachment.write_text("attachment contents", encoding="utf-8")
+        commit = self.detach() if mode == "review" else None
+        request = Request(
+            id=id,
+            account=ACCOUNT,
+            mode=mode,
+            commit=commit,
+            brief=self.temp / "brief.md",
+            report=self.report,
+            repo=self.home / "repo",
+            worktree=self.worktree,
+            attachments=[attachment],
+        )
+        start(self.home, request, codex_thread=SESSION)
+
+    def member_running(self) -> None:
+        self.bench.wait_for(self.run_folder() / "progress.log", "member output")
+
+    def release(self) -> None:
+        (self.account / "hold").unlink(missing_ok=True)
+        # A stopped or abandoned run may already have been discarded.
+        with suppress(FileNotFoundError):
+            (self.run_folder() / "release").touch()
+
+    def run_folder(self) -> Path:
+        return _home.run_folder(self.bench.worker_home) / "remote" / json.loads(self.row()["launch"])["run_token"]
+
+
+@pytest.fixture(params=["standard", "contained", "ssh"])
+def placement(request: pytest.FixtureRequest) -> Placement:
+    if request.param == "standard":
+        return Standard(request.getfixturevalue("dispatch"))
+    if request.param == "contained":
+        return Contained(request.getfixturevalue("dispatch"), request.getfixturevalue("containers"))
+    return Ssh(request.getfixturevalue("ssh_bench"))
+
+
+def held_build(placement: Placement) -> None:
+    placement.admit("build", hold=True)
+    placement.member_running()
+
+
+def test_a_successful_build_returns_its_report_and_commit(placement: Placement) -> None:
+    placement.admit("build")
+    waited = placement.wait()
+    assert (waited.code, placement.row()["state"]) == (0, "done")
+    assert f"report: {placement.report} (present)" in waited.text
+    assert "legion collect" not in waited.text
+    assert placement.imported()
+    placement.assert_released()
+
+
+def test_a_failed_build_returns_evidence_and_no_commit(placement: Placement) -> None:
+    placement.admit("build", fail=True)
+    waited = placement.wait()
+    assert (waited.code, placement.row()["state"]) == (1, "failed")
+    assert f"report: {placement.report} (present)" in waited.text
+    assert "legion collect" not in waited.text
+    assert not placement.imported()
+    placement.assert_released()
+
+
+def test_a_stopped_build_returns_no_commit(placement: Placement) -> None:
+    held_build(placement)
+    _stop_event.raise_stop(placement.home)
+    try:
+        waited = placement.wait()
+    finally:
+        _stop_event.clear_stop(placement.home)
+        placement.release()
+    assert (waited.code, placement.row()["state"]) == (3, "stopped")
+    assert not placement.imported()
+    placement.assert_released()
+
+
+def test_a_review_returns_evidence_and_never_its_commits(placement: Placement) -> None:
+    placement.admit("review")
+    waited = placement.wait()
+    assert (waited.code, placement.row()["state"]) == (0, "done")
+    assert f"report: {placement.report} (present)" in waited.text
+    assert "checkout: unchanged" in waited.text
+    assert not placement.imported()
+    placement.assert_released("review")
+
+
+def test_a_lost_runner_keeps_the_target_until_the_result_is_collected(placement: Placement) -> None:
+    held_build(placement)
+    placement.kill_runner()
+    try:
+        waited = placement.wait()
+        assert (waited.code, placement.row()["state"]) == (4, "lost")
+        assert f"legion collect {ID}" in waited.text
+        placement.assert_held()
+        with pytest.raises(CollectError, match="still running") as active:
+            placement.collect()
+        assert active.value.exit_code == 5
+    finally:
+        placement.release()
+    placement.collect_when_sealed()
+    placement.assert_released()
+
+
+def test_a_late_collect_settles_the_run_like_the_runner_would(placement: Placement) -> None:
+    held_build(placement)
+    placement.kill_runner()
+    assert placement.wait().code == 4
+    placement.release()
+    assert placement.collect_when_sealed() == f"collected: dispatch {ID}"
+    assert placement.row()["state"] == "done"
+    assert placement.row()["session_id"] is None
+    assert placement.imported()
+    assert placement.collect() == f"skip: dispatch {ID} (already collected)"
+    placement.assert_released()
+
+
+def test_a_stop_racing_a_successful_seal_wins(placement: Placement) -> None:
+    held_build(placement)
+    repo = _home.resolve_directory(Path(json.loads(placement.row()["request"])["repo"]))
+    with _lease.guard(repo, timeout=30):
+        placement.release()
+        deadline = time.monotonic() + 60
+        while not placement.sealed():
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        _stop_event.raise_stop(placement.home)
+    try:
+        waited = placement.wait()
+    finally:
+        _stop_event.clear_stop(placement.home)
+    assert (waited.code, placement.row()["state"], placement.row()["exit_code"]) == (3, "stopped", 0)
+    assert f"report: {placement.report} (present)" in waited.text
+    assert not placement.imported()
+    placement.assert_released()
+
+
+def test_abandoning_an_unreachable_run_is_final_and_releases_the_target(placement: Placement) -> None:
+    held_build(placement)
+    placement.kill_runner()
+    placement.kill_supervisor()
+    try:
+        assert placement.wait().code == 4
+        assert placement.collect(abandon=True).startswith(f"abandoned: dispatch {ID}")
+    finally:
+        placement.release()
+    assert placement.row()["state"] == "lost"
+    assert placement.collect() == f"skip: dispatch {ID} (already abandoned)"
+    assert not placement.imported()
+    placement.assert_released()

@@ -8,4 +8,4 @@ If dispatch reports a lock mismatch, ask the owner to review what is in the host
 
 ## Qualify a custom image
 
-After the owner locks the recipe, use an authorized test bed with a released Legion build, a local Docker engine and a dedicated revocable guest account. Run a Contained build that checks the project tools and runs the project gate as the member. Run a second build with the same recipe to check reuse. Treat the SDK example as illustrative until it passes this live check.
+After the owner locks the recipe, use an authorized test bed with a released Legion build, a local Docker engine and a dedicated revocable guest account. Run a Contained build that checks the project tools and runs the project gate as the member. Run a second build with the same recipe to check reuse and reopen a collected session from the fresh checkout. Exercise concurrent runs on separate targets if the account will be shared. Treat the SDK example as illustrative until it passes this live check.

@@ -209,7 +209,6 @@ class ProjectSettings(SettingsModel):
     schema_uri: Optional[str] = Field(None, alias="$schema")
     schema_version: SchemaVersion
     security_level: Annotated[Optional[Literal["standard", "contained"]], Field(description="How members run: standard (default) on the host, contained in a container.")] = None
-    contained_idle_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False, description="Idle time in seconds before Legion removes a stopped Contained container.")] = 1800.0
 
 
 class ChannelState(SettingsModel):

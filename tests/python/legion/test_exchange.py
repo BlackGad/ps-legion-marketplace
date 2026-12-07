@@ -7,6 +7,7 @@ import sys
 import tarfile
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -14,13 +15,12 @@ from typing import IO
 
 import pytest
 from dispatch_fakes import reserve
-from test_contained_git import commit_result, git, stage
-from test_contained_git import worktree as worktree_fixture
+from test_target_git import commit_result, git, stage
+from test_target_git import worktree as worktree_fixture
 
 from legion.core import _exchange_archive, _stop_event
 from legion.services.dispatch import (
     _attachments,
-    _contained_git,
     _exchange,
     _journal,
 )
@@ -144,26 +144,24 @@ def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
     def receive(stream: IO[bytes]) -> None:
         calls.append("receive")
         stream.write(archive)
+        if calls == ["receive"]:
+            raise ConnectionError("interrupted during receive")
 
-    def record(result: _exchange.Result) -> bool:
-        assert result.metadata is not None
+    def record(outcome: _exchange.Outcome, stopped: bool) -> bool:
+        assert outcome.succeeded
+        assert not stopped
         calls.append("record")
-        return _journal.finish(tmp_path, id, os.getpid(), "done", exit_code=0, remote_cleanup=True)
+        return _journal.finish(tmp_path, id, os.getpid(), "done", exit_code=0, settlement_cleanup=True)
 
     def discard() -> None:
         calls.append("discard")
         if calls.count("discard") == 1:
             raise ConnectionError("discard reply lost")
 
-    def should_import(_result: _exchange.Result) -> bool:
-        if calls == ["receive"]:
-            raise ConnectionError("interrupted after reading")
-        return False
-
     def settle() -> str:
-        return settle_locked(tmp_path, id, receive=receive, should_import=should_import, record=record, discard=discard)
+        return settle_locked(tmp_path, id, receive=receive, record=record, discard=discard)
 
-    with pytest.raises(ConnectionError, match="interrupted after reading"):
+    with pytest.raises(ConnectionError, match="interrupted during receive"):
         settle()
     assert not list(dest.iterdir())
 
@@ -202,7 +200,7 @@ def test_settle_refuses_a_concurrent_attempt_before_accessing_the_result(tmp_pat
         raise ConnectionError("transfer interrupted")
 
     def settle() -> str:
-        return settle_locked(tmp_path, id, receive=receive, should_import=lambda _: False, record=lambda _: pytest.fail("recorded"), discard=lambda: pytest.fail("discarded"))
+        return settle_locked(tmp_path, id, receive=receive, record=lambda *_: pytest.fail("recorded"), discard=lambda: pytest.fail("discarded"))
 
     with ThreadPoolExecutor(max_workers=1) as executor:
         attempt = executor.submit(settle)
@@ -226,8 +224,8 @@ def test_build_settlement_refuses_an_interrupted_checkout_and_reuses_a_recorded_
     target, exchange, guest = stage(worktree)
     tip = commit_result(guest)
     bundle = exchange.out / "result.bundle"
-    git(guest, *_contained_git.result_bundle_args(target.commit, str(bundle)))
-    git(worktree, "fetch", "--no-write-fetch-head", str(bundle), _contained_git.RESULT_REF)
+    git(guest, *_exchange_archive.result_bundle_args(target.commit, str(bundle)))
+    git(worktree, "fetch", "--no-write-fetch-head", str(bundle), _exchange_archive.RESULT_REF)
 
     id = "test-result"
     streams = _exchange.stream_destinations(str(worktree / ".legion/temp/report.md.log"))
@@ -239,15 +237,15 @@ def test_build_settlement_refuses_an_interrupted_checkout_and_reuses_a_recorded_
     def receive(stream: IO[bytes]) -> None:
         stream.write(archive)
 
-    def record(_result: _exchange.Result) -> bool:
+    def record(_outcome: _exchange.Outcome, _stopped: bool) -> bool:
         assert git(worktree, "rev-parse", "HEAD") == tip
         attempts.append(True)
         if len(attempts) == 1:
             raise ConnectionError("interrupted before recording")
-        return _journal.finish(home, id, os.getpid(), "done", exit_code=0, remote_cleanup=True)
+        return _journal.finish(home, id, os.getpid(), "done", exit_code=0, settlement_cleanup=True)
 
     def settle() -> str:
-        return settle_locked(home, id, receive=receive, should_import=lambda _: True, record=record, discard=lambda: discards.append(True))
+        return settle_locked(home, id, receive=receive, record=record, discard=lambda: discards.append(True))
 
     # The old ref remains when the checkout write succeeds and its process dies before committing the ref.
     git(worktree, "read-tree", "-m", "-u", target.commit, tip)
@@ -341,6 +339,19 @@ def test_send_archive_stops_a_stalled_receiver(tmp_path: Path, transfer: tuple[P
         with pytest.raises(_exchange.AttachmentTransferStoppedError):
             _exchange.send_archive(tmp_path, LAUNCH_ID, [*command, "0", "0", "10"], archive, environment=os.environ, label="fixture input", idle_seconds=6)
         stopped.result()
+
+
+def test_send_archive_names_the_failed_transfer_and_keeps_only_the_reason_it_is_given(tmp_path: Path, transfer: tuple[Path, Path, list[str]]) -> None:
+    source, _, _ = transfer
+    command = [sys.executable, "-I", "-c", "import sys; sys.stderr.write('private-path'); sys.exit(3)"]
+
+    def failure(explain: Callable[[int, bytes], str | None] | None) -> str:
+        with source.open("rb") as archive, pytest.raises(_attachments.AttachmentError) as raised:
+            _exchange.send_archive(tmp_path, LAUNCH_ID, command, archive, environment=os.environ, label="fixture input", explain=explain)
+        return str(raised.value)
+
+    assert failure(None) == "Could not send fixture input."
+    assert failure(lambda code, _stderr: "cannot connect" if code == 3 else None) == "Could not send fixture input: cannot connect."
 
 
 @pytest.mark.parametrize(("reads", "idle", "finish"), [(0, 1.5, 5), (4, 5, 0.5)])
