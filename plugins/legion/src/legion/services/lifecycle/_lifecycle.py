@@ -421,7 +421,7 @@ def _command_step(
 
 def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, yes: bool, source: str | None, legion: str = "legion", approval: str | None = None) -> int:
     errors = (*ERRORS, WorkerError, SecurityError, ValueError)
-    options = f" --source {_accounts.owner_shell_literal(source)}" if source is not None else ""
+    options = f" --source {_generated.owner_shell_literal(source)}" if source is not None else ""
     worker_flag = f" --worker {worker}" if worker != "local" or account is not None else ""
     retry = f"{legion} add {tool_id}" + (f" --id {account}" if account is not None else "") + worker_flag + options
     changes = Plan("add")
@@ -529,7 +529,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
             other.id != account and placement(other) != "ssh" and same_path(resolve_directory(folder), resolve_directory(_targets.account_folder(home, other))) for other in settings.agents
         ):
             raise LifecycleError(f"account {account} shares {folder}; choose an account with a dedicated folder.")
-        steps = _profile_steps(home, agent, entry, origin, [], offer_install=True, needs_plugin=_profile_plugin_copy(home, agent, entry) is None)
+        prepare = None
         if existing is None or not folder.is_dir():
 
             def prepare_local() -> None:
@@ -537,9 +537,8 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
                 folder.mkdir(parents=True, exist_ok=True)
 
             action = f"Create account folder {folder}" + (f" and {record}" if existing is None else "") + "."
-            position = int(bool(steps and steps[0].target == tool.id))
-            steps.insert(position, Step(action, account, folder, partial(record_account, prepare_local)))
-        changes.steps.extend(steps)
+            prepare = Step(action, account, folder, partial(record_account, prepare_local))
+        changes.steps.extend(_profile_steps(home, agent, entry, origin, [], offer_install=True, needs_plugin=_profile_plugin_copy(home, agent, entry) is None, prepare=prepare))
         _knowledge_steps(changes, home, catalog.tools, [agent], catalog.wiki, settings.knowledge_enabled, only_changes=True, include_hub=False)
 
     if not changes.steps:
@@ -699,6 +698,7 @@ def _profile_steps(
     offer_install: bool,
     needs_plugin: bool,
     notices: list[str] | None = None,
+    prepare: Step | None = None,
 ) -> list[Step]:
     folder = _targets.account_folder(home, agent)
     command = _targets.account_command(home, entry, agent.command)
@@ -706,6 +706,8 @@ def _profile_steps(
     if command is None and agent.command is None and offer_install:
         hints = ", ".join(_tool_install.install_hints(entry.id, _tool_install.current_platform()))
         steps.append(Step(f"Install {entry.id} ({hints})", entry.id, home, partial(_install_cli, home, entry)))
+    if prepare is not None:
+        steps.append(prepare)
     tool = _accounts.get_tool(agent.tool)
     needs_rules, missing_settings = _pending_account_settings(folder, tool)
     actions: list[str] = []

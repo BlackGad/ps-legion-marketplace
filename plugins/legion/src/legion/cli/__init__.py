@@ -892,7 +892,7 @@ def add(
     if provider is None:
         if endpoint or deployments or default_model or aliases or standard or list_only:
             raise click.UsageError("Foundry options require --provider foundry")
-        from legion.services.accounts._accounts import owner_shell_literal
+        from legion.core._generated import owner_shell_literal
         from legion.services.lifecycle._lifecycle import add_account
 
         legion = f"legion --home {owner_shell_literal(str(context.obj))}" if context.obj is not None else "legion"

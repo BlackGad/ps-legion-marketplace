@@ -8,6 +8,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from legion.core import _exchange_archive, _home, _settings_io
+from legion.core._generated import owner_shell_literal
 from legion.core._run import display_command
 from legion.core._settings_models import (
     PersonalisationSettings,
@@ -167,8 +168,6 @@ def remove(home: Path, worker: str) -> list[str]:
 
 
 def signin_command(home: Path, worker: str, account: str) -> str:
-    from legion.services.accounts._accounts import owner_shell_literal
-
     command = "legion"
     if not _home.same_path(_home.full_path(home), Path.home()):
         command += f" --home {owner_shell_literal(str(home))}"

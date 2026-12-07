@@ -131,10 +131,10 @@ class Worker(SettingsModel):
     identity: str = Field(pattern=r"^[0-9a-f]{32}$", description="Random ID that worker setup created on the worker. A different ID is refused.")
 
 
-_HOST_WORKERS = ("local", "container")
-_REMOTE_REFUSED = ("config_dir", "provider", "command")
-_CONTAINER_REFUSED = ("provider", "command")
-REMOTE_TOOLS = ("claude", "codex")
+_HOST_WORKERS = ["local", "container"]
+_REMOTE_REFUSED = ["config_dir", "provider", "command"]
+_CONTAINER_REFUSED = ["provider", "command"]
+REMOTE_TOOLS = ["claude", "codex"]
 Placement = Literal["local", "container", "ssh"]
 
 

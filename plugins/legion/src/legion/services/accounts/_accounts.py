@@ -11,7 +11,7 @@ from typing import Optional
 from legion.core import _settings_io
 from legion.core._apply import Plan, Say, Step
 from legion.services.accounts import _launchers
-from legion.core._generated import shell_literal
+from legion.core._generated import owner_shell_literal, shell_literal
 from legion.core._home import (
     full_path,
     home_path,
@@ -107,11 +107,6 @@ def _stored_command(command: Optional[Path], tool: ToolDescriptor) -> Optional[s
 
 
 # The command the owner runs once to log in: the account's tool started on its own folder, without legion.
-# Windows shows PowerShell, whose single-quoted text doubles a quote; other systems show a POSIX shell.
-def owner_shell_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'" if sys.platform == "win32" else shell_literal(value)
-
-
 def login_command(tool: ToolDescriptor, folder: Path, command: Optional[str], home: Path) -> str:
     program = str(full_path(home_path(command, home))) if command is not None else tool.command
     if sys.platform == "win32":

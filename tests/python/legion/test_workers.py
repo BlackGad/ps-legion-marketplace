@@ -15,7 +15,7 @@ from ssh_fake import Workers, windows_executable
 
 from legion.cli import main
 from legion.core import _home, _settings_io
-from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.core._settings_models import Agent, PersonalisationSettings, ssh_selector
 from legion.services.accounts import _accounts, _remove
 from legion.services.workers import (
     Failure,
@@ -78,10 +78,10 @@ def stored(home: Path) -> PersonalisationSettings:
     return _settings_io.load(home)
 
 
-def record(home: Path, *, accounts: tuple[tuple[str, str], ...] = (), identity: str = IDENTITY, alias: str = "build-box") -> None:
+def record(home: Path, *, account_ids: list[str] | None = None, identity: str = IDENTITY, alias: str = "build-box") -> None:
     settings = {
         "schemaVersion": 1,
-        "agents": [{"id": name, "tool": "claude", "worker": worker} for name, worker in accounts],
+        "agents": [{"id": name, "tool": "claude", "worker": ssh_selector(alias)} for name in account_ids or []],
         "channels": [],
         "workers": [{"id": alias, "identity": identity}],
     }
@@ -204,7 +204,7 @@ def test_remove_changes_the_record_only_and_repeats_as_a_skip(home: Path, transp
 
 
 def test_remove_is_refused_while_accounts_are_placed_there(home: Path) -> None:
-    record(home, accounts=(("claude-remote", "build-box"), ("claude-other", "build-box")))
+    record(home, account_ids=["claude-remote", "claude-other"])
     with pytest.raises(WorkerError) as refusal:
         _setup.remove(home, "build-box")
     assert str(refusal.value) == "worker build-box still has accounts: claude-remote, claude-other; remove them first."
@@ -238,7 +238,7 @@ def test_add_remote_plans_adopts_and_repeats(home: Path, transport: Transport) -
 
 @pytest.mark.parametrize("recorded", [False, True])
 def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Transport, recorded: bool) -> None:
-    record(home, accounts=(("claude-remote", "build-box"),) if recorded else ())
+    record(home, account_ids=["claude-remote"] if recorded else None)
     transport.reply(hello=hello(IDENTITY), account=account("absent", None), account_add=Reply(0, b"added", None))
     preview = ssh_add(home)
     assert preview.exit_code == 0, preview.output
@@ -255,7 +255,7 @@ def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Tran
 @pytest.mark.parametrize("recorded", [False, True])
 @pytest.mark.parametrize("answer", [account("ok", "codex"), account("mismatch", "claude"), account("mismatch", None)])
 def test_add_remote_refuses_an_account_that_is_not_a_stock_account_of_the_tool(home: Path, transport: Transport, answer: Reply, recorded: bool) -> None:
-    record(home, accounts=(("claude-remote", "build-box"),) if recorded else ())
+    record(home, account_ids=["claude-remote"] if recorded else None)
     transport.reply(hello=hello(IDENTITY), account=answer)
     refusal = ssh_add(home, "claude-remote", "--yes")
     assert refusal.exit_code == 1
@@ -326,7 +326,7 @@ def test_add_qualified_ssh_alias_uses_the_alias_for_transport(home: Path, transp
 
 
 def test_signin_refuses_a_changed_identity_before_the_program_opens(home: Path, transport: Transport) -> None:
-    record(home, accounts=(("claude-remote", "build-box"),))
+    record(home, account_ids=["claude-remote"])
     transport.reply(account=Reply(2, b"worker identity does not match", None))
     with pytest.raises(WorkerError, match="now reaches a different machine or login"):
         _setup.signin(home, "build-box", "claude-remote")
@@ -335,7 +335,7 @@ def test_signin_refuses_a_changed_identity_before_the_program_opens(home: Path, 
 
 def test_signin_retry_keeps_the_selected_home(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     selected_home = home / "another home"
-    record(selected_home, accounts=(("claude-remote", "build-box"),))
+    record(selected_home, account_ids=["claude-remote"])
     transport.reply(account=account("ok"))
     monkeypatch.setattr(_setup, "connect", lambda *_args, **_kwargs: Call(["fixture-ssh"], {}))
     monkeypatch.setattr(subprocess, "run", lambda command, **_kwargs: subprocess.CompletedProcess(command, 7))
@@ -346,7 +346,7 @@ def test_signin_retry_keeps_the_selected_home(home: Path, transport: Transport, 
 
 @pytest.mark.parametrize("answer", [account("absent", None), account("ok", "codex"), account("mismatch", "claude")])
 def test_signin_refuses_accounts_that_are_not_remote_or_not_ready(home: Path, transport: Transport, answer: Reply) -> None:
-    record(home, accounts=(("claude-remote", "build-box"),))
+    record(home, account_ids=["claude-remote"])
     save_settings(home, stored(home).model_copy(update={"agents": [*stored(home).agents, Agent.model_validate({"id": "claude-a", "tool": "claude", "configDir": str(home / "a")})]}))
     with pytest.raises(WorkerError, match=re.escape("account claude-a runs on this machine; sign in with the tool's own login.")):
         _setup.signin(home, "build-box", "claude-a")
@@ -374,7 +374,7 @@ def test_removing_a_container_account_keeps_its_folder_without_ssh(home: Path, t
 
 def test_removing_enrollment_distinguishes_container_from_qualified_ssh_alias(home: Path, transport: Transport) -> None:
     transport.alias = "container"
-    record(home, alias="container", accounts=(("claude-remote", "ssh:container"),))
+    record(home, alias="container", account_ids=["claude-remote"])
     box = Agent.model_validate({"id": "claude-box", "tool": "claude", "configDir": str(home / "box"), "worker": "container"})
     settings = stored(home)
     settings.agents.append(box)
@@ -389,7 +389,7 @@ def test_removing_enrollment_distinguishes_container_from_qualified_ssh_alias(ho
 
 
 def test_removing_a_remote_account_asks_the_worker_then_forgets_it(home: Path, transport: Transport) -> None:
-    record(home, accounts=(("claude-remote", "build-box"),))
+    record(home, account_ids=["claude-remote"])
     transport.reply(account_remove=Reply(0, b"removed", None))
     assert _remove.remove(home, "claude-remote") == ["Config folder kept on worker build-box."]
     assert stored(home).agents == []
@@ -407,7 +407,7 @@ def test_removing_a_remote_account_asks_the_worker_then_forgets_it(home: Path, t
     ],
 )
 def test_remove_keeps_the_local_record_when_the_worker_refuses(home: Path, transport: Transport, reply: Reply, message: str) -> None:
-    record(home, accounts=(("claude-remote", "build-box"),))
+    record(home, account_ids=["claude-remote"])
     transport.reply(account_remove=reply)
     with pytest.raises(_accounts.AccountError, match=message):
         _remove.remove(home, "claude-remote")
@@ -415,7 +415,7 @@ def test_remove_keeps_the_local_record_when_the_worker_refuses(home: Path, trans
 
 
 def test_remove_holds_the_writer_lock_during_the_bounded_call(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    record(home, accounts=(("claude-remote", "build-box"),))
+    record(home, account_ids=["claude-remote"])
     lock = FileLock(str(_home.settings_path(home).resolve()) + ".lock", timeout=0)
 
     def run(worker: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
@@ -433,14 +433,14 @@ def test_remove_holds_the_writer_lock_during_the_bounded_call(home: Path, monkey
 
 @pytest.mark.parametrize("failure", ["cannot connect", "host key not trusted", "ssh failed"])
 def test_removing_a_remote_account_on_an_unreachable_worker_keeps_the_worker_side(home: Path, transport: Transport, failure: Failure) -> None:
-    record(home, accounts=(("claude-remote", "build-box"),))
+    record(home, account_ids=["claude-remote"])
     transport.reply(account_remove=Reply(255, b"", failure))
     assert _remove.remove(home, "claude-remote") == ["account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."]
     assert stored(home).agents == []
 
 
 def test_removing_a_remote_account_is_refused_while_runs_are_unsettled(home: Path, transport: Transport) -> None:
-    record(home, accounts=(("claude-remote", "build-box"),))
+    record(home, account_ids=["claude-remote"])
     assert reserve(home, "first", account="claude-remote", launch={"worker": "build-box", "remote": "pending"})
     assert reserve(home, "second", account="claude-remote", launch={"worker": "build-box", "remote": "cleanup"})
     with pytest.raises(_accounts.AccountError) as refusal:
@@ -451,7 +451,7 @@ def test_removing_a_remote_account_is_refused_while_runs_are_unsettled(home: Pat
 
 
 def test_a_remote_account_cannot_be_renamed_or_taken_over_by_a_local_add(home: Path) -> None:
-    record(home, accounts=(("claude-remote", "build-box"),))
+    record(home, account_ids=["claude-remote"])
     with pytest.raises(_accounts.AccountError, match=re.escape("remote accounts cannot be renamed yet; remove and add it again.")):
         _accounts.rename(home, "claude-remote", "claude-renamed")
     with pytest.raises(_accounts.AccountError, match="account 'claude-remote' already exists"):
