@@ -94,7 +94,10 @@ def test_claude_reads_each_selected_login_and_each_response(tmp_path: Path, endp
                     "five_hour": {"utilization": 11, "resets_at": reset.isoformat()},
                     "seven_day": None,
                     "seven_day_sonnet": {"utilization": 100, "resets_at": reset.isoformat()},
-                    "limits": [{"kind": "session", "group": "model", "model": "claude-sonnet", "percent": 100, "resets_at": reset.isoformat()}],
+                    "limits": [
+                        {"kind": "session", "group": "model", "model": "claude-sonnet", "percent": 100, "resets_at": reset.isoformat()},
+                        {"kind": "sk-fixture-secret", "group": "person@example.test", "model": "/private/home", "percent": 33, "resets_at": "raw server body"},
+                    ],
                     "ignored": "fixture-a",
                 },
             ),
@@ -110,6 +113,7 @@ def test_claude_reads_each_selected_login_and_each_response(tmp_path: Path, endp
         ("seven_day", None, "unknown", None),
         ("seven_day_sonnet", None, "100%", reset),
         ("session", "model/claude-sonnet", "100%", reset),
+        ("window 5", None, "33%", None),
     ]
     assert initial.blocks == {"sonnet": reset, "claude-sonnet": reset}
     assert probe("claude", first, tmp_path, time.monotonic() + 5).rows[0].used == "22%"

@@ -25,6 +25,13 @@ ARGUMENTS = {
 AUTH_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_", "CODEX_", "OPENAI_", "COPILOT_", "GH_", "GITHUB_", "AZURE_OPENAI_")
 AMBIENT_HOOKS = {"BASH_ENV", "ENV", "NODE_OPTIONS", "GIT_DIR", "GIT_WORK_TREE", "GIT_ASKPASS", "SSH_ASKPASS", "CLAUDE_ENV_FILE"}
 
+# Provider fields can contain arbitrary text. Only recognized names become display labels.
+CODEX_BUCKET = re.compile(r"codex|fast|gpt[-_][0-9]{1,2}(?:[._][0-9]{1,2})?(?:[-_](?:codex|mini|nano|pro|spark)){0,3}")
+COPILOT_BUDGETS = {"chat", "completions", "premium_interactions", "session", "weekly"}
+CLAUDE_WINDOWS = {"five_hour", "seven_day", "seven_day_sonnet", "seven_day_opus", "seven_day_oauth_apps", "seven_day_cowork", "session", "weekly", "daily"}
+CLAUDE_GROUPS = {"account", "model", "organization", "subscription", "workspace"}
+CLAUDE_MODEL = re.compile(r"(?:claude-)?(?:opus|sonnet|haiku)(?:-[0-9]{1,2}){0,2}(?:-[0-9]{8})?")
+
 
 @dataclass(frozen=True)
 class Measurement:
@@ -154,10 +161,11 @@ def _codex(pipe: Stdio) -> Measurement:
     buckets = _object(data.get("rateLimitsByLimitId")) or {"": data.get("rateLimits")}
     rows = []
     blocks: dict[str | None, datetime] = {}
-    for key, value in buckets.items():
+    for index, (key, value) in enumerate(buckets.items(), 1):
         bucket = _object(value)
         limit_id = key or bucket.get("limitId")
         model = limit_id if isinstance(limit_id, str) else None
+        label = model if model is None or CODEX_BUCKET.fullmatch(model) else f"bucket {index}"
         for name in ("primary", "secondary"):
             window = _object(bucket.get(name))
             if not window:
@@ -166,7 +174,7 @@ def _codex(pipe: Stdio) -> Measurement:
             duration = window.get("windowDurationMins")
             minutes = duration if isinstance(duration, int) and not isinstance(duration, bool) and duration > 0 else None
             row = _row(_window_name(minutes, name), used, window.get("resetsAt")).model_copy(
-                update={"limit_id": model, "window_role": name, "window_minutes": minutes},
+                update={"limit_id": label, "window_role": name, "window_minutes": minutes},
             )
             rows.append(row)
             if used == 100 and (limit_id is None or model):
@@ -228,7 +236,7 @@ def _copilot_measurement(data: dict[str, object], requested_at: float, checked_a
     provider_quotas = data.get("providerQuotas")
     # Copilot serializes refresh timestamps to milliseconds.
     refresh_start = math.floor(requested_at * 1000) / 1000
-    for value in provider_quotas if isinstance(provider_quotas, list) else []:
+    for index, value in enumerate(provider_quotas if isinstance(provider_quotas, list) else [], 1):
         quota = _object(value)
         observed = _instant(quota.get("observedAt"))
         if (
@@ -246,7 +254,8 @@ def _copilot_measurement(data: dict[str, object], requested_at: float, checked_a
         if quota.get("quantityKind") != "authoritative_budget" or quota.get("unit") not in ("requests", "ai_credits", "tokens"):
             continue
         snapshot = _object(snapshots.get(name)) if compatibility_key == name else {}
-        row, block = _copilot_budget(name, _object(quota.get("budgetMetadata")), snapshot)
+        label = name if name in COPILOT_BUDGETS else f"budget {index}"
+        row, block = _copilot_budget(label, _object(quota.get("budgetMetadata")), snapshot)
         rows.append(row)
         if block:
             _keep_block(blocks, None, row.reset_at)
@@ -309,19 +318,24 @@ def _claude(data: dict[str, object]) -> Measurement:
     checked_at = time.time()
     rows = []
     blocks: dict[str | None, datetime] = {}
-    for value in windows:
+    for index, value in enumerate(windows, 1):
         window = _object(value)
         name = window.get("name")
         if not isinstance(name, str):
             raise ProbeError("check failed")
+        label = name if name in CLAUDE_WINDOWS else f"window {index}"
         used = _percent(window.get("percent"))
-        scope = window.get("scope")
-        row = _row(name, used, window.get("reset_at")).model_copy(update={"limit_id": scope})
+        group = window.get("group")
+        model = window.get("model")
+        valid_group = group if isinstance(group, str) and group in CLAUDE_GROUPS else None
+        valid_model = model if isinstance(model, str) and CLAUDE_MODEL.fullmatch(model) else None
+        scope = "/".join(part for part in (valid_group, valid_model) if part) or None
+        row = _row(label, used, window.get("reset_at")).model_copy(update={"limit_id": scope})
         rows.append(row)
         if used == 100:
             if window.get("account_wide") is True:
                 _keep_block(blocks, None, row.reset_at)
-            elif isinstance(model := window.get("model"), str) and model:
+            elif isinstance(model, str) and model:
                 _keep_block(blocks, model, row.reset_at)
     return Measurement(rows, checked_at, blocks)
 

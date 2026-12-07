@@ -375,6 +375,28 @@ def test_codex_changes_only_the_bucket_returned_by_each_call(bench: Bench) -> No
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("tool", ["codex", "copilot"])
+def test_successful_limits_rows_keep_private_diagnostics_out_of_output(bench: Bench, capsys: pytest.CaptureFixture[str], tool: str) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    private = ("sk-fixture-secret", "person@example.test", "/private/home", "raw server body")
+    if tool == "codex":
+        buckets = {name: {"primary": {"usedPercent": 20}} for name in private}
+        bench.metadata(tool, codex_replies({"result": {"rateLimitsByLimitId": buckets}}))
+    else:
+        bench.metadata(tool, copilot_replies([copilot_quota(private[0], budgetMetadata={"entitlement": 100, "remainingPercentage": 80})]))
+    args = ["--home", str(bench.home), "limits", "--id", f"{tool}-a"]
+    assert run(args) == 0
+    text_output = capsys.readouterr()
+    assert run([*args, "--json"]) == 0
+    json_output = capsys.readouterr()
+    for diagnostic in private:
+        assert diagnostic not in text_output.out + text_output.err + json_output.out + json_output.err
+    [result] = json.loads(json_output.out)
+    assert result["state"] == "current"
+    assert [row["left"] for row in result["rows"]] == ["80%"] * (4 if tool == "codex" else 1)
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("entitlement", "overage", "permitted", "remaining", "estimated", "blocked", "status"),
     [
