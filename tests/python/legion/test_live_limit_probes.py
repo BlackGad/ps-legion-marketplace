@@ -137,10 +137,8 @@ def test_claude_reads_each_selected_login_and_each_response(tmp_path: Path, endp
     assert before <= initial.observed_at <= time.time()
     assert [(row.window, row.limit_id, row.used, row.reset_at) for row in initial.rows] == [
         ("five_hour", None, "11%", reset),
-        ("seven_day", None, "unknown", None),
         ("seven_day_sonnet", None, "100%", reset),
         ("session", "model/claude-sonnet", "100%", reset),
-        ("window 5", None, "33%", None),
     ]
     assert initial.blocks == {"sonnet": reset, "claude-sonnet": reset}
     assert claude_read(first).rows[0].used == "22%"
@@ -157,6 +155,70 @@ def test_claude_exhausted_account_limit_row_blocks_every_model(tmp_path: Path, e
     responses.append(Response(200, {"limits": [{"kind": "session", "group": "account", "percent": 100, "resets_at": reset.isoformat()}]}))
 
     assert claude_read(account).blocks == {None: reset}
+
+
+def test_claude_omits_empty_windows_and_merges_account_aliases(tmp_path: Path, endpoint: tuple[list[Response | OSError], list[tuple[str, str]]]) -> None:
+    responses, _ = endpoint
+    account = claude_account(tmp_path / "a", "fixture-a")
+    session_reset = datetime.now(UTC) + timedelta(hours=1)
+    weekly_reset = session_reset + timedelta(days=2)
+    responses.append(
+        Response(
+            200,
+            {
+                "five_hour": {"utilization": 11, "resets_at": session_reset.isoformat()},
+                "seven_day": {"utilization": 22, "resets_at": weekly_reset.isoformat()},
+                "seven_day_oauth_apps": None,
+                "seven_day_opus": None,
+                "seven_day_sonnet": {},
+                "seven_day_cowork": {"utilization": None, "resets_at": None},
+                "limits": [
+                    None,
+                    {"kind": "daily_cowork", "group": "account", "percent": None, "resets_at": None},
+                    {"kind": "weekly_apps", "group": "account"},
+                    {"kind": "session", "group": "session", "percent": 11, "resets_at": session_reset.isoformat()},
+                    {"kind": "weekly", "percent": 22, "resets_at": weekly_reset.isoformat()},
+                    {"kind": "weekly_all", "group": "weekly", "percent": 22, "resets_at": weekly_reset.isoformat()},
+                ],
+            },
+        )
+    )
+
+    assert [(row.window, row.used, row.reset_at) for row in claude_read(account).rows] == [
+        ("five_hour", "11%", session_reset),
+        ("seven_day", "22%", weekly_reset),
+    ]
+
+
+def test_claude_keeps_named_windows_with_different_scopes_and_unreadable_values(tmp_path: Path, endpoint: tuple[list[Response | OSError], list[tuple[str, str]]]) -> None:
+    responses, _ = endpoint
+    account = claude_account(tmp_path / "a", "fixture-a")
+    reset = datetime.now(UTC) + timedelta(days=2)
+    responses.append(
+        Response(
+            200,
+            {
+                "seven_day": {"utilization": 22},
+                "seven_day_fable": {"utilization": "unreadable", "resets_at": reset.isoformat()},
+                "limits": [
+                    {"kind": "weekly", "group": "model", "model": "claude-sonnet", "percent": 30},
+                    {"kind": "weekly", "group": "weekly", "scope": {"surface": {"display_name": "OAuth Apps"}}, "percent": 35},
+                    {"kind": "extended_weekly", "group": "workspace", "resets_at": reset.isoformat()},
+                    {"kind": "daily_tools", "percent": 42},
+                    {"kind": "weekly", "group": "account", "resets_at": reset.isoformat()},
+                ],
+            },
+        )
+    )
+
+    assert [(row.window, row.limit_id, row.used, row.reset_at) for row in claude_read(account).rows] == [
+        ("seven_day", None, "22%", reset),
+        ("seven_day_fable", None, "unknown", reset),
+        ("weekly", "model/claude-sonnet", "30%", None),
+        ("weekly", "weekly/oauth-apps", "35%", None),
+        ("extended_weekly", "workspace", "unknown", reset),
+        ("daily_tools", None, "42%", None),
+    ]
 
 
 @pytest.mark.parametrize(

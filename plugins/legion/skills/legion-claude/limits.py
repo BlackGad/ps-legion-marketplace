@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from legion.services.limits._models import LimitRow
     from legion.services.limits.limit_probes._shared import Measurement
     from legion.services.limits.limit_probes._stdio import Stdio
 
@@ -49,7 +50,12 @@ def _credentials(config: str, deadline: float) -> object:
 
 
 def _id(value: object) -> str | None:
-    return value if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", value) else None
+    return value if isinstance(value, str) and not value.lower().startswith("sk-") and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", value) else None
+
+
+def _scope_name(details: dict[str, object]) -> str | None:
+    name = details.get("display_name")
+    return _id(name.lower().replace(" ", "-")) if isinstance(name, str) else None
 
 
 def _request(token: str, deadline: float) -> dict[str, object]:
@@ -114,8 +120,9 @@ def read_usage(config: str, deadline: float) -> dict[str, object]:
     return _request(token, deadline)
 
 
-CLAUDE_WINDOWS = {"five_hour", "seven_day", "seven_day_sonnet", "seven_day_opus", "seven_day_oauth_apps", "seven_day_cowork", "session", "weekly", "weekly_scoped", "daily"}
-CLAUDE_GROUPS = {"account", "model", "organization", "subscription", "weekly", "workspace"}
+WINDOW_ALIASES = {"session": "five_hour", "weekly": "seven_day", "weekly_all": "seven_day"}
+WINDOW_GROUPS = {"five_hour": "session", "seven_day": "weekly"}
+CLAUDE_GROUPS = {"account", "model", "organization", "session", "subscription", "weekly", "workspace"}
 CLAUDE_MODEL = re.compile(r"(?:claude-)?(?:opus|sonnet|haiku|fable)(?:-[0-9]{1,2}){0,2}(?:-[0-9]{8})?")
 
 
@@ -150,27 +157,27 @@ def measurement(data: dict[str, object]) -> Measurement:
 
     usage = _usage(data)
     checked_at = time.time()
-    rows = []
-    blocks: dict[str | None, datetime] = {}
-    seen: set[tuple[str, str | None, str | None]] = set()
+    windows: dict[tuple[str, str | None, str | None, str | None], tuple[LimitRow, int | Decimal | None, bool]] = {}
 
-    def add(name: str, used_value: object, reset: object, *, group: str | None = None, model: str | None = None, account_wide: bool = False) -> None:
-        key = (name, None if group == "account" and model is None else group, model)
-        if key in seen:
+    def add(name: str, used_value: object, reset: object, *, group: str | None = None, model: str | None = None, surface: str | None = None, account_wide: bool = False) -> None:
+        if used_value is None and reset is None:
             return
-        seen.add(key)
-        label = name if name in CLAUDE_WINDOWS else f"window {len(rows) + 1}"
+        kind = WINDOW_ALIASES.get(name, name)
+        # The provider's session and weekly groups can describe the period, without adding scope.
+        scope_group = None if model is None and surface is None and group in ("account", WINDOW_GROUPS.get(kind)) else group
+        key = (kind, scope_group, model, surface)
         valid_group = group if group in CLAUDE_GROUPS else None
         valid_model = model if model and CLAUDE_MODEL.fullmatch(model) else None
-        scope = "/".join(part for part in (valid_group, valid_model) if part) or None
+        scope = "/".join(part for part in (valid_group, valid_model, surface) if part) or None
         used = percent(used_value)
-        row = row_for(label, used, reset if isinstance(reset, str) else None).model_copy(update={"limit_id": scope})
-        rows.append(row)
-        if used == 100:
-            if account_wide:
-                keep_block(blocks, None, row.reset_at)
-            elif scoped_model := model or {"seven_day_sonnet": "sonnet", "seven_day_opus": "opus"}.get(name):
-                keep_block(blocks, scoped_model, row.reset_at)
+        row = row_for(name, used, reset if isinstance(reset, str) else None).model_copy(update={"limit_id": scope})
+        if key in windows:
+            first, first_used, first_account_wide = windows[key]
+            # Top-level windows are read first. A duplicate can supply missing fields.
+            row = first.model_copy(update={"used": first.used if first_used is not None else row.used, "reset_at": first.reset_at or row.reset_at})
+            used = first_used if first_used is not None else used
+            account_wide = first_account_wide or account_wide
+        windows[key] = row, used, account_wide
 
     for name, value in usage.items():
         if re.fullmatch(r"(?:five_hour|seven_day)(?:_[a-z0-9_]{1,40})?", name):
@@ -182,16 +189,23 @@ def measurement(data: dict[str, object]) -> Measurement:
         for value in limits:
             window = object_fields(value)
             if kind := _id(window.get("kind")):
-                model = _id(window.get("model", window.get("model_scope")))
-                if model is None:
-                    details = object_fields(object_fields(window.get("scope")).get("model"))
-                    display_name = details.get("display_name")
-                    if isinstance(display_name, str):
-                        model = _id(display_name.lower().replace(" ", "-"))
+                row_scope = object_fields(window.get("scope"))
+                model = _id(window.get("model") or window.get("model_scope")) or _scope_name(object_fields(row_scope.get("model")))
+                surface = _scope_name(object_fields(row_scope.get("surface")))
                 group = _id(window.get("group"))
-                add(kind, window.get("percent"), window.get("resets_at"), group=group, model=model, account_wide=group == "account" and model is None)
-    if not rows:
+                account_wide = group == "account" and model is None and surface is None
+                add(kind, window.get("percent"), window.get("resets_at"), group=group, model=model, surface=surface, account_wide=account_wide)
+    if not windows:
         raise ProbeError("no limit readout")
+    rows = []
+    blocks: dict[str | None, datetime] = {}
+    for (name, _, model, _), (row, used, account_wide) in windows.items():
+        rows.append(row)
+        if used != 100:
+            continue
+        block_scope = None if account_wide else model or {"seven_day_sonnet": "sonnet", "seven_day_opus": "opus"}.get(name)
+        if account_wide or block_scope is not None:
+            keep_block(blocks, block_scope, row.reset_at)
     return Measurement(rows, checked_at, blocks)
 
 

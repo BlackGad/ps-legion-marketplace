@@ -318,9 +318,9 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_no_saved_evidence(bench: B
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("signal", "reason"),
-    [("expired", "account login expired"), ("unauthorized", "check unauthorized"), ("offline", "check offline"), ("null-windows", None)],
+    [("expired", "account login expired"), ("unauthorized", "check unauthorized"), ("offline", "check offline"), ("null-windows", "no limit readout")],
 )
-def test_worker_reports_current_claude_failure_or_empty_windows(bench: Bench, signal: str, reason: str | None) -> None:
+def test_worker_reports_current_claude_failure_or_empty_windows(bench: Bench, signal: str, reason: str) -> None:
     account = bench.worker_home / ".legion/agents" / ACCOUNT
     if signal == "expired":
         auth = {"claudeAiOauth": {"accessToken": "worker-fixture", "expiresAt": 1}}
@@ -331,10 +331,7 @@ def test_worker_reports_current_claude_failure_or_empty_windows(bench: Bench, si
     assert result.exit_code == 0, result.output
     (reading,) = json.loads(result.stdout)
     assert (reading["state"], reading["reason"]) == ("unknown", reason)
-    assert all(row["left"] == "unknown" for row in reading["rows"])
-    if signal == "null-windows":
-        assert [row["window"] for row in reading["rows"]] == ["five_hour", "seven_day"]
-        assert reading["observed_at"] is not None
+    assert [(row["window"], row["left"]) for row in reading["rows"]] == [("-", "unknown")]
     assert "worker-fixture" not in result.output
     assert "private diagnostic" not in result.output
     assert bench.verbs() == ["probe"]
