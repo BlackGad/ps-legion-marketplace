@@ -37,7 +37,7 @@ from legion.services.foundry._az import AzAccessToken
 
 RUNNER = "import sys; from legion import cli as _cli; _cli.main(sys.argv[1:], prog_name='legion')"
 ENDPOINT = "https://res-a.cognitiveservices.azure.com"
-TRANSFER_STOP = "legion: stopped for a Guardian transfer; it continues from the handoff where it wakes"
+UPDATE_STOP = "legion: stopped for an update; continue from the handoff afterwards"
 
 
 def save_agents(home: Path, *agents: Agent) -> None:
@@ -58,28 +58,27 @@ def guardian_launch(repo: Path, account: str, arguments: list[str]) -> Launch:
 
 @pytest.mark.parametrize("before_receivers", [True, False], ids=["before_receivers", "between_receivers_and_popen"])
 @pytest.mark.integration
-def test_transfer_stop_before_spawn(tmp_path: Path, capfd: pytest.CaptureFixture[str], before_receivers: bool) -> None:
+def test_global_stop_before_guardian_spawn(tmp_path: Path, capfd: pytest.CaptureFixture[str], before_receivers: bool) -> None:
     record = tmp_path / "started.json"
     tool = recording_cli(tmp_path / "bin", record)
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", str(tool)))
     launch_id = "a" * 32
-    marker = _home.run_folder(tmp_path) / f"{launch_id}.stop"
     publish_launch(launch_path(tmp_path, launch_id), "claude", "claude-a", guardian="fixture-guardian", repo=tmp_path, channel="")
     calls: list[bool] = []
 
     def start_receivers(_environment: dict[str, str]) -> None:
         calls.append(True)
-        marker.touch()
+        _stop_event.raise_stop(tmp_path)
 
     if before_receivers:
-        marker.touch()
+        _stop_event.raise_stop(tmp_path)
     code = run_account("claude-a", [], tmp_path, guardian="fixture-guardian", launch_id=launch_id, before_start=start_receivers)
     assert code == 0
     assert calls == ([] if before_receivers else [True])
     assert not record.exists()
     captured = capfd.readouterr()
     assert captured.out == ""
-    assert captured.err.splitlines() == [TRANSFER_STOP]
+    assert captured.err.splitlines() == [UPDATE_STOP]
 
 
 # The fake CLI prints var=<config folder> and arg=<word> lines; cmd.exe keeps the quotes of echo.
@@ -557,48 +556,39 @@ def test_run_account_result_ignores_a_claude_session_id_on_stderr(tmp_path: Path
 def test_run_account_result_checks_stop_after_guardian_setup(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     python_account(tmp_path)
     launch_id = "a" * 32
-    marker = _stop_event.stop_marker(tmp_path, launch_id)
-    marker.parent.mkdir(parents=True)
 
     def start_receivers(environment: dict[str, str]) -> None:
         assert environment["LEGION_LAUNCH_ID"] == launch_id
-        marker.touch()
+        _stop_event.raise_stop(tmp_path)
 
     result = _launch.run_account_result("codex-a", [], tmp_path, launch_id=launch_id, guardian="fixture-guardian", before_start=start_receivers)
 
-    assert result == _launch.LaunchResult(0, None, TRANSFER_STOP)
+    assert result == _launch.LaunchResult(0, None, UPDATE_STOP)
     captured = capfd.readouterr()
-    assert (captured.out, captured.err.splitlines()) == ("", [TRANSFER_STOP])
+    assert (captured.out, captured.err.splitlines()) == ("", [UPDATE_STOP])
 
 
-@pytest.mark.parametrize("transfer", [False, True], ids=["update", "transfer"])
-def test_run_account_result_stops_member_before_spawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], transfer: bool) -> None:
+def test_run_account_result_stops_member_before_spawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
     python_account(tmp_path)
     monkeypatch.setenv("LEGION_ROLE", "member")
-    launch_id = "a" * 32
-    if transfer:
-        marker = _stop_event.stop_marker(tmp_path, launch_id)
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.touch()
-    else:
-        _stop_event.raise_stop(tmp_path)
-    result = _launch.run_account_result("codex-a", ["-c", "print('started')"], tmp_path, launch_id=launch_id)
+    _stop_event.raise_stop(tmp_path)
+    result = _launch.run_account_result("codex-a", ["-c", "print('started')"], tmp_path)
 
     assert result.code == 0
     assert result.session_id is None
-    assert result.stop_reason == (TRANSFER_STOP if transfer else "legion: stopped for an update; continue from the handoff afterwards")
+    assert result.stop_reason == UPDATE_STOP
     captured = capfd.readouterr()
     assert captured.out == ""
     assert captured.err.splitlines() == [result.stop_reason]
 
 
 @pytest.mark.integration
-def test_run_account_result_watches_transfer_during_member_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+def test_run_account_result_watches_global_stop_during_member_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
     python_account(tmp_path)
     launch_id = "a" * 32
     monkeypatch.setenv("LEGION_ROLE", "member")
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
-    marker = _stop_event.stop_marker(tmp_path, launch_id)
+    marker = _stop_event.stop_path(tmp_path)
     registration = marker.parent / f"{os.getpid()}.pid"
     script = f"""
 import json, os, time
@@ -611,7 +601,7 @@ print("finished")
 """
     result = _launch.run_account_result("codex-a", ["-c", script], tmp_path, launch_id=launch_id)
 
-    assert result.stop_reason == TRANSFER_STOP
+    assert result.stop_reason == UPDATE_STOP
     assert result.session_id == SESSION
     captured = capfd.readouterr()
     observed, session_line = captured.out.splitlines()
@@ -619,7 +609,7 @@ print("finished")
     assert session_line == f"session id: {SESSION}"
     assert child_launch is None
     assert lines == [str(os.getpid()), "codex", "codex-a", "member"]
-    assert TRANSFER_STOP in captured.err.splitlines()
+    assert UPDATE_STOP in captured.err.splitlines()
     assert not psutil.pid_exists(tool_pid)
     assert not registration.exists()
 
@@ -671,23 +661,6 @@ def test_run_registers_while_the_tool_runs_and_the_stop_event_ends_the_tool_by_i
     finally:
         wrapper.kill()
         wrapper.communicate()
-
-
-@pytest.mark.integration
-def test_previous_release_registration_can_find_the_launcher(tmp_path: Path) -> None:
-    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE) as launcher:
-        folder = _home.run_folder(tmp_path)
-        folder.mkdir(parents=True)
-        launch_id = "a" * 32
-        registration = folder / f"{launcher.pid}.pid"
-        registration.write_text(f"{launcher.pid}\ncodex\ncodex-a\n{launch_id}", encoding="utf-8")
-        try:
-            process = _stop_event.launch_process(tmp_path, launch_id)
-            assert process is not None
-            assert process.pid == launcher.pid
-            assert not list(_stop_event.awake_guardians(tmp_path))
-        finally:
-            launcher.communicate(timeout=20)
 
 
 @pytest.mark.integration

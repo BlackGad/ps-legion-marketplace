@@ -52,7 +52,7 @@ class LocalRun:
         with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
             return probe(agent.tool, account_command(agent, self.home), Path(folder), deadline)
 
-    def stage(self, home: Path, commit: str, launch_id: str, archive: IO[bytes]) -> None:
+    def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
         _refused(lambda: self._run().stage(commit, archive))
 
     def start(self, account: str) -> None:

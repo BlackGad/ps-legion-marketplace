@@ -32,7 +32,6 @@ from pydantic import BaseModel, Field
 
 from legion.core import (
     _exchange_archive,
-    _guardian_state,
     _home,
     _settings_io,
     _stop_event,
@@ -559,11 +558,10 @@ def _require_lease(repo: Path, codex_thread: str | None, action: str) -> None:
         raise _RefusalError(f"{action} requires the overseer lease for the repository")
 
 
-def _require_active_dispatch(home: Path, repo: Path, codex_thread: str | None, launch_id: str) -> None:
+def _require_active_dispatch(home: Path, repo: Path, codex_thread: str | None) -> None:
     _require_lease(repo, codex_thread, "dispatch")
-    _guardian_state.require_no_update(home)
-    if _stop_event.stop_requested(home, launch_id):
-        raise _RefusalError("this Guardian launch is stopping; dispatch from its next launch")
+    if _stop_event.stop_raised(home):
+        raise _RefusalError("an update is running; try again after it")
 
 
 def _require_repository(repo: Path) -> None:
@@ -697,13 +695,13 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                     if level == "contained":
                         raise _RefusalError(f"this repository runs Contained members; account {agent.id} runs on worker {agent.worker}.")
                     _require_repository(request.repo)
-                    _require_active_dispatch(home, request.repo, codex_thread, launch_id)
+                    _require_active_dispatch(home, request.repo, codex_thread)
                     _check_worktree_identity(request)
                     _check_resume(home, request, session, bound_account, level)
                     guest = _preflight_remote(home, agent, token)
                 elif level == "standard":
                     _require_repository(request.repo)
-                    _require_active_dispatch(home, request.repo, codex_thread, launch_id)
+                    _require_active_dispatch(home, request.repo, codex_thread)
                     _check_worktree_identity(request)
                     _check_standard_target(home, agent)
                     _check_resume(home, request, session, bound_account, level)
@@ -711,7 +709,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 assert guest is not None
                 plan = _plan(agent, request, session, guest)
                 if agent.worker is None and level == "contained":
-                    _require_active_dispatch(home, request.repo, codex_thread, launch_id)
+                    _require_active_dispatch(home, request.repo, codex_thread)
                     container = _preflight_contained(home, request, agent)
                 snapshot = staged.enter_context(_attachments.stage(home, request.repo, request.worktree, request.attachments, progress=copy_progress))
             except (
@@ -719,7 +717,6 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 _attachments.AttachmentError,
                 SecurityError,
                 _lease.LeaseError,
-                _guardian_state.GuardianStateError,
                 _settings_io.SettingsError,
                 AccountError,
                 LauncherError,
@@ -744,7 +741,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 assert guest is not None
                 _require_repository(request.repo)
                 with _lease.guard(request.repo):
-                    _require_active_dispatch(home, request.repo, codex_thread, launch_id)
+                    _require_active_dispatch(home, request.repo, codex_thread)
                     if container is None and agent.worker is None:
                         _check_standard_target(home, agent)
                     launch = read_guardian_launch(home, launch_id)
@@ -767,7 +764,6 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         _attachments.AttachmentError,
         SecurityError,
         _lease.LeaseError,
-        _guardian_state.GuardianStateError,
         _settings_io.SettingsError,
         AccountError,
         LauncherError,

@@ -30,7 +30,7 @@ def up(home: Path, id: str) -> None:
     try:
         result = {"error": "the Contained launch stopped before startup"}
         with owner.lock(home):
-            if not _stop_event.stop_raised(home, launch_id=launch["launch_id"]) and _journal.record_container(home, id):
+            if not _stop_event.stop_raised(home) and _journal.record_container(home, id):
                 result = _start(root, launch["devcontainer"], owner, launch["warm_key"])
     except (OSError, SecurityError, Timeout, ValueError) as error:
         result = {"error": str(error)}
