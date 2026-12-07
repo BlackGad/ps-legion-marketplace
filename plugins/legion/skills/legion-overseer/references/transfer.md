@@ -52,7 +52,7 @@ For a move, list every channel the Guardian owns, or use an empty list. For a gi
 
 ## Check and dispatch
 
-Guardian conduct is available when the repositories involved use Standard. A Contained repository refuses the conductor during preflight because its cutover needs host Legion state.
+Guardian conduct uses a local account because cutover needs access to host Legion state.
 
 Run the matching command from the initiating lease holder's session. Use the account routed for the conductor and the approved operation operands.
 

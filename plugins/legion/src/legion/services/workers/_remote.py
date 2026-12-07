@@ -27,6 +27,7 @@ from legion.services.accounts._account_command import AccountCommand
 from legion.core._skill_limits import load_limits
 from legion.services.limits.limit_probes import PROBE_SECONDS, probe_account_environment
 from legion.services.runs import _named_run
+from legion.services.workers import UNENROLLED
 
 _OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
 _HEX_ID = r"[0-9a-f]{32}"
@@ -103,10 +104,14 @@ def worker_account(home: Path, account: str) -> tuple[Literal["absent", "ok", "m
 def _account(home: Path, verb: str, account: str, requested_tool: str | None) -> int:
     state, agent = worker_account(home, account)
     if verb == "account":
+        if state == "absent":
+            wanted = home / ".legion" / "agents" / account
+            if account == "legion" or _launchers.find_command(account) is not None or not _home.owner_path_safe(wanted, home) or os.path.lexists(wanted):
+                state = "mismatch"
         print(json.dumps({"state": state, "tool": agent.tool if agent else None}))
         return 0
     if verb == "account-add" and requested_tool is not None and state == "absent":
-        _accounts.add_subscription(home, account, requested_tool)
+        _accounts.add_subscription(home, account, requested_tool, expect_new=True)
         print("added")
         return 0
     if verb == "account-remove" and state == "absent":
@@ -116,7 +121,7 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
         raise RemoteRefusalError("account is not a stock worker account in its own folder")
     if verb == "account-add":
         print(f"skip: account {account} (already done)")
-    elif verb == "account-remove":
+    if verb == "account-remove":
         _remove.remove(home, account)
         print("removed")
     else:
@@ -220,14 +225,17 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
             print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(root), "identity": _read_identity(identity_file)}))
         elif verb == "enroll":
             print(_enroll(identity_file))
-        elif operands["identity"] != _read_identity(identity_file):
-            raise RemoteRefusalError("worker identity does not match")
-        elif verb in _ACCOUNT_VERBS:
-            return _account(home, verb, operands["account"], operands.get("tool"))
-        elif verb in _RUN_VERBS:
-            _run_verb(home, root / operands["token"], verb, operands)
         else:
-            raise RemoteRefusalError("worker verb is unavailable")
+            identity = _read_identity(identity_file)
+            expected = UNENROLLED if verb == "account" and identity is None else identity
+            if operands["identity"] != expected:
+                raise RemoteRefusalError("worker identity does not match")
+            if verb in _ACCOUNT_VERBS:
+                return _account(home, verb, operands["account"], operands.get("tool"))
+            if verb in _RUN_VERBS:
+                _run_verb(home, root / operands["token"], verb, operands)
+            else:
+                raise RemoteRefusalError("worker verb is unavailable")
         return 0
     except (RemoteRefusalError, _named_run.RunRefusalError) as error:
         print(error)

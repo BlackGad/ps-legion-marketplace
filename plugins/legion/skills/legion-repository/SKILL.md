@@ -32,4 +32,4 @@ For an existing setup, retain its mode only when the Git checks in [layout.md](r
 1. Check the layout and gate with the owner: the mode above, which rules file is authoritative if unclear, and the one command that gates a task, if any. Offer missing Git tools through [tools.md](references/tools.md).
 2. Run the setup script once as [setup.md](references/setup.md) says; it creates missing files and commits the setup.
 3. Re-read the result. Confirm every configured step resolves to an indexed script and `project.json` validated.
-4. If the owner wants custom tools for Contained members, guide them through [reviewing, approving and trying the recipe](references/contained.md).
+4. If the owner wants custom tools for members on the container worker, guide them through [reviewing, approving and trying the recipe](references/contained.md).
