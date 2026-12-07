@@ -15,9 +15,7 @@ from test_contained import containers as containers_fixture
 from test_dispatch import DispatchBench, git
 from test_dispatch import dispatch as dispatch_fixture
 
-from legion.core._settings_models import Agent
 from legion.core._limit_hit import ClaudeStream, Hit, stderr_hit
-from legion.services.limits._hit import HitWatch
 
 dispatch = dispatch_fixture
 containers = containers_fixture
@@ -138,13 +136,11 @@ def test_generic_errors_and_other_text_are_not_hits(tool: str, line: str) -> Non
     assert stderr_hit(tool, line, datetime.now(UTC), None) is None
 
 
-def test_a_codex_hit_quoted_before_more_output_is_not_confirmed() -> None:
-    hits: list[tuple[str, bool]] = []
-    watch = HitWatch(Agent.model_validate({"id": "codex-a", "tool": "codex", "configDir": "~/.legion/agents/codex-a"}), lambda line, terminal: hits.append((line, terminal)))
-    watch.stderr(CODEX_HIT.encode())
-    watch.stderr(b"the member went on working\n")
-    watch.finish()
-    assert hits == []
+@pytest.mark.integration
+def test_a_codex_hit_quoted_before_more_output_is_not_confirmed(dispatch: DispatchBench) -> None:
+    (dispatch.temp / "emit-err").write_text(CODEX_HIT + "the member went on working\n", encoding="utf-8")
+    dispatch.start("first", tool="codex")
+    assert dispatch.wait("first").returncode == 0
 
 
 @pytest.mark.parametrize(
