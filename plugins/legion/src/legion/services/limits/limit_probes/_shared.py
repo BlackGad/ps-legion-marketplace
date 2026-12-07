@@ -3,12 +3,13 @@ import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePath
 
-from legion.core._retry_after import retry_after_time
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits._hit import epoch_reset
@@ -72,7 +73,14 @@ def _retry_deadline(error: dict[str, object], now: float) -> float | None:
     headers = object_fields(error.get("headers"))
     retry_after = next((value for name, value in headers.items() if name.lower() == "retry-after"), error.get("retryAfter"))
     if isinstance(retry_after, str):
-        return retry_after_time(retry_after, now)
+        if retry_after.isascii() and retry_after.isdecimal() and len(retry_after) < 12:
+            seconds = int(retry_after)
+            return now + seconds if seconds else None
+        with suppress(OverflowError, OSError, ValueError):
+            parsed = parsedate_to_datetime(retry_after)
+            if parsed.tzinfo is not None and (at_time := parsed.timestamp()) > now:
+                return at_time
+        return None
     for value, divisor in ((retry_after, 1), (error.get("retryAfterSeconds"), 1), (error.get("retryAfterMs"), 1000)):
         if (numeric := number(value)) is not None:
             delay = float(numeric) / divisor
