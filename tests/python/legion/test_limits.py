@@ -40,8 +40,10 @@ from legion.services.limits.limit_probes import (
     probe,
 )
 from legion.services.limits import (
+    AccountLimits,
     check_account,
     limits,
+    report_lines,
 )
 from legion.services.limits._backoff import retry_deadline, save_retry_deadline
 from legion.services.limits._models import LimitSnapshot
@@ -247,6 +249,24 @@ def test_json_row_has_used_and_left() -> None:
         "window_role": None,
         "window_minutes": None,
     }
+
+
+def test_limits_table_rounds_resets_without_losing_json_precision() -> None:
+    block_reset = datetime.fromisoformat("2026-12-08T00:00:30+02:00")
+    claude_reset = datetime.fromisoformat("2026-12-07T09:59:59.549914+00:00")
+    codex_reset = datetime.fromisoformat("2026-12-10T09:14:29.999999+00:00")
+    claude_row = LimitRow(used="100%", reset_at=claude_reset)
+    claude = AccountLimits(account="claude-a", tool="claude", running=0, state="current", reset_at=block_reset, rows=[claude_row])
+    codex = AccountLimits(account="codex-a", tool="codex", running=0, state="current", rows=[LimitRow(used="38%", reset_at=codex_reset)])
+
+    *_, claude_line, codex_line = report_lines([claude, codex])
+    assert claude_line.endswith("2026-12-07 10:00 UTC out until 2026-12-07 22:01 UTC")
+    assert codex_line.endswith("2026-12-10 09:14 UTC -")
+
+    payload = json.loads(claude.model_dump_json())
+    assert payload["reset_at"] == "2026-12-07T22:00:30Z"
+    assert payload["rows"][0]["reset_at"] == "2026-12-07T09:59:59.549914Z"
+    assert payload["rows"][0]["resets"] == "2026-12-07 09:59:59.549914+00:00"
 
 
 def test_account_folder_starts_at_the_home_root(tmp_path: Path) -> None:
