@@ -872,8 +872,9 @@ def test_stock_guest_accepts_large_and_many_attachments(tmp_path: Path) -> None:
         assert len(entries) == len(members)
         assert (inbox / "large.bin").stat().st_size == size
     finally:
+        inbox.chmod(0o700)
         if sys.platform == "win32":
-            for entry in [root / "brief.md", root / INPUT_LAUNCH, root / INPUT_PACK, inbox, *entries]:
+            for entry in [root / "brief.md", root / INPUT_LAUNCH, root / INPUT_PACK, *entries]:
                 entry.chmod(0o700)
         shutil.rmtree(root)
 
