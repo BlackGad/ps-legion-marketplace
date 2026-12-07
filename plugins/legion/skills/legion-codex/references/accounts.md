@@ -2,6 +2,8 @@
 
 Create an account with `legion add codex` using the [add guide](../../legion-personalisation/references/create.md). The printed local sign-in command starts `codex` with `CODEX_HOME` set to the account folder. For a container or SSH account, use the printed worker sign-in command. The owner runs the command to log in and handles credential files.
 
+If container sign-in asks for a file-store setting, have the owner set `cli_auth_credentials_store = "file"` above the first table header in the named `config.toml` and repeat the printed sign-in command.
+
 ## Foundry agent
 
 Codex is **not yet proven against Foundry**. Use this flow when GPT access exists and the owner wants to verify it. It replaces the subscription login flow above. One agent uses one endpoint. Use `legion --home <home>` for an alternate user folder.

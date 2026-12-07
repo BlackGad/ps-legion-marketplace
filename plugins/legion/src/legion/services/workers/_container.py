@@ -23,8 +23,6 @@ from legion.services.dispatch._security import SecurityError
 from legion.services.installation._tool_install import current_platform
 from legion.services.workers._setup import signin_command
 
-_FILE_STORE = "cli_auth_credentials_store"
-_FILE_SETTING = b'cli_auth_credentials_store = "file"\n'
 _INSTALL_SECONDS = 600
 _MEMBER_UID = 1000  # Fixed by containment/check.sh.
 _LINUX_FOLDER = "Use a Linux login with UID 1000 and a dedicated account folder owned and writable by that login"
@@ -179,12 +177,11 @@ def _file_store(folder: Path) -> None:
     config = folder / "config.toml"
     try:
         contents = _config_contents(config)
-        settings = tomllib.loads((contents or b"").decode("utf-8"))
-        if _FILE_STORE in settings:
-            if settings[_FILE_STORE] != "file":
-                raise SecurityError('Set cli_auth_credentials_store = "file" in Codex config.toml')
+        if not contents:
+            atomic_write_bytes(config, b'cli_auth_credentials_store = "file"\n', verify=lambda: _config_contents(config) == contents)
             return
-        atomic_write_bytes(config, _FILE_SETTING + (contents or b""), verify=lambda: _config_contents(config) == contents)
+        if tomllib.loads(contents.decode("utf-8")).get("cli_auth_credentials_store") != "file":
+            raise SecurityError(f'Set cli_auth_credentials_store = "file" at the top level of {config}')
     except (OSError, ValueError):
         raise SecurityError("Use a readable, writable Codex config.toml with valid UTF-8 TOML") from None
 

@@ -37,17 +37,31 @@ def result(output: str = "", code: int = 0) -> RunResult:
     return RunResult(exit_code=code, output=output, error="", timed_out=False)
 
 
-def test_prepares_empty_codex_profile_and_keeps_existing_settings(tmp_path: Path) -> None:
+@pytest.mark.parametrize("initial", [None, b"", b'model = "example"\ncli_auth_credentials_store = "file"\n'])
+def test_prepares_codex_file_store(tmp_path: Path, initial: bytes | None) -> None:
     agent = account(tmp_path)
-    folder = _container.prepare_container_profile(tmp_path, agent)
-    config = folder / "config.toml"
-    assert config.read_text(encoding="utf-8") == 'cli_auth_credentials_store = "file"\n'
-    config.write_text('model = "example"\n[features]\nexample = true\n', encoding="utf-8")
+    config = Path(agent.config_dir) / "config.toml"
+    if initial is not None:
+        config.parent.mkdir(parents=True)
+        config.write_bytes(initial)
     _container.prepare_container_profile(tmp_path, agent)
-    expected = 'cli_auth_credentials_store = "file"\nmodel = "example"\n[features]\nexample = true\n'
-    assert config.read_text(encoding="utf-8") == expected
-    _container.prepare_container_profile(tmp_path, agent)
-    assert config.read_text(encoding="utf-8") == expected
+    assert config.read_bytes() == (initial or b'cli_auth_credentials_store = "file"\n')
+
+
+def test_signin_leaves_nonempty_config_for_owner(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    agent = account(tmp_path)
+    bind(tmp_path, agent)
+    config = Path(agent.config_dir) / "config.toml"
+    config.parent.mkdir(parents=True)
+    contents = b"[features]\r\nexample = true\r\n"
+    config.write_bytes(contents)
+    with pytest.raises(SecurityError, match="top level"):
+        _container.prepare_container_profile(tmp_path, agent)
+    assert _container.container_signin(tmp_path, agent.id) == 1
+    error = capsys.readouterr().err
+    assert 'cli_auth_credentials_store = "file"' in error
+    assert f"worker signin container --account {agent.id}" in error
+    assert config.read_bytes() == contents
 
 
 @pytest.mark.parametrize("contents", ['cli_auth_credentials_store = "keyring"\n', "credential_setting_must_not_be_printed = \n"])
