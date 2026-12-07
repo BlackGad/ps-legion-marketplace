@@ -109,7 +109,7 @@ Every placement checks the selected account live in the runner before staging in
 
 ### Takeover brief
 
-Take the lease, then read the brief once. The brief requires a launch receipt matching the repository and its current lease. For Codex the CLI uses `CODEX_THREAD_ID` and MCP uses `_meta.threadId` from the request. Either member marker blocks both entry points. A refusal is an MCP error or CLI exit 1 with a message on stderr.
+Run `legion lease take` at every takeover, then read the brief once. After context compaction, run `legion lease take` again before resuming overseer work. The brief requires a launch receipt matching the repository and its current lease. For Codex the CLI uses `CODEX_THREAD_ID` and MCP uses `_meta.threadId` from the request. Either member marker blocks both entry points. A refusal is an MCP error or CLI exit 1 with a message on stderr.
 
 - `repository` has `root` and `mode`. `launch` has `guardian`, `account`, `tool` and the admitted `channel`, which is empty for console-only or pairing. `settings` has the same state and path as status. `accounts` contains routing IDs and tools.
 - `files` contains `notes`, `profile`, `handoff`, `project`, `workflow`, `scripts` and `knowledge_candidates`. Each has `path`, `state`, `text` and `truncated`. `text` is null for a missing or unreadable file. The Guardian profile's `path` is null if the path check refuses it. An oversized file includes its first 16 KiB up to a complete UTF-8 character and has `truncated: true`. Read its `path` for the full text.

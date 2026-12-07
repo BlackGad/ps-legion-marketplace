@@ -4,7 +4,7 @@ Reconcile all promised future outcomes under [pending results](pending-results.m
 
 Activate only on the owner's request in a repo with `.legion/state`. Either member marker (`LEGION_ROLE=member` or `LEGION_TASK`) disables the overseer. Read the repository rules before taking over.
 
-Open the repository with `legion`, then run `legion lease take` in its Guardian session. Do the same after self-update. Repeating from the current holder skips. A new take checks that the launch receipt names this repository and reports the previous holder when replacing it. If you see `open this repository with legion`, ask the owner to open it with `legion`. Add `--repo <repo>` to name the session's repository from a different directory. Use `legion --home <home> lease take` for an explicit home.
+Open the repository with `legion`. Run `legion lease take` in its Guardian session at every takeover, including a resumed conversation or a relaunch after self-update. Run it again after context compaction before resuming overseer work. Repeating from the current holder skips. A new take checks that the launch receipt names this repository and reports the previous holder when replacing it. If you see `open this repository with legion`, ask the owner to open it with `legion`. Add `--repo <repo>` to name the session's repository from a different directory. Use `legion --home <home> lease take` for an explicit home.
 
 Immediately after taking the lease, call the plugin's `takeover_brief` MCP tool once. If discovery or startup fails, report the fallback and run `legion takeover-brief --json` in the repository or pass `--repo <repo>`. For an explicit home, use `legion --home <home> takeover-brief --json`. A Codex MCP call carries `_meta.threadId` from the current conversation. If the host omits it, use the CLI in that conversation to establish ownership. Follow the [lease checks](#lease-checks) on refusal.
 
@@ -35,7 +35,7 @@ If Legion reports an unreadable lease, run `legion lease take` and repeat the fa
 
 ## Reconcile running work
 
-At takeover, reconcile the union of the dispatch IDs from the brief and its continuations and the dispatch IDs in the handoff. On compaction within the same takeover, refresh the dispatch list with the [status read](read-tools.md) and reread the handoff. Members run detached. The list omits closed dispatches, and an interrupted dispatch call may have left its ID only in the handoff. Poll each ID once with `legion wait <id> --timeout 0` and never dispatch a known ID again. Record the result in one table row per ID, then act on it.
+At takeover, reconcile the union of the dispatch IDs from the brief and its continuations and the dispatch IDs in the handoff. After context compaction, retake the lease, refresh the dispatch list with the [status read](read-tools.md), and reread the handoff. Members run detached. The list omits closed dispatches, and an interrupted dispatch call may have left its ID only in the handoff. Poll each ID once with `legion wait <id> --timeout 0` and never dispatch a known ID again. Record the result in one table row per ID, then act on it.
 
 | `legion wait` result | Action |
 | --- | --- |

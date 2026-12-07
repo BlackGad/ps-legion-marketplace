@@ -143,7 +143,7 @@ async def _finish_in_thread[T](operation: Callable[[], T]) -> T:
 
 def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
     @server.tool(
-        description="Read takeover context after taking the repository's overseer lease.",
+        description="Read takeover context. Run `legion lease take` at every takeover and after context compaction before resuming overseer work.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def takeover_brief(ctx: Context, repo: str | None = None) -> TakeoverBrief:
