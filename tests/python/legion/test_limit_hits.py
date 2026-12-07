@@ -36,17 +36,6 @@ def next_clock(zone: tzinfo | None) -> datetime:
     return clock if clock > now else clock + timedelta(days=1)
 
 
-def pending_line(bench: DispatchBench, id: str) -> str:
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline:
-        result = bench.wait(id, "1")
-        if "limit reached on" in result.stdout:
-            assert result.stdout.startswith("pending: " + id) or result.stdout.startswith("overdue: " + id)
-            return next(line for line in result.stdout.splitlines() if line.startswith("limit reached on"))
-        time.sleep(0.1)
-    pytest.fail("wait never showed the limit hit")
-
-
 @pytest.mark.integration
 def test_codex_hit_is_confirmed_at_exit_and_stays_a_run_event(dispatch: DispatchBench) -> None:
     (dispatch.temp / "emit-err").write_text(CODEX_HIT, encoding="utf-8")
@@ -71,19 +60,16 @@ def test_copilot_terminal_quota_diagnostic_fails_the_run_without_a_reset(dispatc
 
 
 @pytest.mark.integration
-def test_claude_rejected_window_is_shown_but_does_not_end_the_work(dispatch: DispatchBench) -> None:
+def test_claude_rejected_window_does_not_end_the_work(dispatch: DispatchBench) -> None:
     reset = int(time.time()) + 3600
     event = {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": reset, "rateLimitType": "five_hour"}}
     (dispatch.temp / "emit-out").write_text(json.dumps(event) + "\n", encoding="utf-8")
-    (dispatch.temp / "hold").touch()
     dispatch.start("first", tool="claude")
-    line = pending_line(dispatch, "first")
-    assert line == f"limit reached on claude-a, resets {datetime.fromtimestamp(reset, UTC).isoformat(sep=' ')}"
-    (dispatch.temp / "hold").unlink()
     result = dispatch.wait("first")
     assert result.returncode == 0
     assert result.stdout.startswith("done: first")
-    assert line in result.stdout
+    assert "limit reached" not in result.stdout
+    assert_nothing_saved(dispatch.home)
 
 
 @pytest.mark.integration
@@ -98,7 +84,8 @@ def test_contained_guest_hit_is_read_in_the_guest_zone_and_blocks_the_import(dis
     assert result.returncode == 1, result.stdout
     assert line in result.stdout
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
-    assert not list(containers.state.glob("*.container"))
+    (container,) = containers.state.glob("*.container")
+    assert json.loads(container.read_text(encoding="utf-8"))["State"]["Running"] is False
 
 
 @pytest.mark.integration

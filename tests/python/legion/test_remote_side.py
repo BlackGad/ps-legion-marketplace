@@ -16,7 +16,7 @@ from legion.cli import main
 from legion.core import _home
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core import _lifetime
-from legion.services._named_run import NamedRun, RunRefusalError
+from legion.services.runs._named_run import NamedRun, RunRefusalError
 from legion.services.workers import run
 
 if sys.platform == "win32":

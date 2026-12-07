@@ -15,7 +15,7 @@ from uuid import UUID
 
 from legion.core._exchange_archive import INPUT_LAUNCH, INPUT_PACK, unpack_input
 from legion.core._run import hidden_creation_flags
-from legion.services._named_run import (
+from legion.services.runs._named_run import (
     Launch,
     MemberCommand,
     NamedRun,

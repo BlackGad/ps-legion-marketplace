@@ -14,7 +14,7 @@ from legion.core._attachment_inbox import INBOX
 from legion.core._exchange_archive import INPUT_BRIEF, INPUT_LAUNCH, INPUT_PACK, git, unpack_input
 from legion.core._home import owner_path_safe
 from legion.core._skill_limits import load_limits
-from legion.services._named_run import Launch, MemberCommand, NamedRun, RunRefusalError, stage_checkout
+from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, RunRefusalError, stage_checkout
 
 _INPUTS = {INPUT_BRIEF, INPUT_LAUNCH, INPUT_PACK, INBOX}
 _TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex"}

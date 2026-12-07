@@ -26,7 +26,7 @@ from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
 from legion.core._skill_limits import load_limits
 from legion.services.limits.limit_probes import PROBE_SECONDS, probe_account_environment
-from legion.services import _named_run
+from legion.services.runs import _named_run
 
 _OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
 _HEX_ID = r"[0-9a-f]{32}"

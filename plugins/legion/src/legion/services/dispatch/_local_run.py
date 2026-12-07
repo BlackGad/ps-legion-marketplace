@@ -12,7 +12,7 @@ from legion.core import _exchange_archive, _home, _settings_io
 from legion.core._attachment_inbox import INBOX
 from legion.core._run import _native_command, launch_environment
 from legion.core._settings_models import Agent
-from legion.services import _named_run
+from legion.services.runs import _named_run
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.dispatch._admit import member_environment, selected_account
