@@ -27,11 +27,13 @@ from legion.core._run import (
     is_member,
 )
 from legion.core._settings_models import Agent
-from legion.services.accounts._account_command import account_command, reported_session_id, valid_session_id
+from legion.core._session_id import reported_session_id, valid_session_id
+from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.foundry.copilot import write_provider
-from legion.services.limits._hit import ClaudeStream, HitWatch
+from legion.core._limit_hit import ClaudeStream
+from legion.services.limits._hit import HitWatch
 
 
 # True when this process is in the terminal's foreground group: a Ctrl+C typed there reached the account's program too.

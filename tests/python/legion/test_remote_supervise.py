@@ -22,7 +22,7 @@ from test_remote_side import (
     remote,
 )
 
-from legion.services.workers import _lifetime
+from legion.core import _lifetime
 
 MEMBER = """
 import json, os, subprocess, sys, time
@@ -234,23 +234,36 @@ def test_worker_leaves_unknown_when_shutdown_is_not_confirmed(worker: tuple[Path
     (root / "started").touch()
     # Keep process ownership inside a dedicated supervisor, including the Linux subreaper.
     script = """
+import ctypes
+import os
+import runpy
 import sys
-from pathlib import Path
 from unittest.mock import patch
-from legion.services.workers import _lifetime, _supervise
-from legion.services.workers._remote import worker_account
 
-home, root = map(Path, sys.argv[1:3])
-state, agent = worker_account(home, sys.argv[3])
-assert state == 'ok' and agent is not None
-confirm = _lifetime.end_and_confirm
+if sys.platform == 'win32':
+    native_dll = ctypes.WinDLL
 
-def unconfirmed(owned):
-    assert confirm(owned)  # End the real fixture process before simulating loss of confirmation.
-    return False
+    def without_job_accounting(name, *args, **kwargs):
+        library = native_dll(name, *args, **kwargs)
+        if name == 'kernel32':
+            library.QueryInformationJobObject = lambda *args: 0
+        return library
 
-with patch.object(_lifetime, 'end_and_confirm', unconfirmed):
-    _supervise.supervise(home, root, agent)
+    unavailable = patch.object(ctypes, 'WinDLL', without_job_accounting)
+elif sys.platform == 'darwin':
+    unavailable = patch.object(os, 'killpg', side_effect=OSError('process group status unavailable'))
+else:
+    native_waitpid = os.waitpid
+
+    def without_descendant_status(pid, options):
+        if pid == -1:
+            raise OSError('descendant status unavailable')
+        return native_waitpid(pid, options)
+
+    unavailable = patch.object(os, 'waitpid', without_descendant_status)
+
+with unavailable:
+    runpy.run_module('legion.services.workers._remote', run_name='__main__')
 """
     subprocess.run([sys.executable, "-I", "-c", script, str(home), str(root), ACCOUNT], check=True, timeout=30)
     assert (root / "out/report.md").read_bytes() == b"brief"

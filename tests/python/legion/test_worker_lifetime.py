@@ -12,7 +12,7 @@ import psutil
 import pytest
 
 from detach_job import kill_on_close_job
-from legion.services.workers import _lifetime
+from legion.core import _lifetime
 
 SCRIPT = str(Path(__file__).resolve())
 

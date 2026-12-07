@@ -13,11 +13,10 @@ from typing import NoReturn
 
 from legion.core import _home
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._exchange_archive import MAX_BUNDLE_BYTES, RESULT_BRANCH, RESULT_BUNDLE
+from legion.core._exchange_archive import MAX_BUNDLE_BYTES, RESULT_BUNDLE, RESULT_REF
 from legion.core._run import hidden_creation_flags
 from legion.services.dispatch._journal import DispatchError
 
-RESULT_REF = f"refs/heads/{RESULT_BRANCH}"
 _GIT_CONFIG_ENV = {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"}
 _CLEAN_CHECKOUT = "contained dispatch needs a clean Git worktree at its root"
 
@@ -36,11 +35,6 @@ class Exchange:
     @property
     def out(self) -> Path:
         return self.root / "out"
-
-
-def result_bundle_args(base: str, destination: str) -> list[str]:
-    # The runner uses these arguments in the guest only when the result ref differs from the admitted SHA.
-    return ["bundle", "create", destination, RESULT_REF, f"^{base}"]
 
 
 def git_command(folder: Path, *args: str, isolated: bool = False) -> tuple[list[str], dict[str, str]]:

@@ -15,7 +15,9 @@ from ssh_fake import Workers, windows_executable
 from legion.cli import main
 from legion.core import _home
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.services.workers import _lifetime, run
+from legion.core import _lifetime
+from legion.services._named_run import NamedRun, RunRefusalError
+from legion.services.workers import run
 
 if sys.platform == "win32":
     import _winapi
@@ -32,7 +34,11 @@ OPERANDS = {
     "signin": (ACCOUNT,),
     "probe": (ACCOUNT,),
     "stage": (TOKEN, "b" * 40),
+    "start": (TOKEN, ACCOUNT),
     "state": (TOKEN,),
+    "stop": (TOKEN,),
+    "result": (TOKEN,),
+    "progress": (TOKEN,),
     "discard": (TOKEN,),
 }
 
@@ -161,15 +167,27 @@ def test_stage_refuses_a_bad_pack_with_one_reply(worker_home: Path, identity: st
     assert remote(worker_home, "discard", identity, TOKEN).stdout.strip() == "discarded"
 
 
+def test_named_run_requires_a_path_inside_its_boundary(tmp_path: Path) -> None:
+    boundary = tmp_path / "runs"
+    boundary.mkdir()
+    with pytest.raises(RunRefusalError, match="inside its run boundary"):
+        NamedRun(boundary, within=boundary)
+    with pytest.raises(RunRefusalError, match="inside its run boundary"):
+        NamedRun(boundary / "token/../../outside", within=boundary)
+
+
 def test_run_path_refuses_a_link_before_reading_or_discarding(worker_home: Path, identity: str) -> None:
     target = worker_home / "elsewhere"
     target.mkdir()
     link = worker_home / ".legion/run/remote" / TOKEN
+    named_run = NamedRun(link, within=worker_home)
     if sys.platform == "win32":
         _winapi.CreateJunction(str(target), str(link))
     else:
         link.symlink_to(target, target_is_directory=True)
     try:
+        with pytest.raises(RunRefusalError, match="contains a link"):
+            named_run.discard()
         for verb in ("state", "discard", "stage"):
             result = remote(worker_home, verb, identity, *OPERANDS[verb])
             assert (result.exit_code, result.stdout.strip()) == (2, "worker run path contains a link")
@@ -223,7 +241,7 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
             "import os, sys\n"
             "sys.path.pop(0)\n"
             "from legion.cli import main\n"
-            "from legion.services.workers import _lifetime\n"
+            "from legion.core import _lifetime\n"
             "_lifetime.administrator = lambda: False\n"
             "temp = os.path.abspath('login-temp')\n"
             "os.makedirs(temp, exist_ok=True)\n"

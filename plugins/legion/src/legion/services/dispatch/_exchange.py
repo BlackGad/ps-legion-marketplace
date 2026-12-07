@@ -35,7 +35,7 @@ from legion.core._exchange_archive import (
     RESULT_STDOUT,
 )
 from legion.core._run import _native_command, hidden_creation_flags
-from legion.services.accounts._account_command import valid_session_id
+from legion.core._session_id import valid_session_id
 from legion.services.dispatch import _attachments, _contained_git, _journal
 from legion.services.dispatch._journal import DispatchError
 

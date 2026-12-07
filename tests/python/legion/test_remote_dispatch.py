@@ -38,7 +38,7 @@ from legion.services.dispatch import (
     start,
     wait,
 )
-from legion.services.workers._lifetime import administrator
+from legion.core._lifetime import administrator
 
 ID = "task-1"
 WORKER = "build-box"

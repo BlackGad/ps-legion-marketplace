@@ -29,6 +29,8 @@ from legion.core._exchange_archive import (
     RESULT_BUNDLE,
     RESULT_LIMITS,
     RESULT_REPORTS,
+    RESULT_REF,
+    result_bundle_args,
 )
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.services.dispatch import (
@@ -157,7 +159,7 @@ class Guest:
     def bundle_result(self) -> bool:
         command = self.owner.docker_command("exec", "--user", GUEST_USER, self.id, "git", "-C", self.paths.repo)
         env = self.owner.environment()
-        tip = _contained.run([*command, "rev-parse", "--verify", f"{_contained_git.RESULT_REF}^{{commit}}"], env=env)
+        tip = _contained.run([*command, "rev-parse", "--verify", f"{RESULT_REF}^{{commit}}"], env=env)
         if tip.exit_code:
             raise SecurityError("the Contained build could not read the legion-result commit")
         if tip.output.strip() == self.target.commit:
@@ -165,7 +167,7 @@ class Guest:
             return False
         print("Packaging the Contained build result...", file=sys.stderr, flush=True)
         destination = f"{self.paths.out}/{RESULT_BUNDLE}"
-        result = _contained.run([*command, *_contained_git.result_bundle_args(self.target.commit, destination)], env=env)
+        result = _contained.run([*command, *result_bundle_args(self.target.commit, destination)], env=env)
         if result.exit_code:
             raise SecurityError("the Contained build could not create its Git bundle")
         return True

@@ -53,13 +53,18 @@ RESULT_LIMITS = {
 RESULT_KEYS = frozenset({"exit", "stopped", "session", "hit", "ended", "artifacts"})
 ARTIFACT_KEYS = frozenset({"size", "sha256"})
 RESULT_BRANCH = "legion-result"
+RESULT_REF = f"refs/heads/{RESULT_BRANCH}"
 
 
-def git(repo: Path, *args: str, stdin: IO[bytes] | int = subprocess.DEVNULL, stderr: int | None = None) -> None:
+def result_bundle_args(base: str, destination: str) -> list[str]:
+    return ["bundle", "create", destination, RESULT_REF, f"^{base}"]
+
+
+def git(repo: Path, *args: str, stdin: IO[bytes] | int = subprocess.DEVNULL, stdout: int = subprocess.DEVNULL, stderr: int | None = None) -> subprocess.CompletedProcess[bytes]:
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", GIT_NO_REPLACE_OBJECTS="1")
-    command = ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "-c", "core.longpaths=true", *args]
-    subprocess.run(command, env=env, stdin=stdin, stdout=subprocess.DEVNULL, stderr=stderr, check=True)
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
+    command = ["git", "-C", str(repo), "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.longpaths=true", *args]
+    return subprocess.run(command, env=env, stdin=stdin, stdout=stdout, stderr=stderr, check=True)
 
 
 def build_repository(root: Path, commit: str, *, stderr: int | None = None) -> None:

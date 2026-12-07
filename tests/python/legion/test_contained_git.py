@@ -81,7 +81,7 @@ def test_independent_clone_and_checked_out_fast_forward(worktree: Path) -> None:
     assert not list(exchange.out.iterdir())
 
     tip = commit_result(guest)
-    git(guest, *_contained_git.result_bundle_args(base, str(exchange.out / "result.bundle")))
+    git(guest, *_exchange_archive.result_bundle_args(base, str(exchange.out / "result.bundle")))
     assert git(worktree, "rev-parse", "HEAD") == base
     (guest / ".git/config").write_text("invalid guest config\n", encoding="utf-8")
 
@@ -104,7 +104,7 @@ def test_import_refuses_new_ignored_or_legion_paths(worktree: Path, name: str, c
     blob = git(guest, "rev-parse", "HEAD:tracked.txt")
     git(guest, "update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
     git(guest, "commit", "-qm", "member result")
-    git(guest, *_contained_git.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
+    git(guest, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
     before = host_state(worktree)
     with pytest.raises(DispatchError, match=r"ignored|Legion|short name") as refusal:
         _contained_git.import_result(target, exchange)
@@ -120,7 +120,7 @@ def test_import_can_replace_a_tracked_file_with_a_directory(worktree: Path) -> N
     git(guest, "rm", "tracked.txt")
     (guest / "tracked.txt").mkdir()
     tip = commit_result(guest, "tracked.txt/example.txt")
-    git(guest, *_contained_git.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
+    git(guest, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
     assert _contained_git.import_result(target, exchange) == tip
     assert (worktree / "tracked.txt/example.txt").is_file()
 
@@ -129,7 +129,7 @@ def test_import_can_replace_a_tracked_file_with_a_directory(worktree: Path) -> N
 def test_import_rechecks_host_filters_for_changed_files(worktree: Path) -> None:
     target, exchange, guest = stage(worktree)
     commit_result(guest)
-    git(guest, *_contained_git.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
+    git(guest, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
     attributes = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/attributes"))
     attributes.write_text("tracked.txt filter=example\n", encoding="utf-8")
     before = host_state(worktree)
@@ -217,7 +217,7 @@ def test_last_commit_pack_and_checked_result(tmp_path: Path, object_format: str)
     git(repo, "config", "user.name", "Member")
     git(repo, "config", "user.email", "member@example.invalid")
     tip = commit_result(repo, "nested/current.txt")
-    git(repo, *_contained_git.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
+    git(repo, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
     assert _contained_git.import_result(target, exchange) == tip
     assert git(worktree, "rev-list", "HEAD").splitlines() == [tip, target.commit, old]
     assert (worktree / "nested" / "current.txt").read_text(encoding="utf-8") == "member result\n"
@@ -395,7 +395,7 @@ def test_import_keeps_a_preexisting_unchanged_link(worktree: Path) -> None:
     git(worktree, "checkout-index", "--", "old-link")
     target, exchange, guest = stage(worktree)
     tip = commit_result(guest)
-    git(guest, *_contained_git.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
+    git(guest, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle")))
     assert _contained_git.import_result(target, exchange) == tip
     assert git(worktree, "ls-files", "--stage", "old-link").startswith(f"120000 {blob}")
 

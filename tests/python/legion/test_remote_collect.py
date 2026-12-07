@@ -22,7 +22,7 @@ from legion.services.dispatch import (
     _runner,
     collect,
 )
-from legion.services.workers._lifetime import administrator
+from legion.core._lifetime import administrator
 
 pytestmark = pytest.mark.integration
 

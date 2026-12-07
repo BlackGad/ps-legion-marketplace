@@ -20,7 +20,6 @@ from test_contained_git import worktree as worktree_fixture
 from legion.core import _exchange_archive, _stop_event
 from legion.services.dispatch import (
     _attachments,
-    _contained_git,
     _exchange,
     _journal,
 )
@@ -224,8 +223,8 @@ def test_build_settlement_refuses_an_interrupted_checkout_and_reuses_a_recorded_
     target, exchange, guest = stage(worktree)
     tip = commit_result(guest)
     bundle = exchange.out / "result.bundle"
-    git(guest, *_contained_git.result_bundle_args(target.commit, str(bundle)))
-    git(worktree, "fetch", "--no-write-fetch-head", str(bundle), _contained_git.RESULT_REF)
+    git(guest, *_exchange_archive.result_bundle_args(target.commit, str(bundle)))
+    git(worktree, "fetch", "--no-write-fetch-head", str(bundle), _exchange_archive.RESULT_REF)
 
     id = "test-result"
     streams = _exchange.stream_destinations(str(worktree / ".legion/temp/report.md.log"))

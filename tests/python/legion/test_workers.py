@@ -22,7 +22,7 @@ from legion.services.workers import (
     _setup,
 )
 
-from legion.services.workers._lifetime import administrator
+from legion.core._lifetime import administrator
 
 IDENTITY = "5b1e" * 8
 OTHER = "9c2d" * 8
@@ -444,7 +444,7 @@ def test_setup_add_signin_and_remove_through_the_real_worker_entry(home: Path, t
     workers = Workers(tmp_path)
     folder = workers.add(
         "build-box",
-        legion=("import sys\nsys.path.pop(0)\nfrom legion.cli import main\nfrom legion.services.workers import _lifetime\n_lifetime.administrator = lambda: False\nmain()\n"),
+        legion=("import sys\nsys.path.pop(0)\nfrom legion.cli import main\nfrom legion.core import _lifetime\n_lifetime.administrator = lambda: False\nmain()\n"),
     )
     fake = folder.parent / "stock.py"
     fake.write_text("import os, sys\nprint('stock', os.environ['CODEX_HOME'], sys.stdin.read())\n", encoding="utf-8")

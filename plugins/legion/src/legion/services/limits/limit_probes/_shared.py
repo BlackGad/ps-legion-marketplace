@@ -12,7 +12,7 @@ from pathlib import Path, PurePath
 
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._account_command import AccountCommand
-from legion.services.limits._hit import epoch_reset
+from legion.core._limit_hit import epoch_reset
 from legion.services.limits._models import LimitRow
 from legion.services.limits.limit_probes._stdio import ProbeError, Stdio, open_stdio
 

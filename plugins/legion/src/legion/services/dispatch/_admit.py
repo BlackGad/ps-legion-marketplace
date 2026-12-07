@@ -47,7 +47,7 @@ from legion.core._settings_models import (
     ProjectSettings,
 )
 from legion.services import workers
-from legion.services.accounts._account_command import valid_session_id
+from legion.core._session_id import valid_session_id
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
 from legion.services.dispatch import (
