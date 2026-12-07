@@ -44,7 +44,6 @@ class LimitRow(BaseModel):
 
     window: str = "-"
     used: str = "unknown"
-    resets: str = "unknown"
     status: str = "unknown"
     reset_at: ResetTime | None = None
     limit_id: str | None = None
@@ -57,6 +56,13 @@ class LimitRow(BaseModel):
         if not re.fullmatch(r"-?\d{1,9}%", self.used):
             return "-" if self.used == "-" else "unknown"
         return f"{min(100, max(0, 100 - int(self.used.removesuffix('%'))))}%"
+
+    @computed_field
+    @property
+    def resets(self) -> str:
+        if self.reset_at is not None:
+            return reset_label(self.reset_at)
+        return "-" if self.used == "-" else "unknown"
 
 
 class LimitSnapshot(BaseModel):

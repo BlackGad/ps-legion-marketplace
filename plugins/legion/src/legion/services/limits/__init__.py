@@ -110,7 +110,7 @@ def limits(
 
 
 def _foundry_snapshot() -> LimitSnapshot:
-    return LimitSnapshot(state="unknown", rows=[LimitRow(used="-", resets="-", status="pay per use · current deployment headroom unknown")])
+    return LimitSnapshot(state="unknown", rows=[LimitRow(used="-", status="pay per use · current deployment headroom unknown")])
 
 
 def _unknown(reason: CheckFailure) -> LimitSnapshot:

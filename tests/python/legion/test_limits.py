@@ -332,6 +332,7 @@ def test_explicit_codex_reads_metadata_only(bench: Bench, capsys: pytest.Capture
         *([] if legacy else [("fast", "5h", "primary", 300, "25%")]),
     ]
     assert datetime.fromisoformat(result["rows"][0]["reset_at"]).timestamp() == reset
+    assert result["rows"][0]["resets"] == datetime.fromtimestamp(reset, UTC).isoformat(sep=" ")
     requests = bench.requests("codex")
     assert [request["method"] for request in requests] == ["initialize", "initialized", "account/read", "account/rateLimits/read"]
     assert requests[1] == {"method": "initialized"}
