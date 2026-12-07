@@ -3,6 +3,7 @@
 
 import json
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -231,8 +232,10 @@ class Ssh(Placement):
         self.bench.wait_for(self.run_folder() / "progress.log", "member output")
 
     def release(self) -> None:
-        self.run_folder().mkdir(parents=True, exist_ok=True)
-        (self.run_folder() / "release").touch()
+        (self.account / "hold").unlink(missing_ok=True)
+        # A stopped or abandoned run may already have been discarded.
+        with suppress(FileNotFoundError):
+            (self.run_folder() / "release").touch()
 
     def run_folder(self) -> Path:
         return _home.run_folder(self.bench.worker_home) / "remote" / json.loads(self.row()["launch"])["run_token"]
