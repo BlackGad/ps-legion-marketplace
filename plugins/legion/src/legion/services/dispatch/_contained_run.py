@@ -153,14 +153,14 @@ class ContainedRun:
         )
         return probe_stdio(agent.tool, command, owner.environment(), cwd, deadline, wait_for_exit=True)
 
-    def stage(self, home: Path, commit: str, launch_id: str, archive: IO[bytes]) -> None:
+    def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
         launch, owner, container = self._destination()
         command = self._helper(owner, container, "stage", launch["run_token"], user="root", interactive=True)
         inputs = "attachments" if launch.get("attachment_directory") else "inputs"
-        deadline = _exchange.send_archive(home, launch_id, command, archive, environment=owner.environment(), label=f"{inputs} to the Contained member")
+        deadline = _exchange.send_archive(home, command, archive, environment=owner.environment(), label=f"{inputs} to the Contained member")
         command = self._helper(owner, container, "checkout", launch["run_token"], commit)
         with tempfile.TemporaryFile(dir=self._scratch) as empty:
-            _exchange.send_archive(home, launch_id, command, empty, environment=owner.environment(), label="the Contained checkout plan", finish_seconds=deadline - time.monotonic())
+            _exchange.send_archive(home, command, empty, environment=owner.environment(), label="the Contained checkout plan", finish_seconds=deadline - time.monotonic())
 
     def _call(self, action: str, *args: str, timeout: float = 30, user: str = GUEST_USER) -> bytes:
         launch, owner, container = self._destination()

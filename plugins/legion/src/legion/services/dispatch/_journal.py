@@ -720,13 +720,3 @@ def _runner_gone(pid: int | None, started: float | None) -> bool:
         return True
     except psutil.Error:
         return False
-
-
-# IDs of the active dispatches that a launch started.
-def active_for_launch(home: Path, launch_id: str) -> list[str]:
-    reconcile(home)
-    with _transaction(home, create=False) as connection:
-        if connection is None:
-            return []
-        rows = connection.execute("SELECT id, launch FROM dispatches WHERE state IN ('starting', 'running') ORDER BY requested_at, id").fetchall()
-    return [row["id"] for row in rows if json.loads(row["launch"]).get("launch_id") == launch_id]

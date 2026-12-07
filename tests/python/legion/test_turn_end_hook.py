@@ -14,7 +14,7 @@ from test_hook_commands import PLUGIN, posix_shells, powershells
 
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._lease_record import Lease, lease_path
-from legion.core._stop_event import stop_marker
+from legion.core._stop_event import raise_stop
 
 LAUNCH = "a" * 32
 SHARED = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["Stop"][0]["hooks"][0]
@@ -114,10 +114,10 @@ def test_stop_allows_for_members_a_second_stop_and_other_events(tmp_path: Path) 
 
 
 @pytest.mark.integration
-def test_stop_allows_a_launch_marked_for_shutdown(tmp_path: Path) -> None:
+def test_stop_allows_during_global_shutdown(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
-    stop_marker(home, LAUNCH).write_text("", encoding="utf-8")
+    raise_stop(home)
     assert decision(run_command("command", home, repo, STOP)) == {}
 
 

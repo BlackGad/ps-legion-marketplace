@@ -40,7 +40,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     # Launch markers come first: a session Legion did not launch never makes the hook read repository files.
     launch_id = environment.get(LAUNCH_ID, "")
     launch = read_guardian_launch(home, launch_id)
-    if launch is None or stop_raised(home, launch_id=launch_id):
+    if launch is None or stop_raised(home):
         return {}
     cwd = event.get("cwd")
     repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
