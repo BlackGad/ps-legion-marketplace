@@ -30,7 +30,8 @@ class BreakawayDeniedError(OSError):
 def start_detached(command: Sequence[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None) -> subprocess.Popen[bytes]:
     flags = 0
     if sys.platform == "win32":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_BREAKAWAY_FROM_JOB
+        # A hidden console, not DETACHED_PROCESS: every console program the member starts would open its own window.
+        flags = _run.hidden_creation_flags() | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_BREAKAWAY_FROM_JOB
     try:
         return subprocess.Popen(
             command,

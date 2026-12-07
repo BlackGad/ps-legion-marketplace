@@ -13,6 +13,7 @@ import pytest
 
 from detach_job import kill_on_close_job
 from legion.core import _lifetime
+from legion.core._run import hidden_creation_flags
 
 SCRIPT = str(Path(__file__).resolve())
 
@@ -61,7 +62,7 @@ def exercise(root: Path, mode: str) -> None:
     if mode == "intermediate":
         command = [sys.executable, SCRIPT, str(root), "writer"]
         if sys.platform == "win32":
-            subprocess.Popen(command, creationflags=subprocess.DETACHED_PROCESS)
+            subprocess.Popen(command, creationflags=hidden_creation_flags())
         else:
             subprocess.Popen(command, start_new_session=True)
         await_file(root / "release")
