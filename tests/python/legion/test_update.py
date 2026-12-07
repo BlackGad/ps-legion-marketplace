@@ -19,7 +19,9 @@ from legion.services.installation import _update
 
 SOURCE = "BlackGad/ps-legion-marketplace"
 URL = f"https://raw.githubusercontent.com/{SOURCE}/stable/plugins/legion/plugin.json"
-FAILURE = "legion: update check failed; could not read the installed or GitHub plugin manifest.\n"
+FAILURE = "Update check failed. Could not read the installed or GitHub plugin manifest.\n"
+CHECKING = "Checking the stable release...\n"
+AVAILABLE = "Run legion update to install the available release.\nLegion 0.3.0 is installed. Stable release 0.4.0 is available.\n"
 
 
 @pytest.fixture
@@ -116,16 +118,22 @@ def test_bad_cache_shape_refreshes(plugin: Path, remote: dict[str, Any], tmp_pat
 @pytest.mark.usefixtures("plugin")
 def test_failure_cached_and_force_reports_one_safe_line(remote: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     remote["fail"] = True
-    assert run(["--home", str(tmp_path), "update", "--check"]) == 0
-    assert capsys.readouterr().out == FAILURE
+    assert run(["--home", str(tmp_path), "update", "--check"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == CHECKING
+    assert captured.err == FAILURE
     record = json.loads(cache_path(tmp_path).read_text())
     assert record["Failed"] is True
     assert record["Available"] is None
-    assert run(["--home", str(tmp_path), "update", "--check"]) == 0
+    assert run(["--home", str(tmp_path), "update", "--check"]) == 1
     assert len(remote["calls"]) == 1
-    assert capsys.readouterr().out == FAILURE
-    assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 0
-    assert capsys.readouterr().out == FAILURE
+    captured = capsys.readouterr()
+    assert captured.out == CHECKING
+    assert captured.err == FAILURE
+    assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == CHECKING
+    assert captured.err == FAILURE
     assert len(remote["calls"]) == 2
 
 
@@ -136,8 +144,10 @@ def test_bad_manifests(plugin: Path, remote: dict[str, Any], tmp_path: Path, cap
         (plugin / "plugin.json").write_text(bad, encoding="utf-8")
     else:
         remote["text"] = bad
-    assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 0
-    assert capsys.readouterr().out == FAILURE
+    assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == CHECKING
+    assert captured.err == FAILURE
     assert len(remote["calls"]) == (0 if installed else 1)
 
 
@@ -145,10 +155,10 @@ def test_bad_manifests(plugin: Path, remote: dict[str, Any], tmp_path: Path, cap
 @pytest.mark.usefixtures("plugin")
 def test_check_output(remote: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str], flags: list[str]) -> None:
     assert run(["--home", str(tmp_path), "update", *flags]) == 0
-    assert capsys.readouterr().out == "legion installed: 0.3.0\nlegion available: 0.4.0\nlegion update\n"
+    assert capsys.readouterr().out == CHECKING + AVAILABLE
     remote["text"] = '{"name":"legion","version":"0.3.0"}'
     assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 0
-    assert capsys.readouterr().out == "legion 0.3.0 is up to date.\n"
+    assert capsys.readouterr().out == CHECKING + "Legion 0.3.0 is installed. Stable release 0.3.0 is available.\n"
 
 
 @pytest.mark.parametrize("blocker", ["file as the parent", "folder at the destination", "cleanup refused"])
@@ -168,7 +178,7 @@ def test_unsavable_cache_keeps_the_check_result(remote: dict[str, Any], tmp_path
         if blocker == "cleanup refused":
             patch.setattr(Path, "unlink", refuse)
         assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 0
-    assert capsys.readouterr().out == "legion installed: 0.3.0\nlegion available: 0.4.0\nlegion update\n"
+    assert capsys.readouterr().out == CHECKING + AVAILABLE
     assert remote["calls"] == [URL]
     assert [item.name for item in path.parent.parent.iterdir()] == ["temp"]
     if blocker == "folder at the destination":
@@ -292,9 +302,9 @@ _cli.main(['--home', sys.argv[2], 'update', '--check', '--force'], prog_name='le
     marker = tmp_path / "cli-started"
     process = subprocess.run([sys.executable, "-c", script, str(plugin), str(tmp_path), stage, str(marker)], capture_output=True, text=True, timeout=60, check=False)
     finished = time.monotonic()
-    assert process.returncode == 0, process.stderr
-    assert process.stdout == FAILURE
-    assert process.stderr == ""
+    assert process.returncode == 1, process.stderr
+    assert process.stdout == CHECKING
+    assert process.stderr == FAILURE
     # Exclude interpreter startup and imports, but include the CLI call and process exit.
     elapsed = finished - float(marker.read_text(encoding="utf-8"))
     # With 32 CPU workers on one core, exit/wait overhead reached 5.5 s and marker-to-exit 9.3 s.

@@ -137,11 +137,13 @@ def test_help_offers_wait_but_no_dispatch_command(capsys: pytest.CaptureFixture[
     assert "No such command 'dispatch'" in capsys.readouterr().err
 
 
-def test_help_lists_guardian_transfer_commands(capsys: pytest.CaptureFixture[str]) -> None:
+def test_help_omits_retired_commands(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["help"]) == 0
     output = capsys.readouterr().out
-    for command in ("guardian transfer", "guardian sleep", "guardian wake", "guardian conduct", "guardian notify", "channel greeted"):
-        assert f"  {command} " in output
+    assert "Guardian transfers" not in output
+    for arguments in [["update", "--self"], ["guardian", "transfer"], ["channel", "greeted"], ["_resume-overseer"]]:
+        assert run(arguments) == 2
+        assert "No such" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
