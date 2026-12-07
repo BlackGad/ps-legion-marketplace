@@ -103,7 +103,7 @@ Legion grows with the way I work. Next on the road:
 
 ## Security
 
-Choose where each member account runs. A local account uses your tools and user rights. A container account uses a dedicated login in a local container. An SSH account uses the tools and permissions of its remote login. [Member placement](docs/reference.md#member-placement)
+Choose where each member account runs. A local member has your full user rights. Its instructions ask it to stay in its checkout, and it can still access other files your login can reach. A container account uses a dedicated login in a local container. An SSH account uses the tools and permissions of its remote login. [Member placement](docs/reference.md#member-placement)
 
 ## Learn more
 
