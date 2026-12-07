@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.37.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.36.0...v0.37.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **dispatch:** SSH hosts and workers must both speak exchange protocol 2 for the Claude quota reply.
+* **limits:** SSH hosts and workers must both speak exchange protocol 2 for the Claude quota reply.
+
+### Features
+
+* **dispatch:** one run lifecycle for every mode ([#206](https://github.com/BlackGad/ps-legion-marketplace/issues/206)) ([2da31c1](https://github.com/BlackGad/ps-legion-marketplace/commit/2da31c1f0cbe4f09dc0fee4c4d0c3cf9657194a4))
+* **dispatch:** run members on a remote worker over SSH ([#204](https://github.com/BlackGad/ps-legion-marketplace/issues/204)) ([5d31b68](https://github.com/BlackGad/ps-legion-marketplace/commit/5d31b6855500185c4df6c54ba83be6770082cd47))
+* **dispatch:** send attachments with the brief ([#198](https://github.com/BlackGad/ps-legion-marketplace/issues/198)) ([2e23904](https://github.com/BlackGad/ps-legion-marketplace/commit/2e2390499619cc930e27bfdf07518efbe78223fd))
+* **limits:** read live limits like each tool's usage screen ([#205](https://github.com/BlackGad/ps-legion-marketplace/issues/205)) ([22e3412](https://github.com/BlackGad/ps-legion-marketplace/commit/22e3412d0ae144b1b6b4218c819f3e26e8b8cc63))
+
+
+### Fixes
+
+* **update:** show progress and bound each tool command ([#199](https://github.com/BlackGad/ps-legion-marketplace/issues/199)) ([a32fef2](https://github.com/BlackGad/ps-legion-marketplace/commit/a32fef2b987abd27e13ab8887fecbd018d751be6))
+* **windows:** start the remote worker supervisor with a hidden console ([#207](https://github.com/BlackGad/ps-legion-marketplace/issues/207)) ([93fe42c](https://github.com/BlackGad/ps-legion-marketplace/commit/93fe42c9ef51496e47bd53575892c5dfcbb6cc6e))
+* **windows:** start the remote worker supervisor with a hidden console, not detached ([93fe42c](https://github.com/BlackGad/ps-legion-marketplace/commit/93fe42c9ef51496e47bd53575892c5dfcbb6cc6e))
+
+
+### Documentation
+
+* **overseer:** pace check covers the whole request ([#200](https://github.com/BlackGad/ps-legion-marketplace/issues/200)) ([66e8651](https://github.com/BlackGad/ps-legion-marketplace/commit/66e8651738ec439f07fe4560845d8455ec2900d8))
+
+
+### Tests
+
+* fast unit suite, integration after merge and at release ([#203](https://github.com/BlackGad/ps-legion-marketplace/issues/203)) ([02f4ac1](https://github.com/BlackGad/ps-legion-marketplace/commit/02f4ac1f47d00dea4f7aa83532ee076ff9b4f910))
+
 ## [0.36.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.35.0...v0.36.0) (2026-12-06)
 
 
