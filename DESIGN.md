@@ -54,7 +54,7 @@ What must stay true: scripts are safe to run again and report `skip: <what> (alr
 
 ### Session-start hook
 
-Every session waits for the hook, so it is small, uses only the standard library and runs offline through uv with an existing Python. It decides the mode: member (when `LEGION_ROLE=member` and `LEGION_TASK` are set), overseer on request in an orchestrated repository, or ad hoc. It adds the lease, update and knowledge notices. If uv or Python is missing it prints an installer hint and the session still starts.
+Every session waits for the hook, so it is small, uses only the standard library and runs offline through uv with an existing Python. It decides the mode: member (when `LEGION_ROLE=member` and `LEGION_TASK` are set), overseer on request in an orchestrated repository, or ad hoc. It adds the lease and knowledge notices. If uv or Python is missing it prints an installer hint and the session still starts.
 
 ### Turn-end hook
 

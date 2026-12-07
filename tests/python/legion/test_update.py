@@ -311,20 +311,3 @@ _cli.main(['--home', sys.argv[2], 'update', '--check', '--force'], prog_name='le
     # Leave scheduling slack while staying well below the fake opener's 60 s stall.
     assert 2.5 <= elapsed < 12
     assert json.loads(cache_path(tmp_path).read_text())["Failed"] is True
-
-
-@pytest.mark.integration
-def test_cached_check_imports_only_stdlib(plugin: Path, tmp_path: Path) -> None:
-    save_cache(tmp_path)
-    script = """
-import sys
-import threading
-from pathlib import Path
-before = set(sys.modules)
-from legion.services.installation._update import get_update
-assert get_update(Path(sys.argv[1]), Path(sys.argv[2])) is not None
-assert not any(name in sys.modules for name in ('urllib.request', 'click', 'pydantic'))
-assert not any(name.startswith('urllib') for name in set(sys.modules) - before)
-"""
-    result = subprocess.run([sys.executable, "-c", script, str(plugin), str(tmp_path)], capture_output=True, text=True, check=False)
-    assert result.returncode == 0, result.stderr

@@ -91,8 +91,8 @@ def _manifest_version(text: str) -> str:
 
 
 def _download(deadline: float) -> str:
-    # A socket timeout does not bound DNS, redirects or a trickling body. A daemon worker also
-    # lets the process exit at the deadline; neither interpreter shutdown nor a hook waits for it.
+    # A socket timeout does not bound DNS, redirects or a trickling body.
+    # The daemon worker lets the CLI exit at the deadline even if the request stalls.
     downloaded: list[str] = []
 
     def fetch() -> None:

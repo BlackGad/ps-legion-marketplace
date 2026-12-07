@@ -26,7 +26,12 @@ from legion.core._settings_models import (
 
 
 Copy = tuple[str, Path]
-Installation = tuple[Copy | None, list[list[str]]]
+
+
+@dataclass(frozen=True)
+class Installation:
+    existing_copy: Copy | None
+    commands: list[list[str]]
 
 
 class PluginError(ValueError):
@@ -241,7 +246,7 @@ def installation_steps(
     elif checkout:
         matching = local is not None and same_path(checkout, local)
         if matching and ready and before and _targets.plugin_digest(before[1]) == source.digest:
-            return before, [] if enabled else [plugin.install]
+            return Installation(before, [] if enabled else [plugin.install])
         steps.extend(_removal_steps(plugin, listed, registered))
         ready = registered = False
     elif (source.explicit or source.ref == "main") and registered and not _marketplace_matches(entry, folder, item, str(source.location), branch, marketplace):
@@ -251,16 +256,16 @@ def installation_steps(
     if ready and enabled and updating:
         remote = _marketplace_origin(entry, folder, item, marketplace)
         if local and not remote and before and _targets.plugin_digest(local / "plugins/legion") == _targets.plugin_digest(before[1]):
-            return before, []
-        return before, [args for args in (plugin.marketplace_update, plugin.update) if args]
+            return Installation(before, [])
+        return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args])
     if ready and enabled:
-        return before, []
+        return Installation(before, [])
     if not registered:
         steps.append(add)
     if plugin.marketplace_update and not checkout:
         steps.append(plugin.marketplace_update)
     steps.append(plugin.install)
-    return before, steps
+    return Installation(before, steps)
 
 
 def install(
@@ -275,8 +280,9 @@ def install(
     prepared: Installation | None = None,
     target: UpdateTarget | None = None,
 ) -> tuple[Copy | None, str]:
-    before, steps = prepared if prepared is not None else installation_steps(entry, folder, source, pin=pin, updating=updating, target=target)
-    if not steps:
+    prepared = prepared or installation_steps(entry, folder, source, pin=pin, updating=updating, target=target)
+    before = prepared.existing_copy
+    if not prepared.commands:
         label = pin.plugin_id if pin else f"legion {before[0]}" if before else None
         if label:
             if target is None:
@@ -288,7 +294,7 @@ def install(
         folder.mkdir(parents=True, exist_ok=True)
         if updating and before:
             before_digest = _targets.plugin_digest(before[1])
-    for arguments in steps:
+    for arguments in prepared.commands:
         if target is None:
             run_step(entry, arguments, folder, dry_run, say)
         else:
@@ -308,7 +314,7 @@ def install(
     if source.digest is not None and _targets.plugin_digest(root) != source.digest:
         raise PluginError(f"{entry.id} did not install the checkout contents in {folder}")
     if updating and before:
-        return after, _update_result(entry, before, after, before_digest, steps, say, folder, quiet=target is not None)
+        return after, _update_result(entry, before, after, before_digest, prepared.commands, say)
     if entry.hooks.hint:
         say(entry.hooks.hint)
     return after, f"installed legion {version}"
@@ -325,16 +331,12 @@ def _update_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run
         raise PluginError(error.strerror or "could not start the tool") from None
 
 
-def _update_result(entry: CatalogTool, before: Copy, after: Copy, before_digest: str | None, steps: list[list[str]], say: Say, folder: Path, *, quiet: bool) -> str:
+def _update_result(entry: CatalogTool, before: Copy, after: Copy, before_digest: str | None, steps: list[list[str]], say: Say) -> str:
     version, root = after
     if before[0] != version:
-        if not quiet:
-            say(f"legion {before[0]} -> {version}")
         return f"{before[0]} -> {version}"
     update_steps = [args for args in (entry.plugin.marketplace_update, entry.plugin.update) if args]
     if steps == update_steps and before_digest == _targets.plugin_digest(root):
-        if not quiet:
-            say(f"skip: legion {version} in {folder} (already done)")
         return "already done"
     if entry.hooks.hint:
         say(entry.hooks.hint)

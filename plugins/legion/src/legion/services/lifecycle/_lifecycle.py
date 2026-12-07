@@ -229,16 +229,17 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
                 else:
                     changes.steps.append(Step(line, entry.id, folder, partial(_removal_error, error)))
                 continue
-            before, arguments = prepared
-            plugins_may_change = plugins_may_change or bool(arguments)
+            before = prepared.existing_copy
+            needs_yes = bool(prepared.commands)
+            plugins_may_change = plugins_may_change or needs_yes
             if before:
                 copies.append(before)
             progress = None
             if target:
                 line = f"{'Update' if before else 'Install'} the {target.tool} plugin for {target.name}."
-                progress = f"{'Updating' if before else 'Installing'} the {target.tool} plugin for {target.name}..." if arguments else None
+                progress = f"{'Updating' if before else 'Installing'} the {target.tool} plugin for {target.name}..." if needs_yes else None
             action = partial(_install_plugin, tool, folder, source, roots, dry_run=dry_run, updating=updating, prepared=prepared, target=target)
-            changes.steps.append(Step(line, target.label if target else entry.id, folder, action, needs_yes=bool(arguments), progress=progress))
+            changes.steps.append(Step(line, target.label if target else entry.id, folder, action, needs_yes=needs_yes, progress=progress))
     fallback = not changes.steps and not changes.failures
     if fallback:
         changes.notices.insert(0, "No coding CLI is installed. Run legion setup to install one.")
@@ -720,7 +721,7 @@ def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agen
             prepared = None
             if update_target:
                 prepared = _plan_wiki_update(changes, home, agent, entry, folder, pin, update_target)
-                if prepared is None or not prepared[1]:
+                if prepared is None or not prepared.commands:
                     continue
             elif only_changes:
                 command = _targets.account_command(home, entry, agent.command)
@@ -769,13 +770,13 @@ def _plan_wiki_update(changes: Plan, home: Path, agent: Agent, entry: CatalogToo
 
 def _wiki_needs_install(changes: Plan, entry: CatalogTool, folder: Path, pin: PluginPin) -> bool:
     try:
-        _, steps = _plugins.installation_steps(entry, folder, _plugins.Source(pin.source, pin.tag), pin=pin)
+        prepared = _plugins.installation_steps(entry, folder, _plugins.Source(pin.source, pin.tag), pin=pin)
     except _plugins.PluginError:
         # A broken Legion copy can also break the wiki listing.
         if changes.name == "setup" and any(step.needs_yes and same_path(step.folder, folder) for step in changes.steps):
             return False
         raise
-    return bool(steps)
+    return bool(prepared.commands)
 
 
 def first_run(home: Path) -> None:
