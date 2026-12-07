@@ -1141,7 +1141,7 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     assert result.returncode == 0, result.stdout
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     resumed_root = member["workdir"].removesuffix("/repo")
-    assert resumed_root != root
+    assert resumed_root == root
     assert member["argv"][-7:] == ["exec", "resume", "--dangerously-bypass-approvals-and-sandbox", "-o", f"{resumed_root}/out/report.md.last.md", SESSION, "-"]
     assert member["inbox"] == f"{resumed_root}/inbox"
     assert member["inbox_files"] == {"review.txt": b"next turn".hex()}

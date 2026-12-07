@@ -102,7 +102,7 @@ class DispatchBench:
     @property
     def private(self) -> Path:
         # The member's private folder: its checkout is private/repo and its brief private/brief.md.
-        return _exchange.local_run_folder(self.home, _exchange.local_run_token(os.path.normcase(str(self.worktree))))
+        return _exchange.local_run_folder(self.home, _exchange.run_token(os.path.normcase(str(self.worktree))))
 
     def arguments(self, id: str, *, tool: str = "claude", worktree: Path | None = None, **options: Any) -> dict[str, Any]:
         root = self.worktree if worktree is None else worktree
@@ -1429,8 +1429,7 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     assert (launch["commit"], launch["ref"]) == (git(dispatch.worktree, "rev-parse", "HEAD"), "refs/heads/fixture")
     assert launch["stdin"] is True
     token = launch["run_token"]
-    assert len(token) == 32
-    assert len(bytes.fromhex(token)) == 16
+    assert token == dispatch.private.name
     args = launch["args"]
     run_folder = root + sep + token + sep
     assert args[args.index("-C") + 1] == run_folder + "repo"

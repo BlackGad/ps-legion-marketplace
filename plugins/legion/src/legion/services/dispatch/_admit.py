@@ -632,7 +632,7 @@ def _remote_reply(worker: str, verb: str, *operands: str, deadline: float) -> di
     return data
 
 
-def _preflight_remote(home: Path, agent: Agent) -> _RemoteRun:
+def _preflight_remote(home: Path, agent: Agent, token: str) -> _RemoteRun:
     assert agent.worker is not None
     worker = agent.worker
     try:
@@ -654,7 +654,7 @@ def _preflight_remote(home: Path, agent: Agent) -> _RemoteRun:
     account = _remote_reply(worker, "account", identity, agent.id, deadline=deadline)
     if account.get("state") != "ok" or account.get("tool") != agent.tool:
         raise _RefusalError(f"account {agent.id} on {worker} is not ready; run legion add {agent.tool} --id {agent.id} --worker {worker}.")
-    return _RemoteRun(path / uuid4().hex, worker, identity, root)
+    return _RemoteRun(path / token, worker, identity, root)
 
 
 def start(home: Path, request: Request, *, codex_thread: str | None, copy_progress: Callable[[str], None] | None = None) -> Receipt:
@@ -682,7 +682,8 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         level = _security.security_level(request.repo)
         if row := _journal.get(home, request.id):
             return request, _repeat(request, row, level)
-        guest: GuestPaths | _PrivateRun | None = GuestPaths(uuid4().hex) if level == "contained" else None
+        token = _exchange.run_token(os.path.normcase(str(request.worktree)))
+        guest: GuestPaths | _PrivateRun | None = GuestPaths(token) if level == "contained" else None
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
         with ExitStack() as staged:
             try:
@@ -699,14 +700,14 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     _check_worktree_identity(request)
                     _check_resume(home, request, session, bound_account, level)
-                    guest = _preflight_remote(home, agent)
+                    guest = _preflight_remote(home, agent, token)
                 elif level == "standard":
                     _require_repository(request.repo)
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     _check_worktree_identity(request)
                     _check_standard_target(home, agent)
                     _check_resume(home, request, session, bound_account, level)
-                    guest = _LocalRun(_exchange.local_run_folder(home, _exchange.local_run_token(os.path.normcase(str(request.worktree)))))
+                    guest = _LocalRun(_exchange.local_run_folder(home, token))
                 assert guest is not None
                 plan = _plan(agent, request, session, guest)
                 if agent.worker is None and level == "contained":

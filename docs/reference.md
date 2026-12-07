@@ -398,7 +398,7 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 
 ### One run lifecycle
 
-Standard, Contained and SSH builds use the admitted target's Git author name and email in the private checkout.
+Standard, Contained and SSH builds use the admitted target's Git author name and email in the private checkout. Each placement builds a fresh checkout at a path derived from the host worktree, so tools that key sessions by folder can reopen them.
 
 Standard, Contained and SSH members share one lifecycle. Legion admits the run, stages one commit with the brief and inbox, starts the member once, waits on a heartbeat, collects a sealed result, and imports a checked build commit only into the clean admitted target. `wait`, `progress`, `collect` and `dispatch_close` mean the same in every placement, and `wait` exits 0 for done, 1 failed, 2 unknown ID, 3 stopped, 4 lost and 5 pending or overdue. The worktree and output paths stay reserved until the run settles or the owner abandons it. A stop beats a racing success.
 

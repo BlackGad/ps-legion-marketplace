@@ -145,8 +145,8 @@ def local_run_folder(home: Path, token: str) -> Path:
     return _home.run_folder(home) / "local" / token
 
 
-# One logical worktree has one run at a time, so its local member always works at the same path and a tool that keys its sessions by folder can reopen them.
-def local_run_token(worktree_key: str) -> str:
+# One logical worktree has one run at a time. A stable folder lets tools reopen sessions by path.
+def run_token(worktree_key: str) -> str:
     return hashlib.sha256(worktree_key.encode()).hexdigest()[:32]
 
 
