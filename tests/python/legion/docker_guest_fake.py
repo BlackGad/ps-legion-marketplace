@@ -111,6 +111,10 @@ def member(id: str, token: str, tool: str, *words: str) -> None:
         raise SystemExit(7)
     if (state / "detached-writer").is_file():
         writer(id, out / "report.md")
+        if sys.platform == "darwin":
+            # The fake runs on the host. Give the macOS supervisor time to observe
+            # the detached writer before this parent exits and the writer is reparented.
+            time.sleep(1)
 
 
 def writer(id: str, report: Path) -> None:
