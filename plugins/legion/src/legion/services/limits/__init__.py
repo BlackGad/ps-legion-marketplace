@@ -170,7 +170,7 @@ def check_account(
     if reset is not None and reset.timestamp() <= time.time():
         reset = None
     rows = measurement.rows or [LimitRow()]
-    has_reading = any(row.used != "unknown" or row.reset_at is not None or row.status != "unknown" for row in rows)
+    has_reading = any(row.used != "unknown" or row.reset_at is not None or row.status not in ("-", "unknown") for row in rows)
     return LimitSnapshot(state="current" if has_reading else "unknown", observed_at=measurement.observed_at, rows=rows, reset_at=reset)
 
 
@@ -182,7 +182,7 @@ def row_display(reading: LimitSnapshot, row: LimitRow) -> tuple[str, str, str]:
     if reading.reset_at is not None:
         status = f"out until {reset_label(reading.reset_at)}"
     if reading.reason:
-        status = f"{status} · {reading.reason}"
+        status = reading.reason if status == "-" else f"{status} · {reading.reason}"
     return left, resets, status
 
 

@@ -124,7 +124,7 @@ def _copilot_budget(name: str, budget: dict[str, object], snapshot: dict[str, ob
     if unlimited or entitlement == -1:
         return row_for(name, None, None, status="unlimited"), False
     known_entitlement = entitlement is not None and entitlement > 0
-    status = "unknown"
+    status = "-"
     if overage is True:
         status = "overage enabled"
     elif permitted is True:

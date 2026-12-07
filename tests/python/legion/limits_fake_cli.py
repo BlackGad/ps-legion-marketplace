@@ -79,7 +79,7 @@ def metadata(name: str, fixture: str) -> int:
             if method == "session.quota.refresh" and "result" in response:
                 for quota in response["result"].get("providerQuotas", []):
                     if quota.get("observedAt") == "now":
-                        quota["observedAt"] = datetime.now(UTC).isoformat()
+                        quota["observedAt"] = datetime.now(UTC).isoformat(timespec="milliseconds")
             envelope = {"jsonrpc": "2.0", "id": request["id"], **response}
             data = json.dumps(envelope).encode("utf-8")
             output.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii") + data if framed else data + b"\n")

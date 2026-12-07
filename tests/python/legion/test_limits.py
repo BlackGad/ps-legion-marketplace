@@ -241,7 +241,7 @@ def test_json_row_has_used_and_left() -> None:
         "used": "38%",
         "left": "62%",
         "resets": "unknown",
-        "status": "unknown",
+        "status": "-",
         "reset_at": None,
         "limit_id": None,
         "window_role": None,
@@ -401,8 +401,8 @@ def test_successful_limits_rows_keep_private_diagnostics_out_of_output(bench: Be
 @pytest.mark.parametrize(
     ("entitlement", "overage", "permitted", "remaining", "estimated", "blocked", "status"),
     [
-        (300, False, False, 0, False, True, "unknown"),
-        (300, False, False, 0.4, False, False, "unknown"),
+        (300, False, False, 0, False, True, "-"),
+        (300, False, False, 0.4, False, False, "-"),
         (-1, False, False, 0, False, False, "unlimited"),
         (300, True, False, 0, False, False, "overage enabled"),
         (300, False, True, 0, False, False, "usage allowed"),

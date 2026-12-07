@@ -44,7 +44,7 @@ class LimitRow(BaseModel):
 
     window: str = "-"
     used: str = "unknown"
-    status: str = "unknown"
+    status: str = "-"
     reset_at: ResetTime | None = None
     limit_id: str | None = None
     window_role: Literal["primary", "secondary"] | None = None

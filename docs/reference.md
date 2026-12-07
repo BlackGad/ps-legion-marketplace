@@ -272,7 +272,7 @@ Use `legion limits --id codex-a` to check one account. Each check reports the wi
 
 Claude reads the selected subscription's five-hour, seven-day and scoped windows directly from Anthropic over HTTPS without a proxy. An expired login reads as expired until Claude Code renews it. If every window comes back empty, capacity is unknown. Codex reads its app-server buckets. Copilot reports the plan, Session and Weekly budgets when confirmed by its refresh. Copilot leaves estimated resets unknown and names the timed-out phase when a check exceeds its deadline.
 
-Status and takeover omit quota. In the limits table, an active account-wide block shows `out until` with the date and zone. When the provider gives a retry deadline for a throttled check, Legion keeps that deadline and answers `check throttled` until it passes. [JSON and MCP fields](../AI.md#cli)
+Status and takeover omit quota. In the limits table, `-` in Status means the window has no status message. An active account-wide block shows `out until` with the date and zone. When the provider gives a retry deadline for a throttled check, Legion keeps that deadline and answers `check throttled` until it passes. [JSON and MCP fields](../AI.md#cli)
 
 An explicit limits request for a remote account checks over SSH. An unreachable worker produces `unknown` with `worker unreachable`. An explicit check for a Contained guest shows `guest check unavailable` without starting a container.
 

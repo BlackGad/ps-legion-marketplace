@@ -124,7 +124,7 @@ def percent(value: object) -> int | Decimal | None:
     return numeric if numeric is not None and 0 <= numeric <= 100 else None
 
 
-def row_for(name: str, used: int | Decimal | None, reset: object, *, status: str = "unknown") -> LimitRow:
+def row_for(name: str, used: int | Decimal | None, reset: object, *, status: str = "-") -> LimitRow:
     return LimitRow(window=name, used="unknown" if used is None else f"{round(used)}%", reset_at=instant(reset), status=status)
 
 
