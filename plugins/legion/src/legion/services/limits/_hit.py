@@ -15,7 +15,12 @@ from datetime import time as clock_time
 
 from typing import IO, Optional
 
-from pydantic import BaseModel, Field, FiniteFloat, ValidationError
+from pydantic import (
+    BaseModel,
+    Field,
+    FiniteFloat,
+    ValidationError,
+)
 
 from legion.core._settings_models import Agent
 from legion.services.limits._models import limit_reached_line

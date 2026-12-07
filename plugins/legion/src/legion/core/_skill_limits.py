@@ -1,4 +1,4 @@
-"""Load the limits script packaged with a stock tool skill."""
+# Load the limits script packaged with a stock tool skill.
 
 from functools import cache
 from importlib.util import module_from_spec, spec_from_file_location

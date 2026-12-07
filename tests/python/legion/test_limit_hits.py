@@ -16,7 +16,12 @@ from test_dispatch import DispatchBench, git
 from test_dispatch import dispatch as dispatch_fixture
 
 from legion.core._settings_models import Agent
-from legion.services.limits._hit import ClaudeStream, Hit, HitWatch, stderr_hit
+from legion.services.limits._hit import (
+    ClaudeStream,
+    Hit,
+    HitWatch,
+    stderr_hit,
+)
 
 dispatch = dispatch_fixture
 containers = containers_fixture
