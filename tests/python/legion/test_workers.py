@@ -3,13 +3,15 @@ import re
 import shlex
 import subprocess
 import sys
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
 from filelock import FileLock, Timeout
-from launcher_fakes import only_on_path
+from launcher_fakes import fake_cli, only_on_path
 from settings_fakes import save_settings
 from ssh_fake import Workers, windows_executable
 
@@ -21,6 +23,7 @@ from legion.services.workers import (
     Failure,
     Reply,
     WorkerError,
+    _remote,
     _setup,
 )
 from legion.services.workers._ssh import Call
@@ -250,6 +253,46 @@ def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Tran
     assert result.exit_code == 0, result.output
     assert ("account-add", "3", IDENTITY, "claude-remote", "claude") in transport.calls
     assert [agent.id for agent in stored(home).agents] == ["claude-remote"]
+
+
+def test_add_remote_retries_the_same_id_after_a_worker_settings_write_failure(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    worker_home = tmp_path / "worker"
+    worker_home.mkdir()
+    bin_dir = tmp_path / "bin"
+    fake_cli(bin_dir, "claude", "CLAUDE_CONFIG_DIR")
+    only_on_path(monkeypatch, bin_dir)
+    monkeypatch.setattr(_remote._lifetime, "administrator", lambda: False)
+
+    def run(worker: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
+        output = StringIO()
+        with redirect_stdout(output):
+            code = _remote.main([verb, *operands], home=worker_home)
+        return Reply(code, output.getvalue().encode(), None)
+
+    monkeypatch.setattr(_setup, "run", run)
+    assert _setup.setup(home, "build-box", True)[0] == "enrolled: worker build-box"
+    save_locked = _settings_io.save_locked
+    fail_once = True
+
+    def save(target: Path, settings: PersonalisationSettings) -> None:
+        nonlocal fail_once
+        if target == worker_home and fail_once:
+            fail_once = False
+            raise _settings_io.SettingsError("fixture write failure")
+        save_locked(target, settings)
+
+    monkeypatch.setattr(_settings_io, "save_locked", save)
+    failed = ssh_add(home, "claude-remote", "--yes")
+    assert failed.exit_code == 1
+    assert failed.output.splitlines()[-1].endswith("add claude --id claude-remote --worker build-box")
+    assert stored(home).agents == []
+
+    retried = ssh_add(home, "claude-remote", "--yes")
+    assert retried.exit_code == 0, retried.output
+    assert (worker_home / ".legion/agents/claude-remote").is_dir()
+    [agent] = stored(home).agents
+    assert agent.id == "claude-remote"
+    assert agent.worker == "build-box"
 
 
 @pytest.mark.parametrize("recorded", [False, True])

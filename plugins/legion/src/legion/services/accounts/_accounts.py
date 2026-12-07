@@ -150,9 +150,9 @@ def add_subscription(home: Path, account: str, tool_id: str, *, expect_new: bool
         folder = new_folder(home, account)
         agent = Agent.model_construct(id=account, tool=tool_id, config_dir=str(folder))
         _launchers.target(agent, tool, home)
-        folder.mkdir(parents=True, exist_ok=True)
         settings.agents.append(agent)
         _settings_io.save_locked(home, settings)
+        folder.mkdir(parents=True, exist_ok=True)
     return [f"Log in once: {login_command(tool, folder, None, home)}"]
 
 
