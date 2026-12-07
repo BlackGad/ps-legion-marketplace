@@ -23,6 +23,7 @@ from legion.services.workers import (
     WorkerError,
     _setup,
 )
+from legion.services.workers._ssh import Call
 
 from legion.core._lifetime import administrator
 
@@ -330,6 +331,17 @@ def test_signin_refuses_a_changed_identity_before_the_program_opens(home: Path, 
     with pytest.raises(WorkerError, match="now reaches a different machine or login"):
         _setup.signin(home, "build-box", "claude-remote")
     assert transport.verbs() == ["account"]
+
+
+def test_signin_retry_keeps_the_selected_home(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    selected_home = home / "another home"
+    record(selected_home, accounts=(("claude-remote", "build-box"),))
+    transport.reply(account=account("ok"))
+    monkeypatch.setattr(_setup, "connect", lambda *_args, **_kwargs: Call(["fixture-ssh"], {}))
+    monkeypatch.setattr(subprocess, "run", lambda command, **_kwargs: subprocess.CompletedProcess(command, 7))
+
+    assert _setup.signin(selected_home, "build-box", "claude-remote") == 7
+    assert capsys.readouterr().out.strip() == f"Retry: legion --home '{selected_home}' worker signin build-box --account claude-remote"
 
 
 @pytest.mark.parametrize("answer", [account("absent", None), account("ok", "codex"), account("mismatch", "claude")])

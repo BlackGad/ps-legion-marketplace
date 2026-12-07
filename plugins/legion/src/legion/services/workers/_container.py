@@ -2,7 +2,6 @@
 
 import os
 import platform
-import shlex
 import stat
 import subprocess
 import sys
@@ -22,6 +21,7 @@ from legion.services.dispatch._admit import _git_dirs
 from legion.services.dispatch._contained_engine import AccountMount, GUEST_ACCOUNT, GUEST_TOOLS
 from legion.services.dispatch._security import SecurityError
 from legion.services.installation._tool_install import current_platform
+from legion.services.workers._setup import signin_command
 
 _FILE_STORE = "cli_auth_credentials_store"
 _FILE_SETTING = b'cli_auth_credentials_store = "file"\n'
@@ -281,11 +281,5 @@ def container_signin(home: Path, account_id: str) -> int:
 
 
 def _signin_failed(home: Path, account_id: str, detail: str) -> int:
-    command = "legion"
-    if not _home.same_path(_home.full_path(home), Path.home()):
-        path = str(home)
-        quoted = "'" + path.replace("'", "''") + "'" if sys.platform == "win32" else shlex.quote(path)
-        command += f" --home {quoted}"
-    command += " " + display_command(["worker", "signin", "container", "--account", account_id])
-    print(f"{detail}. Retry with {command}", file=sys.stderr)
+    print(f"{detail}. Retry with {signin_command(home, 'container', account_id)}", file=sys.stderr)
     return 1

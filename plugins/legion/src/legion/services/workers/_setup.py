@@ -8,6 +8,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from legion.core import _exchange_archive, _home, _settings_io
+from legion.core._run import display_command
 from legion.core._settings_models import (
     PersonalisationSettings,
     Worker,
@@ -165,6 +166,15 @@ def remove(home: Path, worker: str) -> list[str]:
     return [f"removed: worker {worker} (nothing was changed on the worker)"]
 
 
+def signin_command(home: Path, worker: str, account: str) -> str:
+    from legion.services.accounts._accounts import owner_shell_literal
+
+    command = "legion"
+    if not _home.same_path(_home.full_path(home), Path.home()):
+        command += f" --home {owner_shell_literal(str(home))}"
+    return command + " " + display_command(["worker", "signin", worker, "--account", account])
+
+
 def signin(home: Path, worker: str, account: str) -> int:
     settings = _settings_io.load(home)
     agent = next((candidate for candidate in settings.agents if candidate.id == account), None)
@@ -186,5 +196,5 @@ def signin(home: Path, worker: str, account: str) -> int:
     call = connect(alias, "signin", PROTOCOL, entry.identity, account, interactive=True)
     code = subprocess.run(call.command, env=call.environment, check=False).returncode
     if code:
-        print(f"Retry: legion worker signin {ssh_selector(alias)} --account {account}")
+        print(f"Retry: {signin_command(home, ssh_selector(alias), account)}")
     return code

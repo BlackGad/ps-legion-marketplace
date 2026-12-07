@@ -108,6 +108,8 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
             wanted = home / ".legion" / "agents" / account
             if account == "legion" or _launchers.find_command(account) is not None or not _home.owner_path_safe(wanted, home) or os.path.lexists(wanted):
                 state = "mismatch"
+        elif state == "ok" and agent is not None:
+            _launchers.target(agent, _accounts.get_tool(agent.tool), home)
         print(json.dumps({"state": state, "tool": agent.tool if agent else None}))
         return 0
     if verb == "account-add" and requested_tool is not None and state == "absent":
