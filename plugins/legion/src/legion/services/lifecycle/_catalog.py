@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from legion.core._http import HttpsError, get_bytes
 from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
-from legion.core._settings_models import CatalogTool, PluginManifest, ToolsCatalog
+from legion.core._settings_models import CatalogTool, ToolsCatalog
 
 
 class CatalogError(ValueError):
@@ -16,14 +16,6 @@ class CatalogError(ValueError):
 
 
 SOURCE_FORMS = "Choose a local checkout or a GitHub owner/repository for the marketplace source."
-
-
-def stable_version(source: str) -> str:
-    try:
-        data = get_bytes(f"https://raw.githubusercontent.com/{source}/stable/plugins/legion/plugin.json", 10)
-        return PluginManifest.model_validate_json(data).version
-    except (HttpsError, httpx.HTTPError, ValidationError):
-        raise CatalogError("Could not check the registered stable marketplace for an update.") from None
 
 
 def load_catalog(source: str | Path, ref: str) -> ToolsCatalog:

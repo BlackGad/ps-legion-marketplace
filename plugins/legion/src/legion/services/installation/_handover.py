@@ -26,9 +26,10 @@ if sys.platform == "win32":
 UV_WAIT_SECONDS = 60
 WINDOWS_DELETE_ATTEMPTS = 30
 FAILURE_PREFIX = "legion handover failed:"
+UPDATE_INSTALL_SECONDS = 180
 
 
-def start(command: list[str], cleanup: list[Path], *, purge: list[Path], log: Path | None, receipt: tuple[Path, str] | None = None) -> None:
+def start(command: list[str], cleanup: list[Path], *, purge: list[Path], log: Path | None, receipt: tuple[Path, str] | None = None, update_version: str | None = None) -> None:
     if not (command or purge):
         return
     python = getattr(sys, "_base_executable", sys.executable)
@@ -42,7 +43,9 @@ def start(command: list[str], cleanup: list[Path], *, purge: list[Path], log: Pa
                 raise
             log = None
     flags = _HELPER_CREATION_FLAGS
-    args = json.dumps([_parent_pids(), UV_WAIT_SECONDS, list(map(str, cleanup)), list(map(str, purge)), command, str(log) if log else None, (str(receipt[0]), receipt[1]) if receipt else None, flags])
+    args = json.dumps(
+        [_parent_pids(), UV_WAIT_SECONDS, list(map(str, cleanup)), list(map(str, purge)), command, str(log) if log else None, (str(receipt[0]), receipt[1]) if receipt else None, flags, update_version]
+    )
     program = [python, "-I", "-c", code, args]
     if sys.platform == "win32":
         subprocess.Popen(program, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | flags)
@@ -116,37 +119,43 @@ def purge_folder(path: Path) -> None:
             time.sleep(1)
 
 
-def _run(pids: list[int], timeout: float, command: list[str], cleanup: list[str], stream: TextIO, flags: int) -> int:
+def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, flags: int, update_version: str | None) -> int:
     try:
+        if update_version:
+            print("Waiting for the Legion command to exit...", file=stream, flush=True)
         deadline = time.monotonic() + timeout
         for pid in pids:
             _wait_for_exit(pid, deadline)
         if command:
-            result = subprocess.run(command, stdout=stream, stderr=stream, check=False, creationflags=flags)
-            outcome = f"uv tool command exited {result.returncode}"
-            print(f"\n{FAILURE_PREFIX} {outcome}" if result.returncode else f"\n{outcome}", file=stream, flush=True)
+            if update_version:
+                print(f"Installing Legion {update_version}...", file=stream, flush=True)
+                result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=UPDATE_INSTALL_SECONDS)
+                if result.returncode:
+                    print(f"{FAILURE_PREFIX} uv tool install exited {result.returncode}. Run legion update again.", file=stream, flush=True)
+            else:
+                result = subprocess.run(command, stdout=stream, stderr=stream, check=False, creationflags=flags)
+                outcome = f"uv tool command exited {result.returncode}"
+                print(f"\n{FAILURE_PREFIX} {outcome}" if result.returncode else f"\n{outcome}", file=stream, flush=True)
             return result.returncode
         print("purging legion folders", file=stream)
         return 0
-    except OSError as error:
-        print(f"{FAILURE_PREFIX} {error}", file=stream, flush=True)
+    except subprocess.TimeoutExpired:
+        print(f"{FAILURE_PREFIX} installation timed out. Run legion update again.", file=stream, flush=True)
         return 1
-    finally:
-        for path in map(Path, cleanup):
-            try:
-                _remove(path)
-            except OSError as error:
-                print(f"legion handover could not remove {path}: {error}", file=stream)
+    except OSError as error:
+        detail = (error.strerror or str(error)) if update_version else str(error)
+        print(f"{FAILURE_PREFIX} {detail}", file=stream, flush=True)
+        return 1
 
 
 def main() -> int:
-    pids, timeout, cleanup, purge, command, log, receipt, flags = json.loads(sys.argv[1])
+    pids, timeout, cleanup, purge, command, log, receipt, flags, update_version = json.loads(sys.argv[1])
     with ExitStack() as files:
         try:
             stream = files.enter_context(open(log or os.devnull, "a", encoding="utf-8"))
         except OSError:
             stream = files.enter_context(open(os.devnull, "a", encoding="utf-8"))
-        result = _run(pids, timeout, command, cleanup, stream, flags)
+        result = _run(pids, timeout, command, stream, flags, update_version)
         if not result and receipt:
             path, content = receipt
             try:
@@ -154,6 +163,18 @@ def main() -> int:
             except OSError as error:
                 print(f"{FAILURE_PREFIX} could not record the installed source: {error}", file=stream)
                 result = 1
+        for path in map(Path, cleanup):
+            try:
+                _remove(path)
+            except OSError as error:
+                if update_version:
+                    if not result:
+                        print(f"{FAILURE_PREFIX} could not remove {path}: {error}", file=stream, flush=True)
+                        result = 1
+                else:
+                    print(f"legion handover could not remove {path}: {error}", file=stream)
+        if update_version and not result:
+            print("Legion updated.", file=stream, flush=True)
     if result:
         return result
     for path in map(Path, purge):

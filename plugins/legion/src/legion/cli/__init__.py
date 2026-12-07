@@ -205,34 +205,24 @@ def check_push(context: click.Context, repo: Path, base: str, body: Path | None)
 @click.option("--ref", type=click.Choice(["release", "main"]), default="release")
 @click.option("--dry-run", is_flag=True)
 @click.option("--yes", is_flag=True, help="Confirm the update without prompting.")
-@click.option("--self", "self_update", is_flag=True, help="Update from this overseer session and resume it.")
-@click.option("--session-id", help="Current Copilot conversation ID for --self.")
 @click.pass_context
-def update(context: click.Context, check: bool, force: bool, source: str, ref: str, dry_run: bool, yes: bool, self_update: bool, session_id: str | None) -> None:
+def update(context: click.Context, check: bool, force: bool, source: str, ref: str, dry_run: bool, yes: bool) -> None:
     if force and not check:
         raise click.UsageError("--force requires --check")
-    if session_id is not None and not self_update:
-        raise click.UsageError("--session-id requires --self")
-    if self_update:
-        if check or dry_run or not yes:
-            raise click.UsageError("--self requires --yes and cannot be combined with --check or --dry-run")
-        from legion.services.lifecycle import _self_update
-
-        try:
-            code = _self_update.request(
-                _home.legion_home(context.meta["session_home"]), source, ref, session_id, source_explicit=context.get_parameter_source("source") == click.core.ParameterSource.COMMANDLINE
-            )
-        except _self_update.ERRORS as error:
-            raise click.ClickException(str(error)) from None
-        context.exit(code)
     if check:
         for flag in ("yes", "dry_run", "source", "ref"):
             if context.get_parameter_source(flag) == click.core.ParameterSource.COMMANDLINE:
                 raise click.UsageError(f"--{flag.replace('_', '-')} cannot be used with --check")
         from legion.services.installation import _update
 
-        for line in _update.check_lines(_plugin.PLUGIN_ROOT, context.obj, force=force):
-            click.echo(line)
+        click.echo("Checking the stable release...")
+        result = _update.get_update(_plugin.PLUGIN_ROOT, context.obj, force=force)
+        if result is None:
+            click.echo(_update.FAILURE, err=True)
+            context.exit(1)
+        if result.newer:
+            click.echo("Run legion update to install the available release.")
+        click.echo(f"Legion {result.installed} is installed. Stable release {result.available} is available.")
         return
     _run_lifecycle(context, "update", yes, source=source, ref=ref, dry_run=dry_run)
 
@@ -249,7 +239,7 @@ def _run_lifecycle(
     account_id: str | None = None,
     knowledge: bool | None = None,
 ) -> None:
-    from legion.core._run import CommandTimeoutError
+    from legion.core._run import bound_commands
     from legion.services.lifecycle import _lifecycle
 
     home = _home.legion_home(context.obj)
@@ -257,8 +247,7 @@ def _run_lifecycle(
 
     if intent in ("uninstall", "purge"):
         click.echo("Checking Legion installations...")
-    commands = _lifecycle.checked_commands(report_timeout=True) if intent == "update" else nullcontext()
-    applying_update = False
+    commands = bound_commands(_lifecycle.COMMAND_SECONDS) if intent == "update" else nullcontext()
     try:
         with _lifecycle.saved_path(), commands:
             if intent in ("uninstall", "purge"):
@@ -276,16 +265,12 @@ def _run_lifecycle(
                 account_id=account_id,
                 knowledge=knowledge,
             )
-            applying_update = intent == "update" and not dry_run
             code = apply(changes, yes=yes, errors=_lifecycle.ERRORS).exit_code
-    except CommandTimeoutError:
-        result = "Update failed."
-        if applying_update:
-            result += " Earlier steps may already be applied. It is safe to run legion update again."
-        click.echo(result, err=True)
-        context.exit(1)
     except _lifecycle.ERRORS as error:
-        click.echo(" ".join(str(error).split()), err=True)
+        message = " ".join(str(error).split())
+        if intent == "update" and not message.startswith("Update failed"):
+            message = f"Update failed. {message}"
+        click.echo(message, err=True)
         context.exit(1)
     context.exit(code)
 
@@ -649,34 +634,6 @@ def dismiss(context: click.Context, yes: bool) -> None:
         context.exit(1)
 
 
-@main.group("guardian", help="Manage Guardian transfers.")
-def guardian() -> None:
-    pass
-
-
-@guardian.command("transfer", help="Move a sleeping Guardian or give its channel to another sleeping Guardian")
-@click.argument("guardian_id", required=False)
-@click.option("--channel", "channel_id", help="give this channel")
-@click.option("--from", "source", required=True)
-@click.option("--to", "destination", required=True)
-@click.option("--check", is_flag=True, help="check the transfer without applying it")
-@click.pass_context
-def guardian_transfer(context: click.Context, guardian_id: str | None, channel_id: str | None, source: str, destination: str, check: bool) -> None:
-    from legion.core._guardian_state import GuardianStateError
-    from legion.core._settings_io import SettingsError
-    from legion.services.guardians import _transfer
-    from legion.services.repository._repository import RepositoryError
-
-    home = _home.legion_home(context.meta["session_home"])
-    errors = (_transfer.TransferError, GuardianStateError, SettingsError, RepositoryError, OSError, ValueError)
-    if channel_id is not None and guardian_id is None:
-        _report_lines(context, lambda: _transfer.give(home, channel_id, source, destination, check=check), errors)
-    elif guardian_id is not None and channel_id is None:
-        _report_lines(context, lambda: _transfer.move(home, guardian_id, Path(source), Path(destination), check=check), errors)
-    else:
-        raise click.UsageError("specify a Guardian or --channel <id>")
-
-
 @main.group(help="Set up this repository for legion orchestration")
 def repository() -> None:
     pass
@@ -729,17 +686,6 @@ def channel_remove(context: click.Context, channel_id: str) -> None:
     from legion.services.channels import _channel
 
     _report_channel(context, lambda: [_channel.remove(_home.legion_home(context.obj), channel_id)])
-
-
-@channel.command("greeted", help="Acknowledge a greeting sent on this channel")
-@click.argument("channel_id")
-@click.pass_context
-def channel_greeted(context: click.Context, channel_id: str) -> None:
-    from legion.core._launch_record import LAUNCH_ID
-    from legion.services.channels import _channel
-
-    home = _home.legion_home(context.meta["session_home"])
-    _report_channel(context, lambda: [_channel.greeted(home, channel_id, os.environ.get(LAUNCH_ID, ""))])
 
 
 @channel.command("check", help="Show what a channel needs for each account, without starting any CLI")
@@ -947,45 +893,6 @@ def tool_install(context: click.Context, tool_id: str, yes: bool, method: Option
         context.exit(1)
 
 
-@guardian.command("sleep", help="Stop one Guardian launch and wait for it to close")
-@click.argument("guardian_id")
-@click.option("--launch-id")
-@click.pass_context
-def guardian_sleep(context: click.Context, guardian_id: str, launch_id: str | None) -> None:
-    from legion.core._guardian_state import GuardianStateError
-    from legion.core._settings_io import SettingsError
-    from legion.services.dispatch import DispatchError
-    from legion.services.guardians import _sleep
-
-    _report_lines(
-        context,
-        lambda: _sleep.sleep(_home.legion_home(context.meta["session_home"]), guardian_id, launch_id=launch_id),
-        (DispatchError, GuardianStateError, SettingsError, OSError, ValueError),
-    )
-
-
-@guardian.command("wake", help="Start a fresh Guardian launch in its assigned repository")
-@click.argument("guardian_id")
-@click.argument("repo", type=click.Path(path_type=Path))
-@click.option("--account")
-@click.option("--report", type=click.Path(path_type=Path))
-@click.pass_context
-def guardian_wake(context: click.Context, guardian_id: str, repo: Path, account: str | None, report: Path | None) -> None:
-    from legion.core._guardian_state import GuardianStateError
-    from legion.core._settings_io import SettingsError
-    from legion.services.accounts._launchers import LauncherError
-    from legion.services.channels._channel import ChannelError
-    from legion.services.channels._overseer import OverseerError
-    from legion.services.guardians import _wake
-    from legion.services.repository._repository import RepositoryError
-
-    _report_lines(
-        context,
-        lambda: _wake.wake(_home.legion_home(context.meta["session_home"]), guardian_id, repo, account=account, report=report),
-        (GuardianStateError, SettingsError, LauncherError, ChannelError, OverseerError, RepositoryError, OSError, ValueError),
-    )
-
-
 def _finite_seconds(_context: click.Context, _parameter: click.Parameter, value: float | None) -> float | None:
     if value is not None and not math.isfinite(value):
         raise click.BadParameter("must be a finite number of seconds")
@@ -1123,61 +1030,6 @@ def remove(context: click.Context, account_id: str) -> None:
 main.add_command(_launch_command("pick"))
 
 
-@guardian.command("conduct", help="Check or start an approved Guardian transfer")
-@click.argument("brief", type=click.Path(path_type=Path))
-@click.argument("guardian_id", required=False)
-@click.option("--account", required=True)
-@click.option("--channel", "channel_id")
-@click.option("--from", "source", required=True)
-@click.option("--to", "destination", required=True)
-@click.option("--check", is_flag=True)
-@click.pass_context
-def guardian_conduct(context: click.Context, brief: Path, guardian_id: str | None, account: str, channel_id: str | None, source: str, destination: str, check: bool) -> None:
-    from legion.core._guardian_state import GuardianStateError
-    from legion.core._settings_io import SettingsError
-    from legion.services.accounts._accounts import AccountError
-    from legion.services.accounts._launchers import LauncherError
-    from legion.services.channels._channel import ChannelError
-    from legion.services.channels._overseer import OverseerError
-    from legion.services.guardians import _conduct, _transfer
-    from legion.services.repository._repository import RepositoryError
-
-    if guardian_id is not None and channel_id is None:
-        operation = _conduct.Operation("move", guardian_id, source, destination)
-    elif channel_id is not None and guardian_id is None:
-        operation = _conduct.Operation("give", channel_id, source, destination)
-    else:
-        raise click.UsageError("specify a Guardian or --channel <id>")
-    home = _home.legion_home(context.meta["session_home"])
-    _report_lines(
-        context,
-        lambda: _conduct.conduct(home, brief, account, operation, check=check),
-        (_conduct.ConductError, _transfer.TransferError, GuardianStateError, SettingsError, AccountError, LauncherError, ChannelError, OverseerError, RepositoryError, OSError, ValueError),
-    )
-
-
-@guardian.command("notify", help="Send the approved farewell or transfer result")
-@click.argument("brief", type=click.Path(path_type=Path))
-@click.argument("what", type=click.Choice(["farewell", "report"]))
-@click.pass_context
-def guardian_notify(context: click.Context, brief: Path, what: Literal["farewell", "report"]) -> None:
-    from legion.core._guardian_state import GuardianStateError
-    from legion.core._settings_io import SettingsError
-    from legion.services.guardians import _conduct
-
-    home = _home.legion_home(context.meta["session_home"])
-
-    def send() -> list[str]:
-        try:
-            return _conduct.notify(home, brief, what)
-        except _conduct.DeliveryError as error:
-            for line in error.lines:
-                click.echo(line, err=line.startswith("failed:"))
-            context.exit(1)
-
-    _report_lines(context, send, (_conduct.ConductError, GuardianStateError, SettingsError, OSError, ValueError))
-
-
 @main.command("_remote", hidden=True, context_settings={"ignore_unknown_options": True, "help_option_names": []})
 @click.argument("words", nargs=-1, type=click.UNPROCESSED)
 @click.pass_context
@@ -1211,29 +1063,9 @@ def turn_end_command(context: click.Context) -> None:
     click.echo(turn_end(text, _home.legion_home(context.meta["session_home"]), os.environ))
 
 
-@main.command("_resume-overseer", hidden=True)
-@click.pass_context
-def resume_overseer(context: click.Context) -> None:
-    from legion.core._settings_io import SettingsError
-    from legion.services.accounts._launchers import LauncherError
-    from legion.services.channels import _overseer
-    from legion.services.repository._repository import RepositoryError
-
-    try:
-        context.exit(_overseer.resume_saved(Path.cwd(), _home.legion_home(context.meta["session_home"])))
-    except (_overseer.OverseerError, LauncherError, RepositoryError, SettingsError, OSError, ValueError) as error:
-        raise click.ClickException(str(error)) from error
-
-
 @main.command("help", help="Show the legion commands")
 @click.pass_context
 def help_command(context: click.Context) -> None:
     if context.parent is None:
         return
     click.echo(context.parent.get_help())
-    formatter = context.make_formatter()
-    with formatter.section("Guardian transfers"):
-        commands = [(f"guardian {name}", command.get_short_help_str()) for name, command in sorted(guardian.commands.items())]
-        commands.append(("channel greeted", channel_greeted.get_short_help_str()))
-        formatter.write_dl(commands)
-    click.echo("\n" + formatter.getvalue().rstrip())

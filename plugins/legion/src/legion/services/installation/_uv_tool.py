@@ -5,7 +5,7 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
@@ -72,9 +72,11 @@ def plugin_version(plugin_root: Path) -> str:
 
 
 # The version of the installed legion tool, or None when uv lists none.
-def installed_version(uv: str) -> Optional[str]:
+def installed_version(uv: str, *, updating: bool = False) -> Optional[str]:
     result = run_command(uv, ["tool", "list"])
     if result.exit_code != 0:
+        if updating:
+            raise UvToolError(f"Could not list installed uv tools (exit {result.exit_code}). Check uv and retry.")
         return None
     for line in result.output.splitlines():
         words = line.split()
@@ -100,7 +102,7 @@ def _saved_path() -> str:
 
 
 # The lock file's exact versions, written into a folder of its own, which the caller removes.
-def _write_constraints(uv: str, plugin_root: Path) -> Path:
+def _write_constraints(uv: str, plugin_root: Path, *, updating: bool = False) -> Path:
     folder = Path(tempfile.mkdtemp(prefix="legion-constraints-"))
     try:
         (folder / "constraints.txt").write_text(export_constraints(plugin_root, uv), encoding="utf-8")
@@ -109,6 +111,10 @@ def _write_constraints(uv: str, plugin_root: Path) -> Path:
         raise
     except (RuntimeError, OSError) as error:
         shutil.rmtree(folder, ignore_errors=True)
+        if updating:
+            if isinstance(error, RuntimeError):
+                raise UvToolError("Could not export the locked dependencies. Check that uv can read the plugin's lockfile and retry.") from None
+            raise UvToolError(f"Could not prepare the locked dependencies ({error.strerror or type(error).__name__}).") from None
         raise UvToolError(str(error)) from error
     return folder
 
@@ -227,7 +233,7 @@ def _force_stop_dispatches(home: Path) -> dict[int, str]:
     return remaining
 
 
-def _hand_over(home: Path, command: list[str], cleanup: list[Path], purge: list[Path], receipt: tuple[Path, str] | None = None) -> None:
+def _hand_over(home: Path, command: list[str], cleanup: list[Path], purge: list[Path], receipt: tuple[Path, str] | None = None, *, update_version: str | None = None) -> None:
     log = home / HANDOVER_LOG
     if not owner_path_safe(log, home):
         if command:
@@ -238,7 +244,7 @@ def _hand_over(home: Path, command: list[str], cleanup: list[Path], purge: list[
     if purge and log.parent not in purge and log.parent.parent not in purge:
         # Keeping the hub can leave a new log directory outside the original purge list.
         purge = [*purge, log.parent]
-    _handover.start(command, cleanup, purge=purge, log=log, receipt=receipt)
+    _handover.start(command, cleanup, purge=purge, log=log, receipt=receipt, update_version=update_version)
 
 
 def handover_failure(home: Path) -> str | None:
@@ -272,8 +278,8 @@ def _path_result(uv: str, *, update_shell: bool) -> str | None:
     return f"Open a new terminal. If legion is still unavailable, add {folder or "uv's tool folder"} to your PATH."
 
 
-def replacement_needed(uv: str, root: Path, home: Path, receipt: str | None) -> bool:
-    if installed_version(uv) != plugin_version(root):
+def replacement_needed(uv: str, root: Path, home: Path, receipt: str | None, *, updating: bool = False) -> bool:
+    if installed_version(uv, updating=updating) != plugin_version(root):
         return True
     if receipt is None:
         return False
@@ -302,7 +308,6 @@ def install(
     updating: bool = False,
     progress: Callable[[str], None],
     receipt: str | None = None,
-    rollback: bool = False,
 ) -> Result:
     if not dry_run:
         _check_install_home(home)
@@ -312,7 +317,9 @@ def install(
             return Result("previewed", (UV_MISSING,))
         raise UvToolError(UV_MISSING)
     version = plugin_version(plugin_root)
-    if not replacement_needed(uv, plugin_root, home, receipt):
+    if updating:
+        progress("Checking whether the Legion command needs replacement...")
+    if not replacement_needed(uv, plugin_root, home, receipt, updating=updating):
         if update_shell and path_repair_needed(uv):
             if dry_run:
                 return Result("previewed", (display_command([uv, "tool", "update-shell"]),))
@@ -325,27 +332,25 @@ def install(
     if dry_run:
         shell = [display_command([uv, "tool", "update-shell"])] if update_shell else []
         return Result("previewed", (STOP_NOTICE, display_command([uv, "tool", "install", spec, "--constraints", "<exported uv.lock>", "--reinstall"]), *shell))
-    scheduled = _replace(uv, spec, home, plugin_root, version, updating, update_shell, progress, receipt, rollback)
+    scheduled = _replace(uv, spec, home, plugin_root, version, updating, update_shell, progress, receipt)
     if scheduled:
         return Result("scheduled", (scheduled,))
-    outcome = f"legion {version} is installed; restart your sessions." if updating else f"legion command {version} installed"
+    outcome = f"legion command {version} installed"
     instruction = _path_result(uv, update_shell=update_shell)
     if instruction:
         return Result("not on PATH", (f"legion command {version} is installed but not on PATH in this terminal. {instruction}",))
     return Result("installed", (outcome,))
 
 
-def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, updating: bool, update_shell: bool, progress: Callable[[str], None], receipt: str | None, rollback: bool) -> str | None:
+def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, updating: bool, update_shell: bool, progress: Callable[[str], None], receipt: str | None) -> str | None:
     detached = sys.platform == "win32" and running_from_tool(uv)
-    if detached and rollback:
-        raise UvToolError("Self-update requires a separate uv environment")
     progress("Waiting for running Legion sessions to exit...")
-    stop_running(home, updating=updating and not rollback)
+    stop_running(home, updating=updating)
     folder: Optional[Path] = None
     handed_over = False
     try:
-        progress(f"Preparing locked dependencies for legion {version}...")
-        folder = _write_constraints(uv, plugin_root)
+        progress(f"Preparing dependencies for Legion {version}..." if updating else f"Preparing locked dependencies for legion {version}...")
+        folder = _write_constraints(uv, plugin_root, updating=updating)
         command = [uv, "tool", "install", spec, "--constraints", str(folder / "constraints.txt"), "--reinstall"]
         source_file = home / SOURCE_RECEIPT
         if not owner_path_safe(source_file, home):
@@ -355,68 +360,26 @@ def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, up
             if update_shell and path_missing(uv):
                 run_command(uv, ["tool", "update-shell"])
             cleanup = [folder, _stop_event.stop_path(home)]
-            _hand_over(home, command, cleanup, [], (source_file, receipt) if receipt else None)
+            _hand_over(home, command, cleanup, [], (source_file, receipt) if receipt else None, update_version=version if updating else None)
             handed_over = True
-            scheduled = f"legion command {version} replacement scheduled. Check the result in {home / HANDOVER_LOG}."
             if updating:
-                scheduled += " Restart your sessions after the replacement succeeds."
-            return scheduled
-        progress(f"Installing legion {version} with uv...")
-        with _restore_failed_replacement(uv, home, source_file) if rollback else nullcontext():
-            source_file.unlink(missing_ok=True)
-            exit_code = _run_install(uv, command[1:], progress)
-            if exit_code:
-                raise UvToolError(f"uv tool install exited {exit_code}")
-            if receipt is not None:
-                source_file.write_text(receipt, encoding="utf-8")
+                return f"Legion command replacement scheduled. Check {home / HANDOVER_LOG} before restarting."
+            return f"legion command {version} replacement scheduled. Check the result in {home / HANDOVER_LOG}."
+        progress(f"Installing Legion {version}..." if updating else f"Installing legion {version} with uv...")
+        source_file.unlink(missing_ok=True)
+        exit_code = run_command(uv, command[1:]).exit_code if updating else _run_install(uv, command[1:], progress)
+        if exit_code:
+            raise UvToolError(f"uv tool install exited {exit_code}")
+        if receipt is not None:
+            source_file.write_text(receipt, encoding="utf-8")
+    except CommandTimeoutError:
+        raise UvToolError(f"timed out while preparing or installing Legion {version}") from None
     finally:
         if not handed_over:
             _stop_event.clear_stop(home)
             if folder is not None:
                 shutil.rmtree(folder, ignore_errors=True)
     return None
-
-
-@contextmanager
-def _restore_failed_replacement(uv: str, home: Path, receipt: Path) -> Iterator[None]:
-    # uv can remove the old tool and its entry point before an install fails.
-    directory = run_command(uv, ["tool", "dir"])
-    binaries = bin_directory(uv)
-    entry = shutil.which(TOOL, path=str(binaries)) if binaries else None
-    if directory.exit_code or not directory.output.strip() or entry is None:
-        raise UvToolError("Could not locate the installed Legion command for recovery")
-    tool = Path(directory.output.strip()) / TOOL
-    launcher = Path(entry)
-    paths = (tool, launcher, receipt)
-    temp = home / ".legion/temp"
-    if not owner_path_safe(temp, home):
-        raise UvToolError("The Legion recovery folder contains a link; resolve it before updating")
-    temp.mkdir(parents=True, exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(prefix="legion-recovery-", dir=temp))
-    restoring = False
-    try:
-        copies = [scratch / name for name in ("environment", "entry", "receipt")]
-        for path, copy in zip(paths, copies, strict=True):
-            if path.is_dir() and not path.is_symlink():
-                shutil.copytree(path, copy, symlinks=True)
-            elif os.path.lexists(path):
-                shutil.copy2(path, copy, follow_symlinks=False)
-        try:
-            yield
-        except BaseException:
-            restoring = True
-            for path, copy in zip(paths, copies, strict=True):
-                if path.is_dir() and not path.is_symlink():
-                    shutil.rmtree(path)
-                else:
-                    path.unlink(missing_ok=True)
-                if os.path.lexists(copy):
-                    shutil.move(str(copy), str(path))
-            restoring = False
-            raise
-    finally:
-        if not restoring:
-            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def _run_install(uv: str, arguments: list[str], progress: Callable[[str], None]) -> int:
