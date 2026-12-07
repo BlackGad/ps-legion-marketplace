@@ -252,7 +252,7 @@ The overseer holds the repository lease and calls the `dispatch` MCP tool with t
 
 Use the optional `attachments` list on `dispatch` to supply private inputs as absolute host file paths. For example, pass `"attachments": ["/home/owner/inputs/sample.csv"]` and tell the member to read `sample.csv` from `LEGION_INBOX`. Omit the field or pass `[]` for a run without attachments. Retrying the same ID with the same inputs reuses the original run even if the source files have changed or gone away. Each resume takes its own list. MCP clients that request progress can see the copy as it runs. The receipt warns when the total exceeds 1 GiB, and copying has no size or count cap.
 
-Every dispatch marks the live account check pending in its receipt, and the runner checks after it claims the run, including on resume, before staging the member's inputs. A spent account-wide window with a known future reset blocks every model. A spent model-specific window with a known future reset blocks only a dispatch whose model ID matches the window's scope exactly. A block found by the runner fails the reserved run with `limit reached on <account>, resets <time>` in `wait`. Contained admission also refuses a saved reset that is still active for the bound account and requested model.
+Every dispatch marks the live account check pending in its receipt, and the runner checks after it claims the run, including on resume, before staging the member's inputs. A spent account-wide window with a known future reset blocks every model. A spent model-specific window with a known future reset blocks only a dispatch whose model ID matches the window's scope exactly. A block found by the runner fails the reserved run with `limit reached on <account>, resets <time>` in `wait`. Admission refuses a saved reset that is still active for the bound account and requested model. A terminal limit hit sealed with the result is saved against the admitted account at settlement in every placement.
 
 Run `legion progress <id>` to read the latest 64 KiB of available member output and the skipped-byte count. Run `legion wait <id>` to read the outcome. A background command is how the overseer's tool is told the run ended. Claude Code overseers run it in the background and run it again after an `overdue` answer. Codex and Copilot overseers run bounded `--timeout 60` cycles and check the inbox between them. After a restart, the overseer reconciles the dispatch IDs from the takeover brief and the handoff. If a result is still unsettled, run `legion collect <id>` from the lease holder. After collecting the result, call `dispatch_close` with the ID while holding the dispatch repository's current lease. A Codex client must send the request's thread ID. Status lists active dispatches and finished dispatches that are still open. Closing removes the run's private attachment snapshot when present and preserves the journal record and evidence. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
@@ -395,6 +395,18 @@ The overseer assigns a repository worktree and a task. Workers are instructed to
 Members can read goals and backlog through MCP. The overseer edits the handoff while holding the lease. MCP strategy writes refuse members, callers other than the holder, and unreadable leases. A free lease allows writes. If Legion reports an unreadable lease, run `legion lease take`.
 
 To opt out, leave legion unused. To limit its use, route legion only to accounts you trust.
+
+### One run lifecycle
+
+Standard, Contained and SSH members share one lifecycle. Legion admits the run, stages one commit with the brief and inbox, starts the member once, waits on a heartbeat, collects a sealed result, and imports a checked build commit only into the clean admitted target. `wait`, `progress`, `collect` and `dispatch_close` mean the same in every placement, and `wait` exits 0 for done, 1 failed, 2 unknown ID, 3 stopped, 4 lost and 5 pending or overdue. The worktree and output paths stay reserved until the run settles or the owner abandons it. A stop beats a racing success.
+
+| | Standard | Contained | SSH worker |
+| --- | --- | --- | --- |
+| Where the member runs | A private folder on this host, with your login's rights | A verified container with a dedicated account | The enrolled worker, with that login's rights |
+| Checks before it starts | The installed account launcher; Foundry sign-in when the account uses it | The approved image, engine and account mount | The enrolled alias, login identity, stock account and protocol |
+| Result handoff | Read from local files | Spooled privately, then opened after Docker confirms the container stopped | Downloaded within a size limit |
+| Session reuse | Kept | Not recorded | Kept |
+| Cleanup you may need | None | A started container, retried by `collect` | The worker run, retried by `collect` |
 
 ### Security levels
 
