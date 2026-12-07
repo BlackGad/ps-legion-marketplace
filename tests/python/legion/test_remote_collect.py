@@ -39,7 +39,7 @@ from legion.core._exchange_archive import RESULT_LIMITS, write_output_archive
 from legion.services.dispatch import _journal
 verb, protocol, identity, token = sys.argv[2:]
 root = Path('.legion/run/remote')
-assert protocol == '1' and identity == (root / 'identity').read_text().strip()
+assert protocol == '2' and identity == (root / 'identity').read_text().strip()
 run = root / token
 if verb == 'state':
     if (run / 'lease-to-replace').exists():

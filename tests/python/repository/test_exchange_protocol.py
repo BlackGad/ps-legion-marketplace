@@ -1,8 +1,8 @@
 from legion.core import _exchange_archive as exchange
 
 
-def test_exchange_shape_is_pinned_to_protocol_one() -> None:
-    assert exchange.EXCHANGE_PROTOCOL == 1
+def test_exchange_shape_is_pinned_to_protocol_two() -> None:
+    assert exchange.EXCHANGE_PROTOCOL == 2
     assert exchange.VERBS == (
         ("hello", ("protocol",)),
         ("enroll", ("protocol",)),

@@ -14,12 +14,13 @@ from ssh_fake import Workers, windows_executable
 
 from legion.cli import main
 from legion.core import _home
+from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.services.workers import _lifetime, run
 
 if sys.platform == "win32":
     import _winapi
 
-PROTOCOL = "1"
+PROTOCOL = str(EXCHANGE_PROTOCOL)
 TOKEN = "a" * 32
 ACCOUNT = "worker-account"
 OPERANDS = {
@@ -56,7 +57,12 @@ def identity(worker_home: Path) -> str:
 def test_hello_is_read_only_and_enrollment_keeps_its_identity(worker_home: Path) -> None:
     hello = remote(worker_home, "hello")
     assert hello.exit_code == 0, hello.output
-    assert json.loads(hello.stdout) == {"protocol": 1, "identity": None, "os": {"win32": "windows", "darwin": "macos", "linux": "linux"}[sys.platform], "root": str(worker_home / ".legion/run/remote")}
+    assert json.loads(hello.stdout) == {
+        "protocol": EXCHANGE_PROTOCOL,
+        "identity": None,
+        "os": {"win32": "windows", "darwin": "macos", "linux": "linux"}[sys.platform],
+        "root": str(worker_home / ".legion/run/remote"),
+    }
     assert not (worker_home / ".legion").exists()
     enrolled = remote(worker_home, "enroll")
     assert enrolled.exit_code == 0, enrolled.output
@@ -75,7 +81,7 @@ def test_every_verb_checks_operands_and_protocol(worker_home: Path, identity: st
     result = remote(worker_home, verb, *malformed)
     assert (result.exit_code, result.stdout.strip()) == (2, "invalid worker verb or operands")
     result = remote(worker_home, verb, *operands, protocol="9")
-    assert (result.exit_code, result.stdout.strip()) == (2, "exchange protocol 9 expected, worker speaks 1; update Legion on the side that is older.")
+    assert (result.exit_code, result.stdout.strip()) == (2, f"exchange protocol 9 expected, worker speaks {PROTOCOL}; update Legion on the side that is older.")
     if operands:
         wrong = "0" * 32 if identity != "0" * 32 else "1" * 32
         result = remote(worker_home, verb, wrong, *operands[1:])
@@ -83,8 +89,8 @@ def test_every_verb_checks_operands_and_protocol(worker_home: Path, identity: st
 
 
 def test_new_protocol_takes_precedence_over_a_changed_operand_count(worker_home: Path) -> None:
-    result = remote(worker_home, "stage", "b" * 32, TOKEN, protocol="2")
-    assert (result.exit_code, result.stdout.strip()) == (2, "exchange protocol 2 expected, worker speaks 1; update Legion on the side that is older.")
+    result = remote(worker_home, "stage", "b" * 32, TOKEN, protocol="1")
+    assert (result.exit_code, result.stdout.strip()) == (2, f"exchange protocol 1 expected, worker speaks {PROTOCOL}; update Legion on the side that is older.")
     assert not (worker_home / ".legion").exists()
 
 

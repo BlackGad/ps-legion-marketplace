@@ -22,6 +22,7 @@ from legion.core._settings_models import NAME_PATTERN, Agent
 from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits.limit_probes import ARGUMENTS, PROBE_SECONDS, probe_account_environment
+from legion.services.limits.limit_probes._claude_http import read_usage
 from legion.services.workers import _lifetime, _supervise
 
 _OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
@@ -115,6 +116,9 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
     elif verb == "account-remove":
         _remove.remove(home, account)
         print("removed")
+    elif verb == "probe" and agent.tool == "claude":
+        folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
+        print(json.dumps(read_usage(str(folder), time.monotonic() + PROBE_SECONDS)))
     else:
         tool = _accounts.get_tool(agent.tool)
         program, prefix = _launchers.command_prefix(_launchers.target(agent, tool, home))

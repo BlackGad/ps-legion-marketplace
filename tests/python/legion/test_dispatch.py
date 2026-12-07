@@ -210,7 +210,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         "import json, os, stat, subprocess, sys, time\n"
         "from pathlib import Path\n"
         "tool, *args = sys.argv[1:]\n"
-        'if "app-server" in args or "--stdio" in args or "--setting-sources" in args:\n'
+        'if "app-server" in args or "--stdio" in args:\n'
         '    probe = Path(__file__).parent / "probe"\n'
         '    with (probe / "calls").open("a", encoding="utf-8") as log:\n'
         '        log.write(tool + "\\n")\n'
@@ -965,14 +965,14 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
     assert not snapshot.exists()
 
 
-def codex_metadata(path: Path, used: float, reset: datetime | None) -> None:
+def codex_metadata(path: Path, used: float, reset: datetime | None, *, limit_id: str = "codex") -> None:
     primary = {"usedPercent": used, "resetsAt": reset.timestamp() if reset else None}
     path.write_text(
         json.dumps(
             {
                 "initialize": {"result": {}},
                 "account/read": {"result": {"account": {"type": "chatgpt", "email": "fixture@example.invalid"}}},
-                "account/rateLimits/read": {"result": {"rateLimitsByLimitId": {"other-model": {"primary": primary}}}},
+                "account/rateLimits/read": {"result": {"rateLimitsByLimitId": {limit_id: {"primary": primary}}}},
             }
         ),
         encoding="utf-8",
@@ -1005,11 +1005,11 @@ def test_dispatch_refuses_a_stored_block_and_allows_the_account_after_reset(disp
     assert dispatch.wait("expired").returncode == 0
 
 
-@pytest.mark.parametrize(("used", "dated", "refused"), [(100, True, True), (99.9, True, False), (100, False, False)])
-def test_dispatch_uses_provider_precision_and_whole_account_scope(dispatch: DispatchBench, used: float, dated: bool, refused: bool) -> None:
+@pytest.mark.parametrize(("used", "dated", "limit_id", "refused"), [(100, True, "codex", True), (99.9, True, "codex", False), (100, False, "codex", False), (100, True, "other-model", False)])
+def test_dispatch_uses_provider_precision_and_whole_account_scope(dispatch: DispatchBench, used: float, dated: bool, limit_id: str, refused: bool) -> None:
     probe = dispatch.home.parent / "probe"
     reset = datetime.now(UTC) + timedelta(hours=1) if dated else None
-    codex_metadata(probe / "reply.json", used, reset)
+    codex_metadata(probe / "reply.json", used, reset, limit_id=limit_id)
     if refused:
         dispatch.refuse("quota", limit_reached_line("codex-a", reset), tool="codex", model="chosen-model")
         assert not _home.dispatch_journal(dispatch.home).exists()
