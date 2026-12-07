@@ -21,7 +21,7 @@ This is the first item of every dispatch, resume and review round. The question 
 
 1. Read the [owner notes](../../legion-personalisation/references/fields.md) and the Guardian's profile again ([the rule](../SKILL.md#reread-notes)). Notes win for the roles and models they name.
 2. Choose the account and model that will actually launch using the [model tiers](#model-tiers). For research and design, apply the routing rule there before any launch. Split long work at points where another member can pick it up. Give each member a bounded outcome and a report path. Route long work to an authorized account the owner can spare, following notes about protected accounts, resets and paid use.
-3. Check the chosen account with `legion limits --id <id>` or the MCP [limits read](read-tools.md#account-limits). Read the column header, bucket and window before reporting percent left. A reading reserves no quota. If the account or the requested model is out, use [the limit hit guidance](#when-an-account-hits-a-limit).
+3. Check the chosen account with `legion limits --id <id>` or the MCP [limits read](read-tools.md#account-limits). Read the column header, bucket and window before reporting percent left. A reading reserves no quota. A spent window with a known future reset blocks dispatch if it covers the whole account or its model scope matches the dispatch's model ID exactly. For a block, use [the limit hit guidance](#when-an-account-hits-a-limit).
 4. Write one routing line with the task, tier, account, model, and the notes line followed. Put it in the handoff row and at the top of the dispatch message. A run without a routing line is not dispatched.
 
 ### When an account hits a limit
