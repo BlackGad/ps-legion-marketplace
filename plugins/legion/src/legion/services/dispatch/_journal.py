@@ -417,7 +417,6 @@ def finish_late(
     *,
     succeeded: bool,
     exit_code: int | None,
-    session_id: str | None = None,
     quota: str | None = None,
     checkout: str | None = None,
     quota_reset: datetime | None = None,
@@ -430,11 +429,11 @@ def finish_late(
         if connection is None:
             return False
         recorded = connection.execute(
-            "UPDATE dispatches SET state = ?, exit_code = ?, session_id = ?, checkout = ?, "
+            "UPDATE dispatches SET state = ?, exit_code = ?, session_id = NULL, checkout = ?, "
             "reason = CASE WHEN ? = '' THEN reason ELSE COALESCE(reason || '. ', '') || ? END, "
             "launch = json_set(launch, '$.remote', 'cleanup', '$.remote_outcome', 'collected') "
             "WHERE id = ? AND state = ? AND json_extract(launch, '$.remote') = 'pending'",
-            (state, exit_code, None if previous == "lost" else session_id, checkout, note, note, id, previous),
+            (state, exit_code, checkout, note, note, id, previous),
         )
         if recorded.rowcount and quota_reset is not None:
             _save_block(connection, id, quota_reset)

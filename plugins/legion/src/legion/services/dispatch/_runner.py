@@ -280,7 +280,6 @@ def _settle(
 
     def record(outcome: _exchange.Outcome, stopped: bool) -> bool:
         quota = limit_reached_line(account, outcome.reset_at) if outcome.hit else None
-        contained = isinstance(placement, _contained_run.ContainedRun)
         checkout = _review_checkout(Path(request["worktree"]), launch["commit"]) if row["mode"] == "review" else None
         reset = outcome.reset_at
         if runner_pid is None:
@@ -290,7 +289,6 @@ def _settle(
                 row["state"],
                 succeeded=outcome.succeeded,
                 exit_code=outcome.exit_code,
-                session_id=None if contained else outcome.session,
                 quota=quota,
                 checkout=checkout,
                 quota_reset=reset,

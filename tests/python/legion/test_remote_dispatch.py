@@ -123,6 +123,7 @@ if (Path(os.environ['CLAUDE_CONFIG_DIR']) / 'stdout-only').exists():
     sys.exit(0)
 config = Path(os.environ['CLAUDE_CONFIG_DIR'])
 if 'hold' in sys.argv or (config / 'hold').exists():
+    print('session id: 24242424-2424-2424-2424-242424242424', flush=True)
     deadline = time.monotonic() + 70
     while not (root / 'release').exists():
         if time.monotonic() >= deadline:
@@ -703,6 +704,7 @@ def test_stop_wins_over_a_successful_build_seal(bench: Bench, monkeypatch: pytes
     if timing == "late-collection":
         (bench.workers.state / "drop-request-state").unlink()
         assert bench.collect() == f"collected: dispatch {ID}"
+        assert bench.row()["session_id"] is None
     outcome = wait(bench.home, ID, 0)
     assert outcome.code == 3
     assert bench.row()["exit_code"] == 0
