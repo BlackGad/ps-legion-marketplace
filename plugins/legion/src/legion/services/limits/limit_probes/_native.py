@@ -1,17 +1,19 @@
 import math
 import re
+import subprocess
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
-from email.utils import parsedate_to_datetime
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePath
+from uuid import uuid4
 
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits._hit import epoch_reset
 from legion.services.limits._models import LimitRow
-from legion.services.limits._readings import FRESH_SECONDS
+from legion.services.limits.limit_probes._claude_http import read_usage, retry_after_time
 from legion.services.limits.limit_probes._stdio import ProbeError, Stdio, open_stdio
 from legion.services.limits.limit_probes.codex import window_name
 
@@ -20,7 +22,6 @@ PROBE_SECONDS = 5
 ARGUMENTS = {
     "codex": ["app-server", "--listen", "stdio://"],
     "copilot": ["--headless", "--no-auto-update", "--stdio"],
-    "claude": ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"],
 }
 AUTH_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_", "CODEX_", "OPENAI_", "COPILOT_", "GH_", "GITHUB_", "AZURE_OPENAI_")
 AMBIENT_HOOKS = {"BASH_ENV", "ENV", "NODE_OPTIONS", "GIT_DIR", "GIT_WORK_TREE", "GIT_ASKPASS", "SSH_ASKPASS", "CLAUDE_ENV_FILE"}
@@ -46,6 +47,8 @@ def _object(value: object) -> dict[str, object]:
 def _number(value: object) -> int | Decimal | None:
     if type(value) is int:
         return value
+    if type(value) is float and math.isfinite(value):
+        return Decimal(str(value))
     if isinstance(value, Decimal) and value.is_finite():
         return value
     return None
@@ -69,13 +72,7 @@ def _retry_deadline(error: dict[str, object], now: float) -> float | None:
     headers = _object(error.get("headers"))
     retry_after = next((value for name, value in headers.items() if name.lower() == "retry-after"), error.get("retryAfter"))
     if isinstance(retry_after, str):
-        if retry_after.isascii() and retry_after.isdecimal() and len(retry_after) < 12:
-            return now + int(retry_after)
-        try:
-            parsed = parsedate_to_datetime(retry_after)
-            return parsed.timestamp() if parsed.tzinfo is not None else None
-        except (OverflowError, OSError, ValueError):
-            return None
+        return retry_after_time(retry_after, now)
     for value, divisor in ((retry_after, 1), (error.get("retryAfterSeconds"), 1), (error.get("retryAfterMs"), 1000)):
         if (number := _number(value)) is not None:
             delay = float(number) / divisor
@@ -84,9 +81,9 @@ def _retry_deadline(error: dict[str, object], now: float) -> float | None:
     return None
 
 
-def _response_error(error: object, data: object = None) -> None:
+def _response_error(error: object) -> None:
     details = _object(error)
-    fields = details | _object(details.get("data")) | _object(data)
+    fields = details | _object(details.get("data"))
     codes = [fields.get(key) for key in ("status", "statusCode", "httpStatus", "code")]
     if 401 in codes or 403 in codes:
         raise ProbeError("check unauthorized")
@@ -116,42 +113,8 @@ def _rpc(pipe: Stdio, id: int, method: str, params: dict[str, object] | None = N
         raise ProbeError("check failed")
 
 
-def _control(pipe: Stdio, subtype: str, **fields: object) -> dict[str, object]:
-    pipe.send({"type": "control_request", "request_id": subtype, "request": {"subtype": subtype, **fields}})
-    while True:
-        message = pipe.receive()
-        if message.get("type") in ("system", "keep_alive"):
-            continue
-        response = _object(message.get("response"))
-        if message.get("type") != "control_response" or response.get("request_id") != subtype:
-            raise ProbeError("check failed")
-        if response.get("subtype") == "success":
-            return _object(response.get("response"))
-        if response.get("subtype") == "error":
-            if isinstance(response.get("error"), dict) or any(key in response for key in ("status", "statusCode", "httpStatus", "code")):
-                _response_error(response.get("error"), response)
-            raise ProbeError("no limit readout")
-        raise ProbeError("check failed")
-
-
 def _identified(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
-
-
-def _observed(data: dict[str, object], requested_at: float, *, require_freshness: bool = False) -> float:
-    observed = data.get("observedAt", data.get("observed_at"))
-    if observed is not None:
-        number = _number(observed)
-        if number is None:
-            parsed = _instant(observed)
-            timestamp = parsed.timestamp() if parsed is not None else 0
-        else:
-            timestamp = float(number)
-        if 0 < timestamp <= time.time():
-            return timestamp
-    elif (not require_freshness and data.get("cached") is not True) or data.get("cached") is False:
-        return requested_at
-    raise ProbeError("no limit readout")
 
 
 def _percent(value: object) -> int | Decimal | None:
@@ -169,14 +132,17 @@ def _codex(pipe: Stdio) -> Measurement:
     identity = _object(_rpc(pipe, 2, "account/read", {"refreshToken": False}).get("account"))
     if identity.get("type") != "chatgpt" or not _identified(identity.get("email")):
         raise ProbeError("account identity unavailable")
-    requested_at = time.time()
-    data = _rpc(pipe, 3, "account/rateLimits/read")
+    data = _rpc(pipe, 3, "account/rateLimits/read", {"excludeResetCreditDetails": True})
+    checked_at = time.time()
+    if data.get("cached") is True:
+        raise ProbeError("no limit readout")
     buckets = _object(data.get("rateLimitsByLimitId")) or {"": data.get("rateLimits")}
     rows = []
     exhausted = []
     for key, value in buckets.items():
         bucket = _object(value)
-        limit_id = bucket.get("limitId")
+        limit_id = key or bucket.get("limitId")
+        account_wide = limit_id in (None, "codex")
         for name in ("primary", "secondary"):
             window = _object(bucket.get(name))
             if not window:
@@ -185,70 +151,168 @@ def _codex(pipe: Stdio) -> Measurement:
             duration = window.get("windowDurationMins")
             minutes = duration if isinstance(duration, int) and not isinstance(duration, bool) and duration > 0 else None
             row = _row(window_name(minutes, name), used, window.get("resetsAt")).model_copy(
-                update={"limit_id": key or (limit_id if isinstance(limit_id, str) else None), "window_role": name, "window_minutes": minutes},
+                update={"limit_id": limit_id if isinstance(limit_id, str) else None, "window_role": name, "window_minutes": minutes},
             )
             rows.append(row)
-            if used == 100 and row.reset_at is not None:
+            if account_wide and used == 100 and row.reset_at is not None and row.reset_at.timestamp() > checked_at:
                 exhausted.append(row.reset_at)
-    return Measurement(rows, _observed(data, requested_at), max(exhausted, default=None))
+    return Measurement(rows, checked_at, max(exhausted, default=None))
 
 
-def _copilot(pipe: Stdio) -> Measurement:
-    identity = _rpc(pipe, 1, "auth.getStatus", {})
+def _copilot_timeout(phase: str, started: float) -> ProbeError:
+    return ProbeError(f"check timed out during Copilot {phase} ({time.monotonic() - started:.2f} s)")
+
+
+def _copilot_rpc(pipe: Stdio, phase: str, started: float, request_id: int, method: str, params: dict[str, object]) -> dict[str, object]:
+    try:
+        return _rpc(pipe, request_id, method, params)
+    except ProbeError as error:
+        if error.reason == "check timed out":
+            raise _copilot_timeout(phase, started) from None
+        raise
+
+
+def _copilot(pipe: Stdio, started: float) -> Measurement:
+    identity = _copilot_rpc(pipe, "auth", started, 1, "auth.getStatus", {})
     if identity.get("isAuthenticated") is not True or identity.get("authType") not in ("oauth", "user") or not _identified(identity.get("login")):
         raise ProbeError("account identity unavailable")
-    requested_at = time.time()
-    data = _rpc(pipe, 2, "account.getQuota", {})
+    session_id = str(uuid4())
+    session: dict[str, object] = {"sessionId": session_id}
+    created = _copilot_rpc(
+        pipe,
+        "session startup",
+        time.monotonic(),
+        2,
+        "session.create",
+        {
+            **session,
+            "enableConfigDiscovery": False,
+            "hooks": {"enableRepositoryHooks": False, "enableHostHooks": False},
+        },
+    )
+    if created.get("sessionId") != session_id:
+        raise ProbeError("check failed")
+    try:
+        refresh_started = time.monotonic()
+        requested_at = datetime.now(UTC).timestamp()
+        data = _copilot_rpc(pipe, "quota refresh", refresh_started, 3, "session.quota.refresh", session)
+        checked_at = datetime.now(UTC).timestamp()
+    except ProbeError:
+        # The session is empty. If time remains, ask the client to discard it without masking the refresh failure.
+        with suppress(ProbeError, OSError):
+            _rpc(pipe, 4, "session.delete", session)
+        raise
+    _copilot_rpc(pipe, "session cleanup", time.monotonic(), 4, "session.delete", session)
+    return _copilot_measurement(data, requested_at, checked_at)
+
+
+def _copilot_measurement(data: dict[str, object], requested_at: float, checked_at: float) -> Measurement:
     rows = []
     exhausted = []
-    for name, value in _object(data.get("quotaSnapshots")).items():
+    snapshots = _object(data.get("snapshots"))
+    provider_quotas = data.get("providerQuotas")
+    # Copilot serializes refresh timestamps to milliseconds.
+    refresh_start = math.floor(requested_at * 1000) / 1000
+    for value in provider_quotas if isinstance(provider_quotas, list) else []:
         quota = _object(value)
-        if not quota:
+        observed = _instant(quota.get("observedAt"))
+        if (
+            quota.get("observationKind") != "account_snapshot"
+            or quota.get("acquisitionStatus") != "succeeded"
+            or observed is None
+            or not refresh_start <= observed.timestamp() <= checked_at
+            or _object(quota.get("provider")).get("kind") != "copilot"
+        ):
             continue
-        remaining = _percent(quota.get("remainingPercentage", quota.get("percentRemaining")))
-        entitlement = _number(quota.get("entitlement"))
-        overage = quota.get("overageAllowed")
-        unlimited = entitlement == -1 or quota.get("unlimited") is True or quota.get("isUnlimited") is True
-        if unlimited:
-            status = "unlimited"
-        elif overage is True:
-            status = "overage enabled"
-        elif entitlement is None or entitlement <= 0:
-            status = "entitlement unknown"
-        else:
-            status = "unknown"
-        used = None if unlimited or remaining is None else 100 - remaining
-        row = _row(name, used, quota.get("resetDate"), status=status)
+        compatibility_key = quota.get("compatibilityKey")
+        name = compatibility_key or quota.get("quotaId")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", name):
+            continue
+        if quota.get("quantityKind") != "authoritative_budget" or quota.get("unit") not in ("requests", "ai_credits", "tokens"):
+            continue
+        snapshot = _object(snapshots.get(name)) if compatibility_key == name else {}
+        row, block = _copilot_budget(name, _object(quota.get("budgetMetadata")), snapshot)
         rows.append(row)
-        if remaining == 0 and not unlimited and entitlement is not None and entitlement > 0 and overage is False and row.reset_at is not None:
+        if block and row.reset_at is not None and row.reset_at.timestamp() > checked_at:
             exhausted.append(row.reset_at)
-    return Measurement(rows, _observed(data, requested_at), max(exhausted, default=None))
+    return Measurement(rows, time.time(), max(exhausted, default=None))
 
 
-def _claude(pipe: Stdio) -> Measurement:
-    identity = _object(_control(pipe, "initialize", hooks={}).get("account"))
-    if not _identified(identity.get("email")) or not _identified(identity.get("subscriptionType")) or identity.get("apiKeySource") not in (None, "none"):
-        raise ProbeError("account identity unavailable")
-    requested_at = time.time()
-    data = _control(pipe, "get_usage")
-    usage = _object(data.get("usage")) or data
+def _copilot_budget(name: str, budget: dict[str, object], snapshot: dict[str, object]) -> tuple[LimitRow, bool]:
+    if budget:
+        entitlement = _number(budget.get("entitlement"))
+        unlimited = budget.get("unlimited") is True
+        overage = budget.get("overageAllowedWhenExhausted")
+        permitted = budget.get("usageAllowedWhenExhausted")
+        remaining = _percent(budget.get("remainingPercentage"))
+        reset = _number(budget.get("resetAtEpochMs"))
+        estimated = budget.get("resetEstimated")
+    else:
+        entitlement = _number(snapshot.get("entitlementRequests"))
+        unlimited = snapshot.get("isUnlimitedEntitlement") is True
+        overage = snapshot.get("overageAllowedWithExhaustedQuota")
+        permitted = snapshot.get("usageAllowedWithExhaustedQuota")
+        remaining = _percent(snapshot.get("remainingPercentage"))
+        reset = _number(snapshot.get("resetDateEpochMs"))
+        estimated = snapshot.get("resetDateEstimated")
+    if unlimited or entitlement == -1:
+        return _row(name, None, None, status="unlimited"), False
+    known_entitlement = entitlement is not None and entitlement > 0
+    status = "unknown"
+    if overage is True:
+        status = "overage enabled"
+    elif permitted is True:
+        status = "usage allowed"
+    elif not known_entitlement:
+        status = "entitlement unknown"
+    elif estimated is True:
+        status = "reset estimated"
+    used = 100 - remaining if known_entitlement and remaining is not None else None
+    row = _row(name, used, reset / 1000 if reset is not None and estimated is not True else None, status=status)
+    return row, used == 100 and overage is False and permitted is False
+
+
+def _claude(data: dict[str, object]) -> Measurement:
+    reason = data.get("error")
+    if reason == "check throttled":
+        retry_at = _number(data.get("retry_at"))
+        raise ThrottledError(float(retry_at) if retry_at is not None else None)
+    if isinstance(reason, str) and reason in (
+        "check timed out",
+        "check failed",
+        "check unauthorized",
+        "check access denied",
+        "check offline",
+        "account identity unavailable",
+        "account login expired",
+        "no limit readout",
+    ):
+        raise ProbeError(reason)
+    windows = data.get("windows")
+    if not isinstance(windows, list) or not windows:
+        raise ProbeError("no limit readout")
+    checked_at = time.time()
     rows = []
     exhausted = []
-    for name, value in usage.items():
-        if not re.fullmatch(r"(?:five_hour|seven_day)(?:_[a-z0-9_]{1,40})?", name):
-            continue
+    for value in windows:
         window = _object(value)
-        used = _percent(window.get("utilization"))
-        row = _row(name, used, window.get("resets_at"))
+        name = window.get("name")
+        if not isinstance(name, str):
+            raise ProbeError("check failed")
+        used = _percent(window.get("percent"))
+        scope = window.get("scope")
+        row = _row(name, used, window.get("reset_at")).model_copy(update={"limit_id": scope})
         rows.append(row)
-        if used == 100 and row.reset_at is not None:
+        if window.get("account_wide") is True and used == 100 and row.reset_at is not None and row.reset_at.timestamp() > checked_at:
             exhausted.append(row.reset_at)
-    return Measurement(rows, _observed(usage | data, requested_at, require_freshness=True), max(exhausted, default=None))
+    return Measurement(rows, checked_at, max(exhausted, default=None))
 
 
 # Run one exchange with an already selected command and account environment.
 def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Measurement:
-    config_variable = {"codex": "CODEX_HOME", "copilot": "COPILOT_HOME", "claude": "CLAUDE_CONFIG_DIR"}[tool]
+    if tool == "claude":
+        return _claude(read_usage(command.set_env.get("CLAUDE_CONFIG_DIR", ""), deadline))
+    config_variable = {"codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}[tool]
     return probe_stdio(tool, command.words(ARGUMENTS[tool]), probe_account_environment(command, config_variable, cwd), cwd, deadline)
 
 
@@ -280,13 +344,29 @@ def probe_stdio(
     wait_for_exit: bool = False,
     unreachable_exit_code: int | None = None,
 ) -> Measurement:
-    readers = {"codex": _codex, "copilot": _copilot, "claude": _claude}
-    with open_stdio(words, environment, cwd, deadline, framed=tool == "copilot", wait_for_exit=wait_for_exit, unreachable_exit_code=unreachable_exit_code) as pipe:
-        measurement = readers[tool](pipe)
+    started = time.monotonic()
+    try:
+        with open_stdio(words, environment, cwd, deadline, framed=tool == "copilot", wait_for_exit=wait_for_exit, unreachable_exit_code=unreachable_exit_code) as pipe:
+            if tool == "claude":
+                measurement = _claude(pipe.receive())
+            elif tool == "copilot":
+                measurement = _copilot(pipe, started)
+            else:
+                measurement = _codex(pipe)
+    except subprocess.TimeoutExpired:
+        if tool == "copilot":
+            raise _copilot_timeout("process cleanup", started) from None
+        raise ProbeError("check timed out") from None
+    except OSError:
+        raise ProbeError("check failed") from None
+    except ProbeError as error:
+        if tool == "copilot" and error.reason == "check timed out":
+            raise _copilot_timeout("auth", started) from None
+        raise
     if time.monotonic() >= deadline:
+        if tool == "copilot":
+            raise _copilot_timeout("process cleanup", started)
         raise ProbeError("check timed out")
     if not measurement.rows:
         raise ProbeError("no limit readout")
-    if 0 <= time.time() - measurement.observed_at < FRESH_SECONDS:
-        return measurement
-    return Measurement(measurement.rows, measurement.observed_at, None)
+    return measurement

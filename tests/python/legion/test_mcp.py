@@ -28,9 +28,9 @@ from strategy_fixtures import (
 from test_dispatch import SESSION, DispatchBench
 from test_limits import (
     ACCOUNTS,
-    COPILOT_AUTH,
     Bench,
-    claude_usage_replies,
+    copilot_quota,
+    copilot_replies,
     write_settings,
 )
 
@@ -182,23 +182,11 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
 
 
 def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
-    observed = time.time() - 60
-    bench.metadata("claude", claude_usage_replies(observed))
-    bench.metadata(
-        "copilot",
-        {
-            "auth.getStatus": COPILOT_AUTH,
-            "account.getQuota": {
-                "result": {
-                    "observedAt": observed,
-                    "quotaSnapshots": {"premium_interactions": {"entitlement": 300, "remainingPercentage": 80}},
-                }
-            },
-        },
-    )
+    quota = copilot_quota("premium_interactions", budgetMetadata={"entitlement": 300, "remainingPercentage": 80})
+    bench.metadata("copilot", copilot_replies([quota]))
     assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--id", "claude-a", "--json"]) == 0
     expected = json.loads(capsys.readouterr().out)
-    assert [account["rows"][0]["left"] for account in expected] == ["80%", "31%"]
+    assert [account["rows"][0]["left"] for account in expected] == ["80%", "unknown"]
 
     async def check() -> None:
         params = StdioServerParameters(command=sys.executable, args=["-m", "legion.cli", "--home", str(bench.home), "mcp"], env=dict(os.environ))
@@ -207,10 +195,14 @@ def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.
             result = await session.call_tool("limits", {"accounts": ["copilot-a", "claude-a"]})
             assert not result.isError
             # MCP structured output requires an object; the SDK wraps array results.
-            assert result.structuredContent == {"result": expected}
+            assert result.structuredContent is not None
+            reports = result.structuredContent["result"]
+            assert reports[0]["observed_at"] > expected[0]["observed_at"]
+            assert reports == [expected[0] | {"observed_at": reports[0]["observed_at"]}, expected[1]]
 
     anyio.run(check)
-    assert len(bench.calls("claude")) == len(bench.calls("copilot")) == 2
+    assert len(bench.calls("copilot")) == 2
+    assert bench.calls("claude") == []
 
 
 @pytest.mark.parametrize(
@@ -248,7 +240,8 @@ def test_default_multi_account_call_returns_results_in_selection_order(connectio
     result = connection.receive(3)["result"]
     assert not result.get("isError", False), result
     assert [entry["account"] for entry in result["structuredContent"]["result"]] == ["copilot-a", "claude-a"]
-    assert len(bench.calls("claude")) == len(bench.calls("copilot")) == 1
+    assert len(bench.calls("copilot")) == 1
+    assert bench.calls("claude") == []
 
 
 def test_status_does_not_import_modules_from_the_repository(bench: Bench, tmp_path: Path) -> None:

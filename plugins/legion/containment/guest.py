@@ -104,6 +104,9 @@ def probe(deadline: str, tool: str, *args: str) -> None:
     seconds = min(5, float(deadline) - time.time())
     if seconds < 0.001:
         raise SystemExit(124)
+    if tool == "/usr/local/bin/claude":
+        reader = Path(__file__).with_name("plugin") / "src/legion/services/limits/limit_probes/_claude_http.py"
+        os.execv(sys.executable, [sys.executable, "-I", str(reader), f"{seconds:.6f}"])  # noqa: S606 - The image supplies this fixed reader.
     os.execv("/usr/bin/timeout", ["timeout", "--signal=KILL", f"{seconds:.6f}s", tool, *args])  # noqa: S606 - The verified runner supplies the stock tool and metadata arguments.
 
 

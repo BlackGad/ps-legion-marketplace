@@ -45,27 +45,48 @@ TOKEN = "b" * 32
 HOST_LAUNCH = "c" * 32
 SESSION = "13131313-1313-1313-1313-131313131313"
 
-WORKER_CLI = "import sys\nsys.path.pop(0)\nfrom legion.cli import main\nmain()\n"
-MEMBER = """
-import json, os, subprocess, sys, time
+WORKER_CLI = """
+import http.client, json, subprocess, sys, time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-if '--no-session-persistence' in sys.argv:
-    home = Path(os.environ['CLAUDE_CONFIG_DIR'])
-    if (home / 'hold-probe').exists():
-        (home / 'probing').touch()
-        while (home / 'hold-probe').exists():
-            time.sleep(0.01)
-    for line in sys.stdin:
-        request = json.loads(line)
-        if request['request_id'] == 'initialize':
-            response = {'account': {'email': 'fixture@example.invalid', 'subscriptionType': 'pro'}}
-        else:
-            response = {'cached': False, 'five_hour': {'utilization': 100 if (home / 'blocked').exists() else 40,
-                                                        'resets_at': time.time() + 3600}}
-        print(json.dumps({'type': 'control_response', 'response': {'subtype': 'success',
-                         'request_id': request['request_id'], 'response': response}}), flush=True)
-    sys.exit(0)
+class UsageEndpoint:
+    status = 200
+    def __init__(self, host, **kwargs):
+        assert host == 'api.anthropic.com'
+        self.folder = Path('.legion/agents/claude-a')
+    def request(self, method, path, *, headers):
+        assert method == 'GET' and path == '/api/oauth/usage?skip_spend=1'
+        assert headers['Authorization'] == 'Bearer worker-fixture'
+    def getresponse(self):
+        if (self.folder / 'hold-probe').exists():
+            (self.folder / 'probing').touch()
+            while (self.folder / 'hold-probe').exists():
+                time.sleep(0.01)
+        return self
+    def read(self, size):
+        reset = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+        used = 100 if (self.folder / 'blocked').exists() else 40
+        return json.dumps({'five_hour': {'utilization': used, 'resets_at': reset}}).encode()[:size]
+    def close(self):
+        pass
+
+http.client.HTTPSConnection = UsageEndpoint
+if sys.platform == 'darwin':
+    # This fixture tests the credentials file fallback with SSH's isolated home.
+    run = subprocess.run
+    def run_without_keychain(words, **kwargs):
+        if words[0] == '/usr/bin/security':
+            return subprocess.CompletedProcess(words, 44)
+        return run(words, **kwargs)
+    subprocess.run = run_without_keychain
+sys.path.pop(0)
+from legion.cli import main
+main()
+"""
+MEMBER = """
+import os, subprocess, sys, time
+from pathlib import Path
 
 root = Path(os.environ['LEGION_TASK']).parent
 attachment = Path(os.environ['LEGION_INBOX'], 'attachment.txt')
@@ -207,7 +228,9 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
     worker_root = _home.run_folder(worker_home) / "remote"
     worker_root.mkdir(parents=True)
     (worker_root / "identity").write_bytes(f"{IDENTITY}\n".encode("ascii"))
-    (worker_home / ".legion/agents" / ACCOUNT).mkdir(parents=True)
+    account = worker_home / ".legion/agents" / ACCOUNT
+    account.mkdir(parents=True)
+    (account / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"worker-fixture"}}', encoding="utf-8")
     for root, placement in [(home, {"worker": WORKER}), (worker_home, {"configDir": f"~/.legion/agents/{ACCOUNT}"})]:
         settings = _home.settings_path(root)
         settings.parent.mkdir(parents=True, exist_ok=True)
@@ -246,6 +269,7 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_saved_evidence(bench: Benc
     first, repeat = json.loads(result.stdout)
     assert first == repeat
     assert first["rows"][0]["left"] == "60%"
+    assert "worker-fixture" not in result.output
     assert bench.verbs() == ["probe"]
 
     connection = Connection(bench.home)
@@ -277,7 +301,8 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_saved_evidence(bench: Benc
     result = bench.cli("limits", "--json", "--id", "local")
     assert result.exit_code == 0, result.output
     (local,) = json.loads(result.stdout)
-    assert local["rows"][0]["left"] == "60%"
+    assert local["reason"] == "account identity unavailable"
+    assert local["rows"][0]["left"] == "unknown"
     assert bench.workers.calls() == calls
 
 

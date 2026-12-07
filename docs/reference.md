@@ -270,6 +270,8 @@ Moved channels and a given channel carry an owed greeting. The hook names the pe
 
 Use `legion limits --id codex-a` to check one account. The table shows quota windows, their observation ages and live member counts. Legion allows up to five seconds for one metadata attempt per account, including startup and cleanup. The check sends no model prompt. Failed checks report a short reason. Foundry shows `pay per use · current deployment headroom unknown`.
 
+Claude reads the selected subscription's five-hour, seven-day and scoped windows from Anthropic. An expired sign-in, rejected login, denied access, throttled check and offline connection have distinct reasons. Codex reports all the buckets returned by app-server. Exhaustion in a model bucket leaves other models eligible. Copilot refreshes an empty session and shows the plan, Session and Weekly budgets when that refresh confirms them. Copilot leaves estimated resets unknown and names the timed-out phase when a check exceeds its deadline.
+
 Status and takeover use saved readings. A reading at least five minutes old can show `unknown · last seen 50% left, 8 h ago`. A failed check shows any saved percentage as history immediately, with its original age and the reason for the failure. A whole-account block with a future reset shows `out until` with the date and zone. After reset, current capacity needs a new reading. [JSON and MCP fields](../AI.md#cli)
 
 An explicit limits request for a remote account checks over SSH. An unreachable worker produces `worker unreachable` with any saved history or block. An explicit check for a Contained guest shows `guest check unavailable` and any saved evidence without starting a container.
@@ -467,7 +469,7 @@ A Standard repository can send Claude Code or Codex members to an SSH worker on 
 ### Set up a worker
 
 1. Configure a `Host <worker>` alias in your OpenSSH config. Run `ssh <worker>` yourself and verify the host key fingerprint with a trusted source. Verify a changed key yourself before retrying. Legion uses strict host-key checking and disables key updates.
-2. Install Legion and the stock account tool as the dedicated login. For runs, the worker also needs Git. Confirm that a non-interactive SSH session can find `legion` on PATH. Enrollment checks the integer exchange protocol. Hosts and workers can use different Legion versions that speak that protocol.
+2. Install Legion and the stock account tool as the dedicated login. For runs, the worker also needs Git. Confirm that a non-interactive SSH session can find `legion` on PATH. Enrollment checks the integer exchange protocol. Claude usage checks use protocol 2, which carries only the worker's quota rows or check failure.
 3. Run `legion worker setup <worker>` to preview enrollment, then repeat with `--yes` to record the worker identity. Setup refuses root on Linux and macOS and an elevated administrator on Windows. Repeating a matching enrollment skips it.
 4. Run `legion add <tool> --id <id> --worker <worker>` to preview adding or adopting a stock account, then repeat with `--yes` to apply. Follow the printed `legion worker signin <worker> --account <id>` command to sign in. The account on the worker uses its own default folder. Copilot, Foundry, custom commands and Contained guest accounts are refused for SSH placement.
 

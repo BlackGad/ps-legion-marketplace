@@ -131,7 +131,7 @@ class Guest:
             self.paths.token,
             str(cutoff),
             GUEST_TOOLS[tool],
-            *ARGUMENTS[tool],
+            *ARGUMENTS.get(tool, ()),
         )
         return probe_stdio(tool, command, self.owner.environment(), self.exchange.root, deadline, wait_for_exit=True)
 
