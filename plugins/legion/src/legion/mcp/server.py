@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal, Optional
+from typing import Literal, Optional, override
 
 import anyio
 import psutil
@@ -18,8 +19,8 @@ from anyio.abc import (
     Process,
 )
 from mcp.server.fastmcp import Context, FastMCP
-from mcp.types import ToolAnnotations
-from pydantic import Field, TypeAdapter
+from mcp.types import ContentBlock, Tool, ToolAnnotations
+from pydantic import TypeAdapter
 
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
@@ -31,12 +32,7 @@ from legion.services.dispatch import (
     progress as dispatch_progress,
     start,
 )
-from legion.services.dispatch._admit import (
-    AccountName,
-    DispatchId,
-    ExpectedMinutes,
-    TaskTitle,
-)
+from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
 from legion.services.status import StatusReport
@@ -50,6 +46,29 @@ from legion.services.strategy._write import BacklogAction, GoalAction
 CALL_BUDGET = 25.0
 # How long the server gets to end on its own after the stop event, before the process is ended.
 STOP_GRACE_SECONDS = 2.0
+
+
+class _Server(FastMCP):
+    # FastMCP nests model arguments under their parameter name. Keep dispatch inputs flat on the wire.
+    @override
+    async def list_tools(self) -> list[Tool]:
+        tools = await super().list_tools()
+        for tool in tools:
+            if tool.name == "dispatch":
+                tool.inputSchema = Request.model_json_schema()
+        return tools
+
+    @override
+    async def call_tool(self, name: str, arguments: dict[str, object]) -> Sequence[ContentBlock] | dict[str, object]:
+        if name == "dispatch":
+            arguments = {"request": arguments}
+        return await super().call_tool(name, arguments)
+
+
+@dataclass(frozen=True)
+class _StartedProcess:
+    process: Process
+    identity: psutil.Process | None
 
 
 # Members may read goals and the backlog.
@@ -91,7 +110,8 @@ async def _run_child(arguments: list[str], home: Optional[Path], cwd: Optional[P
         async for chunk in stream:
             buffer.extend(chunk)
 
-    process, child = await _start(command, cwd, environment)
+    child = await _start(command, cwd, environment)
+    process = child.process
     try:
         with anyio.fail_at(deadline):
             async with anyio.create_task_group() as group:
@@ -106,8 +126,8 @@ async def _run_child(arguments: list[str], home: Optional[Path], cwd: Optional[P
         # Also runs on cancel or EOF; the shield lets the cleanup finish.
         with anyio.CancelScope(shield=True):
             try:
-                if child is not None:
-                    await anyio.to_thread.run_sync(_process.end_tree, child)
+                if child.identity is not None:
+                    await anyio.to_thread.run_sync(_process.end_tree, child.identity)
             finally:
                 await process.aclose()
     if process.returncode != 0:
@@ -116,14 +136,14 @@ async def _run_child(arguments: list[str], home: Optional[Path], cwd: Optional[P
 
 
 # Starting is short; shielding it means a started child is always known to the cleanup of its caller.
-async def _start(command: list[str], cwd: Optional[Path], environment: dict[str, str]) -> tuple[Process, Optional[psutil.Process]]:
+async def _start(command: list[str], cwd: Optional[Path], environment: dict[str, str]) -> _StartedProcess:
     with anyio.CancelScope(shield=True):
         process = await anyio.open_process(command, stdin=subprocess.DEVNULL, cwd=cwd, env=environment, creationflags=hidden_creation_flags())
         # Keep the identity from spawn: psutil checks it before signalling, so a reused pid is never hit.
         try:
-            return process, psutil.Process(process.pid)
+            return _StartedProcess(process=process, identity=psutil.Process(process.pid))
         except psutil.NoSuchProcess:
-            return process, None
+            return _StartedProcess(process=process, identity=None)
     raise AssertionError("unreachable: the shielded start always returns")  # pyright cannot see that a shield never swallows
 
 
@@ -169,37 +189,7 @@ def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
         description="Start a detached member and return its receipt. Repeat an interrupted call with the same ID and inputs.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
     )
-    async def dispatch(
-        id: DispatchId,
-        account: AccountName,
-        mode: Literal["build", "review"],
-        brief: Path,
-        report: Path,
-        repo: Path,
-        worktree: Path,
-        ctx: Context,
-        model: str | None = None,
-        commit: str | None = None,
-        resume: DispatchId | None = None,
-        expected_minutes: ExpectedMinutes | None = None,
-        task: TaskTitle | None = None,
-        attachments: Annotated[tuple[Path, ...], Field(description="Absolute host paths of files to supply in the member's inbox.")] = (),
-    ) -> Receipt:
-        request = Request(
-            id=id,
-            account=account,
-            mode=mode,
-            brief=brief,
-            report=report,
-            repo=repo,
-            worktree=worktree,
-            model=model,
-            commit=commit,
-            resume=resume,
-            expected_minutes=expected_minutes,
-            task=task,
-            attachments=list(attachments),
-        )
+    async def dispatch(request: Request, ctx: Context) -> Receipt:
         dispatch_home = legion_home(home)
         thread = _request_thread(ctx)
         updates = 0
@@ -238,7 +228,7 @@ def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
 
 
 def build(home: Optional[Path] = None) -> FastMCP:
-    server = FastMCP("legion", log_level="ERROR")
+    server = _Server("legion", log_level="ERROR")
     # FastMCP permits coercion (including JSON strings into arrays) by default.
     server._mcp_server.call_tool(validate_input=True)(server.call_tool)
 
