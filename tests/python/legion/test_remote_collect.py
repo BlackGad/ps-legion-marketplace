@@ -156,7 +156,7 @@ def test_late_collection_settles_a_sealed_result(bench: Bench, previous: str, co
     bench.seal(exit=code)
     assert bench.collect() == f"collected: dispatch {ID}"
     row = bench.row()
-    assert (row["state"], row["exit_code"], row["session_id"]) == (expected, code, SESSION if previous == "stopped" else None)
+    assert (row["state"], row["exit_code"], row["session_id"]) == (expected, code, None)
     assert ("collected later" in row["reason"]) == (previous == "lost")
     assert _journal.unsettled(bench.home) == []
     assert _journal.worktree_conflict(bench.home, "wt", "build") is None
@@ -287,7 +287,7 @@ def test_invalid_result_exit_is_refused_before_publication(bench: Bench, code: o
     bench.claim("lost")
     bench.seal(exit=code)
 
-    with pytest.raises(_journal.DispatchError, match="the worker result has invalid outcome fields"):
+    with pytest.raises(_journal.DispatchError, match="the result has invalid outcome fields"):
         bench.collect()
 
     assert bench.verbs() == ["state", "result"]

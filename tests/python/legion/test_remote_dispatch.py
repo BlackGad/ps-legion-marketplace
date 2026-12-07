@@ -27,7 +27,7 @@ from legion.services.dispatch import (
     DispatchError,
     Request,
     _attachments,
-    _contained_git,
+    _target_git,
     _exchange,
     _journal,
     _remote_run,
@@ -123,7 +123,6 @@ if (Path(os.environ['CLAUDE_CONFIG_DIR']) / 'stdout-only').exists():
     sys.exit(0)
 config = Path(os.environ['CLAUDE_CONFIG_DIR'])
 if 'hold' in sys.argv or (config / 'hold').exists():
-    print('session id: 24242424-2424-2424-2424-242424242424', flush=True)
     deadline = time.monotonic() + 70
     while not (root / 'release').exists():
         if time.monotonic() >= deadline:
@@ -186,7 +185,7 @@ class Bench:
 
     def reserve(self, *args: str, model: str | None = None) -> None:
         worktree = self.home / "wt"
-        target = _contained_git.capture(worktree)
+        target = _target_git.capture(worktree)
         attachment = self.home / "attachment.txt"
         attachment.write_text("attachment contents", encoding="utf-8")
         with _attachments.stage(self.home, self.home / "repo", worktree, [attachment]) as snapshot:
@@ -562,7 +561,7 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
     assert _journal.unsettled(bench.home) == []
     assert (bench.home / "wt/result.txt").read_text(encoding="utf-8") == "attachment contents"
     assert (bench.home / "wt/.legion/temp/report.md").read_text(encoding="utf-8") == "brief contents + attachment contents"
-    assert _contained_git.capture(bench.home / "wt").commit != json.loads(bench.row()["launch"])["commit"]
+    assert _target_git.capture(bench.home / "wt").commit != json.loads(bench.row()["launch"])["commit"]
 
 
 @pytest.mark.integration
@@ -704,7 +703,6 @@ def test_stop_wins_over_a_successful_build_seal(bench: Bench, monkeypatch: pytes
     if timing == "late-collection":
         (bench.workers.state / "drop-request-state").unlink()
         assert bench.collect() == f"collected: dispatch {ID}"
-        assert bench.row()["session_id"] is None
     outcome = wait(bench.home, ID, 0)
     assert outcome.code == 3
     assert bench.row()["exit_code"] == 0

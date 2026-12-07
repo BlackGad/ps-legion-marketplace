@@ -8,7 +8,7 @@ from pathlib import Path
 from legion.core import _home, _settings_io
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._run import is_member
-from legion.services.dispatch import _contained_git, _security
+from legion.services.dispatch import _target_git, _security
 from legion.services.dispatch._contained import RECIPE, ToolchainRecipe, parse_recipe
 from legion.services.dispatch._journal import DispatchError
 
@@ -25,7 +25,7 @@ class ToolchainError(DispatchError):
 
 # Git runs with Legion's fixed settings, not the owner's system or global configuration.
 def _checked(repo: Path, *args: str, failure: str) -> str:
-    return _contained_git._checked(repo, *args, failure=failure, isolated=True)
+    return _target_git._checked(repo, *args, failure=failure, isolated=True)
 
 
 def _checkout_mode(path: Path) -> int | None:

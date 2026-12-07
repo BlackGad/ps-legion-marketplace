@@ -154,7 +154,7 @@ def archive(*entries: tuple[str, bytes]) -> bytes:
 @pytest.mark.parametrize("name", ["../outside", "inbox/../../outside", "BRIEF.md", "repo/file"])
 def test_stage_refuses_bad_archive_entries(worker_home: Path, identity: str, name: str) -> None:
     staged = remote(worker_home, "stage", identity, TOKEN, "b" * 40, stdin=archive(("brief.md", b"brief"), (name, b"bad")))
-    assert (staged.exit_code, staged.stdout.strip()) == (2, "could not stage the worker run")
+    assert (staged.exit_code, staged.stdout.strip()) == (2, "could not stage the run")
     assert not (worker_home / "outside").exists()
 
 
@@ -162,7 +162,7 @@ def test_stage_refuses_bad_archive_entries(worker_home: Path, identity: str, nam
 def test_stage_refuses_a_bad_pack_with_one_reply(worker_home: Path, identity: str, capfd: pytest.CaptureFixture[str]) -> None:
     payload = archive(("brief.md", b"brief"), ("input.pack", b"bad pack"), ("launch.json", b"{}"))
     staged = remote(worker_home, "stage", identity, TOKEN, "b" * 40, stdin=payload)
-    assert (staged.exit_code, staged.output.strip()) == (2, "could not stage the worker run")
+    assert (staged.exit_code, staged.output.strip()) == (2, "could not stage the run")
     assert capfd.readouterr().err == ""
     assert remote(worker_home, "discard", identity, TOKEN).stdout.strip() == "discarded"
 
@@ -190,7 +190,7 @@ def test_run_path_refuses_a_link_before_reading_or_discarding(worker_home: Path,
             named_run.discard()
         for verb in ("state", "discard", "stage"):
             result = remote(worker_home, verb, identity, *OPERANDS[verb])
-            assert (result.exit_code, result.stdout.strip()) == (2, "worker run path contains a link")
+            assert (result.exit_code, result.stdout.strip()) == (2, "run path contains a link")
         assert target.is_dir()
     finally:
         if sys.platform == "win32":
@@ -226,7 +226,7 @@ def test_stage_builds_a_shallow_checkout_and_discard_repeats(worker_home: Path, 
     assert (root / "inbox/file.txt").read_bytes() == b"attachment"
     assert subprocess.check_output([executable, "-c", "core.longpaths=true", "-C", str(root / "repo"), "log", "--format=%H"], text=True).splitlines() == [commit]
     assert remote(worker_home, "state", identity, TOKEN).stdout.strip() == "staged"
-    assert remote(worker_home, "stage", identity, TOKEN, commit, stdin=payload).stdout.strip() == "worker run folder already exists"
+    assert remote(worker_home, "stage", identity, TOKEN, commit, stdin=payload).stdout.strip() == "run folder already exists"
     assert remote(worker_home, "discard", identity, TOKEN).stdout.strip() == "discarded"
     assert remote(worker_home, "discard", identity, TOKEN).stdout.strip() == "skip: worker run (already done)"
     assert remote(worker_home, "state", identity, TOKEN).stdout.strip() == "absent"

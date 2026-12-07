@@ -1308,7 +1308,7 @@ def test_runner_rechecks_its_reservation(
         expected = "account claude-a changed since dispatch; dispatch again"
     elif failure == "launcher error":
         Path(settings["agents"][0]["command"]).unlink()
-        expected = "could not prepare the worker member"
+        expected = "could not prepare the member"
     else:
         stop_marker(dispatch.home, dispatch.launch).touch()
         expected = "stopped for a Guardian transfer"

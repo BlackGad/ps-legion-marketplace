@@ -43,7 +43,7 @@ from legion.services.dispatch import (
     DispatchError,
     _attachments,
     _contained,
-    _contained_git,
+    _target_git,
     _contained_up,
     _exchange,
     _journal,
@@ -832,7 +832,7 @@ def test_stock_guest_builds_as_member_with_root_owned_inputs(tmp_path: Path) -> 
     (host / "tracked.txt").write_text("code\n", encoding="utf-8")
     git(host, "add", ".")
     git(host, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "admitted")
-    target = _contained_git.capture(host)
+    target = _target_git.capture(host)
     objects = tmp_path / INPUT_PACK
     _exchange.pack_objects(target, objects)
     root = tmp_path / "run"

@@ -39,7 +39,7 @@ from legion.core._exchange_archive import (
 )
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.core._session_id import valid_session_id
-from legion.services.dispatch import _attachments, _contained_git, _journal
+from legion.services.dispatch import _attachments, _target_git, _journal
 from legion.services.dispatch._journal import DispatchError
 
 
@@ -157,9 +157,9 @@ def stream_destinations(log: str, *, stdout_fallback: str | None = None) -> dict
     return streams
 
 
-def pack_objects(target: _contained_git.Target, path: Path) -> None:
-    revision_list, env = _contained_git.git_command(target.worktree, "rev-list", "--objects", "--no-object-names", "-n", "1", target.commit, isolated=True)
-    pack_command, _ = _contained_git.git_command(target.worktree, "pack-objects", "--stdout", isolated=True)
+def pack_objects(target: _target_git.Target, path: Path) -> None:
+    revision_list, env = _target_git.git_command(target.worktree, "rev-list", "--objects", "--no-object-names", "-n", "1", target.commit, isolated=True)
+    pack_command, _ = _target_git.git_command(target.worktree, "pack-objects", "--stdout", isolated=True)
     flags = hidden_creation_flags()
     failure = "could not pack the admitted commit"
     try:
@@ -201,7 +201,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Ite
     root = _home.run_folder(home)
     if not _home.owner_path_safe(root, home):
         raise DispatchError(_home.link_refusal(root))
-    target = _contained_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
+    target = _target_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
     brief = Path(request["brief"])
     if not _home.owner_path_safe(brief, target.worktree):
         raise DispatchError(_home.link_refusal(brief))
@@ -431,19 +431,19 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
     raise DispatchError(f"{destination} already exists with other content; move it aside{retry}.")
 
 
-def import_checked(target: _contained_git.Target, bundle: Path, *, stop_requested: Callable[[], bool] | None = None) -> str | None:
+def import_checked(target: _target_git.Target, bundle: Path, *, stop_requested: Callable[[], bool] | None = None) -> str | None:
     # The bundle is a regular file in the private directory from read_result.
     if target.ref is None:
-        raise DispatchError("contained reviews do not accept Git results")
+        raise DispatchError("reviews do not accept Git results")
     with tempfile.TemporaryDirectory(dir=bundle.parent, prefix="ix-") as directory:
-        exchange = _contained_git.Exchange(Path(directory))
+        exchange = _target_git.Exchange(Path(directory))
         exchange.out.mkdir()
         staged = exchange.out / RESULT_BUNDLE
         try:
             shutil.copyfile(bundle, staged)
         except OSError:
-            raise DispatchError("contained result needs a bounded regular Git bundle") from None
-        return _contained_git.import_result(target, exchange, stop_requested=stop_requested)
+            raise DispatchError("result needs a bounded regular Git bundle") from None
+        return _target_git.import_result(target, exchange, stop_requested=stop_requested)
 
 
 @dataclass(frozen=True)
@@ -471,18 +471,18 @@ def _timestamp(value: object) -> datetime:
 def _read_outcome(result: Result) -> Outcome:
     metadata = result.metadata
     if metadata is None or metadata.keys() != RESULT_KEYS:
-        raise DispatchError("the worker result has invalid outcome fields")
+        raise DispatchError("the result has invalid outcome fields")
     code, stopped, session, hit = (metadata[key] for key in ("exit", "stopped", "session", "hit"))
     # SQLite INTEGER is signed 64-bit. A stop can occur before the member produces an exit code.
     if code is not None and (type(code) is not int or not -(2**63) <= code < 2**63):
-        raise DispatchError("the worker result has invalid outcome fields")
+        raise DispatchError("the result has invalid outcome fields")
     if type(stopped) is not bool or (code is None and not stopped) or (session is not None and not isinstance(session, str)) or (hit is not None and not isinstance(hit, str)):
-        raise DispatchError("the worker result has invalid outcome fields")
+        raise DispatchError("the result has invalid outcome fields")
     try:
         _timestamp(metadata["ended"])
         reset = _timestamp(hit) if hit is not None and hit != "unknown" else None
     except (OSError, OverflowError, TypeError, ValueError):
-        raise DispatchError("the worker result has invalid outcome timestamps") from None
+        raise DispatchError("the result has invalid outcome timestamps") from None
     return Outcome(code, stopped, session if session and valid_session_id(session) else None, hit is not None, reset)
 
 
@@ -541,7 +541,7 @@ def settle(
                 stopped = row["state"] == "stopped" or stop_requested()
                 bundle = result.folder / RESULT_BUNDLE
                 if outcome.succeeded and not stopped and row["mode"] == "build" and bundle.is_file():
-                    tip = import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested)
+                    tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested)
                     stopped = tip is None
                 if not record(outcome, stopped):
                     raise DispatchError(f"dispatch {id} changed during collection")

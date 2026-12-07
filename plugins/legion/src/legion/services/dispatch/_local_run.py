@@ -16,7 +16,7 @@ from legion.core._settings_models import Agent
 from legion.services.runs import _named_run
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
-from legion.services.dispatch import _contained_git, _journal
+from legion.services.dispatch import _target_git, _journal
 from legion.services.dispatch._admit import member_environment, selected_account
 from legion.services.dispatch._exchange import CollectError, local_run_folder
 from legion.services.foundry._az import AzAccessToken, check_token
@@ -39,6 +39,7 @@ class LocalRun:
     token: str
     dispatch_id: str
 
+    owes_cleanup_from_probe = False
     cleanup_label = "local cleanup"
     poll_seconds = 1
     location = "this host"
@@ -46,6 +47,9 @@ class LocalRun:
 
     def _run(self) -> _named_run.NamedRun:
         return _named_run.NamedRun(local_run_folder(self.home, self.token), within=self.home)
+
+    def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None:
+        pass
 
     def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement:
         with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
@@ -60,8 +64,8 @@ class LocalRun:
         row = _journal.get(self.home, self.dispatch_id)
         if row is None:
             raise CollectError(f"unknown dispatch {self.dispatch_id}")
-        target = _contained_git.Target(Path(json.loads(row["request"])["worktree"]), commit, json.loads(row["launch"])["ref"])
-        for key, value in zip(("user.name", "user.email"), _contained_git.author(target), strict=True):
+        target = _target_git.Target(Path(json.loads(row["request"])["worktree"]), commit, json.loads(row["launch"])["ref"])
+        for key, value in zip(("user.name", "user.email"), _target_git.author(target), strict=True):
             _exchange_archive.git(local_run_folder(self.home, self.token) / "repo", "config", key, value)
 
     def start(self, account: str) -> None:

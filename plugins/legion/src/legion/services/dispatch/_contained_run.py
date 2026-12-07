@@ -22,10 +22,11 @@ from legion.core._detach import DetachError, spawn_detached
 from legion.core._settings_models import Agent
 from legion.services.dispatch import (
     _contained,
-    _contained_git,
+    _target_git,
     _exchange,
     _journal,
 )
+from legion.services.dispatch._admit import guest_account
 from legion.services.dispatch._contained import GUEST_USER
 from legion.services.dispatch._contained_engine import (
     CONTAINER_ID,
@@ -60,6 +61,7 @@ class ContainedRun:
     dispatch_id: str
 
     location = "the Contained container"
+    owes_cleanup_from_probe = True
     cleanup_label = "Docker cleanup"
     poll_seconds = 1
     worker_identity = None
@@ -76,7 +78,8 @@ class ContainedRun:
         launch, _, _ = self._record()
         return run_folder(self.home, launch)
 
-    def prepare(self, repo: Path, folder: Path, tool: str) -> None:
+    def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None:
+        folder = guest_account(self.home, agent, repo, worktree)
         launch, owner, _ = self._record()
         if warm_key(repo, folder, launch["tag"], launch["image"]) != launch["warm_key"]:
             raise SecurityError("the Contained repository or account folder changed during admission")
@@ -97,7 +100,7 @@ class ContainedRun:
                 _journal.cancel_container_start(self.home, self.dispatch_id)
                 raise
         verify(owner, container, launch["image"], mount, warm=launch["warm_key"])
-        _check_tool(owner, container, tool)
+        _check_tool(owner, container, agent.tool)
         if not _journal.record_container(self.home, self.dispatch_id, container):
             raise SecurityError("the runner no longer holds the Contained dispatch")
 
@@ -159,8 +162,8 @@ class ContainedRun:
         row = _journal.get(home, self.dispatch_id)
         assert row is not None
         request = json.loads(row["request"])
-        target = _contained_git.Target(Path(request["worktree"]), commit, launch["ref"])
-        command = self._helper(owner, container, "checkout", launch["run_token"], commit, *_contained_git.author(target))
+        target = _target_git.Target(Path(request["worktree"]), commit, launch["ref"])
+        command = self._helper(owner, container, "checkout", launch["run_token"], commit, *_target_git.author(target))
         with tempfile.TemporaryFile(dir=self._scratch) as empty:
             _exchange.send_archive(home, launch_id, command, empty, environment=owner.environment(), label="the Contained checkout plan", finish_seconds=deadline - time.monotonic())
 

@@ -15,8 +15,8 @@ from typing import IO
 
 import pytest
 from dispatch_fakes import reserve
-from test_contained_git import commit_result, git, stage
-from test_contained_git import worktree as worktree_fixture
+from test_target_git import commit_result, git, stage
+from test_target_git import worktree as worktree_fixture
 
 from legion.core import _exchange_archive, _stop_event
 from legion.services.dispatch import (

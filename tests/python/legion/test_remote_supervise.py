@@ -267,7 +267,7 @@ with unavailable:
 """
     subprocess.run([sys.executable, "-I", "-c", script, str(home), str(root), ACCOUNT], check=True, timeout=30)
     assert (root / "out/report.md").read_bytes() == b"brief"
-    assert (root / "unknown").read_text(encoding="utf-8").strip() == "worker writer shutdown could not be confirmed"
+    assert (root / "unknown").read_text(encoding="utf-8").strip() == "writer shutdown could not be confirmed"
     assert not (root / "result").exists()
     assert not (root / "result.partial").exists()
     assert remote(home, "state", identity, TOKEN).stdout.strip() == "unknown"

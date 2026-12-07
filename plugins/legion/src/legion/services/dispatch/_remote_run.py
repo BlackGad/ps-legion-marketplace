@@ -32,6 +32,7 @@ class RemoteRun:
     identity: str
     token: str
 
+    owes_cleanup_from_probe = False
     cleanup_label = "remote cleanup"
     # Each state read is an SSH round trip.
     poll_seconds = 10
@@ -43,6 +44,9 @@ class RemoteRun:
     @property
     def worker_identity(self) -> str:
         return self.identity
+
+    def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None:
+        pass
 
     def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement:
         return probe_account(self.worker, self.identity, agent, cwd, deadline)

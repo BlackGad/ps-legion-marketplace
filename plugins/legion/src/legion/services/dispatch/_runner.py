@@ -30,7 +30,6 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import (
     _require_lease,
     fingerprint,
-    guest_account,
     review_unchanged,
     selected_account,
 )
@@ -54,6 +53,9 @@ class Placement(Protocol):
     def worker_identity(self) -> str | None: ...
     @property
     def poll_seconds(self) -> float: ...
+    @property
+    def owes_cleanup_from_probe(self) -> bool: ...
+    def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None: ...
     def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement: ...
     def stage(self, home: Path, commit: str, launch_id: str, archive: IO[bytes]) -> None: ...
     def start(self, account: str) -> None: ...
@@ -96,9 +98,7 @@ def _review_checkout(worktree: Path, commit: str) -> str:
 
 def _probe_member(home: Path, request: Mapping[str, str], placement: Placement, agent: Agent) -> datetime | None:
     worktree = Path(request["worktree"])
-    if isinstance(placement, _contained_run.ContainedRun):
-        repo = Path(request["repo"])
-        placement.prepare(repo, guest_account(home, agent, repo, worktree), agent.tool)
+    placement.prepare(agent, Path(request["repo"]), worktree)
     if agent.provider is not None:
         # A detached supervisor cannot ask the owner to sign in.
         _local_run.foundry_token()
@@ -119,16 +119,15 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
 
     launch_id = launch["launch_id"]
     stop = Event()
-    contained = isinstance(placement, _contained_run.ContainedRun)
 
     def stopped() -> bool:
         return _stop_event.stop_raised(home, pid=pid, launch_id=launch_id)
 
     # The Contained container exists from the probe on, so it owes cleanup even before staging and is discarded at once.
     def non_start(state: str, reason: str, *, staged: bool = False) -> int:
-        if contained or staged:
+        if placement.owes_cleanup_from_probe or staged:
             code = _finish_exchange(home, id, pid, state, reason, settlement_cleanup=True)
-            if contained:
+            if placement.owes_cleanup_from_probe:
                 _collect_exchange(home, id, pid, placement, stopped)
             return code
         return _finish_exchange(home, id, pid, state, reason, clear_pending=True)

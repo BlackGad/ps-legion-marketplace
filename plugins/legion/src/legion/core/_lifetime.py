@@ -156,7 +156,7 @@ def wait_bounded(owned: OwnedProcess, *, timeout: float) -> int:
         time.sleep(min(_POLL_SECONDS, remaining))
         code = owned.poll()
     if not end_and_confirm(owned):
-        raise OSError("worker writer shutdown could not be confirmed")
+        raise OSError("writer shutdown could not be confirmed")
     if code is None:
         raise subprocess.TimeoutExpired(owned.process.args, timeout)
     return code

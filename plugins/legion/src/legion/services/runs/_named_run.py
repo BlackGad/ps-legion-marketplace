@@ -62,7 +62,7 @@ class RunRefusalError(Exception):
 
 def _checked_path(boundary: Path, path: Path) -> Path:
     if not _home.owner_path_safe(path, boundary):
-        raise RunRefusalError("worker run path contains a link")
+        raise RunRefusalError("run path contains a link")
     return path
 
 
@@ -71,7 +71,7 @@ class NamedRun:
         self._root = _home.full_path(root)
         self._within = _home.full_path(within)
         if not _home.is_under(self._root, self._within):
-            raise RunRefusalError("worker run path must be inside its run boundary")
+            raise RunRefusalError("run path must be inside its run boundary")
 
     def _path(self) -> Path:
         return _checked_path(self._within, self._root)
@@ -79,7 +79,7 @@ class NamedRun:
     def _directory(self) -> Path:
         root = self._path()
         if root.exists() and not root.is_dir():
-            raise RunRefusalError("worker run path is not a directory")
+            raise RunRefusalError("run path is not a directory")
         return root
 
     def stage(self, commit: str, source: IO[bytes]) -> None:
@@ -88,12 +88,12 @@ class NamedRun:
         try:
             root.mkdir(mode=0o700)
         except FileExistsError:
-            raise RunRefusalError("worker run folder already exists") from None
+            raise RunRefusalError("run folder already exists") from None
         try:
             exchange.unpack_input(root, source, launch=True)
             stage_checkout(root, commit)
         except (OSError, ValueError, subprocess.CalledProcessError):
-            raise RunRefusalError("could not stage the worker run") from None
+            raise RunRefusalError("could not stage the run") from None
 
     def start(self, supervisor: Callable[[], tuple[list[str], dict[str, str]]]) -> None:
         root = self._directory()
@@ -101,7 +101,7 @@ class NamedRun:
         if marker.exists():
             raise RunRefusalError("already started")
         if not _checked_path(root, root / STAGED).is_file():
-            raise RunRefusalError("worker run is not staged")
+            raise RunRefusalError("run is not staged")
         command, env = supervisor()
         try:
             marker.touch(mode=0o600, exist_ok=False)
@@ -113,7 +113,7 @@ class NamedRun:
             self.seal_failure(str(error))
             raise RunRefusalError(str(error)) from None
         except OSError:
-            reason = "could not start the worker supervisor"
+            reason = "could not start the supervisor"
             self.seal_failure(reason)
             raise RunRefusalError(reason) from None
 
@@ -136,7 +136,7 @@ class NamedRun:
     def result(self, target: IO[bytes]) -> None:
         root = self._directory()
         if _state(root) != "finished":
-            raise RunRefusalError("worker result is not sealed")
+            raise RunRefusalError("result is not sealed")
         exchange.write_output_archive(root / RESULT, target, exchange.RESULT_LIMITS)
 
     def progress(self, target: IO[bytes]) -> None:
@@ -167,7 +167,7 @@ class NamedRun:
             _run(root, prepare)
         except (OSError, ValueError, psutil.Error):
             with suppress(OSError):
-                atomic_write_bytes(root / _UNKNOWN, b"worker supervision did not complete\n")
+                atomic_write_bytes(root / _UNKNOWN, b"supervision did not complete\n")
 
 
 def stage_checkout(root: Path, commit: str) -> None:
@@ -261,7 +261,7 @@ class _Stream:
 
 def _bundle(repo: Path, admitted: str, destination: Path) -> None:
     if not _home.owner_path_safe(repo, repo.parent):
-        raise ValueError("worker repository path contains a link")
+        raise ValueError("repository path contains a link")
     try:
         result = exchange.git(repo, "rev-parse", "--verify", exchange.RESULT_REF, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except subprocess.CalledProcessError:
@@ -270,7 +270,7 @@ def _bundle(repo: Path, admitted: str, destination: Path) -> None:
         return
     exchange.git(repo, *exchange.result_bundle_args(admitted, str(destination)), stderr=subprocess.DEVNULL)
     if destination.stat().st_size > exchange.RESULT_LIMITS[exchange.RESULT_BUNDLE]:
-        raise ValueError("worker result bundle exceeds the exchange limit")
+        raise ValueError("result bundle exceeds the exchange limit")
 
 
 def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str | None = None, hit: str | None = None, admitted: str | None = None, failure: str | None = None) -> None:
@@ -294,7 +294,7 @@ def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str |
             (partial / exchange.RESULT_BUNDLE).unlink(missing_ok=True)
             stderr = partial / exchange.RESULT_STDERR
             with stderr.open("ab") as errors:
-                errors.write(b"could not package the worker result commits\n")
+                errors.write(b"could not package the result commits\n")
             error_tail = _tail(stderr, exchange.RESULT_LIMITS[exchange.RESULT_STDERR])[1]
             stderr.write_bytes(error_tail)
             code = 1
@@ -343,17 +343,17 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         brief_path = root / exchange.INPUT_BRIEF
         repo = root / "repo"
         if not _regular(root, brief_path) or not _home.owner_path_safe(repo, root) or not repo.is_dir():
-            raise ValueError("worker inputs are missing or linked")
+            raise ValueError("inputs are missing or linked")
         data = _read(root, exchange.INPUT_LAUNCH, _LIMIT + 1)
         if len(data) > _LIMIT:
-            raise ValueError("worker launch exceeds the exchange limit")
+            raise ValueError("launch exceeds the exchange limit")
         launch = Launch.model_validate_json(data)
         if any("\0" in argument for argument in launch.args):
             raise ValueError("invalid launch argument")
         admitted = _read(root, STAGED, 65).decode("ascii").strip()
         member = prepare(launch)
     except (OSError, ValueError):
-        _seal(root, code=1, failure="could not prepare the worker member")
+        _seal(root, code=1, failure="could not prepare the member")
         return
     session: str | None = None
     hit: Hit | None = None
@@ -387,7 +387,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         err = _Stream(stderr, lambda line: read_line(line, stderr=True))
         code, stopped = _watch(root, owned, out, err, progress)
         if not _lifetime.end_and_confirm(owned):
-            (root / _UNKNOWN).write_text("worker writer shutdown could not be confirmed\n", encoding="utf-8")
+            (root / _UNKNOWN).write_text("writer shutdown could not be confirmed\n", encoding="utf-8")
             return
         out.copy(progress, final=True)
         err.copy(progress, final=True)
