@@ -26,6 +26,13 @@ class KnowledgeError(ValueError):
     pass
 
 
+class KnowledgeGitError(KnowledgeError):
+    def __init__(self, operation: str, result: RunResult) -> None:
+        super().__init__(f"git failed: {result.error.strip()}")
+        self.operation = operation
+        self.exit_code = result.exit_code
+
+
 def is_repository(home: Path) -> bool:
     return (home_path(HUB_PATH, home) / ".git").exists()
 
@@ -59,6 +66,20 @@ def _hub_value(data: dict[str, object]) -> object:
     return data.get("hub_path") or data.get("resolved_path")
 
 
+def needs_initialization(home: Path) -> bool:
+    if hub_status(home) != "ready":
+        return True
+    try:
+        if not _hub_value(_pointer(home / ".config/llm-wiki/config.json")):
+            return True
+        if shutil.which("git") is None:
+            return False
+        hub = home_path(HUB_PATH, home)
+        return not (_is_own_repository(hub) and _has_head(hub))
+    except (OSError, KnowledgeError):
+        return True
+
+
 def _matches(value: object, home: Path, *, follow_links: bool = True) -> bool:
     resolve = resolve_directory if follow_links else full_path
     return isinstance(value, str) and same_path(resolve(home_path(value, home)), resolve(home_path(HUB_PATH, home)))
@@ -79,7 +100,7 @@ def _has_identity(hub: Path) -> bool:
 def _run(hub: Path, *args: str) -> None:
     result = _git(hub, *args)
     if result.exit_code != 0:
-        raise KnowledgeError(f"git failed: {result.error.strip()}")
+        raise KnowledgeGitError(args[0], result)
 
 
 def _is_own_repository(hub: Path) -> bool:
@@ -87,12 +108,16 @@ def _is_own_repository(hub: Path) -> bool:
     return result.exit_code == 0 and same_path(resolve_directory(Path(result.output.strip())), resolve_directory(hub))
 
 
+def _has_head(hub: Path) -> bool:
+    return _git(hub, "rev-parse", "--verify", "HEAD").exit_code == 0
+
+
 def _track(hub: Path, lines: list[str]) -> bool:
     if shutil.which("git") is None:
         lines.append("knowledge: git is not installed, so the hub has no history yet (knowledge still works)")
         return False
     own = _is_own_repository(hub)
-    if own and _git(hub, "rev-parse", "--verify", "HEAD").exit_code == 0:
+    if own and _has_head(hub):
         lines.append("skip: knowledge hub git repository (already done)")
         return False
     if not own:

@@ -38,7 +38,12 @@ from legion.core._home import create_guardian
 from legion.core._run import RunResult
 from legion.core._settings_models import Agent
 from legion.services.dispatch import _journal
-from legion.services.installation import _constraints, _uv_tool
+from legion.services.installation import (
+    _constraints,
+    _knowledge_hub,
+    _user_path,
+    _uv_tool,
+)
 from legion.services.lifecycle import (
     _catalog,
     _lifecycle,
@@ -223,6 +228,100 @@ def test_update_announces_marketplace_before_the_listing_returns(lifecycle: Life
     ordered(seen[0], "Checking the update source...", "Checking Codex marketplaces")
     assert str(lifecycle.outlander("codex")) in seen[0]
     assert capsys.readouterr().out.splitlines()[-1] == "Preview complete. Nothing changed."
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_displays_the_id_of_a_custom_catalog_tool(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("codex")
+    lifecycle.outlander("codex").mkdir()
+    path = lifecycle.source / "plugins/legion/tools.json"
+    catalog = read_json(path)
+    entry = next(tool for tool in catalog["tools"] if tool["id"] == "codex")
+    catalog["tools"] = [{**entry, "id": "custom"}]
+    path.write_text(json.dumps(catalog), encoding="utf-8")
+
+    output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run").output
+
+    ordered(output, "Checking custom marketplaces", "Checking custom plugins", "Preview complete. Nothing changed.")
+
+
+@pytest.mark.parametrize("interrupted", ["pointer", "initial-commit", None])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_repairs_interrupted_hub_initialization(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, interrupted: str | None) -> None:
+    monkeypatch.setattr(_user_path, "persistent_folders", list)
+    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[],"knowledgeEnabled":true}', encoding="utf-8")
+    _knowledge_hub.initialize(lifecycle.home, [])
+    hub = lifecycle.home / ".legion/knowledge"
+    head = hub / ".git/HEAD"
+    pointer = lifecycle.home / ".config/llm-wiki/config.json"
+    if interrupted == "pointer":
+        pointer.unlink()
+    else:
+        pointer.write_text('{"hub_path":"~/other-hub"}', encoding="utf-8")
+    if interrupted == "initial-commit":
+        (hub / ".git").mkdir()
+        write_shim(lifecycle.bin_dir, "git", Path(__file__).with_name("fake_cli.py"))
+
+        def run_git(_command: str, args: Sequence[str], *, cwd: Path) -> RunResult:
+            assert cwd == hub
+            match list(args):
+                case ["rev-parse", "--show-toplevel"]:
+                    output = str(hub)
+                case ["rev-parse", "--verify", "HEAD"]:
+                    return RunResult(exit_code=0 if head.exists() else 1, output="", error="", timed_out=False)
+                case ["config", _]:
+                    output = "fixture identity"
+                case ["add", "-A"]:
+                    output = ""
+                case ["commit", "-m", _]:
+                    head.touch()
+                    output = ""
+                case _:
+                    pytest.fail(f"Unexpected git arguments: {args}")
+            return RunResult(exit_code=0, output=output, error="", timed_out=False)
+
+        monkeypatch.setattr(_knowledge_hub, "run_command", run_git)
+
+    arguments = ("update", "--source", str(lifecycle.source))
+    preview = lifecycle.invoke(*arguments, "--dry-run").output
+    assert ("Prepare the knowledge hub" in preview) == (interrupted is not None)
+    if interrupted == "pointer":
+        assert not pointer.exists()
+    if interrupted == "initial-commit":
+        assert not head.exists()
+
+    lifecycle.invoke(*arguments, "--yes")
+
+    assert read_json(pointer)["hub_path"] == ("~/.legion/knowledge" if interrupted == "pointer" else "~/other-hub")
+    if interrupted == "initial-commit":
+        assert head.exists()
+    assert "Prepare the knowledge hub" not in lifecycle.invoke(*arguments, "--dry-run").output
+
+
+@pytest.mark.parametrize("verb", ["update", "setup"])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_only_summarizes_a_failed_knowledge_git_command(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, verb: str) -> None:
+    monkeypatch.setattr(_user_path, "persistent_folders", list)
+    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[],"knowledgeEnabled":true}', encoding="utf-8")
+    write_shim(lifecycle.bin_dir, "git", Path(__file__).with_name("fake_cli.py"))
+
+    def run_git(_command: str, args: Sequence[str], *, cwd: Path) -> RunResult:
+        assert cwd == lifecycle.home / ".legion/knowledge"
+        if args[0] == "commit":
+            return RunResult(exit_code=23, output="", error="raw commit hook diagnostic", timed_out=False)
+        return RunResult(exit_code=0, output="fixture identity", error="", timed_out=False)
+
+    monkeypatch.setattr(_knowledge_hub, "run_command", run_git)
+    arguments = ("update", "--source", str(lifecycle.source)) if verb == "update" else ("setup", "--knowledge")
+    output = lifecycle.invoke(*arguments, "--yes", code=1).output
+
+    if verb == "update":
+        ordered(output, "knowledge hub failed: git commit exited with code 23", "then run legion update again", "Update incomplete.")
+        assert "raw commit hook diagnostic" not in output
+    else:
+        assert "git failed: raw commit hook diagnostic" in output
 
 
 @pytest.mark.parametrize("tool", list(CONFIG))

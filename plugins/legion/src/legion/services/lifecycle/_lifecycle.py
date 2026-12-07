@@ -191,7 +191,7 @@ def _update_target(home: Path, entry: CatalogTool, folder: Path, agents: list[Ag
         None,
     )
     name = f"{account} ({folder})" if account else str(folder)
-    tool = {"claude": "Claude", "codex": "Codex", "copilot": "Copilot"}[entry.id]
+    tool = {"claude": "Claude", "codex": "Codex", "copilot": "Copilot"}.get(entry.id, entry.id)
     return _plugins.UpdateTarget(tool, name, click.echo)
 
 
@@ -689,6 +689,10 @@ def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agen
             lines: list[str] = []
             try:
                 return "ready" if _knowledge_hub.initialize(home, lines) else "already done"
+            except _knowledge_hub.KnowledgeGitError as error:
+                if not updating:
+                    raise
+                raise LifecycleError(f"git {error.operation} exited with code {error.exit_code}. Check Git in the knowledge hub, then run legion update again") from None
             finally:
                 for line in lines:
                     say(line)
@@ -696,7 +700,12 @@ def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agen
         return _with_knowledge(home, initialize, say)
 
     folder = home / ".legion/knowledge"
-    if (updating or not changes.dry_run) and (not (only_changes or updating) or _knowledge_hub.hub_status(home) != "ready"):
+    if updating:
+        click.echo("Checking the knowledge hub...")
+        prepare_hub = _knowledge_hub.needs_initialization(home)
+    else:
+        prepare_hub = not changes.dry_run and (not only_changes or _knowledge_hub.hub_status(home) != "ready")
+    if prepare_hub:
         changes.steps.append(Step(f"Prepare the knowledge hub in {folder}", "knowledge hub", folder, hub, needs_yes=updating, progress="Preparing the knowledge hub..."))
 
     by_tool = {entry.id: entry for entry in entries}
