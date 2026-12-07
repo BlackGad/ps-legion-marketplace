@@ -42,6 +42,8 @@ def status_lines(report: StatusReport) -> list[str]:
         lines = [missing_settings_message(settings.path)]
     elif settings.state == "outdated":
         lines = [OLD_CHANNEL_ROWS]
+    elif settings.diagnostic:
+        lines = [settings.diagnostic]
     else:
         problem = "cannot be read" if settings.state == "unreadable" else "are not valid"
         lines = [f"legion settings {problem}: {settings.path}; run legion setup"]

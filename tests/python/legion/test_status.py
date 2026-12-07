@@ -359,6 +359,35 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
     assert "private-sentinel" not in output.out + output.err
 
 
+@pytest.mark.parametrize("guest", [True, False])
+def test_status_explains_removed_guest_without_echoing_account_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], guest: bool) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    home = tmp_path / "home"
+    write(
+        home / ".legion/configuration/personalisation.json",
+        json.dumps({"schemaVersion": 1, "agents": [{"id": "private\nsentinel", "tool": "codex", "guest": guest}], "channels": []}),
+    )
+
+    assert run(["--home", str(home), "status"]) == 0
+    output = capsys.readouterr()
+    assert "Remove guest from local account records in personalisation.json." in output.out
+    assert "re-add it with --worker container" in output.out
+    assert "sentinel" not in output.out + output.err
+    assert "legion setup" not in output.out
+
+
+@pytest.mark.parametrize("value", ["contained", None])
+def test_status_warns_about_removed_project_security_level(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], value: str | None) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    home = tmp_path / "home"
+    write(tmp_path / _repository.PROJECT_FILE, json.dumps({"schemaVersion": 1, "securityLevel": value}))
+
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["warnings"] == ["Remove securityLevel from project.json. Choose where a member runs with its account's worker."]
+
+
 def snapshot(home: Path) -> dict[Path, tuple[bytes, int]]:
     return {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in home.rglob("*") if path.is_file()}
 

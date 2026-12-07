@@ -260,6 +260,9 @@ class PersonalisationSettings(SettingsModel):
         return data
 
 
+REMOVED_SECURITY_LEVEL = "Remove securityLevel from project.json. Choose where a member runs with its account's worker."
+
+
 class ProjectSettings(SettingsModel):
     schema_uri: Optional[str] = Field(None, alias="$schema")
     schema_version: SchemaVersion
@@ -268,7 +271,7 @@ class ProjectSettings(SettingsModel):
     @classmethod
     def _removed_level(cls, data: object) -> object:
         if isinstance(data, dict) and "securityLevel" in data:
-            raise PydanticCustomError("removed_setting", "Remove securityLevel from project.json. Choose where a member runs with its account's worker.")
+            raise PydanticCustomError("removed_setting", REMOVED_SECURITY_LEVEL)
         return data
 
 
