@@ -39,6 +39,7 @@ containers = containers_fixture
 ssh_bench = ssh_bench_fixture
 
 ID = "task-1"
+NEXT = "task-2"
 Mode = Literal["build", "review"]
 
 
@@ -62,7 +63,7 @@ class Placement:
     def report(self) -> Path:
         return self.temp / f"{ID}.md"
 
-    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False) -> None:
+    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False, id: str = ID) -> None:
         raise NotImplementedError
 
     def member_running(self) -> None:
@@ -78,13 +79,13 @@ class Placement:
         git(self.worktree, "switch", "--detach")
         return git(self.worktree, "rev-parse", "HEAD")
 
-    def row(self) -> _journal.Row:
-        row = _journal.get(self.home, ID)
+    def row(self, id: str = ID) -> _journal.Row:
+        row = _journal.get(self.home, id)
         assert row is not None
         return row
 
-    def phase(self) -> str | None:
-        return json.loads(self.row()["launch"]).get("remote")
+    def phase(self, id: str = ID) -> str | None:
+        return json.loads(self.row(id)["launch"]).get("remote")
 
     def sealed(self) -> bool:
         return (self.run_folder() / "result" / "result.json").is_file()
@@ -100,10 +101,10 @@ class Placement:
         supervisor.kill()
         supervisor.wait(20)
 
-    def wait(self) -> Waited:
-        result = CliRunner().invoke(main, ["--home", str(self.home), "wait", ID, "--timeout", CONTAINED_WAIT])
+    def wait(self, id: str = ID) -> Waited:
+        result = CliRunner().invoke(main, ["--home", str(self.home), "wait", id, "--timeout", CONTAINED_WAIT])
         deadline = time.monotonic() + 30
-        while self.phase() == "cleanup" and time.monotonic() < deadline:
+        while self.phase(id) == "cleanup" and time.monotonic() < deadline:
             time.sleep(0.05)
         return Waited(result.exit_code, result.output)
 
@@ -125,7 +126,7 @@ class Placement:
 
     baseline = "initial"
 
-    def assert_released(self) -> None:
+    def assert_released(self, mode: Mode = "build") -> None:
         row = self.row()
         assert self.phase() is None
         assert _journal.worktree_conflict(self.home, row["worktree_key"], "build") is None
@@ -133,6 +134,14 @@ class Placement:
         assert _journal.unsettled(self.home) == []
         assert not git(self.worktree, "status", "--porcelain", "--untracked-files=all")
         assert close_dispatch(self.home, ID, codex_thread=SESSION) == f"closed: dispatch {ID}"
+        # The target and outputs are free in practice: after the owner clears the old results, another public dispatch on them is admitted, stages and ends on its own.
+        for output in self.temp.glob(f"{ID}.md*"):
+            output.unlink()
+        self.admit(mode, id=NEXT)
+        waited = self.wait(NEXT)
+        assert waited.code in (0, 1), waited.text
+        assert "legion collect" not in waited.text
+        assert self.phase(NEXT) is None
 
     def assert_held(self) -> None:
         row = self.row()
@@ -148,12 +157,12 @@ class Standard(Placement):
     def __init__(self, bench: DispatchBench) -> None:
         self.bench, self.home, self.worktree = bench, bench.home, bench.worktree
 
-    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False) -> None:
+    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False, id: str = ID) -> None:
         for flag, wanted in (("commit", True), ("report", True), ("hold", hold), ("fail", fail)):
             if wanted:
                 (self.temp / flag).touch()
         options = {"commit": self.detach()} if mode == "review" else {}
-        self.bench.admit(ID, mode=mode, report=str(self.report), **options)
+        self.bench.admit(id, mode=mode, report=str(self.report), **options)
 
     def member_running(self) -> None:
         self.bench.wait_for_start()
@@ -172,12 +181,12 @@ class Contained(Placement):
         self.bench, self.fakes, self.home, self.worktree = bench, fakes, bench.home, bench.worktree
         configure_guest(bench)
 
-    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False) -> None:
+    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False, id: str = ID) -> None:
         for flag, wanted in (("hold-member", hold), ("fail-member", fail)):
             if wanted:
                 (self.fakes.state / flag).touch()
         options = {"commit": self.detach()} if mode == "review" else {}
-        self.bench.admit(ID, mode=mode, account="claude-g", report=str(self.report), **options)
+        self.bench.admit(id, mode=mode, account="claude-g", report=str(self.report), **options)
 
     def member_running(self) -> None:
         self.bench.wait_for_file(self.fakes.state / "member-entered")
@@ -198,7 +207,7 @@ class Ssh(Placement):
         self.bench, self.home, self.worktree = bench, bench.home, bench.home / "wt"
         self.account = bench.worker_home / ".legion/agents" / ACCOUNT
 
-    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False) -> None:
+    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False, id: str = ID) -> None:
         for flag, wanted in (("hold", hold), ("fail", fail)):
             if wanted:
                 (self.account / flag).touch()
@@ -206,7 +215,7 @@ class Ssh(Placement):
         attachment.write_text("attachment contents", encoding="utf-8")
         commit = self.detach() if mode == "review" else None
         request = Request(
-            id=ID,
+            id=id,
             account=ACCOUNT,
             mode=mode,
             commit=commit,
@@ -283,7 +292,7 @@ def test_a_review_returns_evidence_and_never_its_commits(placement: Placement) -
     assert f"report: {placement.report} (present)" in waited.text
     assert "checkout: unchanged" in waited.text
     assert not placement.imported()
-    placement.assert_released()
+    placement.assert_released("review")
 
 
 def test_a_lost_runner_keeps_the_target_until_the_result_is_collected(placement: Placement) -> None:
