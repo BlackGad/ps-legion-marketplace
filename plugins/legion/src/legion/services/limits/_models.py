@@ -30,7 +30,7 @@ CheckFailure = Literal[
     "account identity unavailable",
     "account login expired",
     "no limit readout",
-    "guest check unavailable",
+    "container check unavailable",
     "worker unreachable",
 ]
 

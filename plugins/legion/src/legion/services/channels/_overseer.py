@@ -54,6 +54,7 @@ from legion.core._settings_models import (
     ChannelState,
     NAME_PATTERN,
     PersonalisationSettings,
+    placement,
 )
 
 WINDOWS = sys.platform == "win32"
@@ -150,7 +151,7 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
         if tool and selected.tool != tool:
             raise OverseerError(f"account '{account}' is a {selected.tool} account, not {tool}")
         return selected
-    eligible = [agent for agent in settings.agents if not agent.guest and agent.worker is None and (not tool or agent.tool == tool)]
+    eligible = [agent for agent in settings.agents if placement(agent) == "local" and (not tool or agent.tool == tool)]
     for channel_id in channels:
         channel = _owned_channel(settings, channel_id, guardian)
         supported = _channel._descriptor(channel.kind).launch
@@ -747,7 +748,7 @@ def run(
         raise OverseerError("No accounts yet. Add one: legion add claude")
     settings = _settings_io.load(home)
     pairing_kind = "telegram" if kind is None else kind
-    pairing_agents = [agent for agent in settings.agents if agent.tool == "claude" and agent.provider is None and agent.worker is None]
+    pairing_agents = [agent for agent in settings.agents if agent.tool == "claude" and agent.provider is None and placement(agent) == "local"]
     if pair is not None:
         _pairing_state(settings, pair, pairing_kind, home)
         _check_pairing_account(settings, account, tool, pairing_agents)

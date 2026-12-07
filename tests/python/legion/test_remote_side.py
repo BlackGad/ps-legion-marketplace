@@ -125,7 +125,7 @@ def test_account_add_names_a_missing_worker_program(worker_home: Path, identity:
     [
         {},
         {"command": "custom-command"},
-        {"guest": True},
+        {"worker": "container"},
         {"configDir": "~/other-folder"},
         {"provider": {"kind": "foundry", "endpoint": "https://example.invalid", "default": "test-deployment", "deployments": [{"name": "test-deployment"}]}},
     ],

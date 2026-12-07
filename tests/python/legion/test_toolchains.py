@@ -189,7 +189,7 @@ def test_contained_prerequisite_failure_precedes_reservation(dispatch: DispatchB
 def test_owner_locks_and_relocks_exact_committed_bytes(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
     home, repo = dispatch.home, dispatch.repo
     git(repo, "config", "core.autocrlf", "false")
-    write_project(repo, '{"schemaVersion":1,"securityLevel":"contained"}')
+    write_project(repo, '{"schemaVersion":1}')
     project = repo / ".legion/configuration/project.json"
     original = project.read_bytes()
     commit_recipe(repo)
@@ -486,9 +486,9 @@ def test_lock_store_must_stay_outside_guest_mount(stock_repo: Path, tmp_path: Pa
     home = tmp_path / "owner"
     settings = home / ".legion/configuration/personalisation.json"
     settings.parent.mkdir(parents=True)
-    model = {"schemaVersion": 1, "agents": [{"id": "claude-g", "tool": "claude", "configDir": str(home / relative), "guest": True}], "channels": []}
+    model = {"schemaVersion": 1, "agents": [{"id": "claude-g", "tool": "claude", "configDir": str(home / relative), "worker": "container"}], "channels": []}
     settings.write_text(json.dumps(model), encoding="utf-8")
-    with pytest.raises(ToolchainError, match="overlaps guest account"):
+    with pytest.raises(ToolchainError, match="overlaps container account"):
         lock_toolchain(stock_repo, home)
     assert not locks(home).exists()
 

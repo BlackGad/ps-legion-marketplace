@@ -1446,7 +1446,7 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
 @pytest.mark.parametrize(
     ("case", "reason"),
     [
-        ("contained", "this repository runs Contained members; account codex-one runs on worker build-box."),
+        ("contained", "Remove securityLevel from project.json"),
         ("lease", "dispatch requires the overseer lease"),
         ("update", "an update is running; try again after it"),
         ("transfer", "this Guardian launch is stopping"),

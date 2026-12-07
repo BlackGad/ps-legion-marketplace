@@ -20,11 +20,13 @@ from legion.core._home import (
 from legion.core._run import display_command
 from legion.core._settings_models import (
     NAME_PATTERN,
+    REMOTE_TOOLS,
     Agent,
     PersonalisationSettings,
     ToolDescriptor,
+    placement,
 )
-from legion.core._validate import REMOTE_TOOLS, load_descriptors, settings_issues
+from legion.core._validate import load_descriptors, settings_issues
 from legion.services.foundry import RECIPES, _discovery, recipe
 from legion.services.workers import WorkerError, _setup
 
@@ -209,7 +211,7 @@ def configure_subscription(home: Path, account: str, tool_id: str, command: str 
         existing = _find(settings, account)
         if existing is None:
             raise AccountError(f"Unknown account '{account}'. Create it with legion add {tool_id}.")
-        if existing.tool != tool_id or existing.provider is not None or existing.worker is not None:
+        if existing.tool != tool_id or existing.provider is not None or placement(existing) != "local":
             raise AccountError(f"account '{account}' already exists with other values")
         real = _resolve_command(command, account, home) if command is not None else None
         return _repair(settings, existing, tool, real, full_path(home_path(existing.config_dir, home)), home)
@@ -299,7 +301,7 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
         check_new_id(settings, new_id)
         if old is None:
             raise AccountError(f"unknown account '{account}'")
-        if old.worker is not None:
+        if placement(old) == "ssh":
             raise AccountError("remote accounts cannot be renamed yet; remove and add it again.")
         old.id = new_id
         _settings_io.save_locked(home, settings)

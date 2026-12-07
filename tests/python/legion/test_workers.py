@@ -41,11 +41,12 @@ def account(state: str, tool: str | None = "claude") -> Reply:
 
 class Transport:
     def __init__(self) -> None:
+        self.alias = "build-box"
         self.replies: dict[str, list[Reply]] = {}
         self.calls: list[tuple[str, ...]] = []
 
     def run(self, worker: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
-        assert worker == "build-box"
+        assert worker == self.alias
         self.calls.append((verb, *operands))
         answers = self.replies[verb]
         return answers.pop(0) if len(answers) > 1 else answers[0]
@@ -74,12 +75,12 @@ def stored(home: Path) -> PersonalisationSettings:
     return _settings_io.load(home)
 
 
-def record(home: Path, *, accounts: tuple[tuple[str, str], ...] = (), identity: str = IDENTITY) -> None:
+def record(home: Path, *, accounts: tuple[tuple[str, str], ...] = (), identity: str = IDENTITY, alias: str = "build-box") -> None:
     settings = {
         "schemaVersion": 1,
         "agents": [{"id": name, "tool": "claude", "worker": worker} for name, worker in accounts],
         "channels": [],
-        "workers": [{"id": "build-box", "identity": identity}],
+        "workers": [{"id": alias, "identity": identity}],
     }
     save_settings(home, PersonalisationSettings.model_validate(settings))
 
@@ -296,6 +297,34 @@ def test_signin_refuses_accounts_that_are_not_remote_or_not_ready(home: Path, tr
     with pytest.raises(WorkerError, match=re.escape("account claude-remote on build-box is not ready; run legion add claude --id claude-remote --worker build-box.")):
         _setup.signin(home, "build-box", "claude-remote")
     assert transport.verbs() == ["account"]
+
+
+def test_removing_a_container_account_keeps_its_folder_without_ssh(home: Path, transport: Transport) -> None:
+    folder = home / ".legion/agents/claude-box"
+    folder.mkdir(parents=True)
+    (folder / ".credentials.json").touch()
+    box = Agent.model_validate({"id": "claude-box", "tool": "claude", "configDir": str(folder), "worker": "container"})
+    save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [box.model_dump(by_alias=True, exclude_none=True)], "channels": []}))
+    assert _remove.remove(home, box.id) == [f"Config folder kept at {folder}."]
+    assert stored(home).agents == []
+    assert (folder / ".credentials.json").is_file()
+    assert transport.verbs() == []
+
+
+def test_removing_enrollment_distinguishes_container_from_qualified_ssh_alias(home: Path, transport: Transport) -> None:
+    transport.alias = "container"
+    record(home, alias="container", accounts=(("claude-remote", "ssh:container"),))
+    box = Agent.model_validate({"id": "claude-box", "tool": "claude", "configDir": str(home / "box"), "worker": "container"})
+    settings = stored(home)
+    settings.agents.append(box)
+    save_settings(home, settings)
+    with pytest.raises(WorkerError, match=r"still has accounts: claude-remote;"):
+        _setup.remove(home, "ssh:container")
+    transport.reply(account_remove=Reply(0, b"removed", None))
+    assert _remove.remove(home, "claude-remote") == ["Config folder kept on worker container."]
+    assert _setup.remove(home, "ssh:container") == ["removed: worker container (nothing was changed on the worker)"]
+    assert stored(home).agents == [box]
+    assert transport.verbs() == ["account-remove"]
 
 
 def test_removing_a_remote_account_asks_the_worker_then_forgets_it(home: Path, transport: Transport) -> None:

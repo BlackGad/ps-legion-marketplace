@@ -21,7 +21,7 @@ from legion.core import (
 )
 from legion.core._attachment_inbox import INBOX
 from legion.core._run import _native_command, launch_environment
-from legion.core._settings_models import NAME_PATTERN, Agent
+from legion.core._settings_models import NAME_PATTERN, Agent, placement
 from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
 from legion.core._skill_limits import load_limits
@@ -91,7 +91,7 @@ def worker_account(home: Path, account: str) -> tuple[Literal["absent", "ok", "m
     agent = next((entry for entry in _settings_io.load_or_empty(home).agents if entry.id == account), None)
     if agent is None:
         return "absent", None
-    if agent.tool not in ("claude", "codex") or agent.worker or agent.provider or agent.command or agent.guest:
+    if agent.tool not in ("claude", "codex") or placement(agent) != "local" or agent.provider or agent.command:
         return "mismatch", agent
     wanted = home / ".legion" / "agents" / account
     configured = _home.home_path(agent.config_dir, home)

@@ -425,10 +425,8 @@ def _account_request(home: Path, settings: PersonalisationSettings, tool: str, a
         account_id = _accounts.next_id(home, settings, tool)
     existing = next((agent for agent in settings.agents if agent.id == account_id), None)
     if existing is not None:
-        if existing.guest:
-            raise LifecycleError(f"account '{account_id}' is for Contained members only; the host does not run it")
-        if existing.worker is not None:
-            raise LifecycleError(f"account '{account_id}' runs on worker {existing.worker}; the host does not set it up")
+        if not _targets.is_host_account(existing):
+            raise LifecycleError(_launchers.nonlocal_refusal(existing))
         if existing.tool != tool or existing.provider is not None:
             raise LifecycleError(f"account '{account_id}' already exists with other values")
         return existing

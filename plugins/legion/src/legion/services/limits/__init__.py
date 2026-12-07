@@ -15,7 +15,7 @@ from typing import Optional
 from legion.core import _stop_event
 from legion.core._home import legion_home, settings_path
 from legion.core._settings_io import SettingsError, missing_settings_message
-from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.core._settings_models import Agent, PersonalisationSettings, placement
 from legion.core._validate import read_text
 from legion.services import workers
 from legion.services.accounts._account_command import account_command
@@ -101,7 +101,7 @@ def limits(
         if agent.id not in checked:
             if progress is not None:
                 progress(agent.id)
-            if agent.worker and remote_probe is not None:
+            if placement(agent) == "ssh" and remote_probe is not None:
                 try:
                     identity = workers.worker_identity(home, agent)
                     checked[agent.id] = check_account(home, agent, guest_probe=partial(remote_probe, identity, agent), worker_identity=identity)
@@ -145,9 +145,10 @@ def check_account(
 ) -> LimitSnapshot:
     if agent.provider:
         return _foundry_snapshot()
-    if (agent.guest or agent.worker) and guest_probe is None:
+    destination = placement(agent)
+    if destination != "local" and guest_probe is None:
         # Only the caller that holds the container or the pipe can probe.
-        return _unknown("worker unreachable" if agent.worker else "guest check unavailable")
+        return _unknown("worker unreachable" if destination == "ssh" else "container check unavailable")
     if retry_deadline(home, agent) is not None:
         return _unknown("check throttled")
     deadline = time.monotonic() + PROBE_SECONDS

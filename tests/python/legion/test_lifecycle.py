@@ -279,7 +279,7 @@ def test_lifecycle_targets_keep_stock_and_host_accounts_and_skip_guests(lifecycl
     agents = [
         agent("default", outlander, tool),
         agent("managed", managed, tool),
-        agent("guest", lifecycle.home / "guest", tool).model_copy(update={"guest": True}),
+        agent("container", lifecycle.home / "container", "codex" if tool == "codex" else "claude").model_copy(update={"worker": "container"}),
         agent("other", lifecycle.home / "other", "codex" if tool == "claude" else "claude"),
         Agent.model_validate({"id": "remote", "tool": tool, "worker": "build-box"}),
     ]
@@ -808,7 +808,7 @@ def test_knowledge_update_skips_guest_accounts(knowledge_ready: Lifecycle) -> No
     folder = env.home / ".legion/agents/claude-g"
     folder.mkdir()
     settings = read_json(env.settings)
-    settings["agents"].append({"id": "claude-g", "tool": "claude", "configDir": str(folder), "guest": True})
+    settings["agents"].append({"id": "claude-g", "tool": "claude", "configDir": str(folder), "worker": "container"})
     env.settings.write_text(json.dumps(settings), encoding="utf-8")
     env.publish_update()
     result = env.invoke("update", answer="y\n")

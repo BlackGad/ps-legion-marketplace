@@ -11,15 +11,22 @@ from legion.core._home import (
     resolve_directory,
     same_path,
 )
-from legion.core._settings_models import Agent, ToolDescriptor
+from legion.core._settings_models import (
+    Agent,
+    ToolDescriptor,
+    placement,
+    ssh_alias,
+)
 
 
 class LauncherError(Exception):
     pass
 
 
-def remote_refusal(agent: Agent) -> str:
-    return f"account {agent.id} runs on worker {agent.worker}; only accounts on this machine lead or run directly."
+def nonlocal_refusal(agent: Agent) -> str:
+    alias = ssh_alias(agent)
+    destination = f"on worker {alias}" if alias is not None else "in a local container"
+    return f"account {agent.id} runs {destination}; only accounts on this machine lead or run directly."
 
 
 class StockProgramMissingError(LauncherError):
@@ -63,8 +70,8 @@ def command_prefix(program: Path) -> tuple[Path, list[str]]:
 
 
 def target(agent: Agent, tool: ToolDescriptor, home: Path) -> Path:
-    if agent.worker is not None:
-        raise LauncherError(remote_refusal(agent))
+    if placement(agent) != "local":
+        raise LauncherError(nonlocal_refusal(agent))
     if agent.command is not None:
         command = registered_command(agent.command, home)
         if command is not None:

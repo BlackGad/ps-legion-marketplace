@@ -44,8 +44,6 @@ class AccountCommand:
 
 # The account's own program, or the tool's stock one; the config folder variable comes from the tool, Foundry from its recipe.
 def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | None = None, token_check: Callable[[], AzAccessToken] = check_token) -> AccountCommand:
-    if agent.guest:
-        raise LauncherError(f"account '{agent.id}' is for Contained members only; the host does not run it")
     tool = get_tool(agent.tool)
     program, prefix = command_prefix(target(agent, tool, home))
     environment = {"LEGION_HOME": str(full_path(home))}

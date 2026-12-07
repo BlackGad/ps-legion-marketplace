@@ -27,7 +27,15 @@ from legion.core._home import (
 )
 from legion.core._launch_record import read_guardian_launch
 from legion.core._stop_event import awake_launches
-from legion.core._settings_models import ChannelDescriptor, PersonalisationSettings, ToolDescriptor
+from legion.core._settings_models import (
+    ChannelDescriptor,
+    PersonalisationSettings,
+    Placement,
+    ToolDescriptor,
+    placement,
+    ssh_alias,
+)
+from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
 from legion.core._validate import (
     OLD_CHANNEL_ROWS,
     load_descriptors,
@@ -51,6 +59,8 @@ class AccountStatus(BaseModel):
     config_dir: str | None = None
     legion_version: str | None = None
     worker: str | None = None
+    placement: Placement = "local"
+    login_file_present: bool | None = None
 
 
 class OutlanderStatus(BaseModel):
@@ -140,7 +150,7 @@ def channel_token_warnings(home: Path, settings: PersonalisationSettings | None)
         if folder := _targets.default_folder(home, tool):
             config_dirs.setdefault(tool.id, []).append(folder)
     if settings is not None:
-        for agent in (agent for agent in settings.agents if agent.worker is None):
+        for agent in (agent for agent in settings.agents if placement(agent) == "local"):
             config_dirs.setdefault(agent.tool, []).append(_targets.account_folder(home, agent))
     seen: set[str] = set()
     warnings = []
@@ -198,8 +208,17 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     pin = load_catalog(DEFAULT_SOURCE, "release").wiki if knowledge else None
     if settings is not None:
         for agent in settings.agents:
-            if agent.worker is not None:
-                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, worker=agent.worker))
+            destination = placement(agent)
+            if destination == "ssh":
+                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, worker=ssh_alias(agent)))
+                continue
+            if destination == "container":
+                try:
+                    folder = container_folder(home, agent, settings.agents)
+                    ready = login_file_present(folder, agent)
+                except (SecurityError, OSError):
+                    ready = False
+                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, config_dir=agent.config_dir, login_file_present=ready))
                 continue
             matches = [tool for tool in tools if tool.id == agent.tool]
             tool = matches[0] if len(matches) == 1 else None
