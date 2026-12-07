@@ -385,7 +385,7 @@ def test_explicit_codex_reads_metadata_only(bench: Bench, capsys: pytest.Capture
     reset = int(time.time()) + 600
     window = {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": reset}
     bucket = {"limitId": "codex", "primary": window, "secondary": window | {"usedPercent": 40, "windowDurationMins": 10080}}
-    data = {"rateLimits": bucket}
+    data = {"rateLimits": bucket, "observedAt": time.time() - 3600}
     if not legacy:
         data["rateLimits"] = {"primary": window | {"usedPercent": 99}}
         data["rateLimitsByLimitId"] = {"codex": bucket, "fast": {"primary": window | {"usedPercent": 75}}}
