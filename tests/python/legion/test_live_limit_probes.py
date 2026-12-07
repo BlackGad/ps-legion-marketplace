@@ -6,7 +6,7 @@ import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import pytest
 
@@ -41,10 +41,10 @@ def keychain_miss_on_mac(monkeypatch: pytest.MonkeyPatch) -> None:
     if sys.platform == "darwin":
         real_run = subprocess.run
 
-        def run(words: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        def run(words: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
             if words[0] == "/usr/bin/security":
                 return subprocess.CompletedProcess(words, 44)
-            return real_run(words, **kwargs)  # type: ignore[call-overload]
+            return real_run(words, **kwargs)
 
         monkeypatch.setattr(subprocess, "run", run)
 
