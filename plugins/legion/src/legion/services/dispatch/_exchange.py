@@ -141,6 +141,15 @@ class Launch(TypedDict):
     attachment_directory: NotRequired[str]
 
 
+def local_run_folder(home: Path, token: str) -> Path:
+    return _home.run_folder(home) / "local" / token
+
+
+# One logical worktree has one run at a time, so its local member always works at the same path and a tool that keys its sessions by folder can reopen them.
+def local_run_token(worktree_key: str) -> str:
+    return hashlib.sha256(worktree_key.encode()).hexdigest()[:32]
+
+
 def stream_destinations(log: str, *, stdout_fallback: str | None = None) -> dict[str, str]:
     streams = {log + ".member-stdout": RESULT_STDOUT, log + ".member-stderr": RESULT_STDERR}
     if stdout_fallback is not None:

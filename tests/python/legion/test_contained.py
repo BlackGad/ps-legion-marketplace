@@ -522,7 +522,7 @@ def test_contained_checks_the_verified_guest_before_its_member_command(dispatch:
     codex_metadata(containers.state / "probe.json", 100, reset, limit_id=limit_id)
     receipt = dispatch.start("boxed", account=agent.id, model=model)
     assert receipt["guest_check_pending"] is True
-    assert receipt["limits"] is None
+    assert "limits" not in receipt
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     line = limit_reached_line(agent.id, reset)
     assert result.returncode == 1, result.stdout

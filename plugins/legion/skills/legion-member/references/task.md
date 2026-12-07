@@ -8,7 +8,7 @@ When the brief names attachments, read them by basename from the supplied `LEGIO
 
 ## Private checkout members
 
-Read the brief at the path in `LEGION_TASK`. The run folder holds the brief, the `repo/` checkout and the `out/` directory. In Contained it is `/work/runs/<token>/`. On an SSH worker it is `<worker home>/.legion/run/remote/<token>/`. For a run with attachments, `LEGION_INBOX` points to the read-only inbox beside `repo/`. Write your report to `out/report.md`.
+Read the brief at the path in `LEGION_TASK`. The run folder holds the brief, the `repo/` checkout and the `out/` directory. In Contained it is `/work/runs/<token>/`. On the host it is `<home>/.legion/run/local/<token>/`, and on an SSH worker `<worker home>/.legion/run/remote/<token>/`. For a run with attachments, `LEGION_INBOX` points to the read-only inbox beside `repo/`. Write your report to `out/report.md`.
 
 The checkout starts with one Git commit. Git log and blame can only see that commit and any commits you add during the run. Report any missing history or other input you need from the overseer.
 

@@ -61,6 +61,7 @@ class ContainedRun:
 
     location = "the Contained container"
     cleanup_label = "Docker cleanup"
+    poll_seconds = 1
     worker_identity = None
 
     def _record(self) -> tuple[RecordedLaunch, Owner, str | None]:

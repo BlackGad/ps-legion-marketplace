@@ -718,11 +718,11 @@ def close_dispatch(home: Path, id: str) -> str:
         if row is None:
             raise DispatchError(f"unknown dispatch {id}")
         launch = json.loads(row["launch"])
+        if row["state"] in ACTIVE:
+            raise DispatchError(f"dispatch {id} is still {row['state']}")
         if launch.get("remote"):
             location = f" on worker {launch['worker']}" if "worker" in launch else ""
             raise DispatchError(f"dispatch {id} still has a result to settle{location}; run legion collect {id}.")
-        if row["state"] in ACTIVE:
-            raise DispatchError(f"dispatch {id} is still {row['state']}")
         if launch.get("container_pending"):
             hint = FORGET_CONTAINER_HINT.format(id=id)
             raise DispatchError(f"dispatch {id} is waiting for Docker to confirm container removal. Retry after startup or recovery of the same engine. Otherwise, {hint}.")

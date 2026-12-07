@@ -89,7 +89,7 @@ def test_remote_worktree_and_close_wait_for_cleanup(tmp_path: Path) -> None:
     assert _journal.worktree_conflict(tmp_path, "wt", "review") == ("task-1", "pending")
     assert _journal.account_dispatch(tmp_path, "claude-a", tmp_path / "account") is None
     message = r"dispatch task-1 still has a result to settle on worker worker-a; run legion collect task-1\."
-    with pytest.raises(_journal.DispatchError, match=message):
+    with pytest.raises(_journal.DispatchError, match="dispatch task-1 is still starting"):
         _journal.close_dispatch(tmp_path, "task-1")
     me = psutil.Process()
     assert _journal.claim(tmp_path, "task-1", me.pid, me.create_time())

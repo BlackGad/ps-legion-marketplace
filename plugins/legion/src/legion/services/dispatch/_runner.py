@@ -6,7 +6,6 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -19,27 +18,25 @@ from legion.core import _home, _stop_event
 from legion.core._detach import DetachError
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent
-from legion.services.accounts._launch import TRANSFER_STOP, UPDATE_STOP, run_account_result
-from legion.services.accounts._launchers import LauncherError
+from legion.services.accounts._launch import TRANSFER_STOP, UPDATE_STOP
 from legion.services.dispatch import (
     _attachments,
     _contained_run,
     _exchange,
     _journal,
+    _local_run,
     _remote_run,
 )
 from legion.services.dispatch._admit import (
     _require_lease,
     fingerprint,
     guest_account,
-    member_environment,
     review_unchanged,
     selected_account,
 )
 from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
-from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.limits import check_account, limit_reached_line
 from legion.services.limits.limit_probes import Measurement
 from legion.services.repository import _lease
@@ -55,6 +52,8 @@ class Placement(Protocol):
     def cleanup_label(self) -> str: ...
     @property
     def worker_identity(self) -> str | None: ...
+    @property
+    def poll_seconds(self) -> float: ...
     def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement: ...
     def stage(self, home: Path, commit: str, launch_id: str, archive: IO[bytes]) -> None: ...
     def start(self, account: str) -> None: ...
@@ -68,20 +67,12 @@ class Placement(Protocol):
 def _placement(home: Path, id: str, launch: Mapping[str, str]) -> Placement | None:
     if "worker" in launch:
         return _remote_run.RemoteRun(launch["worker"], launch["identity"], launch["run_token"])
-    if launch.get("security") == "contained":
-        return _contained_run.ContainedRun(home, id)
+    if "run_token" in launch:
+        if launch.get("security") == "contained":
+            return _contained_run.ContainedRun(home, id)
+        if launch.get("security") == "standard":
+            return _local_run.LocalRun(home, launch["run_token"])
     return None
-
-
-class _FoundrySignInError(Exception):
-    pass
-
-
-def _token() -> AzAccessToken:
-    try:
-        return check_token(login=False, timeout=30)
-    except (ValueError, OSError):
-        raise _FoundrySignInError("foundry sign-in needed: run az login, then dispatch again") from None
 
 
 def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.monotonic) -> int:
@@ -93,52 +84,7 @@ def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.m
     request, launch = json.loads(row["request"]), json.loads(row["launch"])
     if placement := _placement(home, id, launch):
         return _run_exchange(home, id, pid, request, launch, placement, monotonic)
-    account = request["account"]
-    worktree = Path(request["worktree"])
-    state, exit_code, session_id, reason = "failed", None, None, None
-    hit = _LimitHit(home, id, pid)
-    try:
-        try:
-            agent = selected_account(home, account)
-        except SettingsError:
-            agent = None
-        level = launch.get("security", "standard")
-        if agent is None or fingerprint(home, agent) != launch["fingerprint"]:
-            reason = f"account {account} changed since dispatch; dispatch again"
-        elif level == "standard":
-            inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))
-            result = run_account_result(
-                agent,
-                launch["args"],
-                home,
-                cwd=worktree,
-                environment=member_environment(Path(request["brief"]), inbox),
-                launch_id=launch["launch_id"],
-                token_check=_token,
-                on_hit=hit,
-            )
-            exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
-            state = _end_state(reason, exit_code, hit.terminal)
-        else:
-            reason = "the dispatch has an invalid security level"
-    except (DetachError, DispatchError, LauncherError, SecurityError, SettingsError, _lease.LeaseError, _attachments.AttachmentError, OSError, ValueError, _FoundrySignInError) as error:
-        failure = " ".join(str(error).split())
-        if reason or isinstance(error, _exchange.AttachmentTransferStoppedError):
-            state = "stopped"
-        reason = ". ".join(part for part in (reason, failure) if part)
-    # The last limit hit stays in the final line next to any other reason.
-    if hit.line and hit.line not in (reason or ""):
-        reason = ". ".join(part for part in (reason, hit.line) if part)
-    checkout = _review_checkout(worktree, launch["commit"]) if request["mode"] == "review" else None
-    try:
-        if not _journal.finish(home, id, pid, state, exit_code=exit_code, session_id=session_id, reason=reason, checkout=checkout):
-            raise DispatchError("the runner no longer holds the claim")
-    except (DispatchError, OSError, ValueError) as error:
-        print(f"dispatch {id} finished {state} (exit {exit_code}), but could not record it: {error}", file=sys.stderr)
-        return 1
-    if reason and state == "failed":
-        print(reason, file=sys.stderr, flush=True)
-    return exit_code or (1 if state == "failed" else 0)
+    return _finish_exchange(home, id, pid, "failed", "the dispatch has no named member run")
 
 
 def _review_checkout(worktree: Path, commit: str) -> str:
@@ -153,6 +99,9 @@ def _probe_member(home: Path, request: Mapping[str, str], placement: Placement, 
     if isinstance(placement, _contained_run.ContainedRun):
         repo = Path(request["repo"])
         placement.prepare(repo, guest_account(home, agent, repo, worktree), agent.tool)
+    if agent.provider is not None:
+        # A detached supervisor cannot ask the owner to sign in.
+        _local_run.foundry_token()
     print(f"Checking limits on {agent.id} on {placement.location}...", file=sys.stderr, flush=True)
     probe = partial(placement.probe, agent, worktree)
     return check_account(home, agent, model=request.get("model"), guest_probe=probe, worker_identity=placement.worker_identity).reset_at
@@ -198,8 +147,8 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
         try:
             reset = _probe_member(home, request, placement, agent)
             current_account()
-        except (DetachError, SecurityError, DispatchError, SettingsError, StopIteration, OSError, ValueError) as error:
-            return refused(error, changed) if contained else non_start("failed", changed)
+        except (DetachError, SecurityError, DispatchError, SettingsError, StopIteration, OSError, ValueError, _local_run.FoundrySignInError) as error:
+            return refused(error, changed) if contained or isinstance(error, _local_run.FoundrySignInError) else non_start("failed", changed)
         if reset or stopped():
             return non_start("failed", limit_reached_line(account, reset), reset=reset) if reset else stopped_before_staging()
         try:
@@ -273,7 +222,7 @@ def _wait_exchange(home: Path, id: str, pid: int, account: str, placement: Place
         if seen > counter:
             counter = seen
             last_beat = datetime.now(UTC)
-        stop.wait(min(1 if isinstance(placement, _contained_run.ContainedRun) else 10, deadline - now))
+        stop.wait(min(placement.poll_seconds, deadline - now))
     with suppress(CollectError):
         if placement.stop() == "sealed":
             return _collect_exchange(home, id, pid, placement, lambda: True)
@@ -326,7 +275,7 @@ def _settle(
     def record(outcome: _exchange.Outcome, stopped: bool) -> bool:
         quota = limit_reached_line(account, outcome.reset_at) if outcome.hit else None
         contained = isinstance(placement, _contained_run.ContainedRun)
-        checkout = _review_checkout(Path(request["worktree"]), launch["commit"]) if contained and request["mode"] == "review" else None
+        checkout = _review_checkout(Path(request["worktree"]), launch["commit"]) if row["mode"] == "review" else None
         reset = outcome.reset_at if contained else None
         if runner_pid is None:
             return _journal.finish_late(
@@ -427,26 +376,3 @@ def collect(home: Path, id: str, *, abandon: bool = False, codex_thread: str | N
             if phase == "pending" and abandon:
                 return _abandon(home, id, placement, row)
             return _settle(home, id, directory, row, placement)
-
-
-# The latest limit hit line is kept on the run while it works and in its final reason; any terminal hit fails the work.
-@dataclass
-class _LimitHit:
-    home: Path
-    id: str
-    pid: int
-    line: str | None = None
-    terminal: bool = False
-
-    def __call__(self, line: str, terminal: bool) -> None:
-        self.line, self.terminal = line, self.terminal or terminal
-        try:
-            recorded = _journal.record_quota(self.home, self.id, self.pid, line)
-        except (DispatchError, OSError, ValueError):
-            recorded = False
-        if not recorded:
-            print(f"legion: could not record the limit hit for dispatch {self.id}", file=sys.stderr, flush=True)
-
-
-def _end_state(reason: str | None, exit_code: int | None, terminal_hit: bool) -> str:
-    return "stopped" if reason else "failed" if exit_code or terminal_hit else "done"
