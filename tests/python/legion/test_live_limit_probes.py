@@ -10,14 +10,31 @@ from typing import Any, NoReturn
 
 import pytest
 
+from legion.core._skill_limits import load_limits
 from legion.services.accounts._account_command import AccountCommand
-from legion.services.limits.limit_probes import ProbeError, ThrottledError, probe
+from legion.services.limits.limit_probes import (
+    Measurement,
+    ProbeError,
+    ThrottledError,
+    probe,
+)
 
 
 def claude_account(folder: Path, token: str, **fields: object) -> AccountCommand:
     folder.mkdir()
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": token, **fields}}), encoding="utf-8")
     return AccountCommand(folder / "unused", [], {"CLAUDE_CONFIG_DIR": str(folder)})
+
+
+def claude_read(command: AccountCommand) -> Measurement:
+    reader = load_limits("claude")
+    return reader.measurement(reader.read_usage(command.set_env["CLAUDE_CONFIG_DIR"], time.monotonic() + 5))
+
+
+def test_claude_stdio_reports_missing_login(tmp_path: Path) -> None:
+    command = AccountCommand(tmp_path / "unused", [], {"CLAUDE_CONFIG_DIR": ""})
+    with pytest.raises(ProbeError, match=r"^account identity unavailable$"):
+        probe("claude", command, tmp_path, time.monotonic() + 5)
 
 
 class Response:
@@ -105,7 +122,7 @@ def test_claude_reads_each_selected_login_and_each_response(tmp_path: Path, endp
         ]
     )
     before = time.time()
-    initial = probe("claude", first, tmp_path, time.monotonic() + 5)
+    initial = claude_read(first)
     assert before <= initial.observed_at <= time.time()
     assert [(row.window, row.limit_id, row.used, row.reset_at) for row in initial.rows] == [
         ("five_hour", None, "11%", reset),
@@ -115,8 +132,8 @@ def test_claude_reads_each_selected_login_and_each_response(tmp_path: Path, endp
         ("window 5", None, "33%", None),
     ]
     assert initial.blocks == {"sonnet": reset, "claude-sonnet": reset}
-    assert probe("claude", first, tmp_path, time.monotonic() + 5).rows[0].used == "22%"
-    assert probe("claude", second, tmp_path, time.monotonic() + 5).rows[0].used == "33%"
+    assert claude_read(first).rows[0].used == "22%"
+    assert claude_read(second).rows[0].used == "33%"
     assert requests == [("/api/oauth/usage?skip_spend=1", f"Bearer {token}") for token in ("fixture-a", "fixture-a", "fixture-b")]
     assert capsys.readouterr() == ("", "")
     assert sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*")) == ["a", "a/.credentials.json", "b", "b/.credentials.json"]
@@ -136,9 +153,9 @@ def test_claude_reports_only_the_current_check_failure(tmp_path: Path, endpoint:
     responses, requests = endpoint
     responses.extend([Response(200, {"five_hour": {"utilization": 41}}), response])
     account = claude_account(tmp_path / "a", "fixture-a")
-    assert probe("claude", account, tmp_path, time.monotonic() + 5).rows[0].used == "41%"
+    assert claude_read(account).rows[0].used == "41%"
     with pytest.raises(ProbeError, match=f"^{reason}$") as raised:
-        probe("claude", account, tmp_path, time.monotonic() + 5)
+        claude_read(account)
     if isinstance(raised.value, ThrottledError):
         assert raised.value.retry_at is not None
         assert 29 < raised.value.retry_at - time.time() <= 30
@@ -159,7 +176,7 @@ def test_claude_checks_the_selected_credential_before_connecting(tmp_path: Path,
     monkeypatch.setattr(http.client, "HTTPSConnection", unexpected_request)
     account = claude_account(tmp_path / "a", "fixture-a", **fields)
     with pytest.raises(ProbeError, match=f"^{reason}$"):
-        probe("claude", account, tmp_path, time.monotonic() + 5)
+        claude_read(account)
 
 
 def test_claude_uses_the_selected_keychain_service(tmp_path: Path, endpoint: tuple[list[Response | OSError], list[tuple[str, str]]], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -180,7 +197,7 @@ def test_claude_uses_the_selected_keychain_service(tmp_path: Path, endpoint: tup
         setup.setattr(sys, "platform", "darwin")
         setup.setattr(subprocess, "Popen", lambda *_args, **_kwargs: pytest.fail("unexpected process launch"))
         setup.setattr(subprocess, "run", security)
-        assert probe("claude", command, tmp_path, time.monotonic() + 5).rows[0].used == "22%"
+        assert claude_read(command).rows[0].used == "22%"
     assert requests == [("/api/oauth/usage?skip_spend=1", "Bearer keychain-fixture")]
 
 
@@ -190,6 +207,6 @@ def test_claude_throttle_with_no_future_hint_makes_one_request(tmp_path: Path, e
     responses.append(Response(429, **headers))
     command = claude_account(tmp_path / "a", "fixture-a")
     with pytest.raises(ThrottledError, match=r"^check throttled$") as raised:
-        probe("claude", command, tmp_path, time.monotonic() + 5)
+        claude_read(command)
     assert raised.value.retry_at is None
     assert len(requests) == 1

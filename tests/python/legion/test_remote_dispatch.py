@@ -45,8 +45,8 @@ TOKEN = "b" * 32
 HOST_LAUNCH = "c" * 32
 SESSION = "13131313-1313-1313-1313-131313131313"
 
-WORKER_CLI = """
-import http.client, json, subprocess, sys, time
+WORKER_READER = """
+import http.client, json, os, runpy, subprocess, sys, time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -54,7 +54,7 @@ class UsageEndpoint:
     status = 200
     def __init__(self, host, **kwargs):
         assert host == 'api.anthropic.com'
-        self.folder = Path('.legion/agents/claude-a')
+        self.folder = Path(os.environ['CLAUDE_CONFIG_DIR'])
     def request(self, method, path, *, headers):
         assert method == 'GET' and path == '/api/oauth/usage?skip_spend=1'
         assert headers['Authorization'] == 'Bearer worker-fixture'
@@ -94,7 +94,15 @@ if sys.platform == 'darwin':
             return subprocess.CompletedProcess(words, 44)
         return run(words, **kwargs)
     subprocess.run = run_without_keychain
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+WORKER_CLI = """
+import sys
+from pathlib import Path
 sys.path.pop(0)
+from legion.core._skill_limits import load_limits
+reader = load_limits("claude")
+reader.ARGUMENTS = ("-I", str(Path("reader.py").resolve()), reader.__file__)
 from legion.cli import main
 main()
 """
@@ -240,6 +248,7 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
 
     workers = Workers(tmp_path)
     worker_home = workers.add(WORKER, legion=WORKER_CLI, path=(Path(git).parent,))
+    (worker_home / "reader.py").write_text(WORKER_READER, encoding="utf-8")
     worker_root = _home.run_folder(worker_home) / "remote"
     worker_root.mkdir(parents=True)
     (worker_root / "identity").write_bytes(f"{IDENTITY}\n".encode("ascii"))

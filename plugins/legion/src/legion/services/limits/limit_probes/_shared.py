@@ -1,5 +1,6 @@
 import math
 import subprocess
+import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -128,10 +129,9 @@ def row_for(name: str, used: int | Decimal | None, reset: object, *, status: str
 # Run one exchange with an already selected command and account environment.
 def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Measurement:
     reader = load_limits(tool)
-    if not reader.ARGUMENTS:
-        return reader.measurement(reader.read_usage(command.set_env.get(reader.CONFIG_ENV, ""), deadline))
     environment = probe_account_environment(command, reader.CONFIG_ENV, cwd)
-    return probe_stdio(tool, command.words(reader.ARGUMENTS), environment, cwd, deadline)
+    words = [sys.executable, *reader.ARGUMENTS] if tool == "claude" else command.words(reader.ARGUMENTS)
+    return probe_stdio(tool, words, environment, cwd, deadline)
 
 
 def probe_account_environment(command: AccountCommand, config_variable: str, cwd: Path) -> dict[str, str]:

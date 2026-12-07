@@ -13,20 +13,17 @@ import sys
 import time
 from contextlib import closing, suppress
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
-from queue import Empty, SimpleQueue
-from threading import Thread
 
 from typing import TYPE_CHECKING
-
-from legion.core._retry_after import retry_after_time
 
 if TYPE_CHECKING:
     from legion.services.limits.limit_probes._shared import Measurement
     from legion.services.limits.limit_probes._stdio import Stdio
 
 CONFIG_ENV = "CLAUDE_CONFIG_DIR"
-ARGUMENTS: tuple[str, ...] = ()
+ARGUMENTS = ("-I", __file__)
 MAX_BODY = 64 * 1024
 
 
@@ -62,7 +59,7 @@ def _window(name: str, percent: object, reset: object, *, account_wide: bool = F
             parsed = datetime.fromisoformat(reset)
             if parsed.tzinfo is not None:
                 reset_at = parsed.astimezone(UTC).isoformat()
-    used = percent if isinstance(percent, (int, float)) and not isinstance(percent, bool) and 0 <= percent <= 100 else None
+    used = percent if isinstance(percent, (int, float, Decimal)) and not isinstance(percent, bool) and 0 <= percent <= 100 else None
     return {"name": name, "group": group, "percent": used, "reset_at": reset_at, "account_wide": account_wide, "model": model}
 
 
@@ -117,10 +114,9 @@ def _request(token: str, deadline: float) -> dict[str, object]:
             )
             with closing(connection.getresponse()) as response:
                 if response.status == 429:
-                    retry_at = retry_after_time(response.getheader("Retry-After") or "", time.time())
-                    return {"error": "check throttled", "retry_at": retry_at}
+                    return {"status": 429, "retryAfter": response.getheader("Retry-After")}
                 if response.status != 200:
-                    return {"error": {401: "check unauthorized", 403: "check access denied"}.get(response.status, "check failed")}
+                    return {"status": response.status}
                 body = response.read(MAX_BODY + 1)
     except TimeoutError:
         return {"error": "check timed out"}
@@ -129,14 +125,16 @@ def _request(token: str, deadline: float) -> dict[str, object]:
     except http.client.HTTPException:
         return {"error": "check failed"}
     try:
-        if len(body) <= MAX_BODY and (windows := _windows(json.loads(body))):
-            return {"windows": windows}
+        if len(body) <= MAX_BODY:
+            return {"status": 200, "body": json.loads(body)}
     except (RecursionError, ValueError):
         return {"error": "check failed"}
     return {"error": "no limit readout"}
 
 
-def _read(config: str, deadline: float) -> dict[str, object]:
+def read_usage(config: str, deadline: float) -> dict[str, object]:
+    if not config:
+        return {"error": "account identity unavailable"}
     try:
         credentials = _credentials(config, deadline)
     except subprocess.TimeoutExpired:
@@ -157,38 +155,29 @@ def _read(config: str, deadline: float) -> dict[str, object]:
     return _request(token, deadline)
 
 
-def read_usage(config: str, deadline: float) -> dict[str, object]:
-    # A socket timeout does not bound DNS or a slow sequence of reads. The caller has one deadline.
-    if not config:
-        return {"error": "account identity unavailable"}
-    result: SimpleQueue[dict[str, object]] = SimpleQueue()
-    if time.monotonic() < deadline:
-        Thread(target=lambda: result.put(_read(config, deadline)), daemon=True).start()
-        with suppress(Empty):
-            reply = result.get(timeout=max(0, deadline - time.monotonic()))
-            if time.monotonic() < deadline:
-                return reply
-    return {"error": "check timed out"}
-
-
 CLAUDE_WINDOWS = {"five_hour", "seven_day", "seven_day_sonnet", "seven_day_opus", "seven_day_oauth_apps", "seven_day_cowork", "session", "weekly", "weekly_scoped", "daily"}
 CLAUDE_GROUPS = {"account", "model", "organization", "subscription", "weekly", "workspace"}
 CLAUDE_MODEL = re.compile(r"(?:claude-)?(?:opus|sonnet|haiku|fable)(?:-[0-9]{1,2}){0,2}(?:-[0-9]{8})?")
 
 
 def probe_guest(_program: str, seconds: float) -> None:
-    print(json.dumps(read_usage(os.environ.get(CONFIG_ENV, ""), time.monotonic() + seconds)))
+    os.execv("/usr/bin/timeout", ["timeout", "--signal=KILL", f"{seconds:.6f}s", sys.executable, *ARGUMENTS])  # noqa: S606 - The guest runs this packaged script.
 
 
 def measurement(data: dict[str, object]) -> Measurement:
     # The guest returns quota JSON without importing the host's Python dependencies.
-    from legion.services.limits.limit_probes._shared import Measurement, ThrottledError, keep_block, number, object_fields, percent, row_for  # noqa: PLC0415
+    from legion.services.limits.limit_probes._shared import Measurement, ThrottledError, keep_block, object_fields, percent, row_for  # noqa: PLC0415
     from legion.services.limits.limit_probes._stdio import ProbeError  # noqa: PLC0415
 
+    from legion.core._retry_after import retry_after_time  # noqa: PLC0415
+
+    status = data.get("status")
+    if status == 429:
+        hint = data.get("retryAfter")
+        raise ThrottledError(retry_after_time(hint, time.time()) if isinstance(hint, str) else None)
+    if status is not None and status != 200:
+        raise ProbeError("check unauthorized" if status == 401 else "check access denied" if status == 403 else "check failed")
     reason = data.get("error")
-    if reason == "check throttled":
-        retry_at = number(data.get("retry_at"))
-        raise ThrottledError(float(retry_at) if retry_at is not None else None)
     if isinstance(reason, str) and reason in (
         "check timed out",
         "check failed",
@@ -200,8 +189,8 @@ def measurement(data: dict[str, object]) -> Measurement:
         "no limit readout",
     ):
         raise ProbeError(reason)
-    windows = data.get("windows")
-    if not isinstance(windows, list) or not windows:
+    windows = _windows(data.get("body"))
+    if not windows:
         raise ProbeError("no limit readout")
     checked_at = time.time()
     rows = []
@@ -232,3 +221,7 @@ def measurement(data: dict[str, object]) -> Measurement:
 
 def read_pipe(pipe: Stdio, _started: float) -> Measurement:
     return measurement(pipe.receive())
+
+
+if __name__ == "__main__":
+    print(json.dumps(read_usage(os.environ.get(CONFIG_ENV, ""), time.monotonic() + 5)))

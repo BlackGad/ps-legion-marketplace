@@ -116,13 +116,10 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
     elif verb == "account-remove":
         _remove.remove(home, account)
         print("removed")
-    elif verb == "probe" and agent.tool == "claude":
-        folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
-        reader = load_limits(agent.tool)
-        print(json.dumps(reader.read_usage(str(folder), time.monotonic() + PROBE_SECONDS)))
     else:
         tool = _accounts.get_tool(agent.tool)
-        program, prefix = _launchers.command_prefix(_launchers.target(agent, tool, home))
+        target = Path(sys.executable) if verb == "probe" and tool.id == "claude" else _launchers.target(agent, tool, home)
+        program, prefix = _launchers.command_prefix(target)
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
         account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)})
         if verb == "signin":
