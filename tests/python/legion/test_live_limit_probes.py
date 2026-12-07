@@ -6,14 +6,12 @@ import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import NoReturn
 
 import pytest
 
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits.limit_probes import ProbeError, ThrottledError, probe
-from legion.services.limits.limit_probes import _claude_http
 
 
 def claude_account(folder: Path, token: str, **fields: object) -> AccountCommand:
@@ -95,6 +93,7 @@ def test_claude_reads_each_selected_login_and_each_response(tmp_path: Path, endp
                     "seven_day": None,
                     "seven_day_sonnet": {"utilization": 100, "resets_at": reset.isoformat()},
                     "limits": [
+                        {"kind": "five_hour", "group": "account", "percent": 99},
                         {"kind": "session", "group": "model", "model": "claude-sonnet", "percent": 100, "resets_at": reset.isoformat()},
                         {"kind": "sk-fixture-secret", "group": "person@example.test", "model": "/private/home", "percent": 33, "resets_at": "raw server body"},
                     ],
@@ -172,11 +171,25 @@ def test_claude_uses_the_selected_keychain_service(tmp_path: Path, endpoint: tup
 
     def security(words: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         assert words == ["/usr/bin/security", "find-generic-password", "-s", f"Claude Code-credentials-{suffix}", "-w"]
+        assert all("keychain-fixture" not in word and "file-fixture" not in word for word in words)
         assert kwargs["stdout"] == subprocess.PIPE
         assert kwargs["stderr"] == subprocess.DEVNULL
         return subprocess.CompletedProcess(words, 0, b'{"claudeAiOauth":{"accessToken":"keychain-fixture"}}')
 
-    monkeypatch.setattr(_claude_http, "sys", SimpleNamespace(platform="darwin"))
-    monkeypatch.setattr(subprocess, "run", security)
-    assert probe("claude", command, tmp_path, time.monotonic() + 5).rows[0].used == "22%"
+    with monkeypatch.context() as setup:
+        setup.setattr(sys, "platform", "darwin")
+        setup.setattr(subprocess, "Popen", lambda *_args, **_kwargs: pytest.fail("unexpected process launch"))
+        setup.setattr(subprocess, "run", security)
+        assert probe("claude", command, tmp_path, time.monotonic() + 5).rows[0].used == "22%"
     assert requests == [("/api/oauth/usage?skip_spend=1", "Bearer keychain-fixture")]
+
+
+@pytest.mark.parametrize("headers", [{}, {"Retry-After": "0"}])
+def test_claude_throttle_with_no_future_hint_makes_one_request(tmp_path: Path, endpoint: tuple[list[Response | OSError], list[tuple[str, str]]], headers: dict[str, str]) -> None:
+    responses, requests = endpoint
+    responses.append(Response(429, **headers))
+    command = claude_account(tmp_path / "a", "fixture-a")
+    with pytest.raises(ThrottledError, match=r"^check throttled$") as raised:
+        probe("claude", command, tmp_path, time.monotonic() + 5)
+    assert raised.value.retry_at is None
+    assert len(requests) == 1

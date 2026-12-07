@@ -28,9 +28,9 @@ AMBIENT_HOOKS = {"BASH_ENV", "ENV", "NODE_OPTIONS", "GIT_DIR", "GIT_WORK_TREE", 
 # Provider fields can contain arbitrary text. Only recognized names become display labels.
 CODEX_BUCKET = re.compile(r"codex|fast|gpt[-_][0-9]{1,2}(?:[._][0-9]{1,2})?(?:[-_](?:codex|mini|nano|pro|spark)){0,3}")
 COPILOT_BUDGETS = {"chat", "completions", "premium_interactions", "session", "weekly"}
-CLAUDE_WINDOWS = {"five_hour", "seven_day", "seven_day_sonnet", "seven_day_opus", "seven_day_oauth_apps", "seven_day_cowork", "session", "weekly", "daily"}
-CLAUDE_GROUPS = {"account", "model", "organization", "subscription", "workspace"}
-CLAUDE_MODEL = re.compile(r"(?:claude-)?(?:opus|sonnet|haiku)(?:-[0-9]{1,2}){0,2}(?:-[0-9]{8})?")
+CLAUDE_WINDOWS = {"five_hour", "seven_day", "seven_day_sonnet", "seven_day_opus", "seven_day_oauth_apps", "seven_day_cowork", "session", "weekly", "weekly_scoped", "daily"}
+CLAUDE_GROUPS = {"account", "model", "organization", "subscription", "weekly", "workspace"}
+CLAUDE_MODEL = re.compile(r"(?:claude-)?(?:opus|sonnet|haiku|fable)(?:-[0-9]{1,2}){0,2}(?:-[0-9]{8})?")
 
 
 @dataclass(frozen=True)
@@ -219,14 +219,11 @@ def _copilot(pipe: Stdio, started: float) -> Measurement:
         refresh_started = time.monotonic()
         requested_at = datetime.now(UTC).timestamp()
         data = _copilot_rpc(pipe, "quota refresh", refresh_started, 3, "session.quota.refresh", session)
-        checked_at = datetime.now(UTC).timestamp()
-    except ProbeError:
-        # The session is empty. If time remains, ask the client to discard it without masking the refresh failure.
+        return _copilot_measurement(data, requested_at, time.time())
+    finally:
+        # An empty session is safe to discard on a best-effort basis.
         with suppress(ProbeError, OSError):
             _rpc(pipe, 4, "session.delete", session)
-        raise
-    _copilot_rpc(pipe, "session cleanup", time.monotonic(), 4, "session.delete", session)
-    return _copilot_measurement(data, requested_at, checked_at)
 
 
 def _copilot_measurement(data: dict[str, object], requested_at: float, checked_at: float) -> Measurement:
@@ -234,24 +231,29 @@ def _copilot_measurement(data: dict[str, object], requested_at: float, checked_a
     blocks: dict[str | None, datetime] = {}
     snapshots = _object(data.get("snapshots"))
     provider_quotas = data.get("providerQuotas")
+    rolling_windows = dict.fromkeys(name for name in snapshots if name in ("session", "weekly"))
     # Copilot serializes refresh timestamps to milliseconds.
     refresh_start = math.floor(requested_at * 1000) / 1000
     for index, value in enumerate(provider_quotas if isinstance(provider_quotas, list) else [], 1):
         quota = _object(value)
+        if _object(quota.get("provider")).get("kind") != "copilot":
+            continue
+        compatibility_key = quota.get("compatibilityKey")
+        quota_id = quota.get("quotaId")
+        name = quota_id if quota_id in ("session", "weekly") else compatibility_key or quota_id
+        if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", name):
+            continue
+        if name in ("session", "weekly"):
+            rolling_windows.setdefault(name)
         observed = _instant(quota.get("observedAt"))
         if (
             quota.get("observationKind") != "account_snapshot"
             or quota.get("acquisitionStatus") != "succeeded"
             or observed is None
             or not refresh_start <= observed.timestamp() <= checked_at
-            or _object(quota.get("provider")).get("kind") != "copilot"
+            or quota.get("quantityKind") != "authoritative_budget"
+            or quota.get("unit") not in ("requests", "ai_credits", "tokens")
         ):
-            continue
-        compatibility_key = quota.get("compatibilityKey")
-        name = compatibility_key or quota.get("quotaId")
-        if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", name):
-            continue
-        if quota.get("quantityKind") != "authoritative_budget" or quota.get("unit") not in ("requests", "ai_credits", "tokens"):
             continue
         snapshot = _object(snapshots.get(name)) if compatibility_key == name else {}
         label = name if name in COPILOT_BUDGETS else f"budget {index}"
@@ -259,6 +261,8 @@ def _copilot_measurement(data: dict[str, object], requested_at: float, checked_a
         rows.append(row)
         if block:
             _keep_block(blocks, None, row.reset_at)
+    present = {row.window for row in rows}
+    rows.extend(_row(name, None, None) for name in rolling_windows if name not in present)
     return Measurement(rows, checked_at, blocks)
 
 
@@ -379,6 +383,7 @@ def probe_stdio(
     unreachable_exit_code: int | None = None,
 ) -> Measurement:
     started = time.monotonic()
+    measurement = None
     try:
         with open_stdio(words, environment, cwd, deadline, framed=tool == "copilot", wait_for_exit=wait_for_exit, unreachable_exit_code=unreachable_exit_code) as pipe:
             if tool == "claude":
@@ -387,20 +392,19 @@ def probe_stdio(
                 measurement = _copilot(pipe, started)
             else:
                 measurement = _codex(pipe)
-    except subprocess.TimeoutExpired:
-        if tool == "copilot":
-            raise _copilot_timeout("process cleanup", started) from None
-        raise ProbeError("check timed out") from None
-    except OSError:
-        raise ProbeError("check failed") from None
+    except (subprocess.TimeoutExpired, OSError) as error:
+        if tool != "copilot" or measurement is None:
+            if isinstance(error, subprocess.TimeoutExpired):
+                if tool == "copilot":
+                    raise _copilot_timeout("process cleanup", started) from None
+                raise ProbeError("check timed out") from None
+            raise ProbeError("check failed") from None
     except ProbeError as error:
         if tool == "copilot" and error.reason == "check timed out":
             raise _copilot_timeout("auth", started) from None
         raise
-    if time.monotonic() >= deadline:
-        if tool == "copilot":
-            raise _copilot_timeout("process cleanup", started)
+    if tool != "copilot" and time.monotonic() >= deadline:
         raise ProbeError("check timed out")
-    if not measurement.rows:
+    if measurement is None or not measurement.rows:
         raise ProbeError("no limit readout")
     return measurement

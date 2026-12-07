@@ -21,11 +21,11 @@ MAX_BODY = 64 * 1024
 
 def retry_after_time(header: str, now: float) -> float | None:
     if header.isascii() and header.isdecimal() and len(header) < 12:
-        return now + int(header)
+        return now + seconds if (seconds := int(header)) else None
     with suppress(OverflowError, OSError, ValueError):
         parsed = parsedate_to_datetime(header)
         if parsed.tzinfo is not None:
-            return parsed.timestamp()
+            return at if (at := parsed.timestamp()) > now else None
     return None
 
 
@@ -69,16 +69,28 @@ def _windows(data: object) -> list[dict[str, object]]:
     if not isinstance(data, dict):
         return []
     windows = []
+    scopes: set[tuple[str, str | None, str | None]] = set()
     for name, entry in data.items():
         if re.fullmatch(r"(?:five_hour|seven_day)(?:_[a-z0-9_]{1,40})?", name):
             window = entry if isinstance(entry, dict) else {}
             windows.append(_window(name, window.get("utilization"), window.get("resets_at"), account_wide=name in ("five_hour", "seven_day")))
+            scopes.add((name, None, None))
     limits = data.get("limits")
     if isinstance(limits, list):
         for entry in limits:
             if isinstance(entry, dict) and (kind := _id(entry.get("kind"))):
                 group = _id(entry.get("group"))
                 model = _id(entry.get("model", entry.get("model_scope")))
+                scope = entry.get("scope")
+                if model is None and isinstance(scope, dict) and isinstance(details := scope.get("model"), dict):
+                    display_name = details.get("display_name")
+                    if isinstance(display_name, str):
+                        model = _id(display_name.lower().replace(" ", "-"))
+                key = (kind, None if group == "account" and model is None else group, model)
+                if key in scopes:
+                    continue
+                scopes.add(key)
+                # Claude Code displays limits[].percent as utilization (percent used).
                 windows.append(_window(kind, entry.get("percent"), entry.get("resets_at"), group=group, model=model))
     return windows
 

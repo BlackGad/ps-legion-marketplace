@@ -153,7 +153,8 @@ def check_account(
             command = account_command(agent, home)
             with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
                 measurement = probe(agent.tool, command, Path(folder), deadline)
-        if time.monotonic() >= deadline:
+        # A completed Copilot refresh can spend the remaining time cleaning up.
+        if agent.tool != "copilot" and time.monotonic() >= deadline:
             return _unknown("check timed out")
     except ThrottledError as error:
         if error.retry_at is not None:
@@ -171,7 +172,9 @@ def check_account(
     reset = max((reset for scope, reset in measurement.blocks.items() if scope is None or scope == model), default=None)
     if reset is not None and reset.timestamp() <= time.time():
         reset = None
-    return LimitSnapshot(state="current", observed_at=measurement.observed_at, rows=measurement.rows or [LimitRow()], reset_at=reset)
+    rows = measurement.rows or [LimitRow()]
+    has_reading = any(row.used != "unknown" or row.reset_at is not None or row.status != "unknown" for row in rows)
+    return LimitSnapshot(state="current" if has_reading else "unknown", observed_at=measurement.observed_at, rows=rows, reset_at=reset)
 
 
 COLUMNS = ["Account", "Tool", "Running", "Window", "Left", "Resets at", "Status"]

@@ -475,10 +475,9 @@ def test_copilot_rejects_retained_and_unproven_windows(bench: Bench) -> None:
             ]
         ),
     )
-    with pytest.raises(ProbeError, match=r"^no limit readout$"):
-        direct_probe(bench, 2)
+    assert [(row.window, row.left) for row in direct_probe(bench, 2).rows] == [("session", "unknown"), ("weekly", "unknown")]
     bench.metadata("copilot", copilot_replies([plan, session | {"observedAt": stale_at}, weekly | {"quantityKind": "advisory_balance"}]))
-    assert [(row.window, row.left) for row in direct_probe(bench, 2).rows] == [("premium_interactions", "31%")]
+    assert [(row.window, row.left) for row in direct_probe(bench, 2).rows] == [("premium_interactions", "31%"), ("session", "unknown"), ("weekly", "unknown")]
 
 
 @pytest.mark.integration
@@ -836,3 +835,13 @@ def test_a_remote_account_without_a_probe_is_unknown(bench: Bench) -> None:
     result = check_account(bench.home, agent)
     assert (result.state, result.reason, result.reset_at) == ("unknown", "worker unreachable", None)
     assert not list(bench.logs.iterdir())
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("cleanup", ["hang", {"error": {"code": -32000}}])
+def test_copilot_keeps_a_reading_when_session_cleanup_fails(bench: Bench, cleanup: object) -> None:
+    quota = copilot_quota("weekly", budgetMetadata={"entitlement": 100, "remainingPercentage": 42})
+    bench.metadata("copilot", copilot_replies([quota]) | {"session.delete": cleanup})
+    reading = direct_probe(bench, 2)
+    assert [(row.window, row.left) for row in reading.rows] == [("weekly", "42%")]
+    assert bench.requests("copilot")[-1]["method"] == "session.delete"

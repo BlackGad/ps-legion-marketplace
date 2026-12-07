@@ -59,12 +59,18 @@ class UsageEndpoint:
         assert method == 'GET' and path == '/api/oauth/usage?skip_spend=1'
         assert headers['Authorization'] == 'Bearer worker-fixture'
     def getresponse(self):
+        if (self.folder / 'offline').exists():
+            raise OSError('private diagnostic')
+        if (self.folder / 'unauthorized').exists():
+            self.status = 401
         if (self.folder / 'hold-probe').exists():
             (self.folder / 'probing').touch()
             while (self.folder / 'hold-probe').exists():
                 time.sleep(0.01)
         return self
     def read(self, size):
+        if (self.folder / 'null-windows').exists():
+            return b'{"five_hour":null,"seven_day":null}'
         reset = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
         used = 100 if (self.folder / 'blocked').exists() else 40
         return json.dumps({
@@ -74,6 +80,11 @@ class UsageEndpoint:
     def close(self):
         pass
 
+def check_process_argv(event, args):
+    if event in ('subprocess.Popen', 'os.exec'):
+        assert 'worker-fixture' not in repr(args[1])
+
+sys.addaudithook(check_process_argv)
 http.client.HTTPSConnection = UsageEndpoint
 if sys.platform == 'darwin':
     # This fixture tests the credentials file fallback with SSH's isolated home.
@@ -293,6 +304,31 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_no_saved_evidence(bench: B
     assert offline["reason"] == "worker unreachable"
     assert (offline["state"], offline["observed_at"], offline["rows"][0]["left"]) == ("unknown", None, "unknown")
     assert bench.verbs() == ["probe", "probe", "probe"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("signal", "reason"),
+    [("expired", "account login expired"), ("unauthorized", "check unauthorized"), ("offline", "check offline"), ("null-windows", None)],
+)
+def test_worker_reports_current_claude_failure_or_empty_windows(bench: Bench, signal: str, reason: str | None) -> None:
+    account = bench.worker_home / ".legion/agents" / ACCOUNT
+    if signal == "expired":
+        auth = {"claudeAiOauth": {"accessToken": "worker-fixture", "expiresAt": 1}}
+        (account / ".credentials.json").write_text(json.dumps(auth), encoding="utf-8")
+    else:
+        (account / signal).touch()
+    result = bench.cli("limits", "--json", "--id", ACCOUNT)
+    assert result.exit_code == 0, result.output
+    (reading,) = json.loads(result.stdout)
+    assert (reading["state"], reading["reason"]) == ("unknown", reason)
+    assert all(row["left"] == "unknown" for row in reading["rows"])
+    if signal == "null-windows":
+        assert [row["window"] for row in reading["rows"]] == ["five_hour", "seven_day"]
+        assert reading["observed_at"] is not None
+    assert "worker-fixture" not in result.output
+    assert "private diagnostic" not in result.output
+    assert bench.verbs() == ["probe"]
 
     config = bench.home / ".legion/agents/local"
     config.mkdir(parents=True)
