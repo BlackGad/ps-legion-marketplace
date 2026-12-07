@@ -72,8 +72,7 @@ def _windows(data: object) -> list[dict[str, object]]:
     for name, entry in data.items():
         if re.fullmatch(r"(?:five_hour|seven_day)(?:_[a-z0-9_]{1,40})?", name):
             window = entry if isinstance(entry, dict) else {}
-            model = {"seven_day_sonnet": "sonnet", "seven_day_opus": "opus"}.get(name)
-            windows.append(_window(name, window.get("utilization"), window.get("resets_at"), account_wide=name in ("five_hour", "seven_day"), model=model))
+            windows.append(_window(name, window.get("utilization"), window.get("resets_at"), account_wide=name in ("five_hour", "seven_day")))
     limits = data.get("limits")
     if isinstance(limits, list):
         for entry in limits:

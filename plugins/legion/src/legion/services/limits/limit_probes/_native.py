@@ -335,8 +335,10 @@ def _claude(data: dict[str, object]) -> Measurement:
         if used == 100:
             if window.get("account_wide") is True:
                 _keep_block(blocks, None, row.reset_at)
-            elif isinstance(model, str) and model:
-                _keep_block(blocks, model, row.reset_at)
+            else:
+                scoped_model = model if isinstance(model, str) else {"seven_day_sonnet": "sonnet", "seven_day_opus": "opus"}.get(name)
+                if scoped_model:
+                    _keep_block(blocks, scoped_model, row.reset_at)
     return Measurement(rows, checked_at, blocks)
 
 
