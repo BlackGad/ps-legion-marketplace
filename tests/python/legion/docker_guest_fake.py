@@ -64,6 +64,7 @@ def member(id: str, token: str, tool: str, *words: str) -> None:
         "workdir": workdir,
         "commit": git(repo, "rev-parse", "HEAD").strip(),
         "commits": git(repo, "rev-list", "HEAD").splitlines(),
+        "dirty_paths": git(repo, "status", "--porcelain").splitlines(),
         "writable_inputs": [path.name for path in (brief, root / INPUT_LAUNCH, root / INPUT_PACK, *(inbox.iterdir() if inbox.is_dir() else ())) if path.stat().st_mode & 0o222],
         "inbox": inbox_env,
         "inbox_exists": inbox.is_dir(),

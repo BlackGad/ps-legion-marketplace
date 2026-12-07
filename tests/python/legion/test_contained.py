@@ -890,7 +890,7 @@ def test_contained_second_build_reuses_its_account_container(dispatch: DispatchB
     first_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     admitted_second = git(dispatch.worktree, "rev-parse", "HEAD")
 
-    dispatch.start("second", account="claude-g", attachments=[str(attachment)])
+    dispatch.start("second", account="claude-g")
     second = dispatch.wait("second", CONTAINED_WAIT)
     assert second.returncode == 0, second.stdout
     calls = containers.calls()[first_calls:]
@@ -904,9 +904,10 @@ def test_contained_second_build_reuses_its_account_container(dispatch: DispatchB
     assert first_member["commits"] == [admitted_first]
     assert second_member["commits"] == [admitted_second]
     assert second_member["writable_inputs"] == first_member["writable_inputs"] == []
-    assert second_member["inbox_files"] == first_member["inbox_files"] == {attachment.name: b"attachment".hex()}
+    assert first_member["inbox_files"] == {attachment.name: b"attachment".hex()}
+    assert not second_member["inbox_exists"]
     assert second_member["container"] == first_member["container"]
-    assert second_member["workdir"] != first_member["workdir"]
+    assert second_member["workdir"] == first_member["workdir"]
     assert sum("/opt/legion/guest.py" in call and "start" in call for call in calls) == 1
     assert not any("rm" in call for call in calls)
     assert git(dispatch.worktree, "log", "-2", "--format=%s") == "guest result\nguest result"
@@ -1094,9 +1095,10 @@ def test_contained_second_review_reuses_container_and_only_imports_report(dispat
     assert operations.index("inspect") < operations.index("start") < operations.index("exec") < operations.index("stop")
     second_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     assert second_member["container"] == first_member["container"]
-    assert second_member["workdir"] != first_member["workdir"]
+    assert second_member["workdir"] == first_member["workdir"]
     assert first_member["commit"] == commit
     assert second_member["commit"] == next_commit
+    assert second_member["dirty_paths"] == []
     assert not any("result.bundle" in word for call in containers.calls() for word in call)
     assert git(dispatch.worktree, "rev-parse", "HEAD") == next_commit
     assert git(dispatch.worktree, "status", "--porcelain") == ""
