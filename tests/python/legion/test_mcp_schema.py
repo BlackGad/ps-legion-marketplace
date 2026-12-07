@@ -15,17 +15,22 @@ def test_dispatch_lists_optional_attachments(tmp_path: Path) -> None:
             dispatch = next(tool for tool in (await session.list_tools()).tools if tool.name == "dispatch")
             schema = dispatch.inputSchema
             print(json.dumps(schema, indent=2, sort_keys=True))
-            attachments = schema["properties"]["attachments"]
+            assert set(schema["properties"]) == {"request"}
+            assert schema["required"] == ["request"]
+            assert schema["properties"]["request"]["$ref"] == "#/$defs/Request"
+            request = schema["$defs"]["Request"]
+            attachments = request["properties"]["attachments"]
             assert attachments["type"] == "array"
             assert attachments["items"]["type"] == "string"
+            assert attachments["items"]["format"] == "path"
             assert attachments["default"] == []
-            assert "attachments" not in schema["required"]
-            assert schema == Request.model_json_schema()
+            assert "attachments" not in request["required"]
+            assert request == Request.model_json_schema()
 
     anyio.run(check)
 
 
-def test_dispatch_accepts_flat_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     requests: list[Request] = []
 
     def record(_home: Path, request: Request, **_kwargs: object) -> Receipt:
@@ -51,9 +56,10 @@ def test_dispatch_accepts_flat_request(tmp_path: Path, monkeypatch: pytest.Monke
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
-            assert not (await session.call_tool("dispatch", arguments)).isError
-            assert not (await session.call_tool("dispatch", {**arguments, "attachments": [str(attachment)]})).isError
-            assert (await session.call_tool("dispatch", {**arguments, "attachments": json.dumps([str(attachment)])})).isError
+            assert not (await session.call_tool("dispatch", {"request": arguments})).isError
+            assert not (await session.call_tool("dispatch", {"request": {**arguments, "attachments": [str(attachment)]}})).isError
+            assert (await session.call_tool("dispatch", {"request": {**arguments, "attachments": json.dumps([str(attachment)])}})).isError
+            assert (await session.call_tool("dispatch", arguments)).isError
 
     anyio.run(check)
     assert requests == [Request.model_validate(arguments), Request.model_validate({**arguments, "attachments": [str(attachment)]})]

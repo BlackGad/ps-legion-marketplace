@@ -7,10 +7,10 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Optional, override
+from typing import Literal, Optional
 
 import anyio
 import psutil
@@ -19,7 +19,7 @@ from anyio.abc import (
     Process,
 )
 from mcp.server.fastmcp import Context, FastMCP
-from mcp.types import ContentBlock, Tool, ToolAnnotations
+from mcp.types import ToolAnnotations
 from pydantic import TypeAdapter
 
 from legion.core import _process, _stop_event
@@ -46,23 +46,6 @@ from legion.services.strategy._write import BacklogAction, GoalAction
 CALL_BUDGET = 25.0
 # How long the server gets to end on its own after the stop event, before the process is ended.
 STOP_GRACE_SECONDS = 2.0
-
-
-class _Server(FastMCP):
-    # FastMCP nests model arguments under their parameter name. Keep dispatch inputs flat on the wire.
-    @override
-    async def list_tools(self) -> list[Tool]:
-        tools = await super().list_tools()
-        for tool in tools:
-            if tool.name == "dispatch":
-                tool.inputSchema = Request.model_json_schema()
-        return tools
-
-    @override
-    async def call_tool(self, name: str, arguments: dict[str, object]) -> Sequence[ContentBlock] | dict[str, object]:
-        if name == "dispatch":
-            arguments = {"request": arguments}
-        return await super().call_tool(name, arguments)
 
 
 @dataclass(frozen=True)
@@ -228,7 +211,7 @@ def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
 
 
 def build(home: Optional[Path] = None) -> FastMCP:
-    server = _Server("legion", log_level="ERROR")
+    server = FastMCP("legion", log_level="ERROR")
     # FastMCP permits coercion (including JSON strings into arrays) by default.
     server._mcp_server.call_tool(validate_input=True)(server.call_tool)
 

@@ -100,9 +100,13 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert remember["inputSchema"]["required"] == ["text"]
     assert remember["inputSchema"]["properties"]["scope"]["default"] == "repo"
     dispatch = next(tool for tool in tools if tool["name"] == "dispatch")
-    assert set(dispatch["inputSchema"]["required"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree"}
-    assert set(dispatch["inputSchema"]["properties"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree", "model", "commit", "resume", "expected_minutes", "task", "attachments"}
-    attachments = dispatch["inputSchema"]["properties"]["attachments"]
+    schema = dispatch["inputSchema"]
+    assert schema["required"] == ["request"]
+    assert set(schema["properties"]) == {"request"}
+    request = schema["$defs"]["Request"]
+    assert set(request["required"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree"}
+    assert set(request["properties"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree", "model", "commit", "resume", "expected_minutes", "task", "attachments"}
+    attachments = request["properties"]["attachments"]
     assert attachments["type"] == "array"
     assert attachments["items"]["type"] == "string"
     assert attachments["default"] == []
@@ -330,7 +334,7 @@ def test_member_connection_is_harmless(bench: Bench, monkeypatch: pytest.MonkeyP
 def test_mcp_dispatch_delivers_attachments_and_repeats(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "input file.bin"
     source.write_bytes(b"\x00\xff\x01")
-    arguments = dispatch.arguments("with-input", attachments=[str(source)])
+    arguments = {"request": dispatch.arguments("with-input", attachments=[str(source)])}
     monkeypatch.setattr(_attachments, "WARNING_BYTES", 2)
     updates: list[tuple[float, float | None, str | None]] = []
     expected = [(1, None, "Copying attachments..."), (2, None, "Still copying attachments...")]
