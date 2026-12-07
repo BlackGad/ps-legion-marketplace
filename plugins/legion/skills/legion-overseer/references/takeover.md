@@ -15,7 +15,7 @@ Read only the follow-ups the takeover needs:
 - When `inbox_pending` is true, use the [inbox read](inbox.md) to collect the messages.
 - Check code Git status and recent commits. In Private mode, check the inner Git status and log too.
 - Open the relevant history, spec and plan when present. Use the [strategy reads](read-tools.md) for IDs, order and detail when the brief's summary is insufficient. Follow [roadmap.md](roadmap.md#report-status) for the work position and [communication.md](communication.md) to verify a channel before sending.
-- Use the brief's saved reading with the [account warning guidance](read-tools.md#overseer-account-warnings). Follow that guidance when a fresh reading is needed.
+- The brief shows no quota. Check limits live as the [account warning guidance](read-tools.md#overseer-account-warnings) describes.
 
 Only the lease holder edits the handoff. Use the [handoff template](../../legion-repository/references/handoff-template.md), keeping branch and base together. Keep the handoff short and archive finished milestone details in `state/history/`. Ad hoc work records only what must survive the session, such as a running legion task, its review, or a blocked next action.
 
