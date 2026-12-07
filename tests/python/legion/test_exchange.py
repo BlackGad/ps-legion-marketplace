@@ -341,13 +341,17 @@ def test_send_archive_stops_a_stalled_receiver(tmp_path: Path, transfer: tuple[P
         stopped.result()
 
 
-@pytest.mark.parametrize(("explain", "message"), [(None, "Could not send fixture input."), (lambda code, stderr: "cannot connect" if code == 3 else None, "Could not send fixture input: cannot connect.")])
-def test_send_archive_names_the_failed_transfer_and_keeps_only_the_reason_it_is_given(tmp_path: Path, transfer: tuple[Path, Path, list[str]], explain: Callable[[int, bytes], str | None] | None, message: str) -> None:
+def test_send_archive_names_the_failed_transfer_and_keeps_only_the_reason_it_is_given(tmp_path: Path, transfer: tuple[Path, Path, list[str]]) -> None:
     source, _, _ = transfer
     command = [sys.executable, "-I", "-c", "import sys; sys.stderr.write('private-path'); sys.exit(3)"]
-    with source.open("rb") as archive, pytest.raises(_attachments.AttachmentError) as failure:
-        _exchange.send_archive(tmp_path, LAUNCH_ID, command, archive, environment=os.environ, label="fixture input", **({"explain": explain} if explain else {}))
-    assert str(failure.value) == message
+
+    def failure(explain: Callable[[int, bytes], str | None] | None) -> str:
+        with source.open("rb") as archive, pytest.raises(_attachments.AttachmentError) as raised:
+            _exchange.send_archive(tmp_path, LAUNCH_ID, command, archive, environment=os.environ, label="fixture input", explain=explain)
+        return str(raised.value)
+
+    assert failure(None) == "Could not send fixture input."
+    assert failure(lambda code, _stderr: "cannot connect" if code == 3 else None) == "Could not send fixture input: cannot connect."
 
 
 @pytest.mark.parametrize(("reads", "idle", "finish"), [(0, 1.5, 5), (4, 5, 0.5)])

@@ -6,7 +6,6 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
@@ -232,65 +231,63 @@ def send_archive(
     label: str,
     idle_seconds: float = 30,
     finish_seconds: float = 900,
-    explain: Callable[[int, bytes], str | None] = lambda code, stderr: None,
+    explain: Callable[[int, bytes], str | None] | None = None,
 ) -> float:
     if _stop_event.stop_raised(home, launch_id=launch_id):
         raise AttachmentTransferStoppedError
     size = os.fstat(source.fileno()).st_size
     print(f"Sending {label}...", file=sys.stderr, flush=True)
     # The transport's own text may name private paths. Only the caller's short class for it is reported.
-    diagnostics = tempfile.TemporaryFile()
     reason: str | None = None
     try:
-        process = subprocess.Popen(
-            _native_command(command[0], command[1:]),
-            env=environment,
-            stdin=source,
-            stdout=subprocess.DEVNULL,
-            stderr=diagnostics,
-            creationflags=hidden_creation_flags(),
-        )
-        try:
-            now = time.monotonic()
-            deadline = now + (idle_seconds if size else finish_seconds)
-            report_at = now + _attachments.PROGRESS_SECONDS
-            offset = 0
-            while True:
-                if _stop_event.stop_raised(home, launch_id=launch_id):
-                    raise AttachmentTransferStoppedError
-                remaining = deadline - time.monotonic()
-                try:
-                    code = process.wait(timeout=max(0, min(_stop_event.CHECK_SECONDS, remaining)))
-                except subprocess.TimeoutExpired:
-                    pass
-                else:
-                    break
+        with tempfile.TemporaryFile() as diagnostics:
+            process = subprocess.Popen(
+                _native_command(command[0], command[1:]),
+                env=environment,
+                stdin=source,
+                stdout=subprocess.DEVNULL,
+                stderr=diagnostics,
+                creationflags=hidden_creation_flags(),
+            )
+            try:
                 now = time.monotonic()
-                if offset < size:
-                    # The transport inherits the archive's file position, which advances as it reads.
-                    position = os.lseek(source.fileno(), 0, os.SEEK_CUR)
-                    if position > offset:
-                        offset = position
-                        deadline = now + (finish_seconds if position >= size else idle_seconds)
-                if now >= deadline:
-                    raise _attachments.AttachmentError(DELIVERY_FAILED)
-                if now >= report_at:
-                    print(f"Still sending {label}...", file=sys.stderr, flush=True)
-                    report_at = now + _attachments.PROGRESS_SECONDS
-            if code:
-                diagnostics.seek(max(0, diagnostics.seek(0, os.SEEK_END) - _DIAGNOSTIC_BYTES))
-                reason = explain(code, diagnostics.read())
-        finally:
-            # Popen's context manager waits without a timeout.
-            if process.poll() is None:
-                with suppress(psutil.Error):
-                    _process.end_tree(psutil.Process(process.pid))
-                with suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=_stop_event.CHECK_SECONDS)
+                deadline = now + (idle_seconds if size else finish_seconds)
+                report_at = now + _attachments.PROGRESS_SECONDS
+                offset = 0
+                while True:
+                    if _stop_event.stop_raised(home, launch_id=launch_id):
+                        raise AttachmentTransferStoppedError
+                    remaining = deadline - time.monotonic()
+                    try:
+                        code = process.wait(timeout=max(0, min(_stop_event.CHECK_SECONDS, remaining)))
+                    except subprocess.TimeoutExpired:
+                        pass
+                    else:
+                        break
+                    now = time.monotonic()
+                    if offset < size:
+                        # The transport inherits the archive's file position, which advances as it reads.
+                        position = os.lseek(source.fileno(), 0, os.SEEK_CUR)
+                        if position > offset:
+                            offset = position
+                            deadline = now + (finish_seconds if position >= size else idle_seconds)
+                    if now >= deadline:
+                        raise _attachments.AttachmentError(DELIVERY_FAILED)
+                    if now >= report_at:
+                        print(f"Still sending {label}...", file=sys.stderr, flush=True)
+                        report_at = now + _attachments.PROGRESS_SECONDS
+                if code:
+                    diagnostics.seek(max(0, diagnostics.seek(0, os.SEEK_END) - _DIAGNOSTIC_BYTES))
+                    reason = explain(code, diagnostics.read()) if explain else None
+            finally:
+                # Popen's context manager waits without a timeout.
+                if process.poll() is None:
+                    with suppress(psutil.Error):
+                        _process.end_tree(psutil.Process(process.pid))
+                    with suppress(subprocess.TimeoutExpired):
+                        process.wait(timeout=_stop_event.CHECK_SECONDS)
     except OSError:
         raise _attachments.AttachmentError(DELIVERY_FAILED) from None
-    finally:
-        diagnostics.close()
     if _stop_event.stop_raised(home, launch_id=launch_id):
         raise AttachmentTransferStoppedError
     if code:
@@ -314,23 +311,11 @@ class Result:
                 publish_file(source, Path(destination), root=worktree, id=id)
 
 
-def _unlink_readonly(root: Path, function: Callable[..., object], name: str, error: BaseException) -> None:
-    # A Git object can be read-only on Windows. Only retry an unlinked regular file in this scratch tree.
-    path = Path(name)
-    if os.name != "nt" or function is not os.unlink or not isinstance(error, PermissionError) or not _home.owner_path_safe(path, root):
-        raise error
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise error
-    path.chmod(stat.S_IWRITE)
-    path.unlink()
-
-
 def remove_scratch(folder: Path, root: Path) -> None:
     if not _home.is_under(folder, root) or not _home.owner_path_safe(folder, root) or (folder.is_dir() and _home.tree_has_reparse(folder)):
         raise DispatchError(_home.link_refusal(folder))
     if folder.exists():
-        shutil.rmtree(folder, onexc=partial(_unlink_readonly, folder))
+        shutil.rmtree(folder, onexc=partial(_home.unlink_readonly, folder))
 
 
 @contextmanager

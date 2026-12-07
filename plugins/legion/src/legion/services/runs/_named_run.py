@@ -12,6 +12,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
+from functools import partial
 from pathlib import Path
 from typing import IO, Literal
 
@@ -154,7 +155,7 @@ class NamedRun:
         inbox = root / INBOX
         if inbox.is_dir() and not _home.is_reparse(inbox):
             inbox.chmod(0o700)
-        shutil.rmtree(root, onexc=lambda function, name, error: _retry_readonly(root, function, name, error))
+        shutil.rmtree(root, onexc=partial(_home.unlink_readonly, root))
         return True
 
     def seal_failure(self, reason: str) -> None:
@@ -176,18 +177,6 @@ def stage_checkout(root: Path, commit: str) -> None:
         exchange.git(root / "repo", "config", "--local", "core.longpaths", "true", stderr=subprocess.DEVNULL)
     (root / "out").mkdir(mode=0o700)
     atomic_write_bytes(root / STAGED, f"{commit}\n".encode("ascii"))
-
-
-def _retry_readonly(run: Path, function: Callable[..., object], name: str, error: BaseException) -> None:
-    # Git and the archive may leave read-only files. Change only a regular file owned by this run.
-    path = Path(name)
-    if sys.platform != "win32" or function is not os.unlink or not isinstance(error, PermissionError) or not _home.owner_path_safe(path, run):
-        raise error
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise error
-    path.chmod(stat.S_IWRITE)
-    path.unlink()
 
 
 def _regular(root: Path, path: Path) -> bool:

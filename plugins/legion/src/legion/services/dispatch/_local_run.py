@@ -61,7 +61,7 @@ class LocalRun:
         if row is None:
             raise CollectError(f"unknown dispatch {self.dispatch_id}")
         target = _contained_git.Target(Path(json.loads(row["request"])["worktree"]), commit, json.loads(row["launch"])["ref"])
-        for key, value in zip(("user.name", "user.email"), _contained_git.author(target)):
+        for key, value in zip(("user.name", "user.email"), _contained_git.author(target), strict=True):
             _exchange_archive.git(local_run_folder(self.home, self.token) / "repo", "config", key, value)
 
     def start(self, account: str) -> None:
