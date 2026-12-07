@@ -9,9 +9,7 @@ description: Use when any legion skill starts, setup is missing or invalid, or t
 
 For any agent tool operation, read the selected account's tool skill using [fields.md](references/fields.md). Stop if that tool skill is missing; do not guess commands or capabilities.
 
-Use the shared [terms](../legion-overseer/references/terms.md) to recognize the owner's words for accounts and model preferences.
-
-This context provider grounds every legion mode. Read both the owner's settings and notes before applying another legion skill. Use [fields.md](references/fields.md) for their locations and validation, and [create.md](references/create.md) for an alternate home. Speak to the owner in plain words; show commands only when asked or when they must run them themselves.
+Read both the owner's settings and notes before applying another Legion skill. Use [fields.md](references/fields.md) for their locations and validation, [create.md](references/create.md) for an alternate home, and the shared [terms](../legion-overseer/references/terms.md) for account and model preferences. Speak in plain words. Show commands when the owner asks for them or needs to run them.
 
 - Read the Guardian's profile with the notes, before the first acknowledgement. Every owner-facing message follows it on the console and every channel. The session-start line names it ("You are Guardian <id>; profile: <path>"). The profile holds persona and tone, how to address the owner, question and acknowledgement style, message length and progress habits, format per medium, and voice; for these it wins over the notes. Read it again at each dispatch, member resume and review round, and after any edit. Legion's fixed texts (launcher questions and errors, update results, receiver warnings) keep their wording. Never show the profile path to the owner. In a "No Guardian" session the notes take the profile's place.
 - Never read, print, log, or store credentials or token files. Store account identity, folders and verified channel bindings only.
@@ -37,10 +35,6 @@ Read the placement from the owner's words. “Secured”, “isolated”, “san
 
 Run a preview. Ask once only if the plan includes installing something, and show the commands and any steps the owner must take. Use the owner's existing add request to apply a plan with no installs. Reuse the ID printed in the plan. The owner performs sign-in. Finish with one plain sentence naming what opens and saying the login stays in the account's folder. Put the exact sign-in command alone on the last line. For Foundry, share the provider sign-in instructions. Follow the [commands and examples](references/create.md).
 
-## Stop and verification
+## When to stop
 
 Stop after two failed validation fixes and report the exact issues. If the owner declines to create missing personalisation, continue without legion orchestration. Do not infer a missing account purpose, channel target, or paid-account approval.
-
-- [ ] Settings and notes were both read, or missing files were handled through the create flow.
-- [ ] Every settings edit was re-read.
-- [ ] New or existing accounts were handled through the selected tool skill, legion was installed with the owner's yes, and no secret was handled.

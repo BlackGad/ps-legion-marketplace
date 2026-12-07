@@ -471,6 +471,14 @@ def _apply_account_plan(changes: Plan, retry: str, binding: list[str], *, yes: b
     return apply(changes, yes=yes, errors=errors).exit_code
 
 
+def _provision_container(prerequisites: list[_container.Prerequisite], _say: Say) -> str:
+    for prerequisite in prerequisites:
+        if prerequisite.owner_only:
+            raise SecurityError(prerequisite.hint)
+    _container.apply_prerequisites(prerequisites)
+    return "verified"
+
+
 def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:
     account = agent.id
     existing = next((row for row in settings.agents if row.id == account), None)
@@ -487,17 +495,12 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
 
     if is_container:
         container_folder(home, agent, settings.agents)
-        steps = _container.container_prerequisites()
+        prerequisites = _container.container_prerequisites()
         changes.summary = f"Sign in: legion worker signin container --account {account}"
 
-        def provision(_say: Say) -> str:
-            _accounts.check_profile(home, agent, existing)
-            _container.apply_prerequisites(steps)
-            return "verified"
-
-        if steps:
-            changes.steps.append(Step("Verify container prerequisites and apply the listed steps.", "container prerequisites", home, provision))
-            changes.notices.extend(f"  {step.line}" for step in steps)
+        if prerequisites:
+            changes.steps.append(Step("Verify container prerequisites and apply the listed steps.", "container prerequisites", home, partial(_provision_container, prerequisites)))
+            changes.notices.extend(prerequisite.hint for prerequisite in prerequisites)
         if existing is None or not folder.is_dir():
             action = f"Create dedicated account folder {folder}"
             if tool.id == "codex":
@@ -506,12 +509,13 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
                 destination = "on worker container" if file.is_file() else f"on worker container in {file}"
                 action += f". Record {account} {destination}"
 
-            def prepare_profile(say: Say) -> str:
-                if not steps:
-                    _container.apply_prerequisites(steps)
-                return record_account(partial(_container.prepare_container_profile, home, agent), say)
+            def prepare_container() -> None:
+                if not prerequisites:
+                    # Verify that tools present at preview are still usable before recording the profile.
+                    _container.apply_prerequisites(prerequisites)
+                _container.prepare_container_profile(home, agent)
 
-            changes.steps.append(Step(action, account, folder, prepare_profile))
+            changes.steps.append(Step(action, account, folder, partial(record_account, prepare_container)))
     else:
         origin = _plugins.Source.resolve(source or DEFAULT_SOURCE, "release", source is not None)
         catalog = load_catalog(origin.checkout or origin.location, origin.ref)

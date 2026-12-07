@@ -38,7 +38,7 @@ from launcher_fakes import agent, only_on_path
 from lease_fakes import register_launch
 from legion.cli import main
 from legion.core import _process, _run, _stop_event
-from legion.core._apply import Step, apply
+from legion.core._apply import apply
 from legion.core._home import create_guardian
 from legion.core._lease_record import Lease, lease_path
 from legion.core._run import RunResult
@@ -1020,28 +1020,23 @@ def test_add_finishes_partial_account_with_knowledge_work_scoped_to_its_folder(l
 def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, answer: str | None) -> None:
     folder = lifecycle.account("codex")
     actions: list[str] = []
-    steps = [Step("Install the Dev Container CLI: npm install -g @devcontainers/cli", "devcontainer", lifecycle.home, lambda _: "installed")]
+    steps = [_container.Prerequisite(tool="devcontainer", hint="Install the Dev Container CLI: npm install -g @devcontainers/cli", command=["npm", "install", "-g", "@devcontainers/cli"])]
 
-    def install(approved: list[Step]) -> None:
+    def install(approved: list[_container.Prerequisite]) -> None:
         assert approved == steps
         actions.append("install")
         assert not lifecycle.settings.exists()
+        assert not folder.exists()
 
-    def prepare(home: Path, agent: Agent) -> None:
-        assert home == lifecycle.home
-        assert agent.config_dir == str(folder)
-        assert actions == ["install"]
-        actions.append("prepare")
-        folder.mkdir(parents=True)
-
+    monkeypatch.chdir(lifecycle.home.anchor)
     monkeypatch.setattr(_container, "container_prerequisites", lambda: steps)
     monkeypatch.setattr(_container, "apply_prerequisites", install)
-    monkeypatch.setattr(_container, "prepare_container_profile", prepare)
     result = lifecycle.invoke("add", "codex", "--worker", "container", answer=answer)
-    ordered(result.output, "Add Codex account codex1 in a local container.", steps[0].line, str(folder), QUESTION)
+    ordered(result.output, "Add Codex account codex1 in a local container.", steps[0].hint, str(folder), QUESTION)
     assert not lifecycle.uv.exists()
     if answer == "y\n":
-        assert actions == ["install", "prepare"]
+        assert actions == ["install"]
+        assert (folder / "config.toml").read_text(encoding="utf-8") == 'cli_auth_credentials_store = "file"\n'
         assert read_json(lifecycle.settings)["agents"][0]["worker"] == "container"
         assert result.output.splitlines()[-1].endswith("worker signin container --account codex1")
     else:
@@ -1050,10 +1045,27 @@ def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: L
         assert not folder.exists()
 
 
-def test_container_add_failure_leaves_no_binding_and_retries_the_printed_id(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_container_add_leaves_owner_prerequisites_as_instructions(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    docker = _container.Prerequisite(tool="docker", hint="Run sudo apt-get install docker.io yourself, then start Docker.", command=["sudo", "apt-get", "install", "docker.io"], owner_only=True)
+    cli = _container.Prerequisite(tool="devcontainer", hint="Install the Dev Container CLI: npm install -g @devcontainers/cli", command=["npm", "install", "-g", "@devcontainers/cli"])
+    install = Mock()
+    monkeypatch.setattr(_container, "container_prerequisites", lambda: [docker, cli])
+    monkeypatch.setattr(_container, "apply_prerequisites", install)
+
+    result = lifecycle.invoke("add", "codex", "--worker", "container", answer="y\n", code=1)
+
+    ordered(result.output, docker.hint, cli.hint, QUESTION)
+    install.assert_not_called()
+    assert not lifecycle.account("codex").exists()
+    assert not lifecycle.settings.exists()
+    assert result.output.splitlines()[-1].endswith("add codex --id codex1 --worker container")
+
+
+def test_container_add_rechecks_prerequisites_when_none_were_listed(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_container, "container_prerequisites", list)
 
-    def refuse(_steps: list[Step]) -> None:
+    def refuse(approved: list[_container.Prerequisite]) -> None:
+        assert not approved
         raise ValueError("Start the local Docker engine.")
 
     monkeypatch.setattr(_container, "apply_prerequisites", refuse)

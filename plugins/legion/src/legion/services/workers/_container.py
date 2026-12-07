@@ -28,7 +28,7 @@ _FILE_SETTING = b'cli_auth_credentials_store = "file"\n'
 _INSTALL_SECONDS = 600
 
 
-class Step(BaseModel):
+class Prerequisite(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     tool: str
@@ -56,7 +56,7 @@ def _docker_package_available() -> bool:
     return False
 
 
-def _docker_step() -> Step:
+def _docker_prerequisite() -> Prerequisite:
     host = current_platform()
     command = None
     if host == "windows" and find_command("winget"):
@@ -68,28 +68,28 @@ def _docker_step() -> Step:
     hint = "Install a supported local Docker engine, start it and make sure this login can access it."
     if command:
         hint = f"Run {display_command(command)} yourself, then start Docker and make sure this login can access it."
-    return Step(tool="docker", hint=hint, command=command, owner_only=True)
+    return Prerequisite(tool="docker", hint=hint, command=command, owner_only=True)
 
 
-def container_prerequisites() -> list[Step]:
-    steps: list[Step] = []
+def container_prerequisites() -> list[Prerequisite]:
+    steps: list[Prerequisite] = []
     docker = find_command("docker")
     devcontainer = find_command("devcontainer")
     if docker is None:
-        steps.append(_docker_step())
+        steps.append(_docker_prerequisite())
     else:
         _contained.engine_id(docker, _contained.selected_local_endpoint(docker))
     if devcontainer is not None:
         _contained.check_devcontainer(devcontainer)
     elif find_command("npm"):
         command = ["npm", "install", "-g", "@devcontainers/cli"]
-        steps.append(Step(tool="devcontainer", hint=f"Install the Dev Container CLI: {display_command(command)}", command=command))
+        steps.append(Prerequisite(tool="devcontainer", hint=f"Install the Dev Container CLI: {display_command(command)}", command=command))
     else:
-        steps.append(Step(tool="devcontainer", hint="Install Node.js and put npm on PATH so Legion can install the Dev Container CLI.", owner_only=True))
+        steps.append(Prerequisite(tool="devcontainer", hint="Install Node.js and put npm on PATH so Legion can install the Dev Container CLI.", owner_only=True))
     return steps
 
 
-def apply_prerequisites(steps: list[Step]) -> None:
+def apply_prerequisites(steps: list[Prerequisite]) -> None:
     pending = container_prerequisites()
     if any(step not in steps for step in pending):
         raise SecurityError("the container prerequisites changed; preview add again before approving the new steps")
