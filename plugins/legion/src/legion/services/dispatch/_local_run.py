@@ -96,7 +96,7 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: _named_run.Launch, pro
         words = command.words(launch.args)
     except (LauncherError, FoundrySignInError, OSError, ValueError) as error:
         raise ValueError("could not prepare the member") from error
-    return _named_run.MemberCommand(agent.tool, _native_command(words[0], words[1:]), environment)
+    return _named_run.MemberCommand(agent.tool, _native_command(words[0], words[1:]), environment, eligible=agent.provider is None, zone=None)
 
 
 def _supervise(home: Path, folder: Path, account: str) -> None:

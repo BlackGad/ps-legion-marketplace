@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import IO, Literal
 
@@ -50,6 +50,9 @@ class MemberCommand:
     tool: str
     command: str | list[str]
     env: dict[str, str]
+    # Provider-backed accounts print no subscription limits. The zone is the member's own clock for stated times.
+    eligible: bool = True
+    zone: tzinfo | None = UTC
 
 
 class RunRefusalError(Exception):
@@ -371,7 +374,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         if value.terminal:
             hit = value
 
-    claude = ClaudeStream(on_hit) if member.tool == "claude" else None
+    claude = ClaudeStream(on_hit if member.eligible else None) if member.tool == "claude" else None
 
     def read_line(line: bytes, *, stderr: bool = False) -> None:
         nonlocal hit, session
@@ -379,9 +382,11 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         session = session or reported_session_id(text)
         if claude is not None and not stderr:
             claude.read((line,))
-        if member.tool == "codex" and stderr and text.strip():
-            # A Codex quota line counts only if it is the final nonempty line on stderr.
-            hit = stderr_hit(member.tool, text, datetime.now(UTC), UTC)
+        if member.eligible and stderr and text.strip():
+            found = stderr_hit(member.tool, text, datetime.now(UTC), member.zone)
+            # Codex also prints quoted text on stderr, so its quota line counts only as the final nonempty line.
+            if found or member.tool == "codex":
+                hit = found
 
     with (
         (brief_path if launch.stdin else Path(os.devnull)).open("rb") as brief,

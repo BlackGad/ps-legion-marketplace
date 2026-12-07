@@ -60,6 +60,19 @@ def test_copilot_terminal_quota_diagnostic_fails_the_run_without_a_reset(dispatc
 
 
 @pytest.mark.integration
+def test_copilot_quota_blocks_a_zero_exit(dispatch: DispatchBench) -> None:
+    before = git(dispatch.worktree, "rev-parse", "HEAD")
+    (dispatch.temp / "emit-err").write_text(COPILOT_HIT, encoding="utf-8")
+    (dispatch.temp / "commit").touch()
+    dispatch.start("first", tool="copilot")
+    result = dispatch.wait("first")
+    assert result.returncode == 1, result.stdout
+    assert "limit reached on copilot-a, resets unknown" in result.stdout
+    assert git(dispatch.worktree, "rev-parse", "HEAD") == before
+    assert_nothing_saved(dispatch.home)
+
+
+@pytest.mark.integration
 def test_claude_rejected_window_does_not_end_the_work(dispatch: DispatchBench) -> None:
     reset = int(time.time()) + 3600
     event = {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": reset, "rateLimitType": "five_hour"}}
