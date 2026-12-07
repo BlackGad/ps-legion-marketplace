@@ -11,11 +11,10 @@ import stat
 import subprocess
 import sys
 import time
-from contextlib import closing, suppress
-from datetime import UTC, datetime
+from contextlib import closing
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -52,47 +51,6 @@ def _id(value: object) -> str | None:
     return value if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", value) else None
 
 
-def _window(name: str, percent: object, reset: object, *, account_wide: bool = False, group: str | None = None, model: str | None = None) -> dict[str, object]:
-    reset_at = None
-    if isinstance(reset, str):
-        with suppress(ValueError, OverflowError):
-            parsed = datetime.fromisoformat(reset)
-            if parsed.tzinfo is not None:
-                reset_at = parsed.astimezone(UTC).isoformat()
-    used = percent if isinstance(percent, (int, float, Decimal)) and not isinstance(percent, bool) and 0 <= percent <= 100 else None
-    return {"name": name, "group": group, "percent": used, "reset_at": reset_at, "account_wide": account_wide, "model": model}
-
-
-def _windows(data: object) -> list[dict[str, object]]:
-    if not isinstance(data, dict):
-        return []
-    windows = []
-    scopes: set[tuple[str, str | None, str | None]] = set()
-    for name, entry in data.items():
-        if re.fullmatch(r"(?:five_hour|seven_day)(?:_[a-z0-9_]{1,40})?", name):
-            window = entry if isinstance(entry, dict) else {}
-            windows.append(_window(name, window.get("utilization"), window.get("resets_at"), account_wide=name in ("five_hour", "seven_day")))
-            scopes.add((name, None, None))
-    limits = data.get("limits")
-    if isinstance(limits, list):
-        for entry in limits:
-            if isinstance(entry, dict) and (kind := _id(entry.get("kind"))):
-                group = _id(entry.get("group"))
-                model = _id(entry.get("model", entry.get("model_scope")))
-                scope = entry.get("scope")
-                if model is None and isinstance(scope, dict) and isinstance(details := scope.get("model"), dict):
-                    display_name = details.get("display_name")
-                    if isinstance(display_name, str):
-                        model = _id(display_name.lower().replace(" ", "-"))
-                key = (kind, None if group == "account" and model is None else group, model)
-                if key in scopes:
-                    continue
-                scopes.add(key)
-                # Claude Code displays limits[].percent as utilization (percent used).
-                windows.append(_window(kind, entry.get("percent"), entry.get("resets_at"), group=group, model=model))
-    return windows
-
-
 def _request(token: str, deadline: float) -> dict[str, object]:
     try:
         # Use certificate verification without inheriting TLS key logging. HTTPSConnection never follows redirects.
@@ -126,8 +84,8 @@ def _request(token: str, deadline: float) -> dict[str, object]:
         return {"error": "check failed"}
     try:
         if len(body) <= MAX_BODY:
-            return {"status": 200, "body": json.loads(body)}
-    except (RecursionError, ValueError):
+            return {"status": 200, "body": body.decode("utf-8")}
+    except UnicodeDecodeError:
         return {"error": "check failed"}
     return {"error": "no limit readout"}
 
@@ -164,52 +122,74 @@ def probe_guest(_program: str, seconds: float) -> None:
     os.execv("/usr/bin/timeout", ["timeout", "--signal=KILL", f"{seconds:.6f}s", sys.executable, *ARGUMENTS])  # noqa: S606 - The guest runs this packaged script.
 
 
-def measurement(data: dict[str, object]) -> Measurement:
+def _usage(data: dict[str, object]) -> dict[str, object]:
     # The guest returns quota JSON without importing the host's Python dependencies.
-    from legion.services.limits.limit_probes._shared import Measurement, keep_block, object_fields, percent, response_error, row_for  # noqa: PLC0415
+    from legion.services.limits.limit_probes._shared import object_fields, response_error  # noqa: PLC0415
     from legion.services.limits.limit_probes._stdio import ProbeError  # noqa: PLC0415
 
     if "status" in data and data["status"] != 200:
         response_error(data)
     reason = data.get("error")
-    if isinstance(reason, str) and reason in (
-        "check timed out",
-        "check failed",
-        "check unauthorized",
-        "check access denied",
-        "check offline",
-        "account identity unavailable",
-        "account login expired",
-        "no limit readout",
-    ):
-        raise ProbeError(reason)
-    windows = _windows(data.get("body"))
-    if not windows:
-        raise ProbeError("no limit readout")
+    if reason is not None:
+        if isinstance(reason, str) and reason in ("account identity unavailable", "account login expired", "check access denied", "check offline", "check timed out", "no limit readout"):
+            raise ProbeError(reason)
+        raise ProbeError("check failed")
+    body = data.get("body")
+    if data.get("status") != 200 or not isinstance(body, str):
+        raise ProbeError("check failed")
+    try:
+        return object_fields(json.loads(body, parse_float=Decimal))
+    except (ArithmeticError, RecursionError, ValueError):
+        raise ProbeError("check failed") from None
+
+
+def measurement(data: dict[str, object]) -> Measurement:
+    from legion.services.limits.limit_probes._shared import Measurement, keep_block, object_fields, percent, row_for  # noqa: PLC0415
+    from legion.services.limits.limit_probes._stdio import ProbeError  # noqa: PLC0415
+
+    usage = _usage(data)
     checked_at = time.time()
     rows = []
     blocks: dict[str | None, datetime] = {}
-    for index, value in enumerate(windows, 1):
-        window = object_fields(value)
-        name = window.get("name")
-        if not isinstance(name, str):
-            raise ProbeError("check failed")
-        label = name if name in CLAUDE_WINDOWS else f"window {index}"
-        used = percent(window.get("percent"))
-        group = window.get("group")
-        model = window.get("model")
-        valid_group = group if isinstance(group, str) and group in CLAUDE_GROUPS else None
-        valid_model = model if isinstance(model, str) and CLAUDE_MODEL.fullmatch(model) else None
+    seen: set[tuple[str, str | None, str | None]] = set()
+
+    def add(name: str, used_value: object, reset: object, *, group: str | None = None, model: str | None = None, account_wide: bool = False) -> None:
+        key = (name, None if group == "account" and model is None else group, model)
+        if key in seen:
+            return
+        seen.add(key)
+        label = name if name in CLAUDE_WINDOWS else f"window {len(rows) + 1}"
+        valid_group = group if group in CLAUDE_GROUPS else None
+        valid_model = model if model and CLAUDE_MODEL.fullmatch(model) else None
         scope = "/".join(part for part in (valid_group, valid_model) if part) or None
-        row = row_for(label, used, window.get("reset_at")).model_copy(update={"limit_id": scope})
+        used = percent(used_value)
+        row = row_for(label, used, reset if isinstance(reset, str) else None).model_copy(update={"limit_id": scope})
         rows.append(row)
         if used == 100:
-            if window.get("account_wide") is True:
+            if account_wide:
                 keep_block(blocks, None, row.reset_at)
-            else:
-                scoped_model = model if isinstance(model, str) else {"seven_day_sonnet": "sonnet", "seven_day_opus": "opus"}.get(name)
-                if scoped_model:
-                    keep_block(blocks, scoped_model, row.reset_at)
+            elif scoped_model := model or {"seven_day_sonnet": "sonnet", "seven_day_opus": "opus"}.get(name):
+                keep_block(blocks, scoped_model, row.reset_at)
+
+    for name, value in usage.items():
+        if re.fullmatch(r"(?:five_hour|seven_day)(?:_[a-z0-9_]{1,40})?", name):
+            window = object_fields(value)
+            add(name, window.get("utilization"), window.get("resets_at"), account_wide=name in ("five_hour", "seven_day"))
+
+    limits = usage.get("limits")
+    if isinstance(limits, list):
+        for value in limits:
+            window = object_fields(value)
+            if kind := _id(window.get("kind")):
+                model = _id(window.get("model", window.get("model_scope")))
+                if model is None:
+                    details = object_fields(object_fields(window.get("scope")).get("model"))
+                    display_name = details.get("display_name")
+                    if isinstance(display_name, str):
+                        model = _id(display_name.lower().replace(" ", "-"))
+                add(kind, window.get("percent"), window.get("resets_at"), group=_id(window.get("group")), model=model)
+    if not rows:
+        raise ProbeError("no limit readout")
     return Measurement(rows, checked_at, blocks)
 
 
@@ -218,4 +198,5 @@ def read_pipe(pipe: Stdio, _started: float) -> Measurement:
 
 
 if __name__ == "__main__":
-    print(json.dumps(read_usage(os.environ.get(CONFIG_ENV, ""), time.monotonic() + 5)))
+    outcome = read_usage(os.environ.get(CONFIG_ENV, ""), time.monotonic() + 5)
+    sys.stdout.buffer.write(json.dumps(outcome, ensure_ascii=False).encode("utf-8") + b"\n")

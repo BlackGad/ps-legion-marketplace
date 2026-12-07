@@ -42,7 +42,7 @@ def test_claude_stdio_reports_missing_login(tmp_path: Path) -> None:
 @pytest.mark.integration
 @pytest.mark.parametrize("cleanup", ["time.sleep(10)", "sys.exit(255)"])
 def test_in_time_reading_survives_process_cleanup(tmp_path: Path, cleanup: str) -> None:
-    reply = json.dumps({"status": 200, "body": {"five_hour": {"utilization": 12}}})
+    reply = json.dumps({"status": 200, "body": json.dumps({"five_hour": {"utilization": 12}})})
     script = f"import sys, time\nprint({reply!r}, flush=True)\n{cleanup}"
     result = probe_stdio("claude", [sys.executable, "-I", "-c", script], os.environ, tmp_path, time.monotonic() + 2, wait_for_exit=True, unreachable_exit_code=255)
     assert result.rows[0].left == "88%"

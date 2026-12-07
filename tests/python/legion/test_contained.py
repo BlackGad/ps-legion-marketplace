@@ -1637,11 +1637,17 @@ if sys.platform == "darwin":
         return subprocess.CompletedProcess(words, 44)
     subprocess.run = keychain_miss
 
-if sys.argv[2] == "codex":
-    def exec_probe(program, words):
-        assert program == "/usr/bin/timeout"
-        print(json.dumps(words))
-    os.execv = exec_probe
+def exec_probe(program, words):
+    assert program == "/usr/bin/timeout"
+    assert words[:2] == ["timeout", "--signal=KILL"]
+    assert 0 < float(words[2].removesuffix("s")) <= 5
+    if words[3] == sys.executable:
+        assert words[4] == "-I"
+        runpy.run_path(words[5], run_name="__main__")
+    else:
+        print(json.dumps(words[3:]))
+
+os.execv = exec_probe
 
 sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + 5), "/usr/local/bin/" + sys.argv[2]]
 runpy.run_path(sys.argv[0], run_name="__main__")
@@ -1652,7 +1658,5 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     if tool == "claude":
         assert reply == {"error": "account login expired"}
     else:
-        assert reply[:2] == ["timeout", "--signal=KILL"]
-        assert 0 < float(reply[2].removesuffix("s")) <= 5
-        assert reply[3:] == ["/usr/local/bin/codex", "app-server", "--listen", "stdio://"]
+        assert reply == ["/usr/local/bin/codex", "app-server", "--listen", "stdio://"]
     assert result.stderr == b""
