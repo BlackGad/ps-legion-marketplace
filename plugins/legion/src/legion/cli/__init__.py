@@ -261,6 +261,8 @@ def _run_lifecycle(
         with _lifecycle.saved_path(), commands:
             if intent in ("uninstall", "purge"):
                 context.exit(_lifecycle.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
+            run_folder = _home.run_folder(home)
+            setup_without_run_folder = intent == "setup" and not run_folder.is_dir()
             if intent == "setup":
                 _lifecycle.first_run(home)
             changes = _lifecycle.plan(
@@ -274,6 +276,8 @@ def _run_lifecycle(
             )
             applying_update = intent == "update" and not dry_run
             code = apply(changes, yes=yes, errors=_lifecycle.ERRORS).exit_code
+            if setup_without_run_folder and not dry_run and code == 0 and run_folder.is_dir():
+                _lifecycle.first_run(home, setup_completed=True)
     except CommandTimeoutError:
         result = "Update failed."
         if applying_update:

@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 | Track | `-Ref <release-or-main>` | `--main` selects main |
 | Home folder | `-HomeRoot <home>` | Uses shell `HOME` |
 
-The release track uses `stable`. For an installed CLI, put `--home <home>` before the verb. Use `legion add <tool> [--id <id>] [--worker local|container|<ssh-name>] [--yes]` to prepare the selected account, then have the owner sign in using the printed login command. Use `legion setup [--knowledge/--no-knowledge] [--yes]` to finish setup and optionally set the knowledge choice. [Installer options](docs/reference.md)
+The release track uses `stable`. For an installed CLI, put `--home <home>` before the verb. Use `legion add <tool> [--id <id>] [--worker local|container|<ssh-name>] [--yes]` to prepare the selected account, then have the owner sign in using the printed login command. Use `legion setup [--knowledge/--no-knowledge] [--yes]` to finish setup and optionally set the knowledge choice. When setup refreshes the command and creates the run directory, it records the home version in that run. [Installer options](docs/reference.md)
 
 The lifecycle plan prints `Apply? [y/N]` when approval is needed. Success, a no-work plan, a successful preview and a declined plan exit 0. A failed lifecycle step exits 1. A plan with no work reports `Nothing to do.` or a more specific line beginning with that text. A completed preview reports `Nothing changed (dry run).` Skipped work can print `skip: <what> (already done)`.
 

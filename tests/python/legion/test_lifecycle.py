@@ -795,6 +795,20 @@ def knowledge_ready(lifecycle: Lifecycle) -> Lifecycle:
     return lifecycle
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_knowledge_setup_after_add_keeps_the_home_unchanged_on_repeat(knowledge_ready: Lifecycle) -> None:
+    lifecycle = knowledge_ready
+
+    def home_snapshot() -> dict[Path, bytes | None]:
+        return {path.relative_to(lifecycle.home): None if path.is_dir() else path.read_bytes() for path in lifecycle.home.rglob("*") if path.name != "fake-cli.log"}
+
+    before = home_snapshot()
+    lifecycle.invoke("setup", "--knowledge", "--yes")
+
+    assert home_snapshot() == before
+    assert before[Path(".legion/version")] == f"{lifecycle.version}\n".encode()
+
+
 @pytest.mark.integration
 def test_repeat_knowledge_setup_reports_the_hub_and_pinned_wiki_already_done(knowledge_ready: Lifecycle) -> None:
     lifecycle = knowledge_ready

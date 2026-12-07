@@ -1214,8 +1214,6 @@ asyncio.run(main())
             output = wiki.legion("add", tool, "--id", f"wiki-{tool}", "--source", str(self.checkout), "--yes")
             require("uv is missing" not in output, f"uv is missing while adding wiki-{tool} in the knowledge home")
         require({agent["tool"] for agent in wiki.settings()["agents"]} == set(TOOLS), "knowledge must test every CLI")
-        # Prepare the home and its Legion command before testing knowledge setup.
-        wiki.legion("setup", "--yes")
         rewrite = f"url.{source.resolve().as_uri()}.insteadOf"
         wiki.env.update(
             {

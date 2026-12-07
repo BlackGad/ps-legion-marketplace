@@ -852,7 +852,7 @@ def _wiki_needs_install(changes: Plan, entry: CatalogTool, folder: Path, pin: Pl
     return bool(steps)
 
 
-def first_run(home: Path) -> None:
+def first_run(home: Path, *, setup_completed: bool = False) -> None:
     stamp = home / ".legion/version"
     if not run_folder(home).is_dir() and not stamp.exists():
         return
@@ -863,7 +863,7 @@ def first_run(home: Path) -> None:
         if stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == version:
             return
         with saved_path():
-            if settings_path(home).is_file():
+            if not setup_completed and settings_path(home).is_file():
                 changes = plan(home, "setup", finishing=True)
                 pending = [step for step in changes.steps if step.needs_yes]
                 changes.steps = [step for step in changes.steps if not step.needs_yes]
@@ -885,4 +885,6 @@ def first_run(home: Path) -> None:
     except _settings_io.OldChannelRowsError:
         return
     except ERRORS as error:
+        if setup_completed:
+            raise
         click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)
