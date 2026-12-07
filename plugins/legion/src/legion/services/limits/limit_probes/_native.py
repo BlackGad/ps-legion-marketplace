@@ -15,7 +15,6 @@ from legion.services.limits._hit import epoch_reset
 from legion.services.limits._models import LimitRow
 from legion.services.limits.limit_probes._claude_http import read_usage, retry_after_time
 from legion.services.limits.limit_probes._stdio import ProbeError, Stdio, open_stdio
-from legion.services.limits.limit_probes.codex import window_name
 
 
 PROBE_SECONDS = 5
@@ -126,6 +125,16 @@ def _row(name: str, used: int | Decimal | None, reset: object, *, status: str = 
     return LimitRow(window=name, used="unknown" if used is None else f"{round(used)}%", reset_at=_instant(reset), status=status)
 
 
+def _window_name(minutes: int | None, fallback: str) -> str:
+    if minutes is None:
+        return fallback
+    if minutes % 1440 == 0:
+        return f"{minutes // 1440}d"
+    if minutes % 60 == 0:
+        return f"{minutes // 60}h"
+    return f"{minutes}m"
+
+
 def _codex(pipe: Stdio) -> Measurement:
     _rpc(pipe, 1, "initialize", {"clientInfo": {"name": "legion", "version": "1"}})
     pipe.send({"method": "initialized"})
@@ -150,7 +159,7 @@ def _codex(pipe: Stdio) -> Measurement:
             used = _percent(window.get("usedPercent"))
             duration = window.get("windowDurationMins")
             minutes = duration if isinstance(duration, int) and not isinstance(duration, bool) and duration > 0 else None
-            row = _row(window_name(minutes, name), used, window.get("resetsAt")).model_copy(
+            row = _row(_window_name(minutes, name), used, window.get("resetsAt")).model_copy(
                 update={"limit_id": limit_id if isinstance(limit_id, str) else None, "window_role": name, "window_minutes": minutes},
             )
             rows.append(row)

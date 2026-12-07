@@ -135,14 +135,13 @@ def check_account(
     agent: Agent,
     *,
     guest_probe: Callable[[float], Measurement] | None = None,
-    unavailable: CheckFailure | None = None,
     worker_identity: str | None = None,
 ) -> LimitSnapshot:
     if agent.provider:
         return _foundry_snapshot()
     if (agent.guest or agent.worker) and guest_probe is None:
         # Only the caller that holds the container or the pipe can probe.
-        return _unknown(unavailable or ("worker unreachable" if agent.worker else "guest check unavailable"))
+        return _unknown("worker unreachable" if agent.worker else "guest check unavailable")
     if retry_deadline(home, agent) is not None:
         return _unknown("check throttled")
     deadline = time.monotonic() + PROBE_SECONDS

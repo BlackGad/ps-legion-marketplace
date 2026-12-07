@@ -1,6 +1,4 @@
-# Claude Code prints a rate_limit_event in its stream; each unified window has a utilization (0 to 1) and a reset time.
-
-import time
+# Claude Code reports quota hits in rate_limit_event and result messages.
 from collections.abc import Callable, Iterable
 from typing import IO, Optional
 
@@ -12,18 +10,14 @@ from pydantic import (
 )
 
 from legion.services.limits._hit import Hit, claude_result_hit, epoch_reset
-from legion.services.limits._models import LimitRow
-from legion.services.limits.limit_probes._format import format_reset_time, format_used_percent
 
 
 class UnifiedWindow(BaseModel):
-    utilization: Optional[FiniteFloat] = None
     resets_at: Optional[FiniteFloat] = Field(default=None, alias="resetsAt")
     status: Optional[str] = None
 
 
 class RateLimitInfo(UnifiedWindow):
-    rate_limit_type: Optional[str] = Field(default=None, alias="rateLimitType")
     unified_windows: Optional[dict[str, UnifiedWindow]] = Field(default=None, alias="unifiedWindows")
 
 
@@ -41,7 +35,6 @@ class ClaudeStream:
         self.on_hit = on_hit
         self.result: str | None = None
         self.session_id: str | None = None
-        self.reading: tuple[list[LimitRow], float] | None = None
 
     def read(self, stream: Iterable[bytes], sink: IO[bytes] | None = None) -> None:
         for line in stream:
@@ -53,7 +46,6 @@ class ClaudeStream:
                     sink.flush()
                 continue
             if message.type == "rate_limit_event" and (info := message.rate_limit_info):
-                self.reading = _info_rows(info), time.time()
                 if self.on_hit is not None and (hit := _rejected_window(info)):
                     self.on_hit(hit)
             elif message.type in ("system", "result"):
@@ -71,15 +63,3 @@ def _rejected_window(info: RateLimitInfo) -> Hit | None:
         return None
     resets = [reset for window in rejected if window.resets_at and (reset := epoch_reset(window.resets_at))]
     return Hit(max(resets, default=None), terminal=False)
-
-
-def _info_rows(info: RateLimitInfo) -> list[LimitRow]:
-    if info.unified_windows:
-        return [_window_row(name, window) for name, window in info.unified_windows.items()]
-    return [_window_row(info.rate_limit_type or "-", info)]
-
-
-def _window_row(name: str, window: UnifiedWindow) -> LimitRow:
-    used = format_used_percent(window.utilization * 100) if window.utilization is not None else "unknown"
-    resets = format_reset_time(window.resets_at) if window.resets_at else "unknown"
-    return LimitRow(window=name, used=used, resets=resets, status=window.status or "unknown")

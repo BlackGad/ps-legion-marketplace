@@ -14,14 +14,11 @@ from datetime import (
     timedelta,
 )
 from pathlib import Path
-from typing import (
-    Any,
-    Optional,
-)
+from typing import Any
 
 import pytest
 from cli_runner import run
-from conftest import REPO, Fence
+from conftest import REPO
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
 
 from legion.core._home import (
@@ -40,8 +37,6 @@ from legion.services.limits.limit_probes import (
     Measurement,
     ProbeError,
     ThrottledError,
-    claude,
-    codex,
     probe,
 )
 from legion.services.limits import (
@@ -50,7 +45,6 @@ from legion.services.limits import (
 )
 from legion.services.limits._backoff import retry_deadline, save_retry_deadline
 from legion.services.limits._models import LimitSnapshot
-from legion.services.limits.limit_probes._format import format_used_percent
 
 FIXTURES = REPO / "tests" / "fixtures" / "limits"
 SESSION_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -233,28 +227,6 @@ def test_fake_cli_does_not_log_inherited_secret_or_read_external_provider(bench:
     assert call["providers"] is None
 
 
-def test_codex_refuses_a_linked_session_file(fence: Fence) -> None:
-    started = datetime.now(UTC)
-    session = codex_session(fence.temp / "outside")
-    linked = fence.temp / "codex" / "sessions" / session.name
-    linked.parent.mkdir(parents=True)
-    try:
-        linked.symlink_to(session)
-    except OSError as error:
-        pytest.skip(f"file symlinks unavailable: {error}")
-    assert codex.member_reading(linked.parent.parent, SESSION_ID, started) is None
-
-
-@pytest.mark.parametrize(("minutes", "expected"), [(300, "5h"), (10080, "7d"), (90, "90m"), (None, "primary")])
-def test_codex_window_name_from_its_length(minutes: Optional[int], expected: str) -> None:
-    assert codex.window_name(minutes, "primary") == expected
-
-
-@pytest.mark.parametrize(("percent", "expected"), [(12.0, "12%"), (12.5, "12%"), (13.5, "14%"), (68.99999, "69%")])
-def test_used_percent_rounds_like_powershell(percent: float, expected: str) -> None:
-    assert format_used_percent(percent) == expected
-
-
 @pytest.mark.parametrize(
     ("used", "left"),
     [("38%", "62%"), ("0%", "100%"), ("100%", "0%"), ("120%", "0%"), ("-5%", "100%"), ("unknown", "unknown"), ("-", "-")],
@@ -275,47 +247,6 @@ def test_json_row_has_used_and_left() -> None:
         "window_role": None,
         "window_minutes": None,
     }
-
-
-def codex_session(folder: Path, suffix: str = "", session: str = SESSION_ID) -> Path:
-    path = folder / "sessions" / f"rollout-2026-11-22T00-00-00-{SESSION_ID}{suffix}.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    metadata = {"type": "session_meta", "payload": {"id": session}}
-    fixture = (FIXTURES / "codex-session.jsonl").read_text(encoding="utf-8").splitlines()[1:]
-    records = [{"timestamp": datetime.now(UTC).isoformat(), **json.loads(line)} for line in fixture]
-    path.write_text("".join(json.dumps(record) + "\n" for record in [metadata, *records]), encoding="utf-8")
-    return path
-
-
-def test_codex_keeps_the_latest_valid_record(tmp_path: Path) -> None:
-    started = datetime.now(UTC)
-    path = codex_session(tmp_path)
-    later = {"timestamp": datetime.now(UTC).isoformat(), "rate_limits": {"primary": {"used_percent": 77.0, "window_minutes": 300}}}
-    with path.open("a", encoding="utf-8") as lines:
-        lines.write(json.dumps(later) + '\n{"rate_limits": broken\n["rate_limits"]\n')
-    reading = codex.member_reading(tmp_path, SESSION_ID, started)
-    assert reading is not None
-    assert [(row.window, row.used) for row in reading[0]] == [("5h", "77%")]
-
-
-def test_codex_reads_past_unusable_session_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    started = datetime.now(UTC)
-    codex_session(tmp_path, "_valid")
-    wrong_id = codex_session(tmp_path, "_wrong-id", session="other")
-    wrong_id.write_text(wrong_id.read_text(encoding="utf-8").replace('"used_percent": 12', '"used_percent": 99'), encoding="utf-8")
-    codex_session(tmp_path, "_binary").write_bytes(b"\xff\xfe not utf-8\n")
-    locked = codex_session(tmp_path, "_locked")
-    real_open = Path.open
-
-    def refuse_locked(path: Path, *args: Any, **kwargs: Any) -> Any:
-        if path == locked:
-            raise PermissionError(13, "Permission denied")
-        return real_open(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", refuse_locked)
-    reading = codex.member_reading(tmp_path, SESSION_ID, started)
-    assert reading is not None
-    assert [(row.window, row.used) for row in reading[0]] == [("5h", "12%"), ("7d", "40%")]
 
 
 def test_account_folder_starts_at_the_home_root(tmp_path: Path) -> None:
@@ -834,28 +765,6 @@ def test_limits_takes_at_most_one_named_account_and_no_other_flags(bench: Bench,
     assert bench.calls("claude") == []
 
 
-# A line whose shape does not match is skipped like unreadable JSON; the last readable event still counts.
-def test_claude_skips_an_event_of_the_wrong_shape() -> None:
-    good = (FIXTURES / "claude-stream.jsonl").read_text(encoding="utf-8")
-    wrong = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": "high", "resetsAt": "tomorrow"}}}})
-    stream = claude.ClaudeStream()
-    stream.read((good + wrong + "\n").encode("utf-8").splitlines())
-    assert stream.reading is not None
-    assert [(row.window, row.used) for row in stream.reading[0]] == [("five_hour", "69%"), ("seven_day", "55%")]
-    invalid = claude.ClaudeStream()
-    invalid.read([wrong.encode("utf-8")])
-    assert invalid.reading is None
-
-
-def test_codex_skips_limits_of_the_wrong_shape(tmp_path: Path) -> None:
-    started = datetime.now(UTC)
-    path = codex_session(tmp_path)
-    metadata = path.read_text(encoding="utf-8").splitlines()[0]
-    wrong = json.dumps({"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": "lots", "resets_at": "soon"}}}})
-    path.write_text(metadata + "\n" + wrong + "\n", encoding="utf-8")
-    assert codex.member_reading(tmp_path, SESSION_ID, started) is None
-
-
 REMOTE_ACCOUNTS = [{"id": "claude-remote", "tool": "claude", "worker": "build-box"}, {"id": "claude-second", "tool": "claude", "worker": "build-box"}]
 
 
@@ -897,10 +806,9 @@ def test_a_local_backoff_keeps_the_binding_it_had_before_workers_existed(bench: 
     assert retry_deadline(bench.home, agent) == retry_at
 
 
-@pytest.mark.parametrize(("reason", "expected"), [(None, "worker unreachable"), ("check failed", "check failed")])
-def test_a_remote_account_without_a_probe_is_unknown_with_the_callers_reason(bench: Bench, reason: Any, expected: str) -> None:
+def test_a_remote_account_without_a_probe_is_unknown(bench: Bench) -> None:
     agent = Agent.model_validate(REMOTE_ACCOUNTS[0])
     write_remote_settings(bench.home, "a" * 32)
-    result = check_account(bench.home, agent, unavailable=reason)
-    assert (result.state, result.reason, result.reset_at) == ("unknown", expected, None)
+    result = check_account(bench.home, agent)
+    assert (result.state, result.reason, result.reset_at) == ("unknown", "worker unreachable", None)
     assert not list(bench.logs.iterdir())
