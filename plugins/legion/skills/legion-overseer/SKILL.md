@@ -63,9 +63,7 @@ Follow [pending results](references/pending-results.md) for every promised futur
 4. Consult `legion-knowledge` at research, when planning, when a backlog item is added or a milestone is named or started, after two failed attempts or a familiar failure. Reflect uses only its own row in [milestone-flow.md](references/milestone-flow.md), never this consultation. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
 5. Before ending, confirm the handoff reflects the actual stage, no completed row remains “running,” fixed steps used indexed scripts, and the lease is released only when the owner ends overseer work or hands over, not while waiting for the owner.
 
-Use [legion-update](../legion-update/SKILL.md) for updates and recovery. Save the owner's time by routing preparation, release-note work, smoke checks and verification to the cheapest authorized member that can do them. The overseer owns approval, the handoff, the restart and lease, and delivery of the verified result on the console and every connected channel before resuming work.
-
-When the owner asks to move a Guardian or give a channel, follow [the transfer flow](references/transfer.md) for approval, dispatch and recovery.
+For update requests, tell the owner “Save your work, close Legion, run `legion update` in a terminal, then run `legion` in your repository.”
 
 ## Stop and verification
 

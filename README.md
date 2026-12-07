@@ -64,7 +64,7 @@ The overseer works the way I learned to work: a tidy repository, docs kept in st
 
 ### A Guardian that can move between projects
 
-Your overseer has a Guardian, a lasting identity with its own name, manner and channels. Ask it to take over another project, or to hand its channel to another Guardian. It says goodbye, moves, and greets you from the new place, with the same voice you already know. [Guardian transfers](docs/reference.md#guardian-transfers)
+Your overseer has a Guardian, a lasting identity with its own name, manner and channels.
 
 ## Quick start
 

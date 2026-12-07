@@ -74,7 +74,7 @@ For builds and reviews, supply needed ignored or external files through `attachm
 
 ## Dispatches and updates
 
-Each dispatch registers its runner, so an update's global stop reaches it. Run `legion update --dry-run` first: it is the preview that names every active dispatch, and it carries those warnings whenever the update plan has changes (an up-to-date Legion prints none). Relay the warnings to the owner and ask for the yes, because the approved update records surviving dispatches as `stopped` before attempting to end their runner trees. The approved update runs as [the update skill](../../legion-update/SKILL.md) says; on Windows the owner runs it in a terminal outside the session. A dispatch force-stopped by an update keeps its worktree reserved: at [takeover](takeover.md#reconcile-running-work), run `legion collect <id>` to settle it before reusing the worktree. An overseer restart leaves member runs in progress.
+Each dispatch registers its runner so an update's global stop reaches it. The terminal update shows affected dispatches before asking for approval. A dispatch force-stopped by an update keeps its worktree reserved. At [takeover](takeover.md#reconcile-running-work), run `legion collect <id>` to settle it before reusing the worktree. An overseer restart leaves member runs in progress when no global stop was issued.
 
 ## Default routing
 
