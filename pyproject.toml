@@ -192,7 +192,6 @@ addopts = [
     "-n",
     "auto",
     "--strict-markers",
-    "--basetemp=.legion/temp/python/pytest-tmp",
     "--cov=legion",
     "--cov-config=pyproject.toml",
     "--cov-report=term-missing",
