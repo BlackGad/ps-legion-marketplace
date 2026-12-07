@@ -25,7 +25,6 @@ from legion.core._settings_models import (
     ToolDescriptor,
 )
 from legion.core._validate import REMOTE_TOOLS, load_descriptors, settings_issues
-from legion.services.accounts._reading_files import change_account_reading
 from legion.services.foundry import RECIPES, _discovery, recipe
 from legion.services.workers import WorkerError, _setup
 
@@ -303,6 +302,5 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
         if old.worker is not None:
             raise AccountError("remote accounts cannot be renamed yet; remove and add it again.")
         old.id = new_id
-        with change_account_reading(home, account, new_id):
-            _settings_io.save_locked(home, settings)
+        _settings_io.save_locked(home, settings)
     return [f"Config folder kept at {old.config_dir}; rename it yourself only if you want to."]

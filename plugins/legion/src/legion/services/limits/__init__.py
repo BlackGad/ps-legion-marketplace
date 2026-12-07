@@ -2,12 +2,9 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Sequence
-from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import Optional
-
-from pydantic import model_validator
 
 from legion.core import _stop_event
 from legion.core._home import legion_home, settings_path
@@ -24,19 +21,10 @@ from legion.services.limits._models import (
     limit_reached_line,
     reset_label,
 )
-from legion.services.limits._readings import (
-    Block,
-    Reading,
-    active_block,
-    age_label,
+from legion.services.limits._backoff import (
     matches_account_binding,
-    record_hit,
-    record_remote_hit,
-    render_reading,
-    save_reading,
     retry_deadline,
     save_retry_deadline,
-    snapshot,
 )
 from legion.services.limits.limit_probes import (
     PROBE_SECONDS,
@@ -49,17 +37,12 @@ from legion.services.limits.limit_probes import (
 
 __all__ = [
     "AccountLimits",
-    "active_block",
-    "account_snapshot",
+    "account_limits",
     "check_account",
     "configured_accounts",
     "limit_reached_line",
     "limits",
-    "record_hit",
-    "record_remote_hit",
     "report_lines",
-    "save_reading",
-    "snapshot",
 ]
 
 
@@ -67,13 +50,6 @@ class AccountLimits(LimitSnapshot):
     account: str
     tool: str
     running: int
-
-    @model_validator(mode="before")
-    @classmethod
-    def _legacy_receipt(cls, data: object) -> object:
-        if isinstance(data, dict) and "state" not in data:
-            return data | render_reading(Reading.model_validate(data)).model_dump()
-        return data
 
 
 def configured_accounts(home: Optional[Path]) -> list[Agent]:
@@ -125,7 +101,7 @@ def limits(
                     identity = workers.worker_identity(home, agent)
                     checked[agent.id] = check_account(home, agent, guest_probe=partial(remote_probe, identity, agent), worker_identity=identity)
                 except (SettingsError, StopIteration):
-                    checked[agent.id] = LimitSnapshot(state="unknown", rows=[LimitRow()], reason="worker unreachable")
+                    checked[agent.id] = _unknown("worker unreachable")
             else:
                 checked[agent.id] = check_account(home, agent)
         reading = checked[agent.id]
@@ -137,12 +113,23 @@ def _foundry_snapshot() -> LimitSnapshot:
     return LimitSnapshot(state="unknown", rows=[LimitRow(used="-", resets="-", status="pay per use · current deployment headroom unknown")])
 
 
-def account_snapshot(home: Path, agent: Agent, *, reason: CheckFailure | None = None) -> AccountLimits:
-    reading = _foundry_snapshot() if agent.provider else snapshot(home, agent, reason=reason)
+def _unknown(reason: CheckFailure) -> LimitSnapshot:
+    return LimitSnapshot(state="unknown", rows=[LimitRow()], reason=reason)
+
+
+def account_limits(home: Path, agent: Agent, reading: LimitSnapshot) -> AccountLimits:
     running = _stop_event.running_members(home)[agent.tool, agent.id]
     return AccountLimits(account=agent.id, tool=agent.tool, running=running, **reading.model_dump())
 
 
+def _still_bound(home: Path, agent: Agent, worker_identity: str) -> bool:
+    try:
+        return matches_account_binding(home, agent, worker_identity)
+    except (OSError, ValueError, SettingsError):
+        return False
+
+
+# One live check of one account: the answer of this call, or unknown with the reason. Nothing is read back from an earlier check.
 def check_account(
     home: Path,
     agent: Agent,
@@ -154,40 +141,37 @@ def check_account(
     if agent.provider:
         return _foundry_snapshot()
     if (agent.guest or agent.worker) and guest_probe is None:
-        # Only the caller that holds the container or the pipe can probe; without it, saved evidence and the caller's reason.
-        return snapshot(home, agent, reason=unavailable or ("worker unreachable" if agent.worker else "guest check unavailable"))
+        # Only the caller that holds the container or the pipe can probe.
+        return _unknown(unavailable or ("worker unreachable" if agent.worker else "guest check unavailable"))
     if retry_deadline(home, agent) is not None:
-        return snapshot(home, agent, reason="check throttled")
+        return _unknown("check throttled")
     deadline = time.monotonic() + PROBE_SECONDS
     try:
         if guest_probe is not None:
-            reading = guest_probe(deadline)
+            measurement = guest_probe(deadline)
         else:
             command = account_command(agent, home)
             with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
-                reading = probe(agent.tool, command, Path(folder), deadline)
+                measurement = probe(agent.tool, command, Path(folder), deadline)
         if time.monotonic() >= deadline:
-            return snapshot(home, agent, reason="check timed out")
+            return _unknown("check timed out")
     except ThrottledError as error:
         if error.retry_at is not None:
             save_retry_deadline(home, agent, error.retry_at, worker_identity=worker_identity)
-        return snapshot(home, agent, reason=error.reason)
+        return _unknown(error.reason)
     except ProbeError as error:
-        return snapshot(home, agent, reason=error.reason)
+        return _unknown(error.reason)
     except subprocess.TimeoutExpired:
-        return snapshot(home, agent, reason="check timed out")
+        return _unknown("check timed out")
     except (KeyError, LauncherError, OSError, ValueError):
-        return snapshot(home, agent, reason="check failed")
-    if save_reading(home, agent, reading.rows, reading.observed_at, blocked_until=reading.blocked_until, worker_identity=worker_identity):
-        return snapshot(home, agent)
-    saved = snapshot(home, agent, reason="no limit readout")
-    reset = reading.blocked_until
-    if reset is not None and reset.timestamp() > time.time() and (saved.reset_at is None or reset > saved.reset_at):
-        with suppress(OSError, ValueError, SettingsError):
-            if worker_identity is None or matches_account_binding(home, agent, worker_identity):
-                block = Block(observed_at=reading.observed_at, reset_at=reset)
-                return render_reading(Reading(rows=[], block=block), reason=saved.reason)
-    return saved
+        return _unknown("check failed")
+    if worker_identity is not None and not _still_bound(home, agent, worker_identity):
+        # An alias pointed at another machine during the check: the answer belongs to the old one.
+        return _unknown("check failed")
+    reset = measurement.blocked_until
+    if reset is not None and reset.timestamp() <= time.time():
+        reset = None
+    return LimitSnapshot(state="current", observed_at=measurement.observed_at, rows=measurement.rows or [LimitRow()], reset_at=reset)
 
 
 COLUMNS = ["Account", "Tool", "Running", "Window", "Left", "Resets at", "Status"]
@@ -197,10 +181,6 @@ def row_display(reading: LimitSnapshot, row: LimitRow) -> tuple[str, str, str]:
     left, resets, status = row.left, row.resets, row.status
     if reading.reset_at is not None:
         status = f"out until {reset_label(reading.reset_at)}"
-    elif row.last_seen_left:
-        left = f"unknown · last seen {row.last_seen_left} left, {age_label(reading.observed_at)}"
-    elif left.endswith("%"):
-        left = f"{left} left, {age_label(reading.observed_at)}"
     if reading.reason:
         status = f"{status} · {reading.reason}"
     return left, resets, status

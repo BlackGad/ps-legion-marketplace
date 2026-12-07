@@ -16,10 +16,7 @@ from test_dispatch import DispatchBench, git
 from test_dispatch import dispatch as dispatch_fixture
 
 from legion.core._settings_models import Agent
-from legion.services.dispatch._admit import selected_account
-from legion.services.limits import active_block, save_reading, snapshot
 from legion.services.limits._hit import Hit, HitWatch, stderr_hit
-from legion.services.limits._models import LimitRow
 from legion.services.limits.limit_probes.claude import ClaudeStream
 
 dispatch = dispatch_fixture
@@ -29,10 +26,8 @@ CODEX_HIT = "ERROR: You've hit your usage limit. Upgrade to Pro, or try again at
 COPILOT_HIT = "Error: You have exceeded your monthly quota.\n"
 
 
-def account_of(home: Path, id: str) -> Agent:
-    agent = selected_account(home, id)
-    assert agent is not None
-    return agent
+def assert_nothing_saved(home: Path) -> None:
+    assert not (home / ".legion" / "temp" / "limits").exists()
 
 
 def next_clock(zone: tzinfo | None) -> datetime:
@@ -53,20 +48,13 @@ def pending_line(bench: DispatchBench, id: str) -> str:
 
 
 @pytest.mark.integration
-def test_codex_hit_is_confirmed_at_exit_and_survives_the_old_reading(dispatch: DispatchBench) -> None:
-    account = account_of(dispatch.home, "codex-a")
-    assert save_reading(dispatch.home, account, [LimitRow(window="5h", used="50%")], time.time() - 8 * 3600)
+def test_codex_hit_is_confirmed_at_exit_and_stays_a_run_event(dispatch: DispatchBench) -> None:
     (dispatch.temp / "emit-err").write_text(CODEX_HIT, encoding="utf-8")
     dispatch.start("first", tool="codex")
     result = dispatch.wait("first")
     reset = next_clock(None).astimezone(UTC)
     line = f"limit reached on codex-a, resets {reset.isoformat(sep=' ')}"
-    assert active_block(dispatch.home, account) == reset
-    shown = snapshot(dispatch.home, account)
-    assert shown.reset_at == reset
-    # A late completion carrying the old reading cannot take the block away.
-    save_reading(dispatch.home, account, [LimitRow(window="5h", used="50%")], time.time() - 8 * 3600)
-    assert active_block(dispatch.home, account) == reset
+    assert_nothing_saved(dispatch.home)
     assert result.returncode == 1
     assert f"failed: first exit 0 after 0 min: {line}" in result.stdout
 
@@ -79,13 +67,11 @@ def test_copilot_terminal_quota_diagnostic_fails_the_run_without_a_reset(dispatc
     result = dispatch.wait("first")
     assert result.returncode == 1
     assert "limit reached on copilot-a, resets unknown" in result.stdout
-    account = account_of(dispatch.home, "copilot-a")
-    assert active_block(dispatch.home, account) is None
-    assert snapshot(dispatch.home, account).rows[0].status == "limit reached, resets unknown"
+    assert_nothing_saved(dispatch.home)
 
 
 @pytest.mark.integration
-def test_claude_rejected_window_is_recorded_but_does_not_end_the_work(dispatch: DispatchBench) -> None:
+def test_claude_rejected_window_is_shown_but_does_not_end_the_work(dispatch: DispatchBench) -> None:
     reset = int(time.time()) + 3600
     event = {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": reset, "rateLimitType": "five_hour"}}
     (dispatch.temp / "emit-out").write_text(json.dumps(event) + "\n", encoding="utf-8")
@@ -108,7 +94,7 @@ def test_contained_guest_hit_is_read_in_the_guest_zone_and_blocks_the_import(dis
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     reset = next_clock(UTC)
     line = f"limit reached on {agent.id}, resets {reset.isoformat(sep=' ')}"
-    assert active_block(dispatch.home, account_of(dispatch.home, agent.id)) == reset
+    assert_nothing_saved(dispatch.home)
     assert result.returncode == 1, result.stdout
     assert line in result.stdout
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
@@ -122,7 +108,7 @@ def test_a_hit_printed_on_stdout_is_not_read_as_a_hit(dispatch: DispatchBench) -
     result = dispatch.wait("first")
     assert result.returncode == 0
     assert "limit reached" not in result.stdout
-    assert active_block(dispatch.home, account_of(dispatch.home, "codex-a")) is None
+    assert_nothing_saved(dispatch.home)
 
 
 def test_codex_hit_with_a_stated_date_names_that_date() -> None:
@@ -152,9 +138,9 @@ def test_generic_errors_and_other_text_are_not_hits(tool: str, line: str) -> Non
     assert stderr_hit(tool, line, datetime.now(UTC), None) is None
 
 
-def test_a_codex_hit_quoted_before_more_output_is_not_confirmed(tmp_path: Path) -> None:
+def test_a_codex_hit_quoted_before_more_output_is_not_confirmed() -> None:
     hits: list[tuple[str, bool]] = []
-    watch = HitWatch(tmp_path, Agent.model_validate({"id": "codex-a", "tool": "codex", "configDir": "~/.legion/agents/codex-a"}), lambda line, terminal: hits.append((line, terminal)))
+    watch = HitWatch(Agent.model_validate({"id": "codex-a", "tool": "codex", "configDir": "~/.legion/agents/codex-a"}), lambda line, terminal: hits.append((line, terminal)))
     watch.stderr(CODEX_HIT.encode())
     watch.stderr(b"the member went on working\n")
     watch.finish()

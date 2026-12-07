@@ -1,8 +1,6 @@
-# Recognize a limit hit in the stream a member prints, and record it the moment it is seen.
+# Recognize a limit hit in the stream a member prints and report it to the run the moment it is seen.
 
 import re
-import sys
-import time
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -14,11 +12,9 @@ from datetime import (
     tzinfo,
 )
 from datetime import time as clock_time
-from pathlib import Path
 
 from legion.core._settings_models import Agent
 from legion.services.limits._models import limit_reached_line
-from legion.services.limits._readings import record_hit
 
 CODEX_HIT = re.compile(r"ERROR: You've hit your usage limit\.")
 CODEX_RETRY = re.compile(r"try again at (?:([A-Za-z]{3}) (\d{1,2})(?:st|nd|rd|th)?, (\d{4}) )?(\d{1,2}):(\d\d) ?([AP]M)\.?\s*$", re.IGNORECASE)
@@ -87,8 +83,8 @@ def stderr_hit(tool: str, line: str, now: datetime, zone: tzinfo | None) -> Hit 
 
 
 class HitWatch:
-    def __init__(self, home: Path, agent: Agent, on_hit: Callable[[str, bool], None] | None, *, zone: tzinfo | None = None) -> None:
-        self.home, self.agent, self.on_hit, self.zone = home, agent, on_hit, zone
+    def __init__(self, agent: Agent, on_hit: Callable[[str, bool], None] | None, *, zone: tzinfo | None = None) -> None:
+        self.agent, self.on_hit, self.zone = agent, on_hit, zone
         self.candidate: Hit | None = None
 
     # Codex prints quoted text and command output on stderr too, so its line counts only if it is the last one
@@ -108,9 +104,7 @@ class HitWatch:
             self.seen(self.candidate)
             self.candidate = None
 
-    # The account reading is written first; a failed write is shown and the run still gets its line.
+    # The hit stays a run event; the reset is a suggested time to check again, and a later dispatch checks live.
     def seen(self, hit: Hit) -> None:
-        if not record_hit(self.home, self.agent, time.time(), hit.reset_at):
-            print(f"legion: could not record the limit hit on {self.agent.id}", file=sys.stderr, flush=True)
         if self.on_hit is not None:
             self.on_hit(limit_reached_line(self.agent.id, hit.reset_at), hit.terminal)

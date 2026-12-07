@@ -19,8 +19,6 @@ from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import GuardianLaunch, read_guardian_launch
 from legion.core._run import is_member
 from legion.services.channels._inbox import has_pending
-from legion.services.limits._models import LimitSnapshot
-from legion.services.limits._readings import saved_snapshot
 from legion.services.repository import _lease
 from legion.services.repository._repository import (
     PROJECT_FILE,
@@ -95,7 +93,6 @@ class TakeoverBrief(BaseModel):
     dispatches: BriefCollection[DispatchStatus]
     knowledge: BriefKnowledge | None
     inbox_pending: bool
-    limits: LimitSnapshot | None
     warnings: list[str]
 
 
@@ -161,7 +158,6 @@ def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
     launch = BriefLaunch(guardian=receipt.guardian, account=receipt.lease.account, tool=receipt.lease.tool, channel=receipt.channel)
     settings_state, settings = read_settings_state(home)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
-    launch_agent = next((agent for agent in settings.agents if agent.id == launch.account), None) if settings else None
     try:
         profile = _read_file(guardian_profile(home, launch.guardian), home)
     except ValueError:
@@ -194,7 +190,6 @@ def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
         knowledge=knowledge,
         inbox_pending=has_pending(repo, home),
-        limits=saved_snapshot(home, launch_agent) if launch_agent else None,
         warnings=dispatch_warnings,
     )
     if _lease.state(repo) != current:

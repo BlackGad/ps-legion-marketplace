@@ -51,8 +51,7 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._security import SecurityError
 from legion.services.installation import _uv_tool
-from legion.services.limits import limit_reached_line, record_hit
-from legion.services.limits._readings import last_reading
+from legion.services.limits import limit_reached_line
 
 if sys.platform == "win32":
     import _winapi
@@ -504,24 +503,13 @@ def test_contained_dispatch_runs_preflight_and_records_level_image_and_folder(di
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
 
 
-def test_contained_refuses_a_stored_guest_block_before_reservation(dispatch: DispatchBench, containers: Containers) -> None:
-    agent = configure_guest(dispatch, tool="codex")
-    reset = datetime.now(UTC) + timedelta(hours=1)
-    assert record_hit(dispatch.home, agent, time.time(), reset)
-    dispatch.refuse("boxed", limit_reached_line(agent.id, reset), account=agent.id)
-    assert not _home.dispatch_journal(dispatch.home).exists()
-    assert not list(dispatch.temp.glob("boxed*"))
-    assert not any(call[:2] == ["devcontainer", "up"] for call in containers.calls())
-    assert not (dispatch.home.parent / "probe/calls").exists()
-
-
 def test_contained_checks_the_verified_guest_before_its_member_command(dispatch: DispatchBench, containers: Containers) -> None:
     agent = configure_guest(dispatch, tool="codex")
     reset = datetime.now(UTC) + timedelta(hours=1)
     codex_metadata(containers.state / "probe.json", 100, reset)
     receipt = dispatch.start("boxed", account=agent.id)
     assert receipt["guest_check_pending"] is True
-    assert receipt["limits"]["state"] == "unknown"
+    assert receipt["limits"] is None
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     line = limit_reached_line(agent.id, reset)
     assert result.returncode == 1, result.stdout
@@ -1147,7 +1135,7 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    agent = configure_guest(dispatch, tool="codex")
+    configure_guest(dispatch, tool="codex")
     git(dispatch.worktree, "switch", "--detach")
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
     options = {"mode": "review", "commit": commit, "account": "codex-g"}
@@ -1167,9 +1155,7 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     container = member["container"]
     assert "CODEX_HOME=/member/account" in member["argv"]
     assert {mount["Destination"]: mount["RW"] for mount in member["mounts"]} == {"/member/account": True}
-    reading = last_reading(dispatch.home, agent)
-    assert reading is not None
-    assert reading.rows[0].used == "12%"
+    assert not (dispatch.home / ".legion/temp/limits").exists()
     source.write_bytes(b"next turn")
     second_brief = dispatch.temp / "second-brief.md"
     second_brief.write_bytes(b"Read review.txt in LEGION_INBOX.")

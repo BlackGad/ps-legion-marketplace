@@ -40,7 +40,6 @@ class LimitRow(BaseModel):
     resets: str = "unknown"
     status: str = "unknown"
     reset_at: ResetTime | None = None
-    last_seen_left: str | None = None
     limit_id: str | None = None
     window_role: Literal["primary", "secondary"] | None = None
     window_minutes: int | None = None
@@ -56,7 +55,7 @@ class LimitRow(BaseModel):
 class LimitSnapshot(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    state: Literal["current", "historical", "unknown"]
+    state: Literal["current", "unknown"]
     observed_at: FiniteFloat | None = None
     rows: list[LimitRow]
     reset_at: ResetTime | None = None

@@ -251,7 +251,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     _add_takeover_tools(server, home)
 
     @server.tool(
-        description="Read quota metadata and running member counts for named accounts. Show saved history when a check fails.",
+        description="Check quota live for named accounts and show running member counts. Each call returns that call's reading, or unknown with the reason.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True),
     )
     async def limits(accounts: list[str]) -> list[AccountLimits]:
