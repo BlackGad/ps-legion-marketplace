@@ -2,6 +2,12 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Sequence
+from contextlib import suppress
+from datetime import (
+    UTC,
+    datetime,
+    timedelta,
+)
 from functools import partial
 from pathlib import Path
 from typing import Optional
@@ -19,7 +25,6 @@ from legion.services.limits._models import (
     LimitRow,
     LimitSnapshot,
     limit_reached_line,
-    reset_label,
 )
 from legion.services.limits._backoff import (
     matches_account_binding,
@@ -177,13 +182,24 @@ def check_account(
 COLUMNS = ["Account", "Tool", "Running", "Window", "Left", "Resets at", "Status"]
 
 
+def _table_reset(reset_at: datetime) -> str:
+    utc = reset_at.astimezone(UTC)
+    minute = utc.replace(second=0, microsecond=0)
+    if utc.second >= 30:
+        # The last representable minute cannot round up.
+        with suppress(OverflowError):
+            minute += timedelta(minutes=1)
+    return minute.replace(tzinfo=None).isoformat(sep=" ", timespec="minutes") + " UTC"
+
+
 def row_display(reading: LimitSnapshot, row: LimitRow) -> tuple[str, str, str]:
-    left, resets, status = row.left, row.resets, row.status
+    resets = _table_reset(row.reset_at) if row.reset_at is not None else row.resets
+    status = row.status
     if reading.reset_at is not None:
-        status = f"out until {reset_label(reading.reset_at)}"
+        status = f"out until {_table_reset(reading.reset_at)}"
     if reading.reason:
         status = reading.reason if status == "-" else f"{status} · {reading.reason}"
-    return left, resets, status
+    return row.left, resets, status
 
 
 def report_lines(reports: list[AccountLimits]) -> list[str]:
