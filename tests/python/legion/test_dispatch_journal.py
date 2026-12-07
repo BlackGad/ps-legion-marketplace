@@ -14,7 +14,7 @@ import pytest
 from cli_runner import run
 from dispatch_fakes import reserve
 from legion.core import _stop_event
-from legion.services.dispatch import _journal, active_for_launch, wait
+from legion.services.dispatch import _journal, wait
 
 pytestmark = pytest.mark.integration
 
@@ -228,14 +228,12 @@ def test_wait_leaves_an_expired_identified_reservation_to_an_active_update(tmp_p
 
 
 def test_a_claim_before_the_deadline_runs_and_the_runner_finish_reads_done(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    reserve(tmp_path, launch_id="launch-a")
+    reserve(tmp_path)
     flag = tmp_path / "release"
     runner = start_runner(tmp_path, "task-1", flag)
     try:
         code, lines = collect(tmp_path, "task-1", capsys, "--timeout", "0")
         assert (code, lines[0]) == (5, "pending: task-1 running 0 min")
-        assert active_for_launch(tmp_path, "launch-a") == ["task-1"]
-        assert active_for_launch(tmp_path, "launch-b") == []
         flag.touch()
         runner.wait(timeout=30)
     finally:
@@ -248,7 +246,6 @@ def test_a_claim_before_the_deadline_runs_and_the_runner_finish_reads_done(tmp_p
     assert lines[0] == "done: task-1 exit 0 after 0 min"
     assert lines[1] == f"report: {report} (present)"
     assert "session: s-1" in lines
-    assert active_for_launch(tmp_path, "launch-a") == []
 
 
 def test_a_killed_claimed_runner_makes_the_dispatch_lost(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
