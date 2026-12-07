@@ -296,7 +296,7 @@ def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) 
     if conflict := _journal.worktree_conflict(home, key, request.mode):
         id, state = conflict
         if state in ("pending", "cleanup"):
-            raise _RefusalError(f"{request.worktree} has unsettled remote dispatch {id}")
+            raise _RefusalError(f"{request.worktree} has unsettled dispatch {id}")
         if state in ("lost", "stopped"):
             raise _RefusalError(f"{request.worktree} is retired after {state} dispatch {id}; recover in a fresh worktree")
         raise _RefusalError(f"{request.worktree} has active dispatch {id}")
@@ -328,7 +328,7 @@ def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _Rem
     if fallback not in (report, stdout, last) or any("\0" in arg for arg in plan.args):
         raise _RefusalError("invalid dispatch plan")
     streams: dict[str, str] = {}
-    if isinstance(guest, _RemoteRun):
+    if guest is not None:
         streams = _exchange.stream_destinations(str(log), stdout_fallback=str(fallback) if fallback == stdout else None)
     outputs = (report, stdout, log, fallback, *(Path(path) for path in streams))
     for path in dict.fromkeys((request.brief, *outputs)):
@@ -462,9 +462,11 @@ def _reserve_and_spawn(
     commit = _check_worktree(home, request, key, contained=container is not None)
     remote = guest if isinstance(guest, _RemoteRun) else None
     folder = None
-    if remote is None:
-        folder = _account_folder(home, agent) if container is None else guest_account(home, agent, request.repo, request.worktree)
-        if busy := _journal.account_dispatch(home, agent.id, folder, contained_only=container is None):
+    if container is not None:
+        folder = guest_account(home, agent, request.repo, request.worktree)
+    elif remote is None:
+        folder = _account_folder(home, agent)
+        if busy := _journal.account_dispatch(home, agent.id, folder, contained_only=True):
             raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
     captured = None
     if guest is not None:
@@ -477,15 +479,24 @@ def _reserve_and_spawn(
         assert captured is not None
         assert isinstance(guest, GuestPaths)
         assert folder is not None
+        if request.resume:
+            prior = _journal.get(home, request.resume)
+            previous = json.loads(prior["launch"]) if prior is not None else {}
+            if (
+                previous.get("engine") != container.engine
+                or previous.get("endpoint") != container.endpoint
+                or previous.get("warm_key") != warm_key(request.repo, folder, previous["tag"], previous["image"])
+            ):
+                raise _RefusalError(f"cannot resume {request.resume}; the Contained placement changed")
         launch.update(
             image=container.image,
             tag=container.tag,
             ref=captured.ref,
-            stdin=plan.stdin,
+            stdin=plan.stdin == "brief",
+            remote="pending",
             container_owner=uuid4().hex,
             run_token=guest.token,
             warm_key=warm_key(request.repo, folder, container.tag, container.image),
-            idle_seconds=project.contained_idle_seconds,
             docker=str(container.docker),
             devcontainer=str(container.devcontainer),
             endpoint=container.endpoint,
@@ -503,6 +514,8 @@ def _reserve_and_spawn(
             raise _RefusalError("the account changed during admission; dispatch again")
         if remote is not None and workers.worker_identity(home, agent) != remote.identity:
             raise _RefusalError("the account changed during admission; dispatch again")
+        if container is not None and (reset := _journal.saved_block(home, bound_account, request.model)):
+            raise _RefusalError(limit_reached_line(agent.id, reset))
         if limits is not None and limits.reset_at is not None:
             raise _RefusalError(limit_reached_line(agent.id, limits.reset_at))
         _journal.reserve(
@@ -585,13 +598,11 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
         return _journal.close_dispatch(home, id)
 
 
-def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contained.Container:
+def _preflight_contained(home: Path, request: Request, agent: Agent, bound_account: list[str | None]) -> _contained.Container:
+    if reset := _journal.saved_block(home, bound_account, request.model):
+        raise _RefusalError(limit_reached_line(agent.id, reset))
     recipe = approved_toolchain(request.repo, home, request.worktree)
-    folder = guest_account(home, agent, request.repo, request.worktree)
-    if busy := _journal.account_dispatch(home, agent.id, folder):
-        _journal.reconcile(home, dispatch_id=busy)
-        if _journal.account_dispatch(home, agent.id, folder):
-            raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
+    guest_account(home, agent, request.repo, request.worktree)
     return _contained.preflight(recipe=recipe, previous=partial(_journal.verified_image, home))
 
 
@@ -713,7 +724,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                     limits = check_account(home, agent, model=request.model)
                 elif agent.worker is None:
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
-                    container = _preflight_contained(home, request, agent)
+                    container = _preflight_contained(home, request, agent, bound_account)
                 snapshot = staged.enter_context(_attachments.stage(home, request.repo, request.worktree, request.attachments, progress=copy_progress))
             except (
                 DispatchError,

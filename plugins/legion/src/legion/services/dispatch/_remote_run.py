@@ -1,19 +1,13 @@
 # Host-side SSH exchange for a worker run.
 
-import re
 import subprocess
 import sys
-import tarfile
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
-from threading import Event, Timer
 from typing import IO, Literal
 
 from legion.core import _exchange_archive
-from legion.core._run import hidden_creation_flags
 from legion.core._settings_models import Agent
 from legion.services import workers
 from legion.services.dispatch import _exchange
@@ -22,18 +16,6 @@ from legion.services.limits.limit_probes import Measurement, ProbeError, probe_s
 from legion.services.workers._setup import _refusal
 
 _PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
-# One header and at most one padding block per named member, then the end marker and record padding.
-_RESULT_WIRE_LIMIT = sum(_exchange_archive.RESULT_LIMITS.values()) + tarfile.BLOCKSIZE * (2 * len(_exchange_archive.RESULT_LIMITS) + 2) + tarfile.RECORDSIZE
-# Each invalid source byte can become a three-byte replacement character.
-_PROGRESS_TEXT_LIMIT = 3 * _exchange_archive.PROGRESS_BYTES
-_PROGRESS_WIRE_LIMIT = _PROGRESS_TEXT_LIMIT + len(b"skipped 18446744073709551615 bytes\n")
-
-
-def _ssh_diagnostic(stderr: IO[bytes]) -> bytes:
-    prefix = stderr.read(4096)
-    while stderr.read(65536):
-        pass
-    return prefix
 
 
 def probe_account(worker: str, identity: str, agent: Agent, cwd: Path, deadline: float) -> Measurement:
@@ -89,12 +71,10 @@ class RemoteRun:
 
     def state(self, *, deadline: float | None = None) -> str:
         reply = self._call("state", deadline=deadline).rstrip(b"\r\n")
-        if reply not in {b"absent", b"staged", b"finished", b"unknown"} and not re.fullmatch(rb"running [0-9]{1,32}", reply):
-            raise CollectError(f"worker {self.worker}: invalid state reply.")
-        return reply.decode("ascii")
+        return _exchange.read_state(reply, f"worker {self.worker}")
 
     def result(self, archive: IO[bytes]) -> None:
-        self._download("result", archive, limit=_RESULT_WIRE_LIMIT, timeout=900, label="result archive")
+        self._download("result", archive, limit=_exchange.RESULT_WIRE_LIMIT, timeout=900, label="result archive")
 
     def _download(self, verb: str, destination: IO[bytes], *, limit: int, timeout: float, label: str) -> None:
         try:
@@ -104,7 +84,7 @@ class RemoteRun:
         if verb == "result":
             print(f"Receiving result from worker {self.worker}...", file=sys.stderr, flush=True)
         try:
-            code, diagnostic = self._receive(call, destination, limit=limit, timeout=timeout, label=label)
+            code, diagnostic = _exchange.receive_bytes(call.command, call.environment, destination, limit=limit, timeout=timeout, label=f"worker {self.worker}: {label}")
         except (OSError, subprocess.TimeoutExpired):
             raise self._unreachable() from None
         if workers.classify(code, diagnostic):
@@ -112,50 +92,6 @@ class RemoteRun:
         if code:
             destination.seek(0)
             raise CollectError(_refusal(self.worker, destination.read(512)))
-
-    def _receive(self, call: workers.Call, destination: IO[bytes], *, limit: int, timeout: float, label: str) -> tuple[int, bytes]:
-        with (
-            subprocess.Popen(
-                call.command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=call.environment,
-                creationflags=hidden_creation_flags(),
-            ) as process,
-            ThreadPoolExecutor(max_workers=1) as executor,
-        ):
-            assert process.stdout is not None
-            assert process.stderr is not None
-            timed_out = Event()
-
-            def kill() -> None:
-                with suppress(OSError):
-                    process.kill()
-
-            def expire() -> None:
-                timed_out.set()
-                kill()
-
-            timer = Timer(timeout, expire)
-            timer.start()
-            try:
-                diagnostic = executor.submit(_ssh_diagnostic, process.stderr)
-                remaining = limit
-                while chunk := process.stdout.read(min(remaining + 1, 65536)):
-                    if len(chunk) > remaining:
-                        raise CollectError(f"worker {self.worker}: {label} exceeds the transfer limit")
-                    destination.write(chunk)
-                    remaining -= len(chunk)
-                code = process.wait()
-                stderr = diagnostic.result()
-                if timed_out.is_set():
-                    raise self._unreachable()
-                return code, stderr
-            finally:
-                timer.cancel()
-                kill()
-                process.stdout.close()
 
     def stop(self) -> Literal["sealed", "unknown"]:
         reply = self._call("stop", timeout=45).rstrip(b"\r\n")
@@ -171,9 +107,5 @@ class RemoteRun:
 
     def progress(self) -> str:
         reply = BytesIO()
-        self._download("progress", reply, limit=_PROGRESS_WIRE_LIMIT, timeout=30, label="progress reply")
-        data = reply.getvalue()
-        header, newline, body = data.partition(b"\n")
-        if not newline or not re.fullmatch(rb"skipped [0-9]{1,20} bytes", header) or len(body) > _PROGRESS_TEXT_LIMIT:
-            raise CollectError(f"worker {self.worker}: invalid progress reply.")
-        return data.decode("utf-8", errors="replace")
+        self._download("progress", reply, limit=_exchange.PROGRESS_WIRE_LIMIT, timeout=30, label="progress reply")
+        return _exchange.read_progress(reply.getvalue(), f"worker {self.worker}")

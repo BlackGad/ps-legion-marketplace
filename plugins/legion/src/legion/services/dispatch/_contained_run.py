@@ -1,40 +1,26 @@
-# Stage private inputs and run a member only after checking the actual container.
+# Docker transport for one named run, with a host-side writer barrier.
 
 import json
 import os
-import stat
+import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
-from collections.abc import Iterator
-from contextlib import (
-    AbstractContextManager,
-    contextmanager,
-    nullcontext,
-)
 from dataclasses import dataclass
+from functools import partial
+from io import BytesIO
 from pathlib import Path, PurePosixPath
-from typing import IO, TypedDict
+from typing import IO, Literal
 
+import psutil
 from filelock import Timeout
 
 from legion.core import _home, _stop_event
-from legion.core._attachment_inbox import DELIVERY_FAILED
+from legion.core._atomic_write import atomic_write, atomic_write_bytes
 from legion.core._detach import DetachError, spawn_detached
-from legion.core._exchange_archive import (
-    INPUT_PACK,
-    MAX_REPORT_BYTES,
-    RESULT_BUNDLE,
-    RESULT_LIMITS,
-    RESULT_REPORTS,
-    RESULT_REF,
-    result_bundle_args,
-)
-from legion.core._run import _native_command, hidden_creation_flags
+from legion.core._settings_models import Agent
 from legion.services.dispatch import (
-    _attachments,
     _contained,
     _contained_git,
     _exchange,
@@ -42,17 +28,19 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._contained import GUEST_USER
 from legion.services.dispatch._contained_engine import (
+    CONTAINER_ID,
     GUEST_ACCOUNT,
     GUEST_TOOLS,
-    AccountMount,
-    GuestPaths,
-    Owner,
-    RecordedLaunch,
     UP_RESULT,
     UP_SECONDS,
+    AccountMount,
+    Owner,
+    RecordedLaunch,
+    run_folder,
     verify,
     warm_key,
 )
+from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch._security import SecurityError
 from legion.services.limits.limit_probes import (
     CLEANUP_SECONDS,
@@ -62,178 +50,217 @@ from legion.services.limits.limit_probes import (
 )
 
 GUEST_HELPER = "/opt/legion/guest.py"
-# Allow for the engine check, the timed startup and process teardown.
+GUEST_PYTHON = "/opt/legion/uv/bin/python"
 UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
 
 
-class RecordedRequest(TypedDict):
-    repo: str
-    worktree: str
-    temp: str
-    brief: str
-    tool: str
-    report: str
-    stdout: str
-    fallback: str
+@dataclass(frozen=True)
+class ContainedRun:
+    home: Path
+    dispatch_id: str
 
+    location = "the Contained container"
+    cleanup_label = "Docker cleanup"
+    worker_identity = None
 
-def _copy_brief(source: Path, source_root: Path, destination: Path, destination_root: Path) -> None:
-    for path, root in ((source, source_root), (destination, destination_root)):
-        if not _home.owner_path_safe(path, root):
-            raise SecurityError(_home.link_refusal(path))
-    info = source.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_REPORT_BYTES:
-        raise SecurityError("the Contained brief is not a bounded regular file")
-    with source.open("rb") as incoming:
-        if not os.path.samestat(info, os.fstat(incoming.fileno())):
-            raise SecurityError("the Contained brief changed while opening it")
-        data = incoming.read(MAX_REPORT_BYTES + 1)
-    if len(data) > MAX_REPORT_BYTES:
-        raise SecurityError("the Contained brief is too large")
-    with destination.open("xb") as outgoing:
-        outgoing.write(data)
+    def _record(self) -> tuple[RecordedLaunch, Owner, str | None]:
+        row = _journal.get(self.home, self.dispatch_id)
+        if row is None:
+            raise CollectError(f"unknown dispatch {self.dispatch_id}")
+        launch = json.loads(row["launch"])
+        return launch, Owner.from_launch(launch), launch.get("container_id") if launch.get("container_pending") else None
 
+    @property
+    def _scratch(self) -> Path:
+        launch, _, _ = self._record()
+        return run_folder(self.home, launch)
 
-@dataclass
-class Guest:
-    owner: Owner
-    id: str
-    exchange: _contained_git.Exchange
-    target: _contained_git.Target
-    brief: Path
-    paths: GuestPaths
-    inbox: Path | None
-    reusable: bool = False
+    def prepare(self, repo: Path, folder: Path, tool: str) -> None:
+        launch, owner, _ = self._record()
+        if warm_key(repo, folder, launch["tag"], launch["image"]) != launch["warm_key"]:
+            raise SecurityError("the Contained repository or account folder changed during admission")
+        root = self._scratch
+        root.mkdir(mode=0o700)
+        (root / "workspace").mkdir()
+        (root / "docker-config").mkdir()
+        mount = AccountMount(folder)
+        _render(root, launch["image"], mount)
+        reused = _reuse(self.home, self.dispatch_id, launch, repo, mount)
+        if reused:
+            owner, container = reused
+            _docker(owner, "start", container)
+        else:
+            try:
+                container = _start(self.home, self.dispatch_id, root)
+            except (DetachError, OSError, SecurityError, ValueError):
+                _journal.cancel_container_start(self.home, self.dispatch_id)
+                raise
+        verify(owner, container, launch["image"], mount, warm=launch["warm_key"])
+        _check_tool(owner, container, tool)
+        if not _journal.record_container(self.home, self.dispatch_id, container):
+            raise SecurityError("the runner no longer holds the Contained dispatch")
 
-    def probe(self, tool: str, deadline: float) -> Measurement:
-        directory = PurePosixPath("/")
-        account_variable = "CLAUDE_CONFIG_DIR" if tool == "claude" else "CODEX_HOME"
-        environment = probe_environment(directory) | {
+    def _destination(self) -> tuple[RecordedLaunch, Owner, str]:
+        launch, owner, container = self._record()
+        if container is None or not CONTAINER_ID.fullmatch(container):
+            raise CollectError("the Contained run has no verified container")
+        self._check_engine(owner)
+        return launch, owner, container
+
+    @staticmethod
+    def _check_engine(owner: Owner) -> None:
+        try:
+            owner.require_engine()
+        except (OSError, SecurityError) as error:
+            raise CollectError(str(error), exit_code=4) from None
+
+    @staticmethod
+    def _helper(owner: Owner, container: str, action: str, token: str, *args: str, user: str = GUEST_USER, interactive: bool = False) -> list[str]:
+        flags = ["--interactive"] if interactive else []
+        return owner.docker_command("exec", *flags, "--user", user, container, GUEST_PYTHON, "-I", "-B", GUEST_HELPER, action, token, *args)
+
+    def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement:
+        launch, owner, container = self._destination()
+        account_variable = "CLAUDE_CONFIG_DIR" if agent.tool == "claude" else "CODEX_HOME"
+        environment = probe_environment(PurePosixPath("/")) | {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
             "HOME": "/home/member",
             account_variable: GUEST_ACCOUNT,
         }
         cutoff = time.time() + (deadline - time.monotonic()) - CLEANUP_SECONDS
-        command = self.owner.docker_command(
+        command = owner.docker_command(
             "exec",
             "--interactive",
             "--user",
             GUEST_USER,
             "--workdir",
-            str(directory),
-            self.id,
+            "/",
+            container,
             "/usr/bin/env",
             "-i",
             *(f"{key}={value}" for key, value in environment.items()),
-            "python3",
+            GUEST_PYTHON,
             "-I",
+            "-B",
             GUEST_HELPER,
             "probe",
-            self.paths.token,
+            launch["run_token"],
             str(cutoff),
-            GUEST_TOOLS[tool],
+            GUEST_TOOLS[agent.tool],
         )
-        return probe_stdio(tool, command, self.owner.environment(), self.exchange.root, deadline, wait_for_exit=True)
+        return probe_stdio(agent.tool, command, owner.environment(), cwd, deadline, wait_for_exit=True)
 
-    def command(self, tool: str, args: list[str]) -> list[str]:
-        account_variable = "CLAUDE_CONFIG_DIR" if tool == "claude" else "CODEX_HOME"
-        environment = {
-            "HOME": "/home/member",
-            "LEGION_ROLE": "member",
-            "LEGION_PRIVATE_CHECKOUT": "1",
-            "TZ": "UTC",
-            "LEGION_TASK": self.paths.brief,
-            "LEGION_HOME": "/home/member",
-            "UV_PROJECT_ENVIRONMENT": "/home/member/.legion-venv",
-            account_variable: GUEST_ACCOUNT,
-        }
-        if self.inbox is not None:
-            environment["LEGION_INBOX"] = self.paths.inbox
-        flags = [flag for name, value in environment.items() for flag in ("--env", f"{name}={value}")]
-        command = self.owner.docker_command("exec", "--interactive", "--user", GUEST_USER, "--workdir", "/work", *flags, self.id)
-        return [*command, "python3", "-I", GUEST_HELPER, "member", self.paths.token, self.target.commit, *_contained_git.author(self.target), GUEST_TOOLS[tool], *args]
+    def stage(self, home: Path, commit: str, launch_id: str, archive: IO[bytes]) -> None:
+        launch, owner, container = self._destination()
+        command = self._helper(owner, container, "stage", launch["run_token"], user="root", interactive=True)
+        inputs = "attachments" if launch.get("attachment_directory") else "inputs"
+        deadline = _exchange.send_archive(home, launch_id, command, archive, environment=owner.environment(), label=f"{inputs} to the Contained member")
+        row = _journal.get(home, self.dispatch_id)
+        assert row is not None
+        request = json.loads(row["request"])
+        target = _contained_git.Target(Path(request["worktree"]), commit, launch["ref"])
+        command = self._helper(owner, container, "checkout", launch["run_token"], commit, *_contained_git.author(target))
+        with tempfile.TemporaryFile(dir=self._scratch) as empty:
+            _exchange.send_archive(home, launch_id, command, empty, environment=owner.environment(), label="the Contained checkout plan", finish_seconds=deadline - time.monotonic())
 
-    def stdin(self, plan: str) -> AbstractContextManager[IO[bytes] | int]:
-        return self.brief.open("rb") if plan == "brief" else nullcontext(subprocess.DEVNULL)
+    def _call(self, action: str, *args: str, timeout: float = 30, user: str = GUEST_USER) -> bytes:
+        launch, owner, container = self._destination()
+        reply = BytesIO()
+        command = self._helper(owner, container, action, launch["run_token"], *args, user=user)
+        self._receive(owner, command, reply, limit=_exchange.PROGRESS_WIRE_LIMIT if action == "progress" else 512, timeout=timeout)
+        return reply.getvalue()
 
-    def bundle_result(self) -> bool:
-        command = self.owner.docker_command("exec", "--user", GUEST_USER, self.id, "git", "-C", self.paths.repo)
-        env = self.owner.environment()
-        tip = _contained.run([*command, "rev-parse", "--verify", f"{RESULT_REF}^{{commit}}"], env=env)
-        if tip.exit_code:
-            raise SecurityError("the Contained build could not read the legion-result commit")
-        if tip.output.strip() == self.target.commit:
-            print("Contained build has no changes to import.", file=sys.stderr, flush=True)
-            return False
-        print("Packaging the Contained build result...", file=sys.stderr, flush=True)
-        destination = f"{self.paths.out}/{RESULT_BUNDLE}"
-        result = _contained.run([*command, *result_bundle_args(self.target.commit, destination)], env=env)
-        if result.exit_code:
-            raise SecurityError("the Contained build could not create its Git bundle")
-        return True
-
-    def helper(self, action: str, *args: str, user: str = GUEST_USER, interactive: bool = False) -> list[str]:
-        flags = ["--interactive"] if interactive else []
-        return self.owner.docker_command("exec", *flags, "--user", user, self.id, "python3", "-I", GUEST_HELPER, action, self.paths.token, *args)
-
-    def stage(self, home: Path, launch_id: str) -> None:
-        print("Preparing the private Contained checkout...", file=sys.stderr, flush=True)
-        objects = self.exchange.root / INPUT_PACK
-        _exchange.pack_objects(self.target, objects)
-        command = self.helper("stage", user="root", interactive=True)
-        directory = self.inbox.parent if self.inbox is not None else self.exchange.root
-        label = "attachments to the Contained member" if self.inbox is not None else "inputs to the Contained member"
+    def _receive(self, owner: Owner, command: list[str], output: IO[bytes], *, limit: int, timeout: float) -> None:
         try:
-            # Keep attachment-bearing bytes beside the private host inbox for the duration of this transfer.
-            with tempfile.TemporaryFile(dir=directory) as archive:
-                _exchange.pack(home, archive, self.brief, objects, inbox=self.inbox)
-                _exchange.send_archive(home, launch_id, command, archive, environment=self.owner.environment(), label=label)
-        except _exchange.AttachmentTransferStoppedError:
-            raise
-        except (OSError, tarfile.TarError, _attachments.AttachmentError):
-            if self.inbox is None:
-                raise SecurityError("the Contained exchange failed") from None
-            raise _attachments.AttachmentError(DELIVERY_FAILED) from None
+            code, detail = _exchange.receive_bytes(command, owner.environment(), output, limit=limit, timeout=timeout, label="the Contained reply")
+        except (OSError, subprocess.TimeoutExpired):
+            raise CollectError("the Contained exchange did not finish; try again later", exit_code=4) from None
+        if code:
+            if detail:
+                print(" ".join(detail.decode("utf-8", "replace").split())[-300:], file=sys.stderr, flush=True)
+            raise CollectError("the Contained exchange failed")
 
-    @contextmanager
-    def receive(self, bundle: bool, *, clean: bool) -> Iterator[_exchange.Result]:
-        limits = {name: RESULT_LIMITS[name] for name in RESULT_REPORTS}
-        if bundle:
-            limits[RESULT_BUNDLE] = RESULT_LIMITS[RESULT_BUNDLE]
-        with tempfile.TemporaryFile(dir=self.exchange.root) as archive:
-            self.transfer(self.helper("collect", *limits), stdout=archive)
-            if clean:
-                self.transfer(self.helper("cleanup"))
-                self.transfer(self.helper("discard", user="root"))
-            # Treat the archive as guest data and open it only after Docker has stopped its writers.
-            self.stop()
-            archive.seek(0)
-            with _exchange.read_result(self.exchange.root / "result", archive, limits=limits) as result:
-                yield result
+    def start(self, account: str) -> None:
+        row = _journal.get(self.home, self.dispatch_id)
+        assert row is not None
+        self._call("start", json.loads(row["request"])["tool"])
 
-    def transfer(self, command: list[str], *, stdout: IO[bytes] | int = subprocess.DEVNULL) -> None:
+    def state(self, *, deadline: float | None = None) -> str:
+        if (self._scratch / "result.tar").is_file():
+            return "finished"
+        if self._record()[2] is None:
+            return "absent"
+        timeout = 30 if deadline is None else min(30, max(0.001, deadline - time.monotonic()))
+        return _exchange.read_state(self._call("state", timeout=timeout), self.location)
+
+    def stop(self) -> Literal["sealed", "unknown"]:
+        if not self._record()[2]:
+            return "unknown"
+        if self.state() == "finished":
+            return "sealed"
+        if self._call("stop", timeout=45).strip() == b"sealed":
+            return "sealed"
+        _, owner, container = self._destination()
+        self._stop_container(owner, container)
+        return "unknown"
+
+    def _stop_container(self, owner: Owner, container: str) -> None:
+        # A missing stop reply is recoverable by inspecting the same ID on the recorded engine.
         try:
-            result = subprocess.run(
-                _native_command(command[0], command[1:]),
-                env=self.owner.environment(),
-                stdin=subprocess.DEVNULL,
-                stdout=stdout,
-                stderr=subprocess.PIPE,
-                creationflags=hidden_creation_flags(),
-                timeout=_contained.CHECK_SECONDS,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            raise SecurityError("the Contained exchange did not finish") from None
-        if result.returncode:
-            detail = " ".join(result.stderr.decode("utf-8", "replace").split())[-300:]
-            print(detail, file=sys.stderr, flush=True)
-            raise SecurityError("the Contained exchange failed")
+            if owner.running(container):
+                _contained.run(owner.docker_command("stop", "--time", "0", container), env=owner.environment())
+                if owner.running(container):
+                    raise SecurityError("Docker could not stop the Contained container")
+        except (OSError, SecurityError) as error:
+            raise CollectError(str(error), exit_code=4) from None
 
-    def stop(self) -> None:
-        command = self.owner.docker_command("stop", "--time", "0", self.id)
-        if _contained.run(command, env=self.owner.environment()).exit_code:
-            raise SecurityError("Docker could not stop the Contained container")
+    def result(self, archive: IO[bytes]) -> None:
+        scratch = self._scratch
+        spool = scratch / "result.tar"
+        barrier = scratch / "writers-stopped"
+        if not spool.is_file():
+            launch, owner, container = self._destination()
+            command = self._helper(owner, container, "result", launch["run_token"])
+            print("Receiving the Contained result...", file=sys.stderr, flush=True)
+            atomic_write(spool, partial(self._receive, owner, command, limit=_exchange.RESULT_WIRE_LIMIT, timeout=900))
+        if not barrier.is_file():
+            _, owner, container = self._destination()
+            self._stop_container(owner, container)
+            atomic_write_bytes(barrier, b"stopped\n")
+        with spool.open("rb") as source:
+            shutil.copyfileobj(source, archive)
+
+    def discard(self) -> None:
+        _, owner, container = self._record()
+        scratch = self._scratch
+        try:
+            with owner.lock(self.home, timeout=5):
+                if container and (scratch / "writers-stopped").is_file():
+                    try:
+                        self._stop_container(owner, container)
+                        _docker(owner, "start", container)
+                        self._call("discard")
+                        self._call("discard", user="root")
+                        self._stop_container(owner, container)
+                        _journal.leave_idle(self.home, self.dispatch_id)
+                    except (OSError, SecurityError, CollectError):
+                        _journal.remove_owned_container(self.home, self.dispatch_id, owner)
+                else:
+                    _journal.remove_owned_container(self.home, self.dispatch_id, owner)
+            _exchange.remove_scratch(scratch, scratch.parent)
+        except (OSError, SecurityError, Timeout) as error:
+            raise CollectError("Docker has not confirmed Contained cleanup; try again later", exit_code=4) from error
+
+    def progress(self) -> str:
+        if (self._scratch / "writers-stopped").is_file():
+            raise CollectError("the Contained run has stopped; collect its output tails")
+        return _exchange.read_progress(self._call("progress"), self.location)
+
+
+def _docker(owner: Owner, action: str, container: str) -> None:
+    owner.require_engine()
+    if _contained.run(owner.docker_command(action, container), env=owner.environment()).exit_code:
+        raise SecurityError(f"Docker could not {action} the Contained container")
 
 
 def _render(root: Path, image: str, mount: AccountMount) -> None:
@@ -274,71 +301,14 @@ def _start(home: Path, id: str, root: Path) -> str:
 
 def _check_tool(owner: Owner, container_id: str, tool: str) -> None:
     # Check the actual uid and the image's stock tool without running the tool.
-    check = 'uid=$(id -u) && test "$uid" -gt 0 || exit 1; for tool in "$@"; do test -x "$tool" || exit 1; done'
+    check = 'test "$(id -u)" = 1000 || exit 1; for tool in "$@"; do test -x "$tool" || exit 1; done'
     command = owner.docker_command("exec", "--user", GUEST_USER, container_id, "/bin/sh", "-c", check, "sh", *GUEST_TOOLS.values())
     if _contained.run(command, env=owner.environment()).exit_code:
         raise SecurityError(f"the Contained image cannot run {tool} as its non-root member")
 
 
-@contextmanager
-def ready(home: Path, id: str, request: RecordedRequest, launch: RecordedLaunch, account: Path) -> Iterator[Guest]:
-    owner = Owner.from_launch(launch)
-    target = _contained_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
-    paths = GuestPaths(launch["run_token"])
-    repo = Path(request["repo"])
-    inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))
-    if warm_key(repo, account, launch["tag"], launch["image"]) != launch["warm_key"]:
-        raise SecurityError("the Contained repository or account folder changed during admission")
-    root = Path(request["temp"]) / f"contained-{owner.token}"
-    exchange = _contained_git.staging(target, root)
-    (root / "workspace").mkdir()
-    (root / "docker-config").mkdir()
-    brief = root / "brief.md"
-    _copy_brief(Path(request["brief"]), target.worktree, brief, root)
-    mount = AccountMount(account)
-    _render(root, launch["image"], mount)
-    parked = False
-    try:
-        reused = _reuse(home, id, launch, repo, mount)
-        if reused:
-            owner, container_id = reused
-            if _contained.run(owner.docker_command("start", container_id), env=owner.environment()).exit_code:
-                raise SecurityError("Docker could not start the idle Contained container")
-        else:
-            try:
-                container_id = _start(home, id, root)
-            except (DetachError, OSError, SecurityError, ValueError):
-                _journal.cancel_container_start(home, id)
-                raise
-            if not _journal.record_container(home, id, container_id):
-                raise SecurityError("the runner no longer holds the Contained dispatch")
-        verify(owner, container_id, launch["image"], mount, warm=launch["warm_key"])
-        _check_tool(owner, container_id, request["tool"])
-        guest = Guest(owner, container_id, exchange, target, brief, paths, inbox)
-        guest.stage(home, launch["launch_id"])
-        yield guest
-        if guest.reusable and not _stop_event.stop_raised(home, launch_id=launch["launch_id"]):
-            spawn_detached(
-                [sys.executable, "-I", "-B", "-m", "legion.services.dispatch._contained_up", str(home), id, "idle"],
-                cwd=home.parent,
-                stdin=None,
-                stdout=None,
-                stderr=None,
-                environment=os.environ,
-            )
-            if not _stop_event.stop_raised(home, launch_id=launch["launch_id"]):
-                _journal.leave_idle(home, id, owner, launch["idle_seconds"])
-                parked = True
-    finally:
-        if not parked:
-            try:
-                _journal.remove_container(home, id, owner)
-            except (OSError, SecurityError, Timeout) as error:
-                raise SecurityError("the guest account stays reserved until Docker confirms removal of the Contained container") from error
-
-
 def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, mount: AccountMount) -> tuple[Owner, str] | None:
-    row = _journal.idle_container(home, repo, mount.source)
+    row = _journal.idle_container(home, repo, mount.source, engine=launch["engine"], endpoint=launch["endpoint"])
     if row is None:
         return None
     previous = json.loads(row["launch"])
@@ -346,21 +316,22 @@ def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, mount: Accou
     try:
         with owner.lock(home, timeout=5):
             current = _journal.get(home, row["id"])
-            deadline = json.loads(current["launch"]).get("container_idle") if current is not None else None
-            if deadline is None:
+            idle = json.loads(current["launch"]).get("container_idle") if current is not None else None
+            if idle is None:
                 return None
             docker = _home.resolve_directory(Path(launch["docker"]))
             compatible = _home.same_path(_home.resolve_directory(owner.docker), docker) and all(previous[key] == launch[key] for key in ("warm_key", "engine", "endpoint"))
-            if deadline > time.time() and compatible:
-                container_id = previous["container_id"]
+            if compatible and abs(idle - psutil.boot_time()) < 2:
+                container = previous["container_id"]
                 try:
-                    verify(owner, container_id, launch["image"], mount, warm=launch["warm_key"], running=False)
+                    verify(owner, container, launch["image"], mount, warm=launch["warm_key"], running=False)
                 except SecurityError:
                     pass
                 else:
-                    if _journal.claim_idle_container(home, row["id"], id, owner, container_id):
-                        return owner, container_id
+                    if _journal.claim_idle_container(home, row["id"], id, owner):
+                        return owner, container
+            _journal.remove_idle_container(home, row["id"], owner)
     except Timeout:
-        raise SecurityError("the idle Contained container is being stopped; dispatch again") from None
-    _journal.stop_idle_container(home, row["id"])
+        # A concurrent dispatch or owner command has this container. Start a separate one.
+        pass
     return None

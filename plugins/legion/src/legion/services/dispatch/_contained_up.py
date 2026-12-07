@@ -2,13 +2,11 @@
 
 import json
 import sys
-import threading
-import time
 from pathlib import Path
 
 from filelock import Timeout
 
-from legion.core import _home, _stop_event
+from legion.core import _stop_event
 from legion.core._atomic_write import atomic_write_bytes
 from legion.services.dispatch import _contained, _journal
 from legion.services.dispatch._contained_engine import (
@@ -17,6 +15,7 @@ from legion.services.dispatch._contained_engine import (
     UP_SECONDS,
     WARM_LABEL,
     Owner,
+    run_folder,
 )
 from legion.services.dispatch._security import SecurityError
 
@@ -25,11 +24,9 @@ def up(home: Path, id: str) -> None:
     row = _journal.get(home, id)
     if row is None:
         return
-    request, launch = json.loads(row["request"]), json.loads(row["launch"])
+    launch = json.loads(row["launch"])
     owner = Owner.from_launch(launch)
-    root = Path(request["temp"]) / f"contained-{owner.token}"
-    if not _home.owner_path_safe(root, Path(request["worktree"])):
-        return
+    root = run_folder(home, launch)
     try:
         result = {"error": "the Contained launch stopped before startup"}
         with owner.lock(home):
@@ -73,27 +70,5 @@ def _start(root: Path, devcontainer: str, owner: Owner, warm: str) -> dict[str, 
     return {"error": "the Dev Container CLI did not return a successful startup with a full container ID"}
 
 
-def idle(home: Path, id: str) -> None:
-    stopped = threading.Event()
-    with _stop_event.registered(home, stopped.set):
-        while not stopped.is_set() and (row := _journal.get(home, id)) is not None:
-            launch = json.loads(row["launch"])
-            deadline = launch.get("container_idle")
-            if deadline is None:
-                if row["state"] != "running" or not launch.get("container_pending"):
-                    return
-            elif deadline <= time.time():
-                try:
-                    _journal.stop_idle_container(home, id, expired=True)
-                except _journal.DispatchError:
-                    stopped.wait(10)
-                else:
-                    return
-            stopped.wait(2)
-
-
 if __name__ == "__main__":
-    if sys.argv[3:] == ["idle"]:
-        idle(Path(sys.argv[1]), sys.argv[2])
-    else:
-        up(Path(sys.argv[1]), sys.argv[2])
+    up(Path(sys.argv[1]), sys.argv[2])

@@ -28,7 +28,7 @@ def wait(home: Path, id: str, timeout: float | None) -> WaitResult:
     stop_at_end = _expected_end(first) is not None and (_expected_end(first) or 0) > began
     row = first
     while True:
-        if row["state"] in _journal.TERMINAL:
+        if row["state"] in _journal.TERMINAL and not _journal.cleaning(row):
             break
         now = time.time()
         end = _expected_end(row)
@@ -98,6 +98,8 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
         lines.append(f"session: {row['session_id']}")
     if row["checkout"]:
         lines.append(f"checkout: {row['checkout']}")
+    if launch.get("remote") == "cleanup" and state in _journal.TERMINAL:
+        lines.append(f"cleanup: run legion collect {id} to finish.")
     return WaitResult(EXIT_CODES.get(state, PENDING_EXIT), lines)
 
 

@@ -19,7 +19,7 @@ if [ "$1" = prepare ]; then
     useradd --create-home --home-dir /home/member --uid 1000 member || fail 'the free member name, UID 1000 and /home/member'
     mkdir -p /work/runs && chown 0:0 /work /work/runs && chmod 0755 /work /work/runs || fail 'root-owned /work and /work/runs'
     python3 -m venv /opt/legion/uv || fail 'Python venv with pip'
-    /opt/legion/uv/bin/pip install --no-cache-dir uv || fail 'uv in the Legion virtual environment'
+    /opt/legion/uv/bin/pip install --no-cache-dir uv 'psutil>=7,<8' 'pydantic>=2.11,<3' || fail 'uv and the Legion supervisor dependencies'
     ln -sf /opt/legion/uv/bin/uv /usr/local/bin/uv || fail '/usr/local/bin/uv'
     npm install --global --prefix /usr/local @anthropic-ai/claude-code @openai/codex || fail 'the Claude Code and Codex CLI packages'
 else
@@ -28,6 +28,7 @@ else
         && [ -w /home/member ] || fail 'member at UID 1000 with a writable /home/member'
     git --version || fail 'Git on the guest PATH'
     /usr/local/bin/uv --version || fail /usr/local/bin/uv
+    /opt/legion/uv/bin/python -I -B /opt/legion/guest.py check || fail 'the Legion supervisor under the member UID'
     /usr/local/bin/claude --version || fail /usr/local/bin/claude
     /usr/local/bin/codex --version || fail /usr/local/bin/codex
 fi

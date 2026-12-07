@@ -374,6 +374,7 @@ def finish(
     settlement_cleanup: bool = False,
     clear_pending: bool = False,
     result_collected: bool = False,
+    quota_reset: datetime | None = None,
 ) -> bool:
     if state not in TERMINAL or (state == "lost" and (settlement_cleanup or clear_pending)):
         raise ValueError(f"a runner cannot finish as {state}")
@@ -401,7 +402,9 @@ def finish(
                 settlement_cleanup or clear_pending or state == "lost",
             ),
         )
-        return moved.rowcount == 1
+        if moved.rowcount and quota_reset is not None:
+            _save_block(connection, id, quota_reset)
+    return moved.rowcount == 1
 
 
 def clear_cleanup(home: Path, id: str) -> bool:
@@ -415,7 +418,18 @@ def clear_cleanup(home: Path, id: str) -> bool:
     return cleared.rowcount == 1
 
 
-def finish_late(home: Path, id: str, previous: str, *, succeeded: bool, exit_code: int | None, session_id: str | None = None, quota: str | None = None) -> bool:
+def finish_late(
+    home: Path,
+    id: str,
+    previous: str,
+    *,
+    succeeded: bool,
+    exit_code: int | None,
+    session_id: str | None = None,
+    quota: str | None = None,
+    checkout: str | None = None,
+    quota_reset: datetime | None = None,
+) -> bool:
     if previous not in ("lost", "stopped"):
         raise ValueError(f"cannot collect a dispatch in state {previous}")
     state = "stopped" if previous == "stopped" else ("done" if succeeded else "failed")
@@ -424,13 +438,31 @@ def finish_late(home: Path, id: str, previous: str, *, succeeded: bool, exit_cod
         if connection is None:
             return False
         recorded = connection.execute(
-            "UPDATE dispatches SET state = ?, exit_code = ?, session_id = ?, "
+            "UPDATE dispatches SET state = ?, exit_code = ?, session_id = ?, checkout = ?, "
             "reason = CASE WHEN ? = '' THEN reason ELSE COALESCE(reason || '. ', '') || ? END, "
             "launch = json_set(launch, '$.remote', 'cleanup', '$.remote_outcome', 'collected') "
             "WHERE id = ? AND state = ? AND json_extract(launch, '$.remote') = 'pending'",
-            (state, exit_code, None if previous == "lost" else session_id, note, note, id, previous),
+            (state, exit_code, None if previous == "lost" else session_id, checkout, note, note, id, previous),
         )
+        if recorded.rowcount and quota_reset is not None:
+            _save_block(connection, id, quota_reset)
     return recorded.rowcount == 1
+
+
+def _save_block(connection: sqlite3.Connection, id: str, reset: datetime) -> None:
+    connection.execute("UPDATE dispatches SET launch = json_set(launch, '$.quota_reset', ?) WHERE id = ?", (reset.astimezone(UTC).isoformat(timespec="microseconds"), id))
+
+
+def saved_block(home: Path, fingerprint: list[str | None], model: str | None) -> datetime | None:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return None
+        (reset,) = connection.execute(
+            "SELECT max(json_extract(launch, '$.quota_reset')) FROM dispatches WHERE json_extract(launch, '$.fingerprint') = ? "
+            "AND json_extract(request, '$.model') IS ? AND json_extract(launch, '$.quota_reset') > ?",
+            (json.dumps(fingerprint, separators=(",", ":")), model, datetime.now(UTC).isoformat(timespec="microseconds")),
+        ).fetchone()
+    return datetime.fromisoformat(reset) if reset is not None else None
 
 
 def abandon_result(home: Path, id: str, reason: str) -> bool:
@@ -493,9 +525,11 @@ def cancel_container_start(home: Path, id: str) -> None:
         connection.execute("UPDATE dispatches SET launch = json_set(launch, '$.container_abort', 1) WHERE id = ?", (id,))
 
 
-def idle_container(home: Path, repo: Path, account: Path) -> Row | None:
+def idle_container(home: Path, repo: Path, account: Path, *, engine: str, endpoint: str) -> Row | None:
     for row in _container_rows(home, idle=True):
         request, launch = json.loads(row["request"]), json.loads(row["launch"])
+        if launch["engine"] != engine or launch["endpoint"] != endpoint:
+            continue
         if _home.same_path(_home.resolve_directory(Path(request["repo"])), repo) and _home.same_path(_home.resolve_directory(Path(launch["fingerprint"][2])), account):
             return row
     return None
@@ -516,16 +550,16 @@ def verified_image(home: Path, tag: str, endpoint: str, engine: str) -> str | No
     return row["image"] if row is not None and isinstance(row["image"], str) else None
 
 
-def claim_idle_container(home: Path, previous: str, id: str, owner: Owner, container_id: str) -> bool:
-    # The caller holds the container lock. The account reservation already belongs to the new dispatch.
+def claim_idle_container(home: Path, previous: str, id: str, owner: Owner) -> bool:
+    # The caller holds the container lock. Record the ID only after running inspection passes.
     with _transaction(home) as connection:
         assert connection is not None
         row = connection.execute("SELECT launch FROM dispatches WHERE id = ? AND json_extract(launch, '$.container_idle') IS NOT NULL", (previous,)).fetchone()
         if row is None:
             return False
         moved = connection.execute(
-            "UPDATE dispatches SET launch = json_set(launch, '$.container_pending', 1, '$.container_owner', ?, '$.container_id', ?) WHERE id = ? AND state = 'running'",
-            (owner.token, container_id, id),
+            "UPDATE dispatches SET launch = json_set(launch, '$.container_pending', 1, '$.container_owner', ?) WHERE id = ? AND state = 'running'",
+            (owner.token, id),
         )
         if not moved.rowcount:
             raise DispatchError("the runner no longer holds the Contained dispatch")
@@ -533,28 +567,40 @@ def claim_idle_container(home: Path, previous: str, id: str, owner: Owner, conta
         return True
 
 
-def leave_idle(home: Path, id: str, owner: Owner, seconds: float) -> None:
-    with owner.lock(home, timeout=5), _transaction(home) as connection:
+def leave_idle(home: Path, id: str) -> None:
+    # The caller holds the container lock and has stopped the cleaned container.
+    with _transaction(home) as connection:
         assert connection is not None
         moved = connection.execute(
             "UPDATE dispatches SET launch = json_set(json_remove(launch, '$.container_pending'), '$.container_idle', ?) "
-            "WHERE id = ? AND state = 'running' AND json_extract(launch, '$.container_pending') = 1",
-            (time.time() + seconds, id),
+            "WHERE id = ? AND json_extract(launch, '$.remote') = 'cleanup' AND json_extract(launch, '$.container_pending') = 1",
+            (int(psutil.boot_time()), id),
         )
         if not moved.rowcount:
             raise DispatchError("the runner no longer holds the Contained dispatch")
 
 
-def remove_container(home: Path, id: str, owner: Owner) -> None:
+def _remove_container(home: Path, id: str, owner: Owner) -> None:
     with owner.lock(home):
-        row = get(home, id)
-        if row is None or not json.loads(row["launch"]).get("container_pending"):
-            return
+        remove_owned_container(home, id, owner)
+
+
+def remove_owned_container(home: Path, id: str, owner: Owner) -> None:
+    row = get(home, id)
+    if row is not None and json.loads(row["launch"]).get("container_pending"):
         owner.remove()
         _clear_container_pending(home, id)
 
 
-def stop_idle_container(home: Path, id: str, *, expired: bool = False) -> str:
+def remove_idle_container(home: Path, id: str, owner: Owner) -> bool:
+    row = get(home, id)
+    if row is None or json.loads(row["launch"]).get("container_idle") is None:
+        return False
+    owner.remove()
+    return _clear_container_pending(home, id)
+
+
+def stop_idle_container(home: Path, id: str) -> str:
     row = get(home, id)
     if row is None:
         raise DispatchError(f"unknown dispatch {id}")
@@ -563,11 +609,7 @@ def stop_idle_container(home: Path, id: str, *, expired: bool = False) -> str:
         try:
             owner = Owner.from_launch(launch)
             with owner.lock(home, timeout=5):
-                row = get(home, id)
-                deadline = json.loads(row["launch"]).get("container_idle") if row is not None else None
-                if deadline is not None and (not expired or deadline <= time.time()):
-                    owner.remove()
-                    _clear_container_pending(home, id)
+                if remove_idle_container(home, id, owner):
                     return f"stopped: idle Contained container for dispatch {id}"
         except (OSError, SecurityError, Timeout, ValueError) as error:
             raise DispatchError(f"dispatch {id}: Docker has not confirmed removal of the idle Contained container. {FORGET_CONTAINER_HINT.format(id=id)}") from error
@@ -630,9 +672,10 @@ def _container_rows(home: Path, *, idle: bool) -> list[Row]:
 
 def _recover_containers(home: Path, dispatch_id: str | None) -> None:
     for row in pending_containers(home):
-        if row["state"] in TERMINAL and (dispatch_id is None or row["id"] == dispatch_id):
+        launch = json.loads(row["launch"])
+        if row["state"] in TERMINAL and not launch.get("remote") and (dispatch_id is None or row["id"] == dispatch_id):
             try:
-                remove_container(home, row["id"], Owner.from_launch(json.loads(row["launch"])))
+                _remove_container(home, row["id"], Owner.from_launch(launch))
             except (OSError, SecurityError, Timeout, ValueError):
                 # An in-flight up or an unavailable daemon keeps the account reserved.
                 continue
@@ -696,6 +739,10 @@ def close_dispatch(home: Path, id: str) -> str:
 
 
 # An absent, reused or zombie process counts as gone. Other probe failures leave the row active.
+def cleaning(row: Row) -> bool:
+    return json.loads(row["launch"]).get("remote") == "cleanup" and not _runner_gone(row["runner_pid"], row["runner_started"])
+
+
 def _runner_gone(pid: int | None, started: float | None) -> bool:
     if pid is None or started is None:
         return True

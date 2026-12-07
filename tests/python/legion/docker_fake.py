@@ -1,20 +1,13 @@
 # The fake docker and devcontainer: they log each call and answer from files in FAKE_STATE.
 
-import io
 import json
 import os
 import shutil
-import subprocess
 import sys
-import tarfile
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 
-from legion.core._exchange_archive import INPUT_PACK, build_repository, unpack_input
-
-SESSION = "13131313-1313-1313-1313-131313131313"
 state = Path(os.environ["FAKE_STATE"])
 name, *args = sys.argv[1:]
 
@@ -89,134 +82,12 @@ def inspect() -> None:
     print(json.dumps([record]))
 
 
-def guest_paths(id: str, token: str) -> Path:
-    # Keep the fake's host Git paths short enough for Git for Windows.
-    return state / id[:8] / token[:8]
-
-
-def member(id: str, token: str, commit: str, name: str, email: str) -> None:
-    tool = next(word for word in args if word.startswith("/usr/local/bin/"))
-    record = json.loads((state / f"{id}.container").read_text(encoding="utf-8"))
-    mounts = {item["Destination"]: Path(item["Source"]) for item in record["Mounts"]}
-    root = guest_paths(id, token)
-    repo, out, brief = root / "repo", root / "out", root / "brief.md"
-    assert args[args.index("--user") + 1] == "member"
-    build_repository(root, commit)
-    out.mkdir()
-    git(repo, "config", "user.name", name)
-    git(repo, "config", "user.email", email)
-    workdir = f"/work/runs/{token}/repo"
-    stdin = sys.stdin.buffer.read()
-    inbox = root / "inbox"
-    inbox_env = next((word.removeprefix("LEGION_INBOX=") for word in args if word.startswith("LEGION_INBOX=")), None)
-    details = {
-        "argv": args,
-        "stdin": stdin.decode("utf-8"),
-        "brief": brief.read_text(encoding="utf-8"),
-        "mounts": record["Mounts"],
-        "container": id,
-        "workdir": workdir,
-        "commit": git(repo, "rev-parse", "HEAD").strip(),
-        "commits": git(repo, "rev-list", "HEAD").splitlines(),
-        "writable_inputs": [path.name for path in (brief, root / INPUT_PACK, *(inbox.iterdir() if inbox.is_dir() else ())) if path.stat().st_mode & 0o222],
-        "inbox": inbox_env,
-        "inbox_exists": inbox.is_dir(),
-        "inbox_files": {file.name: file.read_bytes().hex() for file in inbox.iterdir()} if inbox_env else {},
-    }
-    (state / "member.json").write_text(json.dumps(details), encoding="utf-8")
-    invalid = state / "invalid-session"
-    session = invalid.read_text(encoding="utf-8") if invalid.exists() else SESSION
-    print(json.dumps({"type": "result", "session_id": session, "result": "guest fallback"}) if tool.endswith("/claude") else "guest stdout", flush=True)
-    print(f"session id: {session}", file=sys.stderr, flush=True)
-    later = state / "later-session"
-    if later.is_file():
-        print(f"session id: {later.read_text(encoding='utf-8')}", file=sys.stderr, flush=True)
-    for name, stream in (("emit-out", sys.stdout), ("emit-err", sys.stderr)):
-        if (state / name).exists():
-            stream.write((state / name).read_text(encoding="utf-8"))
-            stream.flush()
-    (state / "member-entered").touch()
-    wait_for_release("hold-member")
-    (out / "report.md").write_text("guest report\n", encoding="utf-8")
-    if (state / "hardlink-report").exists():
-        (out / "report-alias.md").hardlink_to(out / "report.md")
-    if tool.endswith("/codex"):
-        (out / "report.md.last.md").write_text("guest fallback\n", encoding="utf-8")
-        sessions = mounts["/member/account"] / "sessions"
-        sessions.mkdir(exist_ok=True)
-        metadata = {"type": "session_meta", "payload": {"id": SESSION}}
-        reading = {"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": 12, "window_minutes": 300}}}}
-        (sessions / f"rollout-0-{SESSION}.jsonl").write_text(json.dumps(metadata) + "\n" + json.dumps(reading) + "\n", encoding="utf-8")
-    if not (state / "no-commit").exists():
-        proposal = state / "Dockerfile.legion"
-        if proposal.is_file():
-            (repo / proposal.name).write_bytes(proposal.read_bytes())
-            git(repo, "add", "--", proposal.name)
-        if (state / "review-writes").exists():
-            (repo / "review-commit.txt").touch()
-            git(repo, "add", "review-commit.txt")
-            (repo / "review-untracked.txt").touch()
-            (out / "extra.txt").touch()
-            (out / "result.bundle").write_text("unexpected review output\n", encoding="utf-8")
-        git(repo, "commit", "--quiet", "--allow-empty", "-m", "guest result")
-    (root / ".exited").touch()
-    if (state / "fail-member").exists():
-        raise SystemExit(7)
-
-
-def git(repo: Path, *words: str) -> str:
-    program = shutil.which("git")
-    assert program is not None
-    return subprocess.check_output([program, "-C", str(repo), "-c", "core.longpaths=true", *words], stdin=subprocess.DEVNULL, text=True)
-
-
 def remove_readonly(function: Callable[[str], object], path: str, error: BaseException) -> None:
     if function is not os.unlink or not isinstance(error, PermissionError):
         raise error
     Path(path).chmod(0o600)
     Path(path).parent.chmod(0o700)
     function(path)
-
-
-def unpack_stage(root: Path) -> None:
-    source = io.BytesIO(sys.stdin.buffer.read())
-    with tarfile.open(fileobj=source) as incoming:
-        entries = [{key: getattr(entry, key) for key in ("name", "size", "mode", "uid", "gid", "uname", "gname", "pax_headers")} for entry in incoming]
-    source.seek(0)
-    unpack_input(root, source)
-    (state / "stage.json").write_text(json.dumps(entries), encoding="utf-8")
-
-
-def helper() -> None:
-    index = args.index("/opt/legion/guest.py")
-    id = args[index - 3]
-    action, token, *options = args[index + 1 :]
-    root = guest_paths(id, token)
-    if action == "stage":
-        assert args[args.index("--user") + 1] == "root"
-        (state / "stage-entered").touch()
-        wait_for_release("hold-stage")
-        root.mkdir(parents=True)
-        unpack_stage(root)
-        if (state / "fail-stage").exists():
-            raise SystemExit((state / "fail-stage").read_text(encoding="utf-8"))
-    elif action == "member":
-        member(id, token, *options[:3])
-    elif action == "collect":
-        assert (root / ".exited").is_file()
-        with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
-            for filename in options:
-                path = root / "out" / filename
-                if path.is_file():
-                    if path.stat().st_nlink != 1:
-                        sys.exit("the Contained output is not a bounded regular file")
-                    archive.add(path, arcname=filename)
-    elif action == "cleanup":
-        pass
-    elif action == "discard":
-        shutil.rmtree(root, onexc=remove_readonly)
-    else:
-        raise SystemExit(2)
 
 
 with (state / "calls.jsonl").open("a", encoding="utf-8") as log:
@@ -267,9 +138,25 @@ elif args[:1] in (["start"], ["stop"]):
     record = json.loads(path.read_text(encoding="utf-8"))
     if (state / f"fail-{operation}").exists():
         raise SystemExit(1)
-    assert record["State"]["Running"] == (operation == "stop")
+    if operation == "stop":
+        (state / "stop-entered").touch()
+        wait_for_release("hold-stop")
+        pid_file = state / f"{id}.writer"
+        if pid_file.is_file():
+            import psutil
+
+            try:
+                process = psutil.Process(int(pid_file.read_text(encoding="ascii")))
+                process.kill()
+            except (psutil.NoSuchProcess, psutil.ZombieProcess):
+                pass
+    elif record["State"]["Running"]:
+        raise SystemExit(1)
     record["State"]["Running"] = operation == "start"
     path.write_text(json.dumps(record), encoding="utf-8")
+    if operation == "stop":
+        (state / "stop-completed").touch()
+        wait_for_release("hold-after-stop")
 elif args[:1] == ["ps"]:
     label, token = value("--filter").removeprefix("label=").split("=", 1)
     for path in state.glob("*.container"):
@@ -291,10 +178,8 @@ elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args and "probe" in args
     os.environ["LEGION_FAKE_LOG"] = str(state)
     raise SystemExit(metadata(tool, str(fixture)))
 elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args:
+    from docker_guest_fake import helper
+
     helper()
-elif args[:3] == ["exec", "--user", "member"] and args[4:6] == ["git", "-C"]:
-    root = guest_paths(args[3], args[6].split("/")[3])
-    words = [str(root / "out" / "result.bundle") if word.endswith("/out/result.bundle") else word for word in args[7:]]
-    print(git(root / "repo", *words), end="")
 else:
     raise SystemExit(2)

@@ -9,7 +9,6 @@ import threading
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
-from datetime import UTC
 from itertools import pairwise, takewhile
 from pathlib import Path
 from typing import IO, Optional
@@ -22,8 +21,6 @@ from legion.core._home import full_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
 from legion.core._run import (
     _cmd_line,
-    _native_command,
-    hidden_creation_flags,
     is_member,
 )
 from legion.core._settings_models import Agent
@@ -190,53 +187,6 @@ def run_account(
 ) -> int:
     result = run_account_result(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id, guardian=guardian, channels=channels, before_start=before_start)
     return 0 if result.stop_reason else result.code
-
-
-def run_guest_member(
-    command: list[str],
-    home: Path,
-    agent: Agent,
-    *,
-    cwd: Path,
-    environment: Mapping[str, str],
-    stdin: IO[bytes] | int,
-    launch_id: str,
-    on_hit: Callable[[str, bool], None] | None = None,
-) -> LaunchResult:
-    ready = threading.Event()
-    identity: psutil.Process | None = None
-    reason: str | None = None
-
-    def stop() -> None:
-        nonlocal reason
-        ready.wait()
-        if reason is None:
-            reason = TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
-            _end_child(identity, reason)
-
-    with _stop_event.registered(home, account=(agent.tool, agent.id, "member")), _stop_event.watching(home, stop, wait_for_stop=True, launch_id=launch_id):
-        try:
-            if _stop_event.stop_raised(home, launch_id=launch_id):
-                reason = TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
-                return LaunchResult(0, None, reason)
-            child = subprocess.Popen(
-                _native_command(command[0], command[1:]),
-                cwd=cwd,
-                env=environment,
-                stdin=stdin,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                creationflags=hidden_creation_flags(),
-            )
-            with suppress(psutil.Error, OSError):
-                identity = psutil.Process(child.pid)
-        finally:
-            ready.set()
-        # The guest command sets its zone to UTC, so a clock the tool prints is read in UTC.
-        watch = HitWatch(agent, on_hit, zone=UTC)
-        claude_stream = ClaudeStream(watch.seen) if agent.tool == "claude" else None
-        code, session_id = _finish_session(child, agent, claude_stream, watch)
-    return LaunchResult(code, session_id, reason)
 
 
 def run_account_result(

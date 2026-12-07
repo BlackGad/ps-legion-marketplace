@@ -4,6 +4,7 @@ import errno
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -12,11 +13,13 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from threading import Event, Timer
 from typing import IO, NotRequired, TypedDict
 
 import psutil
@@ -27,6 +30,7 @@ from legion.core._attachment_inbox import DELIVERY_FAILED
 from legion.core._exchange_archive import (
     ARTIFACT_KEYS,
     INPUT_PACK,
+    PROGRESS_BYTES,
     RESULT_BUNDLE,
     RESULT_KEYS,
     RESULT_LIMITS,
@@ -44,6 +48,87 @@ class CollectError(DispatchError):
     def __init__(self, message: str, exit_code: int = 1) -> None:
         super().__init__(message)
         self.exit_code = exit_code
+
+
+# One header and at most one padding block per named member, then the end marker and record padding.
+RESULT_WIRE_LIMIT = sum(RESULT_LIMITS.values()) + tarfile.BLOCKSIZE * (2 * len(RESULT_LIMITS) + 2) + tarfile.RECORDSIZE
+# Each invalid source byte can become a three-byte replacement character.
+_PROGRESS_TEXT_LIMIT = 3 * PROGRESS_BYTES
+PROGRESS_WIRE_LIMIT = _PROGRESS_TEXT_LIMIT + len(b"skipped 18446744073709551615 bytes\n")
+
+
+def read_state(reply: bytes, location: str) -> str:
+    reply = reply.rstrip(b"\r\n")
+    if reply not in {b"absent", b"staged", b"finished", b"unknown"} and not re.fullmatch(rb"running [0-9]{1,32}", reply):
+        raise CollectError(f"{location}: invalid state reply.")
+    return reply.decode("ascii")
+
+
+def read_progress(data: bytes, location: str) -> str:
+    header, newline, body = data.partition(b"\n")
+    if not newline or not re.fullmatch(rb"skipped [0-9]{1,20} bytes", header) or len(body) > _PROGRESS_TEXT_LIMIT:
+        raise CollectError(f"{location}: invalid progress reply.")
+    return data.decode("utf-8", errors="replace")
+
+
+def _read_diagnostic(stderr: IO[bytes]) -> bytes:
+    prefix = stderr.read(4096)
+    while stderr.read(65536):
+        pass
+    return prefix
+
+
+def receive_bytes(
+    command: list[str],
+    environment: Mapping[str, str],
+    destination: IO[bytes],
+    *,
+    limit: int,
+    timeout: float,
+    label: str,
+) -> tuple[int, bytes]:
+    with (
+        subprocess.Popen(
+            _native_command(command[0], command[1:]),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=environment,
+            creationflags=hidden_creation_flags(),
+        ) as process,
+        ThreadPoolExecutor(max_workers=1) as executor,
+    ):
+        assert process.stdout is not None
+        assert process.stderr is not None
+        timed_out = Event()
+
+        def kill() -> None:
+            with suppress(OSError):
+                process.kill()
+
+        def expire() -> None:
+            timed_out.set()
+            kill()
+
+        timer = Timer(timeout, expire)
+        timer.start()
+        try:
+            diagnostic = executor.submit(_read_diagnostic, process.stderr)
+            remaining = limit
+            while chunk := process.stdout.read(min(remaining + 1, 65536)):
+                if len(chunk) > remaining:
+                    raise CollectError(f"{label} exceeds the transfer limit")
+                destination.write(chunk)
+                remaining -= len(chunk)
+            code = process.wait()
+            stderr = diagnostic.result()
+            if timed_out.is_set():
+                raise subprocess.TimeoutExpired(command, timeout)
+            return code, stderr
+        finally:
+            timer.cancel()
+            kill()
+            process.stdout.close()
 
 
 class Launch(TypedDict):
@@ -137,7 +222,7 @@ def send_archive(
     label: str,
     idle_seconds: float = 30,
     finish_seconds: float = 900,
-) -> None:
+) -> float:
     if _stop_event.stop_raised(home, launch_id=launch_id):
         raise AttachmentTransferStoppedError
     size = os.fstat(source.fileno()).st_size
@@ -191,6 +276,7 @@ def send_archive(
         raise AttachmentTransferStoppedError
     if code:
         raise _attachments.AttachmentError(DELIVERY_FAILED)
+    return deadline if offset >= size else time.monotonic() + finish_seconds
 
 
 @dataclass(frozen=True)

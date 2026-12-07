@@ -87,11 +87,7 @@ class NamedRun:
             raise RunRefusalError("worker run folder already exists") from None
         try:
             exchange.unpack_input(root, source, launch=True)
-            exchange.build_repository(root, commit, stderr=subprocess.DEVNULL)
-            if sys.platform == "win32":
-                exchange.git(root / "repo", "config", "--local", "core.longpaths", "true", stderr=subprocess.DEVNULL)
-            (root / "out").mkdir(mode=0o700)
-            atomic_write_bytes(root / STAGED, f"{commit}\n".encode("ascii"))
+            stage_checkout(root, commit)
         except (OSError, ValueError, subprocess.CalledProcessError):
             raise RunRefusalError("could not stage the worker run") from None
 
@@ -168,6 +164,15 @@ class NamedRun:
         except (OSError, ValueError, psutil.Error):
             with suppress(OSError):
                 atomic_write_bytes(root / _UNKNOWN, b"worker supervision did not complete\n")
+
+
+def stage_checkout(root: Path, commit: str) -> None:
+    # Contained stages the protected inputs as root and creates the checkout as the guest UID.
+    exchange.build_repository(root, commit, stderr=subprocess.DEVNULL)
+    if sys.platform == "win32":
+        exchange.git(root / "repo", "config", "--local", "core.longpaths", "true", stderr=subprocess.DEVNULL)
+    (root / "out").mkdir(mode=0o700)
+    atomic_write_bytes(root / STAGED, f"{commit}\n".encode("ascii"))
 
 
 def _retry_readonly(run: Path, function: Callable[..., object], name: str, error: BaseException) -> None:

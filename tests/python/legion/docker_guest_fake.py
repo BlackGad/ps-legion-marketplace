@@ -1,0 +1,219 @@
+# The guest side of the fake Docker boundary runs Legion's real named-run supervisor.
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID
+
+from legion.core._exchange_archive import INPUT_LAUNCH, INPUT_PACK, unpack_input
+from legion.core._run import hidden_creation_flags
+from legion.services._named_run import (
+    Launch,
+    MemberCommand,
+    NamedRun,
+    stage_checkout,
+)
+
+SESSION = "13131313-1313-1313-1313-131313131313"
+state = Path(os.environ["FAKE_STATE"])
+name, *args = sys.argv[1:]
+if args[:1] == ["--host"]:
+    args = args[2:]
+
+
+def value(flag: str) -> str:
+    return args[args.index(flag) + 1]
+
+
+def wait_for_release(marker: str) -> None:
+    deadline = time.monotonic() + 45
+    while (state / marker).exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+
+def guest_paths(id: str, token: str) -> Path:
+    # Keep the fake's host Git paths short enough for Git for Windows.
+    return state / id[:8] / token[:8]
+
+
+def member(id: str, token: str, tool: str, *words: str) -> None:
+    record = json.loads((state / f"{id}.container").read_text(encoding="utf-8"))
+    mounts = {item["Destination"]: Path(item["Source"]) for item in record["Mounts"]}
+    login = mounts["/member/account"] / ("auth.json" if tool == "codex" else ".credentials.json")
+    assert json.loads(login.read_text(encoding="utf-8")) == {}
+    root = guest_paths(id, token)
+    repo, out, brief = root / "repo", root / "out", root / "brief.md"
+    workdir = f"/work/runs/{token}/repo"
+    stdin = sys.stdin.buffer.read()
+    inbox = root / "inbox"
+    inbox_env = f"/work/runs/{token}/inbox" if inbox.is_dir() else None
+    details = {
+        "argv": ["--user", "member", f"/usr/local/bin/{tool}", *words],
+        "stdin": stdin.decode("utf-8"),
+        "brief": brief.read_text(encoding="utf-8"),
+        "mounts": record["Mounts"],
+        "container": id,
+        "workdir": workdir,
+        "commit": git(repo, "rev-parse", "HEAD").strip(),
+        "commits": git(repo, "rev-list", "HEAD").splitlines(),
+        "writable_inputs": [path.name for path in (brief, root / INPUT_LAUNCH, root / INPUT_PACK, *(inbox.iterdir() if inbox.is_dir() else ())) if path.stat().st_mode & 0o222],
+        "inbox": inbox_env,
+        "inbox_exists": inbox.is_dir(),
+        "inbox_files": {file.name: file.read_bytes().hex() for file in inbox.iterdir()} if inbox_env else {},
+    }
+    (state / f"{id}.member.json").write_text(json.dumps(details), encoding="utf-8")
+    (state / "member.json").write_text(json.dumps(details), encoding="utf-8")
+    invalid = state / "invalid-session"
+    session = invalid.read_text(encoding="utf-8") if invalid.exists() else str(UUID(hex=token)) if (state / "separate-sessions").is_file() else SESSION
+    print(json.dumps({"type": "result", "session_id": session, "result": "guest fallback"}) if tool == "claude" else "guest stdout", flush=True)
+    print(f"session id: {session}", file=sys.stderr, flush=True)
+    later = state / "later-session"
+    if later.is_file():
+        print(f"session id: {later.read_text(encoding='utf-8')}", file=sys.stderr, flush=True)
+    for name, stream in (("emit-out", sys.stdout), ("emit-err", sys.stderr)):
+        if (state / name).exists():
+            stream.write((state / name).read_text(encoding="utf-8"))
+            stream.flush()
+    (state / "member-entered").touch()
+    wait_for_release("hold-member")
+    (out / "report.md").write_text("guest report\n", encoding="utf-8")
+    if (state / "hardlink-report").exists():
+        (out / "report-alias.md").hardlink_to(out / "report.md")
+    if tool == "codex":
+        (out / "report.md.last.md").write_text("guest fallback\n", encoding="utf-8")
+        sessions = mounts["/member/account"] / "sessions"
+        sessions.mkdir(exist_ok=True)
+        metadata = {"type": "session_meta", "payload": {"id": session}}
+        reading = {"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": 12, "window_minutes": 300}}}}
+        (sessions / f"rollout-0-{session}.jsonl").write_text(json.dumps(metadata) + "\n" + json.dumps(reading) + "\n", encoding="utf-8")
+    if not (state / "no-commit").exists():
+        proposal = state / "Dockerfile.legion"
+        if proposal.is_file():
+            (repo / proposal.name).write_bytes(proposal.read_bytes())
+            git(repo, "add", "--", proposal.name)
+        if (state / "review-writes").exists():
+            (repo / "review-commit.txt").touch()
+            git(repo, "add", "review-commit.txt")
+            (repo / "review-untracked.txt").touch()
+            (out / "extra.txt").touch()
+            (out / "result.bundle").write_text("unexpected review output\n", encoding="utf-8")
+        git(repo, "commit", "--quiet", "--allow-empty", "-m", "guest result")
+    if (state / "fail-member").exists():
+        raise SystemExit(7)
+    if (state / "detached-writer").is_file():
+        writer(id, out / "report.md")
+
+
+def writer(id: str, report: Path) -> None:
+    script = "import sys, time\nfrom pathlib import Path\nfor _ in range(300):\n Path(sys.argv[1]).with_suffix('.writer').touch()\n time.sleep(.1)"
+    process = subprocess.Popen(
+        [sys.executable, "-I", "-c", script, str(report)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=hidden_creation_flags(),
+        start_new_session=True,
+    )
+    (state / f"{id}.writer").write_text(str(process.pid), encoding="ascii")
+
+
+def forge(root: Path, id: str) -> None:
+    result = root / "result"
+    result.mkdir()
+    content = b"forged report\n"
+    (result / "report.md").write_bytes(content)
+    artifacts = {"report.md": {"size": len(content), "sha256": hashlib.sha256(content).hexdigest()}}
+    (result / "result.json").write_text(
+        json.dumps({"exit": 0, "stopped": False, "session": None, "hit": None, "ended": datetime.now(UTC).isoformat(), "artifacts": artifacts}),
+        encoding="utf-8",
+    )
+    writer(id, result / "report.md")
+
+
+def git(repo: Path, *words: str) -> str:
+    program = shutil.which("git")
+    assert program is not None
+    return subprocess.check_output([program, "-C", str(repo), "-c", "core.longpaths=true", *words], stdin=subprocess.DEVNULL, text=True, creationflags=hidden_creation_flags())
+
+
+def unpack_stage(root: Path) -> None:
+    source = io.BytesIO(sys.stdin.buffer.read())
+    with tarfile.open(fileobj=source) as incoming:
+        entries = [{key: getattr(entry, key) for key in ("name", "size", "mode", "uid", "gid", "uname", "gname", "pax_headers")} for entry in incoming]
+    source.seek(0)
+    unpack_input(root, source, launch=True)
+    (state / "stage.json").write_text(json.dumps(entries), encoding="utf-8")
+
+
+def named(id: str, token: str) -> NamedRun:
+    root = guest_paths(id, token)
+    return NamedRun(root, within=state)
+
+
+def helper() -> None:
+    index = args.index("/opt/legion/guest.py")
+    id = args[index - 4]
+    action, token, *options = args[index + 1 :]
+    root = guest_paths(id, token)
+    run = named(id, token)
+    record = json.loads((state / f"{id}.container").read_text(encoding="utf-8"))
+    assert record["State"]["Running"]
+    user = value("--user")
+    if action == "stage":
+        assert user == "root"
+        (state / "stage-entered").touch()
+        wait_for_release("hold-stage")
+        root.mkdir(parents=True)
+        unpack_stage(root)
+        if (state / "fail-stage").exists():
+            raise SystemExit((state / "fail-stage").read_text(encoding="utf-8"))
+    elif action == "checkout":
+        assert user == "member"
+        commit, name, email = options
+        stage_checkout(root, commit)
+        git(root / "repo", "config", "user.name", name)
+        git(root / "repo", "config", "user.email", email)
+    elif action == "start":
+        assert user == "member"
+        if (state / "forge-seal").is_file():
+            forge(root, id)
+            return
+        run.start(lambda: ([sys.executable, __file__, "supervise", id, token, *options], os.environ.copy()))
+    elif action == "state":
+        print(run.state())
+    elif action == "stop":
+        print(run.stop())
+    elif action == "result":
+        (state / "result-entered").touch()
+        wait_for_release("hold-result")
+        run.result(sys.stdout.buffer)
+    elif action == "progress":
+        run.progress(sys.stdout.buffer)
+    elif action == "discard":
+        if user == "root":
+            run.discard()
+    else:
+        raise SystemExit(2)
+
+
+def supervise(id: str, token: str, tool: str) -> None:
+    def prepare(launch: Launch) -> MemberCommand:
+        return MemberCommand(tool, [sys.executable, __file__, "member", id, token, tool, *launch.args], os.environ.copy())
+
+    named(id, token).supervise(prepare)
+
+
+if name == "supervise":
+    supervise(*args)
+    raise SystemExit
+if name == "member":
+    member(*args)
+    raise SystemExit
