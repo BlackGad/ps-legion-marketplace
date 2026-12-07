@@ -329,9 +329,7 @@ def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _Rem
         raise _RefusalError("invalid dispatch plan")
     streams: dict[str, str] = {}
     if isinstance(guest, _RemoteRun):
-        streams = _exchange.stream_destinations(str(log))
-        if fallback == stdout:
-            streams[str(fallback)] = _exchange_archive.RESULT_STDOUT
+        streams = _exchange.stream_destinations(str(log), stdout_fallback=str(fallback) if fallback == stdout else None)
     outputs = (report, stdout, log, fallback, *(Path(path) for path in streams))
     for path in dict.fromkeys((request.brief, *outputs)):
         if not _home.is_under(path, temp):

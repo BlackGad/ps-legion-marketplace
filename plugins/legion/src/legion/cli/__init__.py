@@ -1014,8 +1014,8 @@ def wait_command(context: click.Context, dispatch_id: str, timeout: float | None
 @click.option("--abandon", is_flag=True, help="Give up an unsettled result with the owner's approval.")
 @click.pass_context
 def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> None:
-    from legion.services.dispatch import DispatchError
-    from legion.services.dispatch._remote_run import CollectError, collect
+    from legion.services.dispatch import DispatchError, collect
+    from legion.services.dispatch._exchange import CollectError
     from legion.services.repository._lease import LeaseError
 
     try:

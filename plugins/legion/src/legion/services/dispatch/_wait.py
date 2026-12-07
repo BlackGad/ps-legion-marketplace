@@ -61,7 +61,8 @@ def _minutes(seconds: float) -> int:
 def _result(row: _journal.Row, now: float) -> WaitResult:
     id, state = row["id"], row["state"]
     request = json.loads(row["request"])
-    worker = json.loads(row["launch"]).get("worker")
+    launch = json.loads(row["launch"])
+    exchange_run = launch.get("remote") or launch.get("remote_outcome") or launch.get("worker")
     began = row["started_at"] or row["requested_at"]
     reason = row["reason"]
     if state == "done":
@@ -73,10 +74,10 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
         lines = [f"failed: {id}{took}: {reason}" if reason else f"failed: {id}{took}"]
     elif state == "stopped":
         lines = [f"stopped: {id}: {reason}"]
-        if not worker and reason.startswith(_journal.UPDATE_FORCE_STOP):
+        if not exchange_run and reason.startswith(_journal.UPDATE_FORCE_STOP):
             lines.append(f"worktree: {request['worktree']} is retired")
     elif state == "lost":
-        if worker:
+        if exchange_run:
             lines = [f"lost: {id}: {reason or 'runner ended without a finish'}"]
         else:
             lines = [f"lost: {id}: runner ended without a finish; {request['worktree']} is retired"]

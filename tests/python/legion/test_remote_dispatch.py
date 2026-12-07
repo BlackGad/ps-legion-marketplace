@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
@@ -30,6 +31,8 @@ from legion.services.dispatch import (
     _exchange,
     _journal,
     _remote_run,
+    _runner,
+    collect,
     progress,
     run_dispatch,
     start,
@@ -134,25 +137,25 @@ subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@exam
 
 @pytest.mark.parametrize("reply", [None, "staged", "absent", "unknown", "running 4", "running 3"])
 def test_silence_expires_without_a_new_heartbeat(reply: str | None) -> None:
-    assert _remote_run.silence_deadline(reply, 4, 900, 899) == ("waiting", 4, 900)
-    assert _remote_run.silence_deadline(reply, 4, 900, 900) == ("lost", 4, 900)
+    assert _runner.silence_deadline(reply, 4, 900, 899) == ("waiting", 4, 900)
+    assert _runner.silence_deadline(reply, 4, 900, 900) == ("lost", 4, 900)
 
 
 def test_supervisor_death_before_the_first_heartbeat_waits_for_the_deadline() -> None:
-    assert _remote_run.silence_deadline("unknown", 0, 900, 899) == ("waiting", 0, 900)
-    assert _remote_run.silence_deadline("unknown", 0, 900, 900) == ("lost", 0, 900)
+    assert _runner.silence_deadline("unknown", 0, 900, 899) == ("waiting", 0, 900)
+    assert _runner.silence_deadline("unknown", 0, 900, 900) == ("lost", 0, 900)
 
 
 def test_finished_beats_the_deadline_and_only_an_advance_renews_it() -> None:
-    assert _remote_run.silence_deadline("finished", 0, 900, 901) == ("finished", 0, 900)
-    assert _remote_run.silence_deadline("running 1", 0, 900, 60) == ("waiting", 1, 960)
+    assert _runner.silence_deadline("finished", 0, 900, 901) == ("finished", 0, 900)
+    assert _runner.silence_deadline("running 1", 0, 900, 60) == ("waiting", 1, 960)
 
 
 def test_advancing_heartbeats_keep_a_long_run_alive() -> None:
     counter, deadline = 0, 900.0
     for beat in range(1, 121):
         now = beat * 60
-        status, counter, deadline = _remote_run.silence_deadline(f"running {beat}", counter, deadline, now)
+        status, counter, deadline = _runner.silence_deadline(f"running {beat}", counter, deadline, now)
         assert (status, counter, deadline) == ("waiting", beat, now + 900)
 
 
@@ -206,7 +209,7 @@ class Bench:
             snapshot.reserved = True
 
     def collect(self) -> str:
-        return _remote_run.collect(self.home, ID, codex_thread=SESSION)
+        return collect(self.home, ID, codex_thread=SESSION)
 
     def cli(self, *words: str) -> Result:
         return CliRunner().invoke(main, ["--home", str(self.home), *words])
@@ -596,7 +599,7 @@ def test_state_deadline_applies_before_checking_config(tmp_path: Path, monkeypat
     workers.add(WORKER)
     workers.on_path(monkeypatch)
     remote = _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN)
-    with pytest.raises(_remote_run.CollectError, match="SSH deadline"):
+    with pytest.raises(_exchange.CollectError, match="SSH deadline"):
         remote.state(deadline=time.monotonic() - 1)
     assert workers.calls() == []
 
@@ -619,7 +622,7 @@ def test_progress_reply_is_bounded_and_framed(tmp_path: Path, monkeypatch: pytes
     if error is None:
         assert remote.progress() == "skipped 2 bytes\n" + "\ufffd" * (64 * 1024)
     else:
-        with pytest.raises(_remote_run.CollectError, match=error):
+        with pytest.raises(_exchange.CollectError, match=error):
             remote.progress()
 
 
@@ -660,3 +663,49 @@ def test_stop_collects_only_when_the_worker_confirms_the_seal(bench: Bench, seal
     assert json.loads(row["launch"]).get("remote") == (None if sealed else "pending")
     if not sealed:
         assert row["reason"] == "the member may still run on worker build-box; legion collect task-1 settles it"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("timing", ["before-collection", "late-collection", "during-import"])
+def test_stop_wins_over_a_successful_build_seal(bench: Bench, monkeypatch: pytest.MonkeyPatch, timing: str) -> None:
+    if timing == "during-import":
+        run = subprocess.run
+
+        def stop_after_git_check(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+            result = run(command, **kwargs)
+            if "fsck" in command:
+                _stop_event.raise_stop(bench.home)
+            return result
+
+        monkeypatch.setattr(subprocess, "run", stop_after_git_check)
+    else:
+        bench.workers.mark("drop-request-state")
+    if timing == "late-collection":
+        bench.workers.mark("drop-request-stop")
+    bench.reserve("hold")
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        runner = executor.submit(run_dispatch, bench.home, ID)
+        try:
+            bench.wait_for(bench.run / "progress.log", "member output")
+            if timing == "before-collection":
+                assert run_dispatch(bench.home, ID) == 0
+                assert bench.verbs().count("start") == 1
+            (bench.run / "release").touch()
+            if timing != "during-import":
+                bench.wait_for(bench.run / "result/result.json")
+        finally:
+            if timing != "during-import":
+                _stop_event.raise_stop(bench.home)
+        assert runner.result(timeout=50) == 0
+
+    if timing == "late-collection":
+        (bench.workers.state / "drop-request-state").unlink()
+        assert bench.collect() == f"collected: dispatch {ID}"
+    outcome = wait(bench.home, ID, 0)
+    assert outcome.code == 3
+    assert bench.row()["exit_code"] == 0
+    assert ("the member may still run" if timing == "late-collection" else "stop requested") in outcome.lines[0]
+    worktree = bench.home / "wt"
+    assert (worktree / ".legion/temp/report.md").is_file()
+    assert not (worktree / "result.txt").exists()
+    assert _journal.unsettled(bench.home) == []

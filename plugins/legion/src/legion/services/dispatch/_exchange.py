@@ -1,4 +1,4 @@
-# Host-side exchange shared by Contained and SSH dispatch.
+# Host-side dispatch inputs, sealed results and publication.
 
 import errno
 import hashlib
@@ -14,9 +14,10 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import IO
+from typing import IO, NotRequired, TypedDict
 
 import psutil
 from filelock import FileLock, Timeout
@@ -34,12 +35,32 @@ from legion.core._exchange_archive import (
     RESULT_STDOUT,
 )
 from legion.core._run import _native_command, hidden_creation_flags
+from legion.services.accounts._account_command import valid_session_id
 from legion.services.dispatch import _attachments, _contained_git, _journal
 from legion.services.dispatch._journal import DispatchError
 
 
-def stream_destinations(log: str) -> dict[str, str]:
-    return {log + ".member-stdout": RESULT_STDOUT, log + ".member-stderr": RESULT_STDERR}
+class CollectError(DispatchError):
+    def __init__(self, message: str, exit_code: int = 1) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+class Launch(TypedDict):
+    launch_id: str
+    args: list[str]
+    stdin: bool
+    commit: str
+    ref: str | None
+    fingerprint: list[str | None]
+    attachment_directory: NotRequired[str]
+
+
+def stream_destinations(log: str, *, stdout_fallback: str | None = None) -> dict[str, str]:
+    streams = {log + ".member-stdout": RESULT_STDOUT, log + ".member-stderr": RESULT_STDERR}
+    if stdout_fallback is not None:
+        streams[stdout_fallback] = RESULT_STDOUT
+    return streams
 
 
 def pack_objects(target: _contained_git.Target, path: Path) -> None:
@@ -79,6 +100,26 @@ def pack(home: Path, archive: IO[bytes], brief: Path, objects: Path, *, inbox: P
         if inbox is not None:
             _attachments.add_to_archive(home, inbox, outgoing)
     archive.seek(0)
+
+
+@contextmanager
+def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Iterator[IO[bytes]]:
+    root = _home.run_folder(home)
+    if not _home.owner_path_safe(root, home):
+        raise DispatchError(_home.link_refusal(root))
+    target = _contained_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
+    brief = Path(request["brief"])
+    if not _home.owner_path_safe(brief, target.worktree):
+        raise DispatchError(_home.link_refusal(brief))
+    with tempfile.TemporaryDirectory(dir=root, prefix="input-") as scratch:
+        spec = Path(scratch) / "launch.json"
+        spec.write_text(json.dumps({"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"]}), encoding="utf-8")
+        objects = Path(scratch) / INPUT_PACK
+        pack_objects(target, objects)
+        inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))
+        with tempfile.TemporaryFile(dir=scratch) as archive:
+            pack(home, archive, brief, objects, inbox=inbox, launch=spec)
+            yield archive
 
 
 class AttachmentTransferStoppedError(_attachments.AttachmentError):
@@ -300,7 +341,7 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
     raise DispatchError(f"{destination} already exists with other content; move it aside{retry}.")
 
 
-def import_checked(target: _contained_git.Target, bundle: Path) -> str:
+def import_checked(target: _contained_git.Target, bundle: Path, *, stop_requested: Callable[[], bool] | None = None) -> str | None:
     # The bundle is a regular file in the private directory from read_result.
     if target.ref is None:
         raise DispatchError("contained reviews do not accept Git results")
@@ -312,7 +353,47 @@ def import_checked(target: _contained_git.Target, bundle: Path) -> str:
             shutil.copyfile(bundle, staged)
         except OSError:
             raise DispatchError("contained result needs a bounded regular Git bundle") from None
-        return _contained_git.import_result(target, exchange)
+        return _contained_git.import_result(target, exchange, stop_requested=stop_requested)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    exit_code: int | None
+    stopped: bool
+    session: str | None
+    hit: bool
+    reset_at: datetime | None
+
+    @property
+    def succeeded(self) -> bool:
+        return self.exit_code == 0 and not self.stopped and not self.hit
+
+
+def _timestamp(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise TypeError
+    instant = datetime.fromisoformat(value)
+    if instant.utcoffset() is None:
+        raise ValueError
+    return instant
+
+
+def _read_outcome(result: Result) -> Outcome:
+    metadata = result.metadata
+    if metadata is None or metadata.keys() != RESULT_KEYS:
+        raise DispatchError("the worker result has invalid outcome fields")
+    code, stopped, session, hit = (metadata[key] for key in ("exit", "stopped", "session", "hit"))
+    # SQLite INTEGER is signed 64-bit. A stop can occur before the member produces an exit code.
+    if code is not None and (type(code) is not int or not -(2**63) <= code < 2**63):
+        raise DispatchError("the worker result has invalid outcome fields")
+    if type(stopped) is not bool or (code is None and not stopped) or (session is not None and not isinstance(session, str)) or (hit is not None and not isinstance(hit, str)):
+        raise DispatchError("the worker result has invalid outcome fields")
+    try:
+        _timestamp(metadata["ended"])
+        reset = _timestamp(hit) if hit is not None and hit != "unknown" else None
+    except (OSError, OverflowError, TypeError, ValueError):
+        raise DispatchError("the worker result has invalid outcome timestamps") from None
+    return Outcome(code, stopped, session if session and valid_session_id(session) else None, hit is not None, reset)
 
 
 @contextmanager
@@ -347,9 +428,9 @@ def settle(
     row: _journal.Row,
     *,
     receive: Callable[[IO[bytes]], None],
-    should_import: Callable[[Result], bool],
-    record: Callable[[Result], bool],
+    record: Callable[[Outcome, bool], bool],
     discard: Callable[[], None],
+    stop_requested: Callable[[], bool] = lambda: False,
 ) -> str:
     # The caller holds the dispatch settlement lock and repository takeover guard.
     launch = json.loads(row["launch"])
@@ -364,8 +445,15 @@ def settle(
             receive(archive)
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
-                _apply_result(id, row["mode"], request, launch, result, should_import(result), streams=streams)
-                if not record(result):
+                outcome = _read_outcome(result)
+                worktree = Path(request["worktree"])
+                result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
+                stopped = row["state"] == "stopped" or stop_requested()
+                bundle = result.folder / RESULT_BUNDLE
+                if outcome.succeeded and not stopped and row["mode"] == "build" and bundle.is_file():
+                    tip = import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested)
+                    stopped = tip is None
+                if not record(outcome, stopped):
                     raise DispatchError(f"dispatch {id} changed during collection")
         recorded = _journal.get(home, id)
         if recorded is None or json.loads(recorded["launch"]).get("remote") != "cleanup":
@@ -374,14 +462,6 @@ def settle(
         raise DispatchError(f"dispatch {id} has an invalid remote phase")
     # The outcome is durable before discard. Only clear cleanup after the transport confirms it.
     discard()
-    if not _journal.clear_remote(home, id):
+    if not _journal.clear_cleanup(home, id):
         raise DispatchError(f"dispatch {id} changed during cleanup")
     return settlement_status(id, row) if phase == "cleanup" else f"collected: dispatch {id}"
-
-
-def _apply_result(id: str, mode: str, request: Mapping[str, str], launch: Mapping[str, str], result: Result, import_build: bool, *, streams: Mapping[str, str]) -> None:
-    worktree = Path(request["worktree"])
-    result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
-    bundle = result.folder / RESULT_BUNDLE
-    if mode == "build" and import_build and bundle.is_file():
-        import_checked(_contained_git.Target(worktree, launch["commit"], launch["ref"]), bundle)

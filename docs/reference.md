@@ -485,7 +485,7 @@ The worker seals a result after its supervisor confirms shutdown. On Windows a j
 
 ### Collect a remote result
 
-The runner normally collects automatically. If a run is still unsettled, its repository lease holder runs `legion collect <id>`. A lost run collected later can become `done` or `failed` with `collected later`. Its session is unavailable for resume. A stopped run keeps its state. Resume a normally collected session on the same account, tool and worker identity.
+The runner normally collects automatically. If a run is still unsettled, its repository lease holder runs `legion collect <id>`. A lost run collected later can become `done` or `failed` with `collected later`. Its session is unavailable for resume. A stopped run keeps its state and reason. When the host observes a stop before the checkout write, collection publishes available sealed diagnostics and leaves the branch untouched, even if the worker sealed a successful build. Resume a normally collected session on the same account, tool and worker identity.
 
 | Exit | Meaning |
 | --- | --- |

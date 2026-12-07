@@ -38,6 +38,9 @@ CREATE TABLE dispatches (
 CREATE INDEX dispatches_worktree ON dispatches (worktree_key, state);
 """
 
+# The format-1 launch keys "remote" and "remote_outcome" record exchange settlement.
+# The worker alias and identity are separate from that obligation.
+
 
 class DispatchError(Exception):
     pass
@@ -217,7 +220,7 @@ def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None
         row = connection.execute(
             """SELECT id, COALESCE(json_extract(launch, '$.remote'), state) AS conflict FROM dispatches WHERE worktree_key = ?
                AND (json_extract(launch, '$.remote') IS NOT NULL
-                    OR (json_extract(launch, '$.worker') IS NULL
+                    OR (json_extract(launch, '$.worker') IS NULL AND json_extract(launch, '$.remote_outcome') IS NULL
                         AND (state = 'lost' OR (state = 'stopped' AND reason LIKE ? || '%')
                              OR (state IN ('starting', 'running') AND (? = 'build' OR mode = 'build')))))
                ORDER BY state IN ('starting', 'running'), requested_at, id LIMIT 1""",
@@ -368,14 +371,14 @@ def finish(
     session_id: str | None = None,
     reason: str | None = None,
     checkout: str | None = None,
-    remote_cleanup: bool = False,
+    settlement_cleanup: bool = False,
     clear_pending: bool = False,
-    remote_collected: bool = False,
+    result_collected: bool = False,
 ) -> bool:
-    if state not in TERMINAL or (state == "lost" and (remote_cleanup or clear_pending)):
+    if state not in TERMINAL or (state == "lost" and (settlement_cleanup or clear_pending)):
         raise ValueError(f"a runner cannot finish as {state}")
-    if remote_cleanup and clear_pending:
-        raise ValueError("cannot both keep and clear remote cleanup")
+    if settlement_cleanup and clear_pending:
+        raise ValueError("cannot both keep and clear settlement cleanup")
     with _transaction(home) as connection:
         assert connection is not None
         moved = connection.execute(
@@ -390,18 +393,18 @@ def finish(
                 session_id,
                 reason,
                 checkout,
-                remote_cleanup,
-                "collected" if remote_collected or state == "done" else state,
+                settlement_cleanup,
+                "collected" if result_collected or state == "done" else state,
                 clear_pending,
                 id,
                 runner_pid,
-                remote_cleanup or clear_pending or state == "lost",
+                settlement_cleanup or clear_pending or state == "lost",
             ),
         )
         return moved.rowcount == 1
 
 
-def clear_remote(home: Path, id: str) -> bool:
+def clear_cleanup(home: Path, id: str) -> bool:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return False
@@ -430,7 +433,7 @@ def finish_late(home: Path, id: str, previous: str, *, succeeded: bool, exit_cod
     return recorded.rowcount == 1
 
 
-def abandon_remote(home: Path, id: str, reason: str) -> bool:
+def abandon_result(home: Path, id: str, reason: str) -> bool:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return False
@@ -673,7 +676,8 @@ def close_dispatch(home: Path, id: str) -> str:
             raise DispatchError(f"unknown dispatch {id}")
         launch = json.loads(row["launch"])
         if launch.get("remote"):
-            raise DispatchError(f"dispatch {id} still has a result to settle on worker {launch['worker']}; run legion collect {id}.")
+            location = f" on worker {launch['worker']}" if "worker" in launch else ""
+            raise DispatchError(f"dispatch {id} still has a result to settle{location}; run legion collect {id}.")
         if row["state"] in ACTIVE:
             raise DispatchError(f"dispatch {id} is still {row['state']}")
         if launch.get("container_pending"):

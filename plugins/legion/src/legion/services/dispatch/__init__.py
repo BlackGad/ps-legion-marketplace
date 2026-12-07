@@ -15,8 +15,7 @@ from legion.services.dispatch._journal import (
     reconcile,
     record_update_stop,
 )
-from legion.services.dispatch._remote_run import progress
-from legion.services.dispatch._runner import run_dispatch
+from legion.services.dispatch._runner import collect, progress, run_dispatch
 from legion.services.dispatch._wait import WaitResult, wait
 
 __all__ = [
@@ -29,6 +28,7 @@ __all__ = [
     "attention",
     "attention_reason",
     "close_dispatch",
+    "collect",
     "dispatch_lock",
     "pending_containers",
     "progress",

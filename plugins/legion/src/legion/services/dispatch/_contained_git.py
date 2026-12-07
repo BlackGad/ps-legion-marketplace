@@ -6,6 +6,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -266,7 +267,7 @@ def _restore_checkout(target: Target, index: Path, original_index: bytes, added:
         raise DispatchError(f"{failure}: {error}") from None
 
 
-def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) -> None:
+def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str, stop_requested: Callable[[], bool] | None) -> bool:
     worktree = target.worktree
     failure = "Git could not advance the clean contained target"
     _checked(
@@ -297,6 +298,8 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
             directories = {parent: parent.is_dir() for path in added for parent in path.parents if _home.is_under(parent, worktree)}
             index = Path(_checked(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index", failure=failure).rstrip("\r\n"))
             original_index = index.read_bytes()
+            if stop_requested is not None and stop_requested():
+                return False
             try:
                 _checked(worktree, "read-tree", "-m", "-u", target.commit, tip, failure=failure)
                 transaction.stdin.write(b"commit\n")
@@ -306,16 +309,17 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str) ->
             except (DispatchError, OSError):
                 current = _git(worktree, "rev-parse", "--verify", ref).stdout.strip()
                 if current == tip:
-                    return
+                    return True
                 if current != target.commit:
                     raise DispatchError("could not confirm the contained target tip after the checkout write") from None
                 _restore_checkout(target, index, original_index, added, directories)
                 raise
     except OSError:
         raise DispatchError(failure) from None
+    return True
 
 
-def import_result(target: Target, exchange: Exchange) -> str:
+def import_result(target: Target, exchange: Exchange, *, stop_requested: Callable[[], bool] | None = None) -> str | None:
     # The runner calls this after guest writers have stopped, under the repository guard.
     ref = target.ref
     if ref is None:
@@ -343,6 +347,6 @@ def import_result(target: Target, exchange: Exchange) -> str:
     current = capture(target.worktree)
     if current.ref != ref or current.commit not in (target.commit, tip):
         raise DispatchError("contained target moved since admission")
-    if current.commit != tip:
-        _advance(target, ref, staging, bundle, tip)
+    if current.commit != tip and not _advance(target, ref, staging, bundle, tip, stop_requested):
+        return None
     return tip

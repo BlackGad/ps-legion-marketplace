@@ -15,7 +15,13 @@ from ssh_fake import Workers
 from legion.core import _home
 from legion.core._exchange_archive import RESULT_LIMITS
 from legion.core._launch_record import LAUNCH_ID
-from legion.services.dispatch import _exchange, _journal, _remote_run
+from legion.services.dispatch import (
+    _exchange,
+    _journal,
+    _remote_run,
+    _runner,
+    collect,
+)
 from legion.services.workers._lifetime import administrator
 
 pytestmark = pytest.mark.integration
@@ -119,7 +125,7 @@ class Bench:
         assert self.row()["state"] == state
 
     def collect(self, *, abandon: bool = False) -> str:
-        return _remote_run.collect(self.home, ID, abandon=abandon, codex_thread=SESSION)
+        return collect(self.home, ID, abandon=abandon, codex_thread=SESSION)
 
 
 @pytest.fixture
@@ -166,7 +172,7 @@ def test_cleanup_retry_discards_even_after_the_first_discard_removed_the_run(ben
     bench.claim("lost")
     bench.seal()
     bench.workers.mark("drop-reply-discard")
-    with pytest.raises(_remote_run.CollectError, match="cannot be reached") as caught:
+    with pytest.raises(_exchange.CollectError, match="cannot be reached") as caught:
         bench.collect()
     assert caught.value.exit_code == 4
     assert not bench.run.exists()
@@ -196,7 +202,7 @@ def test_late_collection_waits_for_a_sealed_result(bench: Bench, reply: str, cod
         bench.workers.mark(f"down-{WORKER}")
     elif reply != "absent":
         bench.state(reply)
-    with pytest.raises(_remote_run.CollectError, match=message) as caught:
+    with pytest.raises(_exchange.CollectError, match=message) as caught:
         bench.collect()
     assert caught.value.exit_code == code
     assert bench.verbs() == ["state"]
@@ -206,7 +212,7 @@ def test_late_collection_waits_for_a_sealed_result(bench: Bench, reply: str, cod
 def test_abandon_preserves_the_result_when_stop_reports_sealed(bench: Bench) -> None:
     bench.claim("lost")
     bench.seal()
-    with pytest.raises(_remote_run.CollectError, match=rf"^dispatch {ID} has a result ready; run legion collect {ID}$"):
+    with pytest.raises(_exchange.CollectError, match=rf"^dispatch {ID} has a result ready; run legion collect {ID}$"):
         bench.collect(abandon=True)
     assert bench.verbs() == ["stop"]
     assert _journal.worktree_conflict(bench.home, "wt", "build") == (ID, "pending")
@@ -324,14 +330,14 @@ def test_collect_checks_the_codex_lease_before_any_ssh(bench: Bench) -> None:
     bench.claim("lost")
     for abandon in (False, True):
         with pytest.raises(_journal.DispatchError, match="collect requires the overseer lease for the repository"):
-            _remote_run.collect(bench.home, ID, abandon=abandon, codex_thread="other-thread")
+            collect(bench.home, ID, abandon=abandon, codex_thread="other-thread")
     assert bench.workers.calls() == []
 
 
 def test_collect_leaves_an_active_runner_in_charge(bench: Bench) -> None:
     bench.claim("running")
     for abandon in (False, True):
-        with pytest.raises(_remote_run.CollectError, match="is still running") as caught:
+        with pytest.raises(_exchange.CollectError, match="is still running") as caught:
             bench.collect(abandon=abandon)
         assert caught.value.exit_code == 5
     assert bench.workers.calls() == []
@@ -341,7 +347,7 @@ def test_collect_leaves_an_active_runner_in_charge(bench: Bench) -> None:
 def test_the_runner_can_collect_and_only_keeps_uuid_sessions(bench: Bench, session: str) -> None:
     bench.claim("running")
     bench.seal(session=session)
-    assert _remote_run.collect_result(bench.home, ID, runner_pid=os.getpid()) == f"collected: dispatch {ID}"
+    assert _runner.collect_result(bench.home, ID, _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN), runner_pid=os.getpid()) == f"collected: dispatch {ID}"
     assert bench.row()["session_id"] == (SESSION if session == SESSION else None)
     assert bench.verbs() == ["result", "discard"]
 

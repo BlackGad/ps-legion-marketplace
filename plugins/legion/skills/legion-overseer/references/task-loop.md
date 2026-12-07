@@ -68,6 +68,8 @@ A turn-end hook may hold the turn with a reason such as "Wait on run <id>" or "C
 
 For a remote run, read intermediate output with MCP `progress` or `legion progress <id>`. If `wait` reports a lost SSH run, keep its ID in the handoff and run `legion collect <id>` when the worker is reachable again. The same command retries pending remote cleanup. Exit 4 means retry after connectivity returns and exit 5 means wait for the run to finish. Keep the worktree and outputs reserved until settlement clears, then close the dispatch. If the outcome cannot be recovered, ask the owner before running `legion collect <id> --abandon`. Explain that recorded abandonment releases the reservation and gives up any later result. Report unconfirmed worker cleanup to the owner. [Collection outcomes](../../../../../docs/reference.md#collect-a-remote-result)
 
+Collect a stopped SSH run for any sealed diagnostics. Its stopped state and reason remain.
+
 ### Dispatch attachments
 
 For builds and reviews, supply needed ignored or external files through `attachments`. In the brief, identify each attachment by its basename and tell the member to read it from `LEGION_INBOX`. Use paths in the member's checkout for inputs already there. Fill `{ATTACHMENT_BASENAMES}` where the template includes it and drop the attachment line when there are no attachments.

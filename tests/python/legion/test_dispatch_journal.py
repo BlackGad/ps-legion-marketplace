@@ -50,16 +50,16 @@ def test_unsettled_filters_remote_runs_and_keeps_cleanup_until_cleared(tmp_path:
     assert reserve(tmp_path, "local", account="claude-a")
     pid = os.getpid()
     assert _journal.claim(tmp_path, "first", pid, 1)
-    assert not _journal.clear_remote(tmp_path, "first")
-    assert not _journal.finish(tmp_path, "first", pid + 1, "done", exit_code=0, remote_cleanup=True)
+    assert not _journal.clear_cleanup(tmp_path, "first")
+    assert not _journal.finish(tmp_path, "first", pid + 1, "done", exit_code=0, settlement_cleanup=True)
     assert _journal.unsettled(tmp_path, account="claude-a") == ["first"]
     assert _journal.unsettled(tmp_path, account="claude-b") == ["second", "third"]
     assert _journal.unsettled(tmp_path, worker="worker-a") == ["first", "second"]
     assert _journal.unsettled(tmp_path, account="claude-b", worker="worker-a") == ["second"]
-    assert _journal.finish(tmp_path, "first", pid, "done", exit_code=0, remote_cleanup=True)
+    assert _journal.finish(tmp_path, "first", pid, "done", exit_code=0, settlement_cleanup=True)
     assert _journal.unsettled(tmp_path, worker="worker-a") == ["first", "second"]
-    assert _journal.clear_remote(tmp_path, "first")
-    assert not _journal.clear_remote(tmp_path, "first")
+    assert _journal.clear_cleanup(tmp_path, "first")
+    assert not _journal.clear_cleanup(tmp_path, "first")
     assert _journal.unsettled(tmp_path, worker="worker-a") == ["second"]
 
 
@@ -93,11 +93,11 @@ def test_remote_worktree_and_close_wait_for_cleanup(tmp_path: Path) -> None:
         _journal.close_dispatch(tmp_path, "task-1")
     me = psutil.Process()
     assert _journal.claim(tmp_path, "task-1", me.pid, me.create_time())
-    assert _journal.finish(tmp_path, "task-1", me.pid, "done", exit_code=0, remote_cleanup=True)
+    assert _journal.finish(tmp_path, "task-1", me.pid, "done", exit_code=0, settlement_cleanup=True)
     assert _journal.worktree_conflict(tmp_path, "wt", "review") == ("task-1", "cleanup")
     with pytest.raises(_journal.DispatchError, match=message):
         _journal.close_dispatch(tmp_path, "task-1")
-    assert _journal.clear_remote(tmp_path, "task-1")
+    assert _journal.clear_cleanup(tmp_path, "task-1")
     assert _journal.worktree_conflict(tmp_path, "wt", "build") is None
     assert _journal.close_dispatch(tmp_path, "task-1") == "closed: dispatch task-1"
 
@@ -130,7 +130,7 @@ def test_remote_outputs_stay_reserved_until_the_phase_clears(tmp_path: Path) -> 
     assert _journal.reserved_outputs(tmp_path) == outputs
     assert _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0)
     assert _journal.reserved_outputs(tmp_path) == outputs
-    assert _journal.clear_remote(tmp_path, "task-1")
+    assert _journal.clear_cleanup(tmp_path, "task-1")
     assert _journal.reserved_outputs(tmp_path) == set()
 
 

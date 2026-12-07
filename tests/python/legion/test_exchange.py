@@ -144,26 +144,24 @@ def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
     def receive(stream: IO[bytes]) -> None:
         calls.append("receive")
         stream.write(archive)
+        if calls == ["receive"]:
+            raise ConnectionError("interrupted during receive")
 
-    def record(result: _exchange.Result) -> bool:
-        assert result.metadata is not None
+    def record(outcome: _exchange.Outcome, stopped: bool) -> bool:
+        assert outcome.succeeded
+        assert not stopped
         calls.append("record")
-        return _journal.finish(tmp_path, id, os.getpid(), "done", exit_code=0, remote_cleanup=True)
+        return _journal.finish(tmp_path, id, os.getpid(), "done", exit_code=0, settlement_cleanup=True)
 
     def discard() -> None:
         calls.append("discard")
         if calls.count("discard") == 1:
             raise ConnectionError("discard reply lost")
 
-    def should_import(_result: _exchange.Result) -> bool:
-        if calls == ["receive"]:
-            raise ConnectionError("interrupted after reading")
-        return False
-
     def settle() -> str:
-        return settle_locked(tmp_path, id, receive=receive, should_import=should_import, record=record, discard=discard)
+        return settle_locked(tmp_path, id, receive=receive, record=record, discard=discard)
 
-    with pytest.raises(ConnectionError, match="interrupted after reading"):
+    with pytest.raises(ConnectionError, match="interrupted during receive"):
         settle()
     assert not list(dest.iterdir())
 
@@ -202,7 +200,7 @@ def test_settle_refuses_a_concurrent_attempt_before_accessing_the_result(tmp_pat
         raise ConnectionError("transfer interrupted")
 
     def settle() -> str:
-        return settle_locked(tmp_path, id, receive=receive, should_import=lambda _: False, record=lambda _: pytest.fail("recorded"), discard=lambda: pytest.fail("discarded"))
+        return settle_locked(tmp_path, id, receive=receive, record=lambda *_: pytest.fail("recorded"), discard=lambda: pytest.fail("discarded"))
 
     with ThreadPoolExecutor(max_workers=1) as executor:
         attempt = executor.submit(settle)
@@ -239,15 +237,15 @@ def test_build_settlement_refuses_an_interrupted_checkout_and_reuses_a_recorded_
     def receive(stream: IO[bytes]) -> None:
         stream.write(archive)
 
-    def record(_result: _exchange.Result) -> bool:
+    def record(_outcome: _exchange.Outcome, _stopped: bool) -> bool:
         assert git(worktree, "rev-parse", "HEAD") == tip
         attempts.append(True)
         if len(attempts) == 1:
             raise ConnectionError("interrupted before recording")
-        return _journal.finish(home, id, os.getpid(), "done", exit_code=0, remote_cleanup=True)
+        return _journal.finish(home, id, os.getpid(), "done", exit_code=0, settlement_cleanup=True)
 
     def settle() -> str:
-        return settle_locked(home, id, receive=receive, should_import=lambda _: True, record=record, discard=lambda: discards.append(True))
+        return settle_locked(home, id, receive=receive, record=record, discard=lambda: discards.append(True))
 
     # The old ref remains when the checkout write succeeds and its process dies before committing the ref.
     git(worktree, "read-tree", "-m", "-u", target.commit, tip)
