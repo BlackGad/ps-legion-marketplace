@@ -86,7 +86,7 @@ def _enroll(path: Path) -> str:
     return identity
 
 
-def worker_account(home: Path, account: str) -> tuple[Literal["absent", "ok", "mismatch"], Agent | None]:
+def worker_account(home: Path, account: str) -> tuple[Literal["absent", "incomplete", "ok", "mismatch"], Agent | None]:
     if not _home.owner_path_safe(_home.settings_path(home), home):
         raise RemoteRefusalError("worker settings path contains a link")
     agent = next((entry for entry in _settings_io.load_or_empty(home).agents if entry.id == account), None)
@@ -98,7 +98,9 @@ def worker_account(home: Path, account: str) -> tuple[Literal["absent", "ok", "m
     configured = _home.home_path(agent.config_dir, home)
     if not _home.owner_path_safe(wanted, home) or not _home.same_path(_home.resolve_directory(configured), _home.resolve_directory(wanted)):
         return "mismatch", agent
-    return "ok", agent
+    if wanted.is_dir():
+        return "ok", agent
+    return ("mismatch" if os.path.lexists(wanted) else "incomplete"), agent
 
 
 def _account(home: Path, verb: str, account: str, requested_tool: str | None) -> int:
@@ -108,9 +110,9 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
             wanted = home / ".legion" / "agents" / account
             if account == "legion" or _launchers.find_command(account) is not None or not _home.owner_path_safe(wanted, home) or os.path.lexists(wanted):
                 state = "mismatch"
-        elif state == "ok" and agent is not None:
+        elif state in ("ok", "incomplete") and agent is not None:
             _launchers.target(agent, _accounts.get_tool(agent.tool), home)
-        print(json.dumps({"state": state, "tool": agent.tool if agent else None}))
+        print(json.dumps({"state": "absent" if state == "incomplete" else state, "tool": agent.tool if agent else None}))
         return 0
     if verb == "account-add" and requested_tool is not None and state == "absent":
         _accounts.add_subscription(home, account, requested_tool, expect_new=True)
@@ -119,14 +121,20 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
     if verb == "account-remove" and state == "absent":
         print(f"skip: account remove {account} (already done)")
         return 0
-    if state != "ok" or agent is None or (requested_tool is not None and requested_tool != agent.tool):
+    if state == "mismatch" or agent is None or (requested_tool is not None and requested_tool != agent.tool):
         raise RemoteRefusalError("account is not a stock worker account in its own folder")
     if verb == "account-add":
-        print(f"skip: account {account} (already done)")
+        if state == "incomplete":
+            _accounts.finish_worker_subscription(home, agent)
+            print("added")
+        else:
+            print(f"skip: account {account} (already done)")
         return 0
     if verb == "account-remove":
         _remove.remove(home, account)
         print("removed")
+    elif state != "ok":
+        raise RemoteRefusalError("account is not a stock worker account in its own folder")
     else:
         tool = _accounts.get_tool(agent.tool)
         target = Path(sys.executable) if verb == "probe" and tool.id == "claude" else _launchers.target(agent, tool, home)

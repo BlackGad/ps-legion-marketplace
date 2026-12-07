@@ -145,9 +145,27 @@ def test_account_returns_the_actual_tool_and_detects_nonstock_accounts(worker_ho
         assert (missing.exit_code, missing.stdout.strip()) == (2, "the claude program is not installed on this worker")
         program = binaries / ("claude.exe" if sys.platform == "win32" else "claude")
         program.touch(mode=0o700)
+        pending = remote(worker_home, "account", identity, ACCOUNT)
+        assert pending.exit_code == 0, pending.output
+        assert json.loads(pending.stdout) == {"state": "absent", "tool": "claude"}
+        folder = worker_home / ".legion/agents" / ACCOUNT
+        assert not folder.exists()
+        folder.mkdir(parents=True)
     result = remote(worker_home, "account", identity, ACCOUNT)
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {"state": "mismatch" if overrides else "ok", "tool": "claude"}
+
+
+def test_account_add_refuses_an_unrelated_empty_folder(worker_home: Path, identity: str) -> None:
+    folder = worker_home / ".legion/agents" / ACCOUNT
+    folder.mkdir(parents=True)
+
+    probe = remote(worker_home, "account", identity, ACCOUNT)
+    assert json.loads(probe.stdout) == {"state": "mismatch", "tool": None}
+    added = remote(worker_home, "account-add", identity, ACCOUNT, "codex")
+    assert (added.exit_code, added.stdout.strip()) == (2, "could not complete the worker request")
+    assert folder.is_dir()
+    assert not _home.settings_path(worker_home).exists()
 
 
 def archive(*entries: tuple[str, bytes]) -> bytes:

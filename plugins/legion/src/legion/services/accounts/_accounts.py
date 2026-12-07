@@ -154,12 +154,23 @@ def add_subscription(home: Path, account: str, tool_id: str, *, expect_new: bool
             return _repair(settings, existing, tool, None, full_path(home_path(existing.config_dir, home)), home)
         check_new_id(settings, account)
         folder = new_folder(home, account)
+        if expect_new and os.path.lexists(folder):
+            raise AccountError(f"Account folder {folder} is occupied.")
         agent = Agent.model_construct(id=account, tool=tool_id, config_dir=str(folder))
         _launchers.target(agent, tool, home)
         settings.agents.append(agent)
         _settings_io.save_locked(home, settings)
-        folder.mkdir(parents=True, exist_ok=True)
+        _ensure_config_folder(folder)
     return [f"Log in once: {login_command(tool, folder, None, home)}"]
+
+
+def finish_worker_subscription(home: Path, agent: Agent) -> None:
+    with _settings_io.writer(home):
+        settings = _settings_io.load(home)
+        if _find(settings, agent.id) != agent:
+            raise AccountError(f"Account {agent.id} changed.")
+        folder = new_folder(home, agent.id)
+        _repair(settings, agent, get_tool(agent.tool), None, folder, home)
 
 
 def profile_request(home: Path, settings: PersonalisationSettings, tool: str, account: str, worker: str | None) -> Agent:
@@ -201,8 +212,11 @@ def record_profile(home: Path, agent: Agent, expected: Agent | None, before_reco
 def _remote_account_state(alias: str, identity: str | None, name: str, tool: str) -> str:
     reply = _setup.ask_json(alias, "account", identity or UNENROLLED, name)
     state = reply.get("state")
+    worker_tool = reply.get("tool")
     if state == "absent":
-        return "absent"
+        if worker_tool is None:
+            return "absent"
+        return "incomplete" if worker_tool == tool else "mismatch"
     if state in ("ok", "mismatch"):
         return "ok" if state == "ok" and reply.get("tool") == tool else "mismatch"
     raise WorkerError(f"worker {alias}: the worker gave an answer this Legion does not understand.")
@@ -260,12 +274,12 @@ def remote_add_plan(home: Path, tool: ToolDescriptor, account: str | None, worke
         before = _remote_account_state(alias, identity, name, tool.id)
     changes.notices.append(f"Add {tool.id.capitalize()} account {name} on SSH worker {alias}.")
     binding.append(before)
-    absent = before == "absent"
+    needs_folder = before in ("absent", "incomplete")
     mismatch = f"account {name} on {alias} is not a stock {tool.id} account in its own folder; choose another id."
     if before == "mismatch":
         raise AccountError(mismatch)
     changes.summary = f"Sign in: legion worker signin {selector} --account {name}"
-    if existing is not None and not absent:
+    if existing is not None and not needs_folder:
         changes.notices.append(f"skip: account {name} (already done)")
         return name
 
@@ -294,7 +308,7 @@ def remote_add_plan(home: Path, tool: ToolDescriptor, account: str | None, worke
     def provision(say: Say) -> str:
         check_target()
         assert identity is not None
-        if absent:
+        if needs_folder:
             _create_remote_account(alias, identity, name, tool.id)
             say(f"created: account {name} on {alias}")
         with _settings_io.writer(home, require_existing=False):
@@ -314,7 +328,7 @@ def remote_add_plan(home: Path, tool: ToolDescriptor, account: str | None, worke
         if not file.is_file():
             line += f" Create settings in {file}."
         changes.steps.append(Step(line, alias, file.parent, enroll))
-    action = f"Create and verify {name} on {alias}." if absent else f"Use the existing {tool.id.capitalize()} account {name} on {alias}."
+    action = f"Create and verify {name} on {alias}." if needs_folder else f"Use the existing {tool.id.capitalize()} account {name} on {alias}."
     if existing is None:
         action += f" Record {name} on this machine."
     changes.steps.append(Step(action, name, file.parent, provision))

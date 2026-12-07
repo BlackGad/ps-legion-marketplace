@@ -99,7 +99,7 @@ def test_setup_plans_without_yes_and_changes_nothing(home: Path, transport: Tran
     assert not (home / ".legion").exists()
 
 
-@pytest.mark.parametrize("occupied", [account("ok", "codex"), CLAUDE_MISSING])
+@pytest.mark.parametrize("occupied", [account("ok", "codex"), account("absent", "codex"), CLAUDE_MISSING])
 def test_add_previews_first_enrollment_and_skips_remote_id_collision(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, occupied: Reply) -> None:
     only_on_path(monkeypatch, home / "bin")
     transport.reply(hello=hello(None))
@@ -287,7 +287,8 @@ def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Tran
     assert [agent.id for agent in stored(home).agents] == ["claude-remote"]
 
 
-def test_add_remote_retries_the_same_id_after_a_worker_settings_write_failure(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("failure", ["settings", "folder"])
+def test_add_remote_retries_the_same_id_after_a_worker_write_failure(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
     worker_home = tmp_path / "worker"
     worker_home.mkdir()
     bin_dir = tmp_path / "bin"
@@ -306,7 +307,9 @@ def test_add_remote_retries_the_same_id_after_a_worker_settings_write_failure(ho
 
     monkeypatch.setattr(_setup, "run", run)
     assert _setup.setup(home, "build-box", True)[0] == "enrolled: worker build-box"
+    profile = worker_home / ".legion/agents/claude-remote"
     save_locked = _settings_io.save_locked
+    mkdir = Path.mkdir
     fail_once = True
 
     def save(target: Path, settings: PersonalisationSettings) -> None:
@@ -316,22 +319,41 @@ def test_add_remote_retries_the_same_id_after_a_worker_settings_write_failure(ho
             raise _settings_io.SettingsError("fixture write failure")
         save_locked(target, settings)
 
-    monkeypatch.setattr(_settings_io, "save_locked", save)
+    def create_folder(path: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False) -> None:
+        nonlocal fail_once
+        if path == profile and fail_once:
+            fail_once = False
+            raise OSError("fixture folder failure")
+        mkdir(path, mode=mode, parents=parents, exist_ok=exist_ok)
+
+    if failure == "settings":
+        monkeypatch.setattr(_settings_io, "save_locked", save)
+    else:
+        monkeypatch.setattr(Path, "mkdir", create_folder)
     failed = ssh_add(home, "claude-remote", "--yes")
     assert failed.exit_code == 1
     assert failed.output.splitlines()[-1].endswith("add claude --id claude-remote --worker build-box")
     assert stored(home).agents == []
+    assert not profile.exists()
+    worker_ids = [agent.id for agent in _settings_io.load_or_empty(worker_home).agents]
+    assert worker_ids == (["claude-remote"] if failure == "folder" else [])
+
+    preview = ssh_add(home)
+    assert preview.exit_code == 0, preview.output
+    assert "Nothing changed." in preview.output
+    assert not profile.exists()
+    assert stored(home).agents == []
 
     retried = ssh_add(home, "claude-remote", "--yes")
     assert retried.exit_code == 0, retried.output
-    assert (worker_home / ".legion/agents/claude-remote").is_dir()
+    assert profile.is_dir()
     [agent] = stored(home).agents
     assert agent.id == "claude-remote"
     assert agent.worker == "build-box"
 
 
 @pytest.mark.parametrize("recorded", [False, True])
-@pytest.mark.parametrize("answer", [account("ok", "codex"), account("mismatch", "claude"), account("mismatch", None)])
+@pytest.mark.parametrize("answer", [account("ok", "codex"), account("absent", "codex"), account("mismatch", "claude"), account("mismatch", None)])
 def test_add_remote_refuses_an_account_that_is_not_a_stock_account_of_the_tool(home: Path, transport: Transport, answer: Reply, recorded: bool) -> None:
     record(home, account_ids=["claude-remote"] if recorded else None)
     transport.reply(hello=hello(IDENTITY), account=answer)
