@@ -82,7 +82,7 @@ def main(tool: str, args: list[str]) -> int:
         verb, *operands = operands
     qualified = f"marketplace {verb}" if marketplace else f"plugin {verb}"
     if os.environ.get("FAKE_CLI_STALL") == qualified:
-        stall(Path(os.environ["LEGION_HOME"]) / "cli-stall-pid")
+        stall(folder / "cli-stall-pid")
     fail_folder = os.environ.get("FAKE_CLI_FAIL_FOLDER")
     if os.environ.get("FAKE_CLI_FAIL") in (verb, qualified) and (fail_folder is None or Path(fail_folder) == folder):
         return fail_command(tool, qualified)

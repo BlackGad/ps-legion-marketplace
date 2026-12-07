@@ -1317,23 +1317,25 @@ def test_update_stops_on_a_tool_timeout(lifecycle: Lifecycle, monkeypatch: pytes
     lifecycle.install()
     lifecycle.publish_update()
     monkeypatch.setattr(_lifecycle, "COMMAND_SECONDS", 3)
+    monkeypatch.delenv("LEGION_HOME", raising=False)
     monkeypatch.setenv("FAKE_CLI_STALL", stall)
-    log = lifecycle.outlander("codex") / "fake-cli.log"
+    folder = lifecycle.outlander("codex")
+    log = folder / "fake-cli.log"
     count = len(calls(log))
     output = lifecycle.invoke("update", "--source", str(lifecycle.source), flag, code=1).output
     ordered(output, "Checking the update source...", "Checking Codex marketplaces", "timed out")
     assert command in [" ".join(args[: len(command.split())]) for args in calls(log)[count:]]
     assert read_json(lifecycle.uv)["version"] == lifecycle.version
     if flag == "--dry-run":
-        assert output.splitlines()[-1] == f"Update failed while checking Codex marketplaces for {lifecycle.outlander('codex')} (timed out)."
-        lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), lifecycle.version)
+        assert output.splitlines()[-1] == f"Update failed while checking Codex marketplaces for {folder} (timed out)."
+        lifecycle.assert_plugin("codex", folder, lifecycle.version)
     else:
-        ordered(output, "Updating the Codex plugin", "timed out")
+        ordered(output, f"Updating the Codex plugin for {folder}...", f"Codex for {folder} failed: the tool timed out.")
         assert output.splitlines()[-1] == "Update incomplete. Earlier steps may have succeeded. Run legion update again."
-        assert not plugin_root("codex", lifecycle.outlander("codex")).exists()
+        assert not plugin_root("codex", folder).exists()
         monkeypatch.delenv("FAKE_CLI_STALL")
         lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes")
-        lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), UPDATED)
+        lifecycle.assert_plugin("codex", folder, UPDATED)
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
