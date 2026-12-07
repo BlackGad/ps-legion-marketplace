@@ -66,7 +66,7 @@ class RemoteRun:
             call = workers.connect(self.worker, "stage", _PROTOCOL, self.identity, self.token, commit)
         except workers.WorkerError as error:
             raise CollectError(str(error)) from None
-        _exchange.send_archive(home, launch_id, call.command, archive, environment=call.environment, label=f"inputs to {self.location}")
+        _exchange.send_archive(home, launch_id, call.command, archive, environment=call.environment, label=f"inputs to {self.location}", explain=workers.classify)
 
     def start(self, account: str) -> None:
         self._call("start", account)

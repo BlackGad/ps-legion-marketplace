@@ -498,7 +498,7 @@ def test_failed_stage_keeps_cleanup_without_starting(bench: Bench) -> None:
     assert run_dispatch(bench.home, ID) == 1
     assert bench.verbs() == ["probe", "stage"]
     assert bench.row()["state"] == "failed"
-    assert bench.row()["reason"] == "Could not deliver the attachment inbox to the member."
+    assert bench.row()["reason"] == f"Could not send inputs to worker {WORKER}: cannot connect."
     assert json.loads(bench.row()["launch"])["remote"] == "cleanup"
     assert bench.collect() == f"skip: dispatch {ID} (failed)"
     assert bench.verbs() == ["probe", "stage", "discard"]

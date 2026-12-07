@@ -54,6 +54,7 @@ class CollectError(DispatchError):
 RESULT_WIRE_LIMIT = sum(RESULT_LIMITS.values()) + tarfile.BLOCKSIZE * (2 * len(RESULT_LIMITS) + 2) + tarfile.RECORDSIZE
 # Each invalid source byte can become a three-byte replacement character.
 _PROGRESS_TEXT_LIMIT = 3 * PROGRESS_BYTES
+_DIAGNOSTIC_BYTES = 4096
 PROGRESS_WIRE_LIMIT = _PROGRESS_TEXT_LIMIT + len(b"skipped 18446744073709551615 bytes\n")
 
 
@@ -231,18 +232,22 @@ def send_archive(
     label: str,
     idle_seconds: float = 30,
     finish_seconds: float = 900,
+    explain: Callable[[int, bytes], str | None] = lambda code, stderr: None,
 ) -> float:
     if _stop_event.stop_raised(home, launch_id=launch_id):
         raise AttachmentTransferStoppedError
     size = os.fstat(source.fileno()).st_size
     print(f"Sending {label}...", file=sys.stderr, flush=True)
+    # The transport's own text may name private paths. Only the caller's short class for it is reported.
+    diagnostics = tempfile.TemporaryFile()
+    reason: str | None = None
     try:
         process = subprocess.Popen(
             _native_command(command[0], command[1:]),
             env=environment,
             stdin=source,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=diagnostics,
             creationflags=hidden_creation_flags(),
         )
         try:
@@ -272,6 +277,9 @@ def send_archive(
                 if now >= report_at:
                     print(f"Still sending {label}...", file=sys.stderr, flush=True)
                     report_at = now + _attachments.PROGRESS_SECONDS
+            if code:
+                diagnostics.seek(max(0, diagnostics.seek(0, os.SEEK_END) - _DIAGNOSTIC_BYTES))
+                reason = explain(code, diagnostics.read())
         finally:
             # Popen's context manager waits without a timeout.
             if process.poll() is None:
@@ -281,10 +289,12 @@ def send_archive(
                     process.wait(timeout=_stop_event.CHECK_SECONDS)
     except OSError:
         raise _attachments.AttachmentError(DELIVERY_FAILED) from None
+    finally:
+        diagnostics.close()
     if _stop_event.stop_raised(home, launch_id=launch_id):
         raise AttachmentTransferStoppedError
     if code:
-        raise _attachments.AttachmentError(DELIVERY_FAILED)
+        raise _attachments.AttachmentError(f"Could not send {label}" + (f": {reason}." if reason else "."))
     return deadline if offset >= size else time.monotonic() + finish_seconds
 
 

@@ -730,7 +730,7 @@ def test_contained_attachment_transfer_failure_is_sanitized_and_discards_the_arc
     receipt = dispatch.admit("boxed", account="claude-g", attachments=[source])
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     assert result.returncode == 1, result.stdout
-    assert "Could not deliver the attachment inbox to the member." in result.stdout
+    assert "Could not send attachments to the Contained member." in result.stdout
     output = result.stdout + Path(receipt.log).read_text(encoding="utf-8")
     assert all(private not in output for private in (str(source), source.name, "private attachment sentinel"))
     assert not (containers.state / "member.json").exists()
