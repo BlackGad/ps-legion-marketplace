@@ -263,7 +263,7 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.integration
-def test_cli_and_mcp_limits_probe_the_worker_and_keep_saved_evidence(bench: Bench) -> None:
+def test_cli_and_mcp_limits_probe_the_worker_and_keep_no_saved_evidence(bench: Bench) -> None:
     result = bench.cli("limits", "--json", "--id", ACCOUNT, "--id", ACCOUNT)
     assert result.exit_code == 0, result.output
     first, repeat = json.loads(result.stdout)
@@ -287,7 +287,7 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_saved_evidence(bench: Benc
     assert result.exit_code == 0, result.output
     (offline,) = json.loads(result.stdout)
     assert offline["reason"] == "worker unreachable"
-    assert offline["rows"][0]["last_seen_left"] == "60%"
+    assert (offline["state"], offline["observed_at"], offline["rows"][0]["left"]) == ("unknown", None, "unknown")
     assert bench.verbs() == ["probe", "probe", "probe"]
 
     config = bench.home / ".legion/agents/local"
@@ -308,7 +308,7 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_saved_evidence(bench: Benc
 
 @pytest.mark.integration
 @pytest.mark.parametrize("blocked", [False, True], ids=["available", "blocked"])
-def test_limits_discards_a_reading_for_a_replaced_worker(bench: Bench, blocked: bool) -> None:
+def test_limits_of_a_replaced_worker_is_unknown(bench: Bench, blocked: bool) -> None:
     account = bench.worker_home / ".legion/agents" / ACCOUNT
     if blocked:
         (account / "blocked").touch()
@@ -428,15 +428,9 @@ def test_admission_refuses_an_existing_remote_stream_tail(bench: Bench, suffix: 
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("cache_writable", [True, False], ids=["saved", "unsaved"])
-def test_limit_probe_blocks_before_staging(bench: Bench, cache_writable: bool) -> None:
+def test_limit_probe_blocks_before_staging(bench: Bench) -> None:
     (bench.worker_home / ".legion/agents" / ACCOUNT / "blocked").touch()
     bench.reserve()
-    if not cache_writable:
-        # A file where the cache directory should be prevents saving without affecting the journal.
-        cache = bench.home / ".legion/temp/limits"
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.touch()
     assert run_dispatch(bench.home, ID) == 1
     assert bench.verbs() == ["probe"]
     assert "limit reached on claude-a" in bench.row()["reason"]

@@ -19,7 +19,6 @@ from mcp.types import TextContent
 from legion.core._home import guardian_profile, settings_path
 from legion.core._launch_record import launch_path
 from legion.mcp.server import build
-from legion.services.accounts._reading_files import reading_path
 from legion.services.channels._inbox import repo_key
 
 pytest_plugins = ["status_parity"]
@@ -290,10 +289,9 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     profile.write_text("Guardian profile 🛡\n", encoding="utf-8", newline="\n")
     (repo / ".legion/state/handoff.md").unlink()
     assert reserve(home, "pending", repo=repo)
-    reading = reading_path(home, "codex-a")
+    reading = home / ".legion" / "temp" / "limits" / "codex-a.json"
     reading.parent.mkdir(parents=True)
     reading.write_text('{"observed_at":12345,"rows":[{"window":"weekly","used":"15%"}]}', encoding="utf-8")
-    reading_path(home, "claude-a").write_text('{"observed_at":67890,"rows":[]}', encoding="utf-8")
     monkeypatch.chdir(repo / ".legion/configuration")
     before = snapshot(repo.parent)
 
@@ -310,26 +308,7 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
         assert brief["files"][name]["text"] == "fixture"
     assert brief["strategy"]["backlog"] == 0
     assert [row["id"] for row in brief["dispatches"]["items"]] == ["pending"]
-    assert brief["limits"] == {
-        "state": "historical",
-        "observed_at": 12345,
-        "rows": [
-            {
-                "window": "weekly",
-                "used": "unknown",
-                "resets": "unknown",
-                "status": "unknown",
-                "left": "unknown",
-                "last_seen_left": "85%",
-                "reset_at": None,
-                "limit_id": None,
-                "window_role": None,
-                "window_minutes": None,
-            }
-        ],
-        "reset_at": None,
-        "reason": None,
-    }
+    assert "limits" not in brief
     assert brief["knowledge"] is None
     assert brief["inbox_pending"] is False
 
@@ -367,7 +346,7 @@ def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Pat
     brief = json.loads(capsys.readouterr().out)
     assert brief["settings"] == settings
     assert brief["files"]["profile"] == {"path": None, "state": "unreadable", "text": None, "truncated": False}
-    assert brief["limits"] is None
+    assert "limits" not in brief
 
 
 @pytest.mark.integration
@@ -481,4 +460,4 @@ def test_takeover_brief_uses_bounded_hub_and_handles_invalid_settings(launched: 
     assert "private setting value" not in output
     assert brief["settings"]["state"] == "invalid"
     assert brief["accounts"]["items"] == []
-    assert brief["limits"] is None
+    assert "limits" not in brief

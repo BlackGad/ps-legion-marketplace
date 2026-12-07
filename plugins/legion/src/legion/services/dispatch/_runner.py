@@ -38,13 +38,7 @@ from legion.services.dispatch._admit import (
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.foundry._az import AzAccessToken, check_token
-from legion.services.limits import (
-    active_block,
-    check_account,
-    limit_reached_line,
-    save_reading,
-)
-from legion.services.limits.limit_probes import codex
+from legion.services.limits import check_account, limit_reached_line
 from legion.services.repository import _lease
 
 
@@ -85,7 +79,6 @@ def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.m
             folder = guest_account(home, agent, repo, worktree)
             with _contained_run.ready(home, id, request, launch, folder) as guest:
                 reset = _guest_block(home, agent, guest)
-                begun = datetime.now(UTC)
                 if reset:
                     hit(limit_reached_line(account, reset), True)
                 else:
@@ -102,7 +95,6 @@ def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.m
                         )
                     exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
                     _finish_guest(guest, request, repo, exit_code == 0 and not hit.terminal, reason)
-            _save_guest_reading(home, agent, folder, session_id, begun)
             _discard_staging(guest.exchange.root, guest.target.worktree)
             state = _end_state(reason, exit_code, hit.terminal)
         elif level == "standard":
@@ -167,10 +159,7 @@ def _run_remote(home: Path, id: str, pid: int, request: Mapping[str, str], launc
         probe = partial(_remote_run.probe_account, remote.worker, remote.identity, agent, Path(request["worktree"]))
         reading = check_account(home, agent, guest_probe=probe, worker_identity=remote.identity)
         agent = current_account()
-        now = time.time()
-        reset = active_block(home, agent, now=now)
-        if (fresh := reading.reset_at) is not None and fresh.timestamp() > now and (reset is None or fresh > reset):
-            reset = fresh
+        reset = reading.reset_at
     except (DispatchError, SettingsError, StopIteration, OSError, ValueError):
         return _finish_remote(home, id, pid, "failed", changed, clear_pending=True)
     if reset:
@@ -247,15 +236,10 @@ def _guest_block(home: Path, agent: Agent, guest: _contained_run.Guest) -> datet
     if selected_account(home, agent.id) != agent:
         raise SecurityError(f"account {agent.id} changed since dispatch; dispatch again")
     print(f"Checking limits on {agent.id} in the Contained guest...", file=sys.stderr, flush=True)
-    check_account(home, agent, guest_probe=partial(guest.probe, agent.tool))
+    reading = check_account(home, agent, guest_probe=partial(guest.probe, agent.tool))
     if selected_account(home, agent.id) != agent:
         raise SecurityError(f"account {agent.id} changed since dispatch; dispatch again")
-    return active_block(home, agent)
-
-
-def _save_guest_reading(home: Path, agent: Agent, folder: Path, session_id: str | None, begun: datetime) -> None:
-    if agent.tool == "codex" and session_id and (reading := codex.member_reading(folder, session_id, begun)):
-        save_reading(home, agent, *reading)
+    return reading.reset_at
 
 
 # The latest limit hit line is kept on the run while it works and in its final reason; any terminal hit fails the work.

@@ -43,10 +43,8 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._admit import fingerprint
 from legion.services.limits import (
-    active_block,
     configured_accounts,
     limit_reached_line,
-    record_hit,
 )
 
 if sys.platform == "win32":
@@ -979,30 +977,24 @@ def codex_metadata(path: Path, used: float, reset: datetime | None, *, limit_id:
     )
 
 
-def test_dispatch_refuses_a_stored_block_and_allows_the_account_after_reset(dispatch: DispatchBench) -> None:
-    agent = configured_accounts(dispatch.home)[1]
+def test_dispatch_refuses_a_live_block_and_the_next_dispatch_checks_again(dispatch: DispatchBench) -> None:
     reset = datetime.now(UTC) + timedelta(hours=1)
-    assert record_hit(dispatch.home, agent, time.time(), reset)
     probe = dispatch.home.parent / "probe"
     with dispatch.connect() as connection:
         dispatch.refuse("unauthorized", "requires the overseer lease", tool="codex", thread="other", connection=connection)
         dispatch.refuse("wrong-worktree", "builds run in a linked worktree", tool="codex", worktree=dispatch.repo, connection=connection)
         assert not (probe / "calls").exists()
-        dispatch.refuse("blocked", limit_reached_line(agent.id, reset), tool="codex", connection=connection)
+        codex_metadata(probe / "reply.json", 100, reset)
+        dispatch.refuse("blocked", limit_reached_line("codex-a", reset), tool="codex", connection=connection)
         assert not _home.dispatch_journal(dispatch.home).exists()
         assert not list(dispatch.temp.glob("blocked*"))
-        assert active_block(dispatch.home, agent, now=reset.timestamp() - 0.001) == reset
-        assert active_block(dispatch.home, agent, now=reset.timestamp()) is None
-        # A replacement account has independent evidence. An observation before its expired reset is still historical.
-        settings = _home.settings_path(dispatch.home)
-        data = json.loads(settings.read_text(encoding="utf-8"))
-        data["agents"][1]["configDir"] = str(dispatch.home / "replacement")
-        settings.write_text(json.dumps(data), encoding="utf-8")
-        agent = configured_accounts(dispatch.home)[1]
-        assert record_hit(dispatch.home, agent, time.time() - 30, datetime.now(UTC) - timedelta(seconds=1))
-        receipt = dispatch.start("expired", tool="codex", connection=connection)
-    assert receipt["limits"]["state"] == "unknown"
-    assert dispatch.wait("expired").returncode == 0
+        # Nothing was kept: the very next dispatch reads the account again, before the earlier reset.
+        codex_metadata(probe / "reply.json", 50, reset)
+        receipt = dispatch.start("recovered", tool="codex", connection=connection)
+    assert receipt["limits"]["state"] == "current"
+    assert receipt["limits"]["rows"][0]["left"] == "50%"
+    assert dispatch.wait("recovered").returncode == 0
+    assert not (dispatch.home / ".legion/temp/limits").exists()
 
 
 @pytest.mark.parametrize(("used", "dated", "limit_id", "refused"), [(100, True, "codex", True), (99.9, True, "codex", False), (100, False, "codex", False), (100, True, "other-model", False)])
@@ -1023,7 +1015,7 @@ def test_dispatch_uses_provider_precision_and_whole_account_scope(dispatch: Disp
     assert (probe / "calls").read_text(encoding="utf-8").splitlines() == ["codex"]
 
 
-@pytest.mark.parametrize("during_probe", ["hit", "replacement", "repeat"])
+@pytest.mark.parametrize("during_probe", ["replacement", "repeat"])
 def test_dispatch_rechecks_admission_after_the_probe(dispatch: DispatchBench, during_probe: str) -> None:
     probe = dispatch.home.parent / "probe"
     reset = datetime.now(UTC) + timedelta(hours=1)
@@ -1034,10 +1026,7 @@ def test_dispatch_rechecks_admission_after_the_probe(dispatch: DispatchBench, du
         send_dispatch(slow, dispatch.arguments("race", tool="codex"), 3)
         dispatch.wait_for_file(probe / "probing")
         try:
-            if during_probe == "hit":
-                agent = configured_accounts(dispatch.home)[1]
-                assert record_hit(dispatch.home, agent, time.time(), reset)
-            elif during_probe == "replacement":
+            if during_probe == "replacement":
                 settings = _home.settings_path(dispatch.home)
                 data = json.loads(settings.read_text(encoding="utf-8"))
                 data["agents"][1]["configDir"] = str(dispatch.home / "replacement")
@@ -1053,34 +1042,27 @@ def test_dispatch_rechecks_admission_after_the_probe(dispatch: DispatchBench, du
         assert not result["isError"]
         replay = result["structuredContent"]
         assert replay["skip"]
-        assert replay["limits"] == winner["limits"]
+        assert winner["limits"] is not None
+        assert replay["limits"] is None
         assert dispatch.wait("race").returncode == 0
     else:
         assert result["isError"]
-        line = limit_reached_line("codex-a", reset) if during_probe == "hit" else "account changed during admission"
-        assert line in result["content"][0]["text"]
+        assert "account changed during admission" in result["content"][0]["text"]
         assert not _home.dispatch_journal(dispatch.home).exists()
         assert not list(dispatch.temp.glob("race*"))
 
 
-def test_dispatch_receipt_and_repeat_render_legacy_readings_as_history(dispatch: DispatchBench) -> None:
-    path = dispatch.home / ".legion/temp/limits/claude-a.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    observed = time.time() - 28800
-    rows = [{"window": "5h", "used": "50%", "left": "50%"}]
-    path.write_text(json.dumps({"observed_at": observed, "rows": rows}), encoding="utf-8")
+def test_a_repeated_dispatch_receipt_omits_quota(dispatch: DispatchBench) -> None:
     receipt = dispatch.start("first")
     assert dispatch.wait("first").returncode == 0
-    reading = receipt["limits"]
-    assert (reading["state"], reading["observed_at"]) == ("historical", observed)
-    assert (reading["rows"][0]["left"], reading["rows"][0]["last_seen_left"]) == ("unknown", "50%")
-    legacy = {"account": reading["account"], "tool": reading["tool"], "running": reading["running"], "observed_at": observed, "rows": rows}
+    assert receipt["limits"]["account"] == "claude-a"
+    # A launch receipt written by an older Legion still carries a quota reading; it is never shown.
+    old = {"account": "claude-a", "tool": "claude", "running": 0, "state": "current", "observed_at": time.time(), "rows": [{"window": "5h", "used": "50%"}]}
     with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-        db.execute("UPDATE dispatches SET launch = json_set(launch, '$.limits', json(?)) WHERE id = ?", (json.dumps(legacy), "first"))
-    path.unlink()
+        db.execute("UPDATE dispatches SET launch = json_set(launch, '$.limits', json(?)) WHERE id = ?", (json.dumps(old), "first"))
     repeated = dispatch.start("first")
     assert repeated["skip"]
-    assert repeated["limits"] == (reading | {"reason": None})
+    assert repeated["limits"] is None
 
 
 def test_spawn_identity_write_failure_keeps_the_started_and_repeat_receipts(dispatch: DispatchBench) -> None:
@@ -1154,17 +1136,15 @@ def test_resume_needs_the_same_account_id_even_when_the_folder_is_shared(dispatc
     assert dispatch.wait("same").returncode == 0
 
 
-def test_resume_checks_the_selected_account_after_an_undated_hit(dispatch: DispatchBench) -> None:
+def test_resume_checks_the_selected_account_live(dispatch: DispatchBench) -> None:
     agent = configured_accounts(dispatch.home)[1]
     probe = dispatch.home.parent / "probe"
     with dispatch.connect() as connection:
         dispatch.start("first", tool="codex", connection=connection)
         assert dispatch.wait("first").returncode == 0
-        assert record_hit(dispatch.home, agent, time.time(), None)
         receipt = dispatch.start("undated", tool="codex", resume="first", connection=connection)
         assert receipt["guest_check_pending"] is False
-        assert receipt["limits"]["state"] == "unknown"
-        assert receipt["limits"]["rows"][0]["status"] == "limit reached, resets unknown"
+        assert receipt["limits"]["account"] == agent.id
         assert dispatch.wait("undated").returncode == 0
         reset = datetime.now(UTC) + timedelta(hours=1)
         codex_metadata(probe / "reply.json", 100, reset)
@@ -1463,7 +1443,6 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         ("mismatch", "account codex-one on build-box is not ready"),
         ("wrong-tool", "account codex-one on build-box is not ready"),
         ("dirty", "needs a clean Git worktree"),
-        ("blocked", "limit reached on codex-one"),
     ],
 )
 def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench, remote_dispatch: Workers, case: str, reason: str) -> None:
@@ -1494,11 +1473,6 @@ def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench,
         remote_dispatch.configure("build-box", "setenv TOKEN=synthetic-secret")
     if case == "dirty":
         (dispatch.worktree / "untracked").touch()
-    if case == "blocked":
-        agent = next(agent for agent in configured_accounts(dispatch.home) if agent.id == "codex-one")
-        reset = datetime.now(UTC) + timedelta(hours=1)
-        assert record_hit(dispatch.home, agent, time.time(), reset)
-        reason = limit_reached_line(agent.id, reset)
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
     with pytest.raises(DispatchError) as refused:
         start(dispatch.home, request, codex_thread=SESSION)

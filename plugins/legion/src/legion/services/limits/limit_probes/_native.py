@@ -19,6 +19,7 @@ from legion.services.limits.limit_probes.codex import window_name
 
 
 PROBE_SECONDS = 5
+FRESH_SECONDS = 300
 ARGUMENTS = {
     "codex": ["app-server", "--listen", "stdio://"],
     "copilot": ["--headless", "--no-auto-update", "--stdio"],
