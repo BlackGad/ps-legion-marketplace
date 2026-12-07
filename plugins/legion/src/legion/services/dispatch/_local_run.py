@@ -1,5 +1,6 @@
 # Standard placement: the named run on this host, in a private folder under the Legion home.
 
+import json
 import sys
 import tempfile
 from collections.abc import Callable
@@ -15,6 +16,7 @@ from legion.core._settings_models import Agent
 from legion.services.runs import _named_run
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
+from legion.services.dispatch import _contained_git, _journal
 from legion.services.dispatch._admit import member_environment, selected_account
 from legion.services.dispatch._exchange import CollectError, local_run_folder
 from legion.services.foundry._az import AzAccessToken, check_token
@@ -35,6 +37,7 @@ def _refused[T](action: Callable[[], T]) -> T:
 class LocalRun:
     home: Path
     token: str
+    dispatch_id: str
 
     cleanup_label = "local cleanup"
     poll_seconds = 1
@@ -50,6 +53,16 @@ class LocalRun:
 
     def stage(self, home: Path, commit: str, launch_id: str, archive: IO[bytes]) -> None:
         _refused(lambda: self._run().stage(commit, archive))
+        _refused(lambda: self._keep_author(commit))
+
+    def _keep_author(self, commit: str) -> None:
+        # The private checkout has none of the target's Git configuration, so a commit needs the same author Docker gets.
+        row = _journal.get(self.home, self.dispatch_id)
+        if row is None:
+            raise CollectError(f"unknown dispatch {self.dispatch_id}")
+        target = _contained_git.Target(Path(json.loads(row["request"])["worktree"]), commit, json.loads(row["launch"])["ref"])
+        for key, value in zip(("user.name", "user.email"), _contained_git.author(target)):
+            _exchange_archive.git(local_run_folder(self.home, self.token) / "repo", "config", key, value)
 
     def start(self, account: str) -> None:
         command = [sys.executable, "-I", "-m", "legion.services.dispatch._local_run", str(self.home), str(local_run_folder(self.home, self.token)), account]

@@ -216,7 +216,9 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
     git(repo, "init", "--quiet", *(["--object-format=sha256"] if checkout == "sha256" else []))
     (repo / ".gitignore").write_text("/.legion/temp/\n", encoding="utf-8")
     git(repo, "add", ".gitignore")
-    git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
+    git(repo, "config", "user.name", "Fixture")
+    git(repo, "config", "user.email", "fixture@example.invalid")
+    git(repo, "commit", "-qm", "initial")
     git(repo, "worktree", "add", "-qb", "fixture", str(worktree))
     if checkout in ("repo", "worktree"):
         home = (repo if checkout == "repo" else worktree) / ".legion/temp/home"
@@ -270,7 +272,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         'if (temp / "commit").exists():\n'
         '    Path("result.txt").write_text("member result", encoding="utf-8")\n'
         '    subprocess.run(["git", "add", "result.txt"], check=True)\n'
-        '    subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "member result"], check=True)\n'
+        '    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "member result"], check=True)\n'
         'if (temp / "report").exists():\n'
         '    (Path(os.environ["LEGION_TASK"]).parent / "out" / "report.md").write_text("member report", encoding="utf-8")\n'
         'raise SystemExit(3 if (temp / "fail").exists() else 0)\n',
@@ -1532,6 +1534,19 @@ def head(dispatch: DispatchBench) -> str:
 def member_triggers(dispatch: DispatchBench, *names: str) -> None:
     for name in ("history", *names):
         (dispatch.temp / name).touch()
+
+
+def test_a_private_checkout_keeps_the_target_author_when_git_needs_a_configured_one(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "global.gitconfig"
+    config.write_text("[user]\n\tuseConfigOnly = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    git(dispatch.worktree, "config", "user.name", "Project Author")
+    git(dispatch.worktree, "config", "user.email", "project@example.invalid")
+    member_triggers(dispatch, "commit")
+    dispatch.start("first")
+    assert dispatch.wait("first").returncode == 0
+    assert git(dispatch.worktree, "log", "-1", "--format=%an <%ae>") == "Project Author <project@example.invalid>"
 
 
 @pytest.mark.parametrize("dispatch", ["sha1", "sha256"], indirect=True)
