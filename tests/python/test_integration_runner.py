@@ -282,13 +282,16 @@ def test_knowledge_setup_restores_checkout_after_uninstall(tmp_path: Path, step:
     getattr(instance, f"knowledge_{step}")(False)
 
 
-def test_update_first_reinstalls_a_tool_then_repeat_is_stable(tmp_path: Path) -> None:
+@pytest.mark.parametrize("refused", [False, True])
+def test_update_first_reinstalls_a_tool_then_repeat_is_stable(tmp_path: Path, refused: bool) -> None:
     instance = make_runner(tmp_path)
     expected = json.loads((instance.checkout / "plugins/legion/plugin.json").read_text(encoding="utf-8"))["version"]
     calls = []
     owner_calls = []
     instance.active = lambda: ["codex"]
     instance.targets["codex"] = (str(instance.checkout), "release")
+    if refused:
+        instance.not_tested["claude"] = "claude refuses a local marketplace folder"
     instance.cli = lambda tool, args, _folder=None: calls.append((tool, tuple(args))) or ""
     instance.listing = lambda *_args, **_kwargs: False
     repeat_output = f"Checking the update source...\nChecking Codex marketplaces...\n{runner.UPDATE_NO_CHANGES}"
@@ -296,6 +299,12 @@ def test_update_first_reinstalls_a_tool_then_repeat_is_stable(tmp_path: Path) ->
     def legion(*args: str, **kwargs: bool) -> str:
         calls.append((args, kwargs))
         owner_calls.append(args)
+        if refused:
+            output = f"Installing the Codex plugin for {instance.folder('codex')}...\n" if len(owner_calls) == 1 else ""
+            raise RuntimeError(
+                f"legion exited 1\n{output}Claude (stock) failed: this tool does not support this local marketplace. Use its published source.\n"
+                "Update incomplete. Earlier steps may have succeeded. Run legion update again."
+            )
         if len(owner_calls) == 1:
             return f"Installing the Codex plugin for {instance.folder('codex')}...\nLegion updated."
         return repeat_output
@@ -308,7 +317,7 @@ def test_update_first_reinstalls_a_tool_then_repeat_is_stable(tmp_path: Path) ->
     instance.update(False)
     instance.update(True)
     assert calls[:2] == [("codex", tuple(instance.catalog["codex"]["plugin"][name])) for name in ("uninstall", "marketplaceRemove")]
-    assert calls[2:] == [(("update", "--source", str(instance.checkout), "--yes"), {"owner": True}), (("update", "--yes"), {"owner": True})]
+    assert calls[2:] == [(("update", "--source", str(instance.checkout), "--yes"), {"owner": True})] * 2
     assert instance.home_snapshot.call_args_list == [call(update=True), call(update=True)]
     assert instance.check_tool.call_args_list == [call(expected), call(expected)]
     instance.legion = Mock(return_value=f"Planned changes\n{repeat_output}")
@@ -330,7 +339,7 @@ def test_update_rejects_a_release_instead_of_the_checkout(tmp_path: Path) -> Non
         instance.update(False)
 
 
-def test_published_source_repeat_uses_documented_owner_command(tmp_path: Path) -> None:
+def test_published_source_repeat_keeps_the_selected_source_and_ref(tmp_path: Path) -> None:
     instance = make_runner(tmp_path)
     expected = json.loads((instance.checkout / "plugins/legion/plugin.json").read_text(encoding="utf-8"))["version"]
     instance.active = lambda: ["claude"]
@@ -348,7 +357,7 @@ def test_published_source_repeat_uses_documented_owner_command(tmp_path: Path) -
     instance.check_tool = Mock()
     instance.update(False)
     instance.update(True)
-    assert calls == [(("update", "--source", runner.MARKETPLACE, "--ref", "main", "--yes"), {"owner": True}), (("update", "--yes"), {"owner": True})]
+    assert calls == [(("update", "--source", runner.MARKETPLACE, "--ref", "main", "--yes"), {"owner": True})] * 2
     assert instance.cli.call_args_list == [call("claude", instance.catalog["claude"]["plugin"][name]) for name in ("uninstall", "marketplaceRemove")]
     assert instance.home_snapshot.call_args_list == [call(update=True), call(update=True)]
     assert instance.check_tool.call_args_list == [call(expected), call(expected)]

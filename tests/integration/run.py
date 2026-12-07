@@ -685,30 +685,30 @@ class Runner:
             require(not self.listing(target, self.folder(target)), f"{target} remains installed before update")
             self.state["update_target"] = target
         target = self.state["update_target"]
-        if repeat:
-            output = self.legion("update", "--yes", owner=True)
-        else:
-            source, ref = self.targets[target]
-            arguments = ["update", "--source", source]
-            if ref == "main":
-                arguments += ["--ref", "main"]
-            try:
-                output = self.legion(*arguments, "--yes", owner=True)
-            except RuntimeError as error:
-                output = str(error)
-                failures = [line for line in output.splitlines() if " failed: " in line]
-                if not failures or any("this tool does not support this local marketplace" not in line or line.split()[0].lower() not in self.not_tested for line in failures):
-                    raise
+        source, ref = self.targets[target]
+        arguments = ["update", "--source", source]
+        if ref == "main":
+            arguments += ["--ref", "main"]
+        refused = False
+        incomplete = "Update incomplete. Earlier steps may have succeeded. Run legion update again."
+        try:
+            output = self.legion(*arguments, "--yes", owner=True)
+        except RuntimeError as error:
+            output = str(error)
+            failures = [line for line in output.splitlines() if " failed: " in line]
+            if not failures or any("this tool does not support this local marketplace" not in line or line.split()[0].lower() not in self.not_tested for line in failures):
+                raise
+            refused = True
+        result = output.rsplit("\n", 1)[-1]
         if not repeat:
             contains(output, f"Installing the {target.capitalize()} plugin for {self.folder(target)}")
-            result = output.splitlines()[-1]
             if result.startswith("Legion command replacement scheduled. Check "):
                 self.wait_tool_version(expected, handover=True)
             else:
-                require(result in ("Legion updated.", "Update incomplete. Earlier steps may have succeeded. Run legion update again."), output)
+                require(result == (incomplete if refused else "Legion updated."), output)
         else:
-            require(output.splitlines()[-1:] == [UPDATE_NO_CHANGES], output)
-            if all(self.targets[tool][1] != "main" for tool in active):
+            require(result == (incomplete if refused else UPDATE_NO_CHANGES), output)
+            if not refused and all(self.targets[tool][1] != "main" for tool in active):
                 require("Planned changes" not in output, output)
         for tool in active:
             require(self.version(tool, self.folder(tool)) == expected, f"{tool} version changed away from the checkout")
