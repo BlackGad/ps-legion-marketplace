@@ -188,7 +188,8 @@ def measurement(data: dict[str, object]) -> Measurement:
                     display_name = details.get("display_name")
                     if isinstance(display_name, str):
                         model = _id(display_name.lower().replace(" ", "-"))
-                add(kind, window.get("percent"), window.get("resets_at"), group=_id(window.get("group")), model=model)
+                group = _id(window.get("group"))
+                add(kind, window.get("percent"), window.get("resets_at"), group=group, model=model, account_wide=group == "account" and model is None)
     if not rows:
         raise ProbeError("no limit readout")
     return Measurement(rows, checked_at, blocks)

@@ -150,6 +150,15 @@ def test_claude_reads_each_selected_login_and_each_response(tmp_path: Path, endp
     assert sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*")) == ["a", "a/.credentials.json", "b", "b/.credentials.json"]
 
 
+def test_claude_exhausted_account_limit_row_blocks_every_model(tmp_path: Path, endpoint: tuple[list[Response | OSError], list[tuple[str, str]]]) -> None:
+    responses, _ = endpoint
+    account = claude_account(tmp_path / "a", "fixture-a")
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    responses.append(Response(200, {"limits": [{"kind": "session", "group": "account", "percent": 100, "resets_at": reset.isoformat()}]}))
+
+    assert claude_read(account).blocks == {None: reset}
+
+
 @pytest.mark.parametrize(
     ("response", "reason"),
     [
