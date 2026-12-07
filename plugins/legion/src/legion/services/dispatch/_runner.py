@@ -73,7 +73,7 @@ def _placement(home: Path, id: str, launch: Mapping[str, str]) -> Placement | No
         if launch.get("security") == "contained":
             return _contained_run.ContainedRun(home, id)
         if launch.get("security") == "standard":
-            return _local_run.LocalRun(home, launch["run_token"], id)
+            return _local_run.LocalRun(home, launch["run_token"])
     return None
 
 

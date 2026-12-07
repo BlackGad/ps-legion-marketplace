@@ -131,8 +131,7 @@ if 'hold' in sys.argv or (config / 'hold').exists():
 (root / 'out' / 'report.md').write_text(sys.stdin.read() + source, encoding='utf-8')
 Path('result.txt').write_text(source, encoding='utf-8')
 subprocess.run(['git', 'add', 'result.txt'], check=True)
-subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-                '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'member result'], check=True)
+subprocess.run(['git', '-c', 'user.useConfigOnly=true', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'member result'], check=True)
 sys.exit(3 if (config / 'fail').exists() else 0)
 """
 
@@ -235,8 +234,10 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
     home = tmp_path / "host"
     repo = home / "repo"
     repo.mkdir(parents=True)
-    repo_git = [git, "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+    repo_git = [git, "-C", str(repo)]
     subprocess.run([*repo_git, "init", "-q"], check=True)
+    subprocess.run([*repo_git, "config", "user.name", "Target Author"], check=True)
+    subprocess.run([*repo_git, "config", "user.email", "target@example.invalid"], check=True)
     (repo / ".gitignore").write_text(".legion/temp/\n", encoding="ascii")
     subprocess.run([*repo_git, "add", ".gitignore"], check=True)
     subprocess.run([*repo_git, "commit", "-qm", "before admission"], check=True)
@@ -410,6 +411,10 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
     assert waited.stdout.startswith(f"done: {ID}"), waited.output
     assert (output / "report.md").read_text(encoding="utf-8") == "brief contents + attachment contents"
     assert (worktree / "result.txt").read_text(encoding="utf-8") == "attachment contents"
+    git = shutil.which("git")
+    assert git is not None
+    author = subprocess.check_output([git, "-C", str(worktree), "log", "-1", "--format=%an <%ae>"], text=True).strip()
+    assert author == "Target Author <target@example.invalid>"
     bench.wait_for(Path(receipt.log), "to finish cleanup.")
     refused = bench.cli("collect", ID)
     assert refused.exit_code == 4, refused.output

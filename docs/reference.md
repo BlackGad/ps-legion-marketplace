@@ -398,6 +398,8 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 
 ### One run lifecycle
 
+Standard, Contained and SSH builds use the admitted target's Git author name and email in the private checkout.
+
 Standard, Contained and SSH members share one lifecycle. Legion admits the run, stages one commit with the brief and inbox, starts the member once, waits on a heartbeat, collects a sealed result, and imports a checked build commit only into the clean admitted target. `wait`, `progress`, `collect` and `dispatch_close` mean the same in every placement, and `wait` exits 0 for done, 1 failed, 2 unknown ID, 3 stopped, 4 lost and 5 pending or overdue. The worktree and output paths stay reserved until the run settles or the owner abandons it. A stop beats a racing success.
 
 | | Standard | Contained | SSH worker |
@@ -477,7 +479,7 @@ A Standard repository can send Claude Code or Codex members to an SSH worker on 
 ### Set up a worker
 
 1. Configure a `Host <worker>` alias in your OpenSSH config. Run `ssh <worker>` yourself and verify the host key fingerprint with a trusted source. Verify a changed key yourself before retrying. Legion uses strict host-key checking and disables key updates.
-2. Install Legion and the stock account tool as the dedicated login. For runs, the worker also needs Git. Confirm that a non-interactive SSH session can find `legion` on PATH. Every exchange command requires protocol 2 on both sides. Update Legion on the host and on every SSH worker before using them together.
+2. Install Legion and the stock account tool as the dedicated login. For runs, the worker also needs Git. Confirm that a non-interactive SSH session can find `legion` on PATH. Update each SSH worker to the same Legion version as the host before using it. Every exchange command requires protocol 3 on both sides.
 3. Run `legion worker setup <worker>` to preview enrollment, then repeat with `--yes` to record the worker identity. Setup refuses root on Linux and macOS and an elevated administrator on Windows. Repeating a matching enrollment skips it.
 4. Run `legion add <tool> --id <id> --worker <worker>` to preview adding or adopting a stock account, then repeat with `--yes` to apply. Follow the printed `legion worker signin <worker> --account <id>` command to sign in. The account on the worker uses its own default folder. Copilot, Foundry, custom commands and Contained guest accounts are refused for SSH placement.
 

@@ -22,7 +22,6 @@ from legion.core._detach import DetachError, spawn_detached
 from legion.core._settings_models import Agent
 from legion.services.dispatch import (
     _contained,
-    _target_git,
     _exchange,
     _journal,
 )
@@ -159,11 +158,7 @@ class ContainedRun:
         command = self._helper(owner, container, "stage", launch["run_token"], user="root", interactive=True)
         inputs = "attachments" if launch.get("attachment_directory") else "inputs"
         deadline = _exchange.send_archive(home, launch_id, command, archive, environment=owner.environment(), label=f"{inputs} to the Contained member")
-        row = _journal.get(home, self.dispatch_id)
-        assert row is not None
-        request = json.loads(row["request"])
-        target = _target_git.Target(Path(request["worktree"]), commit, launch["ref"])
-        command = self._helper(owner, container, "checkout", launch["run_token"], commit, *_target_git.author(target))
+        command = self._helper(owner, container, "checkout", launch["run_token"], commit)
         with tempfile.TemporaryFile(dir=self._scratch) as empty:
             _exchange.send_archive(home, launch_id, command, empty, environment=owner.environment(), label="the Contained checkout plan", finish_seconds=deadline - time.monotonic())
 

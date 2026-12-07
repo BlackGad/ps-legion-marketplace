@@ -17,7 +17,7 @@ INPUT_PACK = "input.pack"
 INPUT_BRIEF = "brief.md"
 INPUT_LAUNCH = "launch.json"
 # Pinned verbs still under development may change without raising the number before the first release.
-EXCHANGE_PROTOCOL = 2
+EXCHANGE_PROTOCOL = 3
 VERBS = (
     ("hello", ("protocol",)),
     ("enroll", ("protocol",)),

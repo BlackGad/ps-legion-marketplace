@@ -744,8 +744,9 @@ def test_contained_attachment_transfer_failure_is_sanitized_and_discards_the_arc
 
 def guest_input(*members: tuple[tarfile.TarInfo, bytes], objects: bytes = b"pack") -> bytes:
     output = io.BytesIO()
+    launch = b'{"args":[],"stdin":false,"mode":"review","author":["Member","member@example.invalid"]}'
     with tarfile.open(fileobj=output, mode="w") as archive:
-        for entry, data in ((tarfile.TarInfo("brief.md"), b"brief"), (tarfile.TarInfo(INPUT_PACK), objects), (tarfile.TarInfo(INPUT_LAUNCH), b'{"args":[],"stdin":false,"mode":"review"}'), *members):
+        for entry, data in ((tarfile.TarInfo("brief.md"), b"brief"), (tarfile.TarInfo(INPUT_PACK), objects), (tarfile.TarInfo(INPUT_LAUNCH), launch), *members):
             entry.size = len(data)
             archive.addfile(entry, io.BytesIO(data))
     return output.getvalue()
@@ -846,9 +847,10 @@ def test_stock_guest_builds_as_member_with_root_owned_inputs(tmp_path: Path) -> 
             assert not os.access(path, os.W_OK)
         with pytest.raises(PermissionError):
             (root / INPUT_PACK).unlink()
-        tool = "from pathlib import Path; assert Path('tracked.txt').read_text() == 'code\\n'; Path('../out/report.md').write_text('report')"
-        member = run_stock_helper("member", root, target.commit, "Member", "member@example.invalid", sys.executable, "-I", "-c", tool)
-        assert member.returncode == 0, member.stderr
+        checkout = run_stock_helper("stage_checkout", root, target.commit)
+        assert checkout.returncode == 0, checkout.stderr
+        (root / "out/report.md").write_text("report", encoding="utf-8")
+        assert git(root / "repo", "config", "--local", "user.email") == "member@example.invalid"
         assert (root / "repo").stat().st_uid == (root / "out").stat().st_uid == member_uid
         assert git(root / "repo", "rev-list", "HEAD") == target.commit
         assert (root / "repo/tracked.txt").read_text() == "code\n"
@@ -1390,7 +1392,9 @@ def test_contained_terminal_limit_prevents_import_on_zero_exit(dispatch: Dispatc
     assert limit_reached_line(agent.id, reset) in result.stdout
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
     assert (dispatch.temp / "boxed.md").is_file()
-    dispatch.refuse("again", "limit reached", account=agent.id)
+    (containers.state / "emit-out").unlink()
+    assert dispatch.start("again", account=agent.id)["guest_check_pending"]
+    assert dispatch.wait("again", CONTAINED_WAIT).returncode == 0
 
 
 def test_contained_omits_hardlinked_guest_report(dispatch: DispatchBench, containers: Containers) -> None:

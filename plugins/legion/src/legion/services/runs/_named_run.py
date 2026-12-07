@@ -44,6 +44,7 @@ class Launch(BaseModel):
     args: list[str]
     stdin: bool
     mode: Literal["build", "review"]
+    author: tuple[str, str]
 
 
 @dataclass(frozen=True)
@@ -170,9 +171,22 @@ class NamedRun:
                 atomic_write_bytes(root / _UNKNOWN, b"supervision did not complete\n")
 
 
+def _read_launch(root: Path) -> Launch:
+    data = _read(root, exchange.INPUT_LAUNCH, _LIMIT + 1)
+    if len(data) > _LIMIT:
+        raise ValueError("launch exceeds the exchange limit")
+    launch = Launch.model_validate_json(data)
+    if any("\0" in argument for argument in launch.args):
+        raise ValueError("invalid launch argument")
+    return launch
+
+
 def stage_checkout(root: Path, commit: str) -> None:
     # Contained stages the protected inputs as root and creates the checkout as the guest UID.
+    name, email = _read_launch(root).author
     exchange.build_repository(root, commit, stderr=subprocess.DEVNULL)
+    exchange.git(root / "repo", "config", "--local", "user.name", name, stderr=subprocess.DEVNULL)
+    exchange.git(root / "repo", "config", "--local", "user.email", email, stderr=subprocess.DEVNULL)
     if sys.platform == "win32":
         exchange.git(root / "repo", "config", "--local", "core.longpaths", "true", stderr=subprocess.DEVNULL)
     (root / "out").mkdir(mode=0o700)
@@ -344,12 +358,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         repo = root / "repo"
         if not _regular(root, brief_path) or not _home.owner_path_safe(repo, root) or not repo.is_dir():
             raise ValueError("inputs are missing or linked")
-        data = _read(root, exchange.INPUT_LAUNCH, _LIMIT + 1)
-        if len(data) > _LIMIT:
-            raise ValueError("launch exceeds the exchange limit")
-        launch = Launch.model_validate_json(data)
-        if any("\0" in argument for argument in launch.args):
-            raise ValueError("invalid launch argument")
+        launch = _read_launch(root)
         admitted = _read(root, STAGED, 65).decode("ascii").strip()
         member = prepare(launch)
     except (OSError, ValueError):

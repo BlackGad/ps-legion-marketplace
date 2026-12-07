@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "plugin" / "src"))
 from legion.core._attachment_inbox import INBOX
-from legion.core._exchange_archive import INPUT_BRIEF, INPUT_LAUNCH, INPUT_PACK, git, unpack_input
+from legion.core._exchange_archive import INPUT_BRIEF, INPUT_LAUNCH, INPUT_PACK, unpack_input
 from legion.core._home import owner_path_safe
 from legion.core._skill_limits import load_limits
 from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, RunRefusalError, stage_checkout
@@ -25,12 +25,6 @@ def stage(root: Path) -> None:
     root.mkdir(0o700)
     unpack_input(root, sys.stdin.buffer, launch=True)
     root.chmod(0o1777)
-
-
-def checkout(root: Path, commit: str, name: str, email: str) -> None:
-    stage_checkout(root, commit)
-    git(root / "repo", "config", "user.name", name)
-    git(root / "repo", "config", "user.email", email)
 
 
 def member(root: Path, tool: str, launch: Launch) -> MemberCommand:
@@ -99,7 +93,8 @@ def main() -> None:
     if action == "stage":
         stage(root)
     elif action == "checkout":
-        checkout(root, *args)
+        (commit,) = args
+        stage_checkout(root, commit)
     elif action == "start":
         (tool,) = args
         run.start(lambda: ([sys.executable, "-I", "-B", __file__, "supervise", token, tool], os.environ.copy()))

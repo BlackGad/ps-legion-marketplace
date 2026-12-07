@@ -27,11 +27,11 @@ from legion.core._lifetime import administrator
 IDENTITY = "5b1e" * 8
 OTHER = "9c2d" * 8
 MARKER = "synthetic-secret-value"
-PROTOCOL_LINE = "exchange protocol 2 expected, worker speaks 1; update Legion on the side that is older."
+PROTOCOL_LINE = "exchange protocol 3 expected, worker speaks 2; update Legion on the side that is older."
 ADMIN = "Legion does not run as an administrator on a worker; use a dedicated login."
 
 
-def hello(identity: str | None, os: str = "linux", protocol: object = 2) -> Reply:
+def hello(identity: str | None, os: str = "linux", protocol: object = 3) -> Reply:
     return Reply(0, json.dumps({"protocol": protocol, "os": os, "root": "/run/remote", "identity": identity}).encode(), None)
 
 
@@ -119,13 +119,13 @@ def test_setup_refuses_an_identity_that_the_worker_made_invalid(home: Path, tran
     assert not (home / ".legion").exists()
 
 
-@pytest.mark.parametrize("protocol", [None, True, 2.0, "2", 1])
+@pytest.mark.parametrize("protocol", [None, True, 3.0, "3", 2])
 @pytest.mark.parametrize(("recorded", "yes"), [(False, False), (False, True), (True, True)])
 def test_setup_refuses_bad_hello_protocol(home: Path, transport: Transport, protocol: object, recorded: bool, yes: bool) -> None:
     if recorded:
         record(home)
     transport.reply(hello=hello(IDENTITY, protocol=protocol))
-    line = PROTOCOL_LINE if type(protocol) is int and protocol == 1 else "does not understand"
+    line = PROTOCOL_LINE if type(protocol) is int and protocol == 2 else "does not understand"
     with pytest.raises(WorkerError, match=re.escape(line)):
         _setup.setup(home, "build-box", yes)
     assert transport.verbs() == ["hello"]
@@ -222,7 +222,7 @@ def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Tran
     lines = _accounts.add_remote(home, "claude-remote", "claude", "build-box", True)
     assert lines[0] == ("added" if recorded else "wrote") + ": account claude-remote on worker build-box"
     assert transport.verbs() == ["account", "account", "account-add", "account"]
-    assert transport.calls[2] == ("account-add", "2", IDENTITY, "claude-remote", "claude")
+    assert transport.calls[2] == ("account-add", "3", IDENTITY, "claude-remote", "claude")
     assert [(agent.id, agent.worker) for agent in stored(home).agents] == [("claude-remote", "build-box")]
 
 
@@ -242,7 +242,7 @@ def test_add_remote_refuses_a_worker_replaced_during_verification(home: Path, mo
     record(home)
 
     def run(worker: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
-        assert (worker, verb, operands) == ("build-box", "account", ("2", IDENTITY, "claude-remote"))
+        assert (worker, verb, operands) == ("build-box", "account", ("3", IDENTITY, "claude-remote"))
         assert stdin == b""
         assert timeout == _setup.STEP_SECONDS
         record(home, identity=OTHER)
@@ -329,7 +329,7 @@ def test_remove_holds_the_writer_lock_during_the_bounded_call(home: Path, monkey
     lock = FileLock(str(_home.settings_path(home).resolve()) + ".lock", timeout=0)
 
     def run(worker: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
-        assert (worker, verb, operands) == ("build-box", "account-remove", ("2", IDENTITY, "claude-remote"))
+        assert (worker, verb, operands) == ("build-box", "account-remove", ("3", IDENTITY, "claude-remote"))
         assert stdin == b""
         assert timeout == _setup.STEP_SECONDS
         with pytest.raises(Timeout), lock:

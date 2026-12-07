@@ -177,10 +177,8 @@ def helper() -> None:
             raise SystemExit((state / "fail-stage").read_text(encoding="utf-8"))
     elif action == "checkout":
         assert user == "member"
-        commit, name, email = options
+        (commit,) = options
         stage_checkout(root, commit)
-        git(root / "repo", "config", "user.name", name)
-        git(root / "repo", "config", "user.email", email)
     elif action == "start":
         assert user == "member"
         if (state / "forge-seal").is_file():

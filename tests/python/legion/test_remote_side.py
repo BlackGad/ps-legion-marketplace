@@ -215,7 +215,8 @@ def test_stage_builds_a_shallow_checkout_and_discard_repeats(worker_home: Path, 
     commit = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
     objects = subprocess.check_output([*git, "rev-list", "--objects", "-n", "1", commit])
     pack = subprocess.run([*git, "pack-objects", "--stdout"], input=objects, capture_output=True, check=True).stdout
-    payload = archive(("brief.md", b"brief"), ("input.pack", pack), ("launch.json", b'{"args":[],"stdin":false,"mode":"build"}'), ("inbox/file.txt", b"attachment"))
+    launch = b'{"args":[],"stdin":false,"mode":"build","author":["Member","member@example.invalid"]}'
+    payload = archive(("brief.md", b"brief"), ("input.pack", pack), ("launch.json", launch), ("inbox/file.txt", b"attachment"))
     assert remote(worker_home, "state", identity, TOKEN).stdout.strip() == "absent"
     staged = remote(worker_home, "stage", identity, TOKEN, commit, stdin=payload)
     assert (staged.exit_code, staged.stdout.strip()) == (0, "staged"), staged.output

@@ -207,7 +207,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Ite
         raise DispatchError(_home.link_refusal(brief))
     with tempfile.TemporaryDirectory(dir=root, prefix="input-") as scratch:
         spec = Path(scratch) / "launch.json"
-        spec.write_text(json.dumps({"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"]}), encoding="utf-8")
+        spec.write_text(json.dumps({"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}), encoding="utf-8")
         objects = Path(scratch) / INPUT_PACK
         pack_objects(target, objects)
         inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))

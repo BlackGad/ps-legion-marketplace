@@ -15,6 +15,6 @@ Only Foundry agents ask about models during setup. Do not ask about models for s
 
 ### SSH worker accounts
 
-Every exchange command requires protocol 2 on both sides. Update Legion on the host and every SSH worker before using them together.
+Update each SSH worker to the same Legion version as the host before using it. Every exchange command requires protocol 3 on both sides.
 
 Confirm the worker alias and account ID. Have the owner verify the host key and prepare a dedicated, unelevated login with Legion, Git and the stock Claude Code or Codex tool. Preview `legion worker setup <worker>` and `legion add <tool> --id <id> --worker <worker>`, then apply with `--yes` after approval. The owner runs `legion worker signin <worker> --account <id>`. Settle runs before using `legion remove --id <id>`, then use `legion worker remove <worker>` once its accounts are removed. [Worker setup and trust](../../../../../docs/reference.md#remote-workers)

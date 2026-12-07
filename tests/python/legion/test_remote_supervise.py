@@ -17,6 +17,7 @@ from detach_job import kill_on_close_job
 from ssh_fake import windows_executable
 from test_remote_side import (
     ACCOUNT,
+    PROTOCOL,
     TOKEN,
     archive,
     remote,
@@ -51,8 +52,7 @@ if sys.argv[1] == 'wait':
 (out / 'report.md').write_text(sys.stdin.read(), encoding='utf-8')
 (out / 'report.md.last.md').write_text('fallback', encoding='utf-8')
 if sys.argv[1] != 'unchanged':
-    subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-                    '-c', 'core.hooksPath=/dev/null', 'commit', '--allow-empty', '-qm', 'result'], check=True)
+    subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', 'commit', '--allow-empty', '-qm', 'result'], check=True)
 if sys.argv[1] in ('quota', 'noise'):
     print("ERROR: You've hit your usage limit.", file=sys.stderr, flush=True)
 if sys.argv[1] == 'noise':
@@ -119,7 +119,7 @@ def stage(worker: tuple[Path, str, Path], mode: str, action: str) -> None:
     commit = subprocess.check_output([*git, "rev-parse", "HEAD"]).decode("ascii").strip()
     objects = subprocess.check_output([*git, "rev-list", "--objects", "-n", "1", commit])
     pack = subprocess.run([*git, "pack-objects", "--stdout"], input=objects, capture_output=True, check=True).stdout
-    launch = json.dumps({"args": [action], "stdin": action != "unchanged", "mode": mode}).encode()
+    launch = json.dumps({"args": [action], "stdin": action != "unchanged", "mode": mode, "author": ["Member", "member@example.invalid"]}).encode()
     payload = archive(("brief.md", b"brief"), ("input.pack", pack), ("launch.json", launch), ("inbox/file.txt", b"attachment"))
     result = remote(home, "stage", identity, TOKEN, commit, stdin=payload)
     assert (result.exit_code, result.stdout.strip()) == (0, "staged"), result.output
@@ -280,7 +280,7 @@ def test_worker_seals_windows_breakaway_refusal(worker: tuple[Path, str, Path]) 
     home, identity, _ = worker
     stage(worker, "build", "pass")
     script = "import os; from legion.cli import main; print(os.getpid(), flush=True); input(); main()"
-    command = [sys.executable, "-I", "-c", script, "--home", str(home), "_remote", "start", "2", identity, TOKEN, ACCOUNT]
+    command = [sys.executable, "-I", "-c", script, "--home", str(home), "_remote", "start", PROTOCOL, identity, TOKEN, ACCOUNT]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as launcher:
         assert launcher.stdout is not None
         # On Windows the virtual-environment launcher can have a different PID.
