@@ -136,11 +136,12 @@ def test_generic_errors_and_other_text_are_not_hits(tool: str, line: str) -> Non
     assert stderr_hit(tool, line, datetime.now(UTC), None) is None
 
 
-@pytest.mark.integration
-def test_a_codex_hit_quoted_before_more_output_is_not_confirmed(dispatch: DispatchBench) -> None:
-    (dispatch.temp / "emit-err").write_text(CODEX_HIT + "the member went on working\n", encoding="utf-8")
-    dispatch.start("first", tool="codex")
-    assert dispatch.wait("first").returncode == 0
+def test_only_the_last_nonempty_codex_stderr_line_counts() -> None:
+    now = datetime.now(UTC)
+    hit = stderr_hit("codex", CODEX_HIT, now, None)
+    assert hit is not None
+    assert stderr_hit("codex", "  \n", now, None, hit) == hit
+    assert stderr_hit("codex", "the member went on working\n", now, None, hit) is None
 
 
 @pytest.mark.parametrize(

@@ -371,11 +371,8 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         session = session or reported_session_id(text)
         if claude is not None and not stderr:
             claude.read((line,))
-        if member.eligible and stderr and text.strip():
-            found = stderr_hit(member.tool, text, datetime.now(UTC), member.zone)
-            # Codex also prints quoted text on stderr, so its quota line counts only as the final nonempty line.
-            if found or member.tool == "codex":
-                hit = found
+        if member.eligible and stderr:
+            hit = stderr_hit(member.tool, text, datetime.now(UTC), member.zone, hit)
 
     with (
         (brief_path if launch.stdin else Path(os.devnull)).open("rb") as brief,

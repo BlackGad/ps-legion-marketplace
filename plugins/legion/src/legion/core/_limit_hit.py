@@ -127,10 +127,12 @@ def _stated_day(retry: re.Match[str]) -> date | None:
     return None
 
 
-def stderr_hit(tool: str, line: str, now: datetime, zone: tzinfo | None) -> Hit | None:
+def stderr_hit(tool: str, line: str, now: datetime, zone: tzinfo | None, previous: Hit | None = None) -> Hit | None:
     text = line.strip()
-    if tool == "copilot":
-        return Hit(None) if text == COPILOT_HIT else None
+    if not text:
+        return previous
+    if tool == "copilot" and text == COPILOT_HIT:
+        return Hit(None)
     if tool == "codex" and CODEX_HIT.match(text):
         retry = CODEX_RETRY.search(text)
         day = _stated_day(retry) if retry and retry[1] else None
@@ -138,4 +140,5 @@ def stderr_hit(tool: str, line: str, now: datetime, zone: tzinfo | None) -> Hit 
         if retry is None or (retry[1] and day is None):
             return Hit(None)
         return Hit(next_clock(int(retry[4]), int(retry[5]), retry[6], now, zone, day))
-    return None
+    # Codex can quote diagnostics on stderr. Only its last nonempty line counts.
+    return None if tool == "codex" else previous
