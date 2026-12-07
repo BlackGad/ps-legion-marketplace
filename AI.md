@@ -71,7 +71,7 @@ A limit snapshot has `state` (`current` or `unknown`), `observed_at` (check time
 | `legion worker setup <worker> [--yes]` | Validates the SSH endpoint and protocol and enrolls its identity with approval. |
 | `legion worker remove <worker>` | Removes the local enrollment once its accounts are removed. |
 | `legion worker signin <worker> --account <id>` | Opens the matching worker account's tool for interactive sign-in. |
-| `legion add <tool> [--id <id>] [--worker local\|container\|<ssh-name>] [--yes]` | Previews and applies account-scoped setup. First-use SSH enrollment and missing container prerequisites appear in the same plan. |
+| `legion add <tool> [--id <id>] [--worker local\|container\|<ssh-name>] [--yes]` | Previews and applies account-scoped setup. First-use SSH enrollment and missing container prerequisites appear in the same plan. An occupied container folder yields a single retry command with a fresh ID and the selected home. |
 | `legion collect <id> [--abandon]` | Requires the dispatch repository's lease. Exit 0 settled or abandoned, 1 refused, 4 placement unreachable or Docker stop unconfirmed, 5 still active. Codex CLI uses `CODEX_THREAD_ID`. Ask the owner before abandoning. Recorded abandonment releases the reservations and forgoes later results, even if placement cleanup is unconfirmed. |
 | `legion progress <id>` | Reads the available tail of a dispatched member's output. |
 | `legion lock-toolchain` | Owner command from the host repository root. Records the reviewed Contained recipe or the stock selection. Exits 0 on lock or skip and 1 on refusal. [Owner workflow](docs/reference.md#contained-toolchain) |

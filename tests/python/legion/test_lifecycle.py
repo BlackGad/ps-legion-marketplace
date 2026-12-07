@@ -1052,6 +1052,27 @@ def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: L
         assert not folder.exists()
 
 
+@pytest.mark.parametrize("explicit_home", [False, True])
+def test_container_add_retries_an_occupied_folder_with_one_fresh_id(lifecycle: Lifecycle, tmp_path: Path, explicit_home: bool) -> None:
+    home = tmp_path / "alternate home" if explicit_home else lifecycle.home
+    occupied = home / ".legion/agents/codex1"
+    occupied.mkdir(parents=True)
+    keep = occupied / "keep.txt"
+    keep.write_text("preserve this profile", encoding="utf-8")
+    home_args = ["--home", str(home)] if explicit_home else []
+
+    result = CliRunner().invoke(main, [*home_args, "add", "codex", "--id", "codex1", "--worker", "container", "--yes"])
+
+    assert result.exit_code == 1, result.output
+    assert "is occupied" in result.output
+    prefix = f"legion --home '{home}'" if explicit_home else "legion"
+    assert result.output.splitlines()[-1] == f"Retry: {prefix} add codex --id codex2 --worker container"
+    assert result.output.count(" add codex ") == 1
+    assert list(occupied.iterdir()) == [keep]
+    assert keep.read_text(encoding="utf-8") == "preserve this profile"
+    assert not (home / ".legion/agents/codex2").exists()
+
+
 def test_container_add_leaves_owner_prerequisites_as_instructions(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     docker = _container.Prerequisite(tool="docker", hint="Run sudo apt-get install docker.io yourself, then start Docker.", command=["sudo", "apt-get", "install", "docker.io"], owner_only=True)
     cli = _container.Prerequisite(tool="devcontainer", hint="Install the Dev Container CLI: npm install -g @devcontainers/cli", command=["npm", "install", "-g", "@devcontainers/cli"])

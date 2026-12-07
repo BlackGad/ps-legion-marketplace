@@ -40,6 +40,12 @@ class AccountError(Exception):
     pass
 
 
+class OccupiedContainerFolderError(Exception):
+    def __init__(self, folder: Path, fresh_id: str) -> None:
+        super().__init__(f"Account folder {folder} is occupied. Choose a fresh ID.")
+        self.fresh_id = fresh_id
+
+
 def get_tool(tool_id: str) -> ToolDescriptor:
     matches = [descriptor for descriptor in load_descriptors(ToolDescriptor, "tool.json") if descriptor.id == tool_id]
     if not matches:
@@ -167,8 +173,7 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
     check_new_id(settings, account)
     folder = home / ".legion" / "agents" / account
     if worker == "container" and os.path.lexists(folder):
-        fresh = next_id(home, settings, tool)
-        raise AccountError(f"Account folder {folder} is occupied. Use a fresh ID: legion add {tool} --id {fresh} --worker container")
+        raise OccupiedContainerFolderError(folder, next_id(home, settings, tool))
     data = {"id": account, "tool": tool, "configDir": str(new_folder(home, account))}
     if worker is not None:
         data["worker"] = worker

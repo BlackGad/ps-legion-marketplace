@@ -447,6 +447,10 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
                 changes.summary = changes.summary.replace("Sign in: legion ", f"Sign in: {legion} ", 1)
             _notes_step(changes, home)
             code = _apply_account_plan(changes, retry, binding, yes=yes, approval=approval, errors=errors)
+    except _accounts.OccupiedContainerFolderError as error:
+        click.echo(str(error), err=True)
+        retry = f"{legion} add {tool_id} --id {error.fresh_id} --worker container{options}"
+        code = 1
     except errors as error:
         click.echo(" ".join(str(error).split()), err=True)
         code = 1
