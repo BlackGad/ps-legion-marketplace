@@ -102,6 +102,9 @@ def _copilot_measurement(data: dict[str, object], requested_at: float, checked_a
 
 
 def _copilot_budget(name: str, budget: dict[str, object], snapshot: dict[str, object]) -> tuple[LimitRow, bool]:
+    # In Copilot 1.0.121, session.quota.refresh returns SessionQuotaProjection. Its schema and native serializer
+    # expose ProviderQuotaState.budgetMetadata and keyed SessionQuotaSnapshot entries with different entitlement fields.
+    # The caller supplies a matching snapshot only after confirming the provider observation belongs to this refresh.
     if budget:
         entitlement = number(budget.get("entitlement"))
         unlimited = budget.get("unlimited") is True
