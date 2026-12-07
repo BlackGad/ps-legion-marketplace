@@ -17,29 +17,14 @@ FRAMED = True
 COPILOT_BUDGETS = {"chat", "completions", "premium_interactions", "session", "weekly"}
 
 
-def timeout(phase: str, started: float) -> ProbeError:
-    return ProbeError(f"check timed out during Copilot {phase} ({time.monotonic() - started:.2f} s)")
-
-
-def _copilot_rpc(pipe: Stdio, phase: str, started: float, request_id: int, method: str, params: dict[str, object]) -> dict[str, object]:
-    try:
-        return rpc(pipe, request_id, method, params)
-    except ProbeError as error:
-        if error.reason == "check timed out":
-            raise timeout(phase, started) from None
-        raise
-
-
-def read_pipe(pipe: Stdio, started: float) -> Measurement:
-    identity = _copilot_rpc(pipe, "auth", started, 1, "auth.getStatus", {})
+def read_pipe(pipe: Stdio) -> Measurement:
+    identity = rpc(pipe, 1, "auth.getStatus", {})
     if identity.get("isAuthenticated") is not True or identity.get("authType") not in ("oauth", "user") or not identified(identity.get("login")):
         raise ProbeError("account identity unavailable")
     session_id = str(uuid4())
     session: dict[str, object] = {"sessionId": session_id}
-    created = _copilot_rpc(
+    created = rpc(
         pipe,
-        "session startup",
-        time.monotonic(),
         2,
         "session.create",
         {
@@ -51,9 +36,8 @@ def read_pipe(pipe: Stdio, started: float) -> Measurement:
     if created.get("sessionId") != session_id:
         raise ProbeError("check failed")
     try:
-        refresh_started = time.monotonic()
         requested_at = datetime.now(UTC).timestamp()
-        data = _copilot_rpc(pipe, "quota refresh", refresh_started, 3, "session.quota.refresh", session)
+        data = rpc(pipe, 3, "session.quota.refresh", session)
         return _copilot_measurement(data, requested_at, time.time())
     finally:
         # An empty session is safe to discard on a best-effort basis.

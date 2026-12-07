@@ -8,7 +8,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     FiniteFloat,
-    StringConstraints,
     computed_field,
 )
 
@@ -21,22 +20,19 @@ def _utc(value: datetime) -> datetime:
 
 
 ResetTime = Annotated[AwareDatetime, AfterValidator(_utc)]
-CheckFailure = (
-    Literal[
-        "check timed out",
-        "check failed",
-        "check unauthorized",
-        "check access denied",
-        "check offline",
-        "check throttled",
-        "account identity unavailable",
-        "account login expired",
-        "no limit readout",
-        "guest check unavailable",
-        "worker unreachable",
-    ]
-    | Annotated[str, StringConstraints(pattern=r"^check timed out during Copilot (auth|session startup|quota refresh|process cleanup) \([0-9]+\.[0-9]{2} s\)$")]
-)
+CheckFailure = Literal[
+    "check timed out",
+    "check failed",
+    "check unauthorized",
+    "check access denied",
+    "check offline",
+    "check throttled",
+    "account identity unavailable",
+    "account login expired",
+    "no limit readout",
+    "guest check unavailable",
+    "worker unreachable",
+]
 
 
 class LimitRow(BaseModel):

@@ -31,7 +31,7 @@ def _window_name(minutes: int | None, fallback: str) -> str:
     return f"{minutes}m"
 
 
-def read_pipe(pipe: Stdio, _started: float) -> Measurement:
+def read_pipe(pipe: Stdio) -> Measurement:
     # The guest starts the stock app-server without importing the host dependencies.
     from legion.services.limits.limit_probes._shared import Measurement, identified, keep_block, object_fields, percent, row_for, rpc  # noqa: PLC0415
     from legion.services.limits.limit_probes._stdio import ProbeError  # noqa: PLC0415

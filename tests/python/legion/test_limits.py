@@ -481,10 +481,10 @@ def test_copilot_rejects_retained_and_unproven_windows(bench: Bench) -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("method", "phase"), [("auth.getStatus", "auth"), ("session.create", "session startup"), ("session.quota.refresh", "quota refresh")])
-def test_copilot_timeout_reports_the_elapsed_phase(bench: Bench, method: str, phase: str) -> None:
+@pytest.mark.parametrize("method", ["auth.getStatus", "session.create", "session.quota.refresh"])
+def test_copilot_timeout_reports_the_shared_reason(bench: Bench, method: str) -> None:
     bench.metadata("copilot", copilot_replies([]) | {method: "hang"})
-    with pytest.raises(ProbeError, match=rf"^check timed out during Copilot {phase} \([0-9]+\.[0-9]{{2}} s\)$") as raised:
+    with pytest.raises(ProbeError, match=r"^check timed out$") as raised:
         direct_probe(bench, 2, seconds=2)
     assert LimitSnapshot(state="unknown", rows=[], reason=raised.value.reason).reason == raised.value.reason
 

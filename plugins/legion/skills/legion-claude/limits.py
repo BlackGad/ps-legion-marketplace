@@ -194,7 +194,7 @@ def measurement(data: dict[str, object]) -> Measurement:
     return Measurement(rows, checked_at, blocks)
 
 
-def read_pipe(pipe: Stdio, _started: float) -> Measurement:
+def read_pipe(pipe: Stdio) -> Measurement:
     return measurement(pipe.receive())
 
 
