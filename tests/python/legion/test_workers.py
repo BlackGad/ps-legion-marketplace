@@ -1,6 +1,7 @@
 import json
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
 from filelock import FileLock, Timeout
+from launcher_fakes import only_on_path
 from settings_fakes import save_settings
 from ssh_fake import Workers, windows_executable
 
@@ -90,6 +92,19 @@ def test_setup_plans_without_yes_and_changes_nothing(home: Path, transport: Tran
     assert _setup.setup(home, "build-box", False) == ["enroll worker build-box", "record worker build-box", "Nothing changed. Run again with --yes to apply."]
     assert transport.verbs() == ["hello"]
     assert not (home / ".legion").exists()
+
+
+def test_add_previews_first_enrollment_and_skips_remote_id_collision(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
+    only_on_path(monkeypatch, home / "bin")
+    transport.reply(hello=hello(None))
+    transport.replies["account"] = [account("ok"), account("absent", None)]
+    result = CliRunner().invoke(main, ["--home", str(home), "add", "claude", "--worker", "build-box"])
+    assert result.exit_code == 0, result.output
+    assert "Add Claude account claude2 on SSH worker build-box." in result.output
+    assert "Enrol" in result.output
+    assert "Apply? [y/N]" in result.output
+    assert not (home / ".legion").exists()
+    assert transport.verbs() == ["hello", "account", "account"]
 
 
 def test_setup_enrolls_records_and_a_repeat_skips(home: Path, transport: Transport) -> None:
@@ -195,46 +210,56 @@ def test_remove_is_refused_while_accounts_are_placed_there(home: Path) -> None:
     assert [entry.id for entry in stored(home).workers or []] == ["build-box"]
 
 
+def ssh_add(home: Path, name: str = "claude-remote", *flags: str, tool: str = "claude", worker: str = "build-box") -> Result:
+    return CliRunner().invoke(main, ["--home", str(home), "add", tool, "--id", name, "--worker", worker, *flags])
+
+
 def test_add_remote_plans_adopts_and_repeats(home: Path, transport: Transport) -> None:
     record(home)
-    transport.reply(account=account("ok"))
-    sign_in = "Sign in on build-box: legion worker signin build-box --account claude-remote"
-    plan = _accounts.add_remote(home, "claude-remote", "claude", "build-box", False)
-    assert plan == ["record account claude-remote on worker build-box", "Nothing changed. Run again with --yes to apply."]
-    assert _settings_io.load(home).agents == []
-    assert _accounts.add_remote(home, "claude-remote", "claude", "build-box", True) == ["wrote: account claude-remote on worker build-box", sign_in]
-    assert [(agent.id, agent.worker, agent.config_dir) for agent in stored(home).agents] == [("claude-remote", "build-box", None)]
-    assert _accounts.add_remote(home, "claude-remote", "claude", "build-box", True) == ["skip: account claude-remote (already done)", sign_in]
-    assert transport.verbs() == ["account", "account", "account"]
+    transport.reply(hello=hello(IDENTITY), account=account("ok"))
+    preview = ssh_add(home)
+    assert preview.exit_code == 0, preview.output
+    assert "Use the existing Claude account claude-remote on build-box." in preview.output
+    assert "Nothing changed." in preview.output
+    assert stored(home).agents == []
+
+    result = ssh_add(home, "claude-remote", "--yes")
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[-1].endswith("worker signin build-box --account claude-remote")
+    [agent] = stored(home).agents
+    assert agent.id == "claude-remote"
+    assert agent.worker == "build-box"
+    assert agent.config_dir is None
+    repeated = ssh_add(home, "claude-remote", "--yes")
+    assert "skip: account claude-remote (already done)" in repeated.output
+    assert "account-add" not in transport.verbs()
 
 
 @pytest.mark.parametrize("recorded", [False, True])
 def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Transport, recorded: bool) -> None:
     record(home, accounts=(("claude-remote", "build-box"),) if recorded else ())
+    transport.reply(hello=hello(IDENTITY), account=account("absent", None), account_add=Reply(0, b"added", None))
+    preview = ssh_add(home)
+    assert preview.exit_code == 0, preview.output
+    assert "Create and verify claude-remote on build-box." in preview.output
+    assert transport.verbs() == ["hello", "account"]
+
     transport.replies["account"] = [account("absent", None), account("absent", None), account("ok")]
-    transport.reply(account_add=Reply(0, b"added", None))
-    plan = _accounts.add_remote(home, "claude-remote", "claude", "build-box", False)
-    assert plan == [
-        "add account claude-remote on worker build-box",
-        *([] if recorded else ["record account claude-remote on worker build-box"]),
-        "Nothing changed. Run again with --yes to apply.",
-    ]
-    assert transport.verbs() == ["account"]
-    lines = _accounts.add_remote(home, "claude-remote", "claude", "build-box", True)
-    assert lines[0] == ("added" if recorded else "wrote") + ": account claude-remote on worker build-box"
-    assert transport.verbs() == ["account", "account", "account-add", "account"]
-    assert transport.calls[2] == ("account-add", "3", IDENTITY, "claude-remote", "claude")
-    assert [(agent.id, agent.worker) for agent in stored(home).agents] == [("claude-remote", "build-box")]
+    result = ssh_add(home, "claude-remote", "--yes")
+    assert result.exit_code == 0, result.output
+    assert ("account-add", "3", IDENTITY, "claude-remote", "claude") in transport.calls
+    assert [agent.id for agent in stored(home).agents] == ["claude-remote"]
 
 
 @pytest.mark.parametrize("recorded", [False, True])
 @pytest.mark.parametrize("answer", [account("ok", "codex"), account("mismatch", "claude"), account("mismatch", None)])
 def test_add_remote_refuses_an_account_that_is_not_a_stock_account_of_the_tool(home: Path, transport: Transport, answer: Reply, recorded: bool) -> None:
     record(home, accounts=(("claude-remote", "build-box"),) if recorded else ())
-    transport.reply(account=answer)
-    with pytest.raises(_accounts.AccountError) as refusal:
-        _accounts.add_remote(home, "claude-remote", "claude", "build-box", True)
-    assert str(refusal.value) == "account claude-remote on build-box is not a stock claude account in its own folder; choose another id."
+    transport.reply(hello=hello(IDENTITY), account=answer)
+    refusal = ssh_add(home, "claude-remote", "--yes")
+    assert refusal.exit_code == 1
+    assert "account claude-remote on build-box is not a stock claude account in its own folder; choose another id." in refusal.output
+    assert "--id claude-remote --worker build-box" in refusal.output
     assert [agent.id for agent in stored(home).agents] == (["claude-remote"] if recorded else [])
     assert "account-add" not in transport.verbs()
 
@@ -243,36 +268,60 @@ def test_add_remote_refuses_a_worker_replaced_during_verification(home: Path, mo
     record(home)
 
     def run(worker: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
+        if verb == "hello":
+            return hello(IDENTITY)
         assert (worker, verb, operands) == ("build-box", "account", ("3", IDENTITY, "claude-remote"))
         assert stdin == b""
         assert timeout == _setup.STEP_SECONDS
         record(home, identity=OTHER)
-        return Reply(0, b'{"state":"ok","tool":"claude"}', None)
+        return account("ok")
 
     monkeypatch.setattr(_setup, "run", run)
-    with pytest.raises(_accounts.AccountError, match="worker build-box changed"):
-        _accounts.add_remote(home, "claude-remote", "claude", "build-box", True)
+    result = ssh_add(home, "claude-remote", "--yes")
+    assert result.exit_code == 1
+    assert "worker build-box changed" in result.output
     assert stored(home).agents == []
 
 
 def test_add_remote_refusals_call_nothing(home: Path, transport: Transport) -> None:
     record(home)
     save_settings(home, stored(home).model_copy(update={"agents": [Agent.model_validate({"id": "claude-a", "tool": "claude", "configDir": str(home / "a")})]}))
-    with pytest.raises(_accounts.AccountError, match=re.escape("Copilot runs on this machine only for now.")):
-        _accounts.add_remote(home, "copilot-remote", "copilot", "build-box", True)
-    with pytest.raises(_accounts.AccountError, match=re.escape("unknown worker 'other-box'; run legion worker setup other-box first.")):
-        _accounts.add_remote(home, "claude-remote", "claude", "other-box", True)
-    with pytest.raises(_accounts.AccountError, match="account 'claude-a' already exists"):
-        _accounts.add_remote(home, "claude-a", "claude", "build-box", True)
+    unsupported = ssh_add(home, "copilot-remote", "--yes", tool="copilot")
+    assert unsupported.exit_code == 1
+    assert "Copilot runs on this machine only for now." in unsupported.output
+    conflict = ssh_add(home, "claude-a", "--yes")
+    assert conflict.exit_code == 1
+    assert "account 'claude-a' already exists" in conflict.output
     assert transport.calls == []
 
 
 def test_add_remote_reports_a_worker_that_cannot_be_reached(home: Path, transport: Transport) -> None:
+    transport.reply(hello=Reply(255, b"", "cannot connect"))
+    result = ssh_add(home, "claude-remote", "--yes")
+    assert result.exit_code == 1
+    assert "cannot connect over ssh" in result.output
+    assert not _home.settings_path(home).exists()
+
+
+@pytest.mark.parametrize("verification", [account("mismatch"), Reply(2, b"worker identity does not match", None)])
+def test_add_remote_does_not_save_an_unverified_account(home: Path, transport: Transport, verification: Reply) -> None:
     record(home)
-    transport.reply(account=Reply(255, b"", "cannot connect"))
-    with pytest.raises(_accounts.AccountError, match="cannot connect over ssh"):
-        _accounts.add_remote(home, "claude-remote", "claude", "build-box", True)
+    transport.reply(hello=hello(IDENTITY), account_add=Reply(0, b"added", None))
+    transport.replies["account"] = [account("absent", None), account("absent", None), verification]
+    result = ssh_add(home, "claude-remote", "--yes")
+    assert result.exit_code == 1
+    assert "Retry:" in result.output
     assert stored(home).agents == []
+
+
+def test_add_qualified_ssh_alias_uses_the_alias_for_transport(home: Path, transport: Transport) -> None:
+    transport.alias = "container"
+    record(home, alias="container")
+    transport.reply(hello=hello(IDENTITY), account=account("ok"))
+    result = ssh_add(home, "claude-remote", "--yes", worker="ssh:container")
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[-1].endswith("worker signin ssh:container --account claude-remote")
+    assert stored(home).agents[0].worker == "ssh:container"
 
 
 def test_signin_refuses_a_changed_identity_before_the_program_opens(home: Path, transport: Transport) -> None:
@@ -291,7 +340,7 @@ def test_signin_refuses_accounts_that_are_not_remote_or_not_ready(home: Path, tr
         _setup.signin(home, "build-box", "claude-a")
     with pytest.raises(WorkerError, match="unknown account 'nobody'"):
         _setup.signin(home, "build-box", "nobody")
-    with pytest.raises(WorkerError, match="unknown worker 'other-box'"):
+    with pytest.raises(WorkerError, match="runs on worker build-box, not other-box"):
         _setup.signin(home, "other-box", "claude-remote")
     transport.reply(account=answer)
     with pytest.raises(WorkerError, match=re.escape("account claude-remote on build-box is not ready; run legion add claude --id claude-remote --worker build-box.")):
@@ -420,41 +469,35 @@ def test_worker_cli_refuses_config_and_untrusted_host_then_sets_up_account(home:
     def cli(*words: str) -> Result:
         return CliRunner().invoke(main, ["--home", str(home), *words])
 
-    setup = ("worker", "setup", "build-box")
+    add = ("add", "codex", "--id", "codex-remote", "--worker", "build-box")
     workers.configure("build-box", "sendenv SYNTHETIC")
-    refused = cli(*setup, "--yes")
+    refused = cli(*add, "--yes")
     assert refused.exit_code == 1
     assert "SSH config sets SendEnv" in refused.stderr
     assert not workers.remote_calls()
 
     workers.configure("build-box")
     workers.mark("untrusted-build-box")
-    untrusted = cli(*setup, "--yes")
+    untrusted = cli(*add, "--yes")
     assert untrusted.exit_code == 1
     assert "host key is not trusted" in untrusted.stderr
     assert not _home.settings_path(home).exists()
     (workers.state / "untrusted-build-box").unlink()
 
-    preview = cli(*setup)
-    assert preview.exit_code == 0
+    account = folder / ".legion/agents/codex-remote"
+    identity = folder / ".legion/run/remote/identity"
+    preview = cli(*add)
+    assert preview.exit_code == 0, preview.output
+    assert "Enroll build-box using its verified SSH connection." in preview.stdout
     assert "Nothing changed" in preview.stdout
     assert not _home.settings_path(home).exists()
-    enrolled = cli(*setup, "--yes")
-    assert enrolled.exit_code == 0
-    assert "enrolled: worker build-box" in enrolled.stdout
-    repeat = cli(*setup, "--yes")
-    assert repeat.exit_code == 0
-    assert repeat.stdout.strip() == "skip: worker build-box (already done)"
-
-    add = ("add", "codex", "--id", "codex-remote", "--worker", "build-box")
-    account = folder / ".legion/agents/codex-remote"
-    preview = cli(*add)
-    assert preview.exit_code == 0
-    assert "Nothing changed" in preview.stdout
+    assert not identity.exists()
     assert not account.exists()
     added = cli(*add, "--yes")
-    assert added.exit_code == 0
-    assert "legion worker signin build-box --account codex-remote" in added.stdout
+    assert added.exit_code == 0, added.output
+    assert "enrolled: worker build-box" in added.stdout
+    assert identity.is_file()
+    assert added.stdout.splitlines()[-1].endswith("worker signin build-box --account codex-remote")
     signed_in = cli("worker", "signin", "build-box", "--account", "codex-remote")
     assert signed_in.exit_code == 0, signed_in.output
     assert (account / "signed-in").is_file()
@@ -487,17 +530,29 @@ def test_setup_add_signin_and_remove_through_the_real_worker_entry(home: Path, t
     assert _setup.setup(home, "build-box", False)[-1] == "Nothing changed. Run again with --yes to apply."
     assert _setup.setup(home, "build-box", True)[0] == "enrolled: worker build-box"
     assert _setup.setup(home, "build-box", True) == ["skip: worker build-box (already done)"]
-    sign_in = "Sign in on build-box: legion worker signin build-box --account codex-remote"
-    assert _accounts.add_remote(home, "codex-remote", "codex", "build-box", False)[-1] == "Nothing changed. Run again with --yes to apply."
-    assert not (folder / ".legion/agents/codex-remote").exists()
-    assert _accounts.add_remote(home, "codex-remote", "codex", "build-box", True) == ["wrote: account codex-remote on worker build-box", sign_in]
-    assert (folder / ".legion/agents/codex-remote").is_dir()
-    assert _accounts.add_remote(home, "codex-remote", "codex", "build-box", True) == ["skip: account codex-remote (already done)", sign_in]
-    _remove.remove(folder, "codex-remote")
-    assert _accounts.add_remote(home, "codex-remote", "codex", "build-box", True) == ["added: account codex-remote on worker build-box", sign_in]
-    with pytest.raises(_accounts.AccountError, match="account 'codex-remote' already exists"):
-        _accounts.add_remote(home, "codex-remote", "claude", "build-box", True)
-    assert _setup.signin(home, "build-box", "codex-remote") == 0
+    profile = folder / ".legion/agents/codex-remote"
+    preview = ssh_add(home, "codex-remote", tool="codex")
+    assert preview.exit_code == 0
+    assert "Nothing changed." in preview.output
+    assert not profile.exists()
+    added = ssh_add(home, "codex-remote", "--yes", tool="codex")
+    assert added.exit_code == 0, added.output
+    assert profile.is_dir()
+    repeated = ssh_add(home, "codex-remote", "--yes", tool="codex")
+    assert "skip: account codex-remote (already done)" in repeated.output
+    conflict = ssh_add(home, "codex-remote", "--yes")
+    assert conflict.exit_code == 1
+    assert "account 'codex-remote' already exists" in conflict.output
+    signin = subprocess.run(
+        [sys.executable, "-m", "legion.cli", "--home", str(home), "worker", "signin", "build-box", "--account", "codex-remote"],
+        input="fixture login\n",
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert signin.returncode == 0, signin.stderr
+    assert signin.stdout.strip() == f"stock {profile} fixture login"
     interactive = workers.remote_calls()[-1]
     assert interactive[0] == "-t"
     assert "RequestTTY=force" in interactive

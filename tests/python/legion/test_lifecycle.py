@@ -2,9 +2,9 @@
 
 import io
 import json
+import re
 import mmap
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -38,7 +38,7 @@ from launcher_fakes import agent, only_on_path
 from lease_fakes import register_launch
 from legion.cli import main
 from legion.core import _process, _run, _stop_event
-from legion.core._apply import apply
+from legion.core._apply import Step, apply
 from legion.core._home import create_guardian
 from legion.core._lease_record import Lease, lease_path
 from legion.core._run import RunResult
@@ -55,6 +55,7 @@ from legion.services.lifecycle import (
 )
 from legion.services.repository import _lease, _repository
 from legion.services.repository._repository import write_guardian
+from legion.services.workers import _container
 
 REPO = Path(__file__).resolve().parents[3]
 TEST_GIT = shutil.which("git")
@@ -866,25 +867,52 @@ def test_declined_install_leaves_home_untouched(lifecycle: Lifecycle, answer: st
 def test_add_new_account(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
     folder = lifecycle.account("claude")
-    result = lifecycle.invoke("add", "claude", "--source", str(lifecycle.source), answer="y\n")
+    run = lifecycle.home / ".legion/run"
+    run.mkdir(parents=True)
+    code = """
+import sys, time
+from pathlib import Path
+from legion.core import _stop_event
+
+home = Path(sys.argv[1])
+with _stop_event.registered(home):
+    (home / "registered").touch()
+    while not _stop_event.stop_raised(home):
+        time.sleep(0.02)
+    (home / "stopped").touch()
+"""
+    with subprocess.Popen([sys.executable, "-c", code, str(lifecycle.home)]) as session:
+        try:
+            deadline = time.monotonic() + 10
+            while not (lifecycle.home / "registered").exists():
+                assert session.poll() is None
+                assert time.monotonic() < deadline, "Session did not register"
+                time.sleep(0.02)
+            result = lifecycle.invoke("add", "claude", "--worker", "local", "--source", str(lifecycle.source), answer="y\n")
+            assert session.poll() is None
+            assert not (lifecycle.home / "stopped").exists()
+            assert not _stop_event.stop_path(lifecycle.home).exists()
+        finally:
+            if session.poll() is None:
+                session.kill()
     ordered(
         result.output,
-        f"Add claude1 (claude) in {folder}",
-        QUESTION + "\n",
+        "Add Claude account claude1 on this machine.",
+        str(folder),
+        QUESTION,
         "claude plugin marketplace add",
         f"claude plugin install {PLUGIN}",
-        WAITING,
         "Results:",
         f"installed legion {lifecycle.version}",
-        "log in:",
-        f"legion command {lifecycle.version} installed",
+        "Sign in:",
     )
+    assert WAITING not in result.output
     assert result.output.count(QUESTION) == 1
     assert ["plugin", "marketplace", "add", lifecycle.source.as_posix()] in calls(folder / "fake-cli.log")
     [agent] = read_json(lifecycle.settings)["agents"]
     assert (agent["id"], agent["tool"], Path(agent["configDir"]).expanduser()) == ("claude1", "claude", folder)
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
-    assert read_json(lifecycle.uv)["version"] == lifecycle.version
+    assert not lifecycle.uv.exists()
     assert not lifecycle.outlander("claude").exists()
 
 
@@ -901,8 +929,9 @@ def test_add_chooses_a_fresh_folder(lifecycle: Lifecycle) -> None:
     assert not lifecycle.settings.exists()
     output = lifecycle.invoke(*args, "--yes").output
     fresh = old.with_name("codex2")
-    assert f"Add codex2 (codex) in {fresh}" in output
-    assert "Log in once:" in output
+    assert "Add Codex account codex2 on this machine." in output
+    assert str(fresh) in output
+    assert "Sign in:" in output
     assert login.read_text(encoding="utf-8") == "old login"
     assert not (fresh / login.name).exists()
 
@@ -913,13 +942,144 @@ def test_account_configuration_requires_an_existing_account(lifecycle: Lifecycle
     assert not lifecycle.settings.exists()
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("answer", [None, "n\n", "y\n"])
+def test_explicit_local_add_is_account_scoped(lifecycle: Lifecycle, answer: str | None) -> None:
+    lifecycle.enable("claude")
+    result = lifecycle.invoke("add", "claude", "--worker", "local", "--source", str(lifecycle.source), answer=answer)
+    ordered(result.output, "Add Claude account claude1 on this machine.", QUESTION)
+    assert not lifecycle.uv.exists()
+    assert not lifecycle.outlander("claude").exists()
+    assert "Docker" not in result.output
+    if answer == "y\n":
+        assert result.output.splitlines()[-1].startswith("Sign in: ")
+        assert read_json(lifecycle.settings)["agents"][0]["id"] == "claude1"
+        assert "worker" not in read_json(lifecycle.settings)["agents"][0]
+    else:
+        assert not lifecycle.settings.exists()
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_add_refuses_a_changed_preview_before_installing(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    args = ["add", "claude", "--id", "claude-a", "--source", str(lifecycle.source)]
+    preview = lifecycle.invoke(*args)
+    approval = re.search(r"--approval ([0-9a-f]{64})", preview.output)
+    assert approval is not None
+    default = lifecycle.home / ".legion/agents/claude-a"
+    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.settings.write_text(json.dumps({"schemaVersion": 1, "channels": [], "agents": [{"id": "claude-a", "tool": "claude", "configDir": str(default)}]}), encoding="utf-8")
+    output = lifecycle.invoke(*args, "--approval", approval[1], "--yes", code=1).output
+    assert "The add plan changed." in output
+    assert not default.exists()
+    assert not lifecycle.uv.exists()
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_add_finishes_partial_account_with_knowledge_work_scoped_to_its_folder(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("claude")
+    other = lifecycle.home / ".legion/agents/claude-other"
+    other.mkdir(parents=True)
+    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.settings.write_text(
+        json.dumps({"schemaVersion": 1, "knowledgeEnabled": True, "channels": [], "agents": [{"id": "claude-other", "tool": "claude", "configDir": str(other)}]}),
+        encoding="utf-8",
+    )
+    args = ["add", "claude", "--id", "claude1", "--source", str(lifecycle.source), "--yes"]
+    monkeypatch.setenv("FAKE_CLI_FAIL", "plugin install")
+    result = lifecycle.invoke(*args, code=1)
+    assert "Add failed." in result.output
+    assert [row["id"] for row in read_json(lifecycle.settings)["agents"]] == ["claude-other", "claude1"]
+    assert not (other / "fake-cli.log").exists()
+    monkeypatch.delenv("FAKE_CLI_FAIL")
+    preview = lifecycle.invoke(*args[:-1])
+    ordered(preview.output, "Ensure llm-wiki for claude1", QUESTION, "Nothing changed.")
+    assert "claude-other" not in preview.output
+    # The bundled fake only installs local marketplace copies. Seed the stock
+    # tool's remote wiki registration to exercise the ready-plugin retry.
+    folder = lifecycle.account("claude")
+    state_file = folder / "fake-cli.json"
+    state = read_json(state_file)
+    state["marketplaces"]["llm-wiki"] = {"repo": "nvk/llm-wiki", "ref": "v1.0.0"}
+    state["plugins"].append("wiki@llm-wiki")
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    root = plugin_root("claude", folder, "wiki@llm-wiki")
+    root.mkdir(parents=True)
+    (root / "plugin.json").write_text('{"name":"wiki","version":"1.0.0"}', encoding="utf-8")
+    result = lifecycle.invoke(*args)
+    assert "Sign in:" in result.output
+    assert "Ensure llm-wiki" not in result.output
+    assert read_json(plugin_root("claude", folder) / "plugin.json")["version"] == lifecycle.version
+    assert read_json(state_file)["plugins"] == ["wiki@llm-wiki", PLUGIN]
+    assert not (other / "fake-cli.log").exists()
+    assert not (lifecycle.home / ".legion/knowledge").exists()
+    assert not lifecycle.uv.exists()
+
+
+@pytest.mark.parametrize("answer", [None, "n\n", "y\n"])
+def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, answer: str | None) -> None:
+    folder = lifecycle.account("codex")
+    actions: list[str] = []
+    steps = [Step("Install the Dev Container CLI: npm install -g @devcontainers/cli", "devcontainer", lifecycle.home, lambda _: "installed")]
+
+    def install(approved: list[Step]) -> None:
+        assert approved == steps
+        actions.append("install")
+        assert not lifecycle.settings.exists()
+
+    def prepare(home: Path, agent: Agent) -> None:
+        assert home == lifecycle.home
+        assert agent.config_dir == str(folder)
+        assert actions == ["install"]
+        actions.append("prepare")
+        folder.mkdir(parents=True)
+
+    monkeypatch.setattr(_container, "container_prerequisites", lambda: steps)
+    monkeypatch.setattr(_container, "apply_prerequisites", install)
+    monkeypatch.setattr(_container, "prepare_container_profile", prepare)
+    result = lifecycle.invoke("add", "codex", "--worker", "container", answer=answer)
+    ordered(result.output, "Add Codex account codex1 in a local container.", steps[0].line, str(folder), QUESTION)
+    assert not lifecycle.uv.exists()
+    if answer == "y\n":
+        assert actions == ["install", "prepare"]
+        assert read_json(lifecycle.settings)["agents"][0]["worker"] == "container"
+        assert result.output.splitlines()[-1].endswith("worker signin container --account codex1")
+    else:
+        assert not actions
+        assert not lifecycle.settings.exists()
+        assert not folder.exists()
+
+
+def test_container_add_failure_leaves_no_binding_and_retries_the_printed_id(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_container, "container_prerequisites", list)
+
+    def refuse(_steps: list[Step]) -> None:
+        raise ValueError("Start the local Docker engine.")
+
+    monkeypatch.setattr(_container, "apply_prerequisites", refuse)
+    result = lifecycle.invoke("add", "codex", "--worker", "container", "--yes", code=1)
+    assert "Start the local Docker engine." in result.output
+    assert result.output.splitlines()[-1].endswith("add codex --id codex1 --worker container")
+    assert not lifecycle.settings.exists()
+
+
+def test_container_signin_routes_to_container_service(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    def signin(home: Path, account_id: str) -> int:
+        assert home == lifecycle.home
+        assert account_id == "codex-box"
+        return 4
+
+    monkeypatch.setattr(_container, "container_signin", signin)
+    lifecycle.invoke("worker", "signin", "container", "--account", "codex-box", code=4)
+
+
 @pytest.mark.integration
 def test_add_reports_plugin_failure_and_exits_one(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     lifecycle.enable("claude")
     monkeypatch.setenv("FAKE_CLI_FAIL", "plugin install")
     result = lifecycle.invoke("add", "claude", "--source", str(lifecycle.source), "--yes", code=1)
     folder = lifecycle.account("claude")
-    ordered(result.output, "fake claude: plugin install failed", "Results:", "claude1", str(folder), "failed: claude exited 1", "Setup failed.")
+    ordered(result.output, "fake claude: plugin install failed", "Results:", "claude1", str(folder), "failed: claude exited 1", "Add failed.")
     assert read_json(lifecycle.settings)["agents"][0]["id"] == "claude1"
     assert not (plugin_root("claude", folder) / "plugin.json").exists()
     assert not lifecycle.uv.exists()
@@ -929,6 +1089,7 @@ def test_add_reports_plugin_failure_and_exits_one(lifecycle: Lifecycle, monkeypa
 def test_setup_with_nothing_to_do(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
     lifecycle.add("claude")
+    lifecycle.invoke("setup", "--yes")
     folder = lifecycle.account("claude")
     files = [lifecycle.settings, folder / "fake-cli.json", lifecycle.uv]
     before = [path.read_bytes() for path in files]
@@ -1647,7 +1808,7 @@ def test_uninstall_previews_steps_and_asks_before_stopping(lifecycle: Lifecycle)
 def test_add_declines_without_editing(lifecycle: Lifecycle, answer: str) -> None:
     lifecycle.enable("claude")
     output = lifecycle.invoke("add", "claude", "--source", str(lifecycle.source), answer=answer).output
-    ordered(output, "Setup plan:", str(lifecycle.source), QUESTION + "\n", "Nothing changed.")
+    ordered(output, str(lifecycle.source), "Add plan:", QUESTION + "\n", "Nothing changed.")
     assert output.count(QUESTION) == 1
     assert not lifecycle.settings.exists()
 

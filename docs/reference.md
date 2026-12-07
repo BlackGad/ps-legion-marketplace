@@ -83,7 +83,11 @@ Update, uninstall and purge with the PowerShell bootstrap, for example when the 
 
 `-Source <source>` in PowerShell and `--source <source>` in the POSIX bootstrap select a GitHub marketplace or a local checkout for install and update. The default is `BlackGad/ps-legion-marketplace`. To test a checkout on Linux, run `sh /work/legion/install.sh --source /work/legion`. Legion applies changes to an explicitly selected checkout even when its version stays the same. A repeat with identical contents and registrations does no work. `-HomeRoot <folder>` uses that folder as the home for `~/.legion` and the files the installer writes, for a test or an alternate home; the default is your real home. `-Ref release|main` picks the track (default `release`, the `stable` branch). To follow `main`, add `-Ref main` to the install line; to switch tracks, select the desired source and ref explicitly. The catalog comes from the bundled `tools.json` for the default source on the release track, and from the remote `tools.json` of the chosen source and branch otherwise (`-Ref main` included); a local checkout as source uses its own file. Remote dry runs read it once.
 
-Run `legion add <tool> [--id <id>]` to create an account in `~/.legion/agents/<id>`. Run the login command shown in the results and sign in once. Start the overseer with `legion --account <id>` or `legion pick`. Setup installs a missing CLI and installs legion in accounts that need it under the same approval. Use `legion update` to upgrade an installed copy. The matching tool's account guide also describes configuring an existing account's CLI program.
+Run `legion add <tool> [--id <id>] [--worker local|container|<ssh-name>]` from any directory. Omit the worker for an account on this machine. Legion prints the selected ID, checks it at both ends for SSH, and asks once before applying a changing plan. To adopt a matching account on an SSH worker, supply its ID. When applying from a separate invocation, run the printed apply command with its selected ID and approval code. Repeat that command to finish a partial add. The last line of a successful add tells you how to sign in.
+
+A local add installs a missing stock tool and configures the requested profile under `~/.legion/agents/<id>`, including Legion and the knowledge plugin when enabled. Run the printed command once to sign in, then start the overseer with `legion --account <id>` or `legion pick`. Local accounts can also use Foundry or a registered custom program. Add works while an overseer session is running. Use explicit setup or update for command, PATH and whole-home repairs.
+
+Use `--worker container` for a stock Claude Code or Codex account in a local container. Add offers missing Docker and Dev Container CLI prerequisites with the applicable commands. Follow any owner steps for elevated installs, permissions or a restart, then repeat the printed add. Run the final `legion worker signin container --account <id>` command yourself. It opens the tool in Legion's stock image with the dedicated account folder mounted at `/member/account`. The login stays in that folder. No repository is needed until dispatch, when Legion checks the repository's approved toolchain. A failed sign-in can be retried directly. [Container accounts and recipes](#member-placement)
 
 ### Version checks and catalog revisions
 
@@ -209,9 +213,8 @@ These are the main commands; `legion help` lists all of them:
 | --- | --- |
 | `legion setup [--yes]` | Finish Legion setup |
 | `legion setup --knowledge/--no-knowledge` | Turn llm-wiki on or decline it. A hub that needs no changes and accounts with the pinned plugin already enabled appear as `already done` in the setup results. Turning knowledge off after an opt-in removes the wiki plugin and marketplace from every account and keeps the hub and its pointer. If knowledge was never enabled, a decline leaves manual installs in place. The choice is part of the setup plan. Use `--yes` to apply it without a prompt. |
-| `legion add <tool> [--id <id>] [--yes]` | Create a subscription account and show its login command |
+| `legion add <tool> [--id <id>] [--worker local\|container\|<ssh-name>] [--yes]` | Prepare a subscription account on its selected worker and print the sign-in command. |
 | `legion worker setup <worker> [--yes]` | Check the SSH connection and enroll the worker with approval. |
-| `legion add <tool> --id <id> --worker <worker> [--yes]` | Add or adopt a Claude Code or Codex account on an enrolled worker. |
 | `legion worker signin <worker> --account <id>` | Open the worker account's tool for interactive sign-in. |
 | `legion worker remove <worker>` | Forget the enrollment after removing its accounts. |
 | `legion add <tool> --id <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
@@ -388,7 +391,7 @@ The lease holder can use `remember` to save one line in the owner's words. Repos
 
 ## Member security
 
-Local Standard members run with your user rights and use your installed SDKs, PATH and tools. Each works in a private one-commit checkout of the admitted commit under `<home>/.legion/run/local/`, with the admitted tree and supplied inputs. Put needed history in the brief and extra files in attachments. A build needs a clean, attached linked worktree and a review a clean detached one; a dirty worktree is refused at dispatch and again when the result comes back, naming the dirty paths. A successful build returns its checked commits, a failed or stopped build returns none, and a review returns its available evidence without changing the target. Standard repositories can also dispatch to an [SSH worker](#remote-workers). Before the first Legion dispatch, the overseer explains how the worker will run and asks for consent. It records approval or refusal in notes.
+Local members run with your user rights and use your installed SDKs, PATH and tools. Each works in a private one-commit checkout of the admitted commit under `<home>/.legion/run/local/`, with the admitted tree and supplied inputs. Put needed history in the brief and extra files in attachments. A build needs a clean, attached linked worktree and a review a clean detached one; a dirty worktree is refused at dispatch and again when the result comes back, naming the dirty paths. A successful build returns its checked commits, a failed or stopped build returns none, and a review returns its available evidence without changing the target. Before first use of the selected placement, the overseer explains the account's access and asks for consent. It records approval or refusal in notes.
 
 The overseer assigns a repository worktree and a task. Workers are instructed to stay within the assignment and leave pushes and tool installation to you. They report a missing or incompatible tool. Members have the access of the login running their coding tool.
 
@@ -398,11 +401,11 @@ To opt out, leave legion unused. To limit its use, route legion only to accounts
 
 ### One run lifecycle
 
-Standard, Contained and SSH builds use the admitted target's Git author name and email in the private checkout. Each placement builds a fresh checkout at a path derived from the host worktree, so tools that key sessions by folder can reopen them.
+Local, container and SSH builds use the admitted target's Git author name and email in the private checkout. Each placement builds a fresh checkout at a path derived from the host worktree, so tools that key sessions by folder can reopen them.
 
-Standard, Contained and SSH members share one lifecycle. Legion admits the run, stages one commit with the brief and inbox, starts the member once, waits on a heartbeat, collects a sealed result, and imports a checked build commit only into the clean admitted target. `wait`, `progress`, `collect` and `dispatch_close` mean the same in every placement, and `wait` exits 0 for done, 1 failed, 2 unknown ID, 3 stopped, 4 lost and 5 pending or overdue. The worktree and output paths stay reserved until the run settles or the owner abandons it. A stop beats a racing success.
+Local, container and SSH members share one lifecycle. Legion admits the run, stages one commit with the brief and inbox, starts the member once, waits on a heartbeat, collects a sealed result, and imports a checked build commit only into the clean admitted target. `wait`, `progress`, `collect` and `dispatch_close` mean the same in every placement, and `wait` exits 0 for done, 1 failed, 2 unknown ID, 3 stopped, 4 lost and 5 pending or overdue. The worktree and output paths stay reserved until the run settles or the owner abandons it. A stop beats a racing success.
 
-| | Standard | Contained | SSH worker |
+| | Local | Container | SSH worker |
 | --- | --- | --- | --- |
 | Where the member runs | A private folder on this host, with your login's rights | A verified container with a dedicated account | The enrolled worker, with that login's rights |
 | Checks before it starts | The installed account launcher; Foundry sign-in when the account uses it | The approved image, engine and account mount | The enrolled alias, login identity, stock account and protocol |
@@ -412,15 +415,15 @@ Standard, Contained and SSH members share one lifecycle. Legion admits the run, 
 
 Normal collection records a valid session ID when the tool provides one. Late collection leaves the session unavailable for resume in every placement.
 
-### Security levels
+### Member placement
 
-A repository chooses how its members run with `securityLevel` in `.legion/configuration/project.json`. Without the property, or with `"standard"`, the selected account places the member on the host or on its enrolled SSH worker. A value other than `standard` or `contained` is refused and no dispatch starts.
+Each account chooses where its member runs. One repository can use local accounts, accounts on the local container worker, and accounts on an [SSH worker](#remote-workers). Only local accounts can lead overseers, run Guardian conduct or own channels.
 
-`"contained"` runs members in a container with a Legion-owned definition. Put `docker` and `devcontainer` on your PATH and select a local Docker engine through either `DOCKER_HOST` or the Docker context. Legion accepts a Unix socket or a named pipe on this machine and uses that endpoint for each Docker call. Legion ignores repository Dev Container configuration. Use the packaged image or approve a [project toolchain](#contained-toolchain).
+A container account runs members in a container with a Legion-owned definition. Put `docker` and `devcontainer` on your PATH and select a local Docker engine through either `DOCKER_HOST` or the Docker context. Legion accepts a Unix socket or a named pipe on this machine and uses that endpoint for each Docker call. Legion ignores repository Dev Container configuration. Use the packaged image or approve a [project toolchain](#contained-toolchain).
 
 The image carries the member skills, session-start hooks and the code they import under `/opt/legion/plugin`. The definition requires an unprivileged member user and both hardening arguments. Legion refuses privileged mode, devices, ports, extra mounts, features, lifecycle commands, image volumes and an image entrypoint. If a new container fails inspection, Legion refuses the dispatch and reports the reason.
 
-A contained member uses a dedicated Claude Code or Codex account with `"guest": true` and a file-backed login (`.credentials.json` or `auth.json`). A folder under `~/.legion/agents/<id>` is the usual location. Legion checks each component from the filesystem root for links and refuses overlaps with the host checkout, worktree, Git directories, other accounts, or host tool and credential folders. If your home path passes through a symbolic link or junction, use a guest account folder with an unlinked path. Use a folder that neither holds your home nor sits in Legion state outside `.legion/agents`. Legion refuses host launches, provider overrides and custom commands for guest accounts. Setup, update and removal skip guest folders. Separate targets can use the same guest account concurrently. Each dispatch has its own container and the account files are shared. Code in the container can read and change the mounted account's files. Contained is intended for trusted repositories and permits public network access.
+A container member uses a dedicated stock Claude Code or Codex account with a file-backed login (`.credentials.json` or `auth.json`). Create it with `legion add <tool> --worker container`, then run the sign-in command yourself. Legion checks that the login file exists without opening it. It checks each component of the dedicated profile path for links and refuses overlaps with the host checkout, worktree, Git directories, other accounts, or protected home data. Separate targets can use the same container account concurrently. Each dispatch has its own container and shares that account's writable files. Code in the container can read and change those files and reach the public network. Use trusted repositories and dedicated accounts.
 
 Builds and reviews can reuse a warm container for their repository and guest account. Each run receives the admitted commit and its tree, the brief and launch plan, and any inbox. Root protects those inputs. The guest owns its fresh one-commit checkout and output. Legion spools the sealed result and confirms the identified container stopped before opening it. Collection publishes reports and stream tails. It imports new commits from `legion-result` for successful builds whose admitted targets are still clean. Stop and terminal limit hits prevent import. Reviews return evidence files and report whether the host checkout changed. Import refuses new ignored paths, changes under `.legion/`, changed files with Git filters, and paths with `~` followed by a digit in any component. [Private checkout inputs and outputs](../plugins/legion/skills/legion-member/references/task.md#private-checkout-members)
 
@@ -430,7 +433,7 @@ The Dev Container startup command has a 60-second limit. Warm runs verify the st
 
 When the runner is interrupted or Docker cannot confirm a stop, the target and output paths stay reserved. Run `legion collect <id>` as the repository lease holder. Bring the recorded engine online if it is unreachable. Collection uses the saved spool if the transfer already finished. With the owner's approval, `legion collect <id> --abandon` gives up an indeterminate result. A later seal cannot revive an abandoned dispatch.
 
-If the recorded engine and its containers are permanently gone, confirm that from a host terminal with `legion forget-container <id> --engine-gone`. The command requires the dispatch runner to have exited and the startup or cleanup lock to be free. It clears physical container cleanup. A pending result still needs collection from a spool whose stop was already confirmed, or owner-approved abandonment. Guardian conduct requires Standard for the repositories involved.
+If the recorded engine and its containers are permanently gone, confirm that from a host terminal with `legion forget-container <id> --engine-gone`. The command requires the dispatch runner to have exited and the startup or cleanup lock to be free. It clears physical container cleanup. A pending result still needs collection from a spool whose stop was already confirmed, or owner-approved abandonment. Guardian conduct uses a local account.
 
 #### Contained toolchain
 
@@ -447,7 +450,7 @@ rm -rf /var/lib/apt/lists/*
 
 The Linux base and script need to provide `/bin/sh`, CA roots, Git, Node.js 18 or newer and npm compatible with the coding CLIs, Python 3.12 or newer with venv and pip, `useradd`, GNU `timeout` at `/usr/bin/timeout`, and `/usr/bin/env`. Leave the name `member`, UID 1000 and `/home/member` available, since Legion refuses a base that already holds them. Legion empties `/opt/legion` and `/work` before it adds its own files. The image must support the coding CLIs on the local engine's architecture. Legion creates the member user, installs uv, Claude Code and Codex, and checks the required tools on the guest PATH (`/usr/local/bin:/usr/bin:/bin`). A failed build is refused with one fixed line; the build output goes to the Legion log, where a prerequisite failure names what the recipe needs to provide.
 
-1. Review the base and script, then land the recipe in the host checkout that supplies the repository's security level. The recipe must be a regular tracked file whose index and checkout match HEAD.
+1. Review the base and script, then land the recipe in the host repository checkout. The recipe must be a regular tracked file whose index and checkout match HEAD.
 2. From that checkout's root, run `legion lock-toolchain` yourself in a host terminal. Legion records approval for the committed bytes in your local Legion configuration. The command prints `locked: repository toolchain`, or `skip: repository toolchain (already done)` for the same lock. It leaves Docker alone. A separate clone or a moved checkout needs its own approval. Keep the Legion home outside the repository and its worktrees; a run is refused when the lock folder sits inside the target worktree or holds it.
 3. Run a Contained build to try the new image. After a recipe change, review and land it, then run the same lock command again. To return to the packaged image, commit the deletion in the host checkout and run the command again. It prints `locked: stock toolchain` when it changes the selection. Repositories with an absent recipe and no prior recipe lock can use the packaged image without a setup step.
 
@@ -459,7 +462,7 @@ A member can propose a recipe change in a build when you request it. The build a
 
 Treat the imported branch as untrusted code, review the diff before running it on the host, and run member reviews in Contained.
 The warm home, caches, uv environment and guest account folder can affect later runs, so use a separate guest account for each repository and for reviews.
-Keep the guest flag on these accounts and sign in to them only inside Contained.
+Use the printed container sign-in command for each container account.
 The Docker bridge can reach private services, the LAN, the host gateway and metadata endpoints depending on the host network.
 Legion trusts the host Git and Docker executables it finds by name.
 Expanded Git bundles, logs and the output tar stream can exhaust host resources, and Legion sets no container memory or process limits.
@@ -476,14 +479,14 @@ Legion accepts these further risks of an approved recipe. The base image's own e
 
 ## Remote workers
 
-A Standard repository can send Claude Code or Codex members to an SSH worker on Windows, Linux or macOS. The worker runs the tool with the tools and files available to its login. Use a dedicated, trusted, unelevated login. A member can access that login's files, keys, account folders and other runs. Give the worker access only to what you are comfortable sharing, including the admitted code and the attachments supplied to each run.
+A repository can send Claude Code or Codex members to an SSH worker on Windows, Linux or macOS. The worker runs the tool with the tools and files available to its login. Use a dedicated, trusted, unelevated login. A member can access that login's files, keys, account folders and other runs. Give the worker access only to what you are comfortable sharing, including the admitted code and the attachments supplied to each run.
 
 ### Set up a worker
 
 1. Configure a `Host <worker>` alias in your OpenSSH config. Run `ssh <worker>` yourself and verify the host key fingerprint with a trusted source. Verify a changed key yourself before retrying. Legion uses strict host-key checking and disables key updates.
-2. Install Legion and the stock account tool as the dedicated login. For runs, the worker also needs Git. Confirm that a non-interactive SSH session can find `legion` on PATH. Update each SSH worker to the same Legion version as the host before using it. Every exchange command requires protocol 3 on both sides.
-3. Run `legion worker setup <worker>` to preview enrollment, then repeat with `--yes` to record the worker identity. Setup refuses root on Linux and macOS and an elevated administrator on Windows. Repeating a matching enrollment skips it.
-4. Run `legion add <tool> --id <id> --worker <worker>` to preview adding or adopting a stock account, then repeat with `--yes` to apply. Follow the printed `legion worker signin <worker> --account <id>` command to sign in. The account on the worker uses its own default folder. Copilot, Foundry, custom commands and Contained guest accounts are refused for SSH placement.
+2. Install Legion and the stock account tool as the dedicated login. For runs, the worker also needs Git. Confirm that a non-interactive SSH session can find `legion` on PATH. Both sides must support exchange protocol 3. Legion versions can differ.
+3. Run `legion add <tool> [--id <id>] --worker <worker>`. The preview includes first-use enrollment and creation or adoption of the stock account. Approve it once, then use the printed sign-in command. The account folder lives under the worker login. Use `ssh:local` or `ssh:container` for SSH aliases with those names. Copilot, Foundry and custom programs require local placement.
+4. To enroll separately, run `legion worker setup <worker>`. This also lets you prepare older protocol-3 workers that require enrollment before answering account previews. Setup and add require an unelevated login and verify the recorded worker identity on reuse.
 
 Legion checks the effective config with `ssh -G` and its fixed options before connecting. Remove any setting named in a refusal. It rejects effective `SetEnv`, `SendEnv`, agent or X11 forwarding, local, remote or dynamic forwarding, connection sharing (`ControlMaster` and `ControlPath`), local or remote commands (`PermitLocalCommand`, `LocalCommand`, `RemoteCommand`) and host-key updates (`UpdateHostKeys`). The check sees settings after Legion's options have been applied. Sign-in uses the same checks with an interactive terminal.
 

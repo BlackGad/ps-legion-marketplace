@@ -245,8 +245,6 @@ def _run_lifecycle(
     source: str = DEFAULT_SOURCE,
     ref: str = "release",
     dry_run: bool = False,
-    account_tool: str | None = None,
-    account_id: str | None = None,
     knowledge: bool | None = None,
 ) -> None:
     from legion.core._run import CommandTimeoutError
@@ -272,8 +270,6 @@ def _run_lifecycle(
                 source_explicit=context.get_parameter_source("source") == click.core.ParameterSource.COMMANDLINE,
                 ref=ref,
                 dry_run=dry_run,
-                account_tool=account_tool,
-                account_id=account_id,
                 knowledge=knowledge,
             )
             applying_update = intent == "update" and not dry_run
@@ -835,10 +831,17 @@ def worker_remove(context: click.Context, worker_id: str) -> None:
 @click.option("--account", required=True)
 @click.pass_context
 def worker_signin(context: click.Context, worker_id: str, account: str) -> None:
-    from legion.services.workers import _setup
+    from legion.services.workers import _container, _setup
+    from legion.services.dispatch._security import SecurityError
 
     def signin() -> list[str]:
-        context.exit(_setup.signin(_home.legion_home(context.obj), worker_id, account))
+        home = _home.legion_home(context.obj)
+        if worker_id == "container":
+            try:
+                context.exit(_container.container_signin(home, account))
+            except SecurityError as error:
+                raise click.ClickException(str(error)) from None
+        context.exit(_setup.signin(home, worker_id, account))
 
     _report_worker(context, signin)
 
@@ -854,8 +857,9 @@ def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> N
 @click.argument("tool")
 @click.option("--yes", is_flag=True, help="Apply without asking.")
 @click.option("--id", "account_id", help="Choose an account id.")
-@click.option("--worker", "worker_id", help="Place the account on an enrolled SSH worker.")
+@click.option("--worker", "worker_id", help="Choose local (default), container, or an SSH alias.")
 @click.option("--source", hidden=True, help="where the plugin installer takes legion from")
+@click.option("--approval", hidden=True, help="Apply a specific preview.")
 @click.option("--provider", type=click.Choice(["foundry"]))
 @click.option("--endpoint")
 @click.option("--deployment", "deployments", multiple=True)
@@ -871,6 +875,7 @@ def add(
     account_id: str | None,
     worker_id: str | None,
     source: str | None,
+    approval: str | None,
     provider: str | None,
     endpoint: str | None,
     deployments: tuple[str, ...],
@@ -881,48 +886,46 @@ def add(
 ) -> None:
     if standard and (aliases or default_model):
         raise click.UsageError("--standard cannot be combined with --alias or --default")
-    if worker_id is not None:
-        if account_id is None:
-            raise click.UsageError("--id is required with --worker")
-        if provider is not None or endpoint or deployments or default_model or aliases or standard or list_only or source is not None:
-            raise click.UsageError("--worker cannot be combined with Foundry or installer options")
-        from legion.services.accounts import _accounts
-
-        _report_account(context, lambda: _accounts.add_remote(_home.legion_home(context.obj), account_id, tool, worker_id, yes))
-        return
+    worker_id = worker_id or "local"
+    if worker_id != "local" and (provider is not None or endpoint or deployments or default_model or aliases or standard or list_only or source is not None):
+        raise click.UsageError("Foundry and installer options require a local account")
     if provider is None:
         if endpoint or deployments or default_model or aliases or standard or list_only:
             raise click.UsageError("Foundry options require --provider foundry")
-        _run_lifecycle(context, "setup", yes, source=source or DEFAULT_SOURCE, account_tool=tool, account_id=account_id)
-        return
+        from legion.services.accounts._accounts import owner_shell_literal
+        from legion.services.lifecycle._lifecycle import add_account
+
+        legion = f"legion --home {owner_shell_literal(str(context.obj))}" if context.obj is not None else "legion"
+        context.exit(add_account(_home.legion_home(context.obj), tool, account_id, worker_id, yes=yes, source=source, legion=legion, approval=approval))
     if not endpoint:
         raise click.UsageError("--endpoint is required for Foundry")
-    if account_id is None:
-        raise click.UsageError("--id is required for Foundry")
+    if approval is not None:
+        raise click.UsageError("--approval belongs to the add preview that printed it")
     from legion.core._apply import (
         Plan,
-        Say,
         Step,
+        StepResult,
         apply,
     )
     from legion.services.accounts import _accounts
-    from legion.services.lifecycle._lifecycle import ERRORS, first_run
+    from legion.core import _settings_io
+    from legion.services.lifecycle._lifecycle import ERRORS, _notes_step
 
     home = _home.legion_home(context.obj)
 
     def foundry() -> list[str]:
-        change = _accounts.prepare_foundry(home, account_id, tool, endpoint, list(deployments), default_model, list(aliases), standard, list_only)
+        name = account_id or _accounts.next_id(home, _settings_io.load_or_empty(home), _accounts.get_tool(tool).id)
+        change = _accounts.prepare_foundry(home, name, tool, endpoint, list(deployments), default_model, list(aliases), standard, list_only)
         if isinstance(change, list):
             return change
 
-        def save(say: Say) -> str:
-            first_run(home)
-            for line in change():
-                say(line)
-            return "created"
+        def save(_say: Callable[[str], None]) -> StepResult:
+            return StepResult("created", change()[0])
 
-        step = Step(f"Add {account_id} ({tool}, Foundry)", account_id, _accounts.new_folder(home, account_id), save)
-        return context.exit(apply(Plan("add", [step]), yes=yes, errors=ERRORS).exit_code)
+        step = Step(f"Add {name} ({tool}, Foundry)", name, _accounts.new_folder(home, name), save, stop_on_failure=True)
+        changes = Plan("add", [step])
+        _notes_step(changes, home)
+        return context.exit(apply(changes, yes=yes, errors=ERRORS).exit_code)
 
     _report_account(context, foundry)
 

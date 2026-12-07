@@ -1,4 +1,4 @@
-# Workers: other machines that run members, reached with the owner's own ssh.
+# SSH worker transport and identity bindings.
 
 from pathlib import Path
 
@@ -16,6 +16,9 @@ from legion.services.workers._ssh import (
 )
 
 __all__ = ["Call", "Failure", "Reply", "WorkerError", "binding", "check_config", "classify", "connect", "run", "worker_identity"]
+
+# A read-only account lookup before the worker has an enrolled identity.
+UNENROLLED = "0" * 32
 
 
 def worker_identity(home: Path, agent: Agent) -> str:

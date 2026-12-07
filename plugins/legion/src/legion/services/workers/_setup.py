@@ -15,7 +15,12 @@ from legion.core._settings_models import (
     ssh_alias,
     ssh_selector,
 )
-from legion.services.workers import WorkerError, connect, run
+from legion.services.workers import (
+    UNENROLLED,
+    WorkerError,
+    connect,
+    run,
+)
 
 PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
 STEP_SECONDS = 30
@@ -65,6 +70,8 @@ def ask(worker: str, verb: str, *operands: str, stdin: bytes = b"") -> bytes:
             raise WorkerError(message)
         raise WorkerConnectionError(message)
     if reply.code:
+        if verb == "account" and operands and operands[0] == UNENROLLED and reply.out.strip() == b"worker identity does not match":
+            raise WorkerError(f"worker {worker}: recheck the SSH connection and enroll with legion worker setup {ssh_selector(worker)}, then retry add.")
         raise WorkerError(_refusal(worker, reply.out))
     return reply.out
 
@@ -90,16 +97,18 @@ def require_recorded(settings: PersonalisationSettings, worker: str) -> Worker:
     return entry
 
 
-def _enroll(worker: str) -> str:
+def enroll(worker: str, expected: str | None) -> str:
     identity = ask(worker, "enroll").decode("utf-8", errors="replace").strip()
     try:
-        return Worker(id=worker, identity=identity).identity
+        identity = Worker(id=worker, identity=identity).identity
     except ValidationError:
         raise WorkerError(_NOT_UNDERSTOOD.format(w=worker)) from None
+    if identity == UNENROLLED or (expected is not None and expected != identity):
+        raise WorkerError(DIFFERENT_MACHINE.format(w=worker, selector=ssh_selector(worker)))
+    return identity
 
 
-def setup(home: Path, worker: str, yes: bool) -> list[str]:
-    worker = worker.removeprefix("ssh:")
+def check_identity(settings: PersonalisationSettings, worker: str) -> str | None:
     hello = ask_json(worker, "hello")
     protocol = hello.get("protocol")
     if type(protocol) is not int:
@@ -108,14 +117,26 @@ def setup(home: Path, worker: str, yes: bool) -> list[str]:
         raise WorkerError(f"worker {worker}: exchange protocol {PROTOCOL} expected, worker speaks {protocol}; update Legion on the side that is older.")
     if hello.get("os") not in SYSTEMS:
         raise WorkerError(_REFUSALS["this worker operating system is not supported"].format(w=worker))
-    entry = recorded(_settings_io.load_or_empty(home), worker)
-    if entry is not None:
-        if entry.identity != hello.get("identity"):
-            raise WorkerError(DIFFERENT_MACHINE.format(w=worker, selector=ssh_selector(worker)))
+    identity = hello.get("identity")
+    entry = recorded(settings, worker)
+    if entry is not None and entry.identity != identity:
+        raise WorkerError(DIFFERENT_MACHINE.format(w=worker, selector=ssh_selector(worker)))
+    if identity is None:
+        return None
+    if not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{32}", identity) or identity == UNENROLLED:
+        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+    return identity
+
+
+def setup(home: Path, worker: str, yes: bool) -> list[str]:
+    worker = worker.removeprefix("ssh:")
+    settings = _settings_io.load_or_empty(home)
+    identity = check_identity(settings, worker)
+    if recorded(settings, worker) is not None:
         return [f"skip: worker {worker} (already done)"]
     if not yes:
         return [f"enroll worker {worker}", f"record worker {worker}", "Nothing changed. Run again with --yes to apply."]
-    identity = _enroll(worker)
+    identity = enroll(worker, identity)
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
         entry = recorded(settings, worker)
@@ -155,12 +176,15 @@ def signin(home: Path, worker: str, account: str) -> int:
     if alias is None:
         raise WorkerError(f"account {account} runs in a local container.")
     requested = worker.removeprefix("ssh:")
-    entry = require_recorded(settings, requested)
     if requested != alias or worker not in (ssh_selector(alias), f"ssh:{alias}"):
         raise WorkerError(f"account {account} runs on worker {agent.worker}, not {worker}.")
+    entry = require_recorded(settings, requested)
     # The identity is checked here and again by the worker's own verb, before the account's program opens.
     state = ask_json(alias, "account", entry.identity, account)
     if state.get("state") != "ok" or state.get("tool") != agent.tool:
         raise WorkerError(f"account {account} on {worker} is not ready; run legion add {agent.tool} --id {account} --worker {worker}.")
     call = connect(alias, "signin", PROTOCOL, entry.identity, account, interactive=True)
-    return subprocess.run(call.command, env=call.environment, check=False).returncode
+    code = subprocess.run(call.command, env=call.environment, check=False).returncode
+    if code:
+        print(f"Retry: legion worker signin {ssh_selector(alias)} --account {account}")
+    return code

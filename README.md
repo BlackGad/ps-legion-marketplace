@@ -103,7 +103,7 @@ Legion grows with the way I work. Next on the road:
 
 ## Security
 
-Members run with your full user rights so they can use your tools. They are told to stay in their repository and not to push or install anything, but that is an instruction, not a sandbox. Use accounts you trust, and keep tokens out of agents' reach. [Security details](docs/reference.md#security-legion-runs-without-a-sandbox).
+Choose where each member account runs. A local account uses your tools and user rights. A container account uses a dedicated login in a local container. An SSH account uses the tools and permissions of its remote login. [Member placement](docs/reference.md#member-placement)
 
 ## Learn more
 
