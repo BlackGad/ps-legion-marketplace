@@ -43,7 +43,7 @@ from legion.core._home import create_guardian
 from legion.core._lease_record import Lease, lease_path
 from legion.core._run import RunResult
 from legion.core._settings_models import Agent, Channel
-from legion.services.dispatch import _journal
+from legion.services.dispatch import _contained, _journal
 from legion.services.channels import _overseer
 from legion.services.installation import _constraints, _uv_tool
 from legion.services.lifecycle import (
@@ -1073,6 +1073,24 @@ def test_container_add_rechecks_prerequisites_when_none_were_listed(lifecycle: L
     assert "Start the local Docker engine." in result.output
     assert result.output.splitlines()[-1].endswith("add codex --id codex1 --worker container")
     assert not lifecycle.settings.exists()
+
+
+def test_container_add_refuses_a_native_linux_login_with_the_wrong_uid(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(lifecycle.home.anchor)
+    monkeypatch.setenv("DOCKER_HOST", "unix:///fixture.sock")
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setattr(_container, "current_platform", lambda: "linux")
+    monkeypatch.setattr(os, "geteuid", lambda: 1001, raising=False)
+    monkeypatch.setattr(_container, "find_command", lambda name: lifecycle.home / name)
+    monkeypatch.setattr(_contained, "run_command", lambda *_args: RunResult(exit_code=0, output="native", error="", timed_out=False))
+    monkeypatch.setattr(_container, "container_prerequisites", list)
+    monkeypatch.setattr(_container, "apply_prerequisites", lambda _steps: None)
+
+    result = lifecycle.invoke("add", "codex", "--worker", "container", "--yes", code=1)
+
+    assert "Use a Linux login with UID 1000" in result.output
+    assert not lifecycle.settings.exists()
+    assert not lifecycle.account("codex").exists()
 
 
 def test_container_signin_routes_to_container_service(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:

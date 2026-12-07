@@ -74,9 +74,11 @@ def test_refuses_checking_out_an_account_in_the_current_repository(tmp_path: Pat
 
 
 @pytest.mark.parametrize("tool", ["codex", "claude"])
-@pytest.mark.parametrize("login", ["present", "missing", "failed", "interrupted"])
+@pytest.mark.parametrize("login", ["present", "missing", "failed", "interrupted", "remapped"])
 def test_signin_checks_the_login_metadata_and_reports_a_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, login: str) -> None:
     monkeypatch.setenv("DOCKER_HOST", "unix:///fixture.sock")
+    if login == "remapped":
+        monkeypatch.setattr(_container, "current_platform", lambda: "linux")
     agent = account(tmp_path, tool)
     bind(tmp_path, agent)
     folder = Path(agent.config_dir)
@@ -91,7 +93,9 @@ def test_signin_checks_the_login_metadata_and_reports_a_retry(tmp_path: Path, mo
         assert args[:2] == ["--host", "unix:///fixture.sock"]
         match args[2]:
             case "info":
-                return result("fixture-engine")
+                if args[-1] == "{{.ID}}":
+                    return result("fixture-engine")
+                return result("native\nname=userns" if login == "remapped" else "desktop")
             case "build":
                 Path(args[args.index("--iidfile") + 1]).write_text(image_id, encoding="utf-8")
                 return result()
@@ -113,6 +117,11 @@ def test_signin_checks_the_login_metadata_and_reports_a_retry(tmp_path: Path, mo
     monkeypatch.setattr(_contained, "run_command", fake_command)
     monkeypatch.setattr(_container.subprocess, "run", fake_terminal)
     assert _container.container_signin(tmp_path, agent.id) == (0 if login == "present" else 1)
+    output = capsys.readouterr()
+    if login == "remapped":
+        assert not calls
+        assert "Select Docker Desktop or a local Docker engine without user namespace remapping" in output.err
+        return
     (command,) = calls
     assert command.count("--mount") == 1
     assert command[command.index("--mount") + 1] == f"type=bind,source={folder},target=/member/account,bind-recursive=disabled"
@@ -120,7 +129,6 @@ def test_signin_checks_the_login_metadata_and_reports_a_retry(tmp_path: Path, mo
     assert all(flag in command for flag in ["--interactive", "--tty", "--rm", image_id])
     expected = ["/usr/local/bin/codex", "login", "--device-auth"] if tool == "codex" else ["/usr/local/bin/claude"]
     assert command[-len(expected) :] == expected
-    output = capsys.readouterr()
     if login == "present":
         assert "Login file present" in output.out
     else:
@@ -325,7 +333,7 @@ if name == "devcontainer":
     raise SystemExit(0)
 assert args[:2] == ["--host", "unix:///fixture.sock"]
 if args[2] == "info":
-    print("fixture-engine")
+    print("fixture-engine" if args[-1] == "{{.ID}}" else "desktop")
 elif args[2] == "build":
     recipe = Path(args[args.index("--file") + 1])
     assert recipe.read_text(encoding="utf-8").startswith("FROM python:3.12-slim-bookworm@sha256:")

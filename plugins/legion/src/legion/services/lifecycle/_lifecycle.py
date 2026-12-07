@@ -496,6 +496,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
     if is_container:
         container_folder(home, agent, settings.agents)
         prerequisites = _container.container_prerequisites()
+        _container.check_profile_access(folder)
         changes.summary = f"Sign in: legion worker signin container --account {account}"
 
         if prerequisites:
@@ -513,6 +514,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
                 if not prerequisites:
                     # Verify that tools present at preview are still usable before recording the profile.
                     _container.apply_prerequisites(prerequisites)
+                _container.check_profile_access(folder)
                 _container.prepare_container_profile(home, agent)
 
             changes.steps.append(Step(action, account, folder, partial(record_account, prepare_container)))

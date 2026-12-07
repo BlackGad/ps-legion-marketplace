@@ -26,6 +26,9 @@ from legion.services.installation._tool_install import current_platform
 _FILE_STORE = "cli_auth_credentials_store"
 _FILE_SETTING = b'cli_auth_credentials_store = "file"\n'
 _INSTALL_SECONDS = 600
+_MEMBER_UID = 1000  # Fixed by containment/check.sh.
+_LINUX_FOLDER = "Use a Linux login with UID 1000 and a dedicated account folder owned and writable by that login"
+_ENGINE_PROFILE = '{{if eq .OperatingSystem "Docker Desktop"}}desktop{{else}}native{{range .SecurityOptions}}{{println}}{{.}}{{end}}{{end}}'
 
 
 class Prerequisite(BaseModel):
@@ -134,6 +137,32 @@ def _profile_folder(home: Path, agent: Agent, agents: list[Agent]) -> Path:
     return folder
 
 
+def _check_linux_access(folder: Path, docker: Path, endpoint: str) -> None:
+    command = _contained.docker_command(docker, endpoint, "info", "--format", _ENGINE_PROFILE)
+    result = _contained.run(command, env=_contained.docker_environment(endpoint))
+    engine, *options = result.output.strip().splitlines() or [""]
+    if result.exit_code or engine not in {"native", "desktop"}:
+        raise SecurityError("Start Docker and make sure this login can inspect its engine")
+    if engine == "desktop":
+        return
+    if any(option.split(",", 1)[0] in {"name=rootless", "name=userns"} for option in options):
+        raise SecurityError("Select Docker Desktop or a local Docker engine without user namespace remapping")
+    try:
+        info = folder.stat()
+    except FileNotFoundError:
+        if getattr(os, "geteuid", lambda: None)() == _MEMBER_UID:
+            return
+    else:
+        if info.st_uid == _MEMBER_UID and info.st_mode & stat.S_IRWXU == stat.S_IRWXU:
+            return
+    raise SecurityError(_LINUX_FOLDER)
+
+
+def check_profile_access(folder: Path) -> None:
+    if current_platform() == "linux" and (docker := find_command("docker")) is not None:
+        _check_linux_access(folder, docker, _contained.selected_local_endpoint(docker))
+
+
 def _config_contents(config: Path) -> bytes | None:
     if _home.is_reparse(config):
         raise SecurityError("Replace the linked Codex config.toml with a regular file")
@@ -220,6 +249,8 @@ def _run_signin(container: _contained.Container, agent: Agent, folder: Path) -> 
     )
     if _contained.engine_id(container.docker, container.endpoint) != container.engine:
         raise SecurityError("The selected Docker engine changed while preparing sign-in")
+    if current_platform() == "linux":
+        _check_linux_access(folder, container.docker, container.endpoint)
     print(f"Opening {agent.tool} sign-in in the Legion member container...", flush=True)
     if subprocess.run(_native_command(command[0], command[1:]), env=_contained.docker_environment(container.endpoint), check=False).returncode:
         raise SecurityError("Container sign-in failed; check the tool's message and make sure the account folder is writable by the member")
