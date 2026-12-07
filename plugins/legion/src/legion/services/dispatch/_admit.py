@@ -63,13 +63,6 @@ from legion.services.dispatch._contained_engine import GuestPaths, warm_key
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.toolchains import approved_toolchain
-from legion.services.limits import (
-    AccountLimits,
-    account_limits,
-    check_account,
-    limit_reached_line,
-)
-from legion.services.limits._models import LimitSnapshot
 from legion.services.repository import _lease
 
 
@@ -113,8 +106,6 @@ class Receipt(BaseModel):
     fallback: str
     stdout: str
     log: str
-    # The live check of this admission; absent on a repeat and where the guest or worker checks.
-    limits: AccountLimits | None = None
     guest_check_pending: bool
     skip: bool
     warning: str | None = None
@@ -128,10 +119,7 @@ class _Plan(BaseModel, extra="forbid", strict=True):
 
 
 @dataclass(frozen=True)
-class _RemoteRun:
-    worker: str
-    identity: str
-    root: str
+class _PrivateRun:
     directory: PurePath
 
     @property
@@ -145,6 +133,17 @@ class _RemoteRun:
     @property
     def report(self) -> str:
         return str(self.directory / "out" / _exchange_archive.RESULT_REPORTS[0])
+
+
+@dataclass(frozen=True)
+class _RemoteRun(_PrivateRun):
+    worker: str
+    identity: str
+    root: str
+
+
+class _LocalRun(_PrivateRun):
+    pass
 
 
 class _RefusalError(DispatchError):
@@ -202,7 +201,7 @@ def _normalize(request: Request) -> Request:
     return request.model_copy(update=paths)
 
 
-def _plan(agent: Agent, request: Request, session: str | None, guest: GuestPaths | _RemoteRun | None) -> _Plan:
+def _plan(agent: Agent, request: Request, session: str | None, guest: GuestPaths | _PrivateRun | None) -> _Plan:
     script = PLUGIN_ROOT / "skills" / f"legion-{agent.tool}" / "plan.py"
     if not script.is_file():
         raise _RefusalError(f"{agent.tool} plan is missing")
@@ -296,7 +295,7 @@ def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) 
     if conflict := _journal.worktree_conflict(home, key, request.mode):
         id, state = conflict
         if state in ("pending", "cleanup"):
-            raise _RefusalError(f"{request.worktree} has unsettled remote dispatch {id}")
+            raise _RefusalError(f"{request.worktree} has unsettled dispatch {id}")
         if state in ("lost", "stopped"):
             raise _RefusalError(f"{request.worktree} is retired after {state} dispatch {id}; recover in a fresh worktree")
         raise _RefusalError(f"{request.worktree} has active dispatch {id}")
@@ -313,14 +312,14 @@ def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) 
     return commit
 
 
-def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _RemoteRun | None) -> tuple[Path, Path, Path, Path, dict[str, str]]:
+def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _PrivateRun | None) -> tuple[Path, Path, Path, Path, dict[str, str]]:
     temp = request.worktree / ".legion" / "temp"
     report = request.report
     stdout, log, last = (report.with_name(report.name + suffix) for suffix in (".stdout.md", ".log", ".last.md"))
     if guest is not None:
         guest_outputs = {guest.report: report, guest.report + ".stdout.md": stdout, guest.report + ".last.md": last}
         if plan.fallback not in guest_outputs:
-            placement = "Contained" if isinstance(guest, GuestPaths) else "remote"
+            placement = "Contained" if isinstance(guest, GuestPaths) else "remote" if isinstance(guest, _RemoteRun) else "local"
             raise _RefusalError(f"invalid {placement} dispatch plan")
         fallback = guest_outputs[plan.fallback]
     else:
@@ -328,7 +327,7 @@ def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _Rem
     if fallback not in (report, stdout, last) or any("\0" in arg for arg in plan.args):
         raise _RefusalError("invalid dispatch plan")
     streams: dict[str, str] = {}
-    if isinstance(guest, _RemoteRun):
+    if isinstance(guest, _PrivateRun):
         streams = _exchange.stream_destinations(str(log), stdout_fallback=str(fallback) if fallback == stdout else None)
     outputs = (report, stdout, log, fallback, *(Path(path) for path in streams))
     for path in dict.fromkeys((request.brief, *outputs)):
@@ -424,7 +423,7 @@ def guest_account(home: Path, agent: Agent, repo: Path, worktree: Path) -> Path:
     return _security.guest_folder(home, agent, _settings_io.load(home).agents, (repo, worktree, common, worktree_common, git_dir))
 
 
-def _check_resume(home: Path, request: Request, session: str | None, bound_account: list[str | None], level: str, *, remote: bool = False) -> None:
+def _check_resume(home: Path, request: Request, session: str | None, bound_account: list[str | None], level: str) -> None:
     if not request.resume:
         return
     prior = _journal.get(home, request.resume)
@@ -432,7 +431,7 @@ def _check_resume(home: Path, request: Request, session: str | None, bound_accou
     if (
         prior is None
         or not session
-        or ((remote or level == "contained") and not valid_session_id(session))
+        or not valid_session_id(session)
         or prior["session_id"] != session
         or prior["worktree_key"] != os.path.normcase(str(request.worktree))
         or previous.get("fingerprint") != bound_account
@@ -452,9 +451,8 @@ def _reserve_and_spawn(
     caller: str,
     project: ProjectSettings,
     container: _contained.Container | None,
-    guest: GuestPaths | _RemoteRun | None,
+    guest: GuestPaths | _PrivateRun | None,
     bound_account: list[str | None],
-    limits: LimitSnapshot | None,
     snapshot: _attachments.Snapshot,
 ) -> Receipt:
     level = project.security_level or "standard"
@@ -470,9 +468,11 @@ def _reserve_and_spawn(
     if guest is not None:
         captured = _contained_git.capture(request.worktree, review_commit=commit)
         commit = captured.commit
-    _check_resume(home, request, session, bound_account, level, remote=remote is not None)
+    if isinstance(guest, _LocalRun) and Path(guest.directory).exists():
+        raise _RefusalError(f"{guest.directory} is left from an earlier run; remove it before dispatching again")
+    _check_resume(home, request, session, bound_account, level)
     report, stdout, log, fallback, streams = _outputs(home, request, plan, guest)
-    launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "security": level, "guest_check_pending": guest is not None}
+    launch = {"args": plan.args, "fingerprint": bound_account, "commit": commit, "resume": request.resume, "security": level, "guest_check_pending": True}
     if container is not None:
         assert captured is not None
         assert isinstance(guest, GuestPaths)
@@ -491,9 +491,11 @@ def _reserve_and_spawn(
             endpoint=container.endpoint,
             engine=container.engine,
         )
-    if remote is not None:
+    if isinstance(guest, _PrivateRun):
         assert captured is not None
-        launch.update(worker=remote.worker, identity=remote.identity, root=remote.root, run_token=remote.directory.name, ref=captured.ref, stdin=plan.stdin == "brief", remote="pending")
+        launch.update(run_token=guest.directory.name, ref=captured.ref, stdin=plan.stdin == "brief", remote="pending")
+    if remote is not None:
+        launch.update(worker=remote.worker, identity=remote.identity, root=remote.root)
     if request.commit != commit:
         launch["requested_commit"] = request.commit
     launch.update(snapshot.metadata)
@@ -503,8 +505,6 @@ def _reserve_and_spawn(
             raise _RefusalError("the account changed during admission; dispatch again")
         if remote is not None and workers.worker_identity(home, agent) != remote.identity:
             raise _RefusalError("the account changed during admission; dispatch again")
-        if limits is not None and limits.reset_at is not None:
-            raise _RefusalError(limit_reached_line(agent.id, limits.reset_at))
         _journal.reserve(
             home,
             request.id,
@@ -542,8 +542,7 @@ def _reserve_and_spawn(
         fallback=str(fallback),
         stdout=str(stdout),
         log=str(log),
-        limits=account_limits(home, agent, limits) if limits is not None else None,
-        guest_check_pending=guest is not None,
+        guest_check_pending=True,
         skip=False,
         warning=snapshot.metadata.get("attachment_warning"),
     )
@@ -656,7 +655,7 @@ def _preflight_remote(home: Path, agent: Agent) -> _RemoteRun:
     account = _remote_reply(worker, "account", identity, agent.id, deadline=deadline)
     if account.get("state") != "ok" or account.get("tool") != agent.tool:
         raise _RefusalError(f"account {agent.id} on {worker} is not ready; run legion add {agent.tool} --id {agent.id} --worker {worker}.")
-    return _RemoteRun(worker, identity, root, path / uuid4().hex)
+    return _RemoteRun(path / uuid4().hex, worker, identity, root)
 
 
 def start(home: Path, request: Request, *, codex_thread: str | None, copy_progress: Callable[[str], None] | None = None) -> Receipt:
@@ -678,14 +677,13 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         preflight_error: Exception | None = None
         plan, agent, session = None, None, None
         bound_account = None
-        limits = None
         container = None
         # The level and a matching earlier request come first: an invalid project file stops a repeat as it stops a new call, and
         # a repeat never contacts a worker or starts an image build.
         level = _security.security_level(request.repo)
         if row := _journal.get(home, request.id):
             return request, _repeat(request, row, level)
-        guest: GuestPaths | _RemoteRun | None = GuestPaths(uuid4().hex) if level == "contained" else None
+        guest: GuestPaths | _PrivateRun | None = GuestPaths(uuid4().hex) if level == "contained" else None
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
         with ExitStack() as staged:
             try:
@@ -701,17 +699,17 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                     _require_repository(request.repo)
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     _check_worktree_identity(request)
-                    _check_resume(home, request, session, bound_account, level, remote=True)
+                    _check_resume(home, request, session, bound_account, level)
                     guest = _preflight_remote(home, agent)
-                plan = _plan(agent, request, session, guest)
-                if agent.worker is None and level == "standard":
+                elif level == "standard":
                     _require_repository(request.repo)
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     _check_worktree_identity(request)
                     _check_standard_target(home, agent)
                     _check_resume(home, request, session, bound_account, level)
-                    limits = check_account(home, agent, model=request.model)
-                elif agent.worker is None:
+                    guest = _LocalRun(_exchange.local_run_folder(home, _exchange.local_run_token(os.path.normcase(str(request.worktree)))))
+                plan = _plan(agent, request, session, guest)
+                if agent.worker is None and level == "contained":
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     container = _preflight_contained(home, request, agent)
                 snapshot = staged.enter_context(_attachments.stage(home, request.repo, request.worktree, request.attachments, progress=copy_progress))
@@ -760,7 +758,6 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                         container,
                         guest,
                         bound_account,
-                        limits,
                         snapshot,
                     )
     except (

@@ -51,6 +51,8 @@ class RemoteRun:
     token: str
 
     cleanup_label = "remote cleanup"
+    # Each state read is an SSH round trip.
+    poll_seconds = 10
 
     @property
     def location(self) -> str:

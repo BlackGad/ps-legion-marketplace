@@ -19,7 +19,7 @@ from legion.core import _home, _stop_event
 from legion.core._detach import DetachError
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent
-from legion.services.accounts._launch import run_account_result, run_guest_member
+from legion.services.accounts._launch import run_guest_member
 from legion.services.accounts._launchers import LauncherError
 from legion.services.dispatch import (
     _attachments,
@@ -27,20 +27,19 @@ from legion.services.dispatch import (
     _contained_run,
     _exchange,
     _journal,
+    _local_run,
     _remote_run,
 )
 from legion.services.dispatch._admit import (
     _require_lease,
     fingerprint,
     guest_account,
-    member_environment,
     review_unchanged,
     selected_account,
 )
 from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
-from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.limits import check_account, limit_reached_line
 from legion.services.limits.limit_probes import Measurement
 from legion.services.repository import _lease
@@ -56,6 +55,8 @@ class Placement(Protocol):
     def cleanup_label(self) -> str: ...
     @property
     def worker_identity(self) -> str | None: ...
+    @property
+    def poll_seconds(self) -> float: ...
     def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement: ...
     def stage(self, home: Path, commit: str, launch_id: str, archive: IO[bytes]) -> None: ...
     def start(self, account: str) -> None: ...
@@ -66,21 +67,12 @@ class Placement(Protocol):
     def progress(self) -> str: ...
 
 
-def _placement(launch: Mapping[str, str]) -> Placement | None:
+def _placement(home: Path, launch: Mapping[str, str]) -> Placement | None:
     if "worker" in launch:
         return _remote_run.RemoteRun(launch["worker"], launch["identity"], launch["run_token"])
+    if launch.get("security") == "standard":
+        return _local_run.LocalRun(home, launch["run_token"])
     return None
-
-
-class _FoundrySignInError(Exception):
-    pass
-
-
-def _token() -> AzAccessToken:
-    try:
-        return check_token(login=False, timeout=30)
-    except (ValueError, OSError):
-        raise _FoundrySignInError("foundry sign-in needed: run az login, then dispatch again") from None
 
 
 def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.monotonic) -> int:
@@ -90,7 +82,7 @@ def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.m
         print(f"dispatch {id} could not claim the run", file=sys.stderr)
         return 0
     request, launch = json.loads(row["request"]), json.loads(row["launch"])
-    if placement := _placement(launch):
+    if placement := _placement(home, launch):
         return _run_exchange(home, id, pid, request, launch, placement, monotonic)
     account = request["account"]
     worktree = Path(request["worktree"])
@@ -127,23 +119,9 @@ def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.m
                     _finish_guest(guest, request, repo, exit_code == 0 and not hit.terminal, reason)
             _discard_staging(guest.exchange.root, guest.target.worktree)
             state = _end_state(reason, exit_code, hit.terminal)
-        elif level == "standard":
-            inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))
-            result = run_account_result(
-                agent,
-                launch["args"],
-                home,
-                cwd=worktree,
-                environment=member_environment(Path(request["brief"]), inbox),
-                launch_id=launch["launch_id"],
-                token_check=_token,
-                on_hit=hit,
-            )
-            exit_code, session_id, reason = result.code, result.session_id, result.stop_reason
-            state = _end_state(reason, exit_code, hit.terminal)
         else:
             reason = "the dispatch has an invalid security level"
-    except (DetachError, DispatchError, LauncherError, SecurityError, SettingsError, _lease.LeaseError, _attachments.AttachmentError, OSError, ValueError, _FoundrySignInError) as error:
+    except (DetachError, DispatchError, LauncherError, SecurityError, SettingsError, _lease.LeaseError, _attachments.AttachmentError, OSError, ValueError) as error:
         failure = " ".join(str(error).split())
         if reason or isinstance(error, _exchange.AttachmentTransferStoppedError):
             state = "stopped"
@@ -184,11 +162,16 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
     stop = Event()
     try:
         agent = current_account()
+        if agent.provider is not None:
+            # The member's supervisor cannot ask the owner to sign in, so say so before anything is staged.
+            _local_run.foundry_token()
         print(f"Checking limits on {account} on {placement.location}...", file=sys.stderr, flush=True)
         probe = partial(placement.probe, agent, Path(request["worktree"]))
         reading = check_account(home, agent, model=request.get("model"), guest_probe=probe, worker_identity=placement.worker_identity)
         agent = current_account()
         reset = reading.reset_at
+    except _local_run.FoundrySignInError as error:
+        return _finish_exchange(home, id, pid, "failed", str(error), clear_pending=True)
     except (DispatchError, SettingsError, StopIteration, OSError, ValueError):
         return _finish_exchange(home, id, pid, "failed", changed, clear_pending=True)
     if reset:
@@ -258,7 +241,7 @@ def _wait_exchange(home: Path, id: str, pid: int, account: str, placement: Place
         if seen > counter:
             counter = seen
             last_beat = datetime.now(UTC)
-        stop.wait(min(10, deadline - now))
+        stop.wait(min(placement.poll_seconds, deadline - now))
     with suppress(CollectError):
         if placement.stop() == "sealed":
             return _collect_exchange(home, id, pid, placement, lambda: True)
@@ -284,7 +267,7 @@ def _row(home: Path, id: str) -> _journal.Row:
 
 def progress(home: Path, id: str) -> str:
     launch = json.loads(_row(home, id)["launch"])
-    placement = _placement(launch)
+    placement = _placement(home, launch)
     if placement is None:
         raise CollectError(f"dispatch {id} does not run on a remote worker.")
     if launch.get("remote") is None:
@@ -302,7 +285,8 @@ def _settle(
     runner_pid: int | None = None,
     stop_requested: Callable[[], bool] = lambda: False,
 ) -> str:
-    account = json.loads(row["request"])["account"]
+    request, launch = json.loads(row["request"]), json.loads(row["launch"])
+    account = request["account"]
 
     def record(outcome: _exchange.Outcome, stopped: bool) -> bool:
         quota = limit_reached_line(account, outcome.reset_at) if outcome.hit else None
@@ -310,7 +294,8 @@ def _settle(
             return _journal.finish_late(home, id, row["state"], succeeded=outcome.succeeded, exit_code=outcome.exit_code, session_id=outcome.session, quota=quota)
         state = "stopped" if stopped or outcome.stopped else ("done" if outcome.succeeded else "failed")
         reason = ". ".join(part for part in ("stop requested" if state == "stopped" else None, quota) if part) or None
-        return _journal.finish(home, id, runner_pid, state, exit_code=outcome.exit_code, session_id=outcome.session, reason=reason, settlement_cleanup=True, result_collected=True)
+        checkout = _review_checkout(Path(request["worktree"]), launch["commit"]) if row["mode"] == "review" else None
+        return _journal.finish(home, id, runner_pid, state, exit_code=outcome.exit_code, session_id=outcome.session, reason=reason, checkout=checkout, settlement_cleanup=True, result_collected=True)
 
     return _exchange.settle(home, id, directory, row, receive=placement.result, record=record, discard=placement.discard, stop_requested=stop_requested)
 
@@ -360,7 +345,7 @@ def collect(home: Path, id: str, *, abandon: bool = False, codex_thread: str | N
             row = _row(home, id)
         launch = json.loads(row["launch"])
         phase = launch.get("remote")
-        placement = _placement(launch)
+        placement = _placement(home, launch)
         if placement is None:
             raise CollectError(f"dispatch {id} does not run on a remote worker.")
         running = f"dispatch {id} is still running on {placement.location}; try again later."
