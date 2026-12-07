@@ -165,7 +165,7 @@ def probe_stdio(
     unreachable_exit_code: int | None = None,
 ) -> Measurement:
     reader = load_limits(tool)
-    timeout = getattr(reader, "timeout", None)
+    timeout = reader.timeout if tool == "copilot" else None
     started = time.monotonic()
     measurement: Measurement | None = None
     try:
@@ -174,7 +174,7 @@ def probe_stdio(
             environment,
             cwd,
             deadline,
-            framed=getattr(reader, "FRAMED", False),
+            framed=reader.FRAMED,
             wait_for_exit=wait_for_exit,
             unreachable_exit_code=unreachable_exit_code,
         ) as pipe:

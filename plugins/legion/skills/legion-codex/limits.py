@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 CONFIG_ENV = "CODEX_HOME"
 ARGUMENTS = ("app-server", "--listen", "stdio://")
+FRAMED = False
 CODEX_BUCKET = re.compile(r"codex|fast|gpt[-_][0-9]{1,2}(?:[._][0-9]{1,2})?(?:[-_](?:codex|mini|nano|pro|spark)){0,3}")
 
 

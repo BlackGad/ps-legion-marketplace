@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 CONFIG_ENV = "CLAUDE_CONFIG_DIR"
 ARGUMENTS = ("-I", __file__)
+FRAMED = False
 MAX_BODY = 64 * 1024
 
 
