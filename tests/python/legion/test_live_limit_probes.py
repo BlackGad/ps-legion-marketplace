@@ -94,7 +94,7 @@ def test_claude_reads_each_selected_login_and_each_response(tmp_path: Path, endp
                     "five_hour": {"utilization": 11, "resets_at": reset.isoformat()},
                     "seven_day": None,
                     "seven_day_sonnet": {"utilization": 100, "resets_at": reset.isoformat()},
-                    "limits": [{"kind": "session", "group": "model", "model": "claude-sonnet", "percent": None, "resets_at": None}],
+                    "limits": [{"kind": "session", "group": "model", "model": "claude-sonnet", "percent": 100, "resets_at": reset.isoformat()}],
                     "ignored": "fixture-a",
                 },
             ),
@@ -109,9 +109,9 @@ def test_claude_reads_each_selected_login_and_each_response(tmp_path: Path, endp
         ("five_hour", None, "11%", reset),
         ("seven_day", None, "unknown", None),
         ("seven_day_sonnet", None, "100%", reset),
-        ("session", "model/claude-sonnet", "unknown", None),
+        ("session", "model/claude-sonnet", "100%", reset),
     ]
-    assert initial.blocked_until is None
+    assert initial.blocks == {"sonnet": reset, "claude-sonnet": reset}
     assert probe("claude", first, tmp_path, time.monotonic() + 5).rows[0].used == "22%"
     assert probe("claude", second, tmp_path, time.monotonic() + 5).rows[0].used == "33%"
     assert requests == [("/api/oauth/usage?skip_spend=1", f"Bearer {token}") for token in ("fixture-a", "fixture-a", "fixture-b")]

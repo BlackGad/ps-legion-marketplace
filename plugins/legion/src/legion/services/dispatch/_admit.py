@@ -712,7 +712,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                     _check_worktree_identity(request)
                     _check_standard_target(home, agent)
                     _check_resume(home, request, session, bound_account, level)
-                    limits = check_account(home, agent)
+                    limits = check_account(home, agent, model=request.model)
                 elif agent.worker is None:
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     container = _preflight_contained(home, request, agent)

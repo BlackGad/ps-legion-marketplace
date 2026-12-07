@@ -67,7 +67,10 @@ class UsageEndpoint:
     def read(self, size):
         reset = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
         used = 100 if (self.folder / 'blocked').exists() else 40
-        return json.dumps({'five_hour': {'utilization': used, 'resets_at': reset}}).encode()[:size]
+        return json.dumps({
+            'five_hour': {'utilization': used, 'resets_at': reset},
+            'limits': [{'kind': 'session', 'model': 'claude-sonnet', 'percent': 100, 'resets_at': reset}],
+        }).encode()[:size]
     def close(self):
         pass
 
@@ -156,7 +159,7 @@ class Bench:
     def verbs(self) -> list[str]:
         return [call[call.index("--") + 4] for call in self.workers.remote_calls()]
 
-    def reserve(self, *args: str) -> None:
+    def reserve(self, *args: str, model: str | None = None) -> None:
         worktree = self.home / "wt"
         target = _contained_git.capture(worktree)
         attachment = self.home / "attachment.txt"
@@ -164,6 +167,7 @@ class Bench:
         with _attachments.stage(self.home, self.home / "repo", worktree, [attachment]) as snapshot:
             assert reserve(
                 self.home,
+                model=model,
                 launch_id=HOST_LAUNCH,
                 streams=_exchange.stream_destinations(str(worktree / ".legion/temp/report.md.log")),
                 launch={
@@ -428,9 +432,11 @@ def test_admission_refuses_an_existing_remote_stream_tail(bench: Bench, suffix: 
 
 
 @pytest.mark.integration
-def test_limit_probe_blocks_before_staging(bench: Bench) -> None:
-    (bench.worker_home / ".legion/agents" / ACCOUNT / "blocked").touch()
-    bench.reserve()
+@pytest.mark.parametrize("model", [None, "claude-sonnet"])
+def test_limit_probe_blocks_before_staging(bench: Bench, model: str | None) -> None:
+    if model is None:
+        (bench.worker_home / ".legion/agents" / ACCOUNT / "blocked").touch()
+    bench.reserve(model=model)
     assert run_dispatch(bench.home, ID) == 1
     assert bench.verbs() == ["probe"]
     assert "limit reached on claude-a" in bench.row()["reason"]

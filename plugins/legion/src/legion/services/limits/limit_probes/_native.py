@@ -30,7 +30,13 @@ AMBIENT_HOOKS = {"BASH_ENV", "ENV", "NODE_OPTIONS", "GIT_DIR", "GIT_WORK_TREE", 
 class Measurement:
     rows: list[LimitRow]
     observed_at: float
-    blocked_until: datetime | None
+    # None is the account-wide scope. Other keys are explicit model IDs.
+    blocks: dict[str | None, datetime]
+
+
+def _keep_block(blocks: dict[str | None, datetime], model: str | None, reset: datetime | None) -> None:
+    if reset is not None and (model not in blocks or reset > blocks[model]):
+        blocks[model] = reset
 
 
 class ThrottledError(ProbeError):
@@ -147,11 +153,11 @@ def _codex(pipe: Stdio) -> Measurement:
         raise ProbeError("no limit readout")
     buckets = _object(data.get("rateLimitsByLimitId")) or {"": data.get("rateLimits")}
     rows = []
-    exhausted = []
+    blocks: dict[str | None, datetime] = {}
     for key, value in buckets.items():
         bucket = _object(value)
         limit_id = key or bucket.get("limitId")
-        account_wide = limit_id in (None, "codex")
+        model = limit_id if isinstance(limit_id, str) else None
         for name in ("primary", "secondary"):
             window = _object(bucket.get(name))
             if not window:
@@ -160,12 +166,12 @@ def _codex(pipe: Stdio) -> Measurement:
             duration = window.get("windowDurationMins")
             minutes = duration if isinstance(duration, int) and not isinstance(duration, bool) and duration > 0 else None
             row = _row(_window_name(minutes, name), used, window.get("resetsAt")).model_copy(
-                update={"limit_id": limit_id if isinstance(limit_id, str) else None, "window_role": name, "window_minutes": minutes},
+                update={"limit_id": model, "window_role": name, "window_minutes": minutes},
             )
             rows.append(row)
-            if account_wide and used == 100 and row.reset_at is not None and row.reset_at.timestamp() > checked_at:
-                exhausted.append(row.reset_at)
-    return Measurement(rows, checked_at, max(exhausted, default=None))
+            if used == 100 and (limit_id is None or model):
+                _keep_block(blocks, None if limit_id == "codex" else model, row.reset_at)
+    return Measurement(rows, checked_at, blocks)
 
 
 def _copilot_timeout(phase: str, started: float) -> ProbeError:
@@ -217,7 +223,7 @@ def _copilot(pipe: Stdio, started: float) -> Measurement:
 
 def _copilot_measurement(data: dict[str, object], requested_at: float, checked_at: float) -> Measurement:
     rows = []
-    exhausted = []
+    blocks: dict[str | None, datetime] = {}
     snapshots = _object(data.get("snapshots"))
     provider_quotas = data.get("providerQuotas")
     # Copilot serializes refresh timestamps to milliseconds.
@@ -242,9 +248,9 @@ def _copilot_measurement(data: dict[str, object], requested_at: float, checked_a
         snapshot = _object(snapshots.get(name)) if compatibility_key == name else {}
         row, block = _copilot_budget(name, _object(quota.get("budgetMetadata")), snapshot)
         rows.append(row)
-        if block and row.reset_at is not None and row.reset_at.timestamp() > checked_at:
-            exhausted.append(row.reset_at)
-    return Measurement(rows, time.time(), max(exhausted, default=None))
+        if block:
+            _keep_block(blocks, None, row.reset_at)
+    return Measurement(rows, checked_at, blocks)
 
 
 def _copilot_budget(name: str, budget: dict[str, object], snapshot: dict[str, object]) -> tuple[LimitRow, bool]:
@@ -302,7 +308,7 @@ def _claude(data: dict[str, object]) -> Measurement:
         raise ProbeError("no limit readout")
     checked_at = time.time()
     rows = []
-    exhausted = []
+    blocks: dict[str | None, datetime] = {}
     for value in windows:
         window = _object(value)
         name = window.get("name")
@@ -312,9 +318,12 @@ def _claude(data: dict[str, object]) -> Measurement:
         scope = window.get("scope")
         row = _row(name, used, window.get("reset_at")).model_copy(update={"limit_id": scope})
         rows.append(row)
-        if window.get("account_wide") is True and used == 100 and row.reset_at is not None and row.reset_at.timestamp() > checked_at:
-            exhausted.append(row.reset_at)
-    return Measurement(rows, checked_at, max(exhausted, default=None))
+        if used == 100:
+            if window.get("account_wide") is True:
+                _keep_block(blocks, None, row.reset_at)
+            elif isinstance(model := window.get("model"), str) and model:
+                _keep_block(blocks, model, row.reset_at)
+    return Measurement(rows, checked_at, blocks)
 
 
 # Run one exchange with an already selected command and account environment.

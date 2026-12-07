@@ -997,18 +997,29 @@ def test_dispatch_refuses_a_live_block_and_the_next_dispatch_checks_again(dispat
     assert not (dispatch.home / ".legion/temp/limits").exists()
 
 
-@pytest.mark.parametrize(("used", "dated", "limit_id", "refused"), [(100, True, "codex", True), (99.9, True, "codex", False), (100, False, "codex", False), (100, True, "other-model", False)])
-def test_dispatch_uses_provider_precision_and_whole_account_scope(dispatch: DispatchBench, used: float, dated: bool, limit_id: str, refused: bool) -> None:
+@pytest.mark.parametrize(
+    ("used", "dated", "limit_id", "model", "refused"),
+    [
+        (100, True, "codex", "chosen-model", True),
+        (99.9, True, "codex", "chosen-model", False),
+        (100, False, "codex", "chosen-model", False),
+        (100, True, "chosen-model", "chosen-model", True),
+        (99.9, True, "chosen-model", "chosen-model", False),
+        (100, True, "other-model", "chosen-model", False),
+        (100, True, "chosen-model", None, False),
+    ],
+)
+def test_dispatch_uses_provider_precision_and_bucket_scope(dispatch: DispatchBench, used: float, dated: bool, limit_id: str, model: str | None, refused: bool) -> None:
     probe = dispatch.home.parent / "probe"
     reset = datetime.now(UTC) + timedelta(hours=1) if dated else None
     codex_metadata(probe / "reply.json", used, reset, limit_id=limit_id)
     if refused:
-        dispatch.refuse("quota", limit_reached_line("codex-a", reset), tool="codex", model="chosen-model")
+        dispatch.refuse("quota", limit_reached_line("codex-a", reset), tool="codex", model=model)
         assert not _home.dispatch_journal(dispatch.home).exists()
         assert not list(dispatch.temp.glob("quota*"))
         assert not (dispatch.temp / "starts").exists()
     else:
-        receipt = dispatch.start("quota", tool="codex", model="chosen-model")
+        receipt = dispatch.start("quota", tool="codex", model=model)
         assert receipt["limits"]["state"] == "current"
         assert receipt["limits"]["rows"][0]["left"] == "0%"
         assert dispatch.wait("quota").returncode == 0

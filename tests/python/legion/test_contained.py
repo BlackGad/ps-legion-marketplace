@@ -503,11 +503,12 @@ def test_contained_dispatch_runs_preflight_and_records_level_image_and_folder(di
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
 
 
-def test_contained_checks_the_verified_guest_before_its_member_command(dispatch: DispatchBench, containers: Containers) -> None:
+@pytest.mark.parametrize(("limit_id", "model"), [("codex", None), ("chosen-model", "chosen-model")])
+def test_contained_checks_the_verified_guest_before_its_member_command(dispatch: DispatchBench, containers: Containers, limit_id: str, model: str | None) -> None:
     agent = configure_guest(dispatch, tool="codex")
     reset = datetime.now(UTC) + timedelta(hours=1)
-    codex_metadata(containers.state / "probe.json", 100, reset)
-    receipt = dispatch.start("boxed", account=agent.id)
+    codex_metadata(containers.state / "probe.json", 100, reset, limit_id=limit_id)
+    receipt = dispatch.start("boxed", account=agent.id, model=model)
     assert receipt["guest_check_pending"] is True
     assert receipt["limits"] is None
     result = dispatch.wait("boxed", CONTAINED_WAIT)
@@ -530,7 +531,7 @@ def test_contained_checks_the_verified_guest_before_its_member_command(dispatch:
     assert not any("bundle" in call for call in calls)
     assert not list(containers.state.glob("*.container"))
     assert not list(dispatch.temp.glob("contained-*"))
-    assert dispatch.start("boxed", account=agent.id)["guest_check_pending"] is True
+    assert dispatch.start("boxed", account=agent.id, model=model)["guest_check_pending"] is True
 
 
 def test_explicit_guest_limits_do_not_use_a_busy_stopped_or_unverified_container(dispatch: DispatchBench, containers: Containers) -> None:

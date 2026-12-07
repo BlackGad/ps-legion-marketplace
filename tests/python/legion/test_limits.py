@@ -352,7 +352,7 @@ def test_codex_only_blocks_the_account_bucket(bench: Bench, used: float, limit_i
     reset = int(time.time()) + 600
     bench.metadata("codex", codex_replies({"result": {"rateLimits": {"limitId": limit_id, "primary": {"usedPercent": used, "resetsAt": reset}}}}))
     result = direct_probe(bench, 1)
-    assert (result.blocked_until is not None) == blocked
+    assert (None in result.blocks) == blocked
 
 
 def direct_probe(bench: Bench, account: int, seconds: float = 5) -> Measurement:
@@ -368,7 +368,7 @@ def test_codex_changes_only_the_bucket_returned_by_each_call(bench: Bench) -> No
         bench.metadata("codex", codex_replies({"result": {"rateLimitsByLimitId": buckets}}))
         result = direct_probe(bench, 1)
         assert [(row.limit_id, row.used) for row in result.rows] == [("codex", "12%"), ("fast", f"{used}%")]
-        assert result.blocked_until is None
+        assert result.blocks == ({"fast": datetime.fromtimestamp(reset, UTC)} if used == 100 else {})
     bench.metadata("codex", codex_replies({"error": {"code": -32000}}))
     with pytest.raises(ProbeError, match=r"^check failed$"):
         direct_probe(bench, 1)
@@ -416,7 +416,7 @@ def test_copilot_reads_fresh_quota_without_messages(
         ),
     )
     result = direct_probe(bench, 2)
-    assert result.blocked_until == (reset if blocked else None)
+    assert result.blocks == ({None: reset} if blocked else {})
     [row] = result.rows
     assert row.status == status
     assert row.left == ("0%" if entitlement == 300 else "unknown")
@@ -567,7 +567,7 @@ def test_failed_limits_check_is_unknown_without_private_diagnostics(bench: Bench
 
 
 def measurement(used: str, blocked_until: datetime | None = None) -> Measurement:
-    return Measurement([LimitRow(window="5h", used=used, reset_at=blocked_until)], time.time(), blocked_until)
+    return Measurement([LimitRow(window="5h", used=used, reset_at=blocked_until)], time.time(), {None: blocked_until} if blocked_until else {})
 
 
 def test_every_check_is_its_own_live_answer_and_leaves_no_saved_capacity(bench: Bench) -> None:
@@ -677,6 +677,7 @@ def test_account_rename_keeps_no_reading_to_move(bench: Bench, capsys: pytest.Ca
     command = ["--home", str(bench.home)]
     assert run([*command, "account", "rename", "--id", "codex-a", "--new-id", "codex-b"]) == 0
     capsys.readouterr()
+    bench.metadata("codex", codex_replies({"error": {"code": -32000}}))
     after = explicit_limits(bench, capsys, "codex-b")
     assert (after["state"], after["observed_at"], after["rows"][0]["left"]) == ("unknown", None, "unknown")
     assert len(bench.calls("codex")) == 2

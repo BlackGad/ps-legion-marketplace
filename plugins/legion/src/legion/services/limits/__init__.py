@@ -134,6 +134,7 @@ def check_account(
     home: Path,
     agent: Agent,
     *,
+    model: str | None = None,
     guest_probe: Callable[[float], Measurement] | None = None,
     worker_identity: str | None = None,
 ) -> LimitSnapshot:
@@ -167,7 +168,7 @@ def check_account(
     if worker_identity is not None and not _still_bound(home, agent, worker_identity):
         # An alias pointed at another machine during the check: the answer belongs to the old one.
         return _unknown("check failed")
-    reset = measurement.blocked_until
+    reset = max((reset for scope, reset in measurement.blocks.items() if scope is None or scope == model), default=None)
     if reset is not None and reset.timestamp() <= time.time():
         reset = None
     return LimitSnapshot(state="current", observed_at=measurement.observed_at, rows=measurement.rows or [LimitRow()], reset_at=reset)

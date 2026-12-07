@@ -78,7 +78,7 @@ def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.m
             repo = Path(request["repo"])
             folder = guest_account(home, agent, repo, worktree)
             with _contained_run.ready(home, id, request, launch, folder) as guest:
-                reset = _guest_block(home, agent, guest)
+                reset = _guest_block(home, agent, guest, request.get("model"))
                 if reset:
                     hit(limit_reached_line(account, reset), True)
                 else:
@@ -157,7 +157,7 @@ def _run_remote(home: Path, id: str, pid: int, request: Mapping[str, str], launc
         agent = current_account()
         print(f"Checking limits on {account} on worker {remote.worker}...", file=sys.stderr, flush=True)
         probe = partial(_remote_run.probe_account, remote.worker, remote.identity, agent, Path(request["worktree"]))
-        reading = check_account(home, agent, guest_probe=probe, worker_identity=remote.identity)
+        reading = check_account(home, agent, model=request.get("model"), guest_probe=probe, worker_identity=remote.identity)
         agent = current_account()
         reset = reading.reset_at
     except (DispatchError, SettingsError, StopIteration, OSError, ValueError):
@@ -232,11 +232,11 @@ def _wait_remote(home: Path, id: str, pid: int, account: str, remote: _remote_ru
     return _finish_remote(home, id, pid, "stopped", f"the member may still run on worker {remote.worker}; legion collect {id} settles it")
 
 
-def _guest_block(home: Path, agent: Agent, guest: _contained_run.Guest) -> datetime | None:
+def _guest_block(home: Path, agent: Agent, guest: _contained_run.Guest, model: str | None) -> datetime | None:
     if selected_account(home, agent.id) != agent:
         raise SecurityError(f"account {agent.id} changed since dispatch; dispatch again")
     print(f"Checking limits on {agent.id} in the Contained guest...", file=sys.stderr, flush=True)
-    reading = check_account(home, agent, guest_probe=partial(guest.probe, agent.tool))
+    reading = check_account(home, agent, model=model, guest_probe=partial(guest.probe, agent.tool))
     if selected_account(home, agent.id) != agent:
         raise SecurityError(f"account {agent.id} changed since dispatch; dispatch again")
     return reading.reset_at
