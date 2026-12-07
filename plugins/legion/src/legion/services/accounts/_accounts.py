@@ -186,14 +186,16 @@ def check_profile(home: Path, agent: Agent, expected: Agent | None) -> None:
         raise AccountError(f"account {agent.id} changed; preview add again.")
 
 
-def record_profile(home: Path, agent: Agent, expected: Agent | None, prepare: Callable[[], None]) -> None:
+def record_profile(home: Path, agent: Agent, expected: Agent | None, before_record: Callable[[], None], *, after_record: Callable[[], None] | None = None) -> None:
     with _settings_io.writer(home, require_existing=False):
         check_profile(home, agent, expected)
-        prepare()
+        before_record()
         if expected is None:
             settings = _settings_io.load_or_empty(home)
             settings.agents.append(agent)
             _settings_io.save_locked(home, settings)
+        if after_record is not None:
+            after_record()
 
 
 def _remote_account_state(alias: str, identity: str | None, name: str, tool: str) -> str:

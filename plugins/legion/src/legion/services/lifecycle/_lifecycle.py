@@ -489,8 +489,8 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
     file = settings_path(home)
     record = f"record {account} in {file}" if not file.is_file() else f"record {account} on this machine"
 
-    def record_account(prepare: Callable[[], None], _say: Say) -> str:
-        _accounts.record_profile(home, agent, existing, prepare)
+    def record_account(before_record: Callable[[], None], _say: Say, *, after_record: Callable[[], None] | None = None) -> str:
+        _accounts.record_profile(home, agent, existing, before_record, after_record=after_record)
         return "created" if existing is None else "ready"
 
     if is_container:
@@ -502,22 +502,24 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         if prerequisites:
             changes.steps.append(Step("Verify container prerequisites and apply the listed steps.", "container prerequisites", home, partial(_provision_container, prerequisites)))
             changes.notices.extend(prerequisite.hint for prerequisite in prerequisites)
-        if existing is None or not folder.is_dir():
+        if existing is None or not folder.is_dir() or (tool.id == "codex" and not (folder / "config.toml").is_file()):
             action = f"Create dedicated account folder {folder}"
             if tool.id == "codex":
                 action += " and set Codex to save its login there"
             if existing is None:
                 destination = "on worker container" if file.is_file() else f"on worker container in {file}"
-                action += f". Record {account} {destination}"
+                action = f"Record {account} {destination}. {action}"
 
-            def prepare_container() -> None:
+            def check_container() -> None:
                 if not prerequisites:
                     # Verify that tools present at preview are still usable before recording the profile.
                     _container.apply_prerequisites(prerequisites)
-                _container.check_profile_access(folder)
+                _container.check_profile_access(_container.container_profile_folder(home, agent))
+
+            def prepare_container() -> None:
                 _container.prepare_container_profile(home, agent)
 
-            changes.steps.append(Step(action, account, folder, partial(record_account, prepare_container)))
+            changes.steps.append(Step(action, account, folder, partial(record_account, check_container, after_record=prepare_container)))
     else:
         origin = _plugins.Source.resolve(source or DEFAULT_SOURCE, "release", source is not None)
         catalog = load_catalog(origin.checkout or origin.location, origin.ref)

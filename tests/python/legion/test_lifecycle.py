@@ -1093,6 +1093,35 @@ def test_container_add_refuses_a_native_linux_login_with_the_wrong_uid(lifecycle
     assert not lifecycle.account("codex").exists()
 
 
+@pytest.mark.parametrize("failed_file", ["settings", "config"])
+def test_container_add_retries_the_same_id_after_a_write_failure(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, failed_file: str) -> None:
+    monkeypatch.chdir(lifecycle.home.anchor)
+    monkeypatch.setattr(_container, "container_prerequisites", list)
+    monkeypatch.setattr(_container, "apply_prerequisites", lambda _steps: None)
+    args = ["add", "codex", "--id", "codex1", "--worker", "container", "--yes"]
+    folder = lifecycle.account("codex")
+    target_file = lifecycle.settings if failed_file == "settings" else folder / "config.toml"
+    replace = Path.replace
+
+    def fail_replace(file: Path, target: Path) -> Path:
+        if target == target_file:
+            raise OSError("fixture replacement failed")
+        return replace(file, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_replace)
+        failure = lifecycle.invoke(*args, code=1)
+    assert failure.output.splitlines()[-1].endswith("add codex --id codex1 --worker container")
+    assert not target_file.exists()
+    assert lifecycle.settings.exists() == (failed_file == "config")
+    assert folder.exists() == (failed_file == "config")
+
+    retry = lifecycle.invoke(*args)
+    assert retry.output.splitlines()[-1].endswith("worker signin container --account codex1")
+    assert (folder / "config.toml").is_file()
+    assert [row["id"] for row in read_json(lifecycle.settings)["agents"]] == ["codex1"]
+
+
 def test_container_signin_routes_to_container_service(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     def signin(home: Path, account_id: str) -> int:
         assert home == lifecycle.home

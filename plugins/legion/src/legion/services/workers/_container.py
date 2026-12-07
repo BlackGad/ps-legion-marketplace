@@ -189,8 +189,12 @@ def _file_store(folder: Path) -> None:
         raise SecurityError("Use a readable, writable Codex config.toml with valid UTF-8 TOML") from None
 
 
+def container_profile_folder(home: Path, agent: Agent) -> Path:
+    return _profile_folder(home, agent, _settings_io.load_or_empty(home).agents)
+
+
 def prepare_container_profile(home: Path, agent: Agent) -> Path:
-    folder = _profile_folder(home, agent, _settings_io.load_or_empty(home).agents)
+    folder = container_profile_folder(home, agent)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     if agent.tool == "codex":
         _file_store(folder)
