@@ -458,12 +458,12 @@ def _reserve_and_spawn(
         folder = _account_folder(home, agent)
         if busy := _journal.account_dispatch(home, agent.id, folder, contained_only=True):
             raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
-    captured = _target_git.capture(request.worktree, review_commit=commit)
-    commit = captured.commit
     if isinstance(guest, _LocalRun) and Path(guest.directory).exists():
         raise _RefusalError(f"{guest.directory} is left from an earlier run; remove it before dispatching again")
     _check_resume(home, request, session, bound_account, level)
     report, stdout, log, fallback, streams = _outputs(home, request, plan, guest)
+    captured = _target_git.capture(request.worktree, review_commit=commit)
+    commit = captured.commit
     launch = {
         "args": plan.args,
         "fingerprint": bound_account,
