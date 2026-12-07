@@ -24,8 +24,11 @@ CheckFailure = Literal[
     "check timed out",
     "check failed",
     "check unauthorized",
+    "check access denied",
+    "check offline",
     "check throttled",
     "account identity unavailable",
+    "account login expired",
     "no limit readout",
     "guest check unavailable",
     "worker unreachable",
@@ -37,10 +40,8 @@ class LimitRow(BaseModel):
 
     window: str = "-"
     used: str = "unknown"
-    resets: str = "unknown"
-    status: str = "unknown"
+    status: str = "-"
     reset_at: ResetTime | None = None
-    last_seen_left: str | None = None
     limit_id: str | None = None
     window_role: Literal["primary", "secondary"] | None = None
     window_minutes: int | None = None
@@ -52,11 +53,18 @@ class LimitRow(BaseModel):
             return "-" if self.used == "-" else "unknown"
         return f"{min(100, max(0, 100 - int(self.used.removesuffix('%'))))}%"
 
+    @computed_field
+    @property
+    def resets(self) -> str:
+        if self.reset_at is not None:
+            return reset_label(self.reset_at)
+        return "-" if self.used == "-" else "unknown"
+
 
 class LimitSnapshot(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    state: Literal["current", "historical", "unknown"]
+    state: Literal["current", "unknown"]
     observed_at: FiniteFloat | None = None
     rows: list[LimitRow]
     reset_at: ResetTime | None = None

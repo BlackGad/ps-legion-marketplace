@@ -26,6 +26,7 @@ from legion.core._exchange_archive import (
     unpack_input,
     write_output_archive,
 )
+from legion.core._skill_limits import load_limits
 
 OUTPUT_LIMITS = {name: RESULT_LIMITS[name] for name in (*RESULT_REPORTS, RESULT_BUNDLE)}
 
@@ -99,12 +100,13 @@ def discard(root: Path) -> None:
     root.rmdir()
 
 
-def probe(deadline: str, tool: str, *args: str) -> None:
+def probe(deadline: str, program: str) -> None:
     # Docker may lose its client before the exec exits. Bound the tool in the container too.
     seconds = min(5, float(deadline) - time.time())
     if seconds < 0.001:
         raise SystemExit(124)
-    os.execv("/usr/bin/timeout", ["timeout", "--signal=KILL", f"{seconds:.6f}s", tool, *args])  # noqa: S606 - The verified runner supplies the stock tool and metadata arguments.
+    tool = {"/usr/local/bin/claude": "claude", "/usr/local/bin/codex": "codex"}[program]
+    load_limits(tool).probe_guest(program, seconds)
 
 
 def main() -> None:

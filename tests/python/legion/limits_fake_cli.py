@@ -62,7 +62,7 @@ def metadata(name: str, fixture: str) -> int:
         request = json.loads(line)
         with requests.open("a", encoding="utf-8") as log:
             log.write(json.dumps(request) + "\n")
-        method = request.get("method") or request["request"]["subtype"]
+        method = request["method"]
         if method == "initialized":
             continue
         response = responses[method]
@@ -74,7 +74,13 @@ def metadata(name: str, fixture: str) -> int:
         if isinstance(response, str):
             output.write(response.encode("utf-8") + b"\n")
         else:
-            envelope = {"type": "control_response", "response": {"request_id": request["request_id"], **response}} if name == "claude" else {"jsonrpc": "2.0", "id": request["id"], **response}
+            if method == "session.create" and "result" in response:
+                response["result"]["sessionId"] = request["params"]["sessionId"]
+            if method == "session.quota.refresh" and "result" in response:
+                for quota in response["result"].get("providerQuotas", []):
+                    if quota.get("observedAt") == "now":
+                        quota["observedAt"] = datetime.now(UTC).isoformat(timespec="milliseconds")
+            envelope = {"jsonrpc": "2.0", "id": request["id"], **response}
             data = json.dumps(envelope).encode("utf-8")
             output.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii") + data if framed else data + b"\n")
         output.flush()
@@ -83,7 +89,7 @@ def metadata(name: str, fixture: str) -> int:
 
 def main() -> int:
     name = setting("NAME")
-    native = "app-server" in sys.argv or "--stdio" in sys.argv or ("--input-format" in sys.argv and "--setting-sources" in sys.argv)
+    native = "app-server" in sys.argv or "--stdio" in sys.argv
     fixture = own_setting(name, "METADATA") if native else ""
     call = {
         "pid": os.getpid(),

@@ -73,6 +73,8 @@ class Stdio:
             line = self.replies.get(timeout=max(0, self.deadline - time.monotonic()))
         except Empty:
             raise ProbeError("check timed out") from None
+        if time.monotonic() >= self.deadline:
+            raise ProbeError("check timed out")
         if line is None:
             raise ProbeError("check failed")
         try:

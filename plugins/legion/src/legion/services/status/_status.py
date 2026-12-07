@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING
 
 from legion.core._settings_io import missing_settings_message
 from legion.core._validate import OLD_CHANNEL_ROWS
-from legion.services.limits import row_display
 
 if TYPE_CHECKING:
     from legion.services.status import AccountStatus, RepositoryStatus, StatusReport
@@ -29,12 +28,7 @@ def strategy_line(strategy: StrategySummary) -> str:
 def _account_lines(agent: AccountStatus) -> list[str]:
     if agent.worker is not None:
         return [f"  {agent.id}  {agent.tool}  worker {agent.worker}"]
-    lines = [f"  {agent.id}  {agent.tool}  {agent.config_dir}  legion {agent.legion_version or 'missing'}"]
-    if agent.limits is not None:
-        for row in agent.limits.rows:
-            details = " · ".join(value for value in row_display(agent.limits, row) if value != "unknown") or "unknown"
-            lines.append(f"    limits {row.window}  {details}")
-    return lines
+    return [f"  {agent.id}  {agent.tool}  {agent.config_dir}  legion {agent.legion_version or 'missing'}"]
 
 
 def status_lines(report: StatusReport) -> list[str]:

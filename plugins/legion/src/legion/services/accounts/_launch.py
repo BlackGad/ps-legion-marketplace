@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC
 from itertools import pairwise, takewhile
 from pathlib import Path
 from typing import IO, Optional
@@ -18,7 +18,7 @@ from uuid import uuid4
 import psutil
 
 from legion.core import _process, _settings_io, _stop_event
-from legion.core._home import full_path, home_path
+from legion.core._home import full_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
 from legion.core._run import (
     _cmd_line,
@@ -31,9 +31,7 @@ from legion.services.accounts._account_command import account_command, reported_
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.foundry.copilot import write_provider
-from legion.services.limits._hit import HitWatch
-from legion.services.limits._readings import save_reading
-from legion.services.limits.limit_probes import claude, codex
+from legion.services.limits._hit import ClaudeStream, HitWatch
 
 
 # True when this process is in the terminal's foreground group: a Ctrl+C typed there reached the account's program too.
@@ -152,9 +150,7 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     return arguments, launch_path(home, child_env[LAUNCH_ID])
 
 
-def _finish_session(
-    child: "subprocess.Popen[bytes]", home: Path, agent: Agent, started: datetime, claude_stream: claude.ClaudeStream | None, watch: HitWatch | None, *, read_codex_usage: bool
-) -> tuple[int, str | None]:
+def _finish_session(child: "subprocess.Popen[bytes]", agent: Agent, claude_stream: ClaudeStream | None, watch: HitWatch | None) -> tuple[int, str | None]:
     session: list[str] = []
     readers = _start_readers(child, session, claude_stream.read if claude_stream else None, watch)
     code = _wait(child)
@@ -163,7 +159,6 @@ def _finish_session(
     if watch is not None:
         watch.finish()
     session_id = session[0] if session else None
-    reading = None
     if claude_stream:
         if claude_stream.result:
             result = claude_stream.result
@@ -171,12 +166,6 @@ def _finish_session(
             sys.stdout.buffer.flush()
         reported = claude_stream.session_id
         session_id = reported if reported and (not agent.guest or valid_session_id(reported)) else None
-        reading = claude_stream.reading
-    elif read_codex_usage and session_id:
-        folder = home_path(agent.config_dir, home)
-        reading = codex.member_reading(folder, session_id, started)
-    if reading is not None:
-        save_reading(home, agent, *reading)
     if session_id:
         print(f"legion: session id {session_id}", file=sys.stderr, flush=True)
     return code, session_id
@@ -242,9 +231,9 @@ def run_guest_member(
         finally:
             ready.set()
         # The guest command sets its zone to UTC, so a clock the tool prints is read in UTC.
-        watch = HitWatch(home, agent, on_hit, zone=UTC)
-        claude_stream = claude.ClaudeStream(watch.seen) if agent.tool == "claude" else None
-        code, session_id = _finish_session(child, home, agent, datetime.now(UTC), claude_stream, watch, read_codex_usage=False)
+        watch = HitWatch(agent, on_hit, zone=UTC)
+        claude_stream = ClaudeStream(watch.seen) if agent.tool == "claude" else None
+        code, session_id = _finish_session(child, agent, claude_stream, watch)
     return LaunchResult(code, session_id, reason)
 
 
@@ -271,9 +260,8 @@ def run_account_result(
     arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=bool(guardian), member=member, launch_id=launch_id)
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     stream_json = "--output-format=stream-json" in arguments or ("--output-format", "stream-json") in pairwise(arguments)
-    watch = HitWatch(home, agent, on_hit) if member and agent.provider is None else None
-    claude_stream = claude.ClaudeStream(watch.seen if watch else None) if member and agent.tool == "claude" and stream_json else None
-    read_codex_usage = member and agent.tool == "codex" and agent.provider is None
+    watch = HitWatch(agent, on_hit) if member and agent.provider is None else None
+    claude_stream = ClaudeStream(watch.seen if watch else None) if member and agent.tool == "claude" and stream_json else None
     path = command.provider_file[0] if command.provider_file else None
     ready = threading.Event()
     identity: psutil.Process | None = None
@@ -312,7 +300,6 @@ def run_account_result(
                 line = _cmd_line(words) if batch else words
                 stdout = None if sys.stdout.isatty() and claude_stream is None else subprocess.PIPE
                 stderr = None if sys.stderr.isatty() and watch is None else subprocess.PIPE
-                started = datetime.now(UTC)
                 if launch is not None and not guardian:
                     publish_launch(launch, agent.tool, agent.id, guardian="", repo=cwd, channel="")
                 if stop_before_start():
@@ -326,7 +313,7 @@ def run_account_result(
                     identity = psutil.Process(child.pid)
             finally:
                 ready.set()
-            code, session_id = _finish_session(child, home, agent, started, claude_stream, watch, read_codex_usage=read_codex_usage)
+            code, session_id = _finish_session(child, agent, claude_stream, watch)
         return LaunchResult(code, session_id, stop_reason)
     finally:
         if launch is not None and not guardian:

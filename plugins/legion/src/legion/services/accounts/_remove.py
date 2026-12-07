@@ -3,7 +3,6 @@ from pathlib import Path
 from legion.core import _settings_io
 from legion.core._settings_models import PersonalisationSettings
 from legion.services.accounts._accounts import AccountError, _find
-from legion.services.accounts._reading_files import change_account_reading
 from legion.services.dispatch import _journal
 from legion.services.workers import WorkerError, _setup
 
@@ -39,6 +38,5 @@ def remove(home: Path, account: str) -> list[str]:
             _settings_io.save_locked(home, settings)
             return [line]
         settings.agents = remaining
-        with change_account_reading(home, account):
-            _settings_io.save_locked(home, settings)
+        _settings_io.save_locked(home, settings)
         return [f"Config folder kept at {agent.config_dir}."]

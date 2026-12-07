@@ -15,9 +15,7 @@ from ssh_fake import Workers
 from legion.core import _home
 from legion.core._exchange_archive import RESULT_LIMITS
 from legion.core._launch_record import LAUNCH_ID
-from legion.services.accounts._reading_files import reading_path
 from legion.services.dispatch import _exchange, _journal, _remote_run
-from legion.services.limits import active_block, configured_accounts
 from legion.services.workers._lifetime import administrator
 
 pytestmark = pytest.mark.integration
@@ -39,7 +37,7 @@ from legion.core._exchange_archive import RESULT_LIMITS, write_output_archive
 from legion.services.dispatch import _journal
 verb, protocol, identity, token = sys.argv[2:]
 root = Path('.legion/run/remote')
-assert protocol == '1' and identity == (root / 'identity').read_text().strip()
+assert protocol == '2' and identity == (root / 'identity').read_text().strip()
 run = root / token
 if verb == 'state':
     if (run / 'lease-to-replace').exists():
@@ -312,48 +310,14 @@ def test_abandon_releases_the_worktree_even_when_cleanup_cannot_be_confirmed(ben
     assert _journal.reserved_outputs(bench.home) == set()
 
 
-@pytest.mark.parametrize("identity", [IDENTITY, "d" * 32], ids=["admitted-worker", "different-worker"])
-def test_a_late_quota_hit_belongs_to_the_admitted_identity(bench: Bench, identity: str) -> None:
+def test_a_late_quota_hit_is_a_run_event_and_saves_no_limits(bench: Bench) -> None:
     bench.claim("lost")
-    settings = _home.settings_path(bench.home)
-    settings.parent.mkdir(parents=True)
-    settings.write_text(
-        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-a", "tool": "claude", "worker": WORKER}], "channels": [], "workers": [{"id": WORKER, "identity": identity}]}),
-        encoding="utf-8",
-    )
     reset = datetime.now(UTC) + timedelta(hours=1)
     bench.seal(hit=reset.isoformat())
     assert bench.collect() == f"collected: dispatch {ID}"
     assert bench.row()["state"] == "failed"
-    assert "limit reached on claude-a" in bench.row()["reason"]
-    (agent,) = configured_accounts(bench.home)
-    assert active_block(bench.home, agent) == (reset if identity == IDENTITY else None)
-
-
-def test_evidence_write_failure_keeps_matching_quota_hit_retryable(bench: Bench) -> None:
-    bench.claim("lost")
-    settings = _home.settings_path(bench.home)
-    settings.parent.mkdir(parents=True)
-    settings.write_text(
-        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-a", "tool": "claude", "worker": WORKER}], "channels": [], "workers": [{"id": WORKER, "identity": IDENTITY}]}),
-        encoding="utf-8",
-    )
-    binding = hashlib.sha256(f"worker:{IDENTITY}:claude-a:claude".encode()).hexdigest()
-    evidence = reading_path(bench.home, binding)
-    evidence.mkdir(parents=True)
-    reset = datetime.now(UTC) + timedelta(hours=1)
-    bench.seal(hit=reset.isoformat())
-
-    with pytest.raises(_journal.DispatchError, match=rf"could not record the limit hit for dispatch {ID}; collection is still pending"):
-        bench.collect()
-    assert bench.verbs() == ["state", "result"]
-    assert _journal.worktree_conflict(bench.home, "wt", "build") == (ID, "pending")
-    assert not list(bench.output.iterdir())
-
-    evidence.rmdir()
-    assert bench.collect() == f"collected: dispatch {ID}"
-    (agent,) = configured_accounts(bench.home)
-    assert active_block(bench.home, agent) == reset
+    assert f"limit reached on claude-a, resets {reset.isoformat(sep=' ')}" in bench.row()["reason"]
+    assert not (bench.home / ".legion/temp/limits").exists()
 
 
 def test_collect_checks_the_codex_lease_before_any_ssh(bench: Bench) -> None:

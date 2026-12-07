@@ -1,6 +1,5 @@
 from legion.services.limits._models import LimitRow
-from legion.services.limits.limit_probes._native import (
-    ARGUMENTS,
+from legion.services.limits.limit_probes._shared import (
     PROBE_SECONDS,
     Measurement,
     ThrottledError,
@@ -12,7 +11,6 @@ from legion.services.limits.limit_probes._native import (
 from legion.services.limits.limit_probes._stdio import CLEANUP_SECONDS, ProbeError
 
 __all__ = [
-    "ARGUMENTS",
     "CLEANUP_SECONDS",
     "LimitRow",
     "LimitsError",

@@ -12,17 +12,13 @@ from datetime import (
     UTC,
     datetime,
     timedelta,
-    timezone,
 )
 from pathlib import Path
-from typing import (
-    Any,
-    Optional,
-)
+from typing import Any
 
 import pytest
 from cli_runner import run
-from conftest import REPO, Fence
+from conftest import REPO
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
 
 from legion.core._home import (
@@ -34,23 +30,23 @@ from legion.core._home import (
 from legion.core._process import process_started_at
 from legion.core._settings_models import Agent
 from legion.services.channels import _overseer
+from legion.services.accounts._account_command import account_command
 from legion.services.limits.limit_probes import (
     LimitsError,
     LimitRow,
-    claude,
-    codex,
+    Measurement,
+    ProbeError,
+    ThrottledError,
+    probe,
 )
 from legion.services.limits import (
-    account_snapshot,
-    active_block,
+    AccountLimits,
     check_account,
     limits,
-    record_hit,
     report_lines,
-    save_reading,
-    snapshot,
 )
-from legion.services.limits.limit_probes._format import format_used_percent
+from legion.services.limits._backoff import retry_deadline, save_retry_deadline
+from legion.services.limits._models import LimitSnapshot
 
 FIXTURES = REPO / "tests" / "fixtures" / "limits"
 SESSION_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -145,8 +141,8 @@ def test_limits_returns_rows_per_account_in_requested_order(bench: Bench) -> Non
     write_settings(bench.home, ACCOUNTS)
     reports = limits(bench.home, ["copilot-a", "claude-a"])
     assert [(item.account, item.tool) for item in reports] == [("copilot-a", "copilot"), ("claude-a", "claude")]
-    assert all(item.reason == "check failed" for item in reports)
-    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [1, 0, 1, 0]
+    assert [item.reason for item in reports] == ["check failed", "account identity unavailable"]
+    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [0, 0, 1, 0]
 
 
 @pytest.mark.parametrize(
@@ -184,7 +180,7 @@ def test_cli_limits_json_repeatable_id(bench: Bench, capsys: pytest.CaptureFixtu
     expected = limits(bench.home, ["copilot-a", "claude-a"])
     assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--id", "claude-a", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == [item.model_dump(mode="json") for item in expected]
-    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [2, 0, 2, 0]
+    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [0, 0, 2, 0]
 
 
 @pytest.mark.integration
@@ -233,28 +229,6 @@ def test_fake_cli_does_not_log_inherited_secret_or_read_external_provider(bench:
     assert call["providers"] is None
 
 
-def test_codex_refuses_a_linked_session_file(fence: Fence) -> None:
-    started = datetime.now(UTC)
-    session = codex_session(fence.temp / "outside")
-    linked = fence.temp / "codex" / "sessions" / session.name
-    linked.parent.mkdir(parents=True)
-    try:
-        linked.symlink_to(session)
-    except OSError as error:
-        pytest.skip(f"file symlinks unavailable: {error}")
-    assert codex.member_reading(linked.parent.parent, SESSION_ID, started) is None
-
-
-@pytest.mark.parametrize(("minutes", "expected"), [(300, "5h"), (10080, "7d"), (90, "90m"), (None, "primary")])
-def test_codex_window_name_from_its_length(minutes: Optional[int], expected: str) -> None:
-    assert codex.window_name(minutes, "primary") == expected
-
-
-@pytest.mark.parametrize(("percent", "expected"), [(12.0, "12%"), (12.5, "12%"), (13.5, "14%"), (68.99999, "69%")])
-def test_used_percent_rounds_like_powershell(percent: float, expected: str) -> None:
-    assert format_used_percent(percent) == expected
-
-
 @pytest.mark.parametrize(
     ("used", "left"),
     [("38%", "62%"), ("0%", "100%"), ("100%", "0%"), ("120%", "0%"), ("-5%", "100%"), ("unknown", "unknown"), ("-", "-")],
@@ -269,54 +243,30 @@ def test_json_row_has_used_and_left() -> None:
         "used": "38%",
         "left": "62%",
         "resets": "unknown",
-        "status": "unknown",
+        "status": "-",
         "reset_at": None,
-        "last_seen_left": None,
         "limit_id": None,
         "window_role": None,
         "window_minutes": None,
     }
 
 
-def codex_session(folder: Path, suffix: str = "", session: str = SESSION_ID) -> Path:
-    path = folder / "sessions" / f"rollout-2026-11-22T00-00-00-{SESSION_ID}{suffix}.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    metadata = {"type": "session_meta", "payload": {"id": session}}
-    fixture = (FIXTURES / "codex-session.jsonl").read_text(encoding="utf-8").splitlines()[1:]
-    records = [{"timestamp": datetime.now(UTC).isoformat(), **json.loads(line)} for line in fixture]
-    path.write_text("".join(json.dumps(record) + "\n" for record in [metadata, *records]), encoding="utf-8")
-    return path
+def test_limits_table_rounds_resets_without_losing_json_precision() -> None:
+    block_reset = datetime.fromisoformat("2026-12-08T00:00:30+02:00")
+    claude_reset = datetime.fromisoformat("2026-12-07T09:59:59.549914+00:00")
+    codex_reset = datetime.fromisoformat("2026-12-10T09:14:29.999999+00:00")
+    claude_row = LimitRow(used="100%", reset_at=claude_reset)
+    claude = AccountLimits(account="claude-a", tool="claude", running=0, state="current", reset_at=block_reset, rows=[claude_row])
+    codex = AccountLimits(account="codex-a", tool="codex", running=0, state="current", rows=[LimitRow(used="38%", reset_at=codex_reset)])
 
+    *_, claude_line, codex_line = report_lines([claude, codex])
+    assert claude_line.endswith("2026-12-07 10:00 UTC out until 2026-12-07 22:01 UTC")
+    assert codex_line.endswith("2026-12-10 09:14 UTC -")
 
-def test_codex_keeps_the_latest_valid_record(tmp_path: Path) -> None:
-    started = datetime.now(UTC)
-    path = codex_session(tmp_path)
-    later = {"timestamp": datetime.now(UTC).isoformat(), "rate_limits": {"primary": {"used_percent": 77.0, "window_minutes": 300}}}
-    with path.open("a", encoding="utf-8") as lines:
-        lines.write(json.dumps(later) + '\n{"rate_limits": broken\n["rate_limits"]\n')
-    reading = codex.member_reading(tmp_path, SESSION_ID, started)
-    assert reading is not None
-    assert [(row.window, row.used) for row in reading[0]] == [("5h", "77%")]
-
-
-def test_codex_reads_past_unusable_session_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    started = datetime.now(UTC)
-    codex_session(tmp_path, "_valid")
-    wrong_id = codex_session(tmp_path, "_wrong-id", session="other")
-    wrong_id.write_text(wrong_id.read_text(encoding="utf-8").replace('"used_percent": 12', '"used_percent": 99'), encoding="utf-8")
-    codex_session(tmp_path, "_binary").write_bytes(b"\xff\xfe not utf-8\n")
-    locked = codex_session(tmp_path, "_locked")
-    real_open = Path.open
-
-    def refuse_locked(path: Path, *args: Any, **kwargs: Any) -> Any:
-        if path == locked:
-            raise PermissionError(13, "Permission denied")
-        return real_open(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", refuse_locked)
-    reading = codex.member_reading(tmp_path, SESSION_ID, started)
-    assert reading is not None
-    assert [(row.window, row.used) for row in reading[0]] == [("5h", "12%"), ("7d", "40%")]
+    payload = json.loads(claude.model_dump_json())
+    assert payload["reset_at"] == "2026-12-07T22:00:30Z"
+    assert payload["rows"][0]["reset_at"] == "2026-12-07T09:59:59.549914Z"
+    assert payload["rows"][0]["resets"] == "2026-12-07 09:59:59.549914+00:00"
 
 
 def test_account_folder_starts_at_the_home_root(tmp_path: Path) -> None:
@@ -340,25 +290,32 @@ ACCOUNTS = [
 
 CODEX_ACCOUNT = {"result": {"account": {"type": "chatgpt", "email": "member@example.test", "planType": "plus"}}}
 COPILOT_AUTH = {"result": {"isAuthenticated": True, "authType": "oauth", "login": "sample-user"}}
-CLAUDE_ACCOUNT = {"subtype": "success", "response": {"account": {"email": "member@example.test", "subscriptionType": "pro"}}}
 
 
 def codex_replies(reply: object, *, account: object = CODEX_ACCOUNT) -> dict[str, object]:
     return {"initialize": {"result": {"userAgent": "fake"}}, "account/read": account, "account/rateLimits/read": reply}
 
 
-def claude_usage_replies(observed: float) -> dict[str, object]:
-    reset = datetime.fromtimestamp(observed, UTC) + timedelta(hours=1)
+def copilot_quota(name: str, **fields: object) -> dict[str, object]:
     return {
-        "initialize": CLAUDE_ACCOUNT,
-        "get_usage": {
-            "subtype": "success",
-            "response": {
-                "observed_at": observed,
-                "five_hour": {"utilization": 69, "resets_at": reset.isoformat()},
-                "seven_day_sonnet": {"utilization": 0.4, "resets_at": reset.isoformat()},
-            },
-        },
+        "provider": {"id": "copilot", "kind": "copilot"},
+        "quotaId": name,
+        "compatibilityKey": name,
+        "observationKind": "account_snapshot",
+        "quantityKind": "authoritative_budget",
+        "unit": "requests",
+        "acquisitionStatus": "succeeded",
+        "observedAt": "now",
+        **fields,
+    }
+
+
+def copilot_replies(quotas: list[dict[str, object]], **snapshots: object) -> dict[str, object]:
+    return {
+        "auth.getStatus": COPILOT_AUTH,
+        "session.create": {"result": {}},
+        "session.quota.refresh": {"result": {"providerQuotas": quotas, "snapshots": snapshots}},
+        "session.delete": {"result": {"success": True}},
     }
 
 
@@ -379,27 +336,28 @@ def test_explicit_codex_reads_metadata_only(bench: Bench, capsys: pytest.Capture
     reset = int(time.time()) + 600
     window = {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": reset}
     bucket = {"limitId": "codex", "primary": window, "secondary": window | {"usedPercent": 40, "windowDurationMins": 10080}}
-    data = {"rateLimits": bucket}
+    data = {"rateLimits": bucket, "observedAt": time.time() - 3600}
     if not legacy:
         data["rateLimits"] = {"primary": window | {"usedPercent": 99}}
         data["rateLimitsByLimitId"] = {"codex": bucket, "fast": {"primary": window | {"usedPercent": 75}}}
-    observed = time.time() - 61
-    bench.metadata("codex", codex_replies({"result": data | {"observedAt": observed}}))
+    bench.metadata("codex", codex_replies({"result": data}))
+    before = time.time()
     bench.monkeypatch.setenv("OPENAI_API_KEY", "ambient-decoy")
     result = explicit_limits(bench, capsys, "codex-a")
     assert result["state"] == "current"
-    assert result["observed_at"] == observed
+    assert before <= result["observed_at"] <= time.time()
     assert [(row["limit_id"], row["window"], row["window_role"], row["window_minutes"], row["left"]) for row in result["rows"]] == [
         ("codex", "5h", "primary", 300, "88%"),
         ("codex", "7d", "secondary", 10080, "60%"),
         *([] if legacy else [("fast", "5h", "primary", 300, "25%")]),
     ]
     assert datetime.fromisoformat(result["rows"][0]["reset_at"]).timestamp() == reset
+    assert result["rows"][0]["resets"] == datetime.fromtimestamp(reset, UTC).isoformat(sep=" ")
     requests = bench.requests("codex")
     assert [request["method"] for request in requests] == ["initialize", "initialized", "account/read", "account/rateLimits/read"]
     assert requests[1] == {"method": "initialized"}
     assert requests[2]["params"] == {"refreshToken": False}
-    assert requests[3] == {"id": 3, "method": "account/rateLimits/read"}
+    assert requests[3] == {"id": 3, "method": "account/rateLimits/read", "params": {"excludeResetCreditDetails": True}}
     [call] = bench.calls("codex")
     assert call["arguments"] == ["app-server", "--listen", "stdio://"]
     assert call["ambient_auth"] == []
@@ -410,137 +368,145 @@ def test_explicit_codex_reads_metadata_only(bench: Bench, capsys: pytest.Capture
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("used", "age", "blocked"), [(100, 15, True), (99.6, 15, False), (100, 300, False)])
-def test_explicit_codex_blocks_only_on_fresh_exhaustion(bench: Bench, capsys: pytest.CaptureFixture[str], used: float, age: int, blocked: bool) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    observed = time.time() - age
+@pytest.mark.parametrize(("used", "limit_id", "blocked"), [(100, "codex", True), (99.6, "codex", False), (100, "fast", False)])
+def test_codex_only_blocks_the_account_bucket(bench: Bench, used: float, limit_id: str, blocked: bool) -> None:
     reset = int(time.time()) + 600
-    bench.metadata(
-        "codex",
-        codex_replies(
-            {
-                "result": {
-                    "observedAt": observed,
-                    "rateLimits": {
-                        "primary": {"usedPercent": used, "resetsAt": reset},
-                        "secondary": {"usedPercent": 20, "resetsAt": reset + 30},
-                    },
-                }
-            }
-        ),
-    )
-    result = explicit_limits(bench, capsys, "codex-a")
-    assert (result["reset_at"] is not None) == blocked
-    assert active_block(bench.home, Agent.model_validate(ACCOUNTS[1])) == (datetime.fromtimestamp(reset, UTC) if blocked else None)
-    if age >= 300:
-        assert (result["state"], result["observed_at"], result["rows"][0]["last_seen_left"]) == ("historical", observed, "0%")
+    bench.metadata("codex", codex_replies({"result": {"rateLimits": {"limitId": limit_id, "primary": {"usedPercent": used, "resetsAt": reset}}}}))
+    result = direct_probe(bench, 1)
+    assert (None in result.blocks) == blocked
+
+
+def direct_probe(bench: Bench, account: int, seconds: float = 5) -> Measurement:
+    agent = Agent.model_validate(ACCOUNTS[account])
+    return probe(agent.tool, account_command(agent, bench.home), bench.home, time.monotonic() + seconds)
+
+
+@pytest.mark.integration
+def test_codex_changes_only_the_bucket_returned_by_each_call(bench: Bench) -> None:
+    reset = int(time.time()) + 600
+    for used in (100, 3):
+        buckets = {"codex": {"primary": {"usedPercent": 12}}, "fast": {"primary": {"usedPercent": used, "resetsAt": reset}}}
+        bench.metadata("codex", codex_replies({"result": {"rateLimitsByLimitId": buckets}}))
+        result = direct_probe(bench, 1)
+        assert [(row.limit_id, row.used) for row in result.rows] == [("codex", "12%"), ("fast", f"{used}%")]
+        assert result.blocks == ({"fast": datetime.fromtimestamp(reset, UTC)} if used == 100 else {})
+    bench.metadata("codex", codex_replies({"error": {"code": -32000}}))
+    with pytest.raises(ProbeError, match=r"^check failed$"):
+        direct_probe(bench, 1)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("tool", ["codex", "copilot"])
+def test_successful_limits_rows_keep_private_diagnostics_out_of_output(bench: Bench, capsys: pytest.CaptureFixture[str], tool: str) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    private = ("sk-fixture-secret", "person@example.test", "/private/home", "raw server body")
+    if tool == "codex":
+        buckets = {name: {"primary": {"usedPercent": 20}} for name in private}
+        bench.metadata(tool, codex_replies({"result": {"rateLimitsByLimitId": buckets}}))
+    else:
+        bench.metadata(tool, copilot_replies([copilot_quota(private[0], budgetMetadata={"entitlement": 100, "remainingPercentage": 80})]))
+    args = ["--home", str(bench.home), "limits", "--id", f"{tool}-a"]
+    assert run(args) == 0
+    text_output = capsys.readouterr()
+    assert run([*args, "--json"]) == 0
+    json_output = capsys.readouterr()
+    for diagnostic in private:
+        assert diagnostic not in text_output.out + text_output.err + json_output.out + json_output.err
+    [result] = json.loads(json_output.out)
+    assert result["state"] == "current"
+    assert [row["left"] for row in result["rows"]] == ["80%"] * (4 if tool == "codex" else 1)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("entitlement", "overage", "remaining", "blocked", "status"),
+    ("entitlement", "overage", "permitted", "remaining", "estimated", "blocked", "status"),
     [
-        (300, False, 0, True, None),
-        (300, False, 0.4, False, "unknown"),
-        (-1, False, 0, False, "unlimited"),
-        (300, True, 0, False, "overage enabled"),
-        (None, False, 0, False, "entitlement unknown"),
+        (300, False, False, 0, False, True, "-"),
+        (300, False, False, 0.4, False, False, "-"),
+        (-1, False, False, 0, False, False, "unlimited"),
+        (300, True, False, 0, False, False, "overage enabled"),
+        (300, False, True, 0, False, False, "usage allowed"),
+        (300, False, False, 0, True, False, "reset estimated"),
+        (None, False, False, 0, False, False, "entitlement unknown"),
     ],
 )
-def test_explicit_copilot_reads_quota_without_session(
+def test_copilot_reads_fresh_quota_without_messages(
     bench: Bench,
-    capsys: pytest.CaptureFixture[str],
     entitlement: int | None,
     overage: bool,
+    permitted: bool,
     remaining: float,
+    estimated: bool,
     blocked: bool,
-    status: str | None,
+    status: str,
 ) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    reset = datetime.now(UTC) + timedelta(hours=1)
+    reset_ms = int((time.time() + 3600) * 1000)
+    reset = datetime.fromtimestamp(reset_ms / 1000, UTC)
     bench.monkeypatch.setenv("GH_TOKEN", "ambient-decoy")
     bench.metadata(
         "copilot",
-        {
-            "auth.getStatus": COPILOT_AUTH,
-            "account.getQuota": {
-                "result": {
-                    "quotaSnapshots": {
-                        "premium_interactions": {
-                            "entitlement": entitlement,
-                            "overageAllowed": overage,
-                            "remainingPercentage": remaining,
-                            "resetDate": reset.isoformat(),
-                        }
-                    }
-                }
+        copilot_replies(
+            [copilot_quota("premium_interactions")],
+            premium_interactions={
+                "entitlementRequests": entitlement,
+                "isUnlimitedEntitlement": entitlement == -1,
+                "overageAllowedWithExhaustedQuota": overage,
+                "usageAllowedWithExhaustedQuota": permitted,
+                "remainingPercentage": remaining,
+                "resetDateEpochMs": reset_ms,
+                "resetDateEstimated": estimated,
             },
-        },
+        ),
     )
-    result = explicit_limits(bench, capsys, "copilot-a")
-    account = Agent.model_validate(ACCOUNTS[2])
-    assert active_block(bench.home, account) == (reset if blocked else None)
-    if status:
-        assert result["rows"][0]["status"] == status
-        assert result["rows"][0]["left"] == ("unknown" if entitlement == -1 else "0%")
-    assert [request["method"] for request in bench.requests("copilot")] == ["auth.getStatus", "account.getQuota"]
-    assert bench.requests("copilot")[1]["params"] == {}
+    result = direct_probe(bench, 2)
+    assert result.blocks == ({None: reset} if blocked else {})
+    [row] = result.rows
+    assert row.status == status
+    assert row.left == ("0%" if entitlement == 300 else "unknown")
+    assert row.reset_at == (None if estimated or entitlement == -1 else reset)
+    requests = bench.requests("copilot")
+    assert [request["method"] for request in requests] == ["auth.getStatus", "session.create", "session.quota.refresh", "session.delete"]
+    assert requests[0]["params"] == {}
+    assert requests[2]["params"] == requests[3]["params"] == {"sessionId": requests[1]["params"]["sessionId"]}
     [call] = bench.calls("copilot")
     assert call["arguments"] == ["--headless", "--no-auto-update", "--stdio"]
     assert same_path(resolve_directory(Path(call["config"]["COPILOT_HOME"])), resolve_directory(bench.config("copilot-a")))
     assert call["ambient_auth"] == []
     assert same_path(resolve_directory(Path(call["gh_config"])), resolve_directory(Path(call["folder"])))
-    assert_disposable_folder(call["folder"])
     assert process_started_at(call["pid"]) is None
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(
-    "reply",
-    [
-        {"subtype": "error", "error": "unsupported"},
-        {"subtype": "success", "response": {"five_hour": {"utilization": 99}, "cached": True}},
-        {"subtype": "success", "response": {"five_hour": {"utilization": 5}, "observed_at": 1600000000}},
-    ],
-)
-def test_explicit_claude_unavailable_usage_preserves_original_observation(bench: Bench, capsys: pytest.CaptureFixture[str], reply: dict[str, object]) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    observed = time.time() - 60
-    path = stored_reading(bench.home, "claude-a", {"observed_at": observed, "rows": [{"used": "50%"}]})
-    before = path.read_bytes()
-    bench.monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "ambient-decoy")
-    bench.metadata("claude", {"initialize": CLAUDE_ACCOUNT, "get_usage": reply})
-    result = explicit_limits(bench, capsys, "claude-a")
-    assert result["state"] == "historical"
-    assert result["observed_at"] == observed
-    assert result["rows"][0]["last_seen_left"] == "50%"
-    assert path.read_bytes() == before
-    assert [request["request"] for request in bench.requests("claude")] == [{"subtype": "initialize", "hooks": {}}, {"subtype": "get_usage"}]
-    [call] = bench.calls("claude")
-    assert call["arguments"] == ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"]
-    assert same_path(resolve_directory(Path(call["config"]["CLAUDE_CONFIG_DIR"])), resolve_directory(bench.config("claude-a")))
-    assert call["ambient_auth"] == []
-    assert_disposable_folder(call["folder"])
-    assert process_started_at(call["pid"]) is None
+def test_copilot_rejects_retained_and_unproven_windows(bench: Bench) -> None:
+    quota = {"entitlement": 100, "remainingPercentage": 31}
+    plan = copilot_quota("premium_interactions", budgetMetadata=quota)
+    session = copilot_quota("session", budgetMetadata=quota | {"remainingPercentage": 47})
+    weekly = copilot_quota("weekly", budgetMetadata=quota | {"remainingPercentage": 59})
+    bench.metadata("copilot", copilot_replies([plan, session, weekly]))
+    assert [(row.window, row.left) for row in direct_probe(bench, 2).rows] == [("premium_interactions", "31%"), ("session", "47%"), ("weekly", "59%")]
+    stale_at = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    bench.metadata(
+        "copilot",
+        copilot_replies(
+            [
+                plan | {"observedAt": stale_at},
+                session | {"acquisitionStatus": "failed"},
+                weekly | {"observationKind": "admission_state"},
+            ]
+        ),
+    )
+    assert [(row.window, row.left) for row in direct_probe(bench, 2).rows] == [("session", "unknown"), ("weekly", "unknown")]
+    bench.metadata("copilot", copilot_replies([plan, session | {"observedAt": stale_at}, weekly | {"quantityKind": "advisory_balance"}]))
+    assert [(row.window, row.left) for row in direct_probe(bench, 2).rows] == [("premium_interactions", "31%"), ("session", "unknown"), ("weekly", "unknown")]
 
 
 @pytest.mark.integration
-def test_explicit_claude_reads_dated_usage_with_registered_command(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
-    own = bench.path.parent / "own"
-    own.mkdir()
-    command = write_executable(own, "claude", {"LEGION_FAKE_LOG": str(own)})
-    write_settings(bench.home, [{**ACCOUNTS[0], "command": str(command)}])
-    bench.monkeypatch.setenv("TELEGRAM_STATE_DIR", str(bench.home / "decoy"))
-    bench.monkeypatch.setenv("telegram_bot_token", "123:decoy")
-    observed = time.time() - 61
-    bench.metadata("claude", claude_usage_replies(observed))
-    result = explicit_limits(bench, capsys, "claude-a")
-    assert result["observed_at"] == observed
-    assert [(row["window"], row["left"]) for row in result["rows"]] == [("five_hour", "31%"), ("seven_day_sonnet", "100%")]
-    assert bench.calls("claude") == []
-    [call] = [json.loads(line) for line in (own / "claude.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert same_path(resolve_directory(Path(call["config"]["CLAUDE_CONFIG_DIR"])), resolve_directory(bench.config("claude-a")))
-    assert call["telegram"] == [str(bench.home / ".legion/channels/telegram/.none"), False]
+@pytest.mark.parametrize("method", ["auth.getStatus", "session.create", "session.quota.refresh"])
+def test_copilot_timeout_reports_the_shared_reason(bench: Bench, method: str) -> None:
+    bench.metadata("copilot", copilot_replies([]) | {method: "hang"})
+    with pytest.raises(ProbeError, match=r"^check timed out$") as raised:
+        direct_probe(bench, 2, seconds=2)
+    assert LimitSnapshot(state="unknown", rows=[], reason=raised.value.reason).reason == raised.value.reason
 
 
 @pytest.mark.integration
@@ -549,21 +515,17 @@ def test_explicit_claude_reads_dated_usage_with_registered_command(bench: Bench,
     [
         ("bogus-json", "check failed"),
         ({"error": {"code": -32000, "data": {"status": 401}}}, "check unauthorized"),
-        ({"error": {"code": 403, "message": "private diagnostic"}}, "check unauthorized"),
+        ({"error": {"code": 403, "message": "private diagnostic"}}, "check access denied"),
         ({"result": {"rateLimits": []}}, "no limit readout"),
         ("X" * (257 * 1024), "check failed"),
     ],
 )
-def test_explicit_failed_reply_leaves_history_unchanged(bench: Bench, capsys: pytest.CaptureFixture[str], reply: object, reason: str) -> None:
+def test_explicit_failed_reply_is_unknown_with_its_reason(bench: Bench, capsys: pytest.CaptureFixture[str], reply: object, reason: str) -> None:
     write_settings(bench.home, ACCOUNTS)
-    observed = time.time() - 60
-    path = stored_reading(bench.home, "codex-a", {"observed_at": observed, "rows": [{"used": "50%"}]})
-    before = path.read_bytes()
     bench.metadata("codex", codex_replies(reply))
     result = explicit_limits(bench, capsys, "codex-a")
-    assert (result["state"], result["reason"], result["observed_at"]) == ("historical", reason, observed)
+    assert (result["state"], result["reason"], result["observed_at"]) == ("unknown", reason, None)
     assert result["rows"][0]["left"] == "unknown"
-    assert path.read_bytes() == before
 
 
 @pytest.mark.integration
@@ -584,18 +546,14 @@ def test_explicit_copilot_does_not_use_fallback_identity(bench: Bench, capsys: p
 
 
 @pytest.mark.integration
-def test_explicit_provider_backoff_is_separate_from_usage(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+def test_explicit_provider_backoff_only_delays_the_next_check(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     now = time.time()
     bench.monkeypatch.setattr(time, "time", lambda: now)
-    observed = now - 60
-    path = stored_reading(bench.home, "codex-a", {"observed_at": observed, "rows": [{"used": "50%"}]})
-    before = path.read_bytes()
     bench.metadata("codex", codex_replies({"error": {"code": 429, "data": {"headers": {"Retry-After": "30"}}}}))
     for _ in range(2):
         result = explicit_limits(bench, capsys, "codex-a")
-        assert (result["reason"], result["observed_at"], result["reset_at"]) == ("check throttled", observed, None)
-        assert path.read_bytes() == before
+        assert (result["reason"], result["observed_at"], result["reset_at"]) == ("check throttled", None, None)
     assert len(bench.calls("codex")) == 1
     now += 30
     assert explicit_limits(bench, capsys, "codex-a")["reason"] == "check throttled"
@@ -605,14 +563,10 @@ def test_explicit_provider_backoff_is_separate_from_usage(bench: Bench, capsys: 
 @pytest.mark.integration
 def test_explicit_metadata_timeout_ends_process_tree(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
-    observed = time.time() - 60
-    path = stored_reading(bench.home, "codex-a", {"observed_at": observed, "rows": [{"used": "50%"}]})
-    before = path.read_bytes()
     bench.metadata("codex", codex_replies("hang"))
     start = time.monotonic()
     result = explicit_limits(bench, capsys, "codex-a")
-    assert (result["reason"], result["state"], result["observed_at"]) == ("check timed out", "historical", observed)
-    assert path.read_bytes() == before
+    assert (result["reason"], result["state"], result["observed_at"]) == ("check timed out", "unknown", None)
     assert 4.5 <= time.monotonic() - start < 6.5
     [call] = bench.calls("codex")
     assert process_started_at(call["pid"]) is None
@@ -631,164 +585,66 @@ def test_explicit_foundry_and_guest_do_not_launch_any_client(bench: Bench, capsy
     foundry = explicit_limits(bench, capsys, "foundry-a")
     assert foundry["rows"][0]["status"] == "pay per use · current deployment headroom unknown"
     assert explicit_limits(bench, capsys, "codex-guest")["reason"] == "guest check unavailable"
-    reset = datetime.now(UTC) + timedelta(hours=1)
-    assert record_hit(bench.home, Agent.model_validate(guest), time.time(), reset)
-    blocked = explicit_limits(bench, capsys, "codex-guest")
-    assert blocked["reason"] == "guest check unavailable"
-    assert datetime.fromisoformat(blocked["reset_at"]) == reset
-    assert not list(bench.logs.iterdir())
-
-
-def stored_reading(home: Path, account: str, data: dict[str, object]) -> Path:
-    path = home / ".legion/temp/limits" / f"{account}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data), encoding="utf-8")
-    return path
-
-
-@pytest.mark.parametrize(
-    ("age", "state", "left", "message"),
-    [
-        (299, "current", "50%", "50% left, 4 min ago"),
-        (300, "historical", "unknown", "unknown · last seen 50% left, 5 min ago"),
-        (28800, "historical", "unknown", "unknown · last seen 50% left, 8 h ago"),
-        (None, "historical", "unknown", "unknown · last seen 50% left, age unavailable"),
-    ],
-)
-def test_limits_snapshot_keeps_original_age_and_historical_percent(bench: Bench, age: int | None, state: str, left: str, message: str) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    now = time.time()
-    bench.monkeypatch.setattr(time, "time", lambda: now)
-    observed = now - age if age is not None else None
-    reading = {"observed_at": observed} if observed is not None else {}
-    path = stored_reading(bench.home, "codex-a", {**reading, "rows": [{"window": "5h", "used": "50%"}]})
-    before = path.read_bytes()
-    report = account_snapshot(bench.home, Agent.model_validate(ACCOUNTS[1]))
-    assert any(message in line for line in report_lines([report]))
-    result = report.model_dump(mode="json")
-    [row] = result["rows"]
-    assert (result["state"], result["observed_at"], row["left"]) == (state, observed, left)
-    assert row.get("last_seen_left") == ("50%" if state == "historical" else None)
-    assert path.read_bytes() == before
     assert not list(bench.logs.iterdir())
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("history", [True, False])
-def test_failed_limits_refresh_shows_history_without_private_diagnostics(bench: Bench, tmp_path: Path, capsys: pytest.CaptureFixture[str], history: bool) -> None:
+def test_failed_limits_check_is_unknown_without_private_diagnostics(bench: Bench, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
-    observed = time.time() - 60
-    path = bench.home / ".legion/temp/limits/claude-a.json"
-    if history:
-        stored_reading(bench.home, "claude-a", {"observed_at": observed, "rows": [{"window": "5h", "used": "50%"}]})
-    before = path.read_bytes() if history else None
     error = tmp_path / "failure.txt"
     error.write_text("private diagnostic", encoding="utf-8")
-    bench.fake(CLAUDE_STDOUT="", CLAUDE_STDERR=str(error), CLAUDE_EXIT="1")
-    args = ["--home", str(bench.home), "limits", "--id", "claude-a"]
+    bench.fake(CODEX_STDOUT="", CODEX_STDERR=str(error), CODEX_EXIT="1")
+    args = ["--home", str(bench.home), "limits", "--id", "codex-a"]
     assert run(args) == 0
     output = capsys.readouterr().out
     assert "private diagnostic" not in output
-    assert ("unknown · last seen 50% left, 1 min ago" in output) == history
+    assert "last seen" not in output
     assert run([*args, "--json"]) == 0
     output = capsys.readouterr().out
     assert "private diagnostic" not in output
     [result] = json.loads(output)
     assert result["reason"] == "check failed"
-    assert result["state"] == ("historical" if history else "unknown")
-    assert result["observed_at"] == (observed if history else None)
-    assert result["rows"][0]["left"] == "unknown"
-    assert (path.read_bytes() if path.exists() else None) == before
+    assert (result["state"], result["observed_at"], result["rows"][0]["left"]) == ("unknown", None, "unknown")
+    assert not (bench.home / ".legion/temp/limits").exists()
 
 
-@pytest.mark.integration
-def test_limits_copilot_hits_survive_late_readings_and_account_rename(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+def measurement(used: str, blocked_until: datetime | None = None) -> Measurement:
+    return Measurement([LimitRow(window="5h", used=used, reset_at=blocked_until)], time.time(), {None: blocked_until} if blocked_until else {})
+
+
+def test_every_check_is_its_own_live_answer_and_leaves_no_saved_capacity(bench: Bench) -> None:
     write_settings(bench.home, ACCOUNTS)
-    account = Agent.model_validate(ACCOUNTS[2])
-    now = datetime.now(UTC)
-    early_reset = now + timedelta(hours=1)
-    late_reset = (now + timedelta(hours=2)).astimezone(timezone(timedelta(hours=-5)))
-    assert record_hit(bench.home, account, now.timestamp() - 600, early_reset)
-    assert record_hit(bench.home, account, now.timestamp() - 400, late_reset)
-    assert not save_reading(bench.home, account, [LimitRow(window="monthly", used="50%")], now.timestamp() - 500)
-    assert save_reading(bench.home, account, [LimitRow(window="monthly", used="50%")], now.timestamp())
-    assert active_block(bench.home, account, now=early_reset.timestamp()) == late_reset
-    assert active_block(bench.home, account, now=late_reset.timestamp()) is None
-    after_reset = snapshot(bench.home, account, now=late_reset.timestamp())
-    assert after_reset.state == "historical"
-    assert after_reset.rows[0].left == "unknown"
+    agent = Agent.model_validate(ACCOUNTS[1])
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    answers: list[Measurement | Exception] = [measurement("100%", reset), measurement("20%"), ProbeError("check failed"), measurement("100%", datetime.now(UTC) - timedelta(seconds=1))]
+    seen = []
+    for answer in answers:
 
-    command = ["--home", str(bench.home)]
-    assert run([*command, "account", "rename", "--id", "copilot-a", "--new-id", "copilot-b"]) == 0
-    capsys.readouterr()
-    assert not record_hit(bench.home, account, now.timestamp(), early_reset)
-    assert run([*command, "limits", "--id", "copilot-b"]) == 0
-    assert f"out until {late_reset.astimezone(UTC).isoformat(sep=' ')}" in capsys.readouterr().out
-    assert run([*command, "limits", "--id", "copilot-b", "--json"]) == 0
-    [result] = json.loads(capsys.readouterr().out)
-    assert result["observed_at"] == now.timestamp() - 400
-    assert result["reset_at"] == late_reset.astimezone(UTC).isoformat().replace("+00:00", "Z")
-    assert result["rows"][0]["left"] == "unknown"
+        def guest_probe(_deadline: float, answer: Measurement | Exception = answer) -> Measurement:
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
 
-    replacement = {**ACCOUNTS[2], "id": "copilot-b", "configDir": "~/.legion/agents/replacement"}
-    write_settings(bench.home, [replacement])
-    assert not record_hit(bench.home, account.model_copy(update={"id": "copilot-b"}), now.timestamp(), early_reset)
-    assert run([*command, "limits", "--id", "copilot-b", "--json"]) == 0
-    [result] = json.loads(capsys.readouterr().out)
-    assert result["state"] == "unknown"
-    assert result.get("reset_at") is None
+        result = check_account(bench.home, agent, guest_probe=guest_probe)
+        seen.append((result.state, result.reset_at, result.rows[0].left, result.reason))
+    assert seen == [("current", reset, "0%", None), ("current", None, "80%", None), ("unknown", None, "unknown", "check failed"), ("current", None, "0%", None)]
+    assert not (bench.home / ".legion/temp/limits").exists()
 
 
-def test_a_later_shorter_or_equal_hit_keeps_the_latest_reset(bench: Bench) -> None:
+def test_a_server_backoff_alone_is_kept_and_reports_the_check_as_throttled(bench: Bench) -> None:
     write_settings(bench.home, ACCOUNTS)
-    account = Agent.model_validate(ACCOUNTS[1])
-    now = datetime.now(UTC)
-    long_reset, short_reset = now + timedelta(hours=2), now + timedelta(hours=1)
-    assert record_hit(bench.home, account, now.timestamp() - 300, long_reset)
-    assert record_hit(bench.home, account, now.timestamp() - 200, long_reset)
-    assert record_hit(bench.home, account, now.timestamp() - 100, short_reset)
-    assert active_block(bench.home, account, now=short_reset.timestamp()) == long_reset
-    held = snapshot(bench.home, account, now=now.timestamp())
-    assert (held.reset_at, held.observed_at) == (long_reset, now.timestamp() - 200)
-    after = snapshot(bench.home, account, now=long_reset.timestamp())
-    assert (after.state, after.observed_at, after.rows[0].status) == ("unknown", now.timestamp() - 100, "unknown")
+    agent = Agent.model_validate(ACCOUNTS[1])
+    retry_at = time.time() + 60
 
+    def throttled(_deadline: float) -> Measurement:
+        raise ThrottledError(retry_at)
 
-@pytest.mark.integration
-@pytest.mark.parametrize("reset", [None, datetime.fromisoformat("2099-01-01T00:00:00"), datetime(2000, 1, 1, tzinfo=UTC)], ids=["missing", "naive", "past"])
-def test_undated_hit_supersedes_a_positive_reading(bench: Bench, capsys: pytest.CaptureFixture[str], reset: datetime | None) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    account = Agent.model_validate(ACCOUNTS[1])
-    now = time.time()
-    assert save_reading(bench.home, account, [LimitRow(used="50%")], now - 60)
-    assert record_hit(bench.home, account, now, reset)
-    assert not save_reading(bench.home, account, [LimitRow(used="50%")], now - 30)
-    assert active_block(bench.home, account) is None
-    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--json"]) == 0
-    [result] = json.loads(capsys.readouterr().out)
-    assert (result["state"], result["observed_at"], result["rows"][0]["left"]) == ("unknown", now, "unknown")
-    assert result["rows"][0]["status"] == "limit reached, resets unknown"
-    assert result["rows"][0].get("last_seen_left") is None
-
-
-@pytest.mark.integration
-def test_only_an_explicit_dated_block_outlives_rounded_exhaustion(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    account = Agent.model_validate(ACCOUNTS[1])
-    now = datetime.now(UTC)
-    reset = now + timedelta(minutes=2)
-    stored_reading(bench.home, account.id, {"observed_at": now.timestamp() - 2, "rows": [{"used": "100%", "resets": reset.strftime("%Y-%m-%d %H:%M")}]})
-    assert active_block(bench.home, account) is None
-    rows = [LimitRow(used="100%", reset_at=reset)]
-    assert save_reading(bench.home, account, rows, now.timestamp() - 1)
-    assert active_block(bench.home, account) is None
-    assert save_reading(bench.home, account, rows, now.timestamp(), blocked_until=reset)
-    assert active_block(bench.home, account, now=reset.timestamp() - 0.000001) == reset
-    assert active_block(bench.home, account, now=reset.timestamp()) is None
-    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--json"]) == 0
-    [result] = json.loads(capsys.readouterr().out)
-    assert result["reset_at"] == reset.isoformat().replace("+00:00", "Z")
-    assert result["rows"][0]["left"] == "unknown"
+    first = check_account(bench.home, agent, guest_probe=throttled)
+    assert (first.reason, first.state, first.observed_at) == ("check throttled", "unknown", None)
+    assert retry_deadline(bench.home, agent) == retry_at
+    # While the server's time has not passed, the next check is refused without asking.
+    assert check_account(bench.home, agent, guest_probe=lambda _deadline: measurement("10%")).reason == "check throttled"
+    assert [path.parent.name for path in (bench.home / ".legion/temp/limits").rglob("*") if path.is_file()] == ["retry"]
 
 
 @pytest.mark.integration
@@ -801,7 +657,7 @@ def test_bare_limits_reads_all_subscription_accounts(bench: Bench, capfd: pytest
     assert "unknown" in captured.out
     assert all(account["id"] in captured.out for account in ACCOUNTS)
     assert "Checking limits for codex-a" in captured.err
-    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az", "git")] == [1, 1, 1, 0, 0]
+    assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az", "git")] == [0, 1, 1, 0, 0]
 
 
 @pytest.mark.integration
@@ -856,21 +712,18 @@ def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path
 
 
 @pytest.mark.integration
-def test_account_rename_moves_its_saved_limits_reading(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+def test_account_rename_keeps_no_reading_to_move(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
-    bench.metadata("claude", claude_usage_replies(time.time() - 60))
-    before = explicit_limits(bench, capsys, "claude-a")
+    bench.metadata("codex", codex_replies({"result": {"rateLimits": {"primary": {"usedPercent": 69}}}}))
+    assert explicit_limits(bench, capsys, "codex-a")["rows"][0]["left"] == "31%"
     command = ["--home", str(bench.home)]
-    assert run([*command, "account", "rename", "--id", "claude-a", "--new-id", "claude-b"]) == 0
+    assert run([*command, "account", "rename", "--id", "codex-a", "--new-id", "codex-b"]) == 0
     capsys.readouterr()
-    bench.metadata("claude", {"initialize": CLAUDE_ACCOUNT, "get_usage": {"subtype": "error", "error": "unsupported"}})
-    after = explicit_limits(bench, capsys, "claude-b")
-    assert after["observed_at"] == before["observed_at"]
-    assert after["rows"][0]["last_seen_left"] == "31%"
-    calls = bench.calls("claude")
-    assert len(calls) == 2
-    expected = resolve_directory(bench.config("claude-a"))
-    assert all(same_path(resolve_directory(Path(call["config"]["CLAUDE_CONFIG_DIR"])), expected) for call in calls)
+    bench.metadata("codex", codex_replies({"error": {"code": -32000}}))
+    after = explicit_limits(bench, capsys, "codex-b")
+    assert (after["state"], after["observed_at"], after["rows"][0]["left"]) == ("unknown", None, "unknown")
+    assert len(bench.calls("codex")) == 2
+    assert not (bench.home / ".legion/temp/limits").exists()
 
 
 def member_run(bench: Bench, tool: str, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -887,20 +740,19 @@ def member_run(bench: Bench, tool: str, *arguments: str) -> subprocess.Completed
 
 
 @pytest.mark.integration
-def test_codex_member_caches_only_its_session(bench: Bench) -> None:
+def test_codex_member_saves_no_limits(bench: Bench) -> None:
     write_settings(bench.home, ACCOUNTS)
     bench.fake(CODEX_SESSION=str(FIXTURES / "codex-session.jsonl"), SESSION_ID=SESSION_ID, CONCURRENT="1")
     result = member_run(bench, "codex", "exec", "-")
     assert result.returncode == 0, result.stderr
-    reading = snapshot(bench.home, Agent.model_validate(ACCOUNTS[1]))
-    assert [row.left for row in reading.rows] == ["88%", "60%"]
+    assert not (bench.home / ".legion/temp/limits").exists()
     assert [call["arguments"] for call in bench.calls("codex")] == [["exec", "-"]]
     assert bench.calls("git") == []
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("unified_windows", [True, False], ids=["unified-windows", "single-window"])
-def test_claude_member_stream_leaves_readable_fallback_and_limits(bench: Bench, tmp_path: Path, unified_windows: bool) -> None:
+def test_claude_member_stream_leaves_readable_fallback_and_saves_no_limits(bench: Bench, tmp_path: Path, unified_windows: bool) -> None:
     write_settings(bench.home, ACCOUNTS)
     stream = tmp_path / "stream.jsonl"
     session = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -915,7 +767,7 @@ def test_claude_member_stream_leaves_readable_fallback_and_limits(bench: Bench, 
     assert result.returncode == 0, result.stderr
     assert result.stdout == "# Finished\n\nChecked the changes ✓.\n"
     assert f"legion: session id {session}" in result.stderr
-    assert snapshot(bench.home, Agent.model_validate(ACCOUNTS[0])).rows[0].left == "31%"
+    assert not (bench.home / ".legion/temp/limits").exists()
     assert len(bench.calls("claude")) == 1
 
 
@@ -956,28 +808,6 @@ def test_limits_takes_at_most_one_named_account_and_no_other_flags(bench: Bench,
     assert bench.calls("claude") == []
 
 
-# A line whose shape does not match is skipped like unreadable JSON; the last readable event still counts.
-def test_claude_skips_an_event_of_the_wrong_shape() -> None:
-    good = (FIXTURES / "claude-stream.jsonl").read_text(encoding="utf-8")
-    wrong = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": "high", "resetsAt": "tomorrow"}}}})
-    stream = claude.ClaudeStream()
-    stream.read((good + wrong + "\n").encode("utf-8").splitlines())
-    assert stream.reading is not None
-    assert [(row.window, row.used) for row in stream.reading[0]] == [("five_hour", "69%"), ("seven_day", "55%")]
-    invalid = claude.ClaudeStream()
-    invalid.read([wrong.encode("utf-8")])
-    assert invalid.reading is None
-
-
-def test_codex_skips_limits_of_the_wrong_shape(tmp_path: Path) -> None:
-    started = datetime.now(UTC)
-    path = codex_session(tmp_path)
-    metadata = path.read_text(encoding="utf-8").splitlines()[0]
-    wrong = json.dumps({"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": "lots", "resets_at": "soon"}}}})
-    path.write_text(metadata + "\n" + wrong + "\n", encoding="utf-8")
-    assert codex.member_reading(tmp_path, SESSION_ID, started) is None
-
-
 REMOTE_ACCOUNTS = [{"id": "claude-remote", "tool": "claude", "worker": "build-box"}, {"id": "claude-second", "tool": "claude", "worker": "build-box"}]
 
 
@@ -987,43 +817,51 @@ def write_remote_settings(home: Path, identity: str) -> None:
     file.write_text(json.dumps({"schemaVersion": 1, "agents": REMOTE_ACCOUNTS, "channels": [], "workers": [{"id": "build-box", "identity": identity}]}), encoding="utf-8")
 
 
-def test_remote_limits_evidence_belongs_to_the_worker_identity_the_account_and_the_tool(bench: Bench) -> None:
+def test_remote_backoff_belongs_to_the_worker_identity_the_account_and_the_tool(bench: Bench) -> None:
     first, second = (Agent.model_validate(account) for account in REMOTE_ACCOUNTS)
     write_remote_settings(bench.home, "a" * 32)
-    first_reset = datetime.now(UTC) + timedelta(hours=1)
-    assert record_hit(bench.home, first, time.time(), first_reset)
-    assert active_block(bench.home, first) == first_reset
-    # Another account on the same worker has no evidence of its own yet.
-    assert active_block(bench.home, second) is None
-    # An alias pointed at another machine starts clean, and its evidence never replaces the first machine's.
+    first_retry = time.time() + 3600
+    save_retry_deadline(bench.home, first, first_retry, worker_identity="a" * 32)
+    assert retry_deadline(bench.home, first) == first_retry
+    # Another account on the same worker has no backoff of its own yet.
+    assert retry_deadline(bench.home, second) is None
+    # An alias pointed at another machine starts clean, and its backoff never replaces the first machine's.
     write_remote_settings(bench.home, "b" * 32)
-    assert active_block(bench.home, first) is None
-    other_reset = datetime.now(UTC) + timedelta(hours=3)
-    assert record_hit(bench.home, first, time.time(), other_reset)
-    assert active_block(bench.home, first) == other_reset
+    assert retry_deadline(bench.home, first) is None
+    other_retry = time.time() + 7200
+    save_retry_deadline(bench.home, first, other_retry, worker_identity="b" * 32)
+    assert retry_deadline(bench.home, first) == other_retry
     write_remote_settings(bench.home, "a" * 32)
-    assert active_block(bench.home, first) == first_reset
+    assert retry_deadline(bench.home, first) == first_retry
 
 
-def test_a_local_reading_saved_before_workers_existed_stays_valid(bench: Bench) -> None:
+def test_a_local_backoff_keeps_the_binding_it_had_before_workers_existed(bench: Bench) -> None:
     write_settings(bench.home, ACCOUNTS)
     agent = Agent.model_validate(ACCOUNTS[1])
     folder = os.path.normcase(str(resolve_directory(home_path(agent.config_dir, bench.home))))
     # The binding as it was computed before the worker field existed.
     old = json.dumps({"tool": "codex", "config_dir": folder, "command": None, "provider": None, "guest": None}, separators=(",", ":"), ensure_ascii=False)
     binding = hashlib.sha256(old.encode()).hexdigest()
-    reset = datetime.now(UTC) + timedelta(hours=1)
-    stored_reading(bench.home, "codex-a", {"observed_at": time.time(), "rows": [], "binding": binding, "block": {"observed_at": time.time(), "reset_at": reset.isoformat()}})
-    assert active_block(bench.home, agent) == reset
+    retry_at = time.time() + 3600
+    path = bench.home / ".legion/temp/limits/retry" / binding
+    path.parent.mkdir(parents=True)
+    path.write_text(str(retry_at), encoding="ascii")
+    assert retry_deadline(bench.home, agent) == retry_at
 
 
-@pytest.mark.parametrize(("reason", "expected"), [(None, "worker unreachable"), ("check failed", "check failed")])
-def test_a_remote_account_without_a_probe_returns_saved_evidence_with_the_callers_reason(bench: Bench, reason: Any, expected: str) -> None:
+def test_a_remote_account_without_a_probe_is_unknown(bench: Bench) -> None:
     agent = Agent.model_validate(REMOTE_ACCOUNTS[0])
     write_remote_settings(bench.home, "a" * 32)
-    reset = datetime.now(UTC) + timedelta(hours=1)
-    assert record_hit(bench.home, agent, time.time(), reset)
-    result = check_account(bench.home, agent, unavailable=reason)
-    assert result.reason == expected
-    assert result.reset_at == reset
+    result = check_account(bench.home, agent)
+    assert (result.state, result.reason, result.reset_at) == ("unknown", "worker unreachable", None)
     assert not list(bench.logs.iterdir())
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("cleanup", ["hang", {"error": {"code": -32000}}])
+def test_copilot_keeps_a_reading_when_session_cleanup_fails(bench: Bench, cleanup: object) -> None:
+    quota = copilot_quota("weekly", budgetMetadata={"entitlement": 100, "remainingPercentage": 42})
+    bench.metadata("copilot", copilot_replies([quota]) | {"session.delete": cleanup})
+    reading = direct_probe(bench, 2)
+    assert [(row.window, row.left) for row in reading.rows] == [("weekly", "42%")]
+    assert bench.requests("copilot")[-1]["method"] == "session.delete"

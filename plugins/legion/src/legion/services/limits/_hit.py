@@ -1,9 +1,7 @@
-# Recognize a limit hit in the stream a member prints, and record it the moment it is seen.
+# Recognize a limit hit in the stream a member prints and report it to the run the moment it is seen.
 
 import re
-import sys
-import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import (
@@ -14,11 +12,18 @@ from datetime import (
     tzinfo,
 )
 from datetime import time as clock_time
-from pathlib import Path
+
+from typing import IO, Optional
+
+from pydantic import (
+    BaseModel,
+    Field,
+    FiniteFloat,
+    ValidationError,
+)
 
 from legion.core._settings_models import Agent
 from legion.services.limits._models import limit_reached_line
-from legion.services.limits._readings import record_hit
 
 CODEX_HIT = re.compile(r"ERROR: You've hit your usage limit\.")
 CODEX_RETRY = re.compile(r"try again at (?:([A-Za-z]{3}) (\d{1,2})(?:st|nd|rd|th)?, (\d{4}) )?(\d{1,2}):(\d\d) ?([AP]M)\.?\s*$", re.IGNORECASE)
@@ -44,6 +49,59 @@ def epoch_reset(seconds: float) -> datetime | None:
 def claude_result_hit(text: str) -> Hit | None:
     found = CLAUDE_HIT.fullmatch(text.strip())
     return Hit(epoch_reset(int(found[1]))) if found else None
+
+
+class UnifiedWindow(BaseModel):
+    resets_at: Optional[FiniteFloat] = Field(default=None, alias="resetsAt")
+    status: Optional[str] = None
+
+
+class RateLimitInfo(UnifiedWindow):
+    unified_windows: Optional[dict[str, UnifiedWindow]] = Field(default=None, alias="unifiedWindows")
+
+
+class StreamMessage(BaseModel):
+    type: str
+    rate_limit_info: RateLimitInfo | None = None
+    session_id: str | None = None
+    result: str | None = None
+    is_error: bool = False
+    errors: list[str] | None = None
+
+
+class ClaudeStream:
+    def __init__(self, on_hit: Callable[[Hit], None] | None = None) -> None:
+        self.on_hit = on_hit
+        self.result: str | None = None
+        self.session_id: str | None = None
+
+    def read(self, stream: Iterable[bytes], sink: IO[bytes] | None = None) -> None:
+        for line in stream:
+            try:
+                message = StreamMessage.model_validate_json(line)
+            except ValidationError:
+                if sink is not None and not line.lstrip().startswith(b"{"):
+                    sink.write(line)
+                    sink.flush()
+                continue
+            if message.type == "rate_limit_event" and (info := message.rate_limit_info):
+                if self.on_hit is not None and (hit := _rejected_window(info)):
+                    self.on_hit(hit)
+            elif message.type in ("system", "result"):
+                self.session_id = message.session_id or self.session_id
+                if message.type == "result":
+                    self.result = message.result or "\n".join(message.errors or [])
+                    if self.on_hit is not None and message.is_error and (hit := claude_result_hit(self.result)):
+                        self.on_hit(hit)
+
+
+# A rejected window is a hit that does not end the work by itself.
+def _rejected_window(info: RateLimitInfo) -> Hit | None:
+    rejected = [window for window in (*(info.unified_windows or {}).values(), info) if window.status == "rejected"]
+    if not rejected:
+        return None
+    resets = [reset for window in rejected if window.resets_at and (reset := epoch_reset(window.resets_at))]
+    return Hit(max(resets, default=None), terminal=False)
 
 
 # The next time the clock shows this time in the emitting process's zone (None: the local zone), or that time on the stated day.
@@ -87,8 +145,8 @@ def stderr_hit(tool: str, line: str, now: datetime, zone: tzinfo | None) -> Hit 
 
 
 class HitWatch:
-    def __init__(self, home: Path, agent: Agent, on_hit: Callable[[str, bool], None] | None, *, zone: tzinfo | None = None) -> None:
-        self.home, self.agent, self.on_hit, self.zone = home, agent, on_hit, zone
+    def __init__(self, agent: Agent, on_hit: Callable[[str, bool], None] | None, *, zone: tzinfo | None = None) -> None:
+        self.agent, self.on_hit, self.zone = agent, on_hit, zone
         self.candidate: Hit | None = None
 
     # Codex prints quoted text and command output on stderr too, so its line counts only if it is the last one
@@ -108,9 +166,7 @@ class HitWatch:
             self.seen(self.candidate)
             self.candidate = None
 
-    # The account reading is written first; a failed write is shown and the run still gets its line.
+    # The hit stays a run event; the reset is a suggested time to check again, and a later dispatch checks live.
     def seen(self, hit: Hit) -> None:
-        if not record_hit(self.home, self.agent, time.time(), hit.reset_at):
-            print(f"legion: could not record the limit hit on {self.agent.id}", file=sys.stderr, flush=True)
         if self.on_hit is not None:
             self.on_hit(limit_reached_line(self.agent.id, hit.reset_at), hit.terminal)

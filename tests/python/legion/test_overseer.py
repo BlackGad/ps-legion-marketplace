@@ -1820,7 +1820,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
             assert "LEGION_ROLE" not in os.environ
             session.setenv("PATH", str(bin_folder))
             assert run(["--home", str(home), "limits", "--id", agent.id]) == 0
-            assert [log.name for log in log_folder.iterdir()] == [f"{tool}.jsonl"]
+            assert [log.name for log in log_folder.iterdir()] == ([] if tool == "claude" else [f"{tool}.jsonl"])
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", account)
@@ -1836,7 +1836,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     with monkeypatch.context() as shell:
         shell.setenv("PATH", str(bin_folder))
         assert run(["--home", str(home), "limits"]) == 0
-    assert {log.name for log in log_folder.iterdir()} == {f"{account.tool}.jsonl" for account in settings.agents}
+    assert {log.name for log in log_folder.iterdir()} == {"codex.jsonl", "copilot.jsonl"}
     assert dict(os.environ) == before
 
 

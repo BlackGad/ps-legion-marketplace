@@ -53,7 +53,6 @@ from legion.services.dispatch._contained_engine import (
 )
 from legion.services.dispatch._security import SecurityError
 from legion.services.limits.limit_probes import (
-    ARGUMENTS,
     CLEANUP_SECONDS,
     Measurement,
     probe_environment,
@@ -131,7 +130,6 @@ class Guest:
             self.paths.token,
             str(cutoff),
             GUEST_TOOLS[tool],
-            *ARGUMENTS[tool],
         )
         return probe_stdio(tool, command, self.owner.environment(), self.exchange.root, deadline, wait_for_exit=True)
 

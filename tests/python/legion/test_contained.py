@@ -51,8 +51,7 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._security import SecurityError
 from legion.services.installation import _uv_tool
-from legion.services.limits import limit_reached_line, record_hit
-from legion.services.limits._readings import last_reading
+from legion.services.limits import limit_reached_line
 
 if sys.platform == "win32":
     import _winapi
@@ -504,24 +503,14 @@ def test_contained_dispatch_runs_preflight_and_records_level_image_and_folder(di
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
 
 
-def test_contained_refuses_a_stored_guest_block_before_reservation(dispatch: DispatchBench, containers: Containers) -> None:
+@pytest.mark.parametrize(("limit_id", "model"), [("codex", None), ("chosen-model", "chosen-model")])
+def test_contained_checks_the_verified_guest_before_its_member_command(dispatch: DispatchBench, containers: Containers, limit_id: str, model: str | None) -> None:
     agent = configure_guest(dispatch, tool="codex")
     reset = datetime.now(UTC) + timedelta(hours=1)
-    assert record_hit(dispatch.home, agent, time.time(), reset)
-    dispatch.refuse("boxed", limit_reached_line(agent.id, reset), account=agent.id)
-    assert not _home.dispatch_journal(dispatch.home).exists()
-    assert not list(dispatch.temp.glob("boxed*"))
-    assert not any(call[:2] == ["devcontainer", "up"] for call in containers.calls())
-    assert not (dispatch.home.parent / "probe/calls").exists()
-
-
-def test_contained_checks_the_verified_guest_before_its_member_command(dispatch: DispatchBench, containers: Containers) -> None:
-    agent = configure_guest(dispatch, tool="codex")
-    reset = datetime.now(UTC) + timedelta(hours=1)
-    codex_metadata(containers.state / "probe.json", 100, reset)
-    receipt = dispatch.start("boxed", account=agent.id)
+    codex_metadata(containers.state / "probe.json", 100, reset, limit_id=limit_id)
+    receipt = dispatch.start("boxed", account=agent.id, model=model)
     assert receipt["guest_check_pending"] is True
-    assert receipt["limits"]["state"] == "unknown"
+    assert receipt["limits"] is None
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     line = limit_reached_line(agent.id, reset)
     assert result.returncode == 1, result.stdout
@@ -542,7 +531,7 @@ def test_contained_checks_the_verified_guest_before_its_member_command(dispatch:
     assert not any("bundle" in call for call in calls)
     assert not list(containers.state.glob("*.container"))
     assert not list(dispatch.temp.glob("contained-*"))
-    assert dispatch.start("boxed", account=agent.id)["guest_check_pending"] is True
+    assert dispatch.start("boxed", account=agent.id, model=model)["guest_check_pending"] is True
 
 
 def test_explicit_guest_limits_do_not_use_a_busy_stopped_or_unverified_container(dispatch: DispatchBench, containers: Containers) -> None:
@@ -1147,7 +1136,7 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    agent = configure_guest(dispatch, tool="codex")
+    configure_guest(dispatch, tool="codex")
     git(dispatch.worktree, "switch", "--detach")
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
     options = {"mode": "review", "commit": commit, "account": "codex-g"}
@@ -1167,9 +1156,7 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     container = member["container"]
     assert "CODEX_HOME=/member/account" in member["argv"]
     assert {mount["Destination"]: mount["RW"] for mount in member["mounts"]} == {"/member/account": True}
-    reading = last_reading(dispatch.home, agent)
-    assert reading is not None
-    assert reading.rows[0].used == "12%"
+    assert not (dispatch.home / ".legion/temp/limits").exists()
     source.write_bytes(b"next turn")
     second_brief = dispatch.temp / "second-brief.md"
     second_brief.write_bytes(b"Read review.txt in LEGION_INBOX.")
@@ -1612,3 +1599,64 @@ def test_host_launch_of_a_guest_account_is_refused(dispatch: DispatchBench) -> N
     configure_guest(dispatch, level=None)
     with pytest.raises(LauncherError, match="Contained members only"):
         run_account_result("claude-g", [], dispatch.home)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_contained_guest_runs_its_packaged_reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+    image = tmp_path / "image"
+    _, files = _contained._image_inputs(PLUGIN_ROOT / "containment", None)
+    for bundled_tool in ("claude", "codex", "copilot"):
+        assert f"skills/legion-{bundled_tool}/limits.py" in files
+    for name, content in files.items():
+        if name == "guest.py":
+            path = image / name
+        elif name.startswith("legion/"):
+            path = image / "plugin/src" / name
+        elif name.startswith("skills/") and name.endswith("/limits.py"):
+            path = image / "plugin" / name
+        else:
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    account = tmp_path / "account"
+    account.mkdir()
+    (account / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"guest-fixture","expiresAt":1}}', encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(account))
+    driver = """import json, os, runpy, sys, subprocess
+from time import time
+
+def check_argv(event, args):
+    if event in ("subprocess.Popen", "os.exec"):
+        assert "guest-fixture" not in repr(args[1])
+
+sys.addaudithook(check_argv)
+if sys.platform == "darwin":
+    def keychain_miss(words, **kwargs):
+        assert "guest-fixture" not in repr(words)
+        return subprocess.CompletedProcess(words, 44)
+    subprocess.run = keychain_miss
+
+def exec_probe(program, words):
+    assert program == "/usr/bin/timeout"
+    assert words[:2] == ["timeout", "--signal=KILL"]
+    assert 0 < float(words[2].removesuffix("s")) <= 5
+    if words[3] == sys.executable:
+        assert words[4] == "-I"
+        runpy.run_path(words[5], run_name="__main__")
+    else:
+        print(json.dumps(words[3:]))
+
+os.execv = exec_probe
+
+sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + 5), "/usr/local/bin/" + sys.argv[2]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+    result = subprocess.run([sys.executable, "-I", "-S", "-c", driver, str(image / "guest.py"), tool], capture_output=True, timeout=10, check=False)
+    assert result.returncode == 0, result.stderr
+    reply = json.loads(result.stdout)
+    if tool == "claude":
+        assert reply == {"error": "account login expired"}
+    else:
+        assert reply == ["/usr/local/bin/codex", "app-server", "--listen", "stdio://"]
+    assert result.stderr == b""

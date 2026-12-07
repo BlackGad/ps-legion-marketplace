@@ -8,7 +8,7 @@ Pass `model` to `dispatch` only as [model tiers](../../legion-overseer/reference
 
 For SSH runs, the fallback holds the collected tail of the member's stdout.
 
-The member stream can supply saved quota readings. A rejected window event can record a hit while the member continues. A recognized terminal quota error fails the run. Follow the [limit hit guidance](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) when wait reports the hit.
+Legion saves no quota from a run. A rejected window event in the member stream shows as a hit on the run while the member continues. A recognized terminal quota error fails the run. Follow the [limit hit guidance](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) when wait reports the hit.
 
 For the Judge, read-only reviews and reviewer follow-ups, dispatch with `mode` `review` from the frozen detached worktree with the read-only brief. The reviewer may run repository gates there and writes its report under ignored scratch. The brief governs reviewer conduct. The overseer verifies the checkout after the run using the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route).
 

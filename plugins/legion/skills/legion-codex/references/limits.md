@@ -1,3 +1,3 @@
 # Codex CLI limits
 
-Use the [named limits check](../../legion-overseer/references/read-tools.md#account-limits). For a Codex subscription it calls `account/rateLimits/read` through app-server. It reports the quota buckets and their primary and secondary windows when supplied. API-key login or an unsupported client leaves current quota unknown.
+For a Codex subscription, this skill’s `limits.py` calls `account/rateLimits/read` through app-server. It reports the buckets and primary and secondary windows from that check. An exhausted model window with a known future reset blocks only a dispatch whose model ID exactly matches its scope. API-key login or an unsupported client leaves current quota unknown. [Named limits check](../../legion-overseer/references/read-tools.md#account-limits)

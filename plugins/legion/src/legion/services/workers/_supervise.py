@@ -25,8 +25,7 @@ from legion.core._settings_models import Agent
 from legion.services.accounts import _accounts, _launchers
 from legion.services.accounts._account_command import reported_session_id, valid_session_id
 from legion.services.dispatch._contained_git import git_command, result_bundle_args
-from legion.services.limits._hit import Hit, stderr_hit
-from legion.services.limits.limit_probes.claude import ClaudeStream
+from legion.services.limits._hit import ClaudeStream, Hit, stderr_hit
 from legion.services.workers import _lifetime
 
 STAGED = "staged"

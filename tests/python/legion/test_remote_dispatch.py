@@ -45,27 +45,70 @@ TOKEN = "b" * 32
 HOST_LAUNCH = "c" * 32
 SESSION = "13131313-1313-1313-1313-131313131313"
 
-WORKER_CLI = "import sys\nsys.path.pop(0)\nfrom legion.cli import main\nmain()\n"
-MEMBER = """
-import json, os, subprocess, sys, time
+WORKER_READER = """
+import http.client, json, os, runpy, subprocess, sys, time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-if '--no-session-persistence' in sys.argv:
-    home = Path(os.environ['CLAUDE_CONFIG_DIR'])
-    if (home / 'hold-probe').exists():
-        (home / 'probing').touch()
-        while (home / 'hold-probe').exists():
-            time.sleep(0.01)
-    for line in sys.stdin:
-        request = json.loads(line)
-        if request['request_id'] == 'initialize':
-            response = {'account': {'email': 'fixture@example.invalid', 'subscriptionType': 'pro'}}
-        else:
-            response = {'cached': False, 'five_hour': {'utilization': 100 if (home / 'blocked').exists() else 40,
-                                                        'resets_at': time.time() + 3600}}
-        print(json.dumps({'type': 'control_response', 'response': {'subtype': 'success',
-                         'request_id': request['request_id'], 'response': response}}), flush=True)
-    sys.exit(0)
+class UsageEndpoint:
+    status = 200
+    def __init__(self, host, **kwargs):
+        assert host == 'api.anthropic.com'
+        self.folder = Path(os.environ['CLAUDE_CONFIG_DIR'])
+    def request(self, method, path, *, headers):
+        assert method == 'GET' and path == '/api/oauth/usage?skip_spend=1'
+        assert headers['Authorization'] == 'Bearer worker-fixture'
+    def getresponse(self):
+        if (self.folder / 'offline').exists():
+            raise OSError('private diagnostic')
+        if (self.folder / 'unauthorized').exists():
+            self.status = 401
+        if (self.folder / 'hold-probe').exists():
+            (self.folder / 'probing').touch()
+            while (self.folder / 'hold-probe').exists():
+                time.sleep(0.01)
+        return self
+    def read(self, size):
+        if (self.folder / 'null-windows').exists():
+            return b'{"five_hour":null,"seven_day":null}'
+        reset = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+        used = 100 if (self.folder / 'blocked').exists() else 40
+        return json.dumps({
+            'five_hour': {'utilization': used, 'resets_at': reset},
+            'limits': [{'kind': 'session', 'model': 'claude-sonnet', 'percent': 100, 'resets_at': reset}],
+        }).encode()[:size]
+    def close(self):
+        pass
+
+def check_process_argv(event, args):
+    if event in ('subprocess.Popen', 'os.exec'):
+        assert 'worker-fixture' not in repr(args[1])
+
+sys.addaudithook(check_process_argv)
+http.client.HTTPSConnection = UsageEndpoint
+if sys.platform == 'darwin':
+    # This fixture tests the credentials file fallback with SSH's isolated home.
+    run = subprocess.run
+    def run_without_keychain(words, **kwargs):
+        if words[0] == '/usr/bin/security':
+            return subprocess.CompletedProcess(words, 44)
+        return run(words, **kwargs)
+    subprocess.run = run_without_keychain
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+WORKER_CLI = """
+import sys
+from pathlib import Path
+sys.path.pop(0)
+from legion.core._skill_limits import load_limits
+reader = load_limits("claude")
+reader.ARGUMENTS = ("-I", str(Path("reader.py").resolve()), reader.__file__)
+from legion.cli import main
+main()
+"""
+MEMBER = """
+import os, subprocess, sys, time
+from pathlib import Path
 
 root = Path(os.environ['LEGION_TASK']).parent
 attachment = Path(os.environ['LEGION_INBOX'], 'attachment.txt')
@@ -135,7 +178,7 @@ class Bench:
     def verbs(self) -> list[str]:
         return [call[call.index("--") + 4] for call in self.workers.remote_calls()]
 
-    def reserve(self, *args: str) -> None:
+    def reserve(self, *args: str, model: str | None = None) -> None:
         worktree = self.home / "wt"
         target = _contained_git.capture(worktree)
         attachment = self.home / "attachment.txt"
@@ -143,6 +186,7 @@ class Bench:
         with _attachments.stage(self.home, self.home / "repo", worktree, [attachment]) as snapshot:
             assert reserve(
                 self.home,
+                model=model,
                 launch_id=HOST_LAUNCH,
                 streams=_exchange.stream_destinations(str(worktree / ".legion/temp/report.md.log")),
                 launch={
@@ -204,10 +248,13 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
 
     workers = Workers(tmp_path)
     worker_home = workers.add(WORKER, legion=WORKER_CLI, path=(Path(git).parent,))
+    (worker_home / "reader.py").write_text(WORKER_READER, encoding="utf-8")
     worker_root = _home.run_folder(worker_home) / "remote"
     worker_root.mkdir(parents=True)
     (worker_root / "identity").write_bytes(f"{IDENTITY}\n".encode("ascii"))
-    (worker_home / ".legion/agents" / ACCOUNT).mkdir(parents=True)
+    account = worker_home / ".legion/agents" / ACCOUNT
+    account.mkdir(parents=True)
+    (account / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"worker-fixture"}}', encoding="utf-8")
     for root, placement in [(home, {"worker": WORKER}), (worker_home, {"configDir": f"~/.legion/agents/{ACCOUNT}"})]:
         settings = _home.settings_path(root)
         settings.parent.mkdir(parents=True, exist_ok=True)
@@ -240,12 +287,13 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.integration
-def test_cli_and_mcp_limits_probe_the_worker_and_keep_saved_evidence(bench: Bench) -> None:
+def test_cli_and_mcp_limits_probe_the_worker_and_keep_no_saved_evidence(bench: Bench) -> None:
     result = bench.cli("limits", "--json", "--id", ACCOUNT, "--id", ACCOUNT)
     assert result.exit_code == 0, result.output
     first, repeat = json.loads(result.stdout)
     assert first == repeat
     assert first["rows"][0]["left"] == "60%"
+    assert "worker-fixture" not in result.output
     assert bench.verbs() == ["probe"]
 
     connection = Connection(bench.home)
@@ -263,8 +311,30 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_saved_evidence(bench: Benc
     assert result.exit_code == 0, result.output
     (offline,) = json.loads(result.stdout)
     assert offline["reason"] == "worker unreachable"
-    assert offline["rows"][0]["last_seen_left"] == "60%"
+    assert (offline["state"], offline["observed_at"], offline["rows"][0]["left"]) == ("unknown", None, "unknown")
     assert bench.verbs() == ["probe", "probe", "probe"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("signal", "reason"),
+    [("expired", "account login expired"), ("unauthorized", "check unauthorized"), ("offline", "check offline"), ("null-windows", "no limit readout")],
+)
+def test_worker_reports_current_claude_failure_or_empty_windows(bench: Bench, signal: str, reason: str) -> None:
+    account = bench.worker_home / ".legion/agents" / ACCOUNT
+    if signal == "expired":
+        auth = {"claudeAiOauth": {"accessToken": "worker-fixture", "expiresAt": 1}}
+        (account / ".credentials.json").write_text(json.dumps(auth), encoding="utf-8")
+    else:
+        (account / signal).touch()
+    result = bench.cli("limits", "--json", "--id", ACCOUNT)
+    assert result.exit_code == 0, result.output
+    (reading,) = json.loads(result.stdout)
+    assert (reading["state"], reading["reason"]) == ("unknown", reason)
+    assert [(row["window"], row["left"]) for row in reading["rows"]] == [("-", "unknown")]
+    assert "worker-fixture" not in result.output
+    assert "private diagnostic" not in result.output
+    assert bench.verbs() == ["probe"]
 
     config = bench.home / ".legion/agents/local"
     config.mkdir(parents=True)
@@ -277,13 +347,14 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_saved_evidence(bench: Benc
     result = bench.cli("limits", "--json", "--id", "local")
     assert result.exit_code == 0, result.output
     (local,) = json.loads(result.stdout)
-    assert local["rows"][0]["left"] == "60%"
+    assert local["reason"] == "account identity unavailable"
+    assert local["rows"][0]["left"] == "unknown"
     assert bench.workers.calls() == calls
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("blocked", [False, True], ids=["available", "blocked"])
-def test_limits_discards_a_reading_for_a_replaced_worker(bench: Bench, blocked: bool) -> None:
+def test_limits_of_a_replaced_worker_is_unknown(bench: Bench, blocked: bool) -> None:
     account = bench.worker_home / ".legion/agents" / ACCOUNT
     if blocked:
         (account / "blocked").touch()
@@ -403,15 +474,11 @@ def test_admission_refuses_an_existing_remote_stream_tail(bench: Bench, suffix: 
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("cache_writable", [True, False], ids=["saved", "unsaved"])
-def test_limit_probe_blocks_before_staging(bench: Bench, cache_writable: bool) -> None:
-    (bench.worker_home / ".legion/agents" / ACCOUNT / "blocked").touch()
-    bench.reserve()
-    if not cache_writable:
-        # A file where the cache directory should be prevents saving without affecting the journal.
-        cache = bench.home / ".legion/temp/limits"
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.touch()
+@pytest.mark.parametrize("model", [None, "claude-sonnet"])
+def test_limit_probe_blocks_before_staging(bench: Bench, model: str | None) -> None:
+    if model is None:
+        (bench.worker_home / ".legion/agents" / ACCOUNT / "blocked").touch()
+    bench.reserve(model=model)
     assert run_dispatch(bench.home, ID) == 1
     assert bench.verbs() == ["probe"]
     assert "limit reached on claude-a" in bench.row()["reason"]

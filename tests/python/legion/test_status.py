@@ -32,22 +32,19 @@ REQUIRED = ("configuration/project.json", "configuration/workflow.md", "scripts/
 
 
 @pytest.mark.integration
-def test_status_shows_a_stale_limits_snapshot_without_private_fields(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+def test_status_shows_no_saved_quota_even_when_a_reading_file_exists(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = parity_home
-    observed = time.time() - 28800
     path = home / ".legion/temp/limits/codex-a.json"
-    write(path, json.dumps({"observed_at": observed, "rows": [{"window": "private path", "used": "50%", "status": "private diagnostic", "resets": "private reset"}]}))
+    write(path, json.dumps({"observed_at": time.time(), "rows": [{"window": "5h", "used": "50%"}]}))
     before = path.read_bytes()
     args = ["--home", str(home), "status"]
     assert run(args) == 0
-    assert "unknown · last seen 50% left, 8 h ago" in capsys.readouterr().out
-    assert run([*args, "--json"]) == 0
     output = capsys.readouterr().out
-    assert all(value not in output for value in ("private path", "private diagnostic", "private reset"))
-    [account] = [row for row in json.loads(output)["accounts"] if row["id"] == "codex-a"]
-    reading = account["limits"]
-    assert (reading["state"], reading["observed_at"]) == ("historical", observed)
-    assert (reading["rows"][0]["left"], reading["rows"][0]["last_seen_left"]) == ("unknown", "50%")
+    assert "limits" not in output
+    assert "left" not in output
+    assert run([*args, "--json"]) == 0
+    [account] = [row for row in json.loads(capsys.readouterr().out)["accounts"] if row["id"] == "codex-a"]
+    assert "limits" not in account
     assert path.read_bytes() == before
 
 

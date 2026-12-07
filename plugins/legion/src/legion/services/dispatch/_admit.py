@@ -65,12 +65,11 @@ from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.toolchains import approved_toolchain
 from legion.services.limits import (
     AccountLimits,
-    account_snapshot,
-    active_block,
+    account_limits,
     check_account,
     limit_reached_line,
 )
-from legion.services.limits._models import CheckFailure
+from legion.services.limits._models import LimitSnapshot
 from legion.services.repository import _lease
 
 
@@ -114,7 +113,8 @@ class Receipt(BaseModel):
     fallback: str
     stdout: str
     log: str
-    limits: AccountLimits
+    # The live check of this admission; absent on a repeat and where the guest or worker checks.
+    limits: AccountLimits | None = None
     guest_check_pending: bool
     skip: bool
     warning: str | None = None
@@ -374,7 +374,6 @@ def _repeat(request: Request, row: _journal.Row, level: str) -> Receipt:
             "id": row["id"],
             "state": row["state"],
             "runner_pid": row["runner_pid"],
-            "limits": launch["limits"],
             "guest_check_pending": launch.get("guest_check_pending", False),
             "skip": True,
             "warning": launch.get("attachment_warning"),
@@ -457,7 +456,7 @@ def _reserve_and_spawn(
     container: _contained.Container | None,
     guest: GuestPaths | _RemoteRun | None,
     bound_account: list[str | None],
-    check_failure: CheckFailure | None,
+    limits: LimitSnapshot | None,
     snapshot: _attachments.Snapshot,
 ) -> Receipt:
     level = project.security_level or "standard"
@@ -500,16 +499,14 @@ def _reserve_and_spawn(
     if request.commit != commit:
         launch["requested_commit"] = request.commit
     launch.update(snapshot.metadata)
-    # Bind the final decision and reservation against concurrent settings and limit writes.
+    # Bind the final decision and reservation against concurrent settings writes.
     with _settings_io.writer(home):
         if selected_account(home, request.account) != agent or fingerprint(home, agent) != bound_account:
             raise _RefusalError("the account changed during admission; dispatch again")
         if remote is not None and workers.worker_identity(home, agent) != remote.identity:
             raise _RefusalError("the account changed during admission; dispatch again")
-        if reset := active_block(home, agent):
-            raise _RefusalError(limit_reached_line(agent.id, reset))
-        reading = account_snapshot(home, agent, reason=check_failure)
-        launch["limits"] = reading.model_dump(mode="json")
+        if limits is not None and limits.reset_at is not None:
+            raise _RefusalError(limit_reached_line(agent.id, limits.reset_at))
         _journal.reserve(
             home,
             request.id,
@@ -547,7 +544,7 @@ def _reserve_and_spawn(
         fallback=str(fallback),
         stdout=str(stdout),
         log=str(log),
-        limits=reading,
+        limits=account_limits(home, agent, limits) if limits is not None else None,
         guest_check_pending=guest is not None,
         skip=False,
         warning=snapshot.metadata.get("attachment_warning"),
@@ -683,7 +680,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         preflight_error: Exception | None = None
         plan, agent, session = None, None, None
         bound_account = None
-        check_failure = None
+        limits = None
         container = None
         # The level and a matching earlier request come first: an invalid project file stops a repeat as it stops a new call, and
         # a repeat never contacts a worker or starts an image build.
@@ -715,7 +712,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                     _check_worktree_identity(request)
                     _check_standard_target(home, agent)
                     _check_resume(home, request, session, bound_account, level)
-                    check_failure = check_account(home, agent).reason
+                    limits = check_account(home, agent, model=request.model)
                 elif agent.worker is None:
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
                     container = _preflight_contained(home, request, agent)
@@ -765,7 +762,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                         container,
                         guest,
                         bound_account,
-                        check_failure,
+                        limits,
                         snapshot,
                     )
     except (

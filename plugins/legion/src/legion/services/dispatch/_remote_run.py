@@ -35,7 +35,7 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._admit import _require_lease
 from legion.services.dispatch._journal import DispatchError
-from legion.services.limits import limit_reached_line, record_remote_hit
+from legion.services.limits import limit_reached_line
 from legion.services.limits.limit_probes import Measurement, ProbeError, probe_stdio
 from legion.services.repository import _lease
 from legion.services.workers._setup import _refusal
@@ -239,7 +239,6 @@ class _Outcome:
     session: str | None
     hit: bool
     reset_at: datetime | None
-    observed_at: float
 
     @property
     def succeeded(self) -> bool:
@@ -266,11 +265,11 @@ def _outcome(result: _exchange.Result) -> _Outcome:
     if type(stopped) is not bool or (code is None and not stopped) or (session is not None and not isinstance(session, str)) or (hit is not None and not isinstance(hit, str)):
         raise DispatchError("the worker result has invalid outcome fields")
     try:
-        observed = _timestamp(metadata["ended"]).timestamp()
+        _timestamp(metadata["ended"])
         reset = _timestamp(hit) if hit is not None and hit != "unknown" else None
     except (OSError, OverflowError, TypeError, ValueError):
         raise DispatchError("the worker result has invalid outcome timestamps") from None
-    return _Outcome(code, stopped, session if session and valid_session_id(session) else None, hit is not None, reset, observed)
+    return _Outcome(code, stopped, session if session and valid_session_id(session) else None, hit is not None, reset)
 
 
 def _row(home: Path, id: str) -> _journal.Row:
@@ -298,8 +297,6 @@ def _settle(home: Path, id: str, directory: Path, row: _journal.Row, *, runner_p
     def should_import(result: _exchange.Result) -> bool:
         nonlocal outcome
         outcome = _outcome(result)
-        if outcome.hit and not record_remote_hit(home, account, launch["fingerprint"], outcome.observed_at, outcome.reset_at):
-            raise CollectError(f"could not record the limit hit for dispatch {id}; collection is still pending")
         return outcome.succeeded
 
     def record(_result: _exchange.Result) -> bool:
