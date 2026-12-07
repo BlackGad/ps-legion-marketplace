@@ -31,8 +31,7 @@ from legion.services.accounts._account_command import account_command, reported_
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.foundry.copilot import write_provider
-from legion.services.limits._hit import HitWatch
-from legion.services.limits.limit_probes import claude
+from legion.services.limits._hit import ClaudeStream, HitWatch
 
 
 # True when this process is in the terminal's foreground group: a Ctrl+C typed there reached the account's program too.
@@ -151,7 +150,7 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     return arguments, launch_path(home, child_env[LAUNCH_ID])
 
 
-def _finish_session(child: "subprocess.Popen[bytes]", agent: Agent, claude_stream: claude.ClaudeStream | None, watch: HitWatch | None) -> tuple[int, str | None]:
+def _finish_session(child: "subprocess.Popen[bytes]", agent: Agent, claude_stream: ClaudeStream | None, watch: HitWatch | None) -> tuple[int, str | None]:
     session: list[str] = []
     readers = _start_readers(child, session, claude_stream.read if claude_stream else None, watch)
     code = _wait(child)
@@ -233,7 +232,7 @@ def run_guest_member(
             ready.set()
         # The guest command sets its zone to UTC, so a clock the tool prints is read in UTC.
         watch = HitWatch(agent, on_hit, zone=UTC)
-        claude_stream = claude.ClaudeStream(watch.seen) if agent.tool == "claude" else None
+        claude_stream = ClaudeStream(watch.seen) if agent.tool == "claude" else None
         code, session_id = _finish_session(child, agent, claude_stream, watch)
     return LaunchResult(code, session_id, reason)
 
@@ -262,7 +261,7 @@ def run_account_result(
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     stream_json = "--output-format=stream-json" in arguments or ("--output-format", "stream-json") in pairwise(arguments)
     watch = HitWatch(agent, on_hit) if member and agent.provider is None else None
-    claude_stream = claude.ClaudeStream(watch.seen if watch else None) if member and agent.tool == "claude" and stream_json else None
+    claude_stream = ClaudeStream(watch.seen if watch else None) if member and agent.tool == "claude" and stream_json else None
     path = command.provider_file[0] if command.provider_file else None
     ready = threading.Event()
     identity: psutil.Process | None = None

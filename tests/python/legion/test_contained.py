@@ -1602,18 +1602,28 @@ def test_host_launch_of_a_guest_account_is_refused(dispatch: DispatchBench) -> N
 
 
 @pytest.mark.integration
-def test_contained_guest_checks_its_selected_claude_login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_contained_guest_runs_its_packaged_reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
     image = tmp_path / "image"
-    reader = Path("src/legion/services/limits/limit_probes/_claude_http.py")
-    staged = image / "plugin" / reader
-    staged.parent.mkdir(parents=True)
-    staged.write_bytes((PLUGIN_ROOT / reader).read_bytes())
-    (image / "guest.py").write_bytes((PLUGIN_ROOT / "containment/guest.py").read_bytes())
+    _, files = _contained._image_inputs(PLUGIN_ROOT / "containment", None)
+    for bundled_tool in ("claude", "codex", "copilot"):
+        assert f"skills/legion-{bundled_tool}/limits.py" in files
+    for name, content in files.items():
+        if name == "guest.py":
+            path = image / name
+        elif name.startswith("legion/"):
+            path = image / "plugin/src" / name
+        elif name.startswith("skills/") and name.endswith("/limits.py"):
+            path = image / "plugin" / name
+        else:
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
     account = tmp_path / "account"
     account.mkdir()
     (account / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"guest-fixture","expiresAt":1}}', encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(account))
-    driver = """import runpy, sys, subprocess
+    driver = """import json, os, runpy, sys, subprocess
 from time import time
 
 def check_argv(event, args):
@@ -1627,11 +1637,22 @@ if sys.platform == "darwin":
         return subprocess.CompletedProcess(words, 44)
     subprocess.run = keychain_miss
 
-sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + 5), "/usr/local/bin/claude"]
+if sys.argv[2] == "codex":
+    def exec_probe(program, words):
+        assert program == "/usr/bin/timeout"
+        print(json.dumps(words))
+    os.execv = exec_probe
+
+sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + 5), "/usr/local/bin/" + sys.argv[2]]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-    # Use an installed source import for the current guest's shared archive helpers.
-    result = subprocess.run([sys.executable, "-c", driver, str(image / "guest.py")], capture_output=True, timeout=10, check=False)
+    result = subprocess.run([sys.executable, "-I", "-S", "-c", driver, str(image / "guest.py"), tool], capture_output=True, timeout=10, check=False)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {"error": "account login expired"}
+    reply = json.loads(result.stdout)
+    if tool == "claude":
+        assert reply == {"error": "account login expired"}
+    else:
+        assert reply[:2] == ["timeout", "--signal=KILL"]
+        assert 0 < float(reply[2].removesuffix("s")) <= 5
+        assert reply[3:] == ["/usr/local/bin/codex", "app-server", "--listen", "stdio://"]
     assert result.stderr == b""

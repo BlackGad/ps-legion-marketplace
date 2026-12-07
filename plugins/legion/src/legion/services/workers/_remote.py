@@ -21,8 +21,8 @@ from legion.core._run import _native_command
 from legion.core._settings_models import NAME_PATTERN, Agent
 from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
-from legion.services.limits.limit_probes import ARGUMENTS, PROBE_SECONDS, probe_account_environment
-from legion.services.limits.limit_probes._claude_http import read_usage
+from legion.core._skill_limits import load_limits
+from legion.services.limits.limit_probes import PROBE_SECONDS, probe_account_environment
 from legion.services.workers import _lifetime, _supervise
 
 _OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
@@ -118,7 +118,8 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
         print("removed")
     elif verb == "probe" and agent.tool == "claude":
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
-        print(json.dumps(read_usage(str(folder), time.monotonic() + PROBE_SECONDS)))
+        reader = load_limits(agent.tool)
+        print(json.dumps(reader.read_usage(str(folder), time.monotonic() + PROBE_SECONDS)))
     else:
         tool = _accounts.get_tool(agent.tool)
         program, prefix = _launchers.command_prefix(_launchers.target(agent, tool, home))
@@ -126,7 +127,8 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
         account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)})
         if verb == "signin":
             return 0 if subprocess.run(_native_command(str(program), prefix), env=account_command.environment(), check=False).returncode == 0 else 1
-        command = _native_command(str(program), [*prefix, *ARGUMENTS[tool.id]])
+        reader = load_limits(tool.id)
+        command = _native_command(str(program), [*prefix, *reader.ARGUMENTS])
         try:
             with tempfile.TemporaryDirectory(prefix="legion-limits-") as scratch:
                 cwd = Path(scratch)

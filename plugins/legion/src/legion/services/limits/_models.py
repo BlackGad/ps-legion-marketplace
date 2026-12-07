@@ -35,7 +35,7 @@ CheckFailure = (
         "guest check unavailable",
         "worker unreachable",
     ]
-    | Annotated[str, StringConstraints(pattern=r"^check timed out during Copilot (auth|session startup|quota refresh|session cleanup|process cleanup) \([0-9]+\.[0-9]{2} s\)$")]
+    | Annotated[str, StringConstraints(pattern=r"^check timed out during Copilot (auth|session startup|quota refresh|process cleanup) \([0-9]+\.[0-9]{2} s\)$")]
 )
 
 

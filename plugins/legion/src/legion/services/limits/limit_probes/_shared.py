@@ -1,0 +1,195 @@
+import math
+import subprocess
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path, PurePath
+
+from legion.core._retry_after import retry_after_time
+from legion.core._skill_limits import load_limits
+from legion.services.accounts._account_command import AccountCommand
+from legion.services.limits._hit import epoch_reset
+from legion.services.limits._models import LimitRow
+from legion.services.limits.limit_probes._stdio import ProbeError, Stdio, open_stdio
+
+
+PROBE_SECONDS = 5
+AUTH_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_", "CODEX_", "OPENAI_", "COPILOT_", "GH_", "GITHUB_", "AZURE_OPENAI_")
+AMBIENT_HOOKS = {"BASH_ENV", "ENV", "NODE_OPTIONS", "GIT_DIR", "GIT_WORK_TREE", "GIT_ASKPASS", "SSH_ASKPASS", "CLAUDE_ENV_FILE"}
+
+
+@dataclass(frozen=True)
+class Measurement:
+    rows: list[LimitRow]
+    observed_at: float
+    # None is the account-wide scope. Other keys are explicit model IDs.
+    blocks: dict[str | None, datetime]
+
+
+def keep_block(blocks: dict[str | None, datetime], model: str | None, reset: datetime | None) -> None:
+    if reset is not None and (model not in blocks or reset > blocks[model]):
+        blocks[model] = reset
+
+
+class ThrottledError(ProbeError):
+    def __init__(self, retry_at: float | None) -> None:
+        super().__init__("check throttled")
+        self.retry_at = retry_at
+
+
+def object_fields(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def number(value: object) -> int | Decimal | None:
+    if type(value) is int:
+        return value
+    if type(value) is float and math.isfinite(value):
+        return Decimal(str(value))
+    if isinstance(value, Decimal) and value.is_finite():
+        return value
+    return None
+
+
+def instant(value: object) -> datetime | None:
+    try:
+        if (numeric := number(value)) is not None:
+            return epoch_reset(float(numeric))
+        if isinstance(value, str):
+            parsed = datetime.fromisoformat(value)
+            return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
+    except (OverflowError, OSError, ValueError):
+        pass
+    return None
+
+
+def _retry_deadline(error: dict[str, object], now: float) -> float | None:
+    if (at := instant(error.get("retryAt"))) is not None:
+        return at.timestamp()
+    headers = object_fields(error.get("headers"))
+    retry_after = next((value for name, value in headers.items() if name.lower() == "retry-after"), error.get("retryAfter"))
+    if isinstance(retry_after, str):
+        return retry_after_time(retry_after, now)
+    for value, divisor in ((retry_after, 1), (error.get("retryAfterSeconds"), 1), (error.get("retryAfterMs"), 1000)):
+        if (numeric := number(value)) is not None:
+            delay = float(numeric) / divisor
+            if math.isfinite(delay) and delay > 0:
+                return now + delay
+    return None
+
+
+def _response_error(error: object) -> None:
+    details = object_fields(error)
+    fields = details | object_fields(details.get("data"))
+    codes = [fields.get(key) for key in ("status", "statusCode", "httpStatus", "code")]
+    if 401 in codes or 403 in codes:
+        raise ProbeError("check unauthorized")
+    if 429 in codes:
+        raise ThrottledError(_retry_deadline(fields, time.time()))
+    if -32601 in codes:
+        raise ProbeError("no limit readout")
+    raise ProbeError("check failed")
+
+
+def rpc(pipe: Stdio, id: int, method: str, params: dict[str, object] | None = None) -> dict[str, object]:
+    request: dict[str, object] = {"id": id, "method": method}
+    if pipe.framed:
+        request["jsonrpc"] = "2.0"
+    if params is not None:
+        request["params"] = params
+    pipe.send(request)
+    while True:
+        response = pipe.receive()
+        if type(response.get("id")) is int and response["id"] == id and "method" not in response:
+            if "error" in response:
+                _response_error(response["error"])
+            if isinstance(result := response.get("result"), dict):
+                return result
+        elif "id" not in response and isinstance(response.get("method"), str):
+            continue
+        raise ProbeError("check failed")
+
+
+def identified(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def percent(value: object) -> int | Decimal | None:
+    numeric = number(value)
+    return numeric if numeric is not None and 0 <= numeric <= 100 else None
+
+
+def row_for(name: str, used: int | Decimal | None, reset: object, *, status: str = "unknown") -> LimitRow:
+    return LimitRow(window=name, used="unknown" if used is None else f"{round(used)}%", reset_at=instant(reset), status=status)
+
+
+# Run one exchange with an already selected command and account environment.
+def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Measurement:
+    reader = load_limits(tool)
+    if not reader.ARGUMENTS:
+        return reader.measurement(reader.read_usage(command.set_env.get(reader.CONFIG_ENV, ""), deadline))
+    environment = probe_account_environment(command, reader.CONFIG_ENV, cwd)
+    return probe_stdio(tool, command.words(reader.ARGUMENTS), environment, cwd, deadline)
+
+
+def probe_account_environment(command: AccountCommand, config_variable: str, cwd: Path) -> dict[str, str]:
+    environment = {key: value for key, value in command.environment().items() if key == config_variable or (not key.upper().startswith(AUTH_PREFIXES) and key.upper() not in AMBIENT_HOOKS)}
+    return environment | probe_environment(cwd)
+
+
+def probe_environment(cwd: PurePath) -> dict[str, str]:
+    return {
+        "CI": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GH_PROMPT_DISABLED": "1",
+        "GH_CONFIG_DIR": str(cwd),
+        "GIT_CEILING_DIRECTORIES": str(cwd.parent),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "DISABLE_AUTOUPDATER": "1",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    }
+
+
+def probe_stdio(
+    tool: str,
+    words: Sequence[str],
+    environment: Mapping[str, str],
+    cwd: Path,
+    deadline: float,
+    *,
+    wait_for_exit: bool = False,
+    unreachable_exit_code: int | None = None,
+) -> Measurement:
+    reader = load_limits(tool)
+    best_effort_cleanup = getattr(reader, "BEST_EFFORT_CLEANUP", False)
+    timeout = getattr(reader, "timeout", None)
+    started = time.monotonic()
+    measurement: Measurement | None = None
+    try:
+        with open_stdio(
+            words,
+            environment,
+            cwd,
+            deadline,
+            framed=getattr(reader, "FRAMED", False),
+            wait_for_exit=wait_for_exit,
+            unreachable_exit_code=unreachable_exit_code,
+        ) as pipe:
+            measurement = reader.read_pipe(pipe, started)
+    except subprocess.TimeoutExpired:
+        if not best_effort_cleanup or measurement is None:
+            raise (timeout("process cleanup", started) if timeout else ProbeError("check timed out")) from None
+    except OSError:
+        if not best_effort_cleanup or measurement is None:
+            raise ProbeError("check failed") from None
+    except ProbeError as error:
+        if timeout and error.reason == "check timed out":
+            raise timeout("auth", started) from None
+        raise
+    if not best_effort_cleanup and time.monotonic() >= deadline:
+        raise ProbeError("check timed out")
+    if measurement is None or not measurement.rows:
+        raise ProbeError("no limit readout")
+    return measurement
