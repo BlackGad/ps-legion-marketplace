@@ -26,7 +26,6 @@ from legion.services.limits._backoff import (
     retry_deadline,
     save_retry_deadline,
 )
-from legion.core._skill_limits import load_limits
 from legion.services.limits.limit_probes import (
     PROBE_SECONDS,
     LimitsError,
@@ -154,8 +153,6 @@ def check_account(
             command = account_command(agent, home)
             with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
                 measurement = probe(agent.tool, command, Path(folder), deadline)
-        if time.monotonic() >= deadline and not getattr(load_limits(agent.tool), "BEST_EFFORT_CLEANUP", False):
-            return _unknown("check timed out")
     except ThrottledError as error:
         if error.retry_at is not None:
             save_retry_deadline(home, agent, error.retry_at, worker_identity=worker_identity)

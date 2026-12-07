@@ -1,6 +1,7 @@
 import hashlib
 import http.client
 import json
+import os
 import subprocess
 import sys
 import time
@@ -17,6 +18,7 @@ from legion.services.limits.limit_probes import (
     ProbeError,
     ThrottledError,
     probe,
+    probe_stdio,
 )
 
 
@@ -35,6 +37,15 @@ def test_claude_stdio_reports_missing_login(tmp_path: Path) -> None:
     command = AccountCommand(tmp_path / "unused", [], {"CLAUDE_CONFIG_DIR": ""})
     with pytest.raises(ProbeError, match=r"^account identity unavailable$"):
         probe("claude", command, tmp_path, time.monotonic() + 5)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("cleanup", ["time.sleep(10)", "sys.exit(255)"])
+def test_in_time_reading_survives_process_cleanup(tmp_path: Path, cleanup: str) -> None:
+    reply = json.dumps({"status": 200, "body": {"five_hour": {"utilization": 12}}})
+    script = f"import sys, time\nprint({reply!r}, flush=True)\n{cleanup}"
+    result = probe_stdio("claude", [sys.executable, "-I", "-c", script], os.environ, tmp_path, time.monotonic() + 2, wait_for_exit=True, unreachable_exit_code=255)
+    assert result.rows[0].left == "88%"
 
 
 class Response:

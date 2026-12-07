@@ -14,7 +14,6 @@ from legion.services.limits.limit_probes._stdio import ProbeError, Stdio
 CONFIG_ENV = "COPILOT_HOME"
 ARGUMENTS = ("--headless", "--no-auto-update", "--stdio")
 FRAMED = True
-BEST_EFFORT_CLEANUP = True
 COPILOT_BUDGETS = {"chat", "completions", "premium_interactions", "session", "weekly"}
 
 

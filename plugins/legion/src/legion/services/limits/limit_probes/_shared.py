@@ -163,7 +163,6 @@ def probe_stdio(
     unreachable_exit_code: int | None = None,
 ) -> Measurement:
     reader = load_limits(tool)
-    best_effort_cleanup = getattr(reader, "BEST_EFFORT_CLEANUP", False)
     timeout = getattr(reader, "timeout", None)
     started = time.monotonic()
     measurement: Measurement | None = None
@@ -179,17 +178,16 @@ def probe_stdio(
         ) as pipe:
             measurement = reader.read_pipe(pipe, started)
     except subprocess.TimeoutExpired:
-        if not best_effort_cleanup or measurement is None:
+        if measurement is None:
             raise (timeout("process cleanup", started) if timeout else ProbeError("check timed out")) from None
     except OSError:
-        if not best_effort_cleanup or measurement is None:
+        if measurement is None:
             raise ProbeError("check failed") from None
     except ProbeError as error:
-        if timeout and error.reason == "check timed out":
-            raise timeout("auth", started) from None
-        raise
-    if not best_effort_cleanup and time.monotonic() >= deadline:
-        raise ProbeError("check timed out")
+        if measurement is None:
+            if timeout and error.reason == "check timed out":
+                raise timeout("auth", started) from None
+            raise
     if measurement is None or not measurement.rows:
         raise ProbeError("no limit readout")
     return measurement
