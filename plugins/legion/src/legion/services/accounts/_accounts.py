@@ -208,6 +208,13 @@ def _remote_account_state(alias: str, identity: str | None, name: str, tool: str
     raise WorkerError(f"worker {alias}: the worker gave an answer this Legion does not understand.")
 
 
+def _remote_id_is_occupied(alias: str, identity: str | None, name: str, tool: str) -> bool:
+    try:
+        return _remote_account_state(alias, identity, name, tool) != "absent"
+    except _setup.WorkerProgramMissingError:
+        return True  # Only a recorded account can require a program during this lookup.
+
+
 def _ssh_add_target(settings: PersonalisationSettings, account: str | None, tool: str, alias: str) -> Agent | None:
     if account is None:
         return None
@@ -245,15 +252,12 @@ def remote_add_plan(home: Path, tool: ToolDescriptor, account: str | None, worke
     identity = _setup.check_identity(settings, alias)
     binding.extend([identity or "", existing.model_dump_json() if existing else ""])
 
-    def state(name: str, target: str | None) -> str:
-        return _remote_account_state(alias, target, name, tool.id)
-
     if account is None:
-        name = next_id(home, settings, tool.id, unavailable=lambda name: state(name, identity) != "absent")
+        name = next_id(home, settings, tool.id, unavailable=lambda candidate: _remote_id_is_occupied(alias, identity, candidate, tool.id))
         before = "absent"
     else:
         name = account
-        before = state(name, identity)
+        before = _remote_account_state(alias, identity, name, tool.id)
     changes.notices.append(f"Add {tool.id.capitalize()} account {name} on SSH worker {alias}.")
     binding.append(before)
     absent = before == "absent"
@@ -296,7 +300,7 @@ def remote_add_plan(home: Path, tool: ToolDescriptor, account: str | None, worke
         with _settings_io.writer(home, require_existing=False):
             current = _settings_io.load_or_empty(home)
             _check_ssh_binding(current, name, existing, alias, enrollment)
-            if state(name, identity) != "ok":
+            if _remote_account_state(alias, identity, name, tool.id) != "ok":
                 raise AccountError(mismatch)
             if existing is None:
                 current.agents.append(Agent.model_validate({"id": name, "tool": tool.id, "worker": selector}))

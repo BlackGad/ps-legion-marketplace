@@ -49,18 +49,22 @@ class WorkerConnectionError(WorkerError):
     pass
 
 
-def _refusal(worker: str, output: bytes) -> str:
+class WorkerProgramMissingError(WorkerError):
+    pass
+
+
+def _refusal(worker: str, output: bytes) -> WorkerError:
     text = output.decode("utf-8", errors="replace").strip()
     if text == "worker identity does not match":
-        return DIFFERENT_MACHINE.format(w=worker, selector=ssh_selector(worker))
+        return WorkerError(DIFFERENT_MACHINE.format(w=worker, selector=ssh_selector(worker)))
     if text in _REFUSALS:
-        return _REFUSALS[text].format(w=worker)
+        return WorkerError(_REFUSALS[text].format(w=worker))
     if _PROTOCOL_REFUSAL.fullmatch(text):
-        return f"worker {worker}: {text}"
+        return WorkerError(f"worker {worker}: {text}")
     missing = _PROGRAM_MISSING.fullmatch(text)
     if missing:
-        return f"worker {worker}: the {missing[1]} program is not installed there; install it for this login first."
-    return f"worker {worker}: the worker refused the request."
+        return WorkerProgramMissingError(f"worker {worker}: the {missing[1]} program is not installed there; install it for this login first.")
+    return WorkerError(f"worker {worker}: the worker refused the request.")
 
 
 def ask(worker: str, verb: str, *operands: str, stdin: bytes = b"") -> bytes:
@@ -74,7 +78,7 @@ def ask(worker: str, verb: str, *operands: str, stdin: bytes = b"") -> bytes:
     if reply.code:
         if verb == "account" and operands and operands[0] == UNENROLLED and reply.out.strip() == b"worker identity does not match":
             raise WorkerError(f"worker {worker}: recheck the SSH connection and enroll with legion worker setup {ssh_selector(worker)}, then retry add.")
-        raise WorkerError(_refusal(worker, reply.out))
+        raise _refusal(worker, reply.out)
     return reply.out
 
 

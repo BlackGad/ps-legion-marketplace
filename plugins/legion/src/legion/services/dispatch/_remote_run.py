@@ -65,7 +65,7 @@ class RemoteRun:
         if reply.failure:
             raise self._unreachable()
         if reply.code:
-            raise CollectError(_refusal(self.worker, reply.out))
+            raise CollectError(str(_refusal(self.worker, reply.out)))
         return reply.out
 
     def stage(self, home: Path, commit: str, launch_id: str, archive: IO[bytes]) -> None:
@@ -100,7 +100,7 @@ class RemoteRun:
             raise self._unreachable()
         if code:
             destination.seek(0)
-            raise CollectError(_refusal(self.worker, destination.read(512)))
+            raise CollectError(str(_refusal(self.worker, destination.read(512))))
 
     def stop(self) -> Literal["sealed", "unknown"]:
         reply = self._call("stop", timeout=45).rstrip(b"\r\n")

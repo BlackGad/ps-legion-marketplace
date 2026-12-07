@@ -35,6 +35,7 @@ OTHER = "9c2d" * 8
 MARKER = "synthetic-secret-value"
 PROTOCOL_LINE = "exchange protocol 3 expected, worker speaks 2; update Legion on the side that is older."
 ADMIN = "Legion does not run as an administrator on a worker; use a dedicated login."
+CLAUDE_MISSING = Reply(2, b"the claude program is not installed on this worker", None)
 
 
 def hello(identity: str | None, os: str = "linux", protocol: object = 3) -> Reply:
@@ -98,17 +99,37 @@ def test_setup_plans_without_yes_and_changes_nothing(home: Path, transport: Tran
     assert not (home / ".legion").exists()
 
 
-def test_add_previews_first_enrollment_and_skips_remote_id_collision(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("occupied", [account("ok", "codex"), CLAUDE_MISSING])
+def test_add_previews_first_enrollment_and_skips_remote_id_collision(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, occupied: Reply) -> None:
     only_on_path(monkeypatch, home / "bin")
     transport.reply(hello=hello(None))
-    transport.replies["account"] = [account("ok"), account("absent", None)]
-    result = CliRunner().invoke(main, ["--home", str(home), "add", "claude", "--worker", "build-box"])
+    transport.replies["account"] = [occupied, account("absent", None)]
+    result = CliRunner().invoke(main, ["--home", str(home), "add", "codex", "--worker", "build-box"])
     assert result.exit_code == 0, result.output
-    assert "Add Claude account claude2 on SSH worker build-box." in result.output
+    assert "Add Codex account codex2 on SSH worker build-box." in result.output
     assert "Enrol" in result.output
     assert "Apply? [y/N]" in result.output
     assert not (home / ".legion").exists()
     assert transport.verbs() == ["hello", "account", "account"]
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        pytest.param(Reply(255, b"", "cannot connect"), "cannot connect over ssh", id="transport"),
+        pytest.param(Reply(2, b"worker identity does not match", None), "now reaches a different machine or login", id="identity"),
+    ],
+)
+def test_add_stops_automatic_naming_when_the_candidate_check_fails(home: Path, transport: Transport, failure: Reply, message: str) -> None:
+    record(home)
+    transport.reply(hello=hello(IDENTITY))
+    transport.replies["account"] = [failure, account("absent", None)]
+
+    result = CliRunner().invoke(main, ["--home", str(home), "add", "codex", "--worker", "build-box"])
+
+    assert result.exit_code == 1
+    assert message in result.output
+    assert transport.verbs() == ["hello", "account"]
 
 
 def test_setup_enrolls_records_and_a_repeat_skips(home: Path, transport: Transport) -> None:
@@ -239,6 +260,17 @@ def test_add_remote_plans_adopts_and_repeats(home: Path, transport: Transport) -
     assert "account-add" not in transport.verbs()
 
 
+def test_add_remote_requires_the_named_accounts_stock_program(home: Path, transport: Transport) -> None:
+    record(home)
+    transport.reply(hello=hello(IDENTITY), account=CLAUDE_MISSING)
+
+    result = ssh_add(home, "claude-remote", "--yes")
+
+    assert result.exit_code == 1
+    assert "the claude program is not installed there; install it for this login first." in result.output
+    assert stored(home).agents == []
+
+
 @pytest.mark.parametrize("recorded", [False, True])
 def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Transport, recorded: bool) -> None:
     record(home, account_ids=["claude-remote"] if recorded else None)
@@ -264,6 +296,9 @@ def test_add_remote_retries_the_same_id_after_a_worker_settings_write_failure(ho
     monkeypatch.setattr(_remote._lifetime, "administrator", lambda: False)
 
     def run(worker: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
+        assert worker == "build-box"
+        assert stdin == b""
+        assert timeout == _setup.STEP_SECONDS
         output = StringIO()
         with redirect_stdout(output):
             code = _remote.main([verb, *operands], home=worker_home)
