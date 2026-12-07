@@ -44,6 +44,9 @@ def test_codex_hit_is_confirmed_at_exit_and_stays_a_run_event(dispatch: Dispatch
     assert_nothing_saved(dispatch.home)
     assert result.returncode == 1
     assert f"failed: first exit 0 after 0 min: {line}" in result.stdout
+    (dispatch.temp / "emit-err").unlink()
+    assert dispatch.start("second", tool="codex")["guest_check_pending"]
+    assert dispatch.wait("second").returncode == 0
 
 
 @pytest.mark.integration

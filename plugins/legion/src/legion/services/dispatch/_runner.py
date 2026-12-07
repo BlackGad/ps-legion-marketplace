@@ -150,7 +150,6 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
         except (DetachError, SecurityError, DispatchError, SettingsError, StopIteration, OSError, ValueError, _local_run.FoundrySignInError) as error:
             return refused(error, changed)
         if reset:
-            # A reading before the member starts stays on this run; only a collected terminal hit blocks later dispatches.
             return non_start("failed", limit_reached_line(account, reset))
         if stopped():
             return non_start("stopped", _stop_reason(home, launch_id))
@@ -175,9 +174,9 @@ def _stop_reason(home: Path, launch_id: str) -> str:
     return TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
 
 
-def _finish_exchange(home: Path, id: str, pid: int, state: str, reason: str, *, settlement_cleanup: bool = False, clear_pending: bool = False, quota_reset: datetime | None = None) -> int:
+def _finish_exchange(home: Path, id: str, pid: int, state: str, reason: str, *, settlement_cleanup: bool = False, clear_pending: bool = False) -> int:
     print(reason, file=sys.stderr, flush=True)
-    if not _journal.finish(home, id, pid, state, exit_code=None, reason=reason, settlement_cleanup=settlement_cleanup, clear_pending=clear_pending, quota_reset=quota_reset):
+    if not _journal.finish(home, id, pid, state, exit_code=None, reason=reason, settlement_cleanup=settlement_cleanup, clear_pending=clear_pending):
         print(f"dispatch {id} could not record the outcome because the runner no longer holds the claim", file=sys.stderr)
         return 1
     return int(state == "failed")
@@ -280,7 +279,6 @@ def _settle(
     def record(outcome: _exchange.Outcome, stopped: bool) -> bool:
         quota = limit_reached_line(account, outcome.reset_at) if outcome.hit else None
         checkout = _review_checkout(Path(request["worktree"]), launch["commit"]) if row["mode"] == "review" else None
-        reset = outcome.reset_at
         if runner_pid is None:
             return _journal.finish_late(
                 home,
@@ -290,7 +288,6 @@ def _settle(
                 exit_code=outcome.exit_code,
                 quota=quota,
                 checkout=checkout,
-                quota_reset=reset,
             )
         state = "stopped" if stopped or outcome.stopped else ("done" if outcome.succeeded else "failed")
         cause = _stop_reason(home, launch["launch_id"]) if stopped else ("stop requested" if state == "stopped" else None)
@@ -306,7 +303,6 @@ def _settle(
             checkout=checkout,
             settlement_cleanup=True,
             result_collected=True,
-            quota_reset=reset,
         )
 
     return _exchange.settle(home, id, directory, row, receive=placement.result, record=record, discard=placement.discard, stop_requested=stop_requested)

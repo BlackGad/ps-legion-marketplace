@@ -63,7 +63,6 @@ from legion.services.dispatch._contained_engine import GuestPaths, warm_key
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.toolchains import approved_toolchain
-from legion.services.limits import limit_reached_line
 from legion.services.repository import _lease
 
 
@@ -510,8 +509,6 @@ def _reserve_and_spawn(
             raise _RefusalError("the account changed during admission; dispatch again")
         if remote is not None and workers.worker_identity(home, agent) != remote.identity:
             raise _RefusalError("the account changed during admission; dispatch again")
-        if reset := _journal.saved_block(home, bound_account, request.model):
-            raise _RefusalError(limit_reached_line(agent.id, reset))
         _journal.reserve(
             home,
             request.id,
@@ -590,9 +587,7 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
         return _journal.close_dispatch(home, id)
 
 
-def _preflight_contained(home: Path, request: Request, agent: Agent, bound_account: list[str | None]) -> _contained.Container:
-    if reset := _journal.saved_block(home, bound_account, request.model):
-        raise _RefusalError(limit_reached_line(agent.id, reset))
+def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contained.Container:
     recipe = approved_toolchain(request.repo, home, request.worktree)
     guest_account(home, agent, request.repo, request.worktree)
     return _contained.preflight(recipe=recipe, previous=partial(_journal.verified_image, home))
@@ -716,7 +711,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 plan = _plan(agent, request, session, guest)
                 if agent.worker is None and level == "contained":
                     _require_active_dispatch(home, request.repo, codex_thread, launch_id)
-                    container = _preflight_contained(home, request, agent, bound_account)
+                    container = _preflight_contained(home, request, agent)
                 snapshot = staged.enter_context(_attachments.stage(home, request.repo, request.worktree, request.attachments, progress=copy_progress))
             except (
                 DispatchError,

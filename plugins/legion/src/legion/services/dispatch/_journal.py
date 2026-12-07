@@ -366,7 +366,6 @@ def finish(
     settlement_cleanup: bool = False,
     clear_pending: bool = False,
     result_collected: bool = False,
-    quota_reset: datetime | None = None,
 ) -> bool:
     if state not in TERMINAL or (state == "lost" and (settlement_cleanup or clear_pending)):
         raise ValueError(f"a runner cannot finish as {state}")
@@ -394,8 +393,6 @@ def finish(
                 settlement_cleanup or clear_pending or state == "lost",
             ),
         )
-        if moved.rowcount and quota_reset is not None:
-            _save_block(connection, id, quota_reset)
     return moved.rowcount == 1
 
 
@@ -419,7 +416,6 @@ def finish_late(
     exit_code: int | None,
     quota: str | None = None,
     checkout: str | None = None,
-    quota_reset: datetime | None = None,
 ) -> bool:
     if previous not in ("lost", "stopped"):
         raise ValueError(f"cannot collect a dispatch in state {previous}")
@@ -435,25 +431,7 @@ def finish_late(
             "WHERE id = ? AND state = ? AND json_extract(launch, '$.remote') = 'pending'",
             (state, exit_code, checkout, note, note, id, previous),
         )
-        if recorded.rowcount and quota_reset is not None:
-            _save_block(connection, id, quota_reset)
     return recorded.rowcount == 1
-
-
-def _save_block(connection: sqlite3.Connection, id: str, reset: datetime) -> None:
-    connection.execute("UPDATE dispatches SET launch = json_set(launch, '$.quota_reset', ?) WHERE id = ?", (reset.astimezone(UTC).isoformat(timespec="microseconds"), id))
-
-
-def saved_block(home: Path, fingerprint: list[str | None], model: str | None) -> datetime | None:
-    with _transaction(home, create=False) as connection:
-        if connection is None:
-            return None
-        (reset,) = connection.execute(
-            "SELECT max(json_extract(launch, '$.quota_reset')) FROM dispatches WHERE json_extract(launch, '$.fingerprint') = ? "
-            "AND json_extract(request, '$.model') IS ? AND json_extract(launch, '$.quota_reset') > ?",
-            (json.dumps(fingerprint, separators=(",", ":")), model, datetime.now(UTC).isoformat(timespec="microseconds")),
-        ).fetchone()
-    return datetime.fromisoformat(reset) if reset is not None else None
 
 
 def abandon_result(home: Path, id: str, reason: str) -> bool:
