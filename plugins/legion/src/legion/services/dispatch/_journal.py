@@ -352,14 +352,6 @@ def claim(home: Path, id: str, runner_pid: int, runner_started: float | None) ->
         return moved.rowcount == 1
 
 
-# The recorded line of a limit hit while the run is still working; a finish, an update stop or a lost runner keeps it.
-def record_quota(home: Path, id: str, runner_pid: int, line: str) -> bool:
-    with _transaction(home) as connection:
-        assert connection is not None
-        moved = connection.execute("UPDATE dispatches SET reason = ? WHERE id = ? AND state = 'running' AND runner_pid = ?", (line, id, runner_pid))
-        return moved.rowcount == 1
-
-
 # running -> a terminal state, only for the runner that holds the claim.
 def finish(
     home: Path,
@@ -500,10 +492,8 @@ def unsettled(home: Path, *, account: str | None = None, worker: str | None = No
 def record_update_stop(home: Path, dispatch: Dispatch) -> None:
     with _transaction(home, create=False) as connection:
         if connection is not None:
-            # A limit hit line recorded while running stays after the stop marker.
             connection.execute(
-                "UPDATE dispatches SET state = 'stopped', ended_at = ?, reason = ? || COALESCE('. ' || reason, '')"
-                " WHERE id = ? AND state IN ('starting', 'running') AND runner_pid = ? AND runner_started = ?",
+                "UPDATE dispatches SET state = 'stopped', ended_at = ?, reason = ? WHERE id = ? AND state IN ('starting', 'running') AND runner_pid = ? AND runner_started = ?",
                 (time.time(), UPDATE_FORCE_STOP, dispatch.id, dispatch.runner_pid, dispatch.runner_started),
             )
 
@@ -702,7 +692,7 @@ def reconcile(home: Path, *, after_update_stop: bool = False, recover_contained:
             outcome = ("failed", "runner did not claim in time") if row["state"] == "starting" else ("lost", None)
             connection.execute(
                 "UPDATE dispatches SET state = ?, reason = CASE WHEN state = 'running' AND json_extract(launch, '$.remote') IS NOT NULL "
-                "THEN 'the host runner ended; legion collect ' || id || COALESCE('. ' || reason, '') ELSE COALESCE(?, reason) END, ended_at = ?, "
+                "THEN 'the host runner ended; legion collect ' || id ELSE COALESCE(?, reason) END, ended_at = ?, "
                 "launch = CASE WHEN state = 'starting' THEN json_remove(launch, '$.remote') ELSE launch END "
                 "WHERE id = ? AND state = ? AND runner_pid IS ? AND runner_started IS ?",
                 (*outcome, now, row["id"], row["state"], row["runner_pid"], row["runner_started"]),

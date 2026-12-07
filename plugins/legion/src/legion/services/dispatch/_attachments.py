@@ -233,7 +233,7 @@ class _ArchiveReader:
 
 
 def add_to_archive(home: Path, inbox: Path, archive: tarfile.TarFile) -> None:
-    print("Packing attachments for the Contained member...", file=sys.stderr, flush=True)
+    print("Packing attachments for the member...", file=sys.stderr, flush=True)
     progress_at = time.monotonic() + PROGRESS_SECONDS
     seen: set[str] = set()
     for path in inbox.iterdir():

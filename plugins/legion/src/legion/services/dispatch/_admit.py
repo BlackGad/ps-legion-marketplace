@@ -510,7 +510,7 @@ def _reserve_and_spawn(
             raise _RefusalError("the account changed during admission; dispatch again")
         if remote is not None and workers.worker_identity(home, agent) != remote.identity:
             raise _RefusalError("the account changed during admission; dispatch again")
-        if container is not None and (reset := _journal.saved_block(home, bound_account, request.model)):
+        if reset := _journal.saved_block(home, bound_account, request.model):
             raise _RefusalError(limit_reached_line(agent.id, reset))
         _journal.reserve(
             home,

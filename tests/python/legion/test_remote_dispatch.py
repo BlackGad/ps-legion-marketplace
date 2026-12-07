@@ -121,7 +121,8 @@ print('member output', flush=True)
 if (Path(os.environ['CLAUDE_CONFIG_DIR']) / 'stdout-only').exists():
     print('final response', flush=True)
     sys.exit(0)
-if 'hold' in sys.argv:
+config = Path(os.environ['CLAUDE_CONFIG_DIR'])
+if 'hold' in sys.argv or (config / 'hold').exists():
     deadline = time.monotonic() + 70
     while not (root / 'release').exists():
         if time.monotonic() >= deadline:
@@ -132,6 +133,7 @@ Path('result.txt').write_text(source, encoding='utf-8')
 subprocess.run(['git', 'add', 'result.txt'], check=True)
 subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                 '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'member result'], check=True)
+sys.exit(3 if (config / 'fail').exists() else 0)
 """
 
 
@@ -496,7 +498,7 @@ def test_failed_stage_keeps_cleanup_without_starting(bench: Bench) -> None:
     assert run_dispatch(bench.home, ID) == 1
     assert bench.verbs() == ["probe", "stage"]
     assert bench.row()["state"] == "failed"
-    assert bench.row()["reason"] == "worker build-box: the member did not start"
+    assert bench.row()["reason"] == "Could not deliver the attachment inbox to the member."
     assert json.loads(bench.row()["launch"])["remote"] == "cleanup"
     assert bench.collect() == f"skip: dispatch {ID} (failed)"
     assert bench.verbs() == ["probe", "stage", "discard"]
@@ -662,7 +664,7 @@ def test_stop_collects_only_when_the_worker_confirms_the_seal(bench: Bench, seal
     assert ("result" in bench.verbs()) == sealed
     assert json.loads(row["launch"]).get("remote") == (None if sealed else "pending")
     if not sealed:
-        assert row["reason"] == "the member may still run on worker build-box; legion collect task-1 settles it"
+        assert row["reason"].endswith("The member may still run on worker build-box; legion collect task-1 settles it.")
 
 
 @pytest.mark.integration
@@ -704,7 +706,7 @@ def test_stop_wins_over_a_successful_build_seal(bench: Bench, monkeypatch: pytes
     outcome = wait(bench.home, ID, 0)
     assert outcome.code == 3
     assert bench.row()["exit_code"] == 0
-    assert ("the member may still run" if timing == "late-collection" else "stop requested") in outcome.lines[0]
+    assert ("may still run" if timing == "late-collection" else "stopped for an update") in outcome.lines[0]
     worktree = bench.home / "wt"
     assert (worktree / ".legion/temp/report.md").is_file()
     assert not (worktree / "result.txt").exists()

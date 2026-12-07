@@ -1309,7 +1309,7 @@ def test_runner_rechecks_its_reservation(
         expected = "could not prepare the worker member"
     else:
         stop_marker(dispatch.home, dispatch.launch).touch()
-        expected = "stop requested before staging"
+        expected = "stopped for a Guardian transfer"
     invoke(dispatch.cli("_dispatch-run", "first"))
     result = dispatch.wait("first")
     assert result.returncode == (3 if failure == "before-start stop" else 1)
@@ -1556,52 +1556,6 @@ def test_a_build_works_from_one_commit_in_a_fresh_checkout_and_returns_checked_c
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "member result"
     assert (dispatch.worktree / "result.txt").read_text(encoding="utf-8") == "member result"
     assert not git(dispatch.worktree, "status", "--porcelain", "--untracked-files=all")
-
-
-def test_a_failed_build_returns_nothing(dispatch: DispatchBench) -> None:
-    admitted = head(dispatch)
-    member_triggers(dispatch, "commit", "fail")
-    dispatch.start("first")
-    result = dispatch.wait("first")
-    assert result.returncode == 1
-    assert "exit 3" in result.stdout
-    assert head(dispatch) == admitted
-    assert not (dispatch.worktree / "result.txt").exists()
-    assert not git(dispatch.worktree, "status", "--porcelain", "--untracked-files=all")
-    assert not dispatch.private.exists()
-    (dispatch.temp / "fail").unlink()
-    dispatch.start("next")
-    assert dispatch.wait("next").returncode == 0
-
-
-def test_a_stopped_build_returns_nothing(dispatch: DispatchBench) -> None:
-    admitted = head(dispatch)
-    member_triggers(dispatch, "commit", "hold")
-    dispatch.start("first")
-    dispatch.wait_for_start()
-    marker = stop_marker(dispatch.home, dispatch.launch)
-    marker.touch()
-    try:
-        result = dispatch.wait("first")
-    finally:
-        marker.unlink()
-    assert result.returncode == 3
-    assert head(dispatch) == admitted
-    assert not (dispatch.worktree / "result.txt").exists()
-    assert not dispatch.private.exists()
-
-
-def test_a_review_returns_its_report_and_never_its_commits(dispatch: DispatchBench) -> None:
-    commit = head(dispatch)
-    git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
-    member_triggers(dispatch, "commit", "report")
-    receipt = dispatch.start("first", mode="review", commit=commit)
-    result = dispatch.wait("first")
-    assert result.returncode == 0
-    assert "checkout: unchanged" in result.stdout
-    assert Path(receipt["report"]).read_text(encoding="utf-8") == "member report"
-    assert head(dispatch) == commit
-    assert not (dispatch.worktree / "result.txt").exists()
 
 
 def test_a_dirty_target_is_refused_at_admission_and_import_naming_the_paths(dispatch: DispatchBench) -> None:
