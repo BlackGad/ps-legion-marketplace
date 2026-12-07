@@ -495,7 +495,7 @@ def test_copilot_timeout_reports_the_elapsed_phase(bench: Bench, method: str, ph
     [
         ("bogus-json", "check failed"),
         ({"error": {"code": -32000, "data": {"status": 401}}}, "check unauthorized"),
-        ({"error": {"code": 403, "message": "private diagnostic"}}, "check unauthorized"),
+        ({"error": {"code": 403, "message": "private diagnostic"}}, "check access denied"),
         ({"result": {"rateLimits": []}}, "no limit readout"),
         ("X" * (257 * 1024), "check failed"),
     ],

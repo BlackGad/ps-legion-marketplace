@@ -81,11 +81,13 @@ def _retry_deadline(error: dict[str, object], now: float) -> float | None:
     return None
 
 
-def _response_error(error: object) -> None:
+def response_error(error: object) -> None:
     details = object_fields(error)
     fields = details | object_fields(details.get("data"))
     codes = [fields.get(key) for key in ("status", "statusCode", "httpStatus", "code")]
-    if 401 in codes or 403 in codes:
+    if 403 in codes:
+        raise ProbeError("check access denied")
+    if 401 in codes:
         raise ProbeError("check unauthorized")
     if 429 in codes:
         raise ThrottledError(_retry_deadline(fields, time.time()))
@@ -105,7 +107,7 @@ def rpc(pipe: Stdio, id: int, method: str, params: dict[str, object] | None = No
         response = pipe.receive()
         if type(response.get("id")) is int and response["id"] == id and "method" not in response:
             if "error" in response:
-                _response_error(response["error"])
+                response_error(response["error"])
             if isinstance(result := response.get("result"), dict):
                 return result
         elif "id" not in response and isinstance(response.get("method"), str):

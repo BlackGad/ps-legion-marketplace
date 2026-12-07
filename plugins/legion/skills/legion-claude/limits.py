@@ -166,17 +166,11 @@ def probe_guest(_program: str, seconds: float) -> None:
 
 def measurement(data: dict[str, object]) -> Measurement:
     # The guest returns quota JSON without importing the host's Python dependencies.
-    from legion.services.limits.limit_probes._shared import Measurement, ThrottledError, keep_block, object_fields, percent, row_for  # noqa: PLC0415
+    from legion.services.limits.limit_probes._shared import Measurement, keep_block, object_fields, percent, response_error, row_for  # noqa: PLC0415
     from legion.services.limits.limit_probes._stdio import ProbeError  # noqa: PLC0415
 
-    from legion.core._retry_after import retry_after_time  # noqa: PLC0415
-
-    status = data.get("status")
-    if status == 429:
-        hint = data.get("retryAfter")
-        raise ThrottledError(retry_after_time(hint, time.time()) if isinstance(hint, str) else None)
-    if status is not None and status != 200:
-        raise ProbeError("check unauthorized" if status == 401 else "check access denied" if status == 403 else "check failed")
+    if "status" in data and data["status"] != 200:
+        response_error(data)
     reason = data.get("error")
     if isinstance(reason, str) and reason in (
         "check timed out",
