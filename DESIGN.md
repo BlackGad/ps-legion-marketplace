@@ -152,7 +152,7 @@ The MCP `dispatch` tool runs admission in a worker thread in the server process.
 
 The host exchange runner in `services/dispatch/_runner.py` selects a placement from the admitted launch. All placements use this path. `_local_run.py` supplies operations for a private run under `<home>/.legion/run/local/`. `_remote_run.py` supplies identity-bound SSH operations. `_contained_run.py` adds Docker's writer barrier. All placements derive the run folder name from the normalized host worktree path. A fresh checkout at the same path lets tools that key sessions by folder reopen them. The host runner owns the account recheck, one start attempt, silence deadline and stop decision. Wait formats the journal directly. Progress reads the placement only on request.
 
-Placement differences are limited to what the destination forces. Everything else runs once in the host runner.
+Placement differences are limited to what the destination forces. Everything else runs once in the host runner. Normal collection keeps a valid session UUID when available. Late collection leaves the session unavailable for resume.
 
 | Step | Standard (host) | Contained (Docker) | SSH worker | Why it differs |
 | --- | --- | --- | --- | --- |
@@ -162,7 +162,6 @@ Placement differences are limited to what the destination forces. Everything els
 | Start, state, stop | Local files and signals | Guest helper on the identified container | Fixed worker verbs; one state read per 10 seconds | Transport; each SSH read is a round trip |
 | Collect | Reads the sealed files | Spools opaque bytes privately, then confirms the container stopped before opening them | Downloads bounded sealed bytes | A Docker guest can forge a seal; SSH is bounded by the wire |
 | Cleanup owed before staging | None | The started container | None | The container exists from the probe on |
-| Session | The collected UUID is kept | No session is recorded | The collected UUID is kept | Container session reopening is not proven yet |
 | Abandon | Removes the named run | Quarantines an uncertain container and names the leftovers | Reports unconfirmed worker cleanup | What each destination can confirm |
 
 The `wait`, `collect`, `progress` and `close` commands behave the same in every placement. The lifecycle cases of `tests/python/legion/test_run_lifecycle.py` run over all three and compare the state, exit code, evidence, next action and reservation release of a successful, failed, stopped and review run, a lost runner, a late collect, a stop racing success and an abandon.

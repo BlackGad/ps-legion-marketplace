@@ -407,8 +407,10 @@ Standard, Contained and SSH members share one lifecycle. Legion admits the run, 
 | Where the member runs | A private folder on this host, with your login's rights | A verified container with a dedicated account | The enrolled worker, with that login's rights |
 | Checks before it starts | The installed account launcher; Foundry sign-in when the account uses it | The approved image, engine and account mount | The enrolled alias, login identity, stock account and protocol |
 | Result handoff | Read from local files | Spooled privately, then opened after Docker confirms the container stopped | Downloaded within a size limit |
-| Session reuse | Kept | Not recorded | Kept |
+| Session reuse | Kept after normal collection | Kept after normal collection | Kept after normal collection |
 | Cleanup you may need | None | A started container, retried by `collect` | The worker run, retried by `collect` |
+
+Normal collection records a valid session ID when the tool provides one. Late collection leaves the session unavailable for resume in every placement.
 
 ### Security levels
 
