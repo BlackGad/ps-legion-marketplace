@@ -123,6 +123,7 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
         raise RemoteRefusalError("account is not a stock worker account in its own folder")
     if verb == "account-add":
         print(f"skip: account {account} (already done)")
+        return 0
     if verb == "account-remove":
         _remove.remove(home, account)
         print("removed")

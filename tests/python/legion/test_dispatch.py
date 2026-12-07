@@ -638,10 +638,11 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     (dispatch.temp / "hold").unlink()
     assert dispatch.wait("same").returncode == 0
     unlink_when_released(dispatch.temp / "brief-é.md")
-    _home.settings_path(dispatch.home).unlink()
     with dispatch.connect() as connection:
         assert dispatch.start("same", connection=connection)["skip"]
         dispatch.refuse("same", "exists with other inputs", model="other", connection=connection)
+        _home.settings_path(dispatch.home).unlink()
+        dispatch.refuse("same", "No legion settings yet", connection=connection)
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
 
 

@@ -287,7 +287,7 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
         return reply.out
 
     assert call("account-add", "codex").strip() == b"added"
-    assert call("account-add", "codex").startswith(b"skip: account ")
+    assert call("account-add", "codex").strip() == f"skip: account {ACCOUNT} (already done)".encode()
     folder = home / ".legion/agents" / ACCOUNT
     assert json.loads(call("account")) == {"state": "ok", "tool": "codex"}
     assert json.loads(call("signin", stdin=b"sign in")) == [str(folder), [], "sign in"]

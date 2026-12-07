@@ -1671,13 +1671,16 @@ def test_setup_and_install_never_run_the_host_cli_on_a_guest_folder(lifecycle: L
 def test_explicit_setup_refuses_a_guest_account(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
     lifecycle.add("claude")
-    agent = guest(lifecycle.home)
+    folder = lifecycle.home / ".legion" / "agents" / "claude-g"
     data = json.loads(lifecycle.settings.read_text(encoding="utf-8"))
-    data["agents"].append(agent.model_dump(by_alias=True, exclude_none=True))
-    lifecycle.settings.write_text(json.dumps(data), encoding="utf-8")
-    result = lifecycle.invoke("add", "claude", "--id", agent.id, "--source", str(lifecycle.source), "--yes", code=1)
-    assert "runs in a local container" in result.output
-    assert not (Path(agent.config_dir) / "fake-cli.log").exists()
+    data["agents"].append({"id": "claude-g", "tool": "claude", "configDir": str(folder), "guest": True})
+    settings = json.dumps(data)
+    lifecycle.settings.write_text(settings, encoding="utf-8")
+    result = lifecycle.invoke("add", "claude", "--id", "claude-g", "--source", str(lifecycle.source), "--yes", code=1)
+    assert "Account claude-g uses the removed guest setting." in result.output
+    assert "legion add claude --id claude-g --worker container. Keep its folder." in result.output
+    assert lifecycle.settings.read_text(encoding="utf-8") == settings
+    assert not folder.exists()
 
 
 def test_host_launch_of_a_guest_account_is_refused(dispatch: DispatchBench) -> None:

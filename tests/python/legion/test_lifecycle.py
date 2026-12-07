@@ -644,7 +644,14 @@ def test_status_and_install_use_stock_default_folders(lifecycle: Lifecycle, monk
     logs = [folder / "fake-cli.log" for folder in (account, claude, codex)]
     before = [calls(log) for log in logs]
     result = lifecycle.invoke("status")
-    ordered(result.output, "accounts\n", f"claude1  claude  {account}", "outlanders\n", f"claude  {claude}  legion {lifecycle.version}", f"codex  {codex}  legion {lifecycle.version}")
+    ordered(
+        result.output,
+        "accounts\n",
+        f"claude1  claude  local  {account}  legion {lifecycle.version}",
+        "outlanders\n",
+        f"claude  {claude}  legion {lifecycle.version}",
+        f"codex  {codex}  legion {lifecycle.version}",
+    )
     after = [calls(log) for log in logs]
     assert after[0][len(before[0]) :] == [["plugin", "list", "--json"], ["plugin", "marketplace", "list", "--json"]]
     assert after[1:] == before[1:]
