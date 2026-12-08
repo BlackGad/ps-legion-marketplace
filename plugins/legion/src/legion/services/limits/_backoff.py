@@ -10,17 +10,18 @@ from pathlib import Path
 from legion.core import _settings_io
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import home_path, owner_path_safe, resolve_directory
-from legion.core._settings_models import Agent
+from legion.core._settings_models import Agent, placement, ssh_alias
 from legion.services import workers
 
 
 def _binding(home: Path, agent: Agent) -> str:
-    if agent.worker is not None:
+    if (alias := ssh_alias(agent)) is not None:
         # A remote account's backoff belongs to the worker's identity, the account and its tool, so a repointed alias starts clean.
-        return hashlib.sha256(f"{workers.binding(home, agent)}:{agent.tool}".encode()).hexdigest()
+        return hashlib.sha256(f"{alias}:{workers.binding(home, agent)}:{agent.tool}".encode()).hexdigest()
     folder = resolve_directory(home_path(agent.config_dir, home))
     bound = agent.model_copy(update={"config_dir": os.path.normcase(str(folder))})
-    return hashlib.sha256(bound.model_dump_json(exclude={"id", "worker"}).encode()).hexdigest()
+    profile = bound.model_dump_json(exclude={"id", "worker"})
+    return hashlib.sha256(f"{placement(agent)}:{profile}".encode()).hexdigest()
 
 
 def _retry_path(home: Path, agent: Agent) -> Path:
@@ -39,7 +40,8 @@ def retry_deadline(home: Path, agent: Agent) -> float | None:
 
 def matches_account_binding(home: Path, agent: Agent, worker_identity: str | None) -> bool:
     settings = _settings_io.load_unchecked(home)
-    return agent in settings.agents and (worker_identity is None or any(worker.id == agent.worker and worker.identity == worker_identity for worker in settings.workers or []))
+    alias = ssh_alias(agent)
+    return agent in settings.agents and (worker_identity is None or any(worker.id == alias and worker.identity == worker_identity for worker in settings.workers or []))
 
 
 def save_retry_deadline(home: Path, agent: Agent, deadline: float, *, worker_identity: str | None = None) -> None:

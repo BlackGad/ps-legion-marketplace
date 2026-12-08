@@ -253,8 +253,7 @@ def _preflight_locked(home: Path, brief: Brief, account: str, operation: Operati
     _require_initiator(home, initiator)
     try:
         for repo in dict.fromkeys((initiator.repo, brief.wake_repo, brief.restore_repo)):
-            if _security.security_level(_repo(repo)) == "contained":
-                raise ConductError("Guardian conduct is unavailable for Contained repositories")
+            _security.project_settings(_repo(repo))
     except _security.SecurityError as error:
         raise ConductError(str(error)) from None
     approved = brief.operation
@@ -263,6 +262,7 @@ def _preflight_locked(home: Path, brief: Brief, account: str, operation: Operati
     else:
         lines = _transfer.check_give(home, approved.subject, approved.source, approved.destination, allow_launch=initiator.launch_id)
     settings = _settings_io.load(home)
+    _channel.require_agent(settings, initiator.account)
     completed = lines[0].startswith("skip:")
     _require_bindings(settings, brief, completed=completed)
     if completed:

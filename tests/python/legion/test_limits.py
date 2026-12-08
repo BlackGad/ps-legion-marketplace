@@ -1,5 +1,4 @@
 import base64
-import hashlib
 import json
 import os
 import shutil
@@ -580,11 +579,11 @@ def wait_for_fixture_pid(path: Path) -> int:
 
 
 def test_explicit_foundry_and_guest_do_not_launch_any_client(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
-    guest = {**ACCOUNTS[1], "id": "codex-guest", "guest": True, "configDir": "~/.legion/agents/codex-guest"}
+    guest = {**ACCOUNTS[1], "id": "codex-guest", "worker": "container", "configDir": "~/.legion/agents/codex-guest"}
     write_settings(bench.home, [ACCOUNTS[3], guest])
     foundry = explicit_limits(bench, capsys, "foundry-a")
     assert foundry["rows"][0]["status"] == "pay per use · current deployment headroom unknown"
-    assert explicit_limits(bench, capsys, "codex-guest")["reason"] == "guest check unavailable"
+    assert explicit_limits(bench, capsys, "codex-guest")["reason"] == "container check unavailable"
     assert not list(bench.logs.iterdir())
 
 
@@ -835,18 +834,19 @@ def test_remote_backoff_belongs_to_the_worker_identity_the_account_and_the_tool(
     assert retry_deadline(bench.home, first) == first_retry
 
 
-def test_a_local_backoff_keeps_the_binding_it_had_before_workers_existed(bench: Bench) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    agent = Agent.model_validate(ACCOUNTS[1])
-    folder = os.path.normcase(str(resolve_directory(home_path(agent.config_dir, bench.home))))
-    # The binding as it was computed before the worker field existed.
-    old = json.dumps({"tool": "codex", "config_dir": folder, "command": None, "provider": None, "guest": None}, separators=(",", ":"), ensure_ascii=False)
-    binding = hashlib.sha256(old.encode()).hexdigest()
-    retry_at = time.time() + 3600
-    path = bench.home / ".legion/temp/limits/retry" / binding
-    path.parent.mkdir(parents=True)
-    path.write_text(str(retry_at), encoding="ascii")
-    assert retry_deadline(bench.home, agent) == retry_at
+def test_local_and_container_backoff_belong_to_the_destination(bench: Bench) -> None:
+    local = ACCOUNTS[1]
+    container = {**local, "worker": "container"}
+    local_agent, container_agent = (Agent.model_validate(row) for row in (local, container))
+    write_settings(bench.home, [local])
+    local_retry = time.time() + 3600
+    save_retry_deadline(bench.home, local_agent, local_retry)
+    write_settings(bench.home, [container])
+    assert retry_deadline(bench.home, container_agent) is None
+    container_retry = time.time() + 7200
+    save_retry_deadline(bench.home, container_agent, container_retry)
+    assert retry_deadline(bench.home, container_agent) == container_retry
+    assert retry_deadline(bench.home, local_agent) == local_retry
 
 
 def test_a_remote_account_without_a_probe_is_unknown(bench: Bench) -> None:

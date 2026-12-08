@@ -21,12 +21,13 @@ from legion.core import (
 )
 from legion.core._attachment_inbox import INBOX
 from legion.core._run import _native_command, launch_environment
-from legion.core._settings_models import NAME_PATTERN, Agent
+from legion.core._settings_models import NAME_PATTERN, Agent, placement
 from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
 from legion.core._skill_limits import load_limits
 from legion.services.limits.limit_probes import PROBE_SECONDS, probe_account_environment
 from legion.services.runs import _named_run
+from legion.services.workers import UNENROLLED
 
 _OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
 _HEX_ID = r"[0-9a-f]{32}"
@@ -85,40 +86,55 @@ def _enroll(path: Path) -> str:
     return identity
 
 
-def worker_account(home: Path, account: str) -> tuple[Literal["absent", "ok", "mismatch"], Agent | None]:
+def worker_account(home: Path, account: str) -> tuple[Literal["absent", "incomplete", "ok", "mismatch"], Agent | None]:
     if not _home.owner_path_safe(_home.settings_path(home), home):
         raise RemoteRefusalError("worker settings path contains a link")
     agent = next((entry for entry in _settings_io.load_or_empty(home).agents if entry.id == account), None)
     if agent is None:
         return "absent", None
-    if agent.tool not in ("claude", "codex") or agent.worker or agent.provider or agent.command or agent.guest:
+    if agent.tool not in ("claude", "codex") or placement(agent) != "local" or agent.provider or agent.command:
         return "mismatch", agent
     wanted = home / ".legion" / "agents" / account
     configured = _home.home_path(agent.config_dir, home)
     if not _home.owner_path_safe(wanted, home) or not _home.same_path(_home.resolve_directory(configured), _home.resolve_directory(wanted)):
         return "mismatch", agent
-    return "ok", agent
+    if wanted.is_dir():
+        return "ok", agent
+    return ("mismatch" if os.path.lexists(wanted) else "incomplete"), agent
 
 
 def _account(home: Path, verb: str, account: str, requested_tool: str | None) -> int:
     state, agent = worker_account(home, account)
     if verb == "account":
-        print(json.dumps({"state": state, "tool": agent.tool if agent else None}))
+        if state == "absent":
+            wanted = home / ".legion" / "agents" / account
+            if account == "legion" or _launchers.find_command(account) is not None or not _home.owner_path_safe(wanted, home) or os.path.lexists(wanted):
+                state = "mismatch"
+        elif state in ("ok", "incomplete") and agent is not None:
+            _launchers.target(agent, _accounts.get_tool(agent.tool), home)
+        print(json.dumps({"state": "absent" if state == "incomplete" else state, "tool": agent.tool if agent else None}))
         return 0
     if verb == "account-add" and requested_tool is not None and state == "absent":
-        _accounts.add_subscription(home, account, requested_tool)
+        _accounts.add_subscription(home, account, requested_tool, expect_new=True)
         print("added")
         return 0
     if verb == "account-remove" and state == "absent":
         print(f"skip: account remove {account} (already done)")
         return 0
-    if state != "ok" or agent is None or (requested_tool is not None and requested_tool != agent.tool):
+    if state == "mismatch" or agent is None or (requested_tool is not None and requested_tool != agent.tool):
         raise RemoteRefusalError("account is not a stock worker account in its own folder")
     if verb == "account-add":
-        print(f"skip: account {account} (already done)")
-    elif verb == "account-remove":
+        if state == "incomplete":
+            _accounts.finish_worker_subscription(home, agent)
+            print("added")
+        else:
+            print(f"skip: account {account} (already done)")
+        return 0
+    if verb == "account-remove":
         _remove.remove(home, account)
         print("removed")
+    elif state != "ok":
+        raise RemoteRefusalError("account is not a stock worker account in its own folder")
     else:
         tool = _accounts.get_tool(agent.tool)
         target = Path(sys.executable) if verb == "probe" and tool.id == "claude" else _launchers.target(agent, tool, home)
@@ -220,14 +236,17 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
             print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(root), "identity": _read_identity(identity_file)}))
         elif verb == "enroll":
             print(_enroll(identity_file))
-        elif operands["identity"] != _read_identity(identity_file):
-            raise RemoteRefusalError("worker identity does not match")
-        elif verb in _ACCOUNT_VERBS:
-            return _account(home, verb, operands["account"], operands.get("tool"))
-        elif verb in _RUN_VERBS:
-            _run_verb(home, root / operands["token"], verb, operands)
         else:
-            raise RemoteRefusalError("worker verb is unavailable")
+            identity = _read_identity(identity_file)
+            expected = UNENROLLED if verb == "account" and identity is None else identity
+            if operands["identity"] != expected:
+                raise RemoteRefusalError("worker identity does not match")
+            if verb in _ACCOUNT_VERBS:
+                return _account(home, verb, operands["account"], operands.get("tool"))
+            if verb in _RUN_VERBS:
+                _run_verb(home, root / operands["token"], verb, operands)
+            else:
+                raise RemoteRefusalError("worker verb is unavailable")
         return 0
     except (RemoteRefusalError, _named_run.RunRefusalError) as error:
         print(error)

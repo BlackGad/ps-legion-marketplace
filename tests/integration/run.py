@@ -888,7 +888,7 @@ asyncio.run(main())
             folder = self.resolve_folder(next(agent["configDir"] for agent in agents if agent["id"] == account))
             variable = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}[tool]
             start = f"$env:{variable}='{folder}'; {tool}" if sys.platform == "win32" else f"{variable}='{folder}' {tool}"
-            contains(output, f"log in: {start}")
+            require(f"Sign in: {start}" in output.splitlines(), f"Missing sign-in command for {account}")
         self.check_accounts(agents)
         help_text = self.legion("--help", owner=True)
         for verb in ("inbox", "telegram", "validate", "setup", "status"):

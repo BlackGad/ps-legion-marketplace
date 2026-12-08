@@ -26,9 +26,12 @@ def strategy_line(strategy: StrategySummary) -> str:
 
 
 def _account_lines(agent: AccountStatus) -> list[str]:
-    if agent.worker is not None:
-        return [f"  {agent.id}  {agent.tool}  worker {agent.worker}"]
-    return [f"  {agent.id}  {agent.tool}  {agent.config_dir}  legion {agent.legion_version or 'missing'}"]
+    if agent.placement == "ssh":
+        return [f"  {agent.id}  {agent.tool}  SSH worker {agent.worker}"]
+    if agent.placement == "container":
+        login = "login file present" if agent.login_file_present else "sign-in needed"
+        return [f"  {agent.id}  {agent.tool}  container  {login}"]
+    return [f"  {agent.id}  {agent.tool}  local  {agent.config_dir}  legion {agent.legion_version or 'missing'}"]
 
 
 def status_lines(report: StatusReport) -> list[str]:
@@ -39,6 +42,8 @@ def status_lines(report: StatusReport) -> list[str]:
         lines = [missing_settings_message(settings.path)]
     elif settings.state == "outdated":
         lines = [OLD_CHANNEL_ROWS]
+    elif settings.diagnostic:
+        lines = [settings.diagnostic]
     else:
         problem = "cannot be read" if settings.state == "unreadable" else "are not valid"
         lines = [f"legion settings {problem}: {settings.path}; run legion setup"]

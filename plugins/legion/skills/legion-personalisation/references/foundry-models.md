@@ -1,6 +1,6 @@
 # Foundry model mapping
 
-Only Foundry agents need a model question during setup: “Standard mapping or choose deployments yourself?” Reuse an answer already given. Subscription agents use their CLI defaults.
+Foundry accounts run locally. Only Foundry agents need a model question during setup: “Standard mapping or choose deployments yourself?” Reuse an answer already given. Subscription agents use their CLI defaults.
 
 Discover deployments with `legion add <tool> --id <id> --provider foundry --endpoint <endpoint> --list`, or `legion account models --id <id> --list` for an existing agent. Discovery uses Azure CLI; never print or save its token.
 

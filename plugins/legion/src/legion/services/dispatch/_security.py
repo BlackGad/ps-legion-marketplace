@@ -1,10 +1,10 @@
-# The repository's security level and the rules for the account a Contained member uses.
+# Read project settings safely and protect container profile mounts.
 
 from collections.abc import Sequence
 from pathlib import Path
 
 from legion.core import _home, _settings_io, _validate
-from legion.core._settings_models import Agent, ProjectSettings
+from legion.core._settings_models import Agent, ProjectSettings, placement
 from legion.services.repository._repository import PROJECT_FILE
 
 # The login file each supported tool keeps in its account folder. A login in the system keychain does not travel into a container.
@@ -18,7 +18,7 @@ class SecurityError(Exception):
     pass
 
 
-# Read from the host repository, never from a worktree, so a member cannot change its own level.
+# Read from the host repository, never from a worktree.
 def project_settings(repo: Path) -> ProjectSettings:
     path = repo / PROJECT_FILE
     if not _home.owner_path_safe(path, repo):
@@ -32,10 +32,6 @@ def project_settings(repo: Path) -> ProjectSettings:
     if issues := _validate.validate_text("project", text):
         raise SecurityError("project.json is not valid: " + "; ".join(issues))
     return ProjectSettings.model_validate_json(text)
-
-
-def security_level(repo: Path) -> str:
-    return project_settings(repo).security_level or "standard"
 
 
 def _overlap(left: Path, right: Path) -> bool:
@@ -52,8 +48,8 @@ def check_toolchain_lock_location(home: Path, *roots: Path) -> None:
     if any(_overlap(store, root) for root in roots):
         raise SecurityError("The toolchain lock directory overlaps the repository; use a Legion home outside it.")
     for agent in _settings_io.load_or_empty(home).agents:
-        if agent.guest and _overlap(store, _folder(home, agent)):
-            raise SecurityError(f"The toolchain lock directory overlaps guest account '{agent.id}'; use separate folders.")
+        if placement(agent) == "container" and _overlap(store, _folder(home, agent)):
+            raise SecurityError(f"The toolchain lock directory overlaps container account '{agent.id}'; use separate folders.")
 
 
 def _owner_homes(home: Path) -> list[Path]:
@@ -73,29 +69,34 @@ def _refuse_owner_data(folder: Path, home: Path) -> None:
             raise SecurityError(f"{folder} overlaps a host tool or credential folder of the owner; use a folder made for the container")
 
 
-# The folder of a guest account, once every rule allows mounting it. Anything unsafe is refused, never repaired.
+# The folder of a container account, once every rule allows mounting it.
 # `protected` holds the host checkout, worktree and any per-run folder the member must not reach through the account mount.
-def guest_folder(home: Path, agent: Agent, agents: list[Agent], protected: Sequence[Path] = ()) -> Path:
-    if not agent.guest:
-        raise SecurityError(f"account '{agent.id}' is not a guest account; set \"guest\": true on an account made only for Contained members")
-    if agent.tool not in LOGIN_FILES:
-        raise SecurityError(f"Contained members run Claude Code and Codex only; '{agent.id}' uses {agent.tool}")
-    if agent.provider is not None:
-        raise SecurityError(f"Foundry account '{agent.id}' is not supported in a container yet")
-    if agent.command is not None:
-        raise SecurityError(f"account '{agent.id}' has a custom command, which does not run in a container")
+def container_folder(home: Path, agent: Agent, agents: list[Agent], protected: Sequence[Path] = ()) -> Path:
+    if placement(agent) != "container":
+        raise SecurityError(f"account '{agent.id}' is not a container account")
     configured = _home.full_path(_home.home_path(agent.config_dir, home))
     if not _home.owner_path_safe(configured, Path(configured.anchor)):
         raise SecurityError(_home.link_refusal(configured))
     folder = _folder(home, agent)
+    if folder.exists() and not folder.is_dir():
+        raise SecurityError(f"{folder} is not a directory; use a folder made for the container")
     _refuse_owner_data(folder, home)
     for root in protected:
         if _overlap(folder, _home.resolve_directory(root)):
             raise SecurityError(f"account '{agent.id}' folder overlaps the repository or worktree {root}; use a folder made for the container")
     for other in agents:
-        if other.id != agent.id and other.worker is None and _overlap(folder, _folder(home, other)):
-            raise SecurityError(f"account '{agent.id}' shares its folder with account '{other.id}'; a guest account needs a folder of its own")
+        if other.id != agent.id and placement(other) != "ssh" and _overlap(folder, _folder(home, other)):
+            raise SecurityError(f"account '{agent.id}' shares its folder with account '{other.id}'; a container account needs a folder of its own")
+    return folder
+
+
+def login_file_present(folder: Path, agent: Agent) -> bool:
     login = folder / LOGIN_FILES[agent.tool]
-    if _home.is_reparse(login) or not login.is_file():
+    return not _home.is_reparse(login) and login.is_file()
+
+
+def guest_folder(home: Path, agent: Agent, agents: list[Agent], protected: Sequence[Path] = ()) -> Path:
+    folder = container_folder(home, agent, agents, protected)
+    if not login_file_present(folder, agent):
         raise SecurityError(f"account '{agent.id}' has no file-backed login in {folder}; sign in once with the login stored in that folder")
     return folder
