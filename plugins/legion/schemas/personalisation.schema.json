@@ -4,11 +4,43 @@
     "Agent": {
       "additionalProperties": false,
       "else": {
+        "if": {
+          "properties": {
+            "worker": {
+              "const": "container"
+            }
+          },
+          "required": [
+            "worker"
+          ]
+        },
         "required": [
           "configDir"
-        ]
+        ],
+        "then": {
+          "properties": {
+            "tool": {
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            },
+            "provider": false,
+            "command": false
+          }
+        }
       },
       "if": {
+        "properties": {
+          "worker": {
+            "not": {
+              "enum": [
+                "local",
+                "container"
+              ]
+            }
+          }
+        },
         "required": [
           "worker"
         ]
@@ -37,13 +69,9 @@
         "provider": {
           "$ref": "#/$defs/Provider"
         },
-        "guest": {
-          "description": "True for an account only Contained members use. The container mounts its folder, so Legion does not run it on the host.",
-          "type": "boolean"
-        },
         "worker": {
-          "description": "The worker that holds this account. When absent, the account is on this machine.",
-          "pattern": "^[a-z][a-z0-9-]*$",
+          "description": "Omit for local, use container for a local container, or name an enrolled SSH worker. Qualify reserved SSH aliases with ssh:.",
+          "pattern": "^(ssh:)?[a-z][a-z0-9-]*$",
           "type": "string"
         }
       },
@@ -55,8 +83,7 @@
         "properties": {
           "configDir": false,
           "provider": false,
-          "command": false,
-          "guest": false
+          "command": false
         }
       },
       "type": "object"

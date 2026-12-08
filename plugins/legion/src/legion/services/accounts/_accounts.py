@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Optional
 
 from legion.core import _settings_io
+from legion.core._apply import Plan, Say, Step
 from legion.services.accounts import _launchers
-from legion.core._generated import shell_literal
+from legion.core._generated import owner_shell_literal, shell_literal
 from legion.core._home import (
     full_path,
     home_path,
@@ -23,16 +24,26 @@ from legion.core._settings_models import (
     Agent,
     PersonalisationSettings,
     ToolDescriptor,
+    Worker,
+    placement,
+    ssh_alias,
+    ssh_selector,
 )
-from legion.core._validate import REMOTE_TOOLS, load_descriptors, settings_issues
+from legion.core._validate import load_descriptors, settings_issues
 from legion.services.foundry import RECIPES, _discovery, recipe
-from legion.services.workers import WorkerError, _setup
+from legion.services.workers import UNENROLLED, WorkerError, _setup
 
 POSIX = os.name != "nt"
 
 
 class AccountError(Exception):
     pass
+
+
+class OccupiedContainerFolderError(Exception):
+    def __init__(self, folder: Path, fresh_id: str) -> None:
+        super().__init__(f"Account folder {folder} is occupied. Choose a fresh ID.")
+        self.fresh_id = fresh_id
 
 
 def get_tool(tool_id: str) -> ToolDescriptor:
@@ -77,12 +88,12 @@ def _resolve_command(text: str, account: str, home: Path) -> Path:
     return command
 
 
-def next_id(home: Path, settings: PersonalisationSettings, tool: str) -> str:
+def next_id(home: Path, settings: PersonalisationSettings, tool: str, *, unavailable: Callable[[str], bool] | None = None) -> str:
     number = 1
     while True:
         account = f"{tool}{number}"
         folder = home / ".legion" / "agents" / account
-        if _find(settings, account) is None and _launchers.find_command(account) is None and not os.path.lexists(folder):
+        if _find(settings, account) is None and _launchers.find_command(account) is None and not os.path.lexists(folder) and (unavailable is None or not unavailable(account)):
             return account
         number += 1
 
@@ -102,12 +113,11 @@ def _stored_command(command: Optional[Path], tool: ToolDescriptor) -> Optional[s
 
 
 # The command the owner runs once to log in: the account's tool started on its own folder, without legion.
-# Windows shows PowerShell, whose single-quoted text doubles a quote; other systems show a POSIX shell.
 def login_command(tool: ToolDescriptor, folder: Path, command: Optional[str], home: Path) -> str:
     program = str(full_path(home_path(command, home))) if command is not None else tool.command
     if sys.platform == "win32":
-        start = "& '" + program.replace("'", "''") + "'" if command is not None else program
-        return f"$env:{tool.config_env}='" + str(folder).replace("'", "''") + f"'; {start}"
+        start = f"& {owner_shell_literal(program)}" if command is not None else program
+        return f"$env:{tool.config_env}={owner_shell_literal(str(folder))}; {start}"
     return f"{tool.config_env}={shell_literal(str(folder))} {display_command([program])}"
 
 
@@ -134,70 +144,195 @@ def _repair(settings: PersonalisationSettings, existing: Agent, tool: ToolDescri
     return lines or [f"skip: account {existing.id} (already done)"]
 
 
-def add_subscription(home: Path, account: str, tool_id: str) -> list[str]:
+def add_subscription(home: Path, account: str, tool_id: str, *, expect_new: bool = False) -> list[str]:
     _check_id(account)
     tool = get_tool(tool_id)
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
         existing = _find(settings, account)
-        if existing is not None and existing.provider is None and existing.worker is None and existing.tool == tool_id:
+        if not expect_new and existing is not None and existing.provider is None and placement(existing) == "local" and existing.tool == tool_id:
             return _repair(settings, existing, tool, None, full_path(home_path(existing.config_dir, home)), home)
         check_new_id(settings, account)
         folder = new_folder(home, account)
+        if expect_new and os.path.lexists(folder):
+            raise AccountError(f"Account folder {folder} is occupied.")
         agent = Agent.model_construct(id=account, tool=tool_id, config_dir=str(folder))
         _launchers.target(agent, tool, home)
-        folder.mkdir(parents=True, exist_ok=True)
         settings.agents.append(agent)
         _settings_io.save_locked(home, settings)
+        _ensure_config_folder(folder)
     return [f"Log in once: {login_command(tool, folder, None, home)}"]
 
 
-def add_remote(home: Path, account: str, tool_id: str, worker: str, yes: bool) -> list[str]:
-    # The account lives on the worker in its own folder; this host records only which worker holds it.
+def finish_worker_subscription(home: Path, agent: Agent) -> None:
+    with _settings_io.writer(home):
+        settings = _settings_io.load(home)
+        if _find(settings, agent.id) != agent:
+            raise AccountError(f"Account {agent.id} changed.")
+        folder = new_folder(home, agent.id)
+        _repair(settings, agent, get_tool(agent.tool), None, folder, home)
+
+
+def profile_request(home: Path, settings: PersonalisationSettings, tool: str, account: str, worker: str | None) -> Agent:
     _check_id(account)
-    tool = get_tool(tool_id)
-    if tool_id not in REMOTE_TOOLS:
-        raise AccountError(f"{tool.id.capitalize()} runs on this machine only for now.")
-    sign_in = f"Sign in on {worker}: legion worker signin {worker} --account {account}"
-    try:
-        settings = _settings_io.load_or_empty(home)
-        entry = _setup.require_recorded(settings, worker)
-        existing = _find(settings, account)
-        repeat = existing is not None and existing.worker == worker and existing.tool == tool_id
-        if not repeat:
-            check_new_id(settings, account)
-        state = _setup.ask_json(worker, "account", entry.identity, account)
-        absent = state.get("state") == "absent"
-        mismatch = f"account {account} on {worker} is not a stock {tool_id} account in its own folder; choose another id."
-        if not absent and (state.get("state") != "ok" or state.get("tool") != tool_id):
-            raise AccountError(mismatch)
-        if repeat and not absent:
-            return [f"skip: account {account} (already done)", sign_in]
-        if not yes:
-            plan = [f"add account {account} on worker {worker}"] if absent else []
-            if not repeat:
-                plan.append(f"record account {account} on worker {worker}")
-            return [*plan, "Nothing changed. Run again with --yes to apply."]
-        if absent:
-            _setup.ask(worker, "account-add", entry.identity, account, tool_id)
-            checked = _setup.ask_json(worker, "account", entry.identity, account)
-            if checked.get("state") != "ok" or checked.get("tool") != tool_id:
-                raise AccountError(mismatch)
-        with _settings_io.writer(home, require_existing=False):
+    existing = _find(settings, account)
+    if existing is not None:
+        wanted = "container" if worker == "container" else "local"
+        if existing.tool != tool or placement(existing) != wanted or existing.provider is not None:
+            raise AccountError(f"account '{account}' already exists with other values")
+        return existing
+    check_new_id(settings, account)
+    folder = home / ".legion" / "agents" / account
+    if worker == "container" and os.path.lexists(folder):
+        raise OccupiedContainerFolderError(folder, next_id(home, settings, tool))
+    data = {"id": account, "tool": tool, "configDir": str(new_folder(home, account))}
+    if worker is not None:
+        data["worker"] = worker
+    return Agent.model_validate(data)
+
+
+def check_profile(home: Path, agent: Agent, expected: Agent | None) -> None:
+    settings = _settings_io.load_or_empty(home)
+    if _find(settings, agent.id) != expected or profile_request(home, settings, agent.tool, agent.id, agent.worker) != agent:
+        raise AccountError(f"account {agent.id} changed; preview add again.")
+
+
+def record_profile(home: Path, agent: Agent, expected: Agent | None, before_record: Callable[[], None], *, after_record: Callable[[], None] | None = None) -> None:
+    with _settings_io.writer(home, require_existing=False):
+        check_profile(home, agent, expected)
+        before_record()
+        if expected is None:
             settings = _settings_io.load_or_empty(home)
-            current_worker = _setup.recorded(settings, worker)
-            if current_worker is None or current_worker.identity != entry.identity:
-                raise AccountError(f"worker {worker} changed during account verification; run the command again.")
-            if repeat:
-                if _find(settings, account) != existing:
-                    raise AccountError(f"account {account} changed during verification; run the command again.")
-                return [f"added: account {account} on worker {worker}", sign_in]
-            check_new_id(settings, account)
-            settings.agents.append(Agent.model_validate({"id": account, "tool": tool_id, "worker": worker}))
+            settings.agents.append(agent)
             _settings_io.save_locked(home, settings)
-    except WorkerError as error:
-        raise AccountError(str(error)) from None
-    return [f"wrote: account {account} on worker {worker}", sign_in]
+        if after_record is not None:
+            after_record()
+
+
+def _remote_account_state(alias: str, identity: str | None, name: str, tool: str) -> str:
+    reply = _setup.ask_json(alias, "account", identity or UNENROLLED, name)
+    state = reply.get("state")
+    worker_tool = reply.get("tool")
+    if state == "absent":
+        if worker_tool is None:
+            return "absent"
+        return "incomplete" if worker_tool == tool else "mismatch"
+    if state in ("ok", "mismatch"):
+        return "ok" if state == "ok" and reply.get("tool") == tool else "mismatch"
+    raise WorkerError(f"worker {alias}: the worker gave an answer this Legion does not understand.")
+
+
+def _remote_id_is_occupied(alias: str, identity: str | None, name: str, tool: str) -> bool:
+    try:
+        return _remote_account_state(alias, identity, name, tool) != "absent"
+    except _setup.WorkerProgramMissingError:
+        return True  # Only a recorded account can require a program during this lookup.
+
+
+def _ssh_add_target(settings: PersonalisationSettings, account: str | None, tool: str, alias: str) -> Agent | None:
+    if account is None:
+        return None
+    _check_id(account)
+    existing = _find(settings, account)
+    if existing is None or existing.tool != tool or ssh_alias(existing) != alias:
+        check_new_id(settings, account)
+    return existing
+
+
+def _check_ssh_binding(settings: PersonalisationSettings, name: str, existing: Agent | None, alias: str, enrollment: Worker | None) -> None:
+    if _find(settings, name) != existing or _setup.recorded(settings, alias) != enrollment:
+        raise AccountError(f"account {name} or worker {alias} changed; preview add again.")
+    if existing is None:
+        check_new_id(settings, name)
+
+
+def _check_remote_account(alias: str, identity: str | None, name: str, tool: str, expected: str) -> None:
+    if _remote_account_state(alias, identity, name, tool) != expected:
+        raise AccountError(f"account {name} on {alias} changed; preview add again.")
+
+
+def _create_remote_account(alias: str, identity: str, name: str, tool: str) -> None:
+    result = _setup.ask(alias, "account-add", identity, name, tool)
+    if result.strip() != b"added":
+        raise AccountError(f"account {name} on {alias} changed; preview add again.")
+
+
+def remote_add_plan(home: Path, tool: ToolDescriptor, account: str | None, worker: str, changes: Plan, binding: list[str]) -> str:
+    alias = worker.removeprefix("ssh:")
+    selector = ssh_selector(alias)
+    settings = _settings_io.load_or_empty(home)
+    existing = _ssh_add_target(settings, account, tool.id, alias)
+    enrollment = _setup.recorded(settings, alias)
+    identity = _setup.check_identity(settings, alias)
+    binding.extend([identity or "", existing.model_dump_json() if existing else ""])
+
+    if account is None:
+        name = next_id(home, settings, tool.id, unavailable=lambda candidate: _remote_id_is_occupied(alias, identity, candidate, tool.id))
+        before = "absent"
+    else:
+        name = account
+        before = _remote_account_state(alias, identity, name, tool.id)
+    changes.notices.append(f"Add {tool.id.capitalize()} account {name} on SSH worker {alias}.")
+    binding.append(before)
+    needs_folder = before in ("absent", "incomplete")
+    mismatch = f"account {name} on {alias} is not a stock {tool.id} account in its own folder; choose another id."
+    if before == "mismatch":
+        raise AccountError(mismatch)
+    changes.summary = f"Sign in: legion worker signin {selector} --account {name}"
+    if existing is not None and not needs_folder:
+        changes.notices.append(f"skip: account {name} (already done)")
+        return name
+
+    def check_target() -> None:
+        current = _settings_io.load_or_empty(home)
+        _check_ssh_binding(current, name, existing, alias, enrollment)
+        if _setup.check_identity(current, alias) != identity:
+            raise AccountError(f"worker {alias} changed; preview add again.")
+        _check_remote_account(alias, identity, name, tool.id, before)
+
+    def enroll(say: Say) -> str:
+        nonlocal identity, enrollment
+        check_target()
+        verified = _setup.enroll(alias, identity)
+        _check_remote_account(alias, verified, name, tool.id, before)
+        with _settings_io.writer(home, require_existing=False):
+            current = _settings_io.load_or_empty(home)
+            _check_ssh_binding(current, name, existing, alias, enrollment)
+            enrollment = Worker(id=alias, identity=verified)
+            current.workers = [*(current.workers or []), enrollment]
+            _settings_io.save_locked(home, current)
+        identity = verified
+        say(f"enrolled: worker {alias}")
+        return "enrolled"
+
+    def provision(say: Say) -> str:
+        check_target()
+        assert identity is not None
+        if needs_folder:
+            _create_remote_account(alias, identity, name, tool.id)
+            say(f"created: account {name} on {alias}")
+        with _settings_io.writer(home, require_existing=False):
+            current = _settings_io.load_or_empty(home)
+            _check_ssh_binding(current, name, existing, alias, enrollment)
+            if _remote_account_state(alias, identity, name, tool.id) != "ok":
+                raise AccountError(mismatch)
+            if existing is None:
+                current.agents.append(Agent.model_validate({"id": name, "tool": tool.id, "worker": selector}))
+                _settings_io.save_locked(home, current)
+                say(f"recorded: account {name} on this machine")
+        return "verified"
+
+    file = settings_path(home)
+    if enrollment is None:
+        line = f"Enroll {alias} using its verified SSH connection."
+        if not file.is_file():
+            line += f" Create settings in {file}."
+        changes.steps.append(Step(line, alias, file.parent, enroll))
+    action = f"Create and verify {name} on {alias}." if needs_folder else f"Use the existing {tool.id.capitalize()} account {name} on {alias}."
+    if existing is None:
+        action += f" Record {name} on this machine."
+    changes.steps.append(Step(action, name, file.parent, provision))
+    return name
 
 
 def configure_subscription(home: Path, account: str, tool_id: str, command: str | None) -> list[str]:
@@ -209,7 +344,7 @@ def configure_subscription(home: Path, account: str, tool_id: str, command: str 
         existing = _find(settings, account)
         if existing is None:
             raise AccountError(f"Unknown account '{account}'. Create it with legion add {tool_id}.")
-        if existing.tool != tool_id or existing.provider is not None or existing.worker is not None:
+        if existing.tool != tool_id or existing.provider is not None or placement(existing) != "local":
             raise AccountError(f"account '{account}' already exists with other values")
         real = _resolve_command(command, account, home) if command is not None else None
         return _repair(settings, existing, tool, real, full_path(home_path(existing.config_dir, home)), home)
@@ -299,7 +434,7 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
         check_new_id(settings, new_id)
         if old is None:
             raise AccountError(f"unknown account '{account}'")
-        if old.worker is not None:
+        if placement(old) == "ssh":
             raise AccountError("remote accounts cannot be renamed yet; remove and add it again.")
         old.id = new_id
         _settings_io.save_locked(home, settings)

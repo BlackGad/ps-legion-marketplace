@@ -21,7 +21,7 @@ from legion.services.repository import _lease, _repository
 from legion.services.lifecycle import _targets
 from legion.services.status import _status
 from legion.core import _validate
-from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
+from legion.core._settings_models import ChannelDescriptor, PersonalisationSettings, ToolDescriptor
 from legion.services.status import status
 from legion.services import status as status_service
 
@@ -104,7 +104,33 @@ def test_status_shows_remote_accounts_with_their_worker(parity_home: tuple[Path,
     remote = rows["claude-remote"]
     assert (remote["tool"], remote["worker"], remote.get("config_dir"), remote.get("legion_version")) == ("claude", "build-box", None, None)
     assert run(args) == 0
-    assert "  claude-remote  claude  worker build-box" in capsys.readouterr().out.splitlines()
+    assert "  claude-remote  claude  SSH worker build-box" in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_status_reports_container_login_without_inspecting_host_plugins_or_channel_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ready: bool) -> None:
+    home = tmp_path / "home"
+    folder = home / ".legion/agents/claude-box"
+    folder.mkdir(parents=True)
+    if ready:
+        (folder / ".credentials.json").touch()
+    channels = _validate.load_descriptors(ChannelDescriptor, "channel.json")
+    telegram = next(channel for channel in channels if channel.id == "telegram")
+    state = (telegram.state or {})["claude"]
+    write(folder / state.folder / state.token_file, "fixture")
+    write(
+        home / ".legion/configuration/personalisation.json",
+        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(folder)}], "channels": []}),
+    )
+    monkeypatch.setenv("PATH", str(tmp_path))
+    report = status(tmp_path, home)
+    [account] = report.accounts
+    assert account.placement == "container"
+    assert account.login_file_present is ready
+    assert account.legion_version is None
+    assert report.warnings == []
+    account_line = "login file present" if ready else "sign-in needed"
+    assert f"  claude-box  claude  container  {account_line}" in _status.status_lines(report)
 
 
 @pytest.mark.integration
@@ -205,8 +231,8 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
     assert (snapshot(home), snapshot(repo)) == before
     assert _status.status_lines(report) == [
         "accounts",
-        "  claude-a  claude  ~/.claude  legion missing",
-        "  codex-a  codex  ~/.codex  legion missing",
+        "  claude-a  claude  local  ~/.claude  legion missing",
+        "  codex-a  codex  local  ~/.codex  legion missing",
         *(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion missing" for row in report.outlanders)] if report.outlanders else []),
         "channels main (telegram) -> keeper",
         "guardians: none",
@@ -333,6 +359,35 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
     assert "private-sentinel" not in output.out + output.err
 
 
+@pytest.mark.parametrize("guest", [True, False])
+def test_status_explains_removed_guest_without_echoing_account_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], guest: bool) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    home = tmp_path / "home"
+    write(
+        home / ".legion/configuration/personalisation.json",
+        json.dumps({"schemaVersion": 1, "agents": [{"id": "private\nsentinel", "tool": "codex", "guest": guest}], "channels": []}),
+    )
+
+    assert run(["--home", str(home), "status"]) == 0
+    output = capsys.readouterr()
+    assert "Remove guest from local account records in personalisation.json." in output.out
+    assert "re-add it with --worker container" in output.out
+    assert "sentinel" not in output.out + output.err
+    assert "legion setup" not in output.out
+
+
+@pytest.mark.parametrize("value", ["contained", None])
+def test_status_warns_about_removed_project_security_level(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], value: str | None) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    home = tmp_path / "home"
+    write(tmp_path / _repository.PROJECT_FILE, json.dumps({"schemaVersion": 1, "securityLevel": value}))
+
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["warnings"] == ["Remove securityLevel from project.json. Choose where a member runs with its account's worker."]
+
+
 def snapshot(home: Path) -> dict[Path, tuple[bytes, int]]:
     return {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in home.rglob("*") if path.is_file()}
 
@@ -355,8 +410,8 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
     assert run(["--home", str(home), "status"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "accounts",
-        "  claude-a  claude  ~/.claude  legion 0.6.0",
-        "  codex-a  codex  ~/.codex-work  legion missing",
+        "  claude-a  claude  local  ~/.claude  legion 0.6.0",
+        "  codex-a  codex  local  ~/.codex-work  legion missing",
         "channels my-telegram (telegram) -> keeper",
         "guardians: none",
         "knowledge: on",

@@ -6,7 +6,7 @@ When the brief names attachments, read them by basename from the supplied `LEGIO
 
 ## Private checkout members
 
-Read the brief at the path in `LEGION_TASK`. The run folder holds the brief, the `repo/` checkout and the `out/` directory. In Contained it is `/work/runs/<token>/`. On the host it is `<home>/.legion/run/local/<token>/`, and on an SSH worker `<worker home>/.legion/run/remote/<token>/`. For a run with attachments, `LEGION_INBOX` points to the read-only inbox beside `repo/`. Write your report to `out/report.md`.
+Read the brief at the path in `LEGION_TASK`. The run folder holds the brief, the `repo/` checkout and the `out/` directory. In a container it is `/work/runs/<token>/`. On the host it is `<home>/.legion/run/local/<token>/`, and on an SSH worker `<worker home>/.legion/run/remote/<token>/`. For a run with attachments, `LEGION_INBOX` points to the read-only inbox beside `repo/`. Write your report to `out/report.md`.
 
 The checkout starts with one Git commit. Git log and blame can only see that commit and any commits you add during the run. Report any missing history or other input you need from the overseer.
 
@@ -14,7 +14,7 @@ For a build, commit on `legion-result`. Legion packages that branch after a succ
 
 A review starts at the requested commit. Write its findings or evidence into the report, which Legion collects with any report fallback.
 
-In Contained, the dedicated account is at `/member/account`. Other Contained runs may share that folder. Leave its login files and session history alone. An assigned build can propose a change to the root `Dockerfile.legion` on `legion-result`. Your run uses the image admitted from the owner's host checkout. Report any missing project tools through the normal task report.
+The container mounts the dedicated account at `/member/account`. Other runs on that account may share the folder. Leave its login files and session history alone. An assigned build can propose a change to the root `Dockerfile.legion` on `legion-result`. Your run uses the image admitted from the owner's host checkout. Report any missing project tools through the normal task report.
 
 ## Machine and folder safeguards
 

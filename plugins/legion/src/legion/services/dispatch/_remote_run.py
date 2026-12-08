@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import IO, Literal
 
 from legion.core import _exchange_archive
-from legion.core._settings_models import Agent
+from legion.core._settings_models import Agent, ssh_alias
 from legion.services import workers
 from legion.services.dispatch import _exchange
 from legion.services.dispatch._exchange import CollectError
@@ -19,8 +19,11 @@ _PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
 
 
 def probe_account(worker: str, identity: str, agent: Agent, cwd: Path, deadline: float) -> Measurement:
+    alias = ssh_alias(agent)
+    if alias is None or worker.removeprefix("ssh:") != alias:
+        raise ProbeError("worker unreachable")
     try:
-        call = workers.connect(worker, "probe", _PROTOCOL, identity, agent.id, deadline=deadline)
+        call = workers.connect(alias, "probe", _PROTOCOL, identity, agent.id, deadline=deadline)
     except workers.WorkerError:
         raise ProbeError("worker unreachable") from None
     return probe_stdio(agent.tool, call.command, call.environment, cwd, deadline, wait_for_exit=True, unreachable_exit_code=255)
@@ -62,7 +65,7 @@ class RemoteRun:
         if reply.failure:
             raise self._unreachable()
         if reply.code:
-            raise CollectError(_refusal(self.worker, reply.out))
+            raise CollectError(str(_refusal(self.worker, reply.out)))
         return reply.out
 
     def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
@@ -97,7 +100,7 @@ class RemoteRun:
             raise self._unreachable()
         if code:
             destination.seek(0)
-            raise CollectError(_refusal(self.worker, destination.read(512)))
+            raise CollectError(str(_refusal(self.worker, destination.read(512))))
 
     def stop(self) -> Literal["sealed", "unknown"]:
         reply = self._call("stop", timeout=45).rstrip(b"\r\n")

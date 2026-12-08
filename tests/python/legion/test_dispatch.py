@@ -638,10 +638,11 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     (dispatch.temp / "hold").unlink()
     assert dispatch.wait("same").returncode == 0
     unlink_when_released(dispatch.temp / "brief-é.md")
-    _home.settings_path(dispatch.home).unlink()
     with dispatch.connect() as connection:
         assert dispatch.start("same", connection=connection)["skip"]
         dispatch.refuse("same", "exists with other inputs", model="other", connection=connection)
+        _home.settings_path(dispatch.home).unlink()
+        dispatch.refuse("same", "No legion settings yet", connection=connection)
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
 
 
@@ -1446,7 +1447,7 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
 @pytest.mark.parametrize(
     ("case", "reason"),
     [
-        ("contained", "this repository runs Contained members; account codex-one runs on worker build-box."),
+        ("contained", "Remove securityLevel from project.json"),
         ("lease", "dispatch requires the overseer lease"),
         ("update", "an update is running; try again after it"),
         ("resume", "cannot resume earlier"),

@@ -144,7 +144,7 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     return arguments, launch_path(home, child_env[LAUNCH_ID])
 
 
-def _finish_session(child: "subprocess.Popen[bytes]", agent: Agent, claude_stream: ClaudeStream | None) -> tuple[int, str | None]:
+def _finish_session(child: "subprocess.Popen[bytes]", claude_stream: ClaudeStream | None, *, private: bool) -> tuple[int, str | None]:
     session: list[str] = []
     readers = _start_readers(child, session, claude_stream.read if claude_stream else None)
     code = _wait(child)
@@ -157,7 +157,7 @@ def _finish_session(child: "subprocess.Popen[bytes]", agent: Agent, claude_strea
             sys.stdout.buffer.write((result if result.endswith("\n") else result + "\n").encode("utf-8"))
             sys.stdout.buffer.flush()
         reported = claude_stream.session_id
-        session_id = reported if reported and (not agent.guest or valid_session_id(reported)) else None
+        session_id = reported if reported and (not private or valid_session_id(reported)) else None
     if session_id:
         print(f"legion: session id {session_id}", file=sys.stderr, flush=True)
     return code, session_id
@@ -256,7 +256,7 @@ def run_account_result(
                     identity = psutil.Process(child.pid)
             finally:
                 ready.set()
-            code, session_id = _finish_session(child, agent, claude_stream)
+            code, session_id = _finish_session(child, claude_stream, private=child_env.get("LEGION_PRIVATE_CHECKOUT") == "1")
         return LaunchResult(code, session_id, stop_reason)
     finally:
         if launch is not None and not guardian:

@@ -79,6 +79,7 @@ def worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Pa
     settings = tmp_path / ".legion/configuration/personalisation.json"
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"schemaVersion": 1, "agents": [{"id": ACCOUNT, "tool": "codex", "configDir": f"~/.legion/agents/{ACCOUNT}"}], "channels": []}), encoding="utf-8")
+    (tmp_path / ".legion/agents" / ACCOUNT).mkdir(parents=True)
     binary = tmp_path / "bin"
     binary.mkdir()
     script = tmp_path / "member.py"

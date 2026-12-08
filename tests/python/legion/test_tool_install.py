@@ -155,6 +155,12 @@ def test_unknown_tool_is_refused(bench: Bench) -> None:
         bench.run("nope", "linux")
 
 
+@pytest.mark.parametrize("tool", ["docker", "devcontainer"])
+def test_container_prerequisites_are_outside_the_generic_installer(bench: Bench, tool: str) -> None:
+    with pytest.raises(ToolInstallError, match=f"unknown tool '{tool}'"):
+        bench.run(tool, yes=True)
+
+
 def test_every_descriptor_installs_with_a_noninteractive_winget_command() -> None:
     for tool in ("claude", "codex", "copilot"):
         windows = recipe(tool).windows

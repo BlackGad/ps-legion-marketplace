@@ -16,7 +16,7 @@
   temp/
 ```
 
-`configuration/project.json` may set `securityLevel` to `standard` (the default when absent) or `contained`; it is read from the repository's own checkout, never from a worktree.
+`configuration/project.json` records repository setup. The selected account's worker determines where the member runs.
 
 ## Storage and ignores
 

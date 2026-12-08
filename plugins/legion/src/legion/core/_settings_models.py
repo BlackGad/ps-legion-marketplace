@@ -21,7 +21,7 @@ from pydantic import (
 )
 from pydantic.alias_generators import to_camel
 from pydantic.json_schema import JsonSchemaValue
-from pydantic_core import InitErrorDetails
+from pydantic_core import InitErrorDetails, PydanticCustomError
 
 
 def _unique(items: list[str]) -> list[str]:
@@ -131,17 +131,44 @@ class Worker(SettingsModel):
     identity: str = Field(pattern=r"^[0-9a-f]{32}$", description="Random ID that worker setup created on the worker. A different ID is refused.")
 
 
-# What a remote account (one with a worker) must leave out: its folder, provider and command live on the worker.
-_REMOTE_REFUSED = ("config_dir", "provider", "command", "guest")
+_HOST_WORKERS = ["local", "container"]
+_REMOTE_REFUSED = ["config_dir", "provider", "command"]
+_CONTAINER_REFUSED = ["provider", "command"]
+REMOTE_TOOLS = ["claude", "codex"]
+Placement = Literal["local", "container", "ssh"]
+
+
+def _placement(worker: object) -> Placement:
+    if worker is None or worker == "local":
+        return "local"
+    return "container" if worker == "container" else "ssh"
+
+
+def placement(agent: "Agent") -> Placement:
+    return _placement(agent.worker)
+
+
+def ssh_alias(agent: "Agent") -> str | None:
+    if placement(agent) == "ssh" and agent.worker is not None:
+        return agent.worker.removeprefix("ssh:")
+    return None
+
+
+def ssh_selector(alias: str) -> str:
+    return f"ssh:{alias}" if alias in _HOST_WORKERS else alias
 
 
 def _agent_schema(schema: JsonSchemaValue, model: type[SettingsModel]) -> None:
     _settings_schema(schema, model)
     schema["required"] = [name for name in schema["required"] if name != "configDir"]
     del schema["properties"]["configDir"]["default"]
-    schema["if"] = {"required": ["worker"]}
+    schema["if"] = {"required": ["worker"], "properties": {"worker": {"not": {"enum": list(_HOST_WORKERS)}}}}
     schema["then"] = {"properties": {to_camel(name): False for name in _REMOTE_REFUSED}}
-    schema["else"] = {"required": ["configDir"]}
+    schema["else"] = {
+        "required": ["configDir"],
+        "if": {"required": ["worker"], "properties": {"worker": {"const": "container"}}},
+        "then": {"properties": {"tool": {"enum": list(REMOTE_TOOLS)}, **dict.fromkeys(_CONTAINER_REFUSED, False)}},
+    }
 
 
 class Agent(SettingsModel):
@@ -153,14 +180,25 @@ class Agent(SettingsModel):
     config_dir: Text = Field(cast(str, None), description="Concrete account configuration folder. New accounts use ~/.legion/agents/<id>/. A remote account has none: its folder is on the worker.")
     command: Annotated[Optional[Text], Field(description="The account's own CLI program, only when it is not the tool's stock command. Subscription accounts only.")] = None
     provider: Optional[Provider] = None
-    guest: Annotated[Optional[bool], Field(description="True for an account only Contained members use. The container mounts its folder, so Legion does not run it on the host.")] = None
-    worker: Annotated[Optional[Name], Field(description="The worker that holds this account. When absent, the account is on this machine.")] = None
+    worker: Optional[str] = Field(
+        None, pattern=rf"^(ssh:)?{NAME_PATTERN}$", description="Omit for local, use container for a local container, or name an enrolled SSH worker. Qualify reserved SSH aliases with ssh:."
+    )
 
     # An account on this machine needs its folder. This reports it next to any other problem of the same account.
     @model_validator(mode="wrap")
     @classmethod
     def _folder_is_required_here(cls, data: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
-        missing = isinstance(data, dict) and data.get("worker") is None and "configDir" not in data
+        missing = False
+        if isinstance(data, dict):
+            account, tool, worker = data.get("id"), data.get("tool"), data.get("worker")
+            if "guest" in data:
+                message = f"Remove guest from local account {account}."
+                if data["guest"] is not False or _placement(worker) != "local":
+                    message = (
+                        f"Account {account} uses the removed guest setting. Remove the old account record and re-add it with legion add {tool} --id {account} --worker container. Keep its folder."
+                    )
+                raise PydanticCustomError("removed_setting", "{message}", {"message": message})
+            missing = _placement(worker) != "ssh" and "configDir" not in data
         try:
             agent = handler(data)
         except ValidationError as error:
@@ -178,13 +216,17 @@ class Agent(SettingsModel):
         return agent
 
     @model_validator(mode="after")
-    def _worker_accounts_have_no_folder(self) -> Self:
-        if self.worker is None:
+    def _placement_fields(self) -> Self:
+        destination = placement(self)
+        if destination == "local":
             return self
-        given = self.model_fields_set
-        extra = [to_camel(name) for name in _REMOTE_REFUSED if name in given]
+        refused = _REMOTE_REFUSED if destination == "ssh" else _CONTAINER_REFUSED
+        extra = [to_camel(name) for name in refused if name in self.model_fields_set]
         if extra:
-            raise ValueError(f"an account on a worker does not allow {', '.join(extra)}")
+            location = "a worker" if destination == "ssh" else "a container"
+            raise ValueError(f"an account on {location} does not allow {', '.join(extra)}")
+        if destination == "container" and self.tool not in REMOTE_TOOLS:
+            raise ValueError(f"tool '{self.tool}' does not run in a container")
         return self
 
 
@@ -203,11 +245,33 @@ class PersonalisationSettings(SettingsModel):
     workers: Optional[list[Worker]] = None
     knowledge_enabled: Optional[bool] = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _reserved_worker_bindings(cls, data: object) -> object:
+        if not isinstance(data, dict) or not isinstance(data.get("workers"), list) or not isinstance(data.get("agents"), list):
+            return data
+        reserved = [row.get("id") for row in data["workers"] if isinstance(row, dict) and row.get("id") in _HOST_WORKERS]
+        for row in data["agents"]:
+            if isinstance(row, dict) and row.get("worker") in reserved and "configDir" not in row and "guest" not in row:
+                worker = row["worker"]
+                message = f"Account {row.get('id')} used SSH worker {worker}. Set its worker to ssh:{worker} to keep that binding."
+                raise PydanticCustomError("reserved_worker", "{message}", {"message": message})
+        return data
+
+
+REMOVED_SECURITY_LEVEL = "Remove securityLevel from project.json. Choose where a member runs with its account's worker."
+
 
 class ProjectSettings(SettingsModel):
     schema_uri: Optional[str] = Field(None, alias="$schema")
     schema_version: SchemaVersion
-    security_level: Annotated[Optional[Literal["standard", "contained"]], Field(description="How members run: standard (default) on the host, contained in a container.")] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _removed_level(cls, data: object) -> object:
+        if isinstance(data, dict) and "securityLevel" in data:
+            raise PydanticCustomError("removed_setting", REMOVED_SECURITY_LEVEL)
+        return data
 
 
 class ChannelState(SettingsModel):

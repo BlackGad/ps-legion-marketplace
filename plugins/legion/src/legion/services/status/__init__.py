@@ -3,11 +3,17 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+)
 
 from legion.services.dispatch import DispatchError, read_dispatches
 from legion.services.repository import _lease
 from legion.services.repository._repository import (
+    PROJECT_FILE,
     RepositoryError,
     RepositoryMode,
     code_root,
@@ -21,13 +27,24 @@ from legion.core._plugin import DEFAULT_SOURCE
 from legion.services.lifecycle._catalog import load_catalog
 from legion.core._home import (
     legion_home,
+    owner_path_safe,
     same_path,
     scan_guardians,
     settings_path,
 )
 from legion.core._launch_record import read_guardian_launch
 from legion.core._stop_event import awake_launches
-from legion.core._settings_models import ChannelDescriptor, PersonalisationSettings, ToolDescriptor
+from legion.core._settings_models import (
+    REMOVED_SECURITY_LEVEL,
+    ChannelDescriptor,
+    PersonalisationSettings,
+    Placement,
+    ProjectSettings,
+    ToolDescriptor,
+    placement,
+    ssh_alias,
+)
+from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
 from legion.core._validate import (
     OLD_CHANNEL_ROWS,
     load_descriptors,
@@ -41,6 +58,7 @@ class SettingsState(BaseModel):
 
     state: Literal["ok", "missing", "unreadable", "invalid", "outdated"]
     path: str
+    diagnostic: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AccountStatus(BaseModel):
@@ -51,6 +69,8 @@ class AccountStatus(BaseModel):
     config_dir: str | None = None
     legion_version: str | None = None
     worker: str | None = None
+    placement: Placement = "local"
+    login_file_present: bool | None = None
 
 
 class OutlanderStatus(BaseModel):
@@ -140,7 +160,7 @@ def channel_token_warnings(home: Path, settings: PersonalisationSettings | None)
         if folder := _targets.default_folder(home, tool):
             config_dirs.setdefault(tool.id, []).append(folder)
     if settings is not None:
-        for agent in (agent for agent in settings.agents if agent.worker is None):
+        for agent in (agent for agent in settings.agents if placement(agent) == "local"):
             config_dirs.setdefault(agent.tool, []).append(_targets.account_folder(home, agent))
     seen: set[str] = set()
     warnings = []
@@ -164,25 +184,50 @@ def dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[Dispatc
     return [DispatchStatus(id=row.id, task=row.task, account=row.account, mode=row.mode, state=row.state, started=row.started, report=row.report) for row in rows]
 
 
+def _has_removed_setting(error: ValidationError) -> bool:
+    return any(problem["type"] == "removed_setting" for problem in error.errors(include_input=False))
+
+
+def _project_warnings(repo: Path) -> list[str]:
+    file = repo / PROJECT_FILE
+    if owner_path_safe(file, repo):
+        try:
+            ProjectSettings.model_validate_json(read_text(file))
+        except ValidationError as error:
+            if _has_removed_setting(error):
+                return [REMOVED_SECURITY_LEVEL]
+        except (OSError, ValueError):
+            pass
+    return []
+
+
 def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSettings | None]:
     file = settings_path(home)
     settings = None
+    diagnostic = None
     state: Literal["ok", "missing", "unreadable", "invalid", "outdated"] = "ok"
     # Never expose broken settings or validation errors containing their values.
     try:
         text = read_text(file)
         try:
             settings = PersonalisationSettings.model_validate_json(text)
-        except ValueError:
-            issues = validate_text("personalisation", text, references=False)
-            state = "outdated" if issues and issues[0] == OLD_CHANNEL_ROWS else "invalid"
+        except ValidationError as error:
+            state = "invalid"
+            if _has_removed_setting(error):
+                diagnostic = (
+                    "Remove guest from local account records in personalisation.json. For a former container account, remove its record, keep its folder, and re-add it with --worker container."
+                )
+            else:
+                issues = validate_text("personalisation", text, references=False)
+                if issues and issues[0] == OLD_CHANNEL_ROWS:
+                    state = "outdated"
     except FileNotFoundError:
         state = "missing"
     except OSError:
         state = "unreadable"
     except ValueError:
         state = "invalid"
-    return SettingsState(state=state, path=str(file)), settings
+    return SettingsState(state=state, path=str(file), diagnostic=diagnostic), settings
 
 
 def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
@@ -198,8 +243,17 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     pin = load_catalog(DEFAULT_SOURCE, "release").wiki if knowledge else None
     if settings is not None:
         for agent in settings.agents:
-            if agent.worker is not None:
-                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, worker=agent.worker))
+            destination = placement(agent)
+            if destination == "ssh":
+                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, worker=ssh_alias(agent)))
+                continue
+            if destination == "container":
+                try:
+                    folder = container_folder(home, agent, settings.agents)
+                    ready = login_file_present(folder, agent)
+                except (SecurityError, OSError):
+                    ready = False
+                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, config_dir=agent.config_dir, login_file_present=ready))
                 continue
             matches = [tool for tool in tools if tool.id == agent.tool]
             tool = matches[0] if len(matches) == 1 else None
@@ -240,6 +294,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):
             dispatch_repo = code_root(repo)
+    warnings.extend(_project_warnings(dispatch_repo))
     return StatusReport(
         settings=settings_state,
         accounts=accounts,

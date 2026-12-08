@@ -15,7 +15,10 @@ from legion.core._settings_models import (
     PersonalisationSettings,
     ProjectSettings,
     ToolDescriptor,
+    placement,
+    ssh_alias,
 )
+from legion.core._validate import validate_text
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -232,12 +235,66 @@ def test_settings_without_workers_stay_without_them() -> None:
 
 
 @pytest.mark.parametrize(
+    ("account", "destination", "alias"),
+    [
+        (LOCAL_ACCOUNT, "local", None),
+        (LOCAL_ACCOUNT | {"worker": "local"}, "local", None),
+        (LOCAL_ACCOUNT | {"worker": "container"}, "container", None),
+        (REMOTE_ACCOUNT, "ssh", "build-box"),
+        (REMOTE_ACCOUNT | {"worker": "ssh:container"}, "ssh", "container"),
+        (REMOTE_ACCOUNT | {"worker": "ssh:local"}, "ssh", "local"),
+    ],
+)
+def test_account_placement_records_match_the_schema(account: dict[str, JsonValue], destination: str, alias: str | None) -> None:
+    data = personalisation([account], [{"id": name, "identity": IDENTITY} for name in ("local", "container", "build-box")])
+    settings = PersonalisationSettings.model_validate(data)
+    assert (placement(settings.agents[0]), ssh_alias(settings.agents[0])) == (destination, alias)
+    assert schema_problems(data) == 0
+    assert validate_text("personalisation", json.dumps(data)) == []
+
+
+@pytest.mark.parametrize("alias", ["container", "local"])
+def test_old_reserved_alias_binding_requires_qualification(alias: str) -> None:
+    data = personalisation([REMOTE_ACCOUNT | {"worker": alias}], [{"id": alias, "identity": IDENTITY}])
+    assert validate_text("personalisation", json.dumps(data)) == [f"Account claude-remote used SSH worker {alias}. Set its worker to ssh:{alias} to keep that binding."]
+
+
+def test_qualified_alias_requires_ssh_enrollment() -> None:
+    data = personalisation([REMOTE_ACCOUNT | {"worker": "ssh:container"}])
+    assert validate_text("personalisation", json.dumps(data)) == ["agents: account 'claude-remote' names unknown worker 'container'"]
+
+
+@pytest.mark.parametrize("value", [True, False, None])
+def test_guest_is_rejected_by_presence_with_account_specific_guidance(value: bool | None) -> None:
+    data = personalisation([LOCAL_ACCOUNT | {"guest": value}])
+    issues = validate_text("personalisation", json.dumps(data))
+    expected = (
+        "Remove guest from local account claude-a."
+        if value is False
+        else "Account claude-a uses the removed guest setting. Remove the old account record and re-add it with legion add claude --id claude-a --worker container. Keep its folder."
+    )
+    assert issues == [expected]
+    assert schema_problems(data) > 0
+
+
+@pytest.mark.parametrize("value", ["standard", "contained", None, False])
+def test_project_security_level_is_rejected_by_presence(value: str | bool | None) -> None:
+    data = {"schemaVersion": 1, "securityLevel": value}
+    assert validate_text("project", json.dumps(data)) == ["Remove securityLevel from project.json. Choose where a member runs with its account's worker."]
+    assert not Draft7Validator(json.loads(generated_schemas()["project.schema.json"])).is_valid(data)
+
+
+@pytest.mark.parametrize(
     ("account", "expected"),
     [
         (REMOTE_ACCOUNT | {"configDir": "~/x"}, "agents.0: Value error, an account on a worker does not allow configDir"),
-        (REMOTE_ACCOUNT | {"guest": True, "command": "x"}, "agents.0: Value error, an account on a worker does not allow command, guest"),
+        (REMOTE_ACCOUNT | {"command": "x"}, "agents.0: Value error, an account on a worker does not allow command"),
         (REMOTE_ACCOUNT | {"provider": FOUNDRY_PROVIDER}, "agents.0: Value error, an account on a worker does not allow provider"),
         ({"id": "claude-a", "tool": "claude"}, "agents.0.configDir: Field required"),
+        (REMOTE_ACCOUNT | {"worker": "container"}, "agents.0.configDir: Field required"),
+        (LOCAL_ACCOUNT | {"worker": "container", "provider": FOUNDRY_PROVIDER}, "agents.0: Value error, an account on a container does not allow provider"),
+        (LOCAL_ACCOUNT | {"worker": "container", "command": "wrapper"}, "agents.0: Value error, an account on a container does not allow command"),
+        (LOCAL_ACCOUNT | {"worker": "container", "tool": "copilot"}, "agents.0: Value error, tool 'copilot' does not run in a container"),
     ],
 )
 def test_account_folder_rules_follow_the_worker(account: dict[str, JsonValue], expected: str) -> None:

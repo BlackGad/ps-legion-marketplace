@@ -12,7 +12,7 @@ Follow [owner notes](../legion-personalisation/references/fields.md) before choo
 Use this tool skill for Claude Code operations only. Load `legion-personalisation` and its notes first. Pass a model only as the overseer's [model tiers](../legion-overseer/references/task-loop.md#model-tiers) allow. The overseer chooses the account and task and writes the handoff; this skill only runs the chosen tool. Speak to the owner in plain words; show commands only when asked or when they must run them themselves.
 
 - Legion applies the member settings when it dispatches work. Keep interactive sessions separate. See [run.md](references/run.md) for waiting and collecting results.
-- Standard members use the owner's installed tools and host rights. Contained members use the image's Claude Code and a dedicated guest account. Follow the [member safeguards](../legion-member/SKILL.md#host-safety).
+- Local members use the owner's installed tools and host rights. Container members use the image's Claude and their dedicated profile. SSH members use the worker login's rights and tools. Follow the [member safeguards](../legion-member/SKILL.md#host-safety).
 - Resume only with the same account, config directory, and repository folder. Never read credential files.
 - Use the [dispatch checklist](../legion-overseer/references/task-loop.md#dispatch-checklist) for limits and routing.
 - Run long work in a background process and wait for its completion event or process exit; do not poll its logs. Capture the report and exit status.

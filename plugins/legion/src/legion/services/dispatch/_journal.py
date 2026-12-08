@@ -240,6 +240,7 @@ def account_dispatch(home: Path, account: str, folder: Path, *, contained_only: 
         ).fetchall()
     for row in rows:
         launch = json.loads(row["launch"])
+        # This is the recorded transport, independent of the account's current settings.
         contained = launch.get("security") == "contained"
         if contained_only and not contained:
             continue

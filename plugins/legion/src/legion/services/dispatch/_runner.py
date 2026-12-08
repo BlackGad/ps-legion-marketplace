@@ -30,6 +30,8 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import (
     _require_lease,
     fingerprint,
+    matches_launch_account,
+    recorded_placement,
     review_unchanged,
     selected_account,
 )
@@ -67,10 +69,11 @@ class Placement(Protocol):
 
 
 def _placement(home: Path, id: str, launch: Mapping[str, str]) -> Placement | None:
-    if "worker" in launch:
+    destination = recorded_placement(launch)
+    if destination == "ssh":
         return _remote_run.RemoteRun(launch["worker"], launch["identity"], launch["run_token"])
     if "run_token" in launch:
-        if launch.get("security") == "contained":
+        if destination == "container":
             return _contained_run.ContainedRun(home, id)
         if launch.get("security") == "standard":
             return _local_run.LocalRun(home, launch["run_token"])
@@ -113,7 +116,7 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
 
     def current_account() -> Agent:
         agent = selected_account(home, account)
-        if agent is None or fingerprint(home, agent) != launch["fingerprint"]:
+        if agent is None or not matches_launch_account(launch, agent, fingerprint(home, agent)):
             raise DispatchError(changed)
         return agent
 
