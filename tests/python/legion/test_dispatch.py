@@ -58,6 +58,8 @@ pytestmark = pytest.mark.integration
 SESSION = "13131313-1313-1313-1313-131313131313"
 BRIEF_TEXT = "private brief contents — test sentinel"
 TASK = "Task 5 · Dispatch"
+# Starting a container member runs Git and two detached Python processes.
+MEMBER_START_TIMEOUT = 75
 
 
 def git(repo: Path, *args: str) -> str:
@@ -201,7 +203,7 @@ class DispatchBench:
         self.wait_for_file(self.temp / "starts")
 
     def wait_for_file(self, path: Path) -> None:
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + MEMBER_START_TIMEOUT
         while time.monotonic() < deadline:
             if path.is_file():
                 return
