@@ -216,7 +216,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion account add <tool> [<id>] [--remote <alias>] [--container <name>] [--yes]` | Prepare a subscription account for the selected placement and print the sign-in command. |
 | `legion remote setup <alias> [--yes]` | Check the SSH connection and enroll the worker with approval. |
 | `legion account signin <id>` | Open interactive sign-in using the saved placement. |
-| `legion container lock <name> [--build-secret <name>]... [--runtime-secret <name>]...` | Reserved for approving a named environment. Currently unavailable. The name `default` is reserved for Legion's own container. |
+| `legion container lock <name> [--build-secret NAME]... [--runtime-secret NAME]...` | Build or resolve and approve a [named container base](#named-container-base). Run it in an interactive owner terminal. The name `default` is reserved for Legion's own container. |
 | `legion container info [<name>]` | Reserved for inspecting a container environment. Currently unavailable. Omit the name or pass `default` to select Legion's own container. |
 | `legion remote remove <alias>` | Forget the enrollment after removing its accounts. |
 | `legion account add <tool> <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
@@ -419,6 +419,16 @@ The Dev Container startup command has a 60-second limit. Legion removes the stop
 When the runner is interrupted or Docker cannot confirm a stop, the target and output paths stay reserved. Run `legion collect <id>` as the repository lease holder. Bring the recorded engine online if it is unreachable. Collection uses the saved spool if the transfer already finished. With the owner's approval, `legion collect <id> --abandon` gives up an indeterminate result. A later seal cannot revive an abandoned dispatch.
 
 If the recorded engine and its containers are permanently gone, confirm that from a host terminal with `legion forget-container <id> --engine-gone`. The command requires the dispatch runner to have exited and the startup or cleanup lock to be free. It clears physical container cleanup. A pending result still needs collection from a spool whose stop was already confirmed, or owner-approved abandonment.
+
+#### Named container base
+
+Run `legion container lock <name>` from the host repository in an interactive owner terminal with Docker running Linux containers. The command itself approves the base. When `.legion/containers/<name>/` is absent, Legion displays the packaged base and copies it there as `Dockerfile`. In an existing directory, provide either a standard `Dockerfile` with its context files or an `image` file containing one reference such as `registry.example/team/base@sha256:<64 lowercase hex digits>`. Edit the files directly and rerun the lock command to approve changes.
+
+The base needs glibc Linux, Git, CA certificates, a POSIX shell, GNU timeout, useradd and a free UID 1000. Legion checks these prerequisites in a disposable container. A failed check names the missing prerequisites and preserves the previous approval. If Docker is running Windows containers, switch Docker Desktop to Linux containers.
+
+Repeat `--build-secret NAME` for each host variable the Dockerfile build may read. For example, after setting `PACKAGE_TOKEN` in the host environment, run `legion container lock analysis --build-secret PACKAGE_TOKEN` and consume it with `RUN --mount=type=secret,id=PACKAGE_TOKEN,required=true` in the Dockerfile. Repeat `--runtime-secret NAME` to record names approved for runtime. Each invocation replaces both lists, so omitting a flag clears that list. Runtime values are unnecessary at lock. Legion refuses a granted name already set in the image's `ENV`. Build code can read and copy any secret you grant it.
+
+Progress goes to stderr. The result is `Locked <name>: source sha256:<hash>, base sha256:<id>.` with complete digests. An unchanged, locally verified approval gives `skip: lock <name> (already done)`. If the approved base is missing locally, rerun the lock command to rebuild or resolve it.
 
 #### Contained toolchain
 

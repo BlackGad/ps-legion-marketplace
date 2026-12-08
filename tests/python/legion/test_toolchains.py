@@ -77,7 +77,7 @@ def test_owner_adopts_a_member_proposed_toolchain(dispatch: DispatchBench, conta
     assert approved_toolchain(dispatch.repo, dispatch.home, worktree=dispatch.worktree) is None
     stock_builds = containers.builds()
     assert len(stock_builds) == 1
-    assert "apt-get install --no-install-recommends --yes ca-certificates git nodejs npm" in json.loads((containers.state / "build.json").read_bytes())["script"]
+    assert "apt-get install --no-install-recommends --yes ca-certificates git nodejs npm" in json.loads((containers.state / "build.json").read_bytes())[-1]["script"]
 
     git(dispatch.repo, "merge", "--ff-only", "fixture")
     calls = containers.calls()
@@ -93,7 +93,7 @@ def test_owner_adopts_a_member_proposed_toolchain(dispatch: DispatchBench, conta
     dispatch.start("custom", account=agent.id)
     finished = dispatch.wait("custom", CONTAINED_WAIT)
     assert finished.returncode == 0, finished.stdout
-    capture = json.loads((containers.state / "build.json").read_bytes())
+    capture = json.loads((containers.state / "build.json").read_bytes())[-1]
     assert capture["dockerfile"].startswith(f"FROM {BASE}\n")
     assert capture["script"] == RECIPE.decode().split("\n", 1)[1]
     assert len(containers.builds()) == 2
@@ -120,7 +120,7 @@ def test_contained_build_uses_only_captured_recipe_and_packaged_inputs(dispatch:
     assert arguments == {f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")}
     for folder in (dispatch.repo, dispatch.worktree, dispatch.home, Path(agent.config_dir)):
         assert all(str(folder) not in argument for argument in build)
-    capture = json.loads((containers.state / "build.json").read_bytes())
+    capture = json.loads((containers.state / "build.json").read_bytes())[-1]
     assert capture["dockerfile"].startswith(f"FROM {BASE}\nUSER root\n")
     assert "RUN /bin/sh -e " in capture["dockerfile"]
     assert "apt-get" not in capture["dockerfile"]
@@ -175,7 +175,7 @@ def test_contained_prerequisite_failure_precedes_reservation(dispatch: DispatchB
     (message,) = refusal["content"]
     assert message["text"].splitlines()[-1].endswith("docker build of the Legion member image failed; see the Legion log and check Dockerfile.legion")
     assert "lock-toolchain" not in message["text"]
-    capture = json.loads((containers.state / "build.json").read_bytes())
+    capture = json.loads((containers.state / "build.json").read_bytes())[-1]
     assert capture["script"] is None
     assert "toolchain.sh" not in capture["dockerfile"]
     assert not _home.dispatch_journal(dispatch.home).exists()

@@ -50,7 +50,6 @@ def test_unknown_command_exit_2(capsys: pytest.CaptureFixture[str]) -> None:
         ["container", "info"],
         ["container", "info", "default"],
         ["container", "info", "analysis"],
-        ["container", "lock", "analysis", "--build-secret", "PACKAGE_TOKEN", "--runtime-secret", "SERVICE_TOKEN"],
     ],
 )
 def test_container_command_contract(words: list[str], capsys: pytest.CaptureFixture[str]) -> None:

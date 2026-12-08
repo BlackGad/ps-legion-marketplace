@@ -1,10 +1,16 @@
 import json
 import os
+import shutil
 import stat
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from cli_runner import run
+from container_fakes import SAFE_IMAGE, Containers
+from legion.core import _plugin
 from legion.core import _settings_io
 from legion.core._settings_models import PersonalisationSettings
 from legion.services.dispatch.container_environments import (
@@ -29,10 +35,161 @@ ENDPOINT = "unix:///var/run/docker.sock"
 RELOCK = "Review analysis and run legion container lock analysis again."
 UNSAFE = "Cannot safely read the build context for analysis; check its files and links."
 PRIVATE = "The container approval folder must be private and outside exposed folders."
+OwnerLock = tuple[Path, Path, Containers, Callable[..., tuple[int, str, str]]]
 
 
 def source_folder(repo: Path) -> Path:
     return repo / ".legion" / "containers" / NAME
+
+
+@pytest.fixture
+def owner_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> OwnerLock:
+    checkout = tmp_path / "checkout"
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "init", "-q", str(checkout)], check=True)
+    home = tmp_path / "owner"
+    docker = Containers(tmp_path / "docker")
+    docker.on_path(monkeypatch)
+    monkeypatch.chdir(checkout)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    def lock(*options: str) -> tuple[int, str, str]:
+        status = run(["--home", str(home), "container", "lock", NAME, *options])
+        result = capsys.readouterr()
+        return status, result.out, result.err
+
+    return checkout, home, docker, lock
+
+
+@pytest.mark.parametrize(
+    ("restriction", "message"),
+    [
+        ("member", "A member cannot lock a container environment."),
+        ("pipe", "Run legion container lock analysis in an interactive owner terminal."),
+        ("outside", "Run legion container lock analysis from the host repository."),
+        ("windows", "Docker is running Windows containers; switch Docker Desktop to Linux containers."),
+        ("empty", "Provide exactly one Dockerfile or image in .legion/containers/analysis/."),
+    ],
+)
+def test_lock_refusals_before_writes(owner_lock: OwnerLock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restriction: str, message: str) -> None:
+    checkout, home, docker, lock = owner_lock
+    if restriction == "member":
+        monkeypatch.setenv("LEGION_ROLE", "member")
+    elif restriction == "pipe":
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    elif restriction == "outside":
+        monkeypatch.chdir(tmp_path)
+    elif restriction == "windows":
+        (docker.state / "engine-os").write_text("windows", encoding="utf-8")
+    else:
+        source_folder(checkout).mkdir(parents=True)
+    status, out, err = lock()
+    assert (status, out, err.splitlines()[-1]) == (1, "", message)
+    assert not home.exists()
+    assert not (source_folder(checkout) / "Dockerfile").exists()
+    assert not docker.builds()
+    if restriction in ("member", "pipe", "outside"):
+        assert not docker.calls()
+
+
+def test_owner_locks_seeded_base_and_reuses_it(owner_lock: OwnerLock, monkeypatch: pytest.MonkeyPatch) -> None:
+    checkout, home, docker, lock = owner_lock
+    monkeypatch.setenv("PACKAGE_TOKEN", "")
+    monkeypatch.setenv("UNRELATED_TOKEN", "synthetic-ungranted")
+    folder = source_folder(checkout)
+    (checkout / "outside").write_bytes(b"outside context")
+    docker.set_image(Env=["BAKED_API_KEY=synthetic-baked", "BAKED_API_KEY=synthetic-baked"])
+    status, out, err = lock("--build-secret", "PACKAGE_TOKEN", "--runtime-secret", "SERVICE_TOKEN")
+    assert status == 0, err
+    default = (_plugin.PLUGIN_ROOT / "containment" / "Dockerfile.base").read_bytes()
+    assert (folder / "Dockerfile").read_bytes() == default
+    assert sorted(path.name for path in folder.iterdir()) == ["Dockerfile"]
+    assert default.decode().replace("\r\n", "\n") in err
+    assert "Checking base prerequisites…" in err
+    assert err.count("Warning: image sets potentially sensitive ENV BAKED_API_KEY.") == 1
+    assert "synthetic-baked" not in err
+    locked = load_lock(home, checkout, NAME)
+    assert locked is not None
+    assert locked.source_hash == capture_source(checkout, NAME).source_hash
+    assert out == f"Locked analysis: source {locked.source_hash}, base {locked.base_image_id}.\n"
+    assert locked.build_secrets == ("PACKAGE_TOKEN",)
+    assert locked.runtime_secrets == ("SERVICE_TOKEN",)
+    assert locked.base_image_id == SAFE_IMAGE["Id"]
+    builds = json.loads((docker.state / "build.json").read_bytes())
+    assert len(builds) == 1
+    assert builds[0]["files"] == ["Dockerfile"]
+    assert builds[0]["secret_names"] == ["PACKAGE_TOKEN"]
+    (check,) = [call for call in docker.calls() if "run" in call]
+    assert check[-3:] == [locked.base_image_id, "-s", "base"]
+    assert "--mount" not in check
+    assert "--entrypoint" in check
+    monkeypatch.delenv("PACKAGE_TOKEN")
+    assert lock("--build-secret", "PACKAGE_TOKEN", "--runtime-secret", "SERVICE_TOKEN")[:2] == (0, "skip: lock analysis (already done)\n")
+    status, _, err = lock("--build-secret", "PACKAGE_TOKEN", "--runtime-secret", "OTHER_TOKEN")
+    assert status == 0, err
+    assert "SERVICE_TOKEN" in err
+    updated = load_lock(home, checkout, NAME)
+    assert updated is not None
+    assert updated.runtime_secrets == ("OTHER_TOKEN",)
+    assert len(docker.builds()) == 1
+
+    status, _, err = lock()
+    assert status == 0, err
+    assert "--no-cache" in docker.builds()[-1]
+    updated = load_lock(home, checkout, NAME)
+    assert updated is not None
+    assert updated.build_secrets == updated.runtime_secrets == ()
+
+
+def test_owner_locks_pinned_image(owner_lock: OwnerLock) -> None:
+    checkout, home, docker, lock = owner_lock
+    folder = source_folder(checkout)
+    folder.mkdir(parents=True)
+    (folder / "image").write_text(REFERENCE + "\n", encoding="utf-8")
+    assert lock("--build-secret", "PACKAGE_TOKEN")[2].splitlines()[-1] == "Build secrets require a Dockerfile source."
+    assert not any("pull" in call for call in docker.calls())
+    status, out, err = lock("--runtime-secret", "SERVICE_TOKEN")
+    assert status == 0, err
+    assert out.endswith(f"base {SAFE_IMAGE['Id']}.\n")
+    assert any(call[-1] == REFERENCE and "pull" in call for call in docker.calls())
+    assert not docker.builds()
+    locked = load_lock(home, checkout, NAME)
+    assert locked is not None
+    assert locked.source_kind == "image"
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        ("missing", "Set build secret PACKAGE_TOKEN before locking analysis."),
+        ("build", "Could not build the base for analysis; check its Dockerfile and build prerequisites."),
+        ("collision", "Image ENV service_token conflicts with a granted secret; remove the baked ENV."),
+        *[(item, f"Base for analysis requires: {item}.") for item in ("glibc Linux", "Git", "CA certificates", "POSIX shell", "GNU timeout", "useradd", "free UID 1000")],
+        ("unknown", "Could not verify the base for analysis."),
+    ],
+)
+def test_failed_relock_preserves_approval(owner_lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, failure: str, expected: str) -> None:
+    checkout, home, docker, lock = owner_lock
+    status, _, err = lock()
+    assert status == 0, err
+    path = lock_path(home, checkout, NAME)
+    previous = path.read_bytes()
+    folder = source_folder(checkout)
+    (folder / "companion").write_bytes(b"new source\n")
+    monkeypatch.setenv("PACKAGE_TOKEN", "synthetic-build")
+    if failure == "missing":
+        monkeypatch.delenv("PACKAGE_TOKEN")
+    elif failure == "build":
+        (docker.state / "fail-build").write_text("synthetic-build", encoding="utf-8")
+    elif failure == "collision":
+        docker.set_image(Env=["service_token=synthetic-build"])
+    else:
+        (docker.state / "base-check").write_text(failure if failure != "unknown" else "synthetic-build", encoding="utf-8")
+    status, out, err = lock("--build-secret", "PACKAGE_TOKEN", "--runtime-secret", "SERVICE_TOKEN")
+    assert (status, out, err.splitlines()[-1]) == (1, "", expected)
+    assert "synthetic-build" not in err
+    assert path.read_bytes() == previous
 
 
 @pytest.fixture

@@ -1,12 +1,18 @@
-# Named source snapshots and owner approval records. Docker evidence is supplied by the caller.
+# Named source snapshots, owner approvals and the interactive lock workflow.
 
 import hashlib
 import json
 import os
 import re
 import stat
+import sys
 import unicodedata
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import (
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+)
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Literal
@@ -21,9 +27,10 @@ from pydantic.alias_generators import to_camel
 
 from legion.core import _home, _settings_io
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._run import is_member
 from legion.core._settings_models import NAME_PATTERN
-from legion.services.dispatch import _security
-from legion.services.dispatch._contained import local_endpoint
+from legion.services.dispatch import _contained, _security
+from legion.services.dispatch._container_base import BaseEngine, host_environment
 
 SourceKind = Literal["dockerfile", "image"]
 _DIGEST = r"sha256:[0-9a-f]{64}"
@@ -97,6 +104,7 @@ _RESERVED_PREFIXES = (
 RUNTIME_GRANT_LIMIT = 64 * 1024
 _OVERSIZED = "Runtime secrets exceed the 64 KiB start limit."
 _BAD_PAYLOAD = "Could not deliver the granted runtime secrets; the member was not started."
+_SENSITIVE_ENV = re.compile(r"(?:^|_)(?:TOKEN|PASSWORD|PASSWD|SECRET|PRIVATE_KEY|API_KEY)(?:_|$)", re.IGNORECASE)
 
 
 class ContainerEnvironmentError(ValueError):
@@ -354,7 +362,7 @@ class LockRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_evidence(self) -> "LockRecord":
-        if not self.endpoint.isprintable() or not local_endpoint(self.endpoint):
+        if not self.endpoint.isprintable() or not _contained.local_endpoint(self.endpoint):
             raise ValueError("Use a local Docker endpoint.")
         names = canonical_grants(self.build_secrets, self.runtime_secrets, source_kind=self.source_kind)
         if names != (self.build_secrets, self.runtime_secrets):
@@ -449,3 +457,164 @@ def verify_lock(home: Path, repo: Path, name: str, *, endpoint: str, engine_id: 
     if record is None or evidence != (record.source_kind, record.source_hash, record.endpoint, record.engine_id, record.platform, record.base_image_id):
         raise _relock(name)
     return record
+
+
+def _source_for_lock(repo: Path, name: str, progress: Callable[[str], None]) -> SourceSnapshot:
+    try:
+        return capture_source(repo, name)
+    except MissingSourceError:
+        pass
+    folder = source_directory(repo, name)
+    path = folder / "Dockerfile"
+    try:
+        if not _home.owner_path_safe(path, repo):
+            raise OSError
+        base = (_contained.DEFINITION / "Dockerfile.base").read_bytes()
+        progress(f"Creating {path.relative_to(repo).as_posix()} from the packaged base:")
+        progress(base.decode("utf-8").replace("\r\n", "\n").removesuffix("\n"))
+        folder.mkdir(parents=True)
+        with path.open("xb") as stream:
+            stream.write(base)
+    except (OSError, ValueError):
+        raise ContainerEnvironmentError(f"Could not create the base source for {name}.") from None
+    return capture_source(repo, name)
+
+
+def _check_image_env(image: dict[str, object], grants: set[str], failure: str, progress: Callable[[str], None]) -> None:
+    config = image.get("Config")
+    if not isinstance(config, dict):
+        raise ContainerEnvironmentError(failure)
+    env = config.get("Env")
+    if env is None:
+        return
+    if not isinstance(env, list) or any(not isinstance(item, str) or "=" not in item for item in env):
+        raise ContainerEnvironmentError(failure)
+    names = sorted({item.partition("=")[0] for item in env})
+    collision = next((key for key in names if key.upper() in grants), None)
+    if collision is not None:
+        raise ContainerEnvironmentError(f"Image ENV {collision} conflicts with a granted secret; remove the baked ENV.")
+    for key in names:
+        if _ENV_IDENTIFIER.fullmatch(key) and _SENSITIVE_ENV.search(key):
+            progress(f"Warning: image sets potentially sensitive ENV {key}.")
+
+
+def _host_checkout(folder: Path, name: str) -> Path:
+    # Find the checkout containing the invocation, independent of Git environment overrides.
+    outside = f"Run legion container lock {name} from the host repository."
+    try:
+        git = _contained._required("git")
+        top = _contained.run([str(git), "rev-parse", "--show-toplevel"], env=host_environment(), cwd=folder)
+        if top.exit_code or not top.output.strip():
+            raise ValueError
+        return _home.resolve_directory(Path(top.output.rstrip("\r\n")))
+    except (OSError, RuntimeError, ValueError, _security.SecurityError):
+        raise ContainerEnvironmentError(outside) from None
+
+
+def lock_environment(home: Path, folder: Path, name: str, *, build_secrets: Iterable[str], runtime_secrets: Iterable[str], progress: Callable[[str], None]) -> str:
+    if is_member(os.environ):
+        raise ContainerEnvironmentError("A member cannot lock a container environment.")
+    _validate_name(name)
+    if name == "default":
+        raise ContainerEnvironmentError("default is Legion's own container; choose another name.")
+    if not sys.stdin.isatty():
+        raise ContainerEnvironmentError(f"Run legion container lock {name} in an interactive owner terminal.")
+
+    repo = _host_checkout(folder, name)
+    lock_path(home, repo, name)
+    try:
+        previous = load_lock(home, repo, name)
+    except ContainerEnvironmentError:
+        # A fresh approval may replace a corrupt record at a safe location.
+        previous = None
+    canonical = canonical_grants(build_secrets, runtime_secrets, source_kind="dockerfile")
+    progress(f"Checking Docker for {name}…")
+    engine = BaseEngine()
+    source = _source_for_lock(repo, name, progress)
+    build, runtime = canonical_grants(*canonical, source_kind=source.kind)
+    verify_failure = f"Could not verify the base for {name}."
+    image = None
+    if previous is not None and (previous.source_kind, previous.source_hash, previous.endpoint, previous.engine_id, previous.platform, previous.build_secrets) == (
+        source.kind,
+        source.source_hash,
+        engine.endpoint,
+        engine.id,
+        engine.platform,
+        build,
+    ):
+        try:
+            image = engine.inspect(previous.base_image_id)
+        except _security.SecurityError:
+            raise ContainerEnvironmentError(verify_failure) from None
+        if image is not None and image["Id"] != previous.base_image_id:
+            image = None
+        if image is not None and previous.runtime_secrets == runtime:
+            return f"skip: lock {name} (already done)"
+
+    selector = "Dockerfile" if source.kind == "dockerfile" else "image"
+    progress(f"Lock {name}: .legion/containers/{name}/{selector}, {source.source_hash}")
+    for phase, names, old in (
+        ("Build", build, previous.build_secrets if previous else ()),
+        ("Runtime", runtime, previous.runtime_secrets if previous else ()),
+    ):
+        removed = sorted(set(old) - set(names))
+        suffix = f" (removed: {', '.join(removed)})" if removed else ""
+        progress(f"{phase} secrets: {', '.join(names) or 'none'}{suffix}")
+
+    needs_check = image is None
+    if image is None:
+        image = _prepare_base(engine, source, name, build, no_cache=previous is not None and previous.build_secrets != build, progress=progress)
+    _check_image_env(image, {key.upper() for key in (*build, *runtime)}, verify_failure, progress)
+    if needs_check:
+        progress("Checking base prerequisites…")
+        try:
+            missing = engine.check(str(image["Id"]))
+        except (OSError, _security.SecurityError):
+            raise ContainerEnvironmentError(verify_failure) from None
+        if missing:
+            raise ContainerEnvironmentError(f"Base for {name} requires: {', '.join(missing)}.")
+    engine.require_same_engine()
+    record = LockRecord(
+        source_kind=source.kind,
+        source_hash=source.source_hash,
+        endpoint=engine.endpoint,
+        engine_id=engine.id,
+        platform=engine.platform,
+        base_image_id=str(image["Id"]),
+        build_secrets=build,
+        runtime_secrets=runtime,
+    )
+    save_lock(home, repo, name, record)
+    return f"Locked {name}: source {record.source_hash}, base {record.base_image_id}."
+
+
+def _prepare_base(engine: BaseEngine, source: SourceSnapshot, name: str, build: tuple[str, ...], *, no_cache: bool, progress: Callable[[str], None]) -> dict[str, object]:
+    if source.image_reference is not None:
+        progress(f"Resolving {source.image_reference} for {name}…")
+        failure = f"Could not resolve the pinned image for {name} on this engine."
+        try:
+            image_id = engine.resolve(source.image_reference)
+        except _security.SecurityError:
+            raise ContainerEnvironmentError(failure) from None
+    else:
+        secrets = {}
+        for key in build:
+            if key not in os.environ:
+                raise ContainerEnvironmentError(f"Set build secret {key} before locking {name}.")
+            secrets[key] = os.environ[key]
+        progress(f"Building base for {name}…")
+        failure = f"Could not build the base for {name}; check its Dockerfile and build prerequisites."
+        try:
+            image_id = engine.build(source, secrets, no_cache=no_cache)
+        except (OSError, ValueError, _security.SecurityError):
+            raise ContainerEnvironmentError(failure) from None
+    if not image_id:
+        raise ContainerEnvironmentError(failure)
+    if _contained.IMAGE_ID.fullmatch(image_id):
+        try:
+            image = engine.inspect(image_id)
+        except _security.SecurityError:
+            image = None
+        if image is not None and image["Id"] == image_id:
+            return image
+    raise ContainerEnvironmentError(f"Could not verify the base for {name}.")

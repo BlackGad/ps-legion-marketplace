@@ -15,7 +15,7 @@ from contextvars import ContextVar
 from ctypes import wintypes
 from pathlib import Path
 from threading import Thread
-from typing import Iterator, Optional
+from typing import IO, Iterator, Optional
 
 from pydantic import BaseModel, ConfigDict
 
@@ -91,10 +91,10 @@ def run_foreground(command: str, arguments: Sequence[str]) -> int:
     return subprocess.run(_native_command(command, arguments), stdin=subprocess.DEVNULL, check=False).returncode
 
 
-def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str] | None, cwd: Path | None, live: bool, bounded: bool) -> subprocess.Popen[bytes]:
+def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str] | None, cwd: Path | None, live: bool, bounded: bool, stdin: IO[bytes] | None) -> subprocess.Popen[bytes]:
     return subprocess.Popen(
         _native_command(command, arguments),
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL if stdin is None else stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL if bounded else (subprocess.STDOUT if live else subprocess.PIPE),
         bufsize=0 if bounded else -1,
@@ -152,6 +152,7 @@ def run_command(
     *,
     progress: Callable[[str], None] | None = None,
     stdout_limit: int | None = None,
+    stdin: IO[bytes] | None = None,
 ) -> RunResult:
     limit = _command_limit.get()
     if limit is not None:
@@ -160,7 +161,7 @@ def run_command(
     if progress is not None and timeout is not None:
         raise ValueError("Live output requires a command without a timeout")
     # Small probes can cap stdout and discard stderr instead of capturing unbounded diagnostics.
-    process = _start_command(command, arguments, env, cwd, progress is not None, stdout_limit is not None)
+    process = _start_command(command, arguments, env, cwd, progress is not None, stdout_limit is not None, stdin)
     job = None
     if sys.platform == "win32":
         try:

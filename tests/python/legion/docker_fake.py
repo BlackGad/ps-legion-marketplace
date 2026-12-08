@@ -1,9 +1,11 @@
 # The fake docker and devcontainer: they log each call and answer from files in FAKE_STATE.
 
+import hashlib
 import json
 import os
 import shutil
 import sys
+import tarfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -14,6 +16,18 @@ name, *args = sys.argv[1:]
 
 def value(flag: str) -> str:
     return args[args.index(flag) + 1]
+
+
+def image_path(image_id: str) -> Path:
+    return state / "images" / image_id.replace(":", "-")
+
+
+def image_alias(reference: str) -> Path:
+    return state / hashlib.sha256(reference.encode()).hexdigest()
+
+
+def record_image(image: dict) -> None:
+    image_path(image["Id"]).write_text(json.dumps(image), encoding="utf-8")
 
 
 def wait_for_release(marker: str) -> None:
@@ -35,7 +49,6 @@ def up() -> None:
         (state / f"{id}.container").write_text(json.dumps({"Id": id, "Config": {"Labels": {label: token}}, "State": {"Running": True}}), encoding="utf-8")
         time.sleep(5)
     config = json.loads(Path(value("--config")).read_text(encoding="utf-8"))
-    image = json.loads((state / "image.json").read_text(encoding="utf-8"))
     labels = dict(args[index + 1].split("=", 1) for index, word in enumerate(args) if word == "--id-label")
     record = {
         "Id": id,
@@ -58,7 +71,7 @@ def up() -> None:
         "NetworkSettings": {"Ports": {}, "Networks": {"bridge": {}}},
         "Mounts": [mount(item) for item in [config["workspaceMount"], *config.get("mounts", [])]],
     }
-    assert record["Image"] == image["Id"]
+    assert image_path(record["Image"]).is_file()
     (state / "up-entered").touch()
     wait_for_release("hold-before-create")
     (state / f"{id}.container").write_text(json.dumps(record), encoding="utf-8")
@@ -110,28 +123,69 @@ elif args[:1] == ["info"]:
     if change.is_file():
         Path(change.read_text(encoding="utf-8")).write_bytes(b"changed after admission\n")
         change.unlink()
-    print("replacement-engine" if (state / "engine-replaced").exists() else "fixture-engine")
+    engine = "replacement-engine" if (state / "engine-replaced").exists() else "fixture-engine"
+    if ".OSType" in value("--format"):
+        mode = state / "engine-os"
+        print(mode.read_text(encoding="utf-8") if mode.exists() else "linux", "x86_64", engine)
+    else:
+        print(engine)
 elif args[:2] == ["image", "inspect"]:
-    if args[2] != image["Id"] and not (state / args[2].replace(":", "-")).is_file():
+    alias = image_alias(args[2])
+    path = image_path(alias.read_text(encoding="utf-8") if alias.is_file() else args[2])
+    if not path.is_file():
         print("Error: No such image", file=sys.stderr)
         raise SystemExit(1)
+    image = json.loads(path.read_text(encoding="utf-8"))
     retag = state / "retag"
     if args[2].startswith("legion-member:") and retag.is_file():
         image["Id"] = retag.read_text(encoding="utf-8")
     print(json.dumps([image]))
 elif args[:1] == ["build"]:
-    context = Path(args[-1])
-    capture = {
-        "dockerfile": Path(value("--file")).read_text(encoding="utf-8"),
-        "files": sorted(path.relative_to(context).as_posix() for path in context.rglob("*") if path.is_file()),
-        "script": (context / "toolchain.sh").read_bytes().decode("utf-8") if (context / "toolchain.sh").is_file() else None,
-    }
-    (state / "build.json").write_text(json.dumps(capture), encoding="utf-8")
+    if args[-1] == "-":
+        with tarfile.open(fileobj=sys.stdin.buffer, mode="r|*") as context:
+            files = {}
+            for entry in context:
+                content = context.extractfile(entry) if entry.isfile() else None
+                files[entry.name] = content.read() if content is not None else None
+        capture = {
+            "dockerfile": files[value("--file")].decode("utf-8"),
+            "files": sorted(files),
+            "secret_names": sorted(name for name in os.environ if name.endswith("_TOKEN")),
+        }
+    else:
+        context_path = Path(args[-1])
+        script = context_path / "toolchain.sh"
+        capture = {
+            "dockerfile": Path(value("--file")).read_text(encoding="utf-8"),
+            "files": sorted(path.relative_to(context_path).as_posix() for path in context_path.rglob("*") if path.is_file()),
+            "script": script.read_bytes().decode("utf-8") if script.is_file() else None,
+        }
+    builds_file = state / "build.json"
+    builds = json.loads(builds_file.read_text(encoding="utf-8")) if builds_file.exists() else []
+    builds_file.write_text(json.dumps([*builds, capture]), encoding="utf-8")
     if (state / "fail-build").exists():
         print((state / "fail-build").read_text(encoding="utf-8") or "build failed", file=sys.stderr)
         raise SystemExit(1)
     Path(value("--iidfile")).write_text(image["Id"], encoding="utf-8")
-    (state / value("--tag").replace(":", "-")).touch()
+    record_image(image)
+    if "--tag" in args:
+        image_alias(value("--tag")).write_text(image["Id"], encoding="utf-8")
+elif args[:1] == ["pull"]:
+    reference = args[-1]
+    image["RepoDigests"] = [reference]
+    record_image(image)
+    image_alias(reference).write_text(image["Id"], encoding="utf-8")
+elif args[:1] == ["run"] and args[-2:] == ["-s", "base"]:
+    assert image_path(args[-3]).is_file()
+    assert b"check_base" in sys.stdin.buffer.read()
+    check = state / "base-check"
+    if check.is_file():
+        missing = check.read_text(encoding="utf-8")
+        if missing == "POSIX shell":
+            print('exec: "/bin/sh": no such file or directory', file=sys.stderr)
+            raise SystemExit(127)
+        print(missing)
+        raise SystemExit(1)
 elif args[:1] == ["inspect"]:
     inspect()
 elif args[:1] == ["stop"]:

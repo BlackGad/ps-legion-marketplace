@@ -477,7 +477,7 @@ def test_one_repository_admits_local_container_and_qualified_ssh_accounts(dispat
     assert launch["worker"] == "container"
     assert launch["image"] == "sha256:" + "cd" * 32
     assert len(containers.builds()) == 1
-    capture = json.loads((containers.state / "build.json").read_bytes())
+    capture = json.loads((containers.state / "build.json").read_bytes())[-1]
     assert capture["dockerfile"].startswith("FROM python:3.12-slim-bookworm@sha256:")
     assert "COPY toolchain.sh" in capture["dockerfile"]
     assert "apt-get install" in capture["script"]
