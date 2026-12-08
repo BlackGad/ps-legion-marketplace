@@ -842,10 +842,13 @@ def container_lock(context: click.Context, name: str, build_secret: tuple[str, .
 @click.argument("name", required=False)
 @click.pass_context
 def container_info(context: click.Context, name: str | None) -> None:
+    from legion.core._settings_io import SettingsError
+    from legion.services.dispatch.container_environments import ContainerEnvironmentError, environment_info
+
     if name is not None:
         _check_container_name(context, name)
-    click.echo("Container info is not available yet.", err=True)
-    context.exit(1)
+    home = _home.legion_home(context.meta["session_home"])
+    _report_lines(context, lambda: environment_info(home, Path.cwd(), name or "default"), (ContainerEnvironmentError, SettingsError, OSError))
 
 
 def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> None:

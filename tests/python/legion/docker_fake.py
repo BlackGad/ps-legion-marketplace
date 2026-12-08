@@ -30,6 +30,20 @@ def record_image(image: dict) -> None:
     image_path(image["Id"]).write_text(json.dumps(image), encoding="utf-8")
 
 
+def find_image(reference: str) -> dict | None:
+    alias = image_alias(reference)
+    path = image_path(alias.read_text(encoding="utf-8") if alias.is_file() else reference)
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def tag_image(image: dict, tag: str) -> None:
+    tags = image.setdefault("RepoTags", [])
+    if tag not in tags:
+        tags.append(tag)
+    record_image(image)
+    image_alias(tag).write_text(image["Id"], encoding="utf-8")
+
+
 def wait_for_release(marker: str) -> None:
     deadline = time.monotonic() + 45
     while (state / marker).exists() and time.monotonic() < deadline:
@@ -126,20 +140,50 @@ elif args[:1] == ["info"]:
     engine = "replacement-engine" if (state / "engine-replaced").exists() else "fixture-engine"
     if ".OSType" in value("--format"):
         mode = state / "engine-os"
-        print(mode.read_text(encoding="utf-8") if mode.exists() else "linux", "x86_64", engine)
+        arch = state / "engine-arch"
+        print(mode.read_text(encoding="utf-8") if mode.exists() else "linux", arch.read_text(encoding="utf-8") if arch.exists() else "x86_64", engine)
+    elif ".OperatingSystem" in value("--format"):
+        print("native\nname=userns" if (state / "engine-remapped").exists() else "desktop")
     else:
         print(engine)
 elif args[:2] == ["image", "inspect"]:
-    alias = image_alias(args[2])
-    path = image_path(alias.read_text(encoding="utf-8") if alias.is_file() else args[2])
-    if not path.is_file():
+    if (state / "unreadable-image").exists():
+        print("unreadable")
+        raise SystemExit(0)
+    images = [find_image(reference) for reference in args[2:]]
+    if None in images:
         print("Error: No such image", file=sys.stderr)
         raise SystemExit(1)
-    image = json.loads(path.read_text(encoding="utf-8"))
-    retag = state / "retag"
-    if args[2].startswith("legion-member:") and retag.is_file():
-        image["Id"] = retag.read_text(encoding="utf-8")
-    print(json.dumps([image]))
+    print(json.dumps(images))
+elif args[:2] == ["image", "ls"]:
+    filters = dict(args[index + 1].removeprefix("label=").split("=", 1) for index, word in enumerate(args) if word == "--filter")
+    for path in sorted((state / "images").iterdir()):
+        candidate = json.loads(path.read_text(encoding="utf-8"))
+        if filters.items() <= (candidate["Config"].get("Labels") or {}).items():
+            print(candidate["Id"])
+elif args[:2] == ["image", "tag"]:
+    candidate = find_image(args[-2])
+    assert candidate is not None
+    old = find_image(args[-1])
+    if old is not None and old["Id"] != candidate["Id"]:
+        old["RepoTags"].remove(args[-1])
+        record_image(old)
+    tag_image(candidate, args[-1])
+elif args[:2] == ["image", "rm"]:
+    assert "--force" not in args
+    assert "-f" not in args
+    reference = args[-1]
+    candidate = find_image(reference)
+    if candidate is None:
+        raise SystemExit(1)
+    if reference != candidate["Id"]:
+        candidate["RepoTags"].remove(reference)
+        record_image(candidate)
+        image_alias(reference).unlink()
+    elif any(json.loads(path.read_text(encoding="utf-8")).get("Image") == reference for path in state.glob("*.container")):
+        raise SystemExit(1)
+    else:
+        image_path(reference).unlink()
 elif args[:1] == ["build"]:
     if args[-1] == "-":
         with tarfile.open(fileobj=sys.stdin.buffer, mode="r|*") as context:
@@ -151,6 +195,7 @@ elif args[:1] == ["build"]:
             "dockerfile": files[value("--file")].decode("utf-8"),
             "files": sorted(files),
             "secret_names": sorted(name for name in os.environ if name.endswith("_TOKEN")),
+            "script": files["toolchain.sh"].decode("utf-8") if "toolchain.sh" in files else None,
         }
     else:
         context_path = Path(args[-1])
@@ -166,10 +211,27 @@ elif args[:1] == ["build"]:
     if (state / "fail-build").exists():
         print((state / "fail-build").read_text(encoding="utf-8") or "build failed", file=sys.stderr)
         raise SystemExit(1)
+    if os.environ.get("DOCKER_BUILDKIT") == "0":
+        assert "--pull=false" in args
+        labels = dict(args[index + 1].split("=", 1) for index, word in enumerate(args) if word == "--label")
+        build_args = dict(args[index + 1].split("=", 1) for index, word in enumerate(args) if word == "--build-arg")
+        inherited = {}
+        if "BASE_IMAGE" in build_args:
+            parent = find_image(build_args["BASE_IMAGE"])
+            assert parent is not None
+            inherited = parent["Config"].get("Labels") or {}
+            if "TOOL_VERSION" in build_args:
+                assert inherited.get("io.legion.container.kind") != "tool"
+        if "TOOL_VERSION" in build_args:
+            latest = state / "latest-version"
+            image["Version"] = build_args["TOOL_VERSION"] or (latest.read_text(encoding="utf-8") if latest.is_file() else "1.2.3")
+        image["Config"]["Labels"] = {**inherited, **(image["Config"].get("Labels") or {}), **labels}
+        image["Architecture"] = value("--platform").split("/")[1]
+        image["Id"] = "sha256:" + hashlib.sha256(json.dumps([len(builds), image]).encode()).hexdigest()
     Path(value("--iidfile")).write_text(image["Id"], encoding="utf-8")
     record_image(image)
     if "--tag" in args:
-        image_alias(value("--tag")).write_text(image["Id"], encoding="utf-8")
+        tag_image(image, value("--tag"))
 elif args[:1] == ["pull"]:
     reference = args[-1]
     image["RepoDigests"] = [reference]
@@ -186,6 +248,19 @@ elif args[:1] == ["run"] and args[-2:] == ["-s", "base"]:
             raise SystemExit(127)
         print(missing)
         raise SystemExit(1)
+elif args[:1] == ["run"] and args[-1:] == ["--version"]:
+    candidate = find_image(args[args.index("--entrypoint") + 2])
+    assert candidate is not None
+    mismatch = state / "version-mismatch"
+    version = mismatch.read_text(encoding="utf-8") if mismatch.is_file() else candidate["Version"]
+    print(f"codex-cli {version}" if args[-2].endswith("/codex") else f"{version} (Claude Code)")
+elif args[:1] == ["run"] and "--tty" in args:
+    assert args.count("--mount") == 1
+    assert "--pull=never" in args
+    assert find_image(next(arg for arg in args if arg.startswith("sha256:"))) is not None
+    source = mount(value("--mount"))["Source"]
+    login = "auth.json" if "CODEX_HOME=/member/account" in args else ".credentials.json"
+    (Path(source) / login).write_text("{}", encoding="utf-8")
 elif args[:1] == ["inspect"]:
     inspect()
 elif args[:1] == ["stop"]:

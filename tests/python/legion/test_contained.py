@@ -16,7 +16,7 @@ from pathlib import Path
 import psutil
 import pytest
 from click.testing import CliRunner
-from container_fakes import Containers
+from container_fakes import Containers, _script
 from dispatch_fakes import hold_attachment_open, reserve
 from launcher_fakes import only_on_path
 from ssh_fake import Workers
@@ -56,8 +56,10 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._exchange import CollectError
+from legion.services.dispatch import container_environments
 from legion.services.installation import _uv_tool
 from legion.services.limits import limit_reached_line
+from legion.services.workers import _container
 
 if sys.platform == "win32":
     import _winapi
@@ -231,37 +233,42 @@ def test_alias_of_another_accounts_folder_is_an_overlap(tmp_path: Path) -> None:
 # --- Preflight --------------------------------------------------------------------------------------------------
 
 
-def test_preflight_builds_and_reports_the_built_image_id_and_endpoint(containers: Containers) -> None:
-    first = _contained.preflight()
-    assert first.image == "sha256:" + "cd" * 32
+def test_preflight_builds_and_reports_the_built_image_id_and_endpoint(containers: Containers, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    first = _contained.preflight(home=home, tool="codex")
+    assert first.image.startswith("sha256:")
     assert first.tag.startswith("legion-member:")
     assert first.endpoint == "unix:///var/run/docker.sock"
-    (build,) = containers.builds()
-    assert "--file" in build
-    assert "--iidfile" in build
+    assert len(containers.builds()) == 3
+    assert all("--iidfile" in build for build in containers.builds())
     # The image is checked by the ID the build returned, never by the tag.
     inspected = [call for call in containers.calls() if "inspect" in call and "image" in call]
-    assert inspected[-1][-1] == first.image
+    assert any(call[-1] == first.image for call in inspected)
+    retag = _contained.docker_command(first.docker, first.endpoint, "image", "tag", first.image, "foreign:retagged")
+    assert _contained.run(retag).exit_code == 0
+    assert _contained.preflight(home=home, tool="codex").image == first.image
+    assert len(containers.builds()) == 3
 
 
 def test_every_docker_call_uses_the_verified_endpoint(containers: Containers) -> None:
-    _contained.preflight()
+    _contained.preflight(home=containers.state.parent, tool="codex")
     docker_calls = [call for call in containers.calls() if call[0] == "docker" and "context" not in call]
     assert docker_calls
     assert all(call[1:3] == ["--host", "unix:///var/run/docker.sock"] for call in docker_calls)
 
 
 def test_preflight_never_calls_up(containers: Containers) -> None:
-    _contained.preflight()
+    _contained.preflight(home=containers.state.parent, tool="codex")
     assert not [call for call in containers.calls() if call[0] == "devcontainer" and call[1] == "up"]
-    assert not [call for call in containers.calls() if "run" in call[1:3]]
+    (probe,) = [call for call in containers.calls() if call[3:4] == ["run"]]
+    assert probe[-2:] == ["/usr/local/bin/codex", "--version"]
 
 
 @pytest.mark.parametrize("name", ["docker", "devcontainer"])
 def test_preflight_names_the_missing_tool(containers: Containers, name: str) -> None:
     containers.remove(name)
     with pytest.raises(SecurityError, match=name):
-        _contained.preflight()
+        _contained.preflight(home=containers.state.parent, tool="codex")
     assert not containers.builds()
 
 
@@ -272,35 +279,33 @@ def test_preflight_names_the_missing_tool(containers: Containers, name: str) -> 
 def test_preflight_refuses_a_remote_docker_endpoint(containers: Containers, endpoint: str) -> None:
     containers.set_endpoint(endpoint)
     with pytest.raises(SecurityError, match="local"):
-        _contained.preflight()
+        _contained.preflight(home=containers.state.parent, tool="codex")
     assert not containers.builds()
 
 
-@pytest.mark.usefixtures("containers")
-def test_preflight_refuses_a_remote_docker_host_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_preflight_refuses_a_remote_docker_host_variable(monkeypatch: pytest.MonkeyPatch, containers: Containers) -> None:
     monkeypatch.setenv("DOCKER_HOST", "tcp://203.0.113.5:2375")
     with pytest.raises(SecurityError, match="local"):
-        _contained.preflight()
+        _contained.preflight(home=containers.state.parent, tool="codex")
 
 
-@pytest.mark.usefixtures("containers")
-def test_preflight_refuses_two_docker_selections_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_preflight_refuses_two_docker_selections_at_once(monkeypatch: pytest.MonkeyPatch, containers: Containers) -> None:
     monkeypatch.setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
     monkeypatch.setenv("DOCKER_CONTEXT", "remote")
     with pytest.raises(SecurityError, match="unambiguous"):
-        _contained.preflight()
+        _contained.preflight(home=containers.state.parent, tool="codex")
 
 
 @pytest.mark.parametrize("endpoint", ["unix:///var/run/docker.sock", "npipe:////./pipe/docker_engine"])
 def test_preflight_accepts_local_endpoints(containers: Containers, endpoint: str) -> None:
     containers.set_endpoint(endpoint)
-    assert _contained.preflight().image
+    assert _contained.preflight(home=containers.state.parent, tool="codex").image
 
 
 def test_failed_build_is_a_refusal(containers: Containers) -> None:
     containers.fail_build()
     with pytest.raises(SecurityError, match="build"):
-        _contained.preflight()
+        _contained.preflight(home=containers.state.parent, tool="codex")
 
 
 @pytest.mark.parametrize(
@@ -322,7 +327,7 @@ def test_failed_build_is_a_refusal(containers: Containers) -> None:
 def test_image_that_is_not_closed_is_refused(containers: Containers, config: dict[str, object], reason: str) -> None:
     containers.set_image(**config)
     with pytest.raises(SecurityError, match=reason):
-        _contained.preflight()
+        _contained.preflight(home=containers.state.parent, tool="codex")
 
 
 def copy_definition(tmp_path: Path) -> Path:
@@ -383,14 +388,13 @@ def test_definition_missing_a_required_value_is_refused(tmp_path: Path, change: 
 
 
 def test_packaged_base_digest_is_not_a_placeholder() -> None:
-    assert "sha256:" + "0" * 64 not in (_contained.DEFINITION / "Dockerfile.legion").read_text(encoding="utf-8")
+    assert "sha256:" + "0" * 64 not in (_contained.DEFINITION / "Dockerfile.base").read_text(encoding="utf-8")
 
 
 def test_image_carries_the_hooks_and_the_code_they_import() -> None:
-    for name in ("Dockerfile.stock", "Dockerfile"):
-        dockerfile = (_contained.DEFINITION / name).read_text(encoding="utf-8")
-        for destination in ("/opt/legion/plugin/hooks", "/opt/legion/plugin/plugin.json", "/opt/legion/plugin/src/legion"):
-            assert f" {destination}\n" in dockerfile + "\n"
+    dockerfile = (_contained.DEFINITION / "Dockerfile").read_text(encoding="utf-8")
+    for destination in ("/opt/legion/plugin/hooks", "/opt/legion/plugin/plugin.json", "/opt/legion/plugin/src/legion"):
+        assert f" {destination}\n" in dockerfile + "\n"
     # The hook entry resolves the package beside it exactly as the image lays it out.
     assert "src" in (PLUGIN_ROOT / "hooks" / "session_start.py").read_text(encoding="utf-8")
     assert (_contained.PACKAGE / "hook" / "__init__.py").is_file()
@@ -405,7 +409,7 @@ def test_rendered_keys_are_allowed_only_when_the_runner_names_them() -> None:
 
 def test_base_image_without_a_digest_is_refused(tmp_path: Path) -> None:
     folder = copy_definition(tmp_path)
-    dockerfile = folder / "Dockerfile.legion"
+    dockerfile = folder / "Dockerfile.base"
     lines = [line.split("@sha256:")[0] if line.startswith("FROM ") else line for line in dockerfile.read_text(encoding="utf-8").splitlines()]
     dockerfile.write_text("\n".join(lines) + "\n", encoding="utf-8")
     assert any("digest" in issue for issue in _contained.definition_issues(folder))
@@ -415,17 +419,100 @@ def test_tampered_definition_stops_preflight_before_any_docker_call(tmp_path: Pa
     folder = copy_definition(tmp_path)
     (folder / "devcontainer.json").write_text('{"privileged": true}', encoding="utf-8")
     with pytest.raises(SecurityError, match="privileged"):
-        _contained.preflight(folder)
+        _contained.preflight(folder, home=tmp_path / "home", tool="codex")
     assert containers.calls() == []
 
 
 @pytest.mark.usefixtures("containers")
 def test_changed_definition_builds_a_new_tag(tmp_path: Path) -> None:
-    first = _contained.preflight()
+    first = _contained.preflight(home=tmp_path / "home", tool="codex")
     folder = copy_definition(tmp_path)
-    dockerfile = folder / "Dockerfile.stock"
+    dockerfile = folder / "Dockerfile"
     dockerfile.write_text(dockerfile.read_text(encoding="utf-8") + "\nENV EXTRA=1\n", encoding="utf-8")
-    assert _contained.preflight(folder).tag != first.tag
+    assert _contained.preflight(folder, home=tmp_path / "home", tool="codex").tag != first.tag
+
+
+def fake_image_path(docker: Containers, image: str) -> Path:
+    return docker.state / "images" / image.replace(":", "-")
+
+
+def test_version_updates_collect_only_eligible_older_images(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    version_file = containers.state / "host-version"
+    probe = tmp_path / "version.py"
+    probe.write_text('import os\nfrom pathlib import Path\nprint("codex-cli " + (Path(os.environ["FAKE_STATE"]) / "host-version").read_text())\n', encoding="utf-8")
+    _script(containers.bin, "codex", probe, containers.state)
+    version_file.write_text("1.2.3-beta.2", encoding="utf-8")
+    old = _contained.preflight(home=home, tool="codex")
+    claude = _contained.preflight(home=home, tool="claude")
+    assert len(containers.builds()) == 5
+    assert any("TOOL_VERSION=1.2.3-beta.2" in call for call in containers.builds())
+    old_path = fake_image_path(containers, old.image)
+    old_metadata = json.loads(old_path.read_bytes())
+    base = old_metadata["Config"]["Labels"]["io.legion.container.base-id"]
+    protected = []
+    for number, running in enumerate((True, False), start=1):
+        id = f"sha256:{number:064x}"
+        protected.append(id)
+        fake_image_path(containers, id).write_text(json.dumps(old_metadata | {"Id": id}), encoding="utf-8")
+        (containers.state / f"existing-{number}.container").write_text(json.dumps({"Image": id, "State": {"Running": running}}), encoding="utf-8")
+    foreign_tag = "sha256:" + "a" * 64
+    fake_image_path(containers, foreign_tag).write_text(json.dumps(old_metadata | {"Id": foreign_tag, "RepoTags": ["foreign:keep"]}), encoding="utf-8")
+    version_file.write_text("2.3.4", encoding="utf-8")
+    mismatch = containers.state / "version-mismatch"
+    mismatch.write_text("2.3.3", encoding="utf-8")
+    with pytest.raises(SecurityError, match=r"The image did not verify codex 2\.3\.4"):
+        _contained.preflight(home=home, tool="codex")
+    assert old_path.is_file()
+    mismatch.unlink()
+    progress: list[str] = []
+    current = _contained.preflight(home=home, tool="codex", progress=progress.append)
+    assert current.image != old.image
+    assert not old_path.exists()
+    assert all(fake_image_path(containers, id).is_file() for id in [base, claude.image, foreign_tag, *protected])
+    removals = [call for call in containers.calls() if call[3:5] == ["image", "rm"] and call[-1].startswith("sha256:")]
+    assert {call[-1] for call in removals} == {old.image, *protected}
+    assert all(call[5:-1] == ["--no-prune"] for call in removals)
+    assert all(f"Warning: could not remove the older Legion image {id}." in progress for id in protected)
+    assert progress[-1] == f"Prepared codex 2.3.4 ({current.image})."
+
+
+def test_selection_follows_platform_and_rebuilds_missing_derivative(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    amd = _contained.preflight(home=home, tool="codex")
+    (containers.state / "engine-arch").write_text("aarch64", encoding="utf-8")
+    arm = _contained.preflight(home=home, tool="codex")
+    assert arm.image != amd.image
+    assert fake_image_path(containers, amd.image).is_file()
+    fake_image_path(containers, arm.image).unlink()
+    assert _contained.preflight(home=home, tool="codex").image != arm.image
+    assert len(containers.builds()) == 8
+
+
+def test_named_base_is_shared_and_survives_collection(tmp_path: Path, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = tmp_path / "owner", tmp_path / "checkout"
+    git(tmp_path, "init", "-q", str(repo))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    container_environments.lock_environment(home, repo, "analysis", build_secrets=(), runtime_secrets=(), progress=lambda _: None)
+    approval = container_environments.load_lock(home, repo, "analysis")
+    assert approval is not None
+    before = container_environments.lock_path(home, repo, "analysis").read_bytes()
+    codex = _contained.preflight(home=home, tool="codex", repo=repo, name="analysis")
+    claude = _contained.preflight(home=home, tool="claude", repo=repo, name="analysis")
+    revised = copy_definition(tmp_path)
+    (revised / "guest.py").write_text("# revised guest\n", encoding="utf-8")
+    newer = _contained.preflight(revised, home=home, tool="codex", repo=repo, name="analysis")
+    assert newer.image != codex.image
+    assert not fake_image_path(containers, codex.image).exists()
+    assert fake_image_path(containers, claude.image).exists()
+    base = fake_image_path(containers, approval.base_image_id)
+    assert base.is_file()
+    assert container_environments.lock_path(home, repo, "analysis").read_bytes() == before
+    assert len(containers.builds()) == 7
+    base.unlink()
+    with pytest.raises(container_environments.ContainerEnvironmentError, match="run legion container lock analysis again"):
+        _contained.preflight(home=home, tool="codex", repo=repo, name="analysis")
+    assert len(containers.builds()) == 7
 
 
 # --- Admission --------------------------------------------------------------------------------------------------
@@ -445,6 +532,26 @@ def configure_guest(bench: DispatchBench, *, tool: str = "claude") -> Agent:
 def journal_rows(bench: DispatchBench) -> list[tuple[str, dict[str, object]]]:
     with sqlite3.connect(_home.dispatch_journal(bench.home)) as db:
         return [(id, json.loads(launch)) for id, launch in db.execute("SELECT id, launch FROM dispatches ORDER BY requested_at")]
+
+
+def test_dispatch_reuses_signin_image_across_processes(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = configure_guest(dispatch, tool="codex")
+    second = guest(dispatch.home, "codex-second", "codex")
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_bytes())
+    data["agents"].append(second.model_dump(by_alias=True, exclude_none=True))
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    with monkeypatch.context() as signin_dir:
+        signin_dir.chdir(dispatch.repo.anchor)
+        assert _container.container_signin(dispatch.home, first.id) == 0
+    (signin,) = [call for call in containers.calls() if "--tty" in call]
+    image = next(word for word in signin if word.startswith("sha256:"))
+    (containers.state / "fail-build").touch()
+    dispatch.start("boxed", account=second.id)
+    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
+    assert dict(journal_rows(dispatch))["boxed"]["image"] == image
+    assert len(containers.builds()) == 3
+    assert sum(call[-1:] == ["--version"] and "run" in call for call in containers.calls()) == 1
 
 
 def test_standard_dispatch_makes_no_docker_call_and_records_standard(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -475,12 +582,14 @@ def test_one_repository_admits_local_container_and_qualified_ssh_accounts(dispat
     assert receipt["guest_check_pending"] is True
     launch = dict(journal_rows(dispatch))["boxed"]
     assert launch["worker"] == "container"
-    assert launch["image"] == "sha256:" + "cd" * 32
-    assert len(containers.builds()) == 1
-    capture = json.loads((containers.state / "build.json").read_bytes())[-1]
-    assert capture["dockerfile"].startswith("FROM python:3.12-slim-bookworm@sha256:")
-    assert "COPY toolchain.sh" in capture["dockerfile"]
-    assert "apt-get install" in capture["script"]
+    assert str(launch["image"]).startswith("sha256:")
+    assert len(containers.builds()) == 3
+    base, tool, fixed = json.loads((containers.state / "build.json").read_bytes())
+    assert "FROM ubuntu:" in base["dockerfile"]
+    assert base["files"] == tool["files"] == ["Dockerfile"]
+    assert " /tool/claude" in tool["dockerfile"]
+    assert "COPY guest.py check.sh" in fixed["dockerfile"]
+    assert all(not layer["secret_names"] for layer in (base, tool, fixed))
     assert Path(agent.config_dir).is_dir()
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
 
@@ -1029,7 +1138,7 @@ def test_contained_second_build_creates_a_fresh_container(dispatch: DispatchBenc
     assert "start" not in operations
     assert operations.count("stop") == operations.count("rm") == 1
     assert operations.index("up") < operations.index("inspect") < operations.index("exec") < operations.index("stop") < operations.index("cp") < operations.index("rm")
-    assert not containers.builds()[1:]
+    assert len(containers.builds()) == 3
     second_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     assert admitted_first != admitted_second
     assert first_member["commits"] == [admitted_first]
@@ -1113,7 +1222,7 @@ def test_contained_parallel_builds_share_a_codex_account_in_separate_containers(
     account = Path(agent.config_dir)
     assert (account / "auth.json").read_text(encoding="utf-8") == "{}"
     assert len(list((account / "sessions").glob("rollout-*.jsonl"))) == 2
-    assert len(containers.builds()) == 1
+    assert len(containers.builds()) == 3
 
 
 def test_contained_refuses_unsafe_image_and_does_not_trust_its_tag(dispatch: DispatchBench, containers: Containers) -> None:
@@ -1125,8 +1234,7 @@ def test_contained_refuses_unsafe_image_and_does_not_trust_its_tag(dispatch: Dis
     containers.set_image()
     dispatch.start("safe", account=agent.id)
     assert dispatch.wait("safe", CONTAINED_WAIT).returncode == 0
-    assert len(containers.builds()) == 2
-    assert containers.builds()[0][5] == containers.builds()[1][5]
+    assert len(containers.builds()) == 5
 
 
 def test_contained_changed_legion_layer_rebuilds_the_image(dispatch: DispatchBench, containers: Containers, tmp_path: Path) -> None:
@@ -1144,16 +1252,16 @@ def test_contained_changed_legion_layer_rebuilds_the_image(dispatch: DispatchBen
         shutil.copytree(PLUGIN_ROOT / name, data / name, ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("plugin.json", "tools.json", "helpers.json"):
         shutil.copyfile(PLUGIN_ROOT / name, data / name)
-    layer = data / "containment" / "Dockerfile.stock"
+    layer = data / "containment" / "Dockerfile"
     layer.write_bytes(layer.read_bytes() + b"\nENV LAYER_REVISION=2\n")
     run_mcp = "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module('legion.cli', run_name='__main__')"
     server = [sys.executable, "-c", run_mcp, str(source), "--home", str(dispatch.home), "mcp"]
     dispatch.start("second", account=agent.id, server=server)
     assert dispatch.wait("second", CONTAINED_WAIT).returncode == 0
     launches = dict(journal_rows(dispatch))
-    assert launches["first"]["image"] == launches["second"]["image"]
+    assert launches["first"]["image"] != launches["second"]["image"]
     assert launches["first"]["tag"] != launches["second"]["tag"]
-    assert len(containers.builds()) == 2
+    assert len(containers.builds()) == 5
 
 
 def test_contained_second_review_collects_only_report_from_a_fresh_container(dispatch: DispatchBench, containers: Containers) -> None:
@@ -1177,7 +1285,7 @@ def test_contained_second_review_collects_only_report_from_a_fresh_container(dis
     assert second.returncode == 0, second.stdout
     calls = containers.calls()[first_calls:]
     assert sum(call[:2] == ["devcontainer", "up"] for call in calls) == 1
-    assert len(containers.builds()) == 1
+    assert len(containers.builds()) == 3
     operations = [call[3] if call[:2] == ["docker", "--host"] else call[1] for call in calls]
     assert "start" not in operations
     assert operations.count("stop") == operations.count("rm") == 1
@@ -1532,7 +1640,7 @@ def _sibling(containers: Containers) -> Path:
 
 def test_contained_startup_times_out_and_releases_its_cleanup_lock(tmp_path: Path, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
-    checked = _contained.preflight()
+    checked = _contained.preflight(home=containers.state.parent, tool="codex")
     token = "d" * 32
     root = _home.run_folder(home) / f"contained-{token}"
     root.mkdir(parents=True)
@@ -1713,9 +1821,9 @@ def test_rejected_and_repeated_requests_build_nothing(containers: Containers, di
     dispatch.refuse("other-thread", "overseer lease", account="claude-g", thread="another-thread")
     assert containers.builds() == []
     dispatch.start("boxed", account="claude-g")
-    assert len(containers.builds()) == 1
+    assert len(containers.builds()) == 3
     assert dispatch.start("boxed", account="claude-g")["skip"]
-    assert len(containers.builds()) == 1
+    assert len(containers.builds()) == 3
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
 
 
@@ -1807,7 +1915,7 @@ def test_host_launch_of_a_guest_account_is_refused(dispatch: DispatchBench) -> N
 @pytest.fixture(scope="module")
 def packaged_guest(tmp_path_factory: pytest.TempPathFactory) -> Path:
     image = tmp_path_factory.mktemp("guest-image")
-    _, files = _contained._image_inputs(PLUGIN_ROOT / "containment", None)
+    files = _contained._fixed_files(PLUGIN_ROOT / "containment")
     for bundled_tool in ("claude", "codex", "copilot"):
         assert f"skills/legion-{bundled_tool}/limits.py" in files
     for name, content in files.items():

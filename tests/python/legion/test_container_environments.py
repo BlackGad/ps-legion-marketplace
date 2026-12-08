@@ -6,6 +6,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from cli_runner import run
@@ -13,6 +14,7 @@ from container_fakes import SAFE_IMAGE, Containers
 from legion.core import _plugin
 from legion.core import _settings_io
 from legion.core._settings_models import PersonalisationSettings
+from legion.services.dispatch._container_base import BaseEngine
 from legion.services.dispatch.container_environments import (
     ContainerEnvironmentError,
     LockRecord,
@@ -391,14 +393,22 @@ def test_approval_refuses_links_and_exposed_folders(repo: Path, tmp_path: Path, 
 def test_verify_requires_current_source_engine_platform_and_base(repo: Path, tmp_path: Path, record: LockRecord) -> None:
     home = tmp_path / "owner"
 
+    def fixture_engine(endpoint: str, engine_id: str, platform: str, base_image_id: str | None) -> BaseEngine:
+        engine = Mock(spec=BaseEngine, endpoint=endpoint, id=engine_id, platform=platform)
+        engine.inspect.return_value = {"Id": base_image_id, "Config": {}} if base_image_id else None
+        return engine
+
     def refusal(*, endpoint: str = ENDPOINT, engine_id: str = "engine-1", platform: str = "linux/amd64", base_image_id: str | None = IMAGE_ID) -> None:
         with pytest.raises(ContainerEnvironmentError) as caught:
-            verify_lock(home, repo, NAME, endpoint=endpoint, engine_id=engine_id, platform=platform, base_image_id=base_image_id)
+            verify_lock(home, repo, NAME, fixture_engine(endpoint, engine_id, platform, base_image_id))
         assert str(caught.value) == RELOCK
 
+    engine = fixture_engine(ENDPOINT, "engine-1", "linux/amd64", IMAGE_ID)
+    with pytest.raises(ContainerEnvironmentError, match="Use a lowercase container name starting with a letter"):
+        verify_lock(home, repo, "../bad", engine)
     refusal()
     save_lock(home, repo, NAME, record)
-    assert verify_lock(home, repo, NAME, endpoint=ENDPOINT, engine_id="engine-1", platform="linux/amd64", base_image_id=IMAGE_ID) == record
+    assert verify_lock(home, repo, NAME, engine) == record
     refusal(endpoint="unix:///different.sock")
     refusal(engine_id="different-engine")
     refusal(platform="linux/arm64")
@@ -413,7 +423,7 @@ def test_verify_requires_current_source_engine_platform_and_base(repo: Path, tmp
     (source_folder(repo) / "Dockerfile").unlink()
     source_folder(repo).rmdir()
     with pytest.raises(ContainerEnvironmentError) as caught:
-        verify_lock(home, repo, NAME, endpoint=ENDPOINT, engine_id="engine-1", platform="linux/amd64", base_image_id=IMAGE_ID)
+        verify_lock(home, repo, NAME, engine)
     assert str(caught.value) == "This repository has no container environment analysis."
 
 
