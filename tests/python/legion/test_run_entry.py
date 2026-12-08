@@ -10,6 +10,7 @@ import pytest
 
 from legion.core import _exchange_archive as exchange
 from legion.core import _lifetime
+from legion.services.dispatch._contained_engine import guest_layout
 from legion.services.runs._entry import (
     RunContext,
     RunLayout,
@@ -34,6 +35,10 @@ def test_layout_preserves_path_flavor(base: Path | PurePosixPath | PureWindowsPa
     layout = run_layout(base, TOKEN)
     assert layout == RunLayout(directory, directory / "repo", directory / "brief.md", directory / "inbox", directory / "out", directory / "out/report.md")
     assert type(layout.directory) is type(base)
+
+
+def test_guest_layout_uses_container_run_base() -> None:
+    assert guest_layout(TOKEN) == run_layout(PurePosixPath("/work/runs"), TOKEN)
 
 
 @pytest.fixture

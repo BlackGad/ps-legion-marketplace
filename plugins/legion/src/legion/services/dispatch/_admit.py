@@ -60,7 +60,7 @@ from legion.services.dispatch import (
     _security,
 )
 from legion.services.dispatch._attention import attention
-from legion.services.dispatch._contained_engine import GuestPaths, placement_directories
+from legion.services.dispatch._contained_engine import guest_layout, placement_directories
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.toolchains import approved_toolchain
@@ -684,7 +684,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 destination = worker.kind
                 _check_resume(home, request, session, worker, bound_account)
                 if destination == "container":
-                    layout = GuestPaths(token).layout
+                    layout = guest_layout(token)
                 else:
                     _require_repository(request.repo)
                     _require_active_dispatch(home, request.repo, codex_thread)
