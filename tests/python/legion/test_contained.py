@@ -22,6 +22,7 @@ from launcher_fakes import only_on_path
 from ssh_fake import Workers
 from test_dispatch import (
     BRIEF_TEXT,
+    MEMBER_START_TIMEOUT,
     SESSION,
     DispatchBench,
     codex_metadata,
@@ -73,7 +74,7 @@ CONTAINED_WAIT = "120"
 
 
 def wait_for_guest_file(path: Path) -> None:
-    deadline = time.monotonic() + 75
+    deadline = time.monotonic() + MEMBER_START_TIMEOUT
     while not path.is_file():
         if time.monotonic() >= deadline:
             pytest.fail(f"the Docker fixture did not create {path.name}")
