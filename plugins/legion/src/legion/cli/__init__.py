@@ -591,6 +591,21 @@ def teams_check(context: click.Context, channel: str) -> None:
     click.echo("Teams binding and vault: ready")
 
 
+@teams.command("send", help="Internal sender for verified Teams channels. Reads UTF-8 text from standard input.")
+@click.option("--channel", required=True)
+@click.option("--target", required=True)
+@click.pass_context
+def teams_send(context: click.Context, channel: str, target: str) -> None:
+    from legion.services.channels import _teams
+
+    try:
+        text = sys.stdin.buffer.read().decode("utf-8")
+    except (OSError, ValueError):
+        click.echo("Teams send could not read UTF-8 message text", err=True)
+        context.exit(1)
+    context.exit(_teams.send(channel, target, text, home=context.obj))
+
+
 @main.group(help="Take, check or release this repository's overseer lease")
 def lease() -> None:
     pass

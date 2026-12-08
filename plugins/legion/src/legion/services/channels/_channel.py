@@ -5,7 +5,6 @@ import re
 import shutil
 from collections.abc import Callable
 from contextlib import ExitStack
-from importlib import import_module
 from pathlib import Path
 
 from filelock import FileLock
@@ -33,7 +32,7 @@ from legion.core._settings_models import (
 )
 from legion.core._validate import load_descriptors
 from legion.services.accounts._launchers import nonlocal_refusal
-from legion.services.channels import _teams
+from legion.services.channels import _bridge, _teams
 
 
 class ChannelError(Exception):
@@ -123,20 +122,13 @@ def _remove_rows(home: Path, settings: PersonalisationSettings, channel_id: str)
 
 def _reserve_teams_removal(home: Path, channel_id: str, claim: ExitStack) -> None:
     # The same claim fences admission, transfer and pairing while the vault is outside the Guardian lock.
-    bridge = import_module("legion.services.channels._bridge")
-    telegram = import_module("legion.services.channels._telegram")
-    folder = _teams.folder(home, channel_id)
-    pid_file = folder / "bridge.pid"
-    if not owner_path_safe(pid_file, home):
-        raise ChannelError(link_refusal(pid_file))
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
-        reserved = bridge._claim_pid_file(pid_file, [pid_file], home, lambda: None)
-    except telegram.TelegramError as error:
+        pid_file = _teams.claim_receiver(home, channel_id, "codex")
+    except (_bridge.ClaimError, _teams.TeamsError) as error:
         raise ChannelError(str(error)) from None
-    if not reserved:
+    if pid_file is None:
         raise ChannelError(f"Teams receiver for channel {channel_id} is still running; stop it first")
-    claim.callback(bridge.release_pid_file, pid_file, os.getpid(), home)
+    claim.callback(_bridge.release_pid_file, pid_file, os.getpid(), home)
 
 
 def greeted(home: Path, channel_id: str, launch_id: str) -> str:

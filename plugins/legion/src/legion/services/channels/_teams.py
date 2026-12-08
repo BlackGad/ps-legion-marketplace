@@ -1,33 +1,60 @@
-# Teams binding and OS vault access. The settings target is only the binding key.
+# Teams binding, OS vault and socket transport. The settings target is only the binding key.
 
+import asyncio
 import ctypes
+import json
+import logging
 import os
 import re
+import stat
 import subprocess
 import sys
+from collections import deque
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import closing, contextmanager, suppress
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import IntEnum
 from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, Literal
 
+import psutil
 from pydantic import StringConstraints
 
-from legion.core import _home, _run, _settings_io
+from legion.core import (
+    _home,
+    _run,
+    _settings_io,
+    _stop_event,
+)
+from legion.core._atomic_write import atomic_write_bytes
+from legion.core._launch_record import launch_path, read_guardian_launch
 from legion.core._settings_models import (
     NAME_PATTERN,
     Channel,
     ChannelDescriptor,
     SchemaVersion,
     SettingsModel,
+    placement,
 )
 from legion.core._validate import load_descriptors
+from legion.services.channels import _bridge
 
 VAULT_CHECK_TIMEOUT = 10
+SEND_TIMEOUT = 10
 MISSING_EXTRA = "Teams dependencies are missing; run legion setup --teams"
 _BINDING_FILE = "binding.json"
 _VAULT_ACCOUNT = "client-secret"
+_HEALTH_FILE = "health.json"
+_SERVICE_URL = "https://smba.trafficmanager.net/teams"
+_RECENT_ACTIVITIES = 1024
+_LAUNCH_REFUSAL = "Teams receiver authorization failed for the active launch"
+
+type Reply = Callable[[str], Awaitable[None]]
+type OnText = Callable[[str, Reply], Awaitable[None] | None]
+type HealthState = Literal["starting", "ready", "disconnected", "stale", "stopped"]
 
 
 # Only fixed messages and status codes cross the probe boundary.
@@ -251,3 +278,372 @@ def vault_ready(home: Path, channel: Channel) -> None:
         except ValueError:
             code = CheckCode.UNAVAILABLE_VAULT
         raise TeamsError(_VAULT_ERRORS[code], code)
+
+
+def _receiver_pid_files(home: Path, channel_id: str) -> dict[str, Path]:
+    state = folder(home, channel_id)
+    descriptor = next((item for item in load_descriptors(ChannelDescriptor, "channel.json") if item.id == "teams"), None)
+    return {tool: state / name for tool, name in (descriptor.receiver_pid_files or {}).items()} if descriptor else {}
+
+
+# Reserve the channel across all Teams receiver types, including maintenance.
+def claim_receiver(home: Path, channel_id: str, tool: str, require_owner: Callable[[], None] | None = None) -> Path | None:
+    paths = _receiver_pid_files(home, channel_id)
+    path = paths.get(tool)
+    if path is None:
+        raise TeamsError("Teams receiver claim failed for the client tool")
+    if not _home.owner_path_safe(path, home):
+        raise _bridge.ClaimError(_home.link_refusal(path))
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path if _bridge.claim_pid_file(path, list(paths.values()), home, require_owner) else None
+
+
+# Read socket health for the launch without probing the vault or SDK.
+def health(home: Path, channel_id: str, launch_id: str) -> HealthState:
+    try:
+        claims = [pid for path in _receiver_pid_files(home, channel_id).values() if (pid := _bridge.live_pid_file(path, home)) is not None]
+        if not claims:
+            return "stopped"
+        path = folder(home, channel_id) / _HEALTH_FILE
+        if not _home.owner_path_safe(path, home):
+            return "stale"
+        if not stat.S_ISREG(path.stat().st_mode):
+            return "stale"
+        with path.open("rb") as stream:
+            data = stream.read(1025)
+        if len(data) > 1024:
+            return "stale"
+        record = json.loads(data)
+    except FileNotFoundError:
+        return "starting"
+    except (_bridge.ClaimError, TeamsError, OSError, ValueError):
+        return "stale"
+    if len(claims) != 1 or not isinstance(record, dict) or record.get("pid") != claims[0] or record.get("launch") != launch_id:
+        return "stale"
+    state = record.get("state")
+    if state == "ready":
+        return "ready"
+    if state == "disconnected":
+        return "disconnected"
+    return "stale"
+
+
+def _write_health(path: Path, home: Path, launch_id: str, state: Literal["ready", "disconnected"]) -> None:
+    if not _home.owner_path_safe(path, home):
+        raise OSError
+    record = {"launch": launch_id, "pid": os.getpid(), "state": state, "since": datetime.now(UTC).isoformat(timespec="milliseconds")}
+    atomic_write_bytes(path, (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8"), keep_mode=False)
+
+
+@dataclass(frozen=True)
+class PersonalMessage:
+    activity_id: str
+    sender_id: str
+    conversation_id: str
+    text: str
+
+
+# Validate a socket activity. Pairing supplies only the tenant until it binds the DM.
+def personal_message(activity: Any, tenant_id: str, *, sender_id: str | None = None, conversation_id: str | None = None) -> PersonalMessage | None:
+    if getattr(activity, "type", None) != "message" or getattr(activity, "channel_id", None) != "msteams":
+        return None
+    conversation = getattr(activity, "conversation", None)
+    if getattr(conversation, "conversation_type", None) != "personal" or getattr(conversation, "is_group", None) not in (False, None):
+        return None
+    conversation_tenant = getattr(conversation, "tenant_id", None)
+    channel_tenant = getattr(getattr(getattr(activity, "channel_data", None), "tenant", None), "id", None)
+    tenants = [value for value in (conversation_tenant, channel_tenant) if value is not None]
+    if not tenants or not tenant_id or any(value != tenant_id for value in tenants):
+        return None
+    sender = getattr(getattr(activity, "from_", None), "aad_object_id", None)
+    chat = getattr(conversation, "id", None)
+    activity_id = getattr(activity, "id", None)
+    text = getattr(activity, "text", None)
+    if not isinstance(sender, str) or not sender.strip() or (sender_id is not None and sender != sender_id):
+        return None
+    if not isinstance(chat, str) or not chat.strip() or (conversation_id is not None and chat != conversation_id):
+        return None
+    if not isinstance(activity_id, str) or not activity_id.strip() or not isinstance(text, str):
+        return None
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    return PersonalMessage(activity_id, sender, chat, text) if text else None
+
+
+def _registered_binding(home: Path, channel_id: str, *, target: str | None = None, guardian: str | None = None) -> tuple[Channel, TeamsBinding]:
+    try:
+        settings = _settings_io.load(home)
+    except (_settings_io.SettingsError, OSError, ValueError):
+        raise TeamsError("Teams authorization failed for channel settings") from None
+    row = next((row for row in settings.channels if row.id == channel_id and row.kind == "teams"), None)
+    if row is None or (target is not None and row.target != target) or (guardian is not None and row.guardian != guardian):
+        raise TeamsError("Teams authorization failed for channel target")
+    try:
+        binding = read_binding(home, row)
+    except TeamsError:
+        raise TeamsError("Teams authorization failed for channel binding") from None
+    for other in settings.channels:
+        if other.kind != "teams" or other.id == row.id:
+            continue
+        try:
+            other_binding = read_binding(home, other)
+        except TeamsError:
+            continue
+        if other_binding.client_id.casefold() == binding.client_id.casefold():
+            raise TeamsError("Teams authorization failed for bot client ID")
+    return row, binding
+
+
+def _launch_owner(home: Path, channel_id: str, repo: Path, launch_id: str, tool: str) -> tuple[psutil.Process, str]:
+    if not re.fullmatch(r"[a-f0-9]{32}", launch_id) or _stop_event.stop_raised(home, pid=os.getpid(), launch_id=launch_id):
+        raise TeamsError(_LAUNCH_REFUSAL)
+    if not _home.owner_path_safe(launch_path(home, launch_id), home):
+        raise TeamsError(_LAUNCH_REFUSAL)
+    receipt = read_guardian_launch(home, launch_id)
+    registration = next(((process, lines) for process, lines in _stop_event.registrations(home) if lines[3] == launch_id), None)
+    if receipt is None or registration is None or receipt.channel != channel_id:
+        raise TeamsError(_LAUNCH_REFUSAL)
+    process, (_, registered_tool, account, _, guardian, registered_repo) = registration
+    if (
+        registered_tool != tool
+        or receipt.lease.tool != tool
+        or receipt.lease.account != account
+        or receipt.guardian != guardian
+        or not _home.same_path(receipt.repo, repo)
+        or not _home.same_path(Path(registered_repo), repo)
+    ):
+        raise TeamsError(_LAUNCH_REFUSAL)
+    settings = _settings_io.load(home)
+    if not any(agent.id == account and agent.tool == tool and placement(agent) == "local" for agent in settings.agents):
+        raise TeamsError(_LAUNCH_REFUSAL)
+    return process, guardian
+
+
+@contextmanager
+def _quiet_sdk() -> Iterator[None]:
+    # Their exception and HTTP logs can include credentials, conversation IDs or URLs.
+    names = ("microsoft_teams", "httpx", "httpx2", "httpcore", "httpcore2", "websockets", "msal", "urllib3")
+    prefixes = tuple(f"{name}." for name in names)
+    children = [name for name in list(logging.Logger.manager.loggerDict) if name.startswith(prefixes)]
+    loggers = [logging.getLogger(name) for name in (*names, *children)]
+    levels = [logger.level for logger in loggers]
+    try:
+        for logger in loggers:
+            logger.setLevel(logging.CRITICAL + 1)
+        yield
+    finally:
+        for logger, level in zip(loggers, levels, strict=True):
+            logger.setLevel(level)
+
+
+def _new_app(binding: TeamsBinding, secret: str) -> tuple[Any, Any]:
+    previous = os.environ.get("PYTHON_DOTENV_DISABLED")
+    os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+    try:
+        sdk = import_module("microsoft_teams.apps")
+        cloud = import_module("microsoft_teams.api.auth.cloud_environment")
+    except ImportError:
+        raise TeamsError(MISSING_EXTRA, CheckCode.MISSING_EXTRA) from None
+    finally:
+        if previous is None:
+            os.environ.pop("PYTHON_DOTENV_DISABLED", None)
+        else:
+            os.environ["PYTHON_DOTENV_DISABLED"] = previous
+    options = sdk.SocketModeOptions()
+    return (
+        sdk.App(
+            client_id=binding.client_id,
+            client_secret=secret,
+            tenant_id=binding.tenant_id,
+            cloud=cloud.PUBLIC,
+            service_url=_SERVICE_URL,
+            socket_mode=options,
+        ),
+        options,
+    )
+
+
+async def _send_confirmed(app: Any, binding: TeamsBinding, text: Any) -> None:
+    try:
+        sent = await app.send(binding.conversation_id, text)
+        activity_id = getattr(sent, "id", None)
+    except Exception:
+        raise TeamsError("Teams send failed for message delivery") from None
+    if not isinstance(activity_id, str) or not activity_id.strip():
+        raise TeamsError("Teams send did not confirm message delivery")
+
+
+def _track_health(
+    events: Any,
+    geos: set[str],
+    require_claim: Callable[[], None],
+    write_health: Callable[[Literal["ready", "disconnected"]], None],
+) -> None:
+    online: set[str] = set()
+    state: Literal["ready", "disconnected"] | None = None
+
+    def change_health(event: Any, *, connected: bool) -> None:
+        nonlocal state
+        if event.geo not in geos:
+            return
+        if connected:
+            online.add(event.geo)
+        else:
+            online.discard(event.geo)
+        if connected and online != geos:
+            return
+        current = "ready" if connected else "disconnected"
+        if state != current:
+            try:
+                require_claim()
+                write_health(current)
+            except TeamsError:
+                return
+            except OSError:
+                print("Teams receiver health could not write status", file=sys.stderr)
+            else:
+                state = current
+
+    events.on("ready", lambda event: change_health(event, connected=True))
+    events.on("disconnected", lambda event: change_health(event, connected=False))
+    events.on("reconnected", lambda event: change_health(event, connected=True))
+
+
+async def _receive(app: Any, binding: TeamsBinding, on_text: OnText, require_claim: Callable[[], None]) -> None:
+    recent: set[str] = set()
+    order: deque[str] = deque()
+
+    async def on_message(context: Any) -> None:
+        message = personal_message(context.activity, binding.tenant_id, sender_id=binding.sender_id, conversation_id=binding.conversation_id)
+        if message is None or message.activity_id in recent:
+            return
+        try:
+            require_claim()
+        except TeamsError:
+            return
+        if len(order) == _RECENT_ACTIVITIES:
+            recent.remove(order.popleft())
+        order.append(message.activity_id)
+        recent.add(message.activity_id)
+
+        async def reply(text: str) -> None:
+            require_claim()
+            if not text.strip():
+                raise TeamsError("Teams reply requires message text")
+            # Quote the accepted activity without letting its URL or thread metadata route the reply.
+            payload = text
+            if message.activity_id.isascii() and message.activity_id.isdecimal():
+                api = import_module("microsoft_teams.api")
+                payload = api.MessageActivityInput(text=text).prepend_quote(message.activity_id)
+            async with asyncio.timeout(SEND_TIMEOUT):
+                await _send_confirmed(app, binding, payload)
+
+        result = on_text(message.text, reply)
+        if result is not None:
+            await result
+
+    app.on_message(on_message)
+    try:
+        # Socket Mode dials out and ignores the port. Supplying it bypasses the SDK's PORT fallback.
+        await app.start(port=3978)
+    finally:
+        with suppress(Exception):
+            await app.stop()
+
+
+# Run a socket only for the live owner of the channel.
+async def run(channel: str, repo: Path, launch_id: str, on_text: OnText, *, tool: str = "codex", home: Path | None = None) -> int:
+    root = _home.legion_home(home)
+    repo = _home.resolve_directory(repo)
+    pid_file = None
+    stage, failed = "launch or PID claim", _bridge.REFUSED
+
+    try:
+        owner = _launch_owner(root, channel, repo, launch_id, tool)
+        row, binding = _registered_binding(root, channel, guardian=owner[1])
+
+        def require_owner() -> None:
+            try:
+                if _launch_owner(root, channel, repo, launch_id, tool) == owner:
+                    _, current = _registered_binding(root, channel, target=row.target, guardian=row.guardian)
+                    if current == binding:
+                        return
+            except (_settings_io.SettingsError, TeamsError, OSError, ValueError):
+                pass
+            raise TeamsError(_LAUNCH_REFUSAL)
+
+        pid_file = claim_receiver(root, channel, tool, require_owner)
+        if pid_file is None:
+            print("Teams receiver claim is already held", file=sys.stderr)
+            return _bridge.CONFLICT
+
+        def require_claim() -> None:
+            require_owner()
+            try:
+                if _bridge.live_pid_file(pid_file, root) == os.getpid():
+                    return
+            except _bridge.ClaimError:
+                pass
+            raise TeamsError("Teams receiver authorization failed for the PID claim")
+
+        require_claim()
+        secret = read_secret(root, channel)
+        stage, failed = "socket delivery", 1
+        with _quiet_sdk():
+            try:
+                app, options = _new_app(binding, secret)
+            finally:
+                del secret
+            require_claim()
+            path = pid_file.parent / _HEALTH_FILE
+            _track_health(app.socket_mode.events, set(options.geos), require_claim, lambda state: _write_health(path, root, launch_id, state))
+            await _receive(app, binding, on_text, require_claim)
+        return _bridge.STOPPED
+    except TeamsError as error:
+        print(error, file=sys.stderr)
+        return _bridge.REFUSED
+    except Exception:
+        print(f"Teams receiver failed during {stage}", file=sys.stderr)
+        return failed
+    finally:
+        if pid_file is not None:
+            _bridge.release_pid_file(pid_file, os.getpid(), root)
+
+
+async def _send(home: Path, channel: str, target: str, text: str, guardian: str | None) -> None:
+    row, binding = _registered_binding(home, channel, target=target, guardian=guardian)
+    secret = read_secret(home, channel)
+    with _quiet_sdk():
+        try:
+            app, _ = _new_app(binding, secret)
+        finally:
+            del secret
+        async with asyncio.timeout(SEND_TIMEOUT):
+            await app.initialize()
+            _, current = _registered_binding(home, channel, target=target, guardian=row.guardian)
+            if current != binding:
+                raise TeamsError("Teams send authorization changed for channel binding")
+            await _send_confirmed(app, binding, text)
+
+
+# Send plain text to the currently registered binding. Exit 0 requires confirmation.
+def send(
+    channel: str,
+    target: str,
+    text: str,
+    text_format: str = "text",
+    reply_to: int | None = None,
+    files: list[Path] | None = None,
+    *,
+    home: Path | None = None,
+    guardian: str | None = None,
+    quiet: bool = False,
+) -> int:
+    try:
+        if text_format != "text" or reply_to is not None or files or not text.strip():
+            raise TeamsError("Teams send requires plain message text")
+        asyncio.run(_send(_home.legion_home(home), channel, target, text, guardian))
+    except Exception as error:
+        if not quiet:
+            print(str(error) if isinstance(error, TeamsError) else "Teams send failed during message setup or delivery", file=sys.stderr)
+        return 1
+    return 0
