@@ -36,8 +36,10 @@ def main(args: list[str]) -> int:
 
     state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
     if verb == "list":
+        assert operands in ([], ["--show-extras"]), args
         if "version" in state:
-            print(f"legion v{state['version']}\n- legion")
+            extras = f" [extras: {', '.join(state['extras'])}]" if operands else ""
+            print(f"legion v{state['version']}{extras}\n- legion")
     elif verb == "dir":
         print(os.environ["UV_TOOL_BIN_DIR" if operands == ["--bin"] else "UV_TOOL_DIR"])
     elif verb == "export":
@@ -77,9 +79,10 @@ def install(state_file: Path, operands: list[str]) -> None:
         shutil.rmtree(Path(os.environ["UV_TOOL_DIR"]) / "legion")
     tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
     tool.mkdir(parents=True, exist_ok=True)
-    requirement = ", ".join(('name = "legion"', f"extras = {json.dumps(extras[:-1].split(','))}", f"directory = {json.dumps(str(root), ensure_ascii=False)}"))
+    selected = extras[:-1].split(",")
+    requirement = ", ".join(('name = "legion"', f"extras = {json.dumps(selected)}", f"directory = {json.dumps(str(root), ensure_ascii=False)}"))
     (tool / "uv-receipt.toml").write_text(f"[tool]\nrequirements = [{{ {requirement} }}]\n", encoding="utf-8")
-    state_file.write_text(json.dumps({"version": version, "source": str(root)}), encoding="utf-8")
+    state_file.write_text(json.dumps({"version": version, "source": str(root), "extras": selected}), encoding="utf-8")
     bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
     if os.environ.get("FAKE_UV_MISSING_ENTRY"):
         (bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")).unlink()

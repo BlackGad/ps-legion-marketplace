@@ -57,12 +57,6 @@ class Result:
     lines: tuple[str, ...]
 
 
-@dataclass(frozen=True)
-class InstalledRequirement:
-    teams: bool
-    source: Path | None
-
-
 class UvToolError(ValueError):
     pass
 
@@ -78,35 +72,30 @@ def plugin_version(plugin_root: Path) -> str:
         raise UvToolError(str(error)) from error
 
 
-# The version of the installed legion tool, or None when uv lists none.
-def installed_version(uv: str) -> Optional[str]:
-    result = run_command(uv, ["tool", "list"])
+def _installed_tool(uv: str, *, show_extras: bool = False) -> str | None:
+    result = run_command(uv, ["tool", "list", *(["--show-extras"] if show_extras else [])])
     if result.exit_code != 0:
+        if show_extras:
+            raise UvToolError("Could not check installed Legion extras. Use a uv version that supports `uv tool list --show-extras`.")
         return None
     for line in result.output.splitlines():
         words = line.split()
         if len(words) > 1 and words[0] == TOOL and words[1].startswith("v"):
-            return words[1].removeprefix("v")
+            return line
     return None
 
 
+# The version of the installed legion tool, or None when uv lists none.
+def installed_version(uv: str) -> Optional[str]:
+    line = _installed_tool(uv)
+    return line.split()[1].removeprefix("v") if line else None
+
+
 # Read uv's selection from its tool environment, including for callers outside the tool.
-def installed_requirement(uv: str) -> InstalledRequirement:
-    result = run_command(uv, ["tool", "dir"])
-    if result.exit_code != 0 or not result.output.strip():
-        raise UvToolError("Could not locate the installed Legion command's uv receipt")
-    receipt = Path(result.output.strip()) / TOOL / "uv-receipt.toml"
-    try:
-        with receipt.open("rb") as stream:
-            requirements = tomllib.load(stream)["tool"]["requirements"]
-        (requirement,) = [item for item in requirements if item["name"] == TOOL]
-        extras = requirement.get("extras", [])
-        directory = requirement.get("directory")
-        if not isinstance(extras, list) or (directory is not None and not isinstance(directory, str)):
-            raise ValueError("invalid uv tool requirement")
-    except (OSError, KeyError, TypeError, ValueError) as error:
-        raise UvToolError("Could not read the installed Legion command's requirements from its uv receipt") from error
-    return InstalledRequirement("teams" in extras, resolve_directory(Path(directory)) if directory else None)
+def installed_teams(uv: str) -> bool:
+    line = _installed_tool(uv, show_extras=True) or ""
+    extras = line.partition(" [extras: ")[2].partition("]")[0]
+    return any(extra.strip() == "teams" for extra in extras.split(","))
 
 
 def bin_directory(uv: str) -> Optional[Path]:
@@ -305,25 +294,30 @@ def _source_changed(home: Path, receipt: str | None) -> bool:
     return not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt
 
 
-def replacement_needed(uv: str, root: Path, home: Path, receipt: str | None, *, check_source: bool = False) -> bool:
-    existing = installed_version(uv)
-    if existing == plugin_version(root) and not _source_changed(home, receipt):
-        return False
-    if check_source and existing is not None and installed_requirement(uv).teams:
-        _require_teams(root)
-    return True
+def replacement_needed(version: str, existing: str | None, home: Path, receipt: str | None) -> bool:
+    return existing != version or _source_changed(home, receipt)
 
 
-def _require_teams(root: Path) -> None:
+def require_teams(root: Path, *, setup: bool = False) -> None:
     try:
-        with (root / "pyproject.toml").open("rb") as stream:
-            teams = tomllib.load(stream)["project"]["optional-dependencies"]["teams"]
-    except (FileNotFoundError, KeyError):
-        teams = None
-    except (OSError, TypeError, ValueError) as error:
+        project = (root / "pyproject.toml").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        project = ""
+    except (OSError, UnicodeError) as error:
         raise UvToolError(f"Could not read the Teams extra from the replacement source at {root}") from error
+    check_teams(project, root, setup=setup)
+
+
+def check_teams(project: str, source: str | Path, *, setup: bool = False) -> None:
+    try:
+        teams = tomllib.loads(project)["project"]["optional-dependencies"]["teams"]
+    except KeyError:
+        teams = None
+    except (TypeError, ValueError) as error:
+        raise UvToolError(f"Could not read the Teams extra from the replacement source at {source}") from error
     if not isinstance(teams, list) or not teams:
-        raise UvToolError(f"The replacement source at {root} does not provide the Teams extra. Use a Legion source that includes Teams.")
+        retry = "Run setup from a Legion source that includes Teams." if setup else "Use a Legion source that includes Teams."
+        raise UvToolError(f"The replacement source at {source} does not provide the Teams extra. {retry}")
 
 
 def _check_install_home(home: Path) -> None:
@@ -359,8 +353,8 @@ def install(
         raise UvToolError(UV_MISSING)
     version = plugin_version(plugin_root)
     existing = installed_version(uv)
-    replacing = existing != version or _source_changed(home, receipt)
-    enabled_teams = existing is not None and (replacing or teams) and installed_requirement(uv).teams
+    replacing = replacement_needed(version, existing, home, receipt)
+    enabled_teams = existing is not None and (replacing or teams) and installed_teams(uv)
     if not replacing and (not teams or enabled_teams):
         if update_shell and path_repair_needed(uv):
             if dry_run:
@@ -372,7 +366,7 @@ def install(
         return Result("already done", (f"skip: legion command {version} (already done)",))
     teams = teams or enabled_teams
     if teams:
-        _require_teams(plugin_root)
+        require_teams(plugin_root)
     spec = f"{plugin_root}[mcp,teams]" if teams else f"{plugin_root}[mcp]"
     if dry_run:
         shell = [display_command([uv, "tool", "update-shell"])] if update_shell else []

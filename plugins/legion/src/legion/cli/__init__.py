@@ -264,7 +264,7 @@ def _run_lifecycle(
                 context.exit(_lifecycle.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
             run_folder = _home.run_folder(home)
             setup_without_run_folder = intent == "setup" and not run_folder.is_dir()
-            if intent == "setup" and (not teams or yes):
+            if intent == "setup" and not teams:
                 _lifecycle.first_run(home)
             changes = _lifecycle.plan(
                 home,
@@ -277,8 +277,11 @@ def _run_lifecycle(
                 teams=teams,
             )
             applying_update = intent == "update" and not dry_run
-            code = apply(changes, yes=yes, errors=_lifecycle.ERRORS).exit_code
-            if setup_without_run_folder and not dry_run and code == 0 and run_folder.is_dir():
+            result = apply(changes, yes=yes, errors=_lifecycle.ERRORS)
+            code = result.exit_code
+            finish_teams_setup = teams and result.applied and (yes or any(step.needs_yes for step in changes.steps))
+            finish_plain_setup = not teams and setup_without_run_folder and not dry_run and run_folder.is_dir()
+            if code == 0 and (finish_teams_setup or finish_plain_setup):
                 _lifecycle.first_run(home, setup_completed=True)
     except CommandTimeoutError:
         result = "Update failed."

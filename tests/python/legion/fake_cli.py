@@ -203,7 +203,8 @@ def main(tool: str, args: list[str]) -> int:
     if marketplace and verb == "add":
         [location] = operands
         checkout = os.environ.get("FAKE_CLI_MARKETPLACE_CHECKOUT")
-        source = Path(checkout if checkout and location == "BlackGad/ps-legion-marketplace#stable" else location).resolve()
+        remote = os.environ.get("FAKE_CLI_MARKETPLACE_LOCATION", "BlackGad/ps-legion-marketplace#stable")
+        source = Path(checkout if checkout and location == remote else location).resolve()
         manifest = json.loads((source / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
         markets[manifest["name"]] = str(source)
     elif marketplace and verb == "remove":

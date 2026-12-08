@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from typing import Any
 
+import httpx
 import psutil
 import pytest
 from click.testing import CliRunner, Result
@@ -541,17 +542,27 @@ def test_base_install_and_setup_without_teams_imports(lifecycle: Lifecycle, monk
     assert install[2].endswith("[mcp]")
 
 
-@pytest.mark.parametrize("mode", ["fresh", "same-version", "packaged"])
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_setup_teams_previews_applies_and_skips_on_repeat(lifecycle: Lifecycle, mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_base_update_does_not_read_uv_receipt(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    receipt = Path(os.environ["UV_TOOL_DIR"]) / "legion/uv-receipt.toml"
+    receipt.write_text("synthetic receipt format\n", encoding="utf-8")
+    lifecycle.publish_update()
+
+    lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes")
+
+    commands = calls(lifecycle.uv.with_suffix(".log"))
+    assert ["tool", "list", "--show-extras"] in commands
+    assert [command for command in commands if command[:2] == ["tool", "install"]][-1][2].endswith("[mcp]")
+    assert read_json(lifecycle.uv)["version"] == UPDATED
+
+
+@pytest.mark.parametrize("mode", ["fresh", "same-version"])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_setup_teams_previews_applies_and_skips_on_repeat(lifecycle: Lifecycle, mode: str) -> None:
     already_installed = mode != "fresh"
     if already_installed:
         lifecycle.install()
-    if mode == "packaged":
-        bundle = lifecycle.home.parent / "wheel-data"
-        bundle.mkdir()
-        shutil.copyfile(lifecycle.source / "plugins/legion/plugin.json", bundle / "plugin.json")
-        monkeypatch.setattr(_lifecycle, "PLUGIN_ROOT", bundle)
     log = lifecycle.uv.with_suffix(".log")
     before = lifecycle.uv.read_bytes() if already_installed else None
 
@@ -560,6 +571,7 @@ def test_setup_teams_previews_applies_and_skips_on_repeat(lifecycle: Lifecycle, 
 
     preview = lifecycle.invoke("setup", "--teams").output
     assert "Teams" in preview
+    assert "Nothing changed. Run again with --yes to apply." in preview.splitlines()
     assert not lifecycle.settings.exists()
     assert (lifecycle.uv.read_bytes() if lifecycle.uv.exists() else None) == before
     assert len(installs()) == int(already_installed)
@@ -567,13 +579,85 @@ def test_setup_teams_previews_applies_and_skips_on_repeat(lifecycle: Lifecycle, 
     lifecycle.invoke("setup", "--teams", "--yes")
     assert len(installs()) == int(already_installed) + 1
     assert installs()[-1][2].endswith("[mcp,teams]")
-    if mode == "packaged":
-        assert installs()[-1][2] == f"{lifecycle.source / 'plugins/legion'}[mcp,teams]"
     assert ["export", "--frozen", "--no-default-groups", "--extra", "mcp", "--extra", "teams", "--no-emit-project", "--no-hashes"] in calls(log)
 
     result = lifecycle.invoke("setup", "--teams", "--yes")
     assert "already done" in result.output
     assert len(installs()) == int(already_installed) + 1
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_packaged_setup_teams_requires_a_source(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.install()
+    bundle = lifecycle.home.parent / "wheel-data"
+    bundle.mkdir()
+    shutil.copyfile(lifecycle.source / "plugins/legion/plugin.json", bundle / "plugin.json")
+    monkeypatch.setattr(_lifecycle, "PLUGIN_ROOT", bundle)
+    shutil.rmtree(lifecycle.source)
+
+    before = lifecycle.uv.read_bytes()
+    result = lifecycle.invoke("setup", "--teams", "--yes", code=1)
+
+    assert "Run setup from a Legion source that includes Teams." in result.stderr
+    assert not lifecycle.settings.exists()
+    assert lifecycle.uv.read_bytes() == before
+
+
+@pytest.mark.parametrize("approval", ["interactive", "flag"])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_setup_teams_runs_the_home_version_check_on_approval(lifecycle: Lifecycle, approval: str) -> None:
+    lifecycle.install()
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_text("0.0.1\n", encoding="utf-8")
+
+    lifecycle.invoke("setup", "--teams", answer="n\n")
+    assert stamp.read_text(encoding="utf-8") == "0.0.1\n"
+
+    if approval == "interactive":
+        lifecycle.invoke("setup", "--teams", answer="y\n")
+    else:
+        lifecycle.invoke("setup", "--teams", "--yes")
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
+
+
+@pytest.mark.parametrize("replacement", ["with-teams", "without-teams", "unreadable"])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_checks_remote_teams_source_before_changing_plugin_copies(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, replacement: str) -> None:
+    lifecycle.enable("claude")
+    lifecycle.add("claude")
+    lifecycle.install()
+    lifecycle.invoke("setup", "--teams", "--yes")
+    lifecycle.publish_update()
+    root = lifecycle.source / "plugins/legion"
+    project = root / "pyproject.toml"
+    if replacement == "without-teams":
+        project.write_text(project.read_text(encoding="utf-8").split("\nteams =")[0] + "\n", encoding="utf-8")
+    source = "example/fork"
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_LOCATION", f"{source}#stable")
+
+    def get_bytes(url: str, _timeout: float) -> bytes:
+        assert url.startswith(f"https://raw.githubusercontent.com/{source}/stable/plugins/legion/")
+        name = url.rsplit("/", 1)[-1]
+        if name == "pyproject.toml" and replacement == "unreadable":
+            raise httpx.ConnectError("synthetic failure")
+        return (root / name).read_bytes()
+
+    monkeypatch.setattr(_catalog, "get_bytes", get_bytes)
+    folders = [lifecycle.account("claude"), lifecycle.outlander("claude")]
+    state_files = [folder / "fake-cli.json" for folder in folders]
+    before = [file.read_bytes() for file in state_files]
+    refused = replacement != "with-teams"
+
+    output = lifecycle.invoke("update", "--source", source, "--yes", code=int(refused)).output
+
+    version = lifecycle.version if refused else UPDATED
+    for folder in folders:
+        lifecycle.assert_plugin("claude", folder, version)
+    assert read_json(lifecycle.uv)["version"] == version
+    if refused:
+        assert [file.read_bytes() for file in state_files] == before
+        assert ("Could not check the Teams extra" if replacement == "unreadable" else "does not provide the Teams extra") in output
 
 
 @pytest.mark.parametrize("replacement_supports_teams", [True, False])
@@ -691,7 +775,7 @@ def test_fresh_install_with_clis(lifecycle: Lifecycle) -> None:
     )
     for tool in CONFIG:
         lifecycle.assert_plugin(tool, lifecycle.outlander(tool), lifecycle.version)
-    assert read_json(lifecycle.uv) == {"version": lifecycle.version, "source": str(lifecycle.source / "plugins/legion")}
+    assert read_json(lifecycle.uv) == {"version": lifecycle.version, "source": str(lifecycle.source / "plugins/legion"), "extras": ["mcp"]}
     assert not lifecycle.settings.exists()
 
 
@@ -839,7 +923,7 @@ def test_uv_uses_registered_claude_copy_when_a_newer_cache_remains(lifecycle: Li
     assert f"claude  {folder}  legion {lifecycle.version}" in lifecycle.invoke("status").output
     lifecycle.uv.unlink()
     lifecycle.invoke("install", "--yes")
-    assert read_json(lifecycle.uv) == {"version": lifecycle.version, "source": str(active)}
+    assert read_json(lifecycle.uv) == {"version": lifecycle.version, "source": str(active), "extras": ["mcp"]}
 
 
 @pytest.mark.integration
@@ -1661,7 +1745,7 @@ def test_update_with_a_failed_target(installed_accounts: Lifecycle, monkeypatch:
     env.assert_plugin("claude", env.account("claude"), env.version)
     for folder in (env.outlander("codex"), env.account("codex")):
         env.assert_plugin("codex", folder, UPDATED)
-    assert read_json(env.uv) == {"version": UPDATED, "source": str(plugin_root("claude", env.outlander("claude")))}
+    assert read_json(env.uv) == {"version": UPDATED, "source": str(plugin_root("claude", env.outlander("claude"))), "extras": ["mcp"]}
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Only Windows refuses updates from a registered session")
