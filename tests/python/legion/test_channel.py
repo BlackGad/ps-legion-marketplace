@@ -224,7 +224,7 @@ main(sys.argv[2:], prog_name="legion")
                     wait_for_file(edit_ready, editor)
                     with pytest.raises(subprocess.TimeoutExpired):
                         editor.wait(timeout=1)
-                    rename = [sys.executable, "-m", "legion.cli", "--home", str(home), "account", "rename", "--id", "copilot1", "--new-id", "renamed"]
+                    rename = [sys.executable, "-m", "legion.cli", "--home", str(home), "account", "rename", "copilot1", "renamed"]
                     subprocess.run(rename, capture_output=True, text=True, check=True, timeout=10)
                 finally:
                     owner.communicate(input="x", timeout=10)
@@ -302,7 +302,7 @@ def test_ids_and_kinds_are_named_options(home: Path, words: list[str]) -> None:
 @pytest.mark.parametrize("words", [add_words(), ["remove", "--id", "my-telegram"], ["check", "--kind", "telegram", "--account", "claude1"]], ids=["add", "remove", "check"])
 def test_verbs_without_settings_refuse(tmp_path: Path, capsys: pytest.CaptureFixture[str], words: list[str]) -> None:
     assert legion(tmp_path, *words) == 1
-    assert capsys.readouterr().err == f'No legion settings yet at "{tmp_path / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.\n'
+    assert capsys.readouterr().err == f'No legion settings yet at "{tmp_path / ".legion/configuration/personalisation.json"}". Run legion account add <tool> to add an account.\n'
     assert not settings_path(tmp_path).exists()
     assert not (tmp_path / ".legion/run").exists()
 

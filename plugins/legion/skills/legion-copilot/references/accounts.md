@@ -1,6 +1,6 @@
 # Copilot CLI accounts
 
-Create an account with `legion add copilot` using the [add guide](../../legion-personalisation/references/create.md). The printed local sign-in command starts `copilot` with `COPILOT_HOME` set to the account folder. Copilot accounts run locally. The owner runs the command to log in and handles credential files.
+Create an account with `legion account add copilot` using the [add guide](../../legion-personalisation/references/create.md). For local accounts, `legion account signin <id>` starts `copilot` with `COPILOT_HOME` set to the account folder. Copilot accounts run locally. The owner runs the command to log in and handles credential files.
 
 ## Foundry agent
 
@@ -9,7 +9,7 @@ Use this flow instead of the subscription login flow above. One agent uses one e
 Use these commands for a Foundry provider configuration request. Ask the model question and discover deployments as [Foundry model mapping](../../legion-personalisation/references/foundry-models.md) says. These examples show explicit choices:
 
 ```powershell
-legion add copilot --id <id> --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment claude-opus-x --deployment claude-sonnet-x --default claude-opus-x
+legion account add copilot <id> --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment claude-opus-x --deployment claude-sonnet-x --default claude-opus-x
 ```
 
 Add writes the provider entry. It writes no persistent Copilot provider config. The provider default must name a configured deployment. The runner leaves run-time model selection to the account's CLI default unless owner notes name a model or allow a tier; follow [Foundry routing](../../legion-overseer/references/task-loop.md#foundry-runs). Repeating the same id, tool, provider, and endpoint prints `skip: account <id> (already done)`.

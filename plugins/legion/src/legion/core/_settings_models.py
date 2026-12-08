@@ -129,7 +129,7 @@ class Provider(SettingsModel):
 
 class Worker(SettingsModel):
     id: Name = Field(description="Unique worker name. It is also the Host alias in the owner's SSH config.")
-    identity: str = Field(pattern=r"^[0-9a-f]{32}$", description="Random ID that worker setup created on the worker. A different ID is refused.")
+    identity: str = Field(pattern=r"^[0-9a-f]{32}$", description="Random ID created when enrolling the SSH alias. A different ID is refused.")
 
 
 _HOST_WORKERS = ["local", "container"]
@@ -137,12 +137,19 @@ _REMOTE_REFUSED = ["config_dir", "provider", "command"]
 _CONTAINER_REFUSED = ["provider", "command"]
 REMOTE_TOOLS = ["claude", "codex"]
 Placement = Literal["local", "container", "ssh"]
+_CONTAINER_PATTERN = rf"^container(:{NAME_PATTERN})?$"
+
+
+def container_name(selector: object) -> str | None:
+    if isinstance(selector, str) and selector.startswith("container:"):
+        return selector.removeprefix("container:")
+    return None
 
 
 def parse_worker(selector: object) -> tuple[Placement, str | None]:
     if selector is None or selector == "local":
         return "local", None
-    if selector == "container":
+    if selector == "container" or container_name(selector) is not None:
         return "container", None
     return "ssh", selector.removeprefix("ssh:") if isinstance(selector, str) else None
 
@@ -164,11 +171,11 @@ def _agent_schema(schema: JsonSchemaValue, model: type[SettingsModel]) -> None:
     _settings_schema(schema, model)
     schema["required"] = [name for name in schema["required"] if name != "configDir"]
     del schema["properties"]["configDir"]["default"]
-    schema["if"] = {"required": ["worker"], "properties": {"worker": {"not": {"enum": list(_HOST_WORKERS)}}}}
+    schema["if"] = {"required": ["worker"], "properties": {"worker": {"not": {"anyOf": [{"const": "local"}, {"pattern": _CONTAINER_PATTERN}]}}}}
     schema["then"] = {"properties": {to_camel(name): False for name in _REMOTE_REFUSED}}
     schema["else"] = {
         "required": ["configDir"],
-        "if": {"required": ["worker"], "properties": {"worker": {"const": "container"}}},
+        "if": {"required": ["worker"], "properties": {"worker": {"pattern": _CONTAINER_PATTERN}}},
         "then": {"properties": {"tool": {"enum": list(REMOTE_TOOLS)}, **dict.fromkeys(_CONTAINER_REFUSED, False)}},
     }
 
@@ -183,7 +190,7 @@ class Agent(SettingsModel):
     command: Annotated[Optional[Text], Field(description="The account's own CLI program, only when it is not the tool's stock command. Subscription accounts only.")] = None
     provider: Optional[Provider] = None
     worker: Optional[str] = Field(
-        None, pattern=rf"^(ssh:)?{NAME_PATTERN}$", description="Omit for local, use container for a local container, or name an enrolled SSH worker. Qualify reserved SSH aliases with ssh:."
+        None, pattern=rf"^(ssh:|container:)?{NAME_PATTERN}$", description="Omit for local, use container or container:<name>, or name an enrolled SSH worker. Qualify reserved SSH aliases with ssh:."
     )
 
     # An account on this machine needs its folder. This reports it next to any other problem of the same account.
@@ -196,9 +203,7 @@ class Agent(SettingsModel):
             if "guest" in data:
                 message = f"Remove guest from local account {account}."
                 if data["guest"] is not False or parse_worker(worker)[0] != "local":
-                    message = (
-                        f"Account {account} uses the removed guest setting. Remove the old account record and re-add it with legion add {tool} --id {account} --worker container. Keep its folder."
-                    )
+                    message = f"Account {account} uses the removed guest setting. Remove the old account record and re-add it with legion account add {tool} {account} --container. Keep its folder."
                 raise PydanticCustomError("removed_setting", "{message}", {"message": message})
             missing = parse_worker(worker)[0] != "ssh" and "configDir" not in data
         try:
@@ -278,7 +283,7 @@ class UnknownWorkerError(ValueError):
 def resolve_worker(settings: PersonalisationSettings, selector: str | None) -> ResolvedWorker:
     kind, alias = parse_worker(selector)
     if alias is None:
-        return ResolvedWorker(kind, kind, None, None)
+        return ResolvedWorker(selector or kind, kind, None, None)
     for worker in settings.workers or ():
         if worker.id == alias:
             return ResolvedWorker(ssh_selector(alias), "ssh", alias, worker.identity)

@@ -44,6 +44,41 @@ def test_unknown_command_exit_2(capsys: pytest.CaptureFixture[str]) -> None:
     assert "unknown" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("words", [["container", "info"], ["container", "info", "analysis"], ["container", "lock", "analysis", "--build-secret", "PACKAGE_TOKEN", "--runtime-secret", "SERVICE_TOKEN"]])
+def test_container_command_contract(words: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(words) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"Container {words[1]} is not available yet.\n"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["add", "codex"],
+        ["remove", "--id", "codex-a"],
+        ["worker", "setup", "remote-a"],
+        ["worker", "remove", "remote-a"],
+        ["worker", "signin", "container", "--account", "codex-a"],
+        ["account", "add", "--id", "codex-a", "--tool", "codex", "--command", "custom"],
+        ["account", "add", "codex", "--worker", "container"],
+        ["account", "remove", "--id", "codex-a"],
+        ["account", "rename", "--id", "codex-a", "--new-id", "codex-b"],
+        ["remote", "update", "remote-a"],
+        ["container", "lock"],
+    ],
+)
+def test_removed_or_incomplete_command_is_rejected(words: list[str], tmp_path: Path) -> None:
+    assert run(["--home", str(tmp_path), *words]) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_add_refuses_both_placements_before_creating_settings(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["--home", str(tmp_path), "account", "add", "codex", "--container", "--remote", "remote-a", "--yes"]) != 0
+    assert "Choose either --remote or --container." in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_inbox_send_read_roundtrip_via_click(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home = tmp_path / "alternate home"
     repo = tmp_path / "repo"
@@ -100,7 +135,7 @@ def test_cli_reports_the_home_when_run_settings_are_missing(tmp_path: Path) -> N
 
     assert result.returncode == 1
     assert result.stdout == ""
-    assert result.stderr == f'No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.\n'
+    assert result.stderr == f'No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion account add <tool> to add an account.\n'
 
 
 @pytest.mark.integration
@@ -146,7 +181,7 @@ def test_help_verb_lists_every_verb_and_exits_zero(capsys: pytest.CaptureFixture
     assert run(["help"]) == 0
     output = capsys.readouterr().out
     assert "--home" in output
-    for verb in ("inbox", "telegram", "validate", "setup", "add", "remove", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
+    for verb in ("inbox", "telegram", "validate", "setup", "account", "remote", "container", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
         assert f"  {verb} " in output
 
 

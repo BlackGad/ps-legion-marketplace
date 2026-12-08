@@ -21,7 +21,7 @@ The install plan names the marketplace source. See [plan approval and results](#
 
 Install and setup can add the Legion command to PATH with the same approval. If Legion is unavailable in the current terminal, open a new terminal first. Add the uv tool folder named in the result only if the command is still unavailable. Update leaves PATH alone and says `Nothing to do. Legion is already up to date.` when there are no changes.
 
-By default, the script installs legion for every installed coding CLI, using the targets below. If none is installed, it says so and prints each CLI's install hint; add an account with `legion add <tool>`, which installs the CLI. Repeated runs skip completed steps and preserve hook approval.
+By default, the script installs legion for every installed coding CLI, using the targets below. If none is installed, it says so and prints each CLI's install hint; add an account with `legion account add <tool>`, which installs the CLI. Repeated runs skip completed steps and preserve hook approval.
 
 ### Install and update targets
 
@@ -79,11 +79,11 @@ Update, uninstall and purge with the PowerShell bootstrap, for example when the 
 
 `-Source <source>` in PowerShell and `--source <source>` in the POSIX bootstrap select a GitHub marketplace or a local checkout for install and update. The default is `BlackGad/ps-legion-marketplace`. To test a checkout on Linux, run `sh /work/legion/install.sh --source /work/legion`. Legion applies changes to an explicitly selected checkout even when its version stays the same. A repeat with identical contents and registrations does no work. `-HomeRoot <folder>` uses that folder as the home for `~/.legion` and the files the installer writes, for a test or an alternate home; the default is your real home. `-Ref release|main` picks the track (default `release`, the `stable` branch). To follow `main`, add `-Ref main` to the install line; to switch tracks, select the desired source and ref explicitly. The catalog comes from the bundled `tools.json` for the default source on the release track, and from the remote `tools.json` of the chosen source and branch otherwise (`-Ref main` included); a local checkout as source uses its own file. Remote dry runs read it once.
 
-Run `legion add <tool> [--id <id>] [--worker local|container|<ssh-name>]` from any directory. Omit the worker for a local account. Use `--worker container` for Docker or `--worker <ssh-name>` for SSH (`ssh:local` or `ssh:container` for an alias with a reserved name). Legion prints the selected ID, checks it at both ends for SSH, and asks once before applying a changing plan. To adopt a matching account on an SSH worker, supply its ID. Legion checks that the stock tool is on PATH for SSH sessions before recording the account. When applying from a separate invocation, run the printed apply command with its selected ID and approval code. If an add fails, run the printed retry command. When a container account's folder is occupied, Legion leaves it in place and uses a fresh ID in the retry command for the same home. The last line of a successful add tells you how to sign in.
+Run `legion account add <tool> [<id>] [--remote <alias>] [--container [<name>]]` from any directory. Omit placement flags for a local account. Use `--container` for the default container environment, `--container <name>` to select a named environment, or `--remote <alias>` for SSH. Choose one placement flag. Legion prints the selected ID, checks it at both ends for SSH, and asks once before applying a changing plan. To adopt a matching account on an SSH worker, supply its ID. Legion checks that the stock tool is on PATH for SSH sessions before recording the account. When applying from a separate invocation, run the printed apply command with its selected ID and approval code. If an add fails, run the printed retry command. When a container account's folder is occupied, Legion leaves it in place and uses a fresh ID in the retry command for the same home. The last line of a successful add tells you how to sign in.
 
 A local add installs a missing stock tool and configures the requested profile under `~/.legion/agents/<id>`, including Legion and the knowledge plugin when enabled. Run the printed command once to sign in, then start the overseer with `legion --account <id>` or `legion pick`. Local accounts can also use Foundry or a registered custom program. Add works while an overseer session is running. Use explicit setup or update for command, PATH and whole-home repairs.
 
-Use `--worker container` for a stock Claude Code or Codex account in a local container. Add shows missing Docker and Dev Container CLI prerequisites with the applicable commands. Complete any owner steps for elevated installs, permissions or a restart, then preview add again. With your approval, Legion runs the remaining installers listed in the plan before it prepares the account. Run the final `legion worker signin container --account <id>` command yourself. It opens the tool in Legion's stock image with the dedicated account folder mounted at `/member/account`. The login stays in that folder. No repository is needed until dispatch, when Legion checks the repository's approved toolchain. A failed sign-in can be retried directly. On native Linux, use a UID 1000 login with a dedicated folder it owns and can write, and a Docker engine without user namespace remapping. [Container accounts and recipes](#member-placement)
+Use `--container` for a stock Claude Code or Codex account in a local container. Add shows missing Docker and Dev Container CLI prerequisites with the applicable commands. Complete any owner steps for elevated installs, permissions or a restart, then preview add again. With your approval, Legion runs the remaining installers listed in the plan before it prepares the account. Run the final `legion account signin <id>` command yourself. It opens the tool in Legion's stock image with the dedicated account folder mounted at `/member/account`. The login stays in that folder. No repository is needed until dispatch, when Legion checks the repository's approved toolchain. A failed sign-in can be retried directly. On native Linux, use a UID 1000 login with a dedicated folder it owns and can write, and a Docker engine without user namespace remapping. [Container accounts and recipes](#member-placement)
 
 For Codex, Legion writes `cli_auth_credentials_store = "file"` when the dedicated profile's `config.toml` is missing or empty. If the file already contains settings, sign-in accepts that top-level value. If it is missing or differs, set the line above the first table header in the file Legion names, then run the printed sign-in command again.
 
@@ -161,10 +161,10 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 After installing legion, ask any tool to add accounts, or run setup from a clone or installed plugin folder:
 
 ```text
-legion add claude
+legion account add claude
 ```
 
-Install, update, uninstall, setup and `legion add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Update ends with one result line. The other commands show target results in a table.
+Install, update, uninstall, setup and `legion account add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Update ends with one result line. The other commands show target results in a table.
 
 After the installed version changes, Legion checks for pending setup work when you launch the overseer, run `legion status` for text output, run `legion setup` or add an account. It shows a Finish plan only when work is pending and applies steps that need no new approval, such as restoring missing notes. If steps still need approval, it points you to `legion setup`. Legion records the version in `~/.legion/version` after a successful check. If the check fails, Legion prints the error to stderr, continues your command and retries on the next eligible command.
 
@@ -196,7 +196,7 @@ Open the repository with `legion` and run `legion lease take` from the resulting
 Run `legion status` before making changes. It has separate `accounts` and `outlanders` headings and reads local plugin versions from disk without launching the coding CLIs. A remote account row shows its ID, tool and worker, for example `claude-remote  claude  worker build-box`. The outlanders heading appears when a stock command is available. Status lists valid Guardians, shows where each awake Guardian is registered, and names the current repository's assigned Guardian. A missing assignment or Guardian appears as `none`. The JSON and MCP reports include `outlanders`, `guardians` and `repository.guardian`. Before setup, with no stock CLI on PATH and outside an orchestrated repository, status prints:
 
 ```text
-No legion settings yet at "<home>/.legion/configuration/personalisation.json". Run legion add <tool> to add an account.
+No legion settings yet at "<home>/.legion/configuration/personalisation.json". Run legion account add <tool> to add an account.
 guardians: none
 knowledge: off (not asked)
 repo none
@@ -213,12 +213,14 @@ These are the main commands; `legion help` lists all of them:
 | --- | --- |
 | `legion setup [--yes]` | Finish Legion setup |
 | `legion setup --knowledge/--no-knowledge` | Turn llm-wiki on or decline it. A hub that needs no changes and accounts with the pinned plugin already enabled appear as `already done` in the setup results. Turning knowledge off after an opt-in removes the wiki plugin and marketplace from every account and keeps the hub and its pointer. If knowledge was never enabled, a decline leaves manual installs in place. The choice is part of the setup plan. Use `--yes` to apply it without a prompt. |
-| `legion add <tool> [--id <id>] [--worker local\|container\|<ssh-name>] [--yes]` | Prepare a subscription account on its selected worker and print the sign-in command. |
-| `legion worker setup <worker> [--yes]` | Check the SSH connection and enroll the worker with approval. |
-| `legion worker signin <worker> --account <id>` | Open the worker account's tool for interactive sign-in. |
-| `legion worker remove <worker>` | Forget the enrollment after removing its accounts. |
-| `legion add <tool> --id <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
-| `legion remove --id <id>` | Remove an account; keep its folder |
+| `legion account add <tool> [<id>] [--remote <alias>] [--container [<name>]] [--yes]` | Prepare a subscription account for the selected placement and print the sign-in command. |
+| `legion remote setup <alias> [--yes]` | Check the SSH connection and enroll the worker with approval. |
+| `legion account signin <id>` | Open interactive sign-in using the saved placement. |
+| `legion container lock <name> [--build-secret <name>]... [--runtime-secret <name>]...` | Reserved for approving a named environment. Currently unavailable. |
+| `legion container info [<name>]` | Reserved for inspecting a container environment. Currently unavailable. |
+| `legion remote remove <alias>` | Forget the enrollment after removing its accounts. |
+| `legion account add <tool> <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
+| `legion account remove <id>` | Remove an account and keep its folder. |
 | `legion status` | Show accounts, outlanders, channels, Guardians and their connected channel, knowledge, repository and strategy. For this repository, show active dispatches and finished dispatches that are still open, with their ID, task title, account, mode, state, start time and report path. With no dispatches to show, JSON returns `dispatches: []` and text omits the section. JSON marks settings that still have account-bound channel rows as `outdated`. |
 | `legion takeover-brief --json [--repo <path>]` | Read the current repository and launch context after taking its overseer lease. The MCP equivalent is `takeover_brief`. |
 | `legion remember TEXT [--scope repo\|global\|knowledge] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. The MCP equivalent is `remember`. |
@@ -240,7 +242,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove Legion once all dispatches have finished. Purge also removes settings, notes and Legion-made logins. |
 | `legion help` | List commands |
 
-See the [remote worker setup and account commands](#remote-workers).
+See the [remote setup and account commands](#remote-workers).
 
 #### Member dispatches
 
@@ -290,8 +292,7 @@ The owner command also accepts these account, channel and repository verbs:
 
 | Command | What it does |
 | --- | --- |
-| `legion account add --id <id> --tool <tool> [--command <path>]` | Repair an existing subscription account or set its CLI program |
-| `legion account rename --id <id> --new-id <new>` | Rename an account id; keep its folder |
+| `legion account rename <id> <new-id>` | Rename an account and keep its folder. |
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
 | `legion channel check --kind telegram --account <account>` | Show channel prerequisites without launching a tool |
@@ -401,13 +402,13 @@ Normal collection records a valid session ID when the tool provides one. Late co
 
 ### Member placement
 
-Each account chooses where its member runs. Omit `worker` or set it to `local` for the host launcher. Set it to `container` for the local container worker or to an SSH alias for an [SSH worker](#remote-workers) (`ssh:<alias>` when the alias is `local` or `container`). One repository can use accounts in all three placements. Only local accounts can lead overseers or own channels.
+Each account chooses where its member runs. Omit `worker` or set it to `local` for the host launcher. Set it to `container` for default container placement, `container:<name>` to record a named environment, or to an SSH alias for an [SSH worker](#remote-workers) (`ssh:<alias>` when the alias is `local` or `container`). One repository can use accounts in all three placements. Only local accounts can lead overseers or own channels.
 
 A container account runs members in a container with a Legion-owned definition. Put `docker` and `devcontainer` on your PATH and select a local Docker engine through either `DOCKER_HOST` or the Docker context. Legion accepts a Unix socket or a named pipe on this machine and uses that endpoint for each Docker call. Legion ignores repository Dev Container configuration. Use the packaged image or approve a [project toolchain](#contained-toolchain).
 
 The image carries the member skills, session-start hooks and the code they import under `/opt/legion/plugin`. The definition requires an unprivileged member user and the hardening arguments `--cap-drop=ALL`, `--security-opt=no-new-privileges` and `--runtime=runc`. Legion refuses privileged mode, devices, ports, extra mounts, features, lifecycle commands, image volumes and an image entrypoint. If a new container fails inspection, Legion refuses the dispatch and reports the reason.
 
-A container member uses a dedicated stock Claude Code or Codex account with a file-backed login (`.credentials.json` or `auth.json`). Create it with `legion add <tool> --worker container`, then run the sign-in command yourself. Legion checks that the login file exists without opening it. It checks each component of the dedicated profile path for links and refuses overlaps with the host checkout, worktree, Git directories, other accounts, or protected home data. Separate targets can use the same container account concurrently. Each dispatch has its own container and shares that account's writable files. Code in the container can read and change those files and reach the public network. Use trusted repositories and dedicated accounts.
+A container member uses a dedicated stock Claude Code or Codex account with a file-backed login (`.credentials.json` or `auth.json`). Create it with `legion account add <tool> --container`, then run the sign-in command yourself. Legion checks that the login file exists without opening it. It checks each component of the dedicated profile path for links and refuses overlaps with the host checkout, worktree, Git directories, other accounts, or protected home data. Separate targets can use the same container account concurrently. Each dispatch has its own container and shares that account's writable files. Code in the container can read and change those files and reach the public network. Use trusted repositories and dedicated accounts.
 
 Each build and review starts in a fresh container. Each run receives the admitted commit and its tree, the brief and launch plan, and any inbox. Root protects those inputs. The guest owns its fresh one-commit checkout and output. Legion stops the container once and confirms the stop before copying its sealed result. Collection publishes reports and stream tails. It imports new commits from `legion-result` for successful builds whose admitted targets are still clean. Stop and terminal limit hits prevent import. Reviews return evidence files and report whether the host checkout changed. Import refuses new ignored paths, changes under `.legion/`, changed files with Git filters, and paths with `~` followed by a digit in any component. [Private checkout inputs and outputs](../plugins/legion/skills/legion-member/references/task.md#private-checkout-members)
 
@@ -469,12 +470,12 @@ A repository can send Claude Code or Codex members to an SSH worker on Windows, 
 
 1. Configure a `Host <worker>` alias in your OpenSSH config. Run `ssh <worker>` yourself and verify the host key fingerprint with a trusted source. Verify a changed key yourself before retrying. Legion uses strict host-key checking and disables key updates.
 2. Install Legion and the stock account tool as the dedicated login. For runs, the worker also needs Git. Confirm that a non-interactive SSH session can find `legion` on PATH. Both sides must support exchange protocol 3. Legion versions can differ.
-3. Run `legion add <tool> [--id <id>] --worker <worker>`. The preview includes first-use enrollment and creation or adoption of the stock account. Approve it once, then use the printed sign-in command. The account folder lives under the worker login. Use `ssh:local` or `ssh:container` for SSH aliases with those names. Other aliases can be entered with or without `ssh:`. Copilot, Foundry and custom programs require local placement.
-4. To enroll separately, run `legion worker setup <worker>`. This also lets you prepare older protocol-3 workers that require enrollment before answering account previews. Setup and add require an unelevated login and verify the recorded worker identity on reuse.
+3. Run `legion account add <tool> [<id>] --remote <alias>`. The preview includes first-use enrollment and creation or adoption of the stock account. Approve it once, then use the printed sign-in command. The account folder lives under the worker login. Pass the OpenSSH alias directly, including aliases named `local` or `container`. Copilot, Foundry and custom programs require local placement.
+4. To enroll separately, run `legion remote setup <alias>`. This also lets you prepare older protocol-3 workers that require enrollment before answering account previews. Setup and add require an unelevated login and verify the recorded worker identity on reuse.
 
 Legion checks the effective config with `ssh -G` and its fixed options before connecting. Remove any setting named in a refusal. It rejects effective `SetEnv`, `SendEnv`, agent or X11 forwarding, local, remote or dynamic forwarding, connection sharing (`ControlMaster` and `ControlPath`), local or remote commands (`PermitLocalCommand`, `LocalCommand`, `RemoteCommand`) and host-key updates (`UpdateHostKeys`). The check sees settings after Legion's options have been applied. Sign-in uses the same checks with an interactive terminal.
 
-`legion remove --id <id>` requires the account's runs to be settled first. A worker refusal keeps the host record. If the connection fails, Legion can remove the host record and tell you to remove the account on the worker yourself. Account folders are kept. To replace an enrollment, remove its accounts, run `legion worker remove <worker>`, then set it up again. The remove command changes the host settings. An alias that reaches a different enrolled identity is refused. Host setup and update skip remote accounts. Remote accounts are for member dispatches. To rename one, remove it and add the desired ID.
+`legion account remove <id>` requires the account's runs to be settled first. A worker refusal keeps the host record. If the connection fails, Legion can remove the host record and tell you to remove the account on the worker yourself. Account folders are kept. To replace an enrollment, remove its accounts, run `legion remote remove <alias>`, then set it up again. The remove command changes the host settings. An alias that reaches a different enrolled identity is refused. Host setup and update skip remote accounts. Remote accounts are for member dispatches. To rename one, remove it and add the desired ID.
 
 ### Run and check progress
 

@@ -14,6 +14,7 @@ from typing import IO, Literal, Protocol
 
 import psutil
 
+from legion.core._settings_models import parse_worker
 from legion.core import _home, _stop_event
 from legion.core._detach import DetachError
 from legion.core._settings_io import SettingsError
@@ -79,7 +80,7 @@ def _placement(home: Path, id: str, launch: Mapping[str, str], *, recover: bool 
         if not recover or launch.get("identity") or not (launch.get("remote") or launch.get("remote_outcome")):
             return None
         selector = "container" if "engine" in launch else "local"
-    if selector == "container":
+    if parse_worker(selector)[0] == "container":
         return _contained_run.ContainedRun(home, id)
     return _local_run.LocalRun(home, token) if selector == "local" else None
 

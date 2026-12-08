@@ -111,7 +111,7 @@ class Lifecycle:
         return self.invoke("install", "--source", str(self.source), answer=answer, code=code)
 
     def add(self, tool: str) -> Result:
-        return self.invoke("add", tool, "--source", str(self.source), "--yes")
+        return self.invoke("account", "add", tool, "--source", str(self.source), "--yes")
 
     def outlander(self, tool: str) -> Path:
         return self.home / f".{tool}"
@@ -1021,7 +1021,7 @@ with _stop_event.registered(home):
                 assert session.poll() is None
                 assert time.monotonic() < deadline, "Session did not register"
                 time.sleep(0.02)
-            result = lifecycle.invoke("add", "claude", "--worker", "local", "--source", str(lifecycle.source), answer="y\n")
+            result = lifecycle.invoke("account", "add", "claude", "--source", str(lifecycle.source), answer="y\n")
             assert session.poll() is None
             assert not (lifecycle.home / "stopped").exists()
             assert not _stop_event.stop_path(lifecycle.home).exists()
@@ -1056,11 +1056,12 @@ def test_add_chooses_a_fresh_folder(lifecycle: Lifecycle) -> None:
     old.mkdir(parents=True)
     login = old / "auth.json"
     login.write_text("old login", encoding="utf-8")
-    args = ("add", "codex", "--source", str(lifecycle.source))
-    refused = lifecycle.invoke(*args, "--id", old.name, "--yes", code=1)
+    args = ("account", "add", "codex")
+    options = ("--source", str(lifecycle.source), "--yes")
+    refused = lifecycle.invoke(*args, old.name, *options, code=1)
     assert "already has data" in refused.output
     assert not lifecycle.settings.exists()
-    output = lifecycle.invoke(*args, "--yes").output
+    output = lifecycle.invoke(*args, *options).output
     fresh = old.with_name("codex2")
     assert "Add Codex account codex2 on this machine." in output
     assert str(fresh) in output
@@ -1069,17 +1070,11 @@ def test_add_chooses_a_fresh_folder(lifecycle: Lifecycle) -> None:
     assert not (fresh / login.name).exists()
 
 
-def test_account_configuration_requires_an_existing_account(lifecycle: Lifecycle) -> None:
-    result = lifecycle.invoke("account", "add", "--id", "codex1", "--tool", "codex", code=1)
-    assert "Create it with legion add codex" in result.output
-    assert not lifecycle.settings.exists()
-
-
 @pytest.mark.usefixtures("recorded_tool_commands")
 @pytest.mark.parametrize("answer", [None, "n\n", "y\n"])
-def test_explicit_local_add_is_account_scoped(lifecycle: Lifecycle, answer: str | None) -> None:
+def test_local_add_is_account_scoped(lifecycle: Lifecycle, answer: str | None) -> None:
     lifecycle.enable("claude")
-    result = lifecycle.invoke("add", "claude", "--worker", "local", "--source", str(lifecycle.source), answer=answer)
+    result = lifecycle.invoke("account", "add", "claude", "--source", str(lifecycle.source), answer=answer)
     ordered(result.output, "Add Claude account claude1 on this machine.", QUESTION)
     assert not lifecycle.uv.exists()
     assert not lifecycle.outlander("claude").exists()
@@ -1095,7 +1090,7 @@ def test_explicit_local_add_is_account_scoped(lifecycle: Lifecycle, answer: str 
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_add_refuses_a_changed_preview_before_installing(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
-    args = ["add", "claude", "--id", "claude-a", "--source", str(lifecycle.source)]
+    args = ["account", "add", "claude", "claude-a", "--source", str(lifecycle.source)]
     preview = lifecycle.invoke(*args)
     approval = re.search(r"--approval ([0-9a-f]{64})", preview.output)
     assert approval is not None
@@ -1118,7 +1113,7 @@ def test_add_finishes_partial_account_with_knowledge_work_scoped_to_its_folder(l
         json.dumps({"schemaVersion": 1, "knowledgeEnabled": True, "channels": [], "agents": [{"id": "claude-other", "tool": "claude", "configDir": str(other)}]}),
         encoding="utf-8",
     )
-    args = ["add", "claude", "--id", "claude1", "--source", str(lifecycle.source), "--yes"]
+    args = ["account", "add", "claude", "claude1", "--source", str(lifecycle.source), "--yes"]
     monkeypatch.setenv("FAKE_CLI_FAIL", "plugin install")
     result = lifecycle.invoke(*args, code=1)
     assert "Add failed." in result.output
@@ -1150,7 +1145,8 @@ def test_add_finishes_partial_account_with_knowledge_work_scoped_to_its_folder(l
 
 
 @pytest.mark.parametrize("answer", [None, "n\n", "y\n"])
-def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, answer: str | None) -> None:
+@pytest.mark.parametrize("name", [None, "analysis"])
+def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, answer: str | None, name: str | None) -> None:
     folder = lifecycle.account("codex")
     actions: list[str] = []
     steps = [_container.Prerequisite(tool="devcontainer", hint="Install the Dev Container CLI: npm install -g @devcontainers/cli", command=["npm", "install", "-g", "@devcontainers/cli"])]
@@ -1164,14 +1160,16 @@ def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: L
     monkeypatch.chdir(lifecycle.home.anchor)
     monkeypatch.setattr(_container, "container_prerequisites", lambda: steps)
     monkeypatch.setattr(_container, "apply_prerequisites", install)
-    result = lifecycle.invoke("add", "codex", "--worker", "container", answer=answer)
-    ordered(result.output, "Add Codex account codex1 in a local container.", steps[0].hint, str(folder), QUESTION)
+    flags = ["--container", *([name] if name else [])]
+    result = lifecycle.invoke("account", "add", "codex", *flags, answer=answer)
+    where = f"in container environment {name}" if name else "in a local container"
+    ordered(result.output, f"Add Codex account codex1 {where}.", steps[0].hint, str(folder), QUESTION)
     assert not lifecycle.uv.exists()
     if answer == "y\n":
         assert actions == ["install"]
         assert (folder / "config.toml").read_text(encoding="utf-8") == 'cli_auth_credentials_store = "file"\n'
-        assert read_json(lifecycle.settings)["agents"][0]["worker"] == "container"
-        assert result.output.splitlines()[-1].endswith("worker signin container --account codex1")
+        assert read_json(lifecycle.settings)["agents"][0]["worker"] == (f"container:{name}" if name else "container")
+        assert result.output.splitlines()[-1].endswith("account signin codex1")
     else:
         assert not actions
         assert not lifecycle.settings.exists()
@@ -1179,7 +1177,8 @@ def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: L
 
 
 @pytest.mark.parametrize("explicit_home", [False, True])
-def test_container_add_retries_an_occupied_folder_with_one_fresh_id(lifecycle: Lifecycle, tmp_path: Path, explicit_home: bool) -> None:
+@pytest.mark.parametrize("name", [None, "analysis"])
+def test_container_add_retries_an_occupied_folder_with_one_fresh_id(lifecycle: Lifecycle, tmp_path: Path, explicit_home: bool, name: str | None) -> None:
     home = tmp_path / "alternate home" if explicit_home else lifecycle.home
     occupied = home / ".legion/agents/codex1"
     occupied.mkdir(parents=True)
@@ -1187,12 +1186,13 @@ def test_container_add_retries_an_occupied_folder_with_one_fresh_id(lifecycle: L
     keep.write_text("preserve this profile", encoding="utf-8")
     home_args = ["--home", str(home)] if explicit_home else []
 
-    result = CliRunner().invoke(main, [*home_args, "add", "codex", "--id", "codex1", "--worker", "container", "--yes"])
+    placement = ["--container", *([name] if name else [])]
+    result = CliRunner().invoke(main, [*home_args, "account", "add", "codex", "codex1", *placement, "--yes"])
 
     assert result.exit_code == 1, result.output
     assert "is occupied" in result.output
     prefix = f"legion --home '{home}'" if explicit_home else "legion"
-    assert result.output.splitlines()[-1] == f"Retry: {prefix} add codex --id codex2 --worker container"
+    assert result.output.splitlines()[-1] == f"Retry: {prefix} account add codex codex2 {' '.join(placement)}"
     assert result.output.count(" add codex ") == 1
     assert list(occupied.iterdir()) == [keep]
     assert keep.read_text(encoding="utf-8") == "preserve this profile"
@@ -1206,13 +1206,13 @@ def test_container_add_leaves_owner_prerequisites_as_instructions(lifecycle: Lif
     monkeypatch.setattr(_container, "container_prerequisites", lambda: [docker, cli])
     monkeypatch.setattr(_container, "apply_prerequisites", install)
 
-    result = lifecycle.invoke("add", "codex", "--worker", "container", answer="y\n", code=1)
+    result = lifecycle.invoke("account", "add", "codex", "--container", answer="y\n", code=1)
 
     ordered(result.output, docker.hint, cli.hint, QUESTION)
     install.assert_not_called()
     assert not lifecycle.account("codex").exists()
     assert not lifecycle.settings.exists()
-    assert result.output.splitlines()[-1].endswith("add codex --id codex1 --worker container")
+    assert result.output.splitlines()[-1].endswith("account add codex codex1 --container")
 
 
 def test_container_add_rechecks_prerequisites_when_none_were_listed(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1223,9 +1223,9 @@ def test_container_add_rechecks_prerequisites_when_none_were_listed(lifecycle: L
         raise ValueError("Start the local Docker engine.")
 
     monkeypatch.setattr(_container, "apply_prerequisites", refuse)
-    result = lifecycle.invoke("add", "codex", "--worker", "container", "--yes", code=1)
+    result = lifecycle.invoke("account", "add", "codex", "--container", "--yes", code=1)
     assert "Start the local Docker engine." in result.output
-    assert result.output.splitlines()[-1].endswith("add codex --id codex1 --worker container")
+    assert result.output.splitlines()[-1].endswith("account add codex codex1 --container")
     assert not lifecycle.settings.exists()
 
 
@@ -1240,7 +1240,7 @@ def test_container_add_refuses_a_native_linux_login_with_the_wrong_uid(lifecycle
     monkeypatch.setattr(_container, "container_prerequisites", list)
     monkeypatch.setattr(_container, "apply_prerequisites", lambda _steps: None)
 
-    result = lifecycle.invoke("add", "codex", "--worker", "container", "--yes", code=1)
+    result = lifecycle.invoke("account", "add", "codex", "--container", "--yes", code=1)
 
     assert "Use a Linux login with UID 1000" in result.output
     assert not lifecycle.settings.exists()
@@ -1252,7 +1252,7 @@ def test_container_add_retries_the_same_id_after_a_write_failure(lifecycle: Life
     monkeypatch.chdir(lifecycle.home.anchor)
     monkeypatch.setattr(_container, "container_prerequisites", list)
     monkeypatch.setattr(_container, "apply_prerequisites", lambda _steps: None)
-    args = ["add", "codex", "--id", "codex1", "--worker", "container", "--yes"]
+    args = ["account", "add", "codex", "codex1", "--container", "--yes"]
     folder = lifecycle.account("codex")
     target_file = lifecycle.settings if failed_file == "settings" else folder / "config.toml"
     replace = Path.replace
@@ -1265,32 +1265,45 @@ def test_container_add_retries_the_same_id_after_a_write_failure(lifecycle: Life
     with monkeypatch.context() as patch:
         patch.setattr(Path, "replace", fail_replace)
         failure = lifecycle.invoke(*args, code=1)
-    assert failure.output.splitlines()[-1].endswith("add codex --id codex1 --worker container")
+    assert failure.output.splitlines()[-1].endswith("account add codex codex1 --container")
     assert not target_file.exists()
     assert lifecycle.settings.exists() == (failed_file == "config")
     assert folder.exists() == (failed_file == "config")
 
     retry = lifecycle.invoke(*args)
-    assert retry.output.splitlines()[-1].endswith("worker signin container --account codex1")
+    assert retry.output.splitlines()[-1].endswith("account signin codex1")
     assert (folder / "config.toml").is_file()
     assert [row["id"] for row in read_json(lifecycle.settings)["agents"]] == ["codex1"]
 
 
-def test_container_signin_routes_to_container_service(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("worker", ["container", "container:analysis"])
+def test_container_signin_routes_to_container_service(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, worker: str) -> None:
+    lifecycle.settings.parent.mkdir(parents=True, exist_ok=True)
+    lifecycle.settings.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "agents": [{"id": "codex-box", "tool": "codex", "configDir": str(lifecycle.account("codex")), "worker": worker}],
+                "channels": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
     def signin(home: Path, account_id: str) -> int:
         assert home == lifecycle.home
         assert account_id == "codex-box"
         return 4
 
     monkeypatch.setattr(_container, "container_signin", signin)
-    lifecycle.invoke("worker", "signin", "container", "--account", "codex-box", code=4)
+    lifecycle.invoke("account", "signin", "codex-box", code=4)
 
 
 @pytest.mark.integration
 def test_add_reports_plugin_failure_and_exits_one(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     lifecycle.enable("claude")
     monkeypatch.setenv("FAKE_CLI_FAIL", "plugin install")
-    result = lifecycle.invoke("add", "claude", "--source", str(lifecycle.source), "--yes", code=1)
+    result = lifecycle.invoke("account", "add", "claude", "--source", str(lifecycle.source), "--yes", code=1)
     folder = lifecycle.account("claude")
     ordered(result.output, "fake claude: plugin install failed", "Results:", "claude1", str(folder), "failed: claude exited 1", "Add failed.")
     assert read_json(lifecycle.settings)["agents"][0]["id"] == "claude1"
@@ -2045,7 +2058,7 @@ def test_uninstall_previews_steps_and_asks_before_stopping(lifecycle: Lifecycle)
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_add_declines_without_editing(lifecycle: Lifecycle, answer: str) -> None:
     lifecycle.enable("claude")
-    output = lifecycle.invoke("add", "claude", "--source", str(lifecycle.source), answer=answer).output
+    output = lifecycle.invoke("account", "add", "claude", "--source", str(lifecycle.source), answer=answer).output
     ordered(output, str(lifecycle.source), "Add plan:", QUESTION + "\n", "Nothing changed.")
     assert output.count(QUESTION) == 1
     assert not lifecycle.settings.exists()
@@ -2054,7 +2067,7 @@ def test_add_declines_without_editing(lifecycle: Lifecycle, answer: str) -> None
 @pytest.mark.integration
 def test_status_after_install_names_add(lifecycle: Lifecycle) -> None:
     lifecycle.install()
-    ordered(lifecycle.invoke("status").output, "No legion settings yet", "legion add <tool>")
+    ordered(lifecycle.invoke("status").output, "No legion settings yet", "legion account add <tool>")
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")

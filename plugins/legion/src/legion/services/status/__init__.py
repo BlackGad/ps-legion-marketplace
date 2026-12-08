@@ -215,9 +215,7 @@ def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSetti
         except ValidationError as error:
             state = "invalid"
             if _has_removed_setting(error):
-                diagnostic = (
-                    "Remove guest from local account records in personalisation.json. For a former container account, remove its record, keep its folder, and re-add it with --worker container."
-                )
+                diagnostic = "Remove guest from local account records in personalisation.json. For a former container account, remove its record, keep its folder, and re-add it with --container."
             else:
                 issues = validate_text("personalisation", text, references=False)
                 if issues and issues[0] == OLD_CHANNEL_ROWS:

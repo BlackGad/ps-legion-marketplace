@@ -7,7 +7,7 @@
         "if": {
           "properties": {
             "worker": {
-              "const": "container"
+              "pattern": "^container(:[a-z][a-z0-9-]*)?$"
             }
           },
           "required": [
@@ -34,9 +34,13 @@
         "properties": {
           "worker": {
             "not": {
-              "enum": [
-                "local",
-                "container"
+              "anyOf": [
+                {
+                  "const": "local"
+                },
+                {
+                  "pattern": "^container(:[a-z][a-z0-9-]*)?$"
+                }
               ]
             }
           }
@@ -70,8 +74,8 @@
           "$ref": "#/$defs/Provider"
         },
         "worker": {
-          "description": "Omit for local, use container for a local container, or name an enrolled SSH worker. Qualify reserved SSH aliases with ssh:.",
-          "pattern": "^(ssh:)?[a-z][a-z0-9-]*$",
+          "description": "Omit for local, use container or container:<name>, or name an enrolled SSH worker. Qualify reserved SSH aliases with ssh:.",
+          "pattern": "^(ssh:|container:)?[a-z][a-z0-9-]*$",
           "type": "string"
         }
       },
@@ -179,7 +183,7 @@
           "type": "string"
         },
         "identity": {
-          "description": "Random ID that worker setup created on the worker. A different ID is refused.",
+          "description": "Random ID created when enrolling the SSH alias. A different ID is refused.",
           "pattern": "^[0-9a-f]{32}$",
           "type": "string"
         }

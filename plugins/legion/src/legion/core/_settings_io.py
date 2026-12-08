@@ -24,7 +24,7 @@ class OldChannelRowsError(SettingsError):
 
 
 def missing_settings_message(path: Path | str) -> str:
-    return f'No legion settings yet at "{path}". Run legion add <tool> to add an account.'
+    return f'No legion settings yet at "{path}". Run legion account add <tool> to add an account.'
 
 
 @contextmanager

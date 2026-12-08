@@ -64,19 +64,18 @@ def legion(world: World, *words: str) -> int:
     return run(["--home", str(world.home), *words])
 
 
-# `remove` is a top-level verb; the other account verbs live under `account`.
 def account(world: World, *words: str) -> int:
-    return legion(world, *words) if words[0] == "remove" else legion(world, "account", *words)
+    return legion(world, "account", *words)
 
 
-def add(world: World, account_id: str = "codex-a", tool_id: str = "codex", *more: str) -> int:
+def add(world: World, account_id: str = "codex-a", tool_id: str = "codex") -> int:
     try:
         for line in _accounts.add_subscription(world.home, account_id, tool_id):
             print(line)
     except (_accounts.AccountError, LauncherError, _settings_io.SettingsError, OSError) as error:
         print(str(error), file=sys.stderr)
         return 1
-    return account(world, "add", "--id", account_id, "--tool", tool_id, *more) if more else 0
+    return 0
 
 
 def says(capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
@@ -98,36 +97,28 @@ def test_account_add_writes_the_settings_and_the_folder(world: World, capsys: py
     assert world.settings_bytes() == before
 
 
+@pytest.mark.integration
+def test_local_signin_opens_the_existing_profile_and_prints_a_retry(world: World, capfd: pytest.CaptureFixture[str]) -> None:
+    assert add(world) == 0
+    data = json.loads(world.settings_bytes())
+    data["agents"][0]["command"] = str(world.custom)
+    write_settings(world.home, data)
+    before = world.settings_bytes()
+    capfd.readouterr()
+
+    assert account(world, "signin", "codex-a") == 3
+
+    output = capfd.readouterr()
+    assert f"var={world.folder('codex-a')}" in output.out
+    assert f"Retry: legion --home '{world.home}' account signin codex-a" in output.err
+    assert world.settings_bytes() == before
+
+
 def test_new_account_without_the_stock_cli_is_refused(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     only_on_path(monkeypatch, world.base / "empty")
     assert add(world) == 1
     assert says(capsys) == ("", "codex is not installed; run legion tool install --tool codex\n")
     assert not settings_path(world.home).exists()
-
-
-def test_new_account_stores_a_command_that_is_not_the_stock_cli(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world, "codex-a", "codex", "--command", str(world.custom)) == 0
-    assert world.agents()[0]["command"] == str(world.custom)
-    assert add(world, "codex-b", "codex", "--command", str(world.tools / ("codex.cmd" if WINDOWS else "codex"))) == 0
-    assert "command" not in world.agents()[1]
-    capsys.readouterr()
-
-
-def test_add_with_a_command_replaces_the_stored_command(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world, "codex-a", "codex", "--command", str(world.custom)) == 0
-    capsys.readouterr()
-    other = fake_cli(world.base / "other", "other-codex")
-    assert account(world, "add", "--id", "codex-a", "--tool", "codex", "--command", str(other)) == 0
-    assert says(capsys)[0].splitlines() == ["wrote: command of account codex-a"]
-    assert world.agents()[0]["command"] == str(other)
-
-
-def test_add_with_the_stock_command_clears_the_stored_command(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world, "codex-a", "codex", "--command", str(world.custom)) == 0
-    stock = world.tools / ("codex.cmd" if WINDOWS else "codex")
-    assert account(world, "add", "--id", "codex-a", "--tool", "codex", "--command", str(stock)) == 0
-    assert "command" not in world.agents()[0]
-    capsys.readouterr()
 
 
 @pytest.mark.parametrize(("account_id", "tool_id", "message"), [("Bad id", "codex", "id 'Bad id' must match ^[a-z][a-z0-9-]*$"), ("codex-a", "unknown-tool", "unknown tool 'unknown-tool'")])
@@ -137,10 +128,10 @@ def test_an_invalid_first_add_creates_no_settings_folder(world: World, capsys: p
     assert not (world.home / ".legion").exists()
 
 
-@pytest.mark.parametrize("words", [["rename", "--id", "codex-a", "--new-id", "codex-b"], ["remove", "--id", "codex-a"]])
+@pytest.mark.parametrize("words", [["rename", "codex-a", "codex-b"], ["remove", "codex-a"]])
 def test_the_other_verbs_need_settings(world: World, capsys: pytest.CaptureFixture[str], words: list[str]) -> None:
     assert account(world, *words) == 1
-    assert says(capsys) == ("", f'No legion settings yet at "{world.home / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.\n')
+    assert says(capsys) == ("", f'No legion settings yet at "{world.home / ".legion/configuration/personalisation.json"}". Run legion account add <tool> to add an account.\n')
     assert list(world.home.iterdir()) == []
 
 
@@ -157,18 +148,13 @@ def test_ids_that_cannot_name_an_account_are_refused(world: World, capsys: pytes
     assert world.settings_bytes() == before
 
 
-def test_a_missing_command_file_is_refused_in_one_line(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world) == 0
-    before = world.settings_bytes()
-    assert account(world, "add", "--id", "codex-a", "--tool", "codex", "--command", str(world.base / "gone")) == 1
-    assert says(capsys)[1].count("\n") == 1
-    assert world.settings_bytes() == before
-
-
 @pytest.mark.parametrize("custom", [False, True])
 def test_repeat_recreates_a_missing_managed_config_folder(world: World, capsys: pytest.CaptureFixture[str], custom: bool) -> None:
-    more = ["--command", str(world.custom)] if custom else []
-    assert add(world, "codex-a", "codex", *more) == 0
+    assert add(world) == 0
+    if custom:
+        data = json.loads(world.settings_bytes())
+        data["agents"][0]["command"] = str(world.custom)
+        write_settings(world.home, data)
     before = world.settings_bytes()
     world.folder("codex-a").rmdir()
     capsys.readouterr()
@@ -195,27 +181,6 @@ def test_repeat_recovers_after_config_folder_creation_failed(world: World, monke
     assert "already done" not in says(capsys)[0]
 
 
-@pytest.mark.parametrize("interpreted", [False, True])
-def test_add_requires_executable_native_posix_target(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], interpreted: bool) -> None:
-    command = world.base / ("custom.ps1" if interpreted else "custom-script")
-    command.write_text("exit 3\n", encoding="utf-8")
-    command.chmod(0o644)
-    # Exercise the POSIX decision here too; actual mode enforcement runs on Linux and macOS.
-    monkeypatch.setattr(_accounts, "POSIX", True)
-    if WINDOWS:
-        real_access = _accounts.os.access
-        monkeypatch.setattr(_accounts.os, "access", lambda path, mode: False if Path(path) == command and mode == _accounts.os.X_OK else real_access(path, mode))
-    assert add(world) == 0
-    before = world.settings_bytes()
-    words = ("add", "--id", "codex-a", "--tool", "codex", "--command", str(command))
-    if interpreted:
-        assert account(world, *words) == 0
-    else:
-        assert account(world, *words) == 1
-        assert "not executable" in says(capsys)[1]
-        assert world.settings_bytes() == before
-
-
 @pytest.mark.parametrize("verb", ["rename", "remove"])
 def test_failed_account_change_can_be_retried(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], verb: str) -> None:
     assert add(world) == 0
@@ -223,7 +188,7 @@ def test_failed_account_change_can_be_retried(world: World, monkeypatch: pytest.
     bind(world)
     before = world.settings_bytes()
     channels = world.channels()
-    words = [verb, "--id", "codex-a", *(["--new-id", "codex-new"] if verb == "rename" else [])]
+    words = [verb, "codex-a", *(["codex-new"] if verb == "rename" else [])]
     capsys.readouterr()
 
     def fail(*_args: Any, **_kwargs: Any) -> None:
@@ -247,21 +212,9 @@ def test_remove_validates_remaining_settings(world: World, capsys: pytest.Captur
     write_settings(world.home, data)
     before = world.settings_bytes()
     capsys.readouterr()
-    assert account(world, "remove", "--id", "codex-a") == 1
+    assert account(world, "remove", "codex-a") == 1
     assert "unknown-kind" in says(capsys)[1]
     assert world.settings_bytes() == before
-
-
-def test_an_account_whose_command_file_is_gone_needs_the_owner(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world, "codex-a", "codex", "--command", str(world.custom)) == 0
-    world.custom.unlink()
-    capsys.readouterr()
-    assert account(world, "add", "--id", "codex-a", "--tool", "codex") == 1
-    assert says(capsys) == ("", "target needed: codex-a; ask the owner for the registered executable\n")
-    # register names the executable once, and the account remembers it.
-    other = fake_cli(world.base / "other", "other-codex")
-    assert account(world, "add", "--id", "codex-a", "--tool", "codex", "--command", str(other)) == 0
-    assert world.agents()[0]["command"] == str(other)
 
 
 def bind(world: World) -> None:
@@ -276,20 +229,20 @@ def test_rename_and_remove_leave_channel_rows_intact(world: World, capsys: pytes
     bind(world)
     channels = world.channels()
     capsys.readouterr()
-    assert account(world, "rename", "--id", "codex-a", "--new-id", "codex-new") == 0
+    assert account(world, "rename", "codex-a", "codex-new") == 0
     assert says(capsys) == (f"Config folder kept at {world.folder('codex-a')}; rename it yourself only if you want to.\n", "")
     assert world.channels() == channels
-    assert account(world, "remove", "--id", "codex-new") == 0
+    assert account(world, "remove", "codex-new") == 0
     assert world.agents() == []
     assert world.channels() == channels
 
 
 def test_a_repeated_rename_skips(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     assert add(world) == 0
-    assert account(world, "rename", "--id", "codex-a", "--new-id", "codex-new") == 0
+    assert account(world, "rename", "codex-a", "codex-new") == 0
     before = world.settings_bytes()
     capsys.readouterr()
-    assert account(world, "rename", "--id", "codex-a", "--new-id", "codex-new") == 0
+    assert account(world, "rename", "codex-a", "codex-new") == 0
     assert says(capsys) == ("skip: account rename codex-a to codex-new (already done)\n", "")
     assert world.settings_bytes() == before
 
@@ -306,20 +259,9 @@ def test_rename_refusals_change_nothing(world: World, capsys: pytest.CaptureFixt
         ("codex-a", "legion", "'legion' is reserved for an owner command"),
         ("nobody", "codex-d", "unknown account 'nobody'"),
     ):
-        assert account(world, "rename", "--id", old, "--new-id", new) == 1
+        assert account(world, "rename", old, new) == 1
         assert says(capsys) == ("", message + "\n")
     assert world.settings_bytes() == before
-
-
-def test_a_positional_id_is_a_usage_error(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world) == 0
-    before = world.settings_bytes()
-    capsys.readouterr()
-    for words in (["remove", "codex-a"], ["account", "rename", "codex-a", "codex-b"], ["account", "add", "codex-a", "--tool", "codex"]):
-        assert legion(world, *words) == 2
-    assert world.settings_bytes() == before
-    assert legion(world, "--help") == 0
-    assert "Remove an account (its folder is kept)" in says(capsys)[0]
 
 
 @contextmanager
@@ -360,9 +302,9 @@ def test_every_change_reads_and_writes_the_settings_under_the_writer_lock(world:
         if verb == "add":
             assert add(world, "codex-b") == 0
         elif verb == "rename":
-            assert account(world, "rename", "--id", "codex-a", "--new-id", "codex-b") == 0
+            assert account(world, "rename", "codex-a", "codex-b") == 0
         else:
-            assert account(world, "remove", "--id", "codex-a") == 0
+            assert account(world, "remove", "codex-a") == 0
     assert events
     assert all(event.endswith("under lock") for event in events)
     assert "save under lock" in events

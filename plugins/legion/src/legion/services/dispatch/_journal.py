@@ -250,7 +250,7 @@ def account_dispatch(home: Path, account: str, folder: Path, *, contained_only: 
         worker = launch.get("worker")
         if recorded_ssh_alias(launch) is not None:
             continue
-        if contained_only and not (worker == "container" or (worker is None and "engine" in launch)):
+        if contained_only and not (parse_worker(worker)[0] == "container" or (worker is None and "engine" in launch)):
             continue
         if json.loads(row["request"])["account"] == account:
             return row["id"]

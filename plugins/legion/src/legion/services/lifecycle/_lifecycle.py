@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
@@ -45,7 +46,9 @@ from legion.core._settings_models import (
     ToolDescriptor,
     ToolsCatalog,
     REMOTE_TOOLS,
-    UnknownWorkerError,
+    NAME_PATTERN,
+    container_name,
+    parse_worker,
     resolve_worker,
 )
 from legion.core._validate import read_text
@@ -453,40 +456,48 @@ def _command_step(home: Path, roots: list[Copy], changes: Plan, *, fallback: boo
 def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, yes: bool, source: str | None, legion: str = "legion", approval: str | None = None) -> int:
     errors = (*ERRORS, WorkerError, SecurityError, ValueError)
     options = f" --source {_generated.owner_shell_literal(source)}" if source is not None else ""
-    worker_flag = f" --worker {worker}" if worker != "local" or account is not None else ""
-    retry = f"{legion} add {tool_id}" + (f" --id {account}" if account is not None else "") + worker_flag + options
+
+    def operand(value: str) -> str:
+        return value if re.fullmatch(NAME_PATTERN, value) else _generated.owner_shell_literal(value)
+
+    destination, alias = parse_worker(worker)
+    placement_flag = ""
+    if alias is not None:
+        placement_flag = f" --remote {operand(alias)}"
+    elif destination == "container":
+        name = container_name(worker)
+        placement_flag = " --container" if name is None else f" --container {operand(name)}"
+
+    def add_command(account_id: str | None) -> str:
+        selected_id = f" {operand(account_id)}" if account_id is not None else ""
+        return f"{legion} account add {operand(tool_id)}{selected_id}{placement_flag}{options}"
+
+    retry = add_command(account)
     changes = Plan("add")
     binding: list[str] = []
     try:
         with saved_path():
             tool = _accounts.get_tool(tool_id)
             settings = _settings_io.load_or_empty(home)
-            try:
-                selected = resolve_worker(settings, worker)
-                destination, alias = selected.kind, selected.alias
-            except UnknownWorkerError as error:
-                # Add can enroll an SSH worker as part of its approved plan.
-                destination, alias = "ssh", error.alias
             if destination != "local" and tool_id not in REMOTE_TOOLS:
                 raise LifecycleError(f"{tool_id.capitalize()} runs on this machine only for now.")
             if alias is not None:
-                click.echo(f"Checking SSH worker {worker}...")
+                click.echo(f"Checking SSH worker {alias}...")
                 account = _accounts.remote_add_plan(home, settings, tool, account, alias, changes, binding)
+                retry = add_command(account)
             else:
                 account = account or _accounts.next_id(home, settings, tool_id)
-                retry = f"{legion} add {tool_id} --id {account} --worker {worker}{options}"
-                agent = _accounts.profile_request(home, settings, tool_id, account, "container" if destination == "container" else None)
+                retry = add_command(account)
+                agent = _accounts.profile_request(home, settings, tool_id, account, worker if destination == "container" else None)
                 binding.append(agent.model_dump_json())
                 _profile_add_steps(changes, home, settings, tool, agent, source)
-            if alias is not None:
-                retry = f"{legion} add {tool_id} --id {account} --worker {worker}"
             if changes.summary and changes.summary.startswith("Sign in: legion "):
                 changes.summary = changes.summary.replace("Sign in: legion ", f"Sign in: {legion} ", 1)
             _notes_step(changes, home)
             code = _apply_account_plan(changes, retry, binding, yes=yes, approval=approval, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
         click.echo(str(error), err=True)
-        retry = f"{legion} add {tool_id} --id {error.fresh_id} --worker container{options}"
+        retry = add_command(error.fresh_id)
         code = 1
     except errors as error:
         click.echo(" ".join(str(error).split()), err=True)
@@ -525,10 +536,13 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
     existing = next((row for row in settings.agents if row.id == account), None)
     is_container = resolve_worker(settings, agent.worker).kind == "container"
     folder = _targets.account_folder(home, agent)
-    where = "in a local container" if is_container else "on this machine"
+    name = container_name(agent.worker)
+    container_location = f"in container environment {name}" if name is not None else "in a local container"
+    where = container_location if is_container else "on this machine"
     changes.notices.append(f"Add {tool.id.capitalize()} account {account} {where}.")
     file = settings_path(home)
-    record = f"record {account} in {file}" if not file.is_file() else f"record {account} on this machine"
+    location = where if file.is_file() else f"{where} in {file}"
+    changes.summary = f"Sign in: legion account signin {account}"
 
     def record_account(before_record: Callable[[], None], _say: Say, *, after_record: Callable[[], None] | None = None) -> str:
         _accounts.record_profile(home, agent, existing, before_record, after_record=after_record)
@@ -538,8 +552,6 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         container_folder(home, agent, settings)
         prerequisites = _container.container_prerequisites()
         _container.check_profile_access(folder)
-        changes.summary = f"Sign in: legion worker signin container --account {account}"
-
         if prerequisites:
             changes.steps.append(Step("Verify container prerequisites and apply the listed steps.", "container prerequisites", home, partial(_provision_container, prerequisites)))
             changes.notices.extend(prerequisite.hint for prerequisite in prerequisites)
@@ -548,8 +560,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
             if tool.id == "codex":
                 action += " and set Codex to save its login there"
             if existing is None:
-                destination = "on worker container" if file.is_file() else f"on worker container in {file}"
-                action = f"Record {account} {destination}. {action}"
+                action = f"Record {account} {location}. {action}"
 
             def check_container() -> None:
                 if not prerequisites:
@@ -565,7 +576,6 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         origin = _plugins.Source.resolve(source or DEFAULT_SOURCE, "release", source is not None)
         catalog = load_catalog(origin.checkout or origin.location, origin.ref)
         entry = catalog_tool(catalog, tool.id)
-        changes.summary = f"Sign in: {_accounts.login_command(tool, folder, agent.command, home)}"
         if _targets.is_default_folder(home, entry, folder) or any(
             other.id != account and resolve_worker(settings, other.worker).kind != "ssh" and same_path(resolve_directory(folder), resolve_directory(_targets.account_folder(home, other)))
             for other in settings.agents
@@ -578,7 +588,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
                 _launchers.target(agent, tool, home)
                 folder.mkdir(parents=True, exist_ok=True)
 
-            action = f"Create account folder {folder}" + (f" and {record}" if existing is None else "") + "."
+            action = f"Create account folder {folder}" + (f" and record {account} {location}" if existing is None else "") + "."
             prepare = Step(action, account, folder, partial(record_account, prepare_local))
         changes.steps.extend(_profile_steps(home, agent, entry, origin, [], offer_install=True, needs_plugin=_profile_plugin_copy(home, agent, entry) is None, prepare=prepare))
         _knowledge_steps(changes, home, catalog.tools, settings, [agent], catalog.wiki, settings.knowledge_enabled, only_changes=True, include_hub=False)

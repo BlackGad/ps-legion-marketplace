@@ -716,7 +716,7 @@ def test_account_rename_keeps_no_reading_to_move(bench: Bench, capsys: pytest.Ca
     bench.metadata("codex", codex_replies({"result": {"rateLimits": {"primary": {"usedPercent": 69}}}}))
     assert explicit_limits(bench, capsys, "codex-a")["rows"][0]["left"] == "31%"
     command = ["--home", str(bench.home)]
-    assert run([*command, "account", "rename", "--id", "codex-a", "--new-id", "codex-b"]) == 0
+    assert run([*command, "account", "rename", "codex-a", "codex-b"]) == 0
     capsys.readouterr()
     bench.metadata("codex", codex_replies({"error": {"code": -32000}}))
     after = explicit_limits(bench, capsys, "codex-b")
@@ -773,7 +773,7 @@ def test_claude_member_stream_leaves_readable_fallback_and_saves_no_limits(bench
 @pytest.mark.parametrize(
     ("agents", "words", "message"),
     [
-        (None, [], 'No legion settings yet at "{path}". Run legion add <tool> to add an account.'),
+        (None, [], 'No legion settings yet at "{path}". Run legion account add <tool> to add an account.'),
         (ACCOUNTS, ["--id", "nobody"], "unknown account 'nobody'"),
         (ACCOUNTS, ["--id", "Claude-A"], "unknown account 'Claude-A'"),
     ],
@@ -797,7 +797,7 @@ def test_limits_with_unreadable_settings_exits_one(bench: Bench, capsys: pytest.
 def test_limits_without_accounts_says_to_add_one(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, [])
     assert run(["--home", str(bench.home), "limits"]) == 0
-    assert capsys.readouterr().out == "No accounts yet; run legion add.\n"
+    assert capsys.readouterr().out == "No accounts yet; run legion account add.\n"
 
 
 @pytest.mark.parametrize("words", [["claude-a"], ["--id", "claude-a", "codex-a"], ["--yes"], ["--ping"], ["--timeout", "8"]], ids=["positional id", "extra positional", "a flag", "ping", "timeout"])
