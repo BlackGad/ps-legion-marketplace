@@ -495,8 +495,9 @@ def inbox_send(home: Optional[Path], target: Path, sender: Optional[str], text: 
     from legion.services.channels import _inbox
 
     sender = sender or str(Path.cwd().resolve())
-    if sender.strip().lower() == "telegram":
-        raise click.UsageError("--from telegram is reserved for the Telegram bridge")
+    kind = sender.strip().lower()
+    if kind in ("telegram", "teams"):
+        raise click.UsageError(f"--from {kind} is reserved for the {kind.title()} bridge")
     if not target.is_dir():
         raise click.UsageError(f"--to {target} is not an existing folder")
     _inbox.send(target, sender, text, home)
@@ -568,7 +569,7 @@ def telegram_bridge(context: click.Context, channel: str, repo: Path, launch_id:
     context.exit(_bridge.run(channel, repo, launch_id, home=context.obj))
 
 
-@main.group(help="Internal Teams channel commands")
+@main.group(help="Send messages through a connected Teams channel")
 def teams() -> None:
     pass
 
@@ -602,19 +603,36 @@ def teams_bridge(context: click.Context, channel: str, repo: Path, launch_id: st
     context.exit(_teams.bridge(channel, repo, launch_id, home=context.obj))
 
 
-@teams.command("send", help="Internal sender for verified Teams channels. Reads UTF-8 text from standard input.")
-@click.option("--channel", required=True)
-@click.option("--target", required=True)
+@teams.command("send", help="Send a message to the verified Teams chat from its active Codex Guardian. Reads UTF-8 text from standard input.")
+@click.option("--channel", required=True, help="The connected Teams channel ID.")
+@click.option("--target", hidden=True)
+@click.option("--guardian", hidden=True)
 @click.pass_context
-def teams_send(context: click.Context, channel: str, target: str) -> None:
+def teams_send(context: click.Context, channel: str, target: str | None, guardian: str | None) -> None:
+    from legion.core import _run
+    from legion.core._launch_record import LAUNCH_ID
     from legion.services.channels import _teams
 
+    # Conduct supplies the approved binding and owner for its bounded send.
+    if (target is None) != (guardian is None) or target == "" or guardian == "":
+        raise click.UsageError("A Teams notice requires both its approved target and Guardian")
+    launch = None
+    if guardian is None:
+        launch_id = os.environ.get(LAUNCH_ID, "")
+        if not launch_id or _run.is_member(os.environ):
+            raise click.ClickException("Teams send requires an active Codex Guardian")
+        launch = (_home.find_repo_root(Path.cwd()), launch_id)
     try:
         text = sys.stdin.buffer.read().decode("utf-8")
     except (OSError, ValueError):
         click.echo("Teams send could not read UTF-8 message text", err=True)
         context.exit(1)
-    context.exit(_teams.send(channel, target, text, home=context.obj))
+    if launch is not None:
+        click.echo("Sending to the verified Teams chat...", err=True)
+    code = _teams.send(channel, target, text, home=context.meta["session_home"], guardian=guardian, launch=launch)
+    if code == 0:
+        click.echo("Teams confirmed delivery.")
+    context.exit(code)
 
 
 @main.group(help="Take, check or release this repository's overseer lease")

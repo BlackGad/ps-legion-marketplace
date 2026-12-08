@@ -58,6 +58,8 @@ You and the overseer agree on the goal and the plan; then it breaks the plan int
 
 Remote control is optional, for when you step away. Keep talking to the overseer from your phone, answer its questions and read its reports while the work goes on. Telegram is the first channel and others are coming; just say "use Telegram" and the overseer walks you through it. You can even talk instead of type: send a voice message and Legion learns to understand it, and on request answers back in a voice of its own, all on your own machine.
 
+Teams is also available as a channel on Codex.
+
 ### Lessons that carry over
 
 The overseer works the way I learned to work: a tidy repository, docs kept in step with the code, a proper finish to every milestone. Turn on the shared knowledge during setup and it also keeps the lessons from each project, so the next one starts smarter. [How knowledge works](docs/reference.md#knowledge-baseline)

@@ -1,5 +1,20 @@
-# Send through a Teams binding
+# Reply in Teams
 
-Replies, conduct notices and self-update failure notices use the verified personal chat. Teams confirms delivery by returning an activity ID. A vault read that exceeds 10 seconds fails the notice. For a self-update failure notice, Legion records the vault error in the worker error log.
+Read Teams messages with `legion inbox read --repo <root>`. A message headed `from: teams` came from the verified personal chat.
 
-The internal command `legion teams send --channel <id> --target <binding-key>` takes plain UTF-8 message text on standard input. Use the saved channel ID and binding key. Conduct gives the command 15 seconds. If the service cannot confirm a farewell, check the bound chat before sending it again.
+From the active Codex Guardian in that repository, run `legion teams send --channel <id>` with the connected ID from the hook. Pass the plain UTF-8 message on standard input. In a POSIX shell, use a text pipe.
+
+```sh
+printf '%s\n' 'Hello from Codex.' | legion teams send --channel my-teams
+```
+
+In PowerShell, set `$OutputEncoding` to UTF-8 for the text pipe.
+
+```powershell
+& {
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    'Hello from Codex.' | legion teams send --channel my-teams
+}
+```
+
+The command uses the verified personal chat and succeeds only after Teams confirms. You can send before a new DM arrives. For an owed greeting, take the lease with `legion lease take`, send the greeting, then run `legion channel greeted <id>` after confirmation. If a reply or notice fails, report it in the console. If a farewell is unconfirmed, check the chat before sending again.

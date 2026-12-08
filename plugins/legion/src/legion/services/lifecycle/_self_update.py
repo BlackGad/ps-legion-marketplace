@@ -262,17 +262,21 @@ def failure_recipients(rows: Sequence[Channel], saved_channels: Sequence[str], g
     return [row for row in rows if row.id in saved_channels and row.guardian == guardian and row.kind in ("telegram", "teams")]
 
 
-def _report_failure(home: Path, repo: Path, channels: list[str], guardian: str, line: str, details: str = "") -> None:
+def _report_failure(home: Path, repo: Path, channels: list[str], guardian: str, line: str, details: str = "", *, stopped: bool = True) -> None:
     with suppress(OSError, ValueError):
         _write_result(repo, line, details)
     outcomes = []
     try:
         settings = _settings_io.load(home)
     except _settings_io.SettingsError:
-        outcomes.append("Telegram fallback failed (1).")
+        if channels:
+            outcomes.append("Channel fallback failed (1).")
     else:
         for channel in failure_recipients(settings.channels, channels, guardian):
             if channel.kind == "teams":
+                if not stopped:
+                    outcomes.append("Teams fallback skipped because the overseer may still be running.")
+                    continue
                 label = "Teams"
                 sent = _teams.send(channel.id, channel.target, line, home=home, guardian=guardian) == 0
             else:
@@ -396,7 +400,7 @@ def _worker(home: Path, repo: Path, source: str, ref: str, requester: int, start
             if isinstance(error, OtherSessionsError):
                 line = str(error)
             if saved is not None:
-                _report_failure(home, repo, saved.channels, saved.guardian, line)
+                _report_failure(home, repo, saved.channels, saved.guardian, line, stopped=False)
             else:
                 with suppress(OSError, ValueError):
                     _write_result(repo, line)
@@ -407,7 +411,7 @@ def _worker(home: Path, repo: Path, source: str, ref: str, requester: int, start
             _log_error(error)
             owner_running = psutil.pid_exists(pid)
         if owner_running:
-            _report_failure(home, repo, saved.channels, saved.guardian, f"{line} The overseer is still running.", details)
+            _report_failure(home, repo, saved.channels, saved.guardian, f"{line} The overseer is still running.", details, stopped=False)
             return 1
         try:
             _overseer.save_last(repo, home, saved)

@@ -473,7 +473,7 @@ def test_notify_teams_farewell_sends_stdin_and_records_the_attempt(
     calls = []
 
     def send(command: list[str], **options: Any) -> subprocess.CompletedProcess:
-        assert command == [sys.executable, "-m", "legion.cli", "--home", str(home), "teams", "send", "--channel", "chat", "--target", "fixture-key"]
+        assert command == [sys.executable, "-m", "legion.cli", "--home", str(home), "teams", "send", "--channel", "chat", "--target", "fixture-key", "--guardian", "keeper"]
         assert options["input"] == message.encode("utf-8")
         assert "stdin" not in options
         assert options["timeout"] == _conduct.TEAMS_SEND_TIMEOUT
@@ -556,6 +556,37 @@ def test_notify_report_sends_result_section_to_still_matching_channels(approved:
     assert notify(approved, "report") == 0
     assert capsys.readouterr().out == "sent: report on channel chat (message 101)\nskipped: channel spare (binding changed)\n"
     assert post.calls[0][2] == {"chat_id": "1", "text": "Moved."}
+
+
+@pytest.mark.parametrize("change", ["ownership", "target", "none"])
+def test_notify_teams_report_requires_the_approved_recipient_and_binding(
+    approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    home, path, data = approved
+    data.pop("guardian")
+    data.update(operation="give", channel="chat", **{"from": "keeper", "to": "recipient"})
+    data["channels"][0].update(kind="teams", target="fixture-key")
+    change_rows(
+        home,
+        ROW | {"kind": "teams", "target": "new-key" if change == "target" else "fixture-key", "guardian": "keeper" if change == "ownership" else "recipient"},
+        {"id": "spare", "kind": "teams", "target": "different-key", "guardian": "recipient" if change == "ownership" else "keeper"},
+    )
+    report = path.parent / "report.md"
+    report.write_text("## Result\nMoved.\n", encoding="utf-8")
+    calls = []
+
+    def send(command: list[str], **options: Any) -> subprocess.CompletedProcess:
+        assert command[-6:] == ["--channel", "chat", "--target", "fixture-key", "--guardian", "recipient"]
+        assert options["input"] == b"Moved."
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", send)
+    assert notify(approved, "report") == 0
+    output = capsys.readouterr().out
+    assert len(calls) == int(change == "none")
+    assert ("sent: report on channel chat" in output) is (change == "none")
+    assert report.read_text(encoding="utf-8") == "## Result\nMoved.\n"
 
 
 @pytest.fixture

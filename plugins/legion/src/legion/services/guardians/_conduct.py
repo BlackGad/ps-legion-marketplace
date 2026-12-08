@@ -47,7 +47,6 @@ Name = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
 # These characters have shell or provider-rule syntax even when they are inside an argv value.
 UNSAFE_OPERAND = re.compile(r"""[\x00-\x1f\x7f'"&,|;<>`$%!*?(){}\[\]]""")
 BRIEF_JSON = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
-SENDERS = {"telegram": _telegram.send}
 TEAMS_SEND_TIMEOUT = 15
 
 
@@ -507,43 +506,48 @@ def conduct(home: Path, brief_path: Path, account: str, operation: Operation, *,
     return [f"conducting: {operation.kind} (report {brief.report})"]
 
 
-def _require_senders(channels: tuple[_Binding, ...]) -> None:
-    for binding in channels:
-        if binding.kind != "teams" and binding.kind not in SENDERS:
-            raise ConductError(f"channel kind {binding.kind} cannot send; nothing sent")
+def _send_teams(home: Path, binding: _Binding, text: str, guardian: str) -> str:
+    try:
+        outcome = subprocess.run(
+            [sys.executable, "-m", "legion.cli", "--home", str(home), "teams", "send", "--channel", binding.id, "--target", binding.target, "--guardian", guardian],
+            env=_teams.command_environment(),
+            input=text.encode("utf-8"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=TEAMS_SEND_TIMEOUT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ConductError("Teams delivery timed out") from None
+    except FileNotFoundError:
+        raise _DeliveryNotAttemptedError("Teams delivery was not attempted because the send command could not start") from None
+    except OSError:
+        raise ConductError("Teams delivery could not start") from None
+    if outcome.returncode == 2:  # Click rejected the command before invoking the sender.
+        raise _DeliveryNotAttemptedError("Teams delivery was not attempted because the send command is unavailable or rejected its arguments")
+    if outcome.returncode:
+        raise ConductError("Teams delivery was not confirmed")
+    return "confirmed"
 
 
-def _send(home: Path, binding: _Binding, text: str) -> str:
-    if binding.kind == "teams":
-        try:
-            outcome = subprocess.run(
-                [sys.executable, "-m", "legion.cli", "--home", str(home), "teams", "send", "--channel", binding.id, "--target", binding.target],
-                env=_teams.command_environment(),
-                input=text.encode("utf-8"),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=TEAMS_SEND_TIMEOUT,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            raise ConductError("Teams delivery timed out") from None
-        except FileNotFoundError:
-            raise _DeliveryNotAttemptedError("Teams delivery was not attempted because the send command could not start") from None
-        except OSError:
-            raise ConductError("Teams delivery could not start") from None
-        if outcome.returncode == 2:  # Click rejected the command before invoking the sender.
-            raise _DeliveryNotAttemptedError("Teams delivery was not attempted because the send command is unavailable or rejected its arguments")
-        if outcome.returncode:
-            raise ConductError("Teams delivery was not confirmed")
-        return "confirmed"
+def _send_telegram(home: Path, binding: _Binding, text: str, _guardian: str) -> str:
     ids, errors = io.StringIO(), io.StringIO()
     with redirect_stdout(ids), redirect_stderr(errors):
-        code = SENDERS[binding.kind](binding.id, binding.target, text, "text", None, [], home=home)
+        code = _telegram.send(binding.id, binding.target, text, "text", None, [], home=home)
     messages = ids.getvalue().split()
     if code or not messages or not all(message.isdecimal() for message in messages):
         detail = " ".join(errors.getvalue().split()).removeprefix("telegram: ")
         raise ConductError(detail or "delivery was not confirmed")
     return ", ".join(messages)
+
+
+SENDERS = {"telegram": _send_telegram, "teams": _send_teams}
+
+
+def _require_senders(channels: tuple[_Binding, ...]) -> None:
+    for binding in channels:
+        if binding.kind not in SENDERS:
+            raise ConductError(f"channel kind {binding.kind} cannot send; nothing sent")
 
 
 def _result(report: Path) -> str:
@@ -575,16 +579,17 @@ def _attempt(home: Path, brief: Brief, channel: str) -> tuple[Path, Path]:
 
 def _send_farewell(home: Path, brief: Brief, binding: _Binding) -> str:
     attempt, pending = _attempt(home, brief, binding.id)
+    send = SENDERS[binding.kind]
     if binding.kind != "teams":
         with attempt.open("x", encoding="utf-8") as output:
-            messages = _send(home, binding, binding.farewell)
+            messages = send(home, binding, binding.farewell, brief.giver)
             output.write(messages + "\n")
         return messages
     # An interrupted Teams send may have delivered. Reserve it before starting the process.
     pending.touch(mode=0o600, exist_ok=False)
     record: bytes | None = b""
     try:
-        messages = _send(home, binding, binding.farewell)
+        messages = send(home, binding, binding.farewell, brief.giver)
         record = (messages + "\n").encode("utf-8")
     except _DeliveryNotAttemptedError:
         record = None
@@ -602,7 +607,11 @@ def notify(home: Path, brief_path: Path, what: Literal["farewell", "report"]) ->
     lines: list[str] = []
     failed = False
     farewell = what == "farewell"
-    owner = brief.giver if farewell else None
+    owner = brief.giver if farewell or brief.operation.kind == "move" else brief.operation.destination
+
+    def matches(settings: PersonalisationSettings, binding: _Binding) -> bool:
+        return _binding_matches(settings, binding, owner if farewell or binding.kind == "teams" else None)
+
     with FileLock(_home.guardians_lock(home)):
         _guardian_state.require_no_update(home)
         settings = _settings_io.load(home)
@@ -610,7 +619,7 @@ def notify(home: Path, brief_path: Path, what: Literal["farewell", "report"]) ->
             _require_bindings(settings, brief)
             for binding in brief.channels:
                 _attempt(home, brief, binding.id)
-        channels = tuple(binding for binding in brief.channels if _binding_matches(settings, binding, owner))
+        channels = tuple(binding for binding in brief.channels if matches(settings, binding))
         _require_senders(channels)
         if not farewell:
             _safe_path(brief.report, home)
@@ -618,12 +627,12 @@ def notify(home: Path, brief_path: Path, what: Literal["farewell", "report"]) ->
         for binding in brief.channels:
             # Reload for each send so an edit during a previous delivery cannot redirect this one.
             try:
-                matches = _binding_matches(_settings_io.load(home), binding, owner)
+                still_matches = matches(_settings_io.load(home), binding)
             except _settings_io.SettingsError as error:
                 lines.append(f"failed: {what} on channel {binding.id}: {' '.join(str(error).split())}")
                 failed = True
                 break
-            if not matches:
+            if not still_matches:
                 if farewell:
                     lines.append(f"failed: farewell on channel {binding.id}: binding changed")
                     failed = True
@@ -634,7 +643,7 @@ def notify(home: Path, brief_path: Path, what: Literal["farewell", "report"]) ->
                 lines.append(f"skipped: channel {binding.id} (binding changed)")
                 continue
             try:
-                messages = _send_farewell(home, brief, binding) if farewell else _send(home, binding, result)
+                messages = _send_farewell(home, brief, binding) if farewell else SENDERS[binding.kind](home, binding, result, owner)
                 lines.append(f"sent: {what} on channel {binding.id} (message {messages})")
             except (ConductError, OSError) as error:
                 lines.append(f"failed: {what} on channel {binding.id}: {' '.join(str(error).split())}")

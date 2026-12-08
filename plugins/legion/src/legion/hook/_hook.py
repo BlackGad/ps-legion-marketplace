@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Optional, TextIO
 
 from legion.core._home import (
-    check_guardian_id,
     guardian_profile,
     find_repo_root,
     resolve_directory,
@@ -19,7 +18,12 @@ from legion.core._home import (
     settings_path,
 )
 from legion.core._knowledge_index import hub_block, knowledge_hub
-from legion.core._launch_record import LAUNCH_ID, PAIRING, read_guardian_launch
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    PAIRING,
+    GuardianLaunch,
+    read_guardian_launch,
+)
 from legion.core._lease_record import LeaseUnreadableError, read_lease
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._text import read_json
@@ -104,28 +108,42 @@ def guardian_note(repo: Path, configured_home: str | None, launch_id: str, pairi
             launch = read_guardian_launch(home, launch_id)
             if launch is not None and same_path(launch.repo, resolve_directory(repo)):
                 if launch.channel:
-                    channel = f"Connected channel: {launch.channel}."
+                    channel = connected_channel_note(home, launch)
                 elif launch.lease.tool == "claude" and re.fullmatch(r"[a-z][a-z0-9-]*", pairing):
                     channel = f"Pairing channel {pairing}: run /telegram:access, then send the bot a message. Use legion-telegram to save the verified chat."
                 else:
                     channel = "Console only: no channel connected."
-                note = f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
-                if launch.channel:
-                    try:
-                        path = settings_path(home)
-                        if path.stat().st_size <= 1024 * 1024:
-                            rows = read_json(path).get("channels")
-                            if isinstance(rows, list):
-                                row = next((row for row in rows if isinstance(row, dict) and row.get("id") == launch.channel), {})
-                                if row.get("greet") is True and row.get("guardian") == launch.guardian:
-                                    check_guardian_id(launch.channel)
-                                    note += f"\nOwed greeting on channel {launch.channel}: after legion lease take, greet in that chat in your voice, then run legion channel greeted {launch.channel}."
-                    except (OSError, RuntimeError, TypeError, ValueError):
-                        pass  # Keep launch identity when settings cannot be read.
-                return note
+                return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
         except (OSError, RuntimeError, ValueError):
             pass  # Keep the mode guidance if the home or Guardian path is unavailable.
     return NO_GUARDIAN
+
+
+def connected_channel_note(home: Path, launch: GuardianLaunch) -> str:
+    channel = launch.channel
+    note = f"Connected channel: {channel}."
+    try:
+        path = settings_path(home)
+        if path.stat().st_size > 1024 * 1024:
+            return note
+        rows = read_json(path).get("channels")
+        if not isinstance(rows, list):
+            return note
+        row = next((row for row in rows if isinstance(row, dict) and row.get("id") == channel and row.get("guardian") == launch.guardian), {})
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return note
+    kind = row.get("kind")
+    if kind in ("telegram", "teams"):
+        note = f"Connected channel: {channel} ({kind.title()})."
+    if kind == "teams":
+        note += "\nUse legion-teams for replies, pairing and repair."
+        if row.get("greet") is True:
+            note += (
+                f"\nOwed greeting on channel {channel}: after legion lease take, use legion-teams to greet in that chat in your voice, then run legion channel greeted {channel} after Teams confirms."
+            )
+    elif row.get("greet") is True:
+        note += f"\nOwed greeting on channel {channel}: after legion lease take, greet in that chat in your voice, then run legion channel greeted {channel}."
+    return note
 
 
 def lease_note(repo: Path) -> str:

@@ -477,11 +477,12 @@ def test_teams_send_cli_authorizes_and_requires_confirmation(tmp_path: Path, cha
 
     monkeypatch.setattr(_teams, "read_secret", secret)
     words = ["--home", str(tmp_path), "teams", "send", "--channel", channel.id]
-    assert runner.invoke(main, words, input="hello").exit_code == 2
-    assert "Internal" in runner.invoke(main, [*words, "--help"]).output
-    assert runner.invoke(main, [*words, "--target", "wrong"], input="hello").exit_code == 1
+    assert runner.invoke(main, [*words, "--target", channel.target], input="hello").exit_code == 2
+    approved = [*words, "--guardian", channel.guardian]
+    assert runner.invoke(main, [*approved, "--target", "wrong"], input="hello").exit_code == 1
+    assert runner.invoke(main, [*words, "--target", channel.target, "--guardian", "other"], input="hello").exit_code == 1
     assert not sdk.calls
-    authorized = [*words, "--target", channel.target]
+    authorized = [*approved, "--target", channel.target]
     assert runner.invoke(main, authorized, input=b"\xff").exit_code == 1
     assert not reads
     assert not sdk.calls

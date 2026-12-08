@@ -37,6 +37,7 @@ from fake_cli import (
 )
 from launcher_fakes import agent, only_on_path
 from lease_fakes import register_launch
+from teams_fakes import write_teams_binding
 from legion.cli import main
 from legion.core import _process, _run, _stop_event
 from legion.core._apply import apply
@@ -2414,24 +2415,73 @@ def await_update_result(path: Path, expected: str, deadline: float, *, worker_er
     pytest.fail(message)
 
 
-@pytest.mark.parametrize("scenario", ["timeout", "telegram-fails", "missing-command", "invalid-settings"])
+def fake_update_teams(lifecycle: Lifecycle, repo: Path, fail: bool) -> Path:
+    message = repo / "teams.json"
+    injection = lifecycle.home / "transport/sitecustomize.py"
+    with injection.open("a", encoding="utf-8") as stream:
+        stream.write(
+            f"""
+if "legion.cli" in sys.orig_argv or "legion.services.lifecycle._self_update" in sys.orig_argv:
+    import asyncio
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace
+    from legion.core import _stop_event
+    from legion.services.channels import _teams
+
+    class FakeTeamsApp:
+        socket_mode = SimpleNamespace(status="starting", events=SimpleNamespace(on=lambda *_: None))
+
+        def on_message(self, _callback):
+            pass
+
+        async def start(self, *, port):
+            await asyncio.Event().wait()
+
+        async def stop(self):
+            pass
+
+        async def initialize(self):
+            pass
+
+        async def send(self, conversation, text):
+            assert not list(_stop_event.registrations(Path({str(lifecycle.home)!r})))
+            Path({str(message)!r}).write_text(json.dumps({{"conversation": conversation, "text": text}}), encoding="utf-8")
+            return SimpleNamespace(id={"" if fail else "fixture-activity"!r})
+
+    _teams.read_secret = lambda *_: "inert fixture credential"
+    _teams.new_app = lambda *_: FakeTeamsApp()
+"""
+        )
+    return message
+
+
+@pytest.mark.parametrize("scenario", ["timeout", "telegram-fails", "missing-command", "invalid-settings", "teams", "teams-fails"])
 @pytest.mark.integration
 def test_self_update_reports_relaunch_failure(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
-    lifecycle.enable("claude")
+    is_teams = scenario.startswith("teams")
+    tool = "codex" if is_teams else "claude"
+    lifecycle.enable(tool)
     lifecycle.install()
-    lifecycle.add("claude")
+    lifecycle.add(tool)
     settings = read_json(lifecycle.settings)
-    settings["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "guardian": "fixture"}]
+    row = Channel(id="main", kind="teams" if is_teams else "telegram", target="fixture-key" if is_teams else "1", guardian="fixture")
+    settings["channels"] = [row.model_dump(exclude_none=True)]
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
-    bot = lifecycle.home / ".legion/channels/telegram/main/.env"
-    bot.parent.mkdir(parents=True)
-    bot.write_text("TELEGRAM_BOT_TOKEN=0:fixture\n", encoding="utf-8")  # Inert input. The transport opens no sockets.
     fake_update_http(lifecycle, monkeypatch)
-    message = self_update_repo / "telegram.json"
-    monkeypatch.setenv("FAKE_TELEGRAM_LOG", str(message))
+    if is_teams:
+        write_teams_binding(lifecycle.home, row)
+        message = fake_update_teams(lifecycle, self_update_repo, scenario == "teams-fails")
+    else:
+        bot = lifecycle.home / ".legion/channels/telegram/main/.env"
+        bot.parent.mkdir(parents=True)
+        bot.write_text("TELEGRAM_BOT_TOKEN=0:fixture\n", encoding="utf-8")  # Inert input. The transport opens no sockets.
+        message = self_update_repo / "telegram.json"
+        monkeypatch.setenv("FAKE_TELEGRAM_LOG", str(message))
     if scenario == "telegram-fails":
         monkeypatch.setenv("FAKE_TELEGRAM_FAIL", "1")
-    if scenario in {"missing-command", "invalid-settings"}:
+    missing_command = is_teams or scenario in {"missing-command", "invalid-settings"}
+    if missing_command:
         monkeypatch.setenv("FAKE_UV_MISSING_ENTRY", "1")
     if scenario == "invalid-settings":
         # The worker has saved the launch when the installer returns.
@@ -2450,25 +2500,51 @@ if Path(sys.argv[0]).name == "fake_uv.py" and sys.argv[1:4] == ["uv", "tool", "i
     monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "10")
     lifecycle.publish_update()
     with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=self_update_repo, stdin=subprocess.DEVNULL) as launcher:
-        assert launcher.wait(timeout=45) == 0, (self_update_repo / "self-update-request.txt").read_text(encoding="utf-8")
+        try:
+            if is_teams:
+                # Codex shells issue commands outside the launcher process tree.
+                launch_id = await_update_result(self_update_repo / "codex-ready", "", time.monotonic() + 30)
+                request = subprocess.run(
+                    [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home), "update", "--self", "--yes", "--source", str(lifecycle.source)],
+                    cwd=self_update_repo,
+                    env=os.environ | {"CODEX_THREAD_ID": FAKE_SESSION, "LEGION_LAUNCH_ID": launch_id},
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                assert request.returncode == 0, request.stderr
+            assert launcher.wait(timeout=45) == 0
+        finally:
+            if launcher.poll() is None:
+                launcher.terminate()
     result = self_update_repo / ".legion/temp/self-update.log"
     deadline = time.monotonic() + 55
-    outcome = "Telegram fallback failed" if scenario in {"telegram-fails", "invalid-settings"} else "Telegram fallback sent"
+    outcome = {
+        "teams": "Teams fallback sent",
+        "teams-fails": "Teams fallback failed",
+        "invalid-settings": "Channel fallback failed",
+        "telegram-fails": "Telegram fallback failed",
+    }.get(scenario, "Telegram fallback sent")
     line = await_update_result(result, outcome, deadline)
     prompt = self_update_repo / "prompt-pid"
-    missing_command = scenario in {"missing-command", "invalid-settings"}
     reason = "could not find the updated Legion command" if missing_command else "timed out waiting for the replacement lease"
     assert reason in line
     if scenario == "invalid-settings":
         assert not message.exists()
+    elif is_teams:
+        notice = read_json(message)
+        assert notice["conversation"] == "fixture-conversation"
+        assert reason in notice["text"]
     else:
         assert reason in read_json(message)["text"][0]
     assert prompt.is_file() is (not missing_command)
 
 
 @pytest.mark.parametrize("change", ["unchanged", "retargeted", "console-only", "added", "removed", "reassigned", "different-kind"])
-def test_self_update_failure_notice_selects_current_rows_for_the_saved_guardian(change: str) -> None:
-    main = Channel(id="main", kind="telegram", target="1", guardian="fixture")
+@pytest.mark.parametrize("kind", ["telegram", "teams"])
+def test_self_update_failure_notice_selects_current_rows_for_the_saved_guardian(change: str, kind: str) -> None:
+    main = Channel(id="main", kind=kind, target="1", guardian="fixture")
     other = Channel(id="other", kind="telegram", target="2", guardian="other")
     saved = [] if change in {"console-only", "added"} else [main.id]
     rows = {

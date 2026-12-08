@@ -324,12 +324,28 @@ def greeting_note(repo: Path, home: Path, channel: str, settings: str) -> str:
 
 
 def test_hook_lists_owed_greeting_for_the_receipt_channel(repo: Path, tmp_path: Path) -> None:
-    settings = json.dumps({"channels": [{"id": row, "guardian": "keeper", "greet": True} for row in ("first", "chat")]})
+    settings = json.dumps({"channels": [{"id": row, "kind": "telegram", "guardian": "keeper", "greet": True} for row in ("first", "chat")]})
     text = greeting_note(repo, tmp_path / "home", "chat", settings)
     assert text.splitlines()[-2:] == [
-        "Connected channel: chat.",
+        "Connected channel: chat (Telegram).",
         "Owed greeting on channel chat: after legion lease take, greet in that chat in your voice, then run legion channel greeted chat.",
     ]
+
+
+@pytest.mark.parametrize("greet", [False, True])
+def test_hook_directs_a_codex_guardian_to_teams(repo: Path, tmp_path: Path, greet: bool) -> None:
+    home = tmp_path / "home"
+    launch_id = register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper")
+    receipt = home / ".legion/run" / f"{launch_id}.launch"
+    receipt.write_text(json.dumps(json.loads(receipt.read_bytes()) | {"channel": "chat"}), encoding="utf-8")
+    settings = home / ".legion/configuration/personalisation.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"channels": [{"id": "chat", "kind": "teams", "guardian": "keeper", "greet": greet}]}), encoding="utf-8")
+    text = mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id})
+    assert "Connected channel: chat (Teams)." in text
+    assert "Use legion-teams for replies, pairing and repair." in text
+    assert ("use legion-teams to greet in that chat" in text) is greet
+    assert ("after Teams confirms" in text) is greet
 
 
 @pytest.mark.parametrize(

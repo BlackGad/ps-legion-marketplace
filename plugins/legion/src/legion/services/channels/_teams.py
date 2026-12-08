@@ -56,7 +56,7 @@ _SECONDARY_KEY_PREFIX = "next-"
 _HEALTH_FILE = "health.json"
 _SERVICE_URL = "https://smba.trafficmanager.net/teams"
 _RECENT_ACTIVITIES = 1024
-_LAUNCH_REFUSAL = "Teams receiver authorization failed for the active launch"
+_LAUNCH_REFUSAL = "Teams authorization failed for the active launch"
 
 type Reply = Callable[[str], Awaitable[None]]
 type OnText = Callable[[str, Reply], Awaitable[None] | None]
@@ -760,7 +760,11 @@ def bridge(channel: str, repo: Path, launch_id: str, *, home: Path | None = None
         return _bridge.STOPPED
 
 
-async def _send(home: Path, channel: str, target: str, text: str, guardian: str | None) -> None:
+async def _send(home: Path, channel: str, target: str | None, text: str, guardian: str | None, launch: tuple[Path, str] | None) -> None:
+    owner = None
+    if launch is not None:
+        owner = _launch_owner(home, channel, *launch, "codex")
+        guardian = owner[1]
     row, binding = _registered_binding(home, channel, target=target, guardian=guardian)
     secret = _read_send_secret(home, channel)
     with quiet_sdk():
@@ -770,7 +774,9 @@ async def _send(home: Path, channel: str, target: str, text: str, guardian: str 
             del secret
         async with asyncio.timeout(SEND_TIMEOUT):
             await app.initialize()
-            _, current = _registered_binding(home, channel, target=target, guardian=row.guardian)
+            if launch is not None and _launch_owner(home, channel, *launch, "codex") != owner:
+                raise TeamsError("Teams send authorization changed for the active launch")
+            _, current = _registered_binding(home, channel, target=row.target, guardian=row.guardian)
             if current != binding:
                 raise TeamsError("Teams send authorization changed for channel binding")
             await _send_confirmed(app, binding, text)
@@ -779,7 +785,7 @@ async def _send(home: Path, channel: str, target: str, text: str, guardian: str 
 # Send plain text to the currently registered binding. Exit 0 requires confirmation.
 def send(
     channel: str,
-    target: str,
+    target: str | None,
     text: str,
     text_format: str = "text",
     reply_to: int | None = None,
@@ -787,12 +793,13 @@ def send(
     *,
     home: Path | None = None,
     guardian: str | None = None,
+    launch: tuple[Path, str] | None = None,
     quiet: bool = False,
 ) -> int:
     try:
         if text_format != "text" or reply_to is not None or files or not text.strip():
             raise TeamsError("Teams send requires plain message text")
-        asyncio.run(_send(_home.legion_home(home), channel, target, text, guardian))
+        asyncio.run(_send(_home.legion_home(home), channel, target, text, guardian, launch))
     except Exception as error:
         if not quiet:
             print(str(error) if isinstance(error, TeamsError) else "Teams send failed during message setup or delivery", file=sys.stderr)
