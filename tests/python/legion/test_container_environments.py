@@ -1,0 +1,310 @@
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+from legion.core import _settings_io
+from legion.core._settings_models import PersonalisationSettings
+from legion.services.dispatch.container_environments import (
+    ContainerEnvironmentError,
+    LockRecord,
+    canonical_grants,
+    capture_source,
+    decode_runtime_grants,
+    encode_runtime_grants,
+    load_lock,
+    lock_path,
+    repository_key,
+    save_lock,
+    verify_lock,
+)
+from test_contained import link
+
+NAME = "analysis"
+IMAGE_ID = "sha256:" + "a" * 64
+REFERENCE = f"registry.example:5000/team/base:stable@{IMAGE_ID}"
+ENDPOINT = "unix:///var/run/docker.sock"
+RELOCK = "Review analysis and run legion container lock analysis again."
+UNSAFE = "Cannot safely read the build context for analysis; check its files and links."
+PRIVATE = "The container approval folder must be private and outside exposed folders."
+
+
+def source_folder(repo: Path) -> Path:
+    return repo / ".legion" / "containers" / NAME
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    path = tmp_path / "repo"
+    folder = source_folder(path)
+    folder.mkdir(parents=True)
+    (folder / "Dockerfile").write_bytes(b"FROM scratch\n")
+    return path
+
+
+@pytest.fixture
+def record(repo: Path) -> LockRecord:
+    return LockRecord(
+        source_kind="dockerfile",
+        source_hash=capture_source(repo, NAME).source_hash,
+        endpoint=ENDPOINT,
+        engine_id="engine-1",
+        platform="linux/amd64",
+        base_image_id=IMAGE_ID,
+        build_secrets=("BUILD_TOKEN",),
+        runtime_secrets=("SERVICE_TOKEN",),
+    )
+
+
+def test_snapshot_captures_the_hashed_context(repo: Path) -> None:
+    folder = source_folder(repo)
+    original = capture_source(repo, NAME)
+    (folder / "empty").mkdir()
+    (folder / ".dockerignore").write_bytes(b"data\n")
+    (folder / "Dockerfile.dockerignore").write_bytes(b"data\n")
+    companion = folder / "data"
+    companion.write_bytes(b"a\x00b")
+    snapshot = capture_source(repo, NAME)
+    assert snapshot.source_hash != original.source_hash
+    assert snapshot.source_hash == capture_source(repo, NAME, capture=False).source_hash
+    assert [(entry.path, entry.data) for entry in snapshot.entries] == [
+        (".dockerignore", b"data\n"),
+        ("Dockerfile", b"FROM scratch\n"),
+        ("Dockerfile.dockerignore", b"data\n"),
+        ("data", b"a\x00b"),
+        ("empty", None),
+    ]
+    previous = snapshot.source_hash
+    for path in (companion, folder / ".dockerignore", folder / "Dockerfile.dockerignore"):
+        path.write_bytes(b"edited\r\n")
+        updated = capture_source(repo, NAME).source_hash
+        assert updated != previous
+        previous = updated
+    companion.unlink()
+    assert capture_source(repo, NAME).source_hash != previous
+    assert snapshot.entries[3].data == b"a\x00b"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable modes and FIFO")
+def test_snapshot_modes_and_special_files(repo: Path) -> None:
+    folder = source_folder(repo)
+    initial = capture_source(repo, NAME).source_hash
+    (folder / "Dockerfile").chmod(0o755)
+    snapshot = capture_source(repo, NAME)
+    assert snapshot.source_hash != initial
+    assert snapshot.entries[0].mode == 0o755
+    if sys.platform != "win32":
+        os.mkfifo(folder / "fifo")
+    with pytest.raises(ContainerEnvironmentError, match=UNSAFE):
+        capture_source(repo, NAME)
+
+
+@pytest.mark.parametrize("component", [".legion", ".legion/containers", ".legion/containers/analysis", ".legion/containers/analysis/extra"])
+def test_snapshot_refuses_linked_components(repo: Path, tmp_path: Path, component: str) -> None:
+    path = repo / component
+    path.mkdir(exist_ok=True)
+    target = tmp_path / "outside"
+    path.rename(target)
+    link(path, target)
+    with pytest.raises(ContainerEnvironmentError, match=UNSAFE):
+        capture_source(repo, NAME)
+
+
+def test_snapshot_refuses_ambiguous_names(repo: Path) -> None:
+    folder = source_folder(repo)
+    (folder / "e\u0301").touch()
+    (folder / "é").touch()
+    if len(list(folder.iterdir())) != 3:
+        pytest.skip("The filesystem already aliases Unicode-normalized names")
+    with pytest.raises(ContainerEnvironmentError, match=UNSAFE):
+        capture_source(repo, NAME)
+
+
+def test_snapshot_refuses_hardlinks(repo: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"outside context")
+    (source_folder(repo) / "companion").hardlink_to(outside)
+    with pytest.raises(ContainerEnvironmentError, match=UNSAFE):
+        capture_source(repo, NAME)
+
+
+@pytest.mark.parametrize("ending", ["", "\n", "\r\n"])
+def test_image_source_hashes_only_raw_reference(repo: Path, ending: str) -> None:
+    folder = source_folder(repo)
+    (folder / "Dockerfile").unlink()
+    (folder / "image").write_bytes((REFERENCE + ending).encode())
+    snapshot = capture_source(repo, NAME)
+    assert (snapshot.kind, snapshot.image_reference, snapshot.entries) == ("image", REFERENCE, ())
+    (folder / "unrelated").touch()
+    assert capture_source(repo, NAME) == snapshot
+    (folder / "image").write_bytes((REFERENCE + ("" if ending else "\n")).encode())
+    assert capture_source(repo, NAME).source_hash != snapshot.source_hash
+
+
+@pytest.mark.parametrize("text", ["busybox:latest", f" {REFERENCE}", f"{REFERENCE}\n\n", f"https://{REFERENCE}", f"user:pass@{REFERENCE}", f"{REFERENCE} --platform=linux/amd64"])
+def test_bad_digest_refuses(repo: Path, text: str) -> None:
+    folder = source_folder(repo)
+    (folder / "Dockerfile").unlink()
+    (folder / "image").write_bytes(text.encode())
+    with pytest.raises(ContainerEnvironmentError, match="The image file must contain one image reference pinned by sha256 digest"):
+        capture_source(repo, NAME)
+
+
+def test_selector_and_missing_refusals(repo: Path) -> None:
+    folder = source_folder(repo)
+    (folder / "image").touch()
+    for _ in range(2):
+        with pytest.raises(ContainerEnvironmentError, match="Provide exactly one Dockerfile or image"):
+            capture_source(repo, NAME)
+        (folder / "Dockerfile").unlink(missing_ok=True)
+        (folder / "image").unlink(missing_ok=True)
+    folder.rmdir()
+    with pytest.raises(ContainerEnvironmentError) as caught:
+        capture_source(repo, NAME)
+    assert str(caught.value) == "This repository has no container environment analysis."
+    with pytest.raises(ContainerEnvironmentError, match="Use a lowercase container name starting with a letter"):
+        capture_source(repo, "../analysis")
+
+
+def test_repo_aliases_share_locks_and_clones_do_not(repo: Path, tmp_path: Path, record: LockRecord) -> None:
+    alias, clone, home = (tmp_path / name for name in ("alias", "clone", "owner"))
+    link(alias, repo)
+    source_folder(clone).mkdir(parents=True)
+    (source_folder(clone) / "Dockerfile").write_bytes(b"FROM scratch\n")
+    assert repository_key(repo) == repository_key(alias) != repository_key(clone)
+    assert capture_source(repo, NAME) == capture_source(alias, NAME) == capture_source(clone, NAME)
+    assert save_lock(home, repo, NAME, record)
+    path = lock_path(home, alias, NAME)
+    assert path == home / ".legion" / "configuration" / "containers" / repository_key(repo) / "analysis.json"
+    assert load_lock(home, alias, NAME) == record
+    assert load_lock(home, clone, NAME) is None
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(path.parent.parent.stat().st_mode) == 0o700
+    original = path.read_bytes(), path.stat().st_mtime_ns
+    assert set(json.loads(original[0])) == {"sourceKind", "sourceHash", "endpoint", "engineId", "platform", "baseImageId", "buildSecrets", "runtimeSecrets"}
+    assert not save_lock(home, repo, NAME, record)
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == original
+
+
+def test_failed_replace_preserves_the_lock(repo: Path, tmp_path: Path, record: LockRecord, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "owner"
+    save_lock(home, repo, NAME, record)
+    path = lock_path(home, repo, NAME)
+    original = path.read_bytes()
+
+    def failed_replace(_source: Path, target: Path) -> Path:
+        assert target == path
+        raise PermissionError("fixture")
+
+    monkeypatch.setattr(Path, "replace", failed_replace)
+    with pytest.raises(ContainerEnvironmentError, match="Could not save the lock for analysis"):
+        save_lock(home, repo, NAME, record.model_copy(update={"runtime_secrets": ()}))
+    assert path.read_bytes() == original
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_approval_refuses_links_and_exposed_folders(repo: Path, tmp_path: Path, record: LockRecord) -> None:
+    home = tmp_path / "owner"
+    store = home / ".legion" / "configuration" / "containers"
+    with pytest.raises(ContainerEnvironmentError, match=PRIVATE):
+        save_lock(repo / "nested-home", repo, NAME, record)
+    with pytest.raises(ContainerEnvironmentError, match=PRIVATE):
+        save_lock(home, repo, NAME, record, worktree=home)
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": [{"id": "box", "tool": "codex", "worker": "container:analysis", "configDir": str(store)}]})
+    _settings_io.save_locked(home, settings)
+    with pytest.raises(ContainerEnvironmentError, match=PRIVATE):
+        save_lock(home, repo, NAME, record)
+    _settings_io.save_locked(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": []}))
+    target = tmp_path / "outside"
+    target.mkdir()
+    link(store, target)
+    with pytest.raises(ContainerEnvironmentError, match=PRIVATE):
+        save_lock(home, repo, NAME, record)
+    assert list(target.iterdir()) == []
+
+
+def test_verify_requires_current_source_engine_platform_and_base(repo: Path, tmp_path: Path, record: LockRecord) -> None:
+    home = tmp_path / "owner"
+
+    def refusal(*, endpoint: str = ENDPOINT, engine_id: str = "engine-1", platform: str = "linux/amd64", base_image_id: str | None = IMAGE_ID) -> None:
+        with pytest.raises(ContainerEnvironmentError) as caught:
+            verify_lock(home, repo, NAME, endpoint=endpoint, engine_id=engine_id, platform=platform, base_image_id=base_image_id)
+        assert str(caught.value) == RELOCK
+
+    refusal()
+    save_lock(home, repo, NAME, record)
+    assert verify_lock(home, repo, NAME, endpoint=ENDPOINT, engine_id="engine-1", platform="linux/amd64", base_image_id=IMAGE_ID) == record
+    refusal(endpoint="unix:///different.sock")
+    refusal(engine_id="different-engine")
+    refusal(platform="linux/arm64")
+    refusal(base_image_id=None)
+    refusal(base_image_id="sha256:" + "b" * 64)
+    path = lock_path(home, repo, NAME)
+    path.write_bytes(path.read_bytes().replace(IMAGE_ID.encode(), b"sha256:short"))
+    refusal()
+    assert save_lock(home, repo, NAME, record)
+    (source_folder(repo) / "Dockerfile").write_bytes(b"FROM scratch\n# drift\n")
+    refusal()
+    (source_folder(repo) / "Dockerfile").unlink()
+    source_folder(repo).rmdir()
+    with pytest.raises(ContainerEnvironmentError) as caught:
+        verify_lock(home, repo, NAME, endpoint=ENDPOINT, engine_id="engine-1", platform="linux/amd64", base_image_id=IMAGE_ID)
+    assert str(caught.value) == "This repository has no container environment analysis."
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "HOME",
+        "tmp_token",
+        "PATH",
+        "LD_PRELOAD",
+        "DYLD_INSERT_LIBRARIES",
+        "PYTHONPATH",
+        "Node_Options",
+        "BASH_ENV",
+        "ENV",
+        "CODEX_HOME",
+        "CODEX_THREAD_ID",
+        "CLAUDE_CONFIG_DIR",
+        "LEGION_TASK",
+        "DOCKER_HOST",
+        "BUILDKIT_HOST",
+        "VIRTUAL_ENV",
+        "__PYVENV_LAUNCHER__",
+        "UV_PROJECT_ENVIRONMENT",
+    ],
+)
+def test_reserved_grants(name: str) -> None:
+    with pytest.raises(ContainerEnvironmentError, match=f"Secret name {name} is reserved for launch controls"):
+        encode_runtime_grants({name: "synthetic value"})
+
+
+def test_canonical_grants_and_runtime_encoding() -> None:
+    assert canonical_grants(["Z", "A", "Z"], ["A", "B"], source_kind="dockerfile") == (("A", "Z"), ("A", "B"))
+    with pytest.raises(ContainerEnvironmentError, match="Secret names differ only by case"):
+        canonical_grants(["TOKEN"], ["Token"], source_kind="dockerfile")
+    with pytest.raises(ContainerEnvironmentError, match="Use a portable environment variable name"):
+        canonical_grants(["bad-name"], [], source_kind="dockerfile")
+    with pytest.raises(ContainerEnvironmentError, match="Build secrets require a Dockerfile source"):
+        canonical_grants(["TOKEN"], [], source_kind="image")
+    values = {"Z": "", "NAME": "two\nlines é ☃"}
+    payload = encode_runtime_grants(values)
+    assert payload == '{"NAME":"two\\nlines é ☃","Z":""}'.encode()
+    assert decode_runtime_grants(payload) == values
+    at_limit = encode_runtime_grants({"A": "é" * 32764})
+    assert len(at_limit) == 65536
+    assert decode_runtime_grants(at_limit)["A"] == "é" * 32764
+    with pytest.raises(ContainerEnvironmentError, match="Runtime secrets exceed the 64 KiB start limit"):
+        encode_runtime_grants({"A": "é" * 32765})
+    with pytest.raises(ContainerEnvironmentError, match="Runtime secrets exceed the 64 KiB start limit"):
+        decode_runtime_grants(at_limit + b" ")
+
+
+@pytest.mark.parametrize("payload", [b"[]", b'{"A":null}', b'{"A":"1","A":"2"}', b'{"A":"\\u0000"}', b'{"A":"\\ud800"}', b"\xff"])
+def test_malformed_runtime_payload_is_rejected_without_values(payload: bytes) -> None:
+    with pytest.raises(ContainerEnvironmentError, match="Could not deliver the granted runtime secrets; the member was not started"):
+        decode_runtime_grants(payload)
