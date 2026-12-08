@@ -39,13 +39,19 @@ def worktree(tmp_path: Path) -> Path:
     return worktree
 
 
+def make_exchange(root: Path) -> _target_git.Exchange:
+    exchange = _target_git.Exchange(root)
+    exchange.out.mkdir(parents=True)
+    return exchange
+
+
 def stage(worktree: Path) -> tuple[_target_git.Target, _target_git.Exchange, Path]:
     target = _target_git.capture(worktree)
     temp = worktree / ".legion" / "temp"
     temp.mkdir(parents=True)
     (temp / "host-only.txt").write_text("host", encoding="utf-8")
     # Stand in for the guest's private clone with a writable result branch at the admitted commit.
-    exchange = _target_git.staging(target, temp / "dispatch-test")
+    exchange = make_exchange(temp / "dispatch-test")
     guest = exchange.root / "repo"
     git(exchange.root, "clone", "-q", "--no-local", "--no-checkout", str(worktree), str(guest))
     git(guest, "switch", "-qc", "legion-result", target.commit)
@@ -172,7 +178,7 @@ def test_review_packs_detached_head_and_cannot_import_results(worktree: Path) ->
     git(worktree, "switch", "--detach")
     target = _target_git.capture(worktree, review_commit=base)
     assert target.ref is None
-    exchange = _target_git.staging(target, worktree / ".legion" / "temp" / "dispatch-test")
+    exchange = make_exchange(worktree / ".legion" / "temp" / "dispatch-test")
     _exchange.pack_objects(target, exchange.root / _exchange_archive.INPUT_PACK)
     _exchange_archive.build_repository(exchange.root, base)
     assert git(exchange.root / "repo", "rev-list", "HEAD") == base
@@ -200,7 +206,7 @@ def test_last_commit_pack_and_checked_result(tmp_path: Path, object_format: str)
     git(worktree, "add", ".")
     git(worktree, "commit", "-qm", "admitted")
     target = _target_git.capture(worktree)
-    exchange = _target_git.staging(target, worktree / ".legion" / "temp" / "exchange")
+    exchange = make_exchange(worktree / ".legion" / "temp" / "exchange")
 
     _exchange.pack_objects(target, exchange.root / _exchange_archive.INPUT_PACK)
     _exchange_archive.build_repository(exchange.root, target.commit)
@@ -294,7 +300,7 @@ def test_failed_checkout_or_ref_commit_restores_host(worktree: Path, blocked: st
 @pytest.mark.parametrize("kind", ["missing", "directory", "empty", "oversized", "hardlink"])
 def test_import_requires_a_bounded_regular_bundle(tmp_path: Path, kind: str) -> None:
     target = _target_git.Target(tmp_path, "a" * 40, "refs/heads/topic/build")
-    exchange = _target_git.staging(target, tmp_path / ".legion/temp/exchange")
+    exchange = make_exchange(tmp_path / ".legion/temp/exchange")
     source = exchange.out / "result.bundle"
     if kind == "directory":
         source.mkdir()
@@ -311,14 +317,6 @@ def test_import_requires_a_bounded_regular_bundle(tmp_path: Path, kind: str) -> 
     with pytest.raises(DispatchError, match="bounded regular Git bundle"):
         _target_git.import_result(target, exchange)
     assert not (exchange.root / "result.bundle").exists()
-
-
-def test_staging_creates_missing_parents_but_requires_a_fresh_root(tmp_path: Path) -> None:
-    target = _target_git.Target(tmp_path, "a" * 40, "refs/heads/topic/build")
-    root = tmp_path / ".legion/temp/staging/dispatch"
-    assert _target_git.staging(target, root).out.is_dir()
-    with pytest.raises(DispatchError):
-        _target_git.staging(target, root)
 
 
 @pytest.mark.parametrize(
@@ -451,7 +449,7 @@ def test_import_refuses_invalid_bundle_without_modifying_host(worktree: Path, ki
 @pytest.mark.parametrize("extra_ref", ["refs/heads/extra", "refs/tags/extra"])
 def test_bundle_advertises_only_the_result_ref(tmp_path: Path, git_replies: dict[tuple[str, ...], bytes | None], extra_ref: str) -> None:
     target = _target_git.Target(tmp_path, "a" * 40, "refs/heads/topic/build")
-    exchange = _target_git.staging(target, tmp_path / ".legion/temp/exchange")
+    exchange = make_exchange(tmp_path / ".legion/temp/exchange")
     (exchange.out / "result.bundle").write_bytes(b"fixture")
     heads = f"{'b' * 40} refs/heads/legion-result\n{'c' * 40} {extra_ref}\n".encode()
 

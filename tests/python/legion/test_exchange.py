@@ -25,7 +25,6 @@ from legion.services.dispatch import (
     _journal,
 )
 
-LAUNCH_ID = "a" * 32
 OUTCOME = {"exit": 0, "stopped": False, "session": None, "hit": None, "ended": "2026-01-01T00:00:00Z"}
 worktree = worktree_fixture
 
@@ -324,7 +323,7 @@ def transfer(tmp_path: Path) -> tuple[Path, Path, list[str]]:
 @pytest.mark.integration
 def test_send_archive_stops_a_stalled_receiver(tmp_path: Path, transfer: tuple[Path, Path, list[str]]) -> None:
     source, started, command = transfer
-    marker = _stop_event.stop_marker(tmp_path, LAUNCH_ID)
+    marker = _stop_event.stop_path(tmp_path)
     marker.parent.mkdir(parents=True)
 
     def stop_after_launch() -> None:
@@ -337,7 +336,7 @@ def test_send_archive_stops_a_stalled_receiver(tmp_path: Path, transfer: tuple[P
     with ThreadPoolExecutor(max_workers=1) as executor, source.open("rb") as archive:
         stopped = executor.submit(stop_after_launch)
         with pytest.raises(_exchange.AttachmentTransferStoppedError):
-            _exchange.send_archive(tmp_path, LAUNCH_ID, [*command, "0", "0", "10"], archive, environment=os.environ, label="fixture input", idle_seconds=6)
+            _exchange.send_archive(tmp_path, [*command, "0", "0", "10"], archive, environment=os.environ, label="fixture input", idle_seconds=6)
         stopped.result()
 
 
@@ -347,7 +346,7 @@ def test_send_archive_names_the_failed_transfer_and_keeps_only_the_reason_it_is_
 
     def failure(explain: Callable[[int, bytes], str | None] | None) -> str:
         with source.open("rb") as archive, pytest.raises(_attachments.AttachmentError) as raised:
-            _exchange.send_archive(tmp_path, LAUNCH_ID, command, archive, environment=os.environ, label="fixture input", explain=explain)
+            _exchange.send_archive(tmp_path, command, archive, environment=os.environ, label="fixture input", explain=explain)
         return str(raised.value)
 
     assert failure(None) == "Could not send fixture input."
@@ -359,7 +358,7 @@ def test_send_archive_names_the_failed_transfer_and_keeps_only_the_reason_it_is_
 def test_send_archive_expires_on_idle_or_slow_finish(tmp_path: Path, transfer: tuple[Path, Path, list[str]], reads: int, idle: float, finish: float) -> None:
     source, started, command = transfer
     with source.open("rb") as archive, pytest.raises(_attachments.AttachmentError, match="Could not deliver"):
-        _exchange.send_archive(tmp_path, LAUNCH_ID, [*command, str(reads), "0", "10"], archive, environment=os.environ, label="fixture input", idle_seconds=idle, finish_seconds=finish)
+        _exchange.send_archive(tmp_path, [*command, str(reads), "0", "10"], archive, environment=os.environ, label="fixture input", idle_seconds=idle, finish_seconds=finish)
     assert started.exists()
     assert (tmp_path / "read-all").exists() == (reads == 4)
 
@@ -368,6 +367,6 @@ def test_send_archive_expires_on_idle_or_slow_finish(tmp_path: Path, transfer: t
 def test_send_archive_renews_idle_and_allows_finish(tmp_path: Path, transfer: tuple[Path, Path, list[str]], capsys: pytest.CaptureFixture[str]) -> None:
     source, _, command = transfer
     with source.open("rb") as archive:
-        _exchange.send_archive(tmp_path, LAUNCH_ID, [*command, "4", "0.6", "2"], archive, environment=os.environ, label="fixture input", idle_seconds=1.5, finish_seconds=5)
+        _exchange.send_archive(tmp_path, [*command, "4", "0.6", "2"], archive, environment=os.environ, label="fixture input", idle_seconds=1.5, finish_seconds=5)
     assert (tmp_path / "read-all").exists()
     assert capsys.readouterr().err.startswith("Sending fixture input...\n")

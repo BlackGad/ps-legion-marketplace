@@ -36,7 +36,15 @@ Bring every subscription you have, from any supported tool: today Claude Code, C
 
 ![The overseer sends a task to Codex, the subscription with the most room left, while Claude Code and Copilot have less room left.](docs/images/d2-balance.png)
 
-You can run Claude Code and Codex members on a Windows, Linux or macOS machine over SSH.
+### Choose where each member works
+
+When you add an account, you also choose where its member runs. The overseer works with all of them in the same way:
+
+- **On your machine:** quick to set up, with your own access.
+- **In a container:** say "add a safe Codex worker" and Legion prepares a local container, given Docker on your machine. Each task starts in a fresh container that is removed when the task ends, so the member works on the task's checkout with its own login, away from the rest of your files.
+- **On another machine:** a Windows, Linux or macOS box you reach over SSH, which keeps the work off your desk and spreads it across hardware.
+
+Containers and other machines work with Claude Code and Codex members today.
 
 ### The overseer remembers
 
@@ -64,7 +72,7 @@ The overseer works the way I learned to work: a tidy repository, docs kept in st
 
 ### A Guardian that can move between projects
 
-Your overseer has a Guardian, a lasting identity with its own name, manner and channels. Ask it to take over another project, or to hand its channel to another Guardian. It says goodbye, moves, and greets you from the new place, with the same voice you already know. [Guardian transfers](docs/reference.md#guardian-transfers)
+Your overseer has a Guardian, a lasting identity with its own name, manner and channels.
 
 ## Quick start
 
@@ -97,6 +105,7 @@ Legion grows with the way I work. Next on the road:
 - **More channels:** Zoom Team Chat and Slack next to Telegram, with one way of talking across all of them.
 - **A dashboard:** running members, pull requests, checks and limits at a glance.
 - **Work around the clock:** tasks queued for the moment a subscription's limit resets.
+- **Your own containers:** a container with the tools and settings a project needs, locked so it changes only when you approve it.
 - **A safer default:** members confined to the folders, tools and sites you approve.
 - **One subscription is enough:** the full flow on a single account.
 - **Beyond GitHub:** GitLab and Azure DevOps.

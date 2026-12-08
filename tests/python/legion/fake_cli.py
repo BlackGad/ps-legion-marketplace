@@ -6,16 +6,13 @@ import shlex
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
-from threading import Event
 
 import psutil
 
 CONFIG = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}
 MARKETPLACE = "ps-legion-marketplace"
 PLUGIN = f"legion@{MARKETPLACE}"
-FAKE_SESSION = "2df8daf6-4f6d-4dd8-8601-cc8a83fe07ff"
 
 
 def write_shim(bin_dir: Path, name: str, script: Path) -> None:
@@ -46,14 +43,6 @@ def stall(path: Path) -> None:
             raise
 
 
-def slow_listing() -> None:
-    record = os.environ.get("FAKE_CLI_LIST_RECORD")
-    if record:
-        # One file per listing, so a test can check that none outlives the command.
-        Path(record, f"{os.getpid()}.json").write_text(json.dumps([os.getpid(), psutil.Process().create_time()]), encoding="ascii")
-    time.sleep(float(os.environ.get("FAKE_CLI_LIST_DELAY", "0")))
-
-
 def plugin_root(tool: str, folder: Path, plugin: str = PLUGIN) -> Path:
     name, market = plugin.split("@")
     if tool == "copilot":
@@ -81,98 +70,10 @@ def list_plugins(tool: str, folder: Path, installed: list[str], disabled: list[s
         print(json.dumps(rows))
 
 
-def request_update(command: list[str], output_path: Path, *, repeat_if_current: bool = False, allow_failure: bool = False) -> None:
-    request = subprocess.run(command, check=False, capture_output=True, text=True)
-    output = request.stdout + request.stderr
-    if repeat_if_current and "skip: self-update (already current)" in output:
-        repeated = subprocess.run(command, check=True, capture_output=True, text=True)
-        output += repeated.stdout + repeated.stderr
-    output_path.write_text(output, encoding="utf-8")
-    if not allow_failure:
-        request.check_returncode()
-
-
-def overseer(tool: str, args: list[str], folder: Path, source: str) -> int:
-    repo = Path.cwd()
-    shell = os.environ | {"CODEX_THREAD_ID": FAKE_SESSION}
-    if tool == "codex":
-        # Emulate the requesting conversation supplying its shell settings.
-        prefix = "shell_environment_policy.set."
-        while args[:1] == ["-c"]:
-            name, value = args[1].split("=", 1)
-            if name.startswith(prefix):
-                shell[name.removeprefix(prefix)] = json.loads(value)
-            args = args[2:]
-    displaced = bool(os.environ.get("FAKE_OVERSEER_DISPLACED"))
-    log_call(repo / ("displaced-overseer.jsonl" if displaced else "overseer.jsonl"), args)
-    mode = os.environ.get("FAKE_OVERSEER_UVX")
-    legion = ["legion"] if mode else [sys.executable, "-m", "legion.cli"]
-    resumed = args[0] in ("--resume", "resume") or args[0].startswith("--resume=")
-    if resumed and os.environ.get("FAKE_RELAUNCH_PROMPT"):
-        (repo / "prompt-pid").write_text(str(os.getpid()), encoding="ascii")
-        time.sleep(60)
-        return 0
-    if tool == "claude" and not resumed:
-        project = folder / "projects/fake"
-        project.mkdir(parents=True, exist_ok=True)
-        (project / f"{args[1]}.jsonl").touch()
-    home = Path(shell["LEGION_HOME"])
-    subprocess.run(
-        [*legion, "--home", str(home), "lease", "take"],
-        check=True,
-        env=shell,
-    )
-    request_again = repo / "request-again"
-    output_path = repo / "self-update-request.txt"
-    if resumed and (mode or not request_again.exists()):
-        assert "Continue the fake task." in (repo / ".legion/state/handoff.md").read_text(encoding="utf-8")
-        (repo / "resumed-config.json").write_text(json.dumps([str(folder), os.environ.get("TELEGRAM_STATE_DIR")]), encoding="utf-8")
-        if mode:
-            # The playground owner signals the live lease holder to run the installed command.
-            deadline = time.monotonic() + 15 * 60
-            while time.monotonic() < deadline:
-                if request_again.exists():
-                    request_again.unlink()
-                    request_update([*legion, "update", "--self", "--yes", "--source", source], output_path)
-                time.sleep(0.25)
-        else:
-            if os.environ.get("FAKE_FAILED_WORKER_PROBE"):
-                (repo / "replacement-pid").write_text(f"{os.getpid()}\n", encoding="ascii")
-                Event().wait(60)
-            else:
-                time.sleep(1)
-        return 0
-    if tool == "codex":
-        # The test requests from outside this process tree, as an app-server command does.
-        if displaced:
-            (repo / "codex-displaced-ready").write_text("lease taken", encoding="ascii")
-            deadline = time.monotonic() + 30
-            while not (repo / "fail-displaced").exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            return 5
-        receipt = repo / "codex-ready.tmp"
-        receipt.write_text(shell["LEGION_LAUNCH_ID"], encoding="ascii")
-        receipt.replace(repo / "codex-ready")
-        time.sleep(60)
-        return 0
-    request_again.unlink(missing_ok=True)
-    if mode == "1":
-        legion = ["uvx", "--isolated", "--from", f"{Path(source) / 'plugins/legion'}[mcp]", "legion"]
-    copilot = ["--session-id", FAKE_SESSION] if tool == "copilot" else []
-    bare_python = os.environ.get("FAKE_OVERSEER_BARE_PYTHON")
-    source_args = [] if os.environ.get("FAKE_OVERSEER_DEFAULT_SOURCE") else ["--source", source]
-    command = [bare_python, "-m", "legion.cli", "update", "--self", "--yes"] if bare_python else [*legion, "update", "--self", "--yes", *source_args, *copilot]
-    request_update(command, output_path, repeat_if_current=not source_args, allow_failure=bool(bare_python or os.environ.get("FAKE_OVERSEER_ALLOW_UPDATE_FAILURE")))
-    time.sleep(60)
-    return 0
-
-
 def main(tool: str, args: list[str]) -> int:
     folder = Path(os.environ[CONFIG[tool]])
     folder.mkdir(parents=True, exist_ok=True)
     log_call(folder / "fake-cli.log", args)
-    if args[:1] != ["plugin"] and (source := os.environ.get("FAKE_OVERSEER_REQUEST")):
-        return overseer(tool, args, folder, source)
     group, verb, *operands = args
     if group != "plugin":
         raise ValueError(f"unexpected {tool} arguments: {args}")
@@ -181,7 +82,7 @@ def main(tool: str, args: list[str]) -> int:
         verb, *operands = operands
     qualified = f"marketplace {verb}" if marketplace else f"plugin {verb}"
     if os.environ.get("FAKE_CLI_STALL") == qualified:
-        stall(Path(os.environ["LEGION_HOME"]) / "cli-stall-pid")
+        stall(folder / "cli-stall-pid")
     fail_folder = os.environ.get("FAKE_CLI_FAIL_FOLDER")
     if os.environ.get("FAKE_CLI_FAIL") in (verb, qualified) and (fail_folder is None or Path(fail_folder) == folder):
         return fail_command(tool, qualified)
@@ -191,7 +92,6 @@ def main(tool: str, args: list[str]) -> int:
     markets: dict[str, str | dict[str, object]] = state["marketplaces"]
     installed: list[str] = state["plugins"]
     if verb == "list":
-        slow_listing()
         assert operands == (["--json"] if marketplace or tool == "claude" else []), args
         if marketplace:
             rows = [{"name": name, **(root if isinstance(root, dict) else {"root": root})} for name, root in markets.items()]
@@ -260,12 +160,6 @@ def copy_marketplace_plugin(tool: str, folder: Path, plugin: str, markets: dict[
 
 
 def fail_command(tool: str, qualified: str) -> int:
-    if marker := os.environ.get("FAKE_FAILED_WORKER_PROBE"):
-        worker = next(parent for parent in psutil.Process().parents() if "legion.services.lifecycle._self_update" in parent.cmdline())
-        Path(marker).write_text(str(worker.pid), encoding="ascii")
-    if os.environ.get("FAKE_CLI_FAILURE_TAIL"):
-        for index in range(10):
-            print(f"failure detail {index}", flush=True)
     print(f"fake {tool}: {qualified} failed", file=sys.stderr)
     return 1
 

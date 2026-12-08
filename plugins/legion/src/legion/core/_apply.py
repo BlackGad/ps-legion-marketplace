@@ -25,6 +25,13 @@ class Step:
     run: Callable[[Say], str | StepResult]
     needs_yes: bool = True
     stop_on_failure: bool = False
+    progress: str | None = None
+
+
+@dataclass
+class Failure:
+    target: str
+    reason: str
 
 
 @dataclass
@@ -35,12 +42,17 @@ class Plan:
     dry_run: bool = False
     summary: str | None = None
     source_label: str | None = None
+    failures: list[Failure] = field(default_factory=list)
 
 
 @dataclass
 class Results:
+<<<<<<< HEAD
     failures: list[tuple[str, str]]
     applied: bool = False
+=======
+    failures: list[Failure]
+>>>>>>> main
 
     @property
     def exit_code(self) -> int:
@@ -62,12 +74,12 @@ def apply(
     yes: bool = False,
     say: Say = click.echo,
     errors: tuple[type[Exception], ...] = (OSError,),
-    on_step: Callable[[Step], None] | None = None,
-    on_failure: Callable[[Exception], None] | None = None,
 ) -> Results:
-    results = Results([])
     for notice in changes.notices:
         say(notice)
+    if changes.name == "update":
+        return _apply_update(changes, yes, say, errors)
+    results = Results([])
     if not changes.steps:
         say("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.")
         return results
@@ -85,16 +97,12 @@ def apply(
     rows = [("Target", "Folder", "Result")]
     summary = changes.summary
     for step in changes.steps:
-        if on_step is not None:
-            on_step(step)
         say(step.line)
         try:
             outcome = step.run(say)
         except errors as error:
-            if on_failure is not None:
-                on_failure(error)
             result = f"failed: {' '.join(str(error).split())}"
-            results.failures.append((step.target, result))
+            results.failures.append(Failure(step.target, result))
             if step.stop_on_failure:
                 rows.append((step.target, str(step.folder), result))
                 break
@@ -115,3 +123,53 @@ def apply(
     else:
         say("Nothing changed (dry run).")
     return results
+
+
+def _apply_update(changes: Plan, yes: bool, say: Say, errors: tuple[type[Exception], ...]) -> Results:
+    results = Results(list(changes.failures))
+    if changes.steps:
+        say("Planned changes")
+        for step in changes.steps:
+            if step.needs_yes:
+                say(f"  {step.line}")
+    if changes.dry_run or not changes.steps:
+        if results.failures:
+            say("Update failed. Nothing changed.")
+        elif changes.dry_run:
+            say("Preview complete. Nothing changed.")
+        else:
+            say("Legion is already up to date.")
+        return results
+    if not yes and not _approved():
+        say("Update declined. Nothing changed.")
+        return results
+    updated = False
+    scheduled = None
+    for step in changes.steps:
+        if step.progress:
+            say(step.progress)
+        try:
+            outcome = step.run(say)
+        except errors as error:
+            reason = " ".join(str(error).split())
+            results.failures.append(Failure(step.target, reason))
+            say(f"{step.target} failed: {reason.rstrip('.')}.")
+            if step.stop_on_failure:
+                break
+        else:
+            if isinstance(outcome, StepResult) and outcome.result == "scheduled":
+                scheduled = outcome.summary
+            updated = updated or outcome not in ("already done", "off", "skipped (no successful plugin copy)")
+    _finish_update(say, results, updated, scheduled)
+    return results
+
+
+def _finish_update(say: Say, results: Results, updated: bool, scheduled: str | None) -> None:
+    if scheduled:
+        if results.failures:
+            say("Some targets failed. Run legion update again after the command replacement.")
+        say(scheduled)
+    elif results.failures:
+        say("Update incomplete. Earlier steps may have succeeded. Run legion update again.")
+    else:
+        say("Legion updated." if updated else "Legion is already up to date.")

@@ -415,14 +415,20 @@ def test_add_remote_does_not_save_an_unverified_account(home: Path, transport: T
     assert stored(home).agents == []
 
 
-def test_add_qualified_ssh_alias_uses_the_alias_for_transport(home: Path, transport: Transport) -> None:
-    transport.alias = "container"
-    record(home, alias="container")
+@pytest.mark.parametrize(("alias", "selector"), [("build-box", "build-box"), ("local", "ssh:local"), ("container", "ssh:container")])
+def test_add_qualified_ssh_alias_uses_the_alias_for_transport(home: Path, transport: Transport, alias: str, selector: str) -> None:
+    transport.alias = alias
+    record(home, alias=alias)
     transport.reply(hello=hello(IDENTITY), account=account("ok"))
-    result = ssh_add(home, "claude-remote", "--yes", worker="ssh:container")
+    result = ssh_add(home, "claude-remote", "--yes", worker=f"ssh:{alias}")
     assert result.exit_code == 0, result.output
-    assert result.output.splitlines()[-1].endswith("worker signin ssh:container --account claude-remote")
-    assert stored(home).agents[0].worker == "ssh:container"
+    assert result.output.splitlines()[-1].endswith(f"worker signin {selector} --account claude-remote")
+    assert stored(home).agents[0].worker == selector
+    before = _home.settings_path(home).read_bytes()
+    repeat = ssh_add(home, "claude-remote", "--yes", worker=selector)
+    assert repeat.exit_code == 0, repeat.output
+    assert "skip: account claude-remote (already done)" in repeat.output
+    assert _home.settings_path(home).read_bytes() == before
 
 
 def test_signin_refuses_a_changed_identity_before_the_program_opens(home: Path, transport: Transport) -> None:

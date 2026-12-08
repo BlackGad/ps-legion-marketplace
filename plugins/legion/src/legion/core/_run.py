@@ -8,7 +8,6 @@ import signal
 import subprocess
 import sys
 import sysconfig
-import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -56,55 +55,6 @@ def launch_environment() -> dict[str, str]:
     return environment
 
 
-# A base interpreter can release the copied runtime after both the updater and
-# the relaunched session unload it. Each supervisor owns one marker.
-_SUPERVISE_RUNTIME = """
-import errno
-import os
-import shutil
-import subprocess
-import sys
-from pathlib import Path
-
-marker = Path(sys.argv[1])
-terminal = sys.argv[2] == "1"
-command = sys.argv[3:]
-try:
-    if not terminal:
-        raise SystemExit(subprocess.call(command))
-
-    import pty
-
-    pid, master = pty.fork()
-    if pid == 0:
-        try:
-            os.execv(command[0], command)
-        finally:
-            os._exit(1)
-    try:
-        # Keep the controlling terminal alive without recording its output.
-        while os.read(master, 4096):
-            pass
-    except OSError as error:
-        if error.errno != errno.EIO:
-            raise
-    finally:
-        os.close(master)
-        _, status = os.waitpid(pid, 0)
-    raise SystemExit(os.waitstatus_to_exitcode(status))
-finally:
-    marker.unlink(missing_ok=True)
-    if not any(marker.parent.glob("*.runtime")):
-        shutil.rmtree(marker.parent, ignore_errors=True)
-"""
-
-
-def supervise_runtime(marker: Path, command: list[str], *, terminal: bool = False) -> list[str]:
-    marker.touch()
-    base_python = getattr(sys, "_base_executable", sys.executable)
-    return [base_python, "-I", "-c", _SUPERVISE_RUNTIME, str(marker), str(int(terminal)), *command]
-
-
 class RunResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -114,29 +64,17 @@ class RunResult(BaseModel):
     timed_out: bool
 
 
-CommandReport = Callable[[Sequence[str], RunResult | None], None]
-_command_budget: ContextVar[tuple[float | None, CommandReport | None, float | None]] = ContextVar("command_budget", default=(None, None, None))
+_command_limit: ContextVar[float | None] = ContextVar("command_limit", default=None)
 
 
 # Bound each child command and keep its raw output away from progress callbacks.
-# With total_seconds, all commands together must finish by then; the last one is cut short.
 @contextmanager
-def bound_commands(seconds: float, report: CommandReport | None = None, total_seconds: float | None = None) -> Iterator[None]:
-    deadline = None if total_seconds is None else time.monotonic() + total_seconds
-    token = _command_budget.set((seconds, report, deadline))
+def bound_commands(seconds: float) -> Iterator[None]:
+    token = _command_limit.set(seconds)
     try:
         yield
     finally:
-        _command_budget.reset(token)
-
-
-def _remaining(deadline: float | None) -> float | None:
-    if deadline is None:
-        return None
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise CommandTimeoutError("Commands ran out of time")
-    return remaining
+        _command_limit.reset(token)
 
 
 def _native_command(command: str, arguments: Sequence[str]) -> str | list[str]:
@@ -151,23 +89,18 @@ def run_foreground(command: str, arguments: Sequence[str]) -> int:
     return subprocess.run(_native_command(command, arguments), stdin=subprocess.DEVNULL, check=False).returncode
 
 
-def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str] | None, cwd: Path | None, live: bool, report: CommandReport | None) -> subprocess.Popen[bytes]:
-    try:
-        return subprocess.Popen(
-            _native_command(command, arguments),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT if live else subprocess.PIPE,
-            env=env,
-            cwd=cwd,
-            start_new_session=sys.platform != "win32",
-            # Suspended until it is in the job, so no process it starts can escape the timeout.
-            creationflags=hidden_creation_flags() | (_CREATE_SUSPENDED if sys.platform == "win32" else 0),
-        )
-    except OSError:
-        if report is not None:
-            report([command, *arguments], None)
-        raise
+def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str] | None, cwd: Path | None, live: bool) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        _native_command(command, arguments),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT if live else subprocess.PIPE,
+        env=env,
+        cwd=cwd,
+        start_new_session=sys.platform != "win32",
+        # Suspended until it is in the job, so no process it starts can escape the timeout.
+        creationflags=hidden_creation_flags() | (_CREATE_SUSPENDED if sys.platform == "win32" else 0),
+    )
 
 
 # Return exit code -1 and timed_out when the timeout kills the process tree.
@@ -181,15 +114,13 @@ def run_command(
     *,
     progress: Callable[[str], None] | None = None,
 ) -> RunResult:
-    limit, report, deadline = _command_budget.get()
+    limit = _command_limit.get()
     if limit is not None:
-        remaining = _remaining(deadline)
-        limit = limit if remaining is None else min(limit, remaining)
         timeout = limit if timeout is None else min(timeout, limit)
         progress = None
     if progress is not None and timeout is not None:
         raise ValueError("Live output requires a command without a timeout")
-    process = _start_command(command, arguments, env, cwd, progress is not None, report)
+    process = _start_command(command, arguments, env, cwd, progress is not None)
     job = None
     if sys.platform == "win32":
         try:
@@ -230,12 +161,8 @@ def run_command(
         if job:
             _close_job(job)
     result = RunResult(exit_code=process.returncode if limit is not None or not timed_out else -1, output=_text(output), error=_text(error), timed_out=timed_out)
-    if report is not None:
-        report([command, *arguments], result)
     if timed_out and limit is not None:
         raise CommandTimeoutError("Child command timed out")
-    # A command that returned after the total deadline still ends the check with the timeout.
-    _remaining(deadline)
     return result
 
 

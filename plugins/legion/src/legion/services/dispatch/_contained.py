@@ -265,7 +265,7 @@ def _build(docker: Path, endpoint: str, tag: str, env: dict[str, str], files: di
     return image_id
 
 
-# The journal can authorize reuse after the account's container has gone away.
+# The journal can authorize image reuse after the previous container is gone.
 def preflight(
     definition: Path | None = None,
     *,

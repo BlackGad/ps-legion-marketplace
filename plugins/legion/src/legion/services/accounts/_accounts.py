@@ -25,8 +25,7 @@ from legion.core._settings_models import (
     PersonalisationSettings,
     ToolDescriptor,
     Worker,
-    placement,
-    ssh_alias,
+    resolve_worker,
     ssh_selector,
 )
 from legion.core._validate import load_descriptors, settings_issues
@@ -150,7 +149,7 @@ def add_subscription(home: Path, account: str, tool_id: str, *, expect_new: bool
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
         existing = _find(settings, account)
-        if not expect_new and existing is not None and existing.provider is None and placement(existing) == "local" and existing.tool == tool_id:
+        if not expect_new and existing is not None and existing.provider is None and resolve_worker(settings, existing.worker).kind == "local" and existing.tool == tool_id:
             return _repair(settings, existing, tool, None, full_path(home_path(existing.config_dir, home)), home)
         check_new_id(settings, account)
         folder = new_folder(home, account)
@@ -175,15 +174,15 @@ def finish_worker_subscription(home: Path, agent: Agent) -> None:
 
 def profile_request(home: Path, settings: PersonalisationSettings, tool: str, account: str, worker: str | None) -> Agent:
     _check_id(account)
+    wanted = resolve_worker(settings, worker).kind
     existing = _find(settings, account)
     if existing is not None:
-        wanted = "container" if worker == "container" else "local"
-        if existing.tool != tool or placement(existing) != wanted or existing.provider is not None:
+        if existing.tool != tool or resolve_worker(settings, existing.worker).kind != wanted or existing.provider is not None:
             raise AccountError(f"account '{account}' already exists with other values")
         return existing
     check_new_id(settings, account)
     folder = home / ".legion" / "agents" / account
-    if worker == "container" and os.path.lexists(folder):
+    if wanted == "container" and os.path.lexists(folder):
         raise OccupiedContainerFolderError(folder, next_id(home, settings, tool))
     data = {"id": account, "tool": tool, "configDir": str(new_folder(home, account))}
     if worker is not None:
@@ -234,13 +233,13 @@ def _ssh_add_target(settings: PersonalisationSettings, account: str | None, tool
         return None
     _check_id(account)
     existing = _find(settings, account)
-    if existing is None or existing.tool != tool or ssh_alias(existing) != alias:
+    if existing is None or existing.tool != tool or resolve_worker(settings, existing.worker).alias != alias:
         check_new_id(settings, account)
     return existing
 
 
-def _check_ssh_binding(settings: PersonalisationSettings, name: str, existing: Agent | None, alias: str, enrollment: Worker | None) -> None:
-    if _find(settings, name) != existing or _setup.recorded(settings, alias) != enrollment:
+def _check_ssh_binding(settings: PersonalisationSettings, name: str, existing: Agent | None, alias: str, enrollment: str | None) -> None:
+    if _find(settings, name) != existing or _setup.enrolled_identity(settings, alias) != enrollment:
         raise AccountError(f"account {name} or worker {alias} changed; preview add again.")
     if existing is None:
         check_new_id(settings, name)
@@ -257,12 +256,10 @@ def _create_remote_account(alias: str, identity: str, name: str, tool: str) -> N
         raise AccountError(f"account {name} on {alias} changed; preview add again.")
 
 
-def remote_add_plan(home: Path, tool: ToolDescriptor, account: str | None, worker: str, changes: Plan, binding: list[str]) -> str:
-    alias = worker.removeprefix("ssh:")
+def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, account: str | None, alias: str, changes: Plan, binding: list[str]) -> str:
     selector = ssh_selector(alias)
-    settings = _settings_io.load_or_empty(home)
     existing = _ssh_add_target(settings, account, tool.id, alias)
-    enrollment = _setup.recorded(settings, alias)
+    enrollment = _setup.enrolled_identity(settings, alias)
     identity = _setup.check_identity(settings, alias)
     binding.extend([identity or "", existing.model_dump_json() if existing else ""])
 
@@ -298,8 +295,8 @@ def remote_add_plan(home: Path, tool: ToolDescriptor, account: str | None, worke
         with _settings_io.writer(home, require_existing=False):
             current = _settings_io.load_or_empty(home)
             _check_ssh_binding(current, name, existing, alias, enrollment)
-            enrollment = Worker(id=alias, identity=verified)
-            current.workers = [*(current.workers or []), enrollment]
+            enrollment = verified
+            current.workers = [*(current.workers or []), Worker(id=alias, identity=verified)]
             _settings_io.save_locked(home, current)
         identity = verified
         say(f"enrolled: worker {alias}")
@@ -344,7 +341,7 @@ def configure_subscription(home: Path, account: str, tool_id: str, command: str 
         existing = _find(settings, account)
         if existing is None:
             raise AccountError(f"Unknown account '{account}'. Create it with legion add {tool_id}.")
-        if existing.tool != tool_id or existing.provider is not None or placement(existing) != "local":
+        if existing.tool != tool_id or existing.provider is not None or resolve_worker(settings, existing.worker).kind != "local":
             raise AccountError(f"account '{account}' already exists with other values")
         real = _resolve_command(command, account, home) if command is not None else None
         return _repair(settings, existing, tool, real, full_path(home_path(existing.config_dir, home)), home)
@@ -434,7 +431,7 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
         check_new_id(settings, new_id)
         if old is None:
             raise AccountError(f"unknown account '{account}'")
-        if placement(old) == "ssh":
+        if resolve_worker(settings, old.worker).kind == "ssh":
             raise AccountError("remote accounts cannot be renamed yet; remove and add it again.")
         old.id = new_id
         _settings_io.save_locked(home, settings)

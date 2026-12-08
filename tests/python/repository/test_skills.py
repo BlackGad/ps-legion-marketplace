@@ -85,7 +85,7 @@ def test_local_markdown_links_resolve(file: Path) -> None:
             assert (file.parent / target).exists(), target
 
 
-@pytest.mark.parametrize("skill", ["personalisation", "overseer", "repository", "knowledge", "member", "update"])
+@pytest.mark.parametrize("skill", ["personalisation", "overseer", "repository", "knowledge", "member"])
 def test_skill_stops_when_a_required_skill_is_missing(skill: str) -> None:
     content = "\n".join(file.read_text(encoding="utf-8") for file in (SKILLS / f"legion-{skill}").rglob("*.md"))
     assert re.search(r"stop[^\n]*(missing|does not exist)|missing[^\n]*stop", content, re.IGNORECASE)
@@ -103,7 +103,7 @@ def test_tool_skills_keep_owner_approval_and_resume_constraints(tool: str) -> No
     if tool != "copilot":
         assert "SHA-256" in install
         assert re.search(r"vendor|checksum|integrity", install, re.IGNORECASE)
-    assert "dispatch with `mode` `review`" in run
+    assert "dispatch with `request.mode` set to `review`" in run
     assert "legion wait <id>" in run
     assert "reviews.md#frozen-review-route" in run
 
@@ -122,14 +122,16 @@ def test_foundry_limits() -> None:
     assert "not yet proven against Foundry" in read("legion-codex/references/accounts.md")
 
 
-def test_knowledge_installation_and_updates_need_owner_approval() -> None:
+def test_knowledge_installation_needs_owner_approval() -> None:
     knowledge = read("legion-knowledge/references/llm-wiki-setup.md")
     assert "never run" in knowledge
     assert "only when" in knowledge
     assert "A summoned unit cannot summon" in read("legion-member/SKILL.md")
-    update = read("legion-update/SKILL.md")
-    assert re.search(r"owner.s yes", update, re.IGNORECASE)
-    assert re.search(r"run .legion. in the repository", update, re.IGNORECASE)
+
+
+def test_overseer_routes_updates_to_the_owners_terminal() -> None:
+    overseer = read("legion-overseer/SKILL.md")
+    assert "Save your work, close Legion, run `legion update` in a terminal, then run `legion` in your repository." in overseer
 
 
 def test_overseer_default_routing_and_reviewer_independence() -> None:

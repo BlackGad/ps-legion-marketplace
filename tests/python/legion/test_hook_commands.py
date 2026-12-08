@@ -4,7 +4,6 @@ import os
 import shutil
 import subprocess
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -12,6 +11,7 @@ import pytest
 PLUGIN = Path(__file__).resolve().parents[3] / "plugins" / "legion"
 FALLBACK = "legion: uv or Python 3.12 is missing, so mode detection did not run; run the legion installer. If LEGION_ROLE=member is set, load the legion-member skill."
 MEMBER = "legion: you are a legion member. Load the legion-member skill"
+ORCHESTRATED = "legion: this repo is orchestrated. Say continue to act as the overseer."
 NO_GUARDIAN = "No Guardian: this session was not started by legion here."
 CASES = ["ok", "uv missing", "no python"]
 
@@ -126,15 +126,11 @@ def test_windows_hook_command(plugin: Path, tmp_path: Path, shell: str, key: str
 
 
 @pytest.mark.integration
-def test_cached_run_imports_only_the_standard_library(plugin: Path, tmp_path: Path) -> None:
+def test_orchestrated_hook_imports_only_the_standard_library(plugin: Path, tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     (repo / ".legion" / "state").mkdir(parents=True)
     (repo / ".legion" / "state" / "handoff.md").write_text("## Goal\nM1\n", encoding="utf-8")
     home = tmp_path / "home"
-    cache = home / ".legion" / "temp" / "update.json"
-    cache.parent.mkdir(parents=True)
-    record = {"Source": "BlackGad/ps-legion-marketplace", "CheckedAt": datetime.now(UTC).isoformat(), "Available": "999.0.0", "Failed": False}
-    cache.write_text(json.dumps(record), encoding="utf-8")
     script = """
 import runpy, sys
 hook = sys.argv[1]
@@ -153,38 +149,4 @@ sys.stderr.write(",".join(loaded))
     result = subprocess.run([sys.executable, "-c", script, str(plugin / "hooks" / "session_start.py")], input=stdin, capture_output=True, text=True, env=env, check=False)
     assert result.returncode == 0
     assert result.stderr == ""
-    notice, identity = result.stdout.splitlines()
-    assert "legion 999.0.0 is available" in notice
-    assert identity == NO_GUARDIAN
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("key", ["command", "bash", "commandWindows", "powershell"])
-def test_manifest_update_notice_is_one_line(plugin: Path, tmp_path: Path, key: str) -> None:
-    repo = tmp_path / "repo"
-    (repo / ".legion" / "state").mkdir(parents=True)
-    (repo / ".legion" / "state" / "handoff.md").write_text("## Goal\nM1\n", encoding="utf-8")
-    cache = Path.home() / ".legion" / "temp" / "update.json"
-    cache.parent.mkdir(parents=True)
-    record = {"Source": "BlackGad/ps-legion-marketplace", "CheckedAt": datetime.now(UTC).isoformat(), "Available": "999.0.0", "Failed": False}
-    cache.write_text(json.dumps(record), encoding="utf-8")
-    before = cache.read_bytes()
-    version = json.loads((plugin / "plugin.json").read_text(encoding="utf-8"))["version"]
-    expected = f'legion: this repo is orchestrated. Say continue to act as the overseer. legion 999.0.0 is available (installed {version}); say "update legion" to update.'
-    if key in ("commandWindows", "powershell"):
-        if sys.platform != "win32":
-            pytest.skip("Windows manifest command")
-        shells, flag = powershells(), "-Command"
-    else:
-        shells, flag = posix_shells(), "-c"
-    root_name = "CLAUDE_PLUGIN_ROOT" if key in ("command", "commandWindows") else "COPILOT_PLUGIN_ROOT"
-    for shell in shells.values():
-        result = run(shell, flag, COMMANDS[key], plugin.as_posix(), "ok", root_name=root_name, folder=repo, member=False)
-        assert result.returncode == 0, result.stderr
-        assert result.stderr == ""
-        if key in ("bash", "powershell"):
-            context = f"{expected}\n{NO_GUARDIAN}"
-            assert result.stdout.splitlines() == [json.dumps({"additionalContext": context}, separators=(",", ":"))]
-        else:
-            assert result.stdout.splitlines() == [expected, NO_GUARDIAN]
-        assert cache.read_bytes() == before
+    assert result.stdout.splitlines() == [ORCHESTRATED, NO_GUARDIAN]

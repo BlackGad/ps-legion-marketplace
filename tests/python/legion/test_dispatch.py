@@ -30,7 +30,7 @@ from ssh_fake import Workers
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._stop_event import stop_marker, stop_path
+from legion.core._stop_event import stop_path
 from legion.services.dispatch import (
     DispatchError,
     Receipt,
@@ -41,6 +41,7 @@ from legion.services.dispatch import (
     _wait,
     close_dispatch as close_run,
     collect as collect_run,
+    progress,
     start,
 )
 from legion.services.dispatch._admit import fingerprint
@@ -57,6 +58,8 @@ pytestmark = pytest.mark.integration
 SESSION = "13131313-1313-1313-1313-131313131313"
 BRIEF_TEXT = "private brief contents — test sentinel"
 TASK = "Task 5 · Dispatch"
+# Starting a container member runs Git and two detached Python processes.
+MEMBER_START_TIMEOUT = 75
 
 
 def git(repo: Path, *args: str) -> str:
@@ -102,7 +105,7 @@ class DispatchBench:
     @property
     def private(self) -> Path:
         # The member's private folder: its checkout is private/repo and its brief private/brief.md.
-        return _exchange.local_run_folder(self.home, _exchange.run_token(os.path.normcase(str(self.worktree))))
+        return _home.run_folder(self.home) / "local" / _exchange.run_token(os.path.normcase(str(self.worktree)))
 
     def arguments(self, id: str, *, tool: str = "claude", worktree: Path | None = None, **options: Any) -> dict[str, Any]:
         root = self.worktree if worktree is None else worktree
@@ -200,7 +203,7 @@ class DispatchBench:
         self.wait_for_file(self.temp / "starts")
 
     def wait_for_file(self, path: Path) -> None:
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + MEMBER_START_TIMEOUT
         while time.monotonic() < deadline:
             if path.is_file():
                 return
@@ -311,7 +314,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
 
 
 def send_dispatch(connection: Connection, arguments: dict[str, Any], request: int, *, thread: str | None = SESSION) -> None:
-    params = {"name": "dispatch", "arguments": arguments}
+    params = {"name": "dispatch", "arguments": {"request": arguments}}
     if thread is not None:
         params["_meta"] = {"threadId": thread}
     connection.send("tools/call", params, request)
@@ -422,7 +425,7 @@ def test_mcp_dispatch_refuses_a_missing_account_executable(dispatch: DispatchBen
 
 
 @pytest.mark.parametrize("finishes_during_stop", [False, True], ids=["unregistered", "finishes-during-stop"])
-def test_approved_update_force_stops_an_unregistered_runner_and_retires_its_worktree(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, finishes_during_stop: bool) -> None:
+def test_approved_update_force_stops_an_unregistered_runner_and_holds_its_worktree(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, finishes_during_stop: bool) -> None:
     ready = dispatch.temp / "unregistered-runner"
     release = dispatch.temp / "release"
     script = """
@@ -1104,13 +1107,13 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
     with monkeypatch.context() as changed:
         changed.setenv("LEGION_ROLE", "member")
         dispatch.refuse("member", "member")
-    marker = stop_marker(dispatch.home, dispatch.launch)
+    marker = stop_path(dispatch.home)
     invalid_repo = dispatch.repo / "missing"
     log = dispatch.temp / "existing.md.log"
     with dispatch.connect() as connection:
         dispatch.refuse("thread", "lease", thread="other-thread", connection=connection)
         marker.touch()
-        dispatch.refuse("stop", "stop", connection=connection)
+        dispatch.refuse("stop", "an update is running", connection=connection)
         marker.unlink()
         dispatch.refuse("main", "builds run in a linked worktree", worktree=dispatch.repo, connection=connection)
         dispatch.refuse("non-git", f"{invalid_repo} is not a Git repository", repo=str(invalid_repo), connection=connection)
@@ -1229,8 +1232,8 @@ def collect_when_sealed(dispatch: DispatchBench, id: str) -> str:
             time.sleep(0.1)
 
 
-@pytest.mark.parametrize("kind", ["transfer", "update", "lost"])
-def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench, kind: str) -> None:
+@pytest.mark.parametrize("kind", ["update", "lost"])
+def test_running_dispatch_stops_or_holds_its_worktree_for_collection(dispatch: DispatchBench, kind: str) -> None:
     (dispatch.temp / "hold").touch()
     if kind == "lost":
         source = dispatch.home.parent / "input.txt"
@@ -1262,7 +1265,7 @@ def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench,
         dispatch.start("again")
         assert dispatch.wait("again").returncode == 0
     else:
-        marker = stop_marker(dispatch.home, dispatch.launch) if kind == "transfer" else stop_path(dispatch.home)
+        marker = stop_path(dispatch.home)
         marker.touch()
         try:
             result = dispatch.wait("first")
@@ -1311,8 +1314,8 @@ def test_runner_rechecks_its_reservation(
         Path(settings["agents"][0]["command"]).unlink()
         expected = "could not prepare the member"
     else:
-        stop_marker(dispatch.home, dispatch.launch).touch()
-        expected = "stopped for a Guardian transfer"
+        stop_path(dispatch.home).touch()
+        expected = "stopped for an update"
     invoke(dispatch.cli("_dispatch-run", "first"))
     result = dispatch.wait("first")
     assert result.returncode == (3 if failure == "before-start stop" else 1)
@@ -1450,7 +1453,6 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
         ("contained", "Remove securityLevel from project.json"),
         ("lease", "dispatch requires the overseer lease"),
         ("update", "an update is running; try again after it"),
-        ("transfer", "this Guardian launch is stopping"),
         ("resume", "cannot resume earlier"),
     ],
 )
@@ -1461,8 +1463,6 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         project.write_text('{"schemaVersion":1,"securityLevel":"contained"}', encoding="utf-8")
     elif case == "update":
         stop_path(dispatch.home).touch()
-    elif case == "transfer":
-        stop_marker(dispatch.home, dispatch.launch).touch()
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one", resume="earlier" if case == "resume" else None))
     with pytest.raises(DispatchError, match=reason):
         start(dispatch.home, request, codex_thread="other" if case == "lease" else SESSION)
@@ -1556,9 +1556,14 @@ def test_a_build_works_from_one_commit_in_a_fresh_checkout_and_returns_checked_c
     git(dispatch.worktree, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "second")
     admitted = head(dispatch)
     assert git(dispatch.worktree, "rev-list", "--count", "HEAD") == "2"
-    member_triggers(dispatch, "commit")
-    dispatch.start("first")
-    assert dispatch.wait("first").returncode == 0
+    member_triggers(dispatch, "commit", "report")
+    with dispatch.connect() as connection, dispatch.held_dispatch("first", connection):
+        dispatch.wait_for_start()
+        deadline = time.monotonic() + 10
+        while SESSION not in (output := progress(dispatch.home, "first")) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert output.startswith("skipped 0 bytes\n")
+        assert SESSION in output
     (record,) = dispatch.member_records()
     # The member never saw the host checkout or its history, and its folder is gone after settlement.
     assert Path(record["cwd"]) == dispatch.private / "repo"
@@ -1570,7 +1575,29 @@ def test_a_build_works_from_one_commit_in_a_fresh_checkout_and_returns_checked_c
     assert git(dispatch.worktree, "rev-parse", "HEAD^") == admitted
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "member result"
     assert (dispatch.worktree / "result.txt").read_text(encoding="utf-8") == "member result"
+    assert (dispatch.temp / "first.md").read_text(encoding="utf-8") == "member report"
     assert not git(dispatch.worktree, "status", "--porcelain", "--untracked-files=all")
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_local_admission_refuses_an_existing_run_or_linked_base(dispatch: DispatchBench, tmp_path: Path, linked: bool) -> None:
+    if linked:
+        sentinel = tmp_path / "outside-run-base"
+        sentinel.mkdir()
+        base = dispatch.private.parent
+        if sys.platform == "win32":
+            _winapi.CreateJunction(str(sentinel), str(base))
+        else:
+            base.symlink_to(sentinel, target_is_directory=True)
+        refusal = "contains a link; use a real path"
+    else:
+        dispatch.private.mkdir(parents=True)
+        sentinel = dispatch.private
+        refusal = "is left from an earlier run; remove it before dispatching again"
+    with pytest.raises(DispatchError, match=refusal):
+        dispatch.admit("first")
+    assert not _home.dispatch_journal(dispatch.home).exists()
+    assert list(sentinel.iterdir()) == []
 
 
 def test_a_dirty_target_is_refused_at_admission_and_import_naming_the_paths(dispatch: DispatchBench) -> None:
@@ -1607,7 +1634,8 @@ def test_resume_reopens_the_session_in_a_fresh_checkout(dispatch: DispatchBench)
     assert first["cwd"] == second["cwd"]
 
 
-def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("code", [0, 3])
+def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int) -> None:
     settings_file = _home.settings_path(dispatch.home)
     settings = json.loads(settings_file.read_text(encoding="utf-8"))
     settings["agents"].append(foundry("foundry-a", "copilot", "fixture-model", [{"name": "fixture-model"}]))
@@ -1615,7 +1643,7 @@ def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(di
     logs = tmp_path / "logs"
     logs.mkdir()
     write_executable(tmp_path, "az", {})
-    write_executable(tmp_path, "copilot", {})
+    write_executable(tmp_path, "copilot", {"LEGION_FAKE_COPILOT_EXIT": str(code)})
     git_exe = shutil.which("git")
     assert git_exe is not None
     monkeypatch.setenv("PATH", os.pathsep.join((str(tmp_path), str(Path(git_exe).parent))))
@@ -1628,7 +1656,9 @@ def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(di
     monkeypatch.setenv("LEGION_FAKE_AZ_ANSWERS", str(answers))
     dispatch.start("foundry", account="foundry-a", tool="copilot")
     result = dispatch.wait("foundry")
-    assert result.returncode == 0, result.stdout
+    assert result.returncode == (1 if code else 0), result.stdout
+    if code:
+        assert f"failed: foundry exit {code}" in result.stdout
     (call,) = (json.loads(line) for line in (logs / "copilot.jsonl").read_text(encoding="utf-8").splitlines())
     assert Path(call["folder"]) == dispatch.private / "repo"
     assert call["providers"] is not None

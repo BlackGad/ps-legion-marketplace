@@ -13,7 +13,6 @@ from legion.services.dispatch._contained_engine import (
     CONTAINER_ID,
     UP_RESULT,
     UP_SECONDS,
-    WARM_LABEL,
     Owner,
     run_folder,
 )
@@ -30,14 +29,14 @@ def up(home: Path, id: str) -> None:
     try:
         result = {"error": "the Contained launch stopped before startup"}
         with owner.lock(home):
-            if not _stop_event.stop_raised(home, launch_id=launch["launch_id"]) and _journal.record_container(home, id):
-                result = _start(root, launch["devcontainer"], owner, launch["warm_key"])
+            if not _stop_event.stop_raised(home) and _journal.record_container(home, id):
+                result = _start(root, launch["devcontainer"], owner)
     except (OSError, SecurityError, Timeout, ValueError) as error:
         result = {"error": str(error)}
     atomic_write_bytes(root / UP_RESULT, json.dumps(result).encode("utf-8"))
 
 
-def _start(root: Path, devcontainer: str, owner: Owner, warm: str) -> dict[str, str]:
+def _start(root: Path, devcontainer: str, owner: Owner) -> dict[str, str]:
     owner.require_engine()
     env = owner.environment()
     env["DOCKER_CONFIG"] = str(root / "docker-config")
@@ -52,8 +51,6 @@ def _start(root: Path, devcontainer: str, owner: Owner, warm: str) -> dict[str, 
         str(root / "devcontainer.json"),
         "--id-label",
         owner.label,
-        "--id-label",
-        f"{WARM_LABEL}={warm}",
         "--default-user-env-probe",
         "none",
         "--skip-post-create",

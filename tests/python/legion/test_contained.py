@@ -22,6 +22,7 @@ from launcher_fakes import only_on_path
 from ssh_fake import Workers
 from test_dispatch import (
     BRIEF_TEXT,
+    MEMBER_START_TIMEOUT,
     SESSION,
     DispatchBench,
     codex_metadata,
@@ -39,6 +40,7 @@ from legion.core._plugin import PLUGIN_ROOT
 from legion.services.accounts._launch import run_account_result
 from legion.services.accounts._launchers import LauncherError
 from legion.core._settings_models import Agent
+from settings_fakes import settings_for
 from legion.services.dispatch import (
     DispatchError,
     _attachments,
@@ -66,12 +68,13 @@ pytestmark = pytest.mark.integration
 dispatch = dispatch_fixture
 lifecycle = lifecycle_fixture
 LOGIN = {"claude": ".credentials.json", "codex": "auth.json"}
+GUEST_TOKEN = "a" * 32
 # Startup runs Git and two detached Python processes before the Docker checks.
 CONTAINED_WAIT = "120"
 
 
 def wait_for_guest_file(path: Path) -> None:
-    deadline = time.monotonic() + 75
+    deadline = time.monotonic() + MEMBER_START_TIMEOUT
     while not path.is_file():
         if time.monotonic() >= deadline:
             pytest.fail(f"the Docker fixture did not create {path.name}")
@@ -107,7 +110,6 @@ def containers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Cont
     fakes.on_path(monkeypatch)
     yield fakes
     home = tmp_path / "home"
-    _journal.stop_idle_containers(home)
     deadline = time.monotonic() + 10
     while any(pid != os.getpid() for pid in _stop_event.running(home)):
         assert time.monotonic() < deadline
@@ -142,27 +144,27 @@ def test_linked_project_folder_is_refused(tmp_path: Path) -> None:
 
 def test_designated_account_returns_its_resolved_folder(tmp_path: Path) -> None:
     agent = guest(tmp_path)
-    assert _home.same_path(_security.guest_folder(tmp_path, agent, [agent]), _home.resolve_directory(Path(agent.config_dir)))
+    assert _home.same_path(_security.guest_folder(tmp_path, agent, settings_for(agent)), _home.resolve_directory(Path(agent.config_dir)))
 
 
 def test_codex_account_needs_its_auth_file(tmp_path: Path) -> None:
     agent = guest(tmp_path, "codex-g", "codex")
-    assert _security.guest_folder(tmp_path, agent, [agent])
+    assert _security.guest_folder(tmp_path, agent, settings_for(agent))
 
 
 def test_only_a_container_account_can_supply_a_mount(tmp_path: Path) -> None:
     agent = guest(tmp_path).model_copy(update={"worker": None})
     with pytest.raises(SecurityError, match="not a container account"):
-        _security.container_folder(tmp_path, agent, [agent])
+        _security.container_folder(tmp_path, agent, settings_for(agent))
 
 
 def test_account_without_a_file_backed_login_is_refused(tmp_path: Path) -> None:
     agent = guest(tmp_path)
     folder = Path(agent.config_dir)
     (folder / ".credentials.json").unlink()
-    assert _security.container_folder(tmp_path, agent, [agent]) == folder.resolve()
+    assert _security.container_folder(tmp_path, agent, settings_for(agent)) == folder.resolve()
     with pytest.raises(SecurityError, match="file-backed login"):
-        _security.guest_folder(tmp_path, agent, [agent])
+        _security.guest_folder(tmp_path, agent, settings_for(agent))
 
 
 def test_account_folder_may_not_be_the_host_tool_folder(tmp_path: Path) -> None:
@@ -171,7 +173,7 @@ def test_account_folder_may_not_be_the_host_tool_folder(tmp_path: Path) -> None:
     (host / ".credentials.json").write_text("{}", encoding="utf-8")
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(host), "worker": "container"})
     with pytest.raises(SecurityError, match="host"):
-        _security.guest_folder(tmp_path, agent, [agent])
+        _security.guest_folder(tmp_path, agent, settings_for(agent))
 
 
 @pytest.mark.parametrize("folder", ["", ".legion", ".legion/state", ".legion/configuration", ".ssh", ".aws/profile"])
@@ -181,7 +183,7 @@ def test_account_folder_may_not_hold_or_sit_in_owner_data(tmp_path: Path, folder
     (path / ".credentials.json").write_text("{}", encoding="utf-8")
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(path), "worker": "container"})
     with pytest.raises(SecurityError, match="owner"):
-        _security.guest_folder(tmp_path, agent, [agent])
+        _security.guest_folder(tmp_path, agent, settings_for(agent))
 
 
 def test_account_folder_may_not_hold_the_home_above_it(tmp_path: Path) -> None:
@@ -190,7 +192,7 @@ def test_account_folder_may_not_hold_the_home_above_it(tmp_path: Path) -> None:
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(parent), "worker": "container"})
     try:
         with pytest.raises(SecurityError, match="owner"):
-            _security.guest_folder(tmp_path, agent, [agent])
+            _security.guest_folder(tmp_path, agent, settings_for(agent))
     finally:
         (parent / ".credentials.json").unlink()
 
@@ -202,7 +204,7 @@ def test_account_folder_may_not_overlap_another_account(tmp_path: Path, other: s
     path = {"same": folder, "inside": folder / "nested", "above": folder.parent}[other]
     neighbour = Agent.model_validate({"id": "codex-a", "tool": "codex", "configDir": str(path)})
     with pytest.raises(SecurityError, match="codex-a"):
-        _security.guest_folder(tmp_path, agent, [agent, neighbour])
+        _security.guest_folder(tmp_path, agent, settings_for(agent, neighbour))
 
 
 def test_account_folder_may_not_be_linked(tmp_path: Path) -> None:
@@ -214,7 +216,7 @@ def test_account_folder_may_not_be_linked(tmp_path: Path) -> None:
     link(agents / "claude-g", real)
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(agents / "claude-g"), "worker": "container"})
     with pytest.raises(SecurityError, match="contains a link"):
-        _security.guest_folder(tmp_path, agent, [agent])
+        _security.guest_folder(tmp_path, agent, settings_for(agent))
 
 
 def test_alias_of_another_accounts_folder_is_an_overlap(tmp_path: Path) -> None:
@@ -223,7 +225,7 @@ def test_alias_of_another_accounts_folder_is_an_overlap(tmp_path: Path) -> None:
     link(alias, Path(agent.config_dir))
     neighbour = Agent.model_validate({"id": "claude-b", "tool": "claude", "configDir": str(alias)})
     with pytest.raises(SecurityError, match="claude-b"):
-        _security.guest_folder(tmp_path, agent, [agent, neighbour])
+        _security.guest_folder(tmp_path, agent, settings_for(agent, neighbour))
 
 
 # --- Preflight --------------------------------------------------------------------------------------------------
@@ -449,7 +451,7 @@ def test_standard_dispatch_makes_no_docker_call_and_records_standard(dispatch: D
     dispatch.start("plain")
     assert dispatch.wait("plain").returncode == 0
     assert containers.calls() == []
-    assert journal_rows(dispatch)[0][1]["security"] == "standard"
+    assert journal_rows(dispatch)[0][1]["worker"] == "local"
 
 
 def test_one_repository_admits_local_container_and_qualified_ssh_accounts(dispatch: DispatchBench, containers: Containers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -470,7 +472,7 @@ def test_one_repository_admits_local_container_and_qualified_ssh_accounts(dispat
     assert receipt["tool"] == "claude"
     assert receipt["guest_check_pending"] is True
     launch = dict(journal_rows(dispatch))["boxed"]
-    assert launch["security"] == "contained"
+    assert launch["worker"] == "container"
     assert launch["image"] == "sha256:" + "cd" * 32
     assert len(containers.builds()) == 1
     capture = json.loads((containers.state / "build.json").read_bytes())
@@ -501,8 +503,8 @@ else:
     before = containers.calls()
     dispatch.start("remote", account="codex-remote", worktree=second_worktree(dispatch))
     records = dict(journal_rows(dispatch))
-    assert records["local"]["security"] == "standard"
-    assert records["remote"]["worker"] == "container"
+    assert records["local"]["worker"] == "local"
+    assert records["remote"]["worker"] == "ssh:container"
     assert records["remote"]["identity"] == identity
     assert dispatch.wait("remote").returncode == 1
     remote = data["agents"][-1]
@@ -550,7 +552,7 @@ def test_contained_checks_the_verified_guest_before_its_member_command(dispatch:
     assert sum("probe" in call for call in containers.calls()) == probes + 1
 
 
-def test_explicit_guest_limits_do_not_use_a_busy_stopped_or_unverified_container(dispatch: DispatchBench, containers: Containers) -> None:
+def test_explicit_guest_limits_are_unavailable_with_or_without_a_container_run(dispatch: DispatchBench, containers: Containers) -> None:
     agent = configure_guest(dispatch, tool="codex")
     assert_guest_check_unavailable(dispatch, containers, agent.id)
     hold = containers.state / "hold-member"
@@ -562,13 +564,7 @@ def test_explicit_guest_limits_do_not_use_a_busy_stopped_or_unverified_container
     finally:
         hold.unlink(missing_ok=True)
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
-    (container,) = containers.state.glob("*.container")
-    record = json.loads(container.read_text(encoding="utf-8"))
-    assert record["State"]["Running"] is False
-    assert_guest_check_unavailable(dispatch, containers, agent.id)
-    record["State"]["Running"] = True
-    record["Mounts"] = []
-    container.write_text(json.dumps(record), encoding="utf-8")
+    assert not list(containers.state.glob("*.container"))
     assert_guest_check_unavailable(dispatch, containers, agent.id)
 
 
@@ -584,6 +580,7 @@ def assert_guest_check_unavailable(dispatch: DispatchBench, containers: Containe
 
 def test_contained_dispatch_checks_the_container_before_running_the_guest(dispatch: DispatchBench, containers: Containers) -> None:
     configure_guest(dispatch)
+    (containers.state / "lose-stop-reply").touch()
     dispatch.start("boxed", account="claude-g")
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     assert result.returncode == 0, result.stdout
@@ -593,8 +590,13 @@ def test_contained_dispatch_checks_the_container_before_running_the_guest(dispat
     operations = [call[3] if call[0] == "docker" and call[1] == "--host" else call[1] for call in calls]
     assert operations.index("up") < operations.index("inspect") < operations.index("exec")
     verbs = [call[call.index("/opt/legion/guest.py") + 1] for call in calls if "/opt/legion/guest.py" in call]
-    assert verbs.index("probe") < verbs.index("stage") < verbs.index("checkout") < verbs.index("start") < verbs.index("result") < verbs.index("discard")
-    assert operations.index("stop") < next(index for index, call in enumerate(calls) if "discard" in call)
+    assert verbs.index("probe") < verbs.index("stage-inputs") < verbs.index("checkout") < verbs.index("start")
+    assert verbs.count("start") == 1
+    assert operations.count("stop") == 1
+    assert operations.index("stop") < operations.index("cp") < operations.index("rm")
+    assert "inspect" in operations[operations.index("stop") + 1 : operations.index("cp")]
+    assert "start" not in operations
+    assert "discard" not in verbs
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     assert (containers.state / "up-endpoint").read_text(encoding="utf-8") == endpoint
     assert not (dispatch.temp / "starts").exists()
@@ -608,7 +610,7 @@ def test_contained_dispatch_checks_the_container_before_running_the_guest(dispat
     assert str(dispatch.worktree) not in " ".join(member["argv"])
     assert dispatch.start("boxed", account="claude-g")["skip"]
     assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 1
-    assert len(list(containers.state.glob("*.container"))) == 1
+    assert not list(containers.state.glob("*.container"))
     assert {mount["Destination"]: mount["RW"] for mount in member["mounts"]} == {"/member/account": True}
     assert list(dispatch.temp.glob("contained-*")) == []
 
@@ -702,7 +704,7 @@ def test_contained_build_delivers_attachment_snapshot(
     for entry in inbox_entries:
         assert (entry["mode"], entry["uid"], entry["gid"], entry["uname"], entry["gname"], entry["pax_headers"]) == (0o444, 0, 0, "", "", {})
     calls = containers.calls()
-    for action, user in (("stage", "root"), ("checkout", "member"), ("discard", "member"), ("discard", "root")):
+    for action, user in (("stage-inputs", "root"), ("checkout", "member"), ("start", "member")):
         assert any("/opt/legion/guest.py" in call and action in call and call[call.index("--user") + 1] == user for call in calls)
     output = "\n".join(" ".join(call) for call in calls) + log.read_text(encoding="utf-8") + receipt.model_dump_json()
     assert all(private not in output for private in (str(binary), str(note), binary.name, note.name, "private attachment sentinel"))
@@ -725,6 +727,8 @@ def test_contained_attachment_transfer_failure_is_sanitized_and_discards_the_arc
     source = tmp_path / "private-source.txt"
     source.write_text("private attachment sentinel", encoding="utf-8")
     (containers.state / "fail-stage").write_text(f"{source}: private attachment sentinel", encoding="utf-8")
+    fail_remove = containers.state / "fail-remove"
+    fail_remove.touch()
     receipt = dispatch.admit("boxed", account="claude-g", attachments=[source])
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     assert result.returncode == 1, result.stdout
@@ -732,6 +736,11 @@ def test_contained_attachment_transfer_failure_is_sanitized_and_discards_the_arc
     output = result.stdout + Path(receipt.log).read_text(encoding="utf-8")
     assert all(private not in output for private in (str(source), source.name, "private attachment sentinel"))
     assert not (containers.state / "member.json").exists()
+    with pytest.raises(CollectError, match="Docker has not confirmed Contained cleanup"):
+        collect_run(dispatch.home, "boxed", codex_thread=SESSION)
+    assert len(list(containers.state.glob("*.container"))) == 1
+    fail_remove.unlink()
+    collect_run(dispatch.home, "boxed", codex_thread=SESSION)
     assert not list(containers.state.glob("*.container"))
     assert not list(dispatch.temp.rglob("input.tar"))
     (snapshot,) = dispatch.snapshots()
@@ -750,11 +759,44 @@ def guest_input(*members: tuple[tarfile.TarInfo, bytes], objects: bytes = b"pack
     return output.getvalue()
 
 
-def run_stock_helper(action: str, root: Path, *args: str, archive: bytes = b"", prefix: tuple[str, ...] = ()) -> subprocess.CompletedProcess[bytes]:
-    # Use the production handler in a separate process with a disposable equivalent of /work/runs/<token>.
-    driver = "import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])[sys.argv[2]](Path(sys.argv[3]), *sys.argv[4:])"
+def run_stock_helper(
+    packaged_guest: Path,
+    action: str,
+    root: Path,
+    *args: str,
+    archive: bytes = b"",
+    prefix: tuple[str, ...] = (),
+    uid: int = 1000,
+) -> subprocess.CompletedProcess[bytes]:
+    # Substitute the image's run base and the UID reported by Docker on this test host.
+    driver = """import os, runpy, subprocess, sys
+from pathlib import Path
+
+helper, base, uid, action, *args = sys.argv[1:]
+base = Path(base)
+os.getuid = lambda: int(uid)
+main = runpy.run_path(helper)["main"]
+if action == "start":
+    def capture_supervisor(words, **kwargs):
+        assert words[:4] == [sys.executable, "-I", "-B", helper]
+        with (base / "supervisors").open("a", encoding="ascii") as out:
+            out.write(" ".join(words[4:]) + "\\n")
+    subprocess.Popen = capture_supervisor
+elif action == "supervise":
+    popen = subprocess.Popen
+    def run_fixture(words, **kwargs):
+        assert words == ["/usr/local/bin/codex"]
+        assert kwargs["env"]["CODEX_HOME"] == "/member/account"
+        kwargs["env"] = os.environ.copy() | {"CODEX_HOME": str(base / "account")}
+        script = "from pathlib import Path; Path('../out/report.md').write_text('fixture report', encoding='utf-8')"
+        return popen([sys.executable, "-I", "-B", "-c", script], **kwargs)
+    subprocess.Popen = run_fixture
+
+sys.argv = [helper, action, *args]
+main(base)
+"""
     return subprocess.run(
-        [*prefix, sys.executable, "-I", "-B", "-c", driver, str(PLUGIN_ROOT / "containment" / "guest.py"), action, str(root), *args],
+        [*prefix, sys.executable, "-I", "-B", "-c", driver, str(packaged_guest), str(root.parent), str(uid), action, root.name, *args],
         input=archive,
         capture_output=True,
         timeout=20,
@@ -779,6 +821,7 @@ def run_stock_helper(action: str, root: Path, *args: str, archive: bytes = b"", 
     ],
 )
 def test_stock_guest_refuses_invalid_attachment_archive(
+    packaged_guest: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
@@ -792,19 +835,21 @@ def test_stock_guest_refuses_invalid_attachment_archive(
         entry.linkname = "private link target"
     members = [] if previous is None else [(tarfile.TarInfo(previous), b"prior bytes")]
     members.append((entry, b"private attachment sentinel" if kind == tarfile.REGTYPE else b""))
-    result = run_stock_helper("stage", tmp_path / "root", archive=guest_input(*members))
+    root = tmp_path / GUEST_TOKEN
+    result = run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input(*members), uid=0)
     assert result.returncode != 0
     assert not result.stdout
-    assert result.stderr.decode().splitlines()[-1] == "ValueError: Could not deliver the attachment inbox to the member."
-    assert not (tmp_path / "root/repo").exists()
-    assert not (tmp_path / "root/outside.txt").exists()
+    assert result.stderr.decode().splitlines()[-1].endswith(": could not stage the run")
+    assert not (root / "repo").exists()
+    assert not (root / "outside.txt").exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the guest directory and file modes are POSIX")
-def test_stock_guest_marks_inputs_read_only(tmp_path: Path) -> None:
-    root = tmp_path / "root"
-    result = run_stock_helper("stage", root, archive=guest_input((tarfile.TarInfo("inbox/input.bin"), b"input")))
+def test_stock_guest_marks_inputs_read_only(packaged_guest: Path, tmp_path: Path) -> None:
+    root = tmp_path / GUEST_TOKEN
+    result = run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input((tarfile.TarInfo("inbox/input.bin"), b"input")), uid=0)
     assert result.returncode == 0, result.stderr
+    assert stat.S_IMODE(root.stat().st_mode) == 0o1777
     inbox = root / "inbox"
     assert stat.S_IMODE(inbox.stat().st_mode) == 0o555
     entries = list(inbox.iterdir())
@@ -814,17 +859,38 @@ def test_stock_guest_marks_inputs_read_only(tmp_path: Path) -> None:
     assert (root / INPUT_LAUNCH).stat().st_mode & 0o222 == 0
     inbox.chmod(0o700)
     shutil.rmtree(root)
-    assert run_stock_helper("stage", root, archive=guest_input()).returncode == 0
+    assert run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input(), uid=0).returncode == 0
     assert not (root / "inbox").exists()
     shutil.rmtree(root)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the stock member helper uses Linux process ownership")
-def test_stock_guest_builds_as_member_with_root_owned_inputs(tmp_path: Path) -> None:
+def test_stock_guest_builds_as_member_with_root_owned_inputs(packaged_guest: Path, tmp_path: Path) -> None:
     sudo = shutil.which("sudo")
     member_uid = tmp_path.stat().st_uid
     if member_uid == 0 or sudo is None or subprocess.run([sudo, "-n", "true"], check=False, capture_output=True, timeout=5, creationflags=hidden_creation_flags()).returncode:
         pytest.skip("requires an unprivileged test user with passwordless sudo for the root-side helper")
+    commit, objects = pack_guest_commit(tmp_path)
+    root = tmp_path / GUEST_TOKEN
+    privileged = (sudo, "-n")
+    archive = guest_input((tarfile.TarInfo("inbox/input.bin"), b"input"), objects=objects)
+    staged = run_stock_helper(packaged_guest, "stage-inputs", root, archive=archive, prefix=privileged, uid=0)
+    assert staged.returncode == 0, staged.stderr
+    try:
+        for path in (root / "brief.md", root / INPUT_PACK, root / "inbox", root / "inbox/input.bin"):
+            assert path.stat().st_uid == 0
+            assert not os.access(path, os.W_OK)
+        with pytest.raises(PermissionError):
+            (root / INPUT_PACK).unlink()
+        checkout = run_stock_helper(packaged_guest, "checkout", root, commit, uid=1000)
+        assert checkout.returncode == 0, checkout.stderr
+        (root / "out/report.md").write_text("report", encoding="utf-8")
+        assert (root / "repo").stat().st_uid == (root / "out").stat().st_uid == member_uid
+    finally:
+        subprocess.run([*privileged, "rm", "-rf", str(root)], check=True, timeout=10, creationflags=hidden_creation_flags())
+
+
+def pack_guest_commit(tmp_path: Path) -> tuple[str, bytes]:
     host = tmp_path / "host"
     host.mkdir()
     git(host, "init", "-q", "-b", "main")
@@ -834,35 +900,94 @@ def test_stock_guest_builds_as_member_with_root_owned_inputs(tmp_path: Path) -> 
     target = _target_git.capture(host)
     objects = tmp_path / INPUT_PACK
     _exchange.pack_objects(target, objects)
-    root = tmp_path / "run"
-    privileged = (sudo, "-n")
-    archive = guest_input((tarfile.TarInfo("inbox/input.bin"), b"input"), objects=objects.read_bytes())
-    staged = run_stock_helper("stage", root, archive=archive, prefix=privileged)
+    return target.commit, objects.read_bytes()
+
+
+def test_packaged_guest_stages_checks_out_and_starts_once(packaged_guest: Path, tmp_path: Path) -> None:
+    check = subprocess.run([sys.executable, "-I", "-B", str(packaged_guest), "check"], capture_output=True, timeout=10, creationflags=hidden_creation_flags(), check=False)
+    assert (check.returncode, check.stdout, check.stderr) == (0, b"", b"")
+    commit, objects = pack_guest_commit(tmp_path)
+    root = tmp_path / GUEST_TOKEN
+    archive = guest_input(objects=objects)
+    staged = run_stock_helper(packaged_guest, "stage-inputs", root, archive=archive, uid=0)
     assert staged.returncode == 0, staged.stderr
-    try:
-        for path in (root / "brief.md", root / INPUT_PACK, root / "inbox", root / "inbox/input.bin"):
-            assert path.stat().st_uid == 0
-            assert not os.access(path, os.W_OK)
-        with pytest.raises(PermissionError):
-            (root / INPUT_PACK).unlink()
-        checkout = run_stock_helper("stage_checkout", root, target.commit)
-        assert checkout.returncode == 0, checkout.stderr
-        (root / "out/report.md").write_text("report", encoding="utf-8")
-        assert git(root / "repo", "config", "--local", "user.email") == "member@example.invalid"
-        assert (root / "repo").stat().st_uid == (root / "out").stat().st_uid == member_uid
-        assert git(root / "repo", "rev-list", "HEAD") == target.commit
-        assert (root / "repo/tracked.txt").read_text() == "code\n"
-    finally:
-        assert run_stock_helper("discard", root).returncode == 0
-        assert run_stock_helper("discard", root, prefix=privileged).returncode == 0
+    assert not (root / "repo").exists()
+    repeated = run_stock_helper(packaged_guest, "stage-inputs", root, archive=archive, uid=0)
+    assert repeated.returncode != 0
+    assert b"run folder already exists" in repeated.stderr
+    checkout = run_stock_helper(packaged_guest, "checkout", root, commit)
+    assert checkout.returncode == 0, checkout.stderr
+    assert git(root / "repo", "config", "--local", "user.email") == "member@example.invalid"
+    assert git(root / "repo", "rev-list", "HEAD") == commit
+    assert (root / "repo/tracked.txt").read_text() == "code\n"
+    assert (root / "out").is_dir()
+    for action in ("start", "supervise"):
+        result = run_stock_helper(packaged_guest, action, root, "copilot")
+        assert result.returncode != 0
+        assert b"unsupported Contained tool" in result.stderr
+        assert not (root / "started").exists()
+    started = run_stock_helper(packaged_guest, "start", root, "codex")
+    assert (started.returncode, started.stdout) == (0, b"started\n"), started.stderr
+    repeated = run_stock_helper(packaged_guest, "start", root, "codex")
+    assert repeated.returncode != 0
+    assert b"already started" in repeated.stderr
+    assert (tmp_path / "supervisors").read_text().splitlines() == [f"supervise {GUEST_TOKEN} codex"]
+    supervised = run_stock_helper(packaged_guest, "supervise", root, "codex")
+    assert supervised.returncode == 0, supervised.stderr
+    assert (root / "result/report.md").read_bytes() == b"fixture report"
+    assert (root / "result/result.json").is_file()
 
 
-def test_stock_guest_accepts_large_and_many_attachments(tmp_path: Path) -> None:
-    root = tmp_path / "root"
+@pytest.mark.parametrize(
+    ("action", "uid", "args"),
+    [
+        ("stage-inputs", 1000, ()),
+        ("checkout", 0, ("b" * 40,)),
+        ("start", 0, ("codex",)),
+        ("supervise", 1001, ("codex",)),
+        ("stage-inputs", 1000, (GUEST_TOKEN,)),
+    ],
+)
+def test_packaged_guest_refuses_the_wrong_uid(packaged_guest: Path, tmp_path: Path, action: str, uid: int, args: tuple[str, ...]) -> None:
+    root = tmp_path / GUEST_TOKEN
+    result = run_stock_helper(packaged_guest, action, root, *args, uid=uid)
+    assert result.returncode != 0
+    assert b"wrong UID for Contained run command" in result.stderr
+    assert not root.exists()
+
+
+@pytest.mark.parametrize(
+    ("action", "args", "linked_base"),
+    [
+        ("stage-inputs", (), True),
+        ("checkout", ("b" * 40,), False),
+        ("start", ("codex",), True),
+        ("supervise", ("codex",), False),
+        ("state", (), True),
+    ],
+)
+def test_packaged_guest_refuses_linked_run_paths(packaged_guest: Path, tmp_path: Path, action: str, args: tuple[str, ...], linked_base: bool) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    base = tmp_path / "runs"
+    root = base / GUEST_TOKEN
+    if linked_base:
+        link(base, outside)
+    else:
+        base.mkdir()
+        link(root, outside)
+    result = run_stock_helper(packaged_guest, action, root, *args, uid=0 if action == "stage-inputs" else 1000)
+    assert result.returncode != 0
+    assert b"run path contains a link" in result.stderr
+    assert not list(outside.iterdir())
+
+
+def test_stock_guest_accepts_large_and_many_attachments(packaged_guest: Path, tmp_path: Path) -> None:
+    root = tmp_path / GUEST_TOKEN
     size = 9 * 1024**2
     members = [(tarfile.TarInfo("inbox/large.bin"), bytes(size))]
     members += [(tarfile.TarInfo(f"inbox/empty-{number}.txt"), b"") for number in range(33)]
-    result = run_stock_helper("stage", root, archive=guest_input(*members))
+    result = run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input(*members), uid=0)
     assert result.returncode == 0, result.stderr
     inbox = root / "inbox"
     entries = list(inbox.iterdir())
@@ -877,8 +1002,9 @@ def test_stock_guest_accepts_large_and_many_attachments(tmp_path: Path) -> None:
         shutil.rmtree(root)
 
 
-def test_contained_second_build_reuses_its_account_container(dispatch: DispatchBench, containers: Containers, tmp_path: Path) -> None:
-    configure_guest(dispatch)
+def test_contained_second_build_creates_a_fresh_container(dispatch: DispatchBench, containers: Containers, tmp_path: Path) -> None:
+    agent = configure_guest(dispatch)
+    (containers.state / "mark-private").touch()
     attachment = tmp_path / "attachment.txt"
     attachment.write_bytes(b"attachment")
     admitted_first = git(dispatch.worktree, "rev-parse", "HEAD")
@@ -887,16 +1013,20 @@ def test_contained_second_build_reuses_its_account_container(dispatch: DispatchB
     assert first.returncode == 0, first.stdout
     first_calls = len(containers.calls())
     first_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
+    assert not list(containers.state.glob("*.container"))
+    account_marker = Path(agent.config_dir) / "account-marker"
+    account_marker.write_text("retained", encoding="utf-8")
     admitted_second = git(dispatch.worktree, "rev-parse", "HEAD")
 
     dispatch.start("second", account="claude-g")
     second = dispatch.wait("second", CONTAINED_WAIT)
     assert second.returncode == 0, second.stdout
     calls = containers.calls()[first_calls:]
-    assert not any(call[:2] == ["devcontainer", "up"] for call in calls)
-    operations = [call[3] for call in calls if call[:2] == ["docker", "--host"]]
-    assert operations.count("start") == operations.count("stop") == 2
-    assert operations.index("inspect") < operations.index("start") < operations.index("exec") < operations.index("stop")
+    assert sum(call[:2] == ["devcontainer", "up"] for call in calls) == 1
+    operations = [call[3] if call[:2] == ["docker", "--host"] else call[1] for call in calls]
+    assert "start" not in operations
+    assert operations.count("stop") == operations.count("rm") == 1
+    assert operations.index("up") < operations.index("inspect") < operations.index("exec") < operations.index("stop") < operations.index("cp") < operations.index("rm")
     assert not containers.builds()[1:]
     second_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     assert admitted_first != admitted_second
@@ -905,52 +1035,46 @@ def test_contained_second_build_reuses_its_account_container(dispatch: DispatchB
     assert second_member["writable_inputs"] == first_member["writable_inputs"] == []
     assert first_member["inbox_files"] == {attachment.name: b"attachment".hex()}
     assert not second_member["inbox_exists"]
-    assert second_member["container"] == first_member["container"]
+    assert second_member["container"] != first_member["container"]
     assert second_member["workdir"] == first_member["workdir"]
+    assert account_marker.read_text(encoding="utf-8") == "retained"
+    assert not any("discard" in call for call in calls)
     assert sum("/opt/legion/guest.py" in call and "start" in call for call in calls) == 1
-    assert not any("rm" in call for call in calls)
+    assert not list(containers.state.glob("*.container"))
     assert git(dispatch.worktree, "log", "-2", "--format=%s") == "guest result\nguest result"
     assert (dispatch.temp / "second.md").read_text(encoding="utf-8") == "guest report\n"
 
 
-@pytest.mark.parametrize("reason", ["new-image", "changed-mount", "extra-network", "changed-profile", "running", "missing", "new-account-folder"])
-def test_contained_replaces_an_unusable_warm_container(dispatch: DispatchBench, containers: Containers, reason: str) -> None:
-    agent = configure_guest(dispatch)
-    dispatch.start("first", account="claude-g")
-    assert dispatch.wait("first", CONTAINED_WAIT).returncode == 0
-    (old,) = containers.state.glob("*.container")
-    if reason == "new-image":
-        image = containers.state / "image.json"
-        data = json.loads(image.read_text(encoding="utf-8"))
-        data["Id"] = "sha256:" + "ab" * 32
-        image.write_text(json.dumps(data), encoding="utf-8")
-    elif reason in {"changed-mount", "extra-network", "changed-profile", "running"}:
-        data = json.loads(old.read_text(encoding="utf-8"))
-        if reason == "changed-mount":
-            data["Mounts"][0]["RW"] = False
-        elif reason == "extra-network":
-            data["NetworkSettings"]["Networks"]["sibling"] = {}
-        elif reason == "changed-profile":
-            data["HostConfig"]["CapDrop"] = []
-        else:
-            data["State"]["Running"] = True
-        old.write_text(json.dumps(data), encoding="utf-8")
-    elif reason == "missing":
-        old.unlink()
-    else:
-        folder = Path(agent.config_dir)
-        folder.rename(folder.with_name("former-folder"))
-        guest(dispatch.home)
-    first_calls = len(containers.calls())
-    dispatch.start("second", account="claude-g")
-    result = dispatch.wait("second", CONTAINED_WAIT)
+def test_contained_retries_removal_of_only_the_recorded_container(dispatch: DispatchBench, containers: Containers) -> None:
+    configure_guest(dispatch)
+    fail = containers.state / "fail-remove"
+    fail.touch()
+    dispatch.start("boxed", account="claude-g")
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
     assert result.returncode == 0, result.stdout
-    (new,) = containers.state.glob("*.container")
-    assert old != new
-    assert not old.exists()
-    second_calls = containers.calls()[first_calls:]
-    assert sum(call[:2] == ["devcontainer", "up"] for call in second_calls) == 1
-    assert not any("exec" in call and old.stem in call for call in second_calls)
+    launch = dict(journal_rows(dispatch))["boxed"]
+    assert launch["remote"] == "cleanup"
+    assert launch["container_pending"]
+    (original,) = containers.state.glob("*.container")
+    assert original.stem == launch["container_id"]
+    assert git(dispatch.worktree, "log", "-1", "--format=%s") == "guest result"
+    fail.unlink()
+
+    record = json.loads(original.read_text(encoding="utf-8"))
+    foreign = containers.state / ("e" * 64 + ".container")
+    foreign.write_text(json.dumps(record | {"Id": foreign.stem}), encoding="utf-8")
+    before = len(containers.calls())
+    with pytest.raises(CollectError, match="Docker has not confirmed Contained cleanup"):
+        collect_run(dispatch.home, "boxed", codex_thread=SESSION)
+    assert dict(journal_rows(dispatch))["boxed"]["container_pending"]
+    assert not any(call[3:4] == ["rm"] for call in containers.calls()[before:])
+    foreign.unlink()
+
+    assert collect_run(dispatch.home, "boxed", codex_thread=SESSION) == "skip: dispatch boxed (already collected)"
+    assert not original.exists()
+    assert "container_pending" not in dict(journal_rows(dispatch))["boxed"]
+    assert not any(call[3:4] in (["cp"], ["stop"]) for call in containers.calls()[before:])
+    assert close_run(dispatch.home, "boxed", codex_thread=SESSION) == "closed: dispatch boxed"
 
 
 def second_worktree(bench: DispatchBench) -> Path:
@@ -964,9 +1088,9 @@ def second_worktree(bench: DispatchBench) -> Path:
 
 def test_contained_parallel_builds_share_a_codex_account_in_separate_containers(dispatch: DispatchBench, containers: Containers) -> None:
     agent = configure_guest(dispatch, tool="codex")
+    (containers.state / "separate-sessions").touch()
     worktree = second_worktree(dispatch)
     hold = containers.state / "hold-member"
-    (containers.state / "separate-sessions").touch()
     hold.touch()
     try:
         dispatch.start("first", account=agent.id)
@@ -982,23 +1106,11 @@ def test_contained_parallel_builds_share_a_codex_account_in_separate_containers(
         hold.unlink(missing_ok=True)
     assert dispatch.wait("first", CONTAINED_WAIT).returncode == 0
     assert dispatch.wait("second", CONTAINED_WAIT).returncode == 0
+    assert not list(containers.state.glob("*.container"))
+    assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 2
     account = Path(agent.config_dir)
     assert (account / "auth.json").read_text(encoding="utf-8") == "{}"
-    (first, second) = sorted((account / "sessions").glob("rollout-*.jsonl"))
-    assert first != second
-    assert len(containers.builds()) == 1
-
-
-def test_contained_replaces_a_warm_container_after_reboot(dispatch: DispatchBench, containers: Containers) -> None:
-    configure_guest(dispatch)
-    dispatch.start("boxed", account="claude-g")
-    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
-    (old,) = containers.state.glob("*.container")
-    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-        db.execute("UPDATE dispatches SET launch = json_set(launch, '$.container_idle', 1) WHERE id = 'boxed'")
-    dispatch.start("again", account="claude-g")
-    assert dispatch.wait("again", CONTAINED_WAIT).returncode == 0
-    assert not old.exists()
+    assert len(list((account / "sessions").glob("rollout-*.jsonl"))) == 2
     assert len(containers.builds()) == 1
 
 
@@ -1015,11 +1127,10 @@ def test_contained_refuses_unsafe_image_and_does_not_trust_its_tag(dispatch: Dis
     assert containers.builds()[0][5] == containers.builds()[1][5]
 
 
-def test_contained_changed_legion_layer_replaces_parked_container(dispatch: DispatchBench, containers: Containers, tmp_path: Path) -> None:
+def test_contained_changed_legion_layer_rebuilds_the_image(dispatch: DispatchBench, containers: Containers, tmp_path: Path) -> None:
     agent = configure_guest(dispatch)
     dispatch.start("first", account=agent.id)
     assert dispatch.wait("first", CONTAINED_WAIT).returncode == 0
-    (parked,) = containers.state.glob("*.container")
 
     # Start the next MCP admission with the package and resources of a changed Legion build.
     source = tmp_path / "changed-legion"
@@ -1037,37 +1148,13 @@ def test_contained_changed_legion_layer_replaces_parked_container(dispatch: Disp
     server = [sys.executable, "-c", run_mcp, str(source), "--home", str(dispatch.home), "mcp"]
     dispatch.start("second", account=agent.id, server=server)
     assert dispatch.wait("second", CONTAINED_WAIT).returncode == 0
-    assert not parked.exists()
     launches = dict(journal_rows(dispatch))
     assert launches["first"]["image"] == launches["second"]["image"]
     assert launches["first"]["tag"] != launches["second"]["tag"]
     assert len(containers.builds()) == 2
 
 
-@pytest.mark.parametrize("action", ["owner", "update", "uninstall"])
-def test_contained_idle_container_stops_on_request(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
-    configure_guest(dispatch)
-    sibling = _sibling(containers)
-    dispatch.start("boxed", account="claude-g")
-    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
-    assert len(list(containers.state.glob("*.container"))) == 2
-    if action == "owner":
-        monkeypatch.delenv("LEGION_ROLE", raising=False)
-        monkeypatch.delenv("LEGION_TASK", raising=False)
-        command = ["--home", str(dispatch.home), "stop-container", "boxed"]
-        stopped = CliRunner().invoke(main, command)
-        assert stopped.exit_code == 0, stopped.output
-        assert "stopped:" in stopped.output
-        assert "already stopped" in CliRunner().invoke(main, command).output
-    else:
-        try:
-            _uv_tool.stop_running(dispatch.home, updating=action == "update", removing=action == "uninstall")
-        finally:
-            _stop_event.clear_stop(dispatch.home)
-    assert list(containers.state.glob("*.container")) == [sibling]
-
-
-def test_contained_second_review_reuses_container_and_only_imports_report(dispatch: DispatchBench, containers: Containers) -> None:
+def test_contained_second_review_collects_only_report_from_a_fresh_container(dispatch: DispatchBench, containers: Containers) -> None:
     configure_guest(dispatch)
     git(dispatch.worktree, "switch", "--detach")
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
@@ -1087,13 +1174,14 @@ def test_contained_second_review_reuses_container_and_only_imports_report(dispat
     second = dispatch.wait("second", CONTAINED_WAIT)
     assert second.returncode == 0, second.stdout
     calls = containers.calls()[first_calls:]
-    assert not any(call[:2] == ["devcontainer", "up"] for call in calls)
+    assert sum(call[:2] == ["devcontainer", "up"] for call in calls) == 1
     assert len(containers.builds()) == 1
-    operations = [call[3] for call in calls if call[:2] == ["docker", "--host"]]
-    assert operations.count("start") == operations.count("stop") == 2
-    assert operations.index("inspect") < operations.index("start") < operations.index("exec") < operations.index("stop")
+    operations = [call[3] if call[:2] == ["docker", "--host"] else call[1] for call in calls]
+    assert "start" not in operations
+    assert operations.count("stop") == operations.count("rm") == 1
+    assert operations.index("up") < operations.index("inspect") < operations.index("exec") < operations.index("stop") < operations.index("cp") < operations.index("rm")
     second_member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
-    assert second_member["container"] == first_member["container"]
+    assert second_member["container"] != first_member["container"]
     assert second_member["workdir"] == first_member["workdir"]
     assert first_member["commit"] == commit
     assert second_member["commit"] == next_commit
@@ -1146,7 +1234,8 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     assert member["argv"][-7:] == ["exec", "resume", "--dangerously-bypass-approvals-and-sandbox", "-o", f"{resumed_root}/out/report.md.last.md", SESSION, "-"]
     assert member["inbox"] == f"{resumed_root}/inbox"
     assert member["inbox_files"] == {"review.txt": b"next turn".hex()}
-    assert member["container"] == container
+    assert member["container"] != container
+    container = member["container"]
     assert member["stdin"] == member["brief"] == second_brief.read_text(encoding="utf-8")
     monkeypatch.setenv("LEGION_INBOX", member["inbox"])
     third_brief = dispatch.temp / "third-brief.md"
@@ -1155,12 +1244,12 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     result = dispatch.wait("empty", CONTAINED_WAIT)
     assert result.returncode == 0, result.stdout
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
-    assert member["container"] == container
+    assert member["container"] != container
     assert member["inbox"] is None
     assert not member["inbox_exists"]
     entries = json.loads((containers.state / "stage.json").read_text(encoding="utf-8"))
     assert [entry["name"] for entry in entries] == ["brief.md", INPUT_PACK, INPUT_LAUNCH]
-    assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 1
+    assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 3
     assert git(dispatch.worktree, "rev-parse", "HEAD") == commit
     for id in ("review", "again", "empty"):
         close_run(dispatch.home, id, codex_thread=SESSION)
@@ -1177,6 +1266,8 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
         ("Image", "sha256:" + "0" * 64),
         ("Config.User", "root"),
         ("HostConfig.CapAdd", ["SYS_ADMIN"]),
+        ("HostConfig.CapAdd", ["DAC_OVERRIDE"]),
+        ("HostConfig.RestartPolicy.Name", "always"),
         ("HostConfig.NetworkMode", "host"),
         ("HostConfig.Runtime", "nvidia"),
         ("NetworkSettings.Ports", {"22/tcp": [{"HostPort": "2222"}]}),
@@ -1242,12 +1333,13 @@ def test_contained_preserves_tool_failure_and_does_not_import(dispatch: Dispatch
     assert (dispatch.temp / "boxed.md").is_file()
     assert not any("git" in call for call in containers.calls())
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
-    assert sum(call[3:4] == ["stop"] for call in containers.calls()) == 2
-    assert len(list(containers.state.glob("*.container"))) == 1
+    assert sum(call[3:4] == ["stop"] for call in containers.calls()) == 1
+    assert not list(containers.state.glob("*.container"))
     (containers.state / "fail-member").unlink()
     dispatch.start("again", **options)
     assert dispatch.wait("again", CONTAINED_WAIT).returncode == 0
-    assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 1
+    assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 2
+    assert not list(containers.state.glob("*.container"))
 
 
 def test_contained_stop_failure_prevents_host_collection(dispatch: DispatchBench, containers: Containers) -> None:
@@ -1266,37 +1358,49 @@ def test_contained_stop_failure_prevents_host_collection(dispatch: DispatchBench
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
 
 
-@pytest.mark.parametrize("pause", ["result", "stop", "after-stop"])
+@pytest.mark.parametrize("pause", ["result", "stop", "after-stop", "absent"])
 def test_contained_collect_recovers_after_host_runner_dies(dispatch: DispatchBench, containers: Containers, pause: str) -> None:
     configure_guest(dispatch)
-    hold = containers.state / f"hold-{pause}"
+    copying = pause in {"result", "absent"}
+    hold = containers.state / ("hold-result" if copying else f"hold-{pause}")
     hold.touch()
     try:
         dispatch.start("boxed", account="claude-g")
-        mark = "stop-completed" if pause == "after-stop" else f"{pause}-entered"
+        mark = "result-entered" if copying else "stop-completed" if pause == "after-stop" else "stop-entered"
         wait_for_guest_file(containers.state / mark)
         row = _journal.get(dispatch.home, "boxed")
         assert row is not None
-        token = json.loads(row["launch"])["run_token"]
+        token = json.loads(row["launch"])["container_owner"]
         spool = _home.run_folder(dispatch.home) / f"contained-{token}" / "result.tar"
-        assert spool.is_file() == (pause != "result")
+        assert not spool.exists()
         assert not (dispatch.temp / "boxed.md").exists()
+        assert sum(call[3:4] == ["cp"] for call in containers.calls()) == int(copying)
         runner = psutil.Process(row["runner_pid"])
         runner.kill()
         runner.wait(10)
         assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 4
         assert "still has a result to settle" in dispatch.close_dispatch("boxed")["content"][0]["text"]
-        assert len(list(containers.state.glob("*.container"))) == 1
+        (container,) = containers.state.glob("*.container")
+        if pause == "absent":
+            container.unlink()
     finally:
         hold.unlink(missing_ok=True)
     if pause == "stop":
         wait_for_guest_file(containers.state / "stop-completed")
+    if pause == "absent":
+        with pytest.raises(CollectError, match="the Contained run has no verified container"):
+            collect_run(dispatch.home, "boxed", codex_thread=SESSION)
+        assert not (dispatch.temp / "boxed.md").exists()
+        assert not spool.exists()
+        assert collect_run(dispatch.home, "boxed", abandon=True, codex_thread=SESSION) == "abandoned: dispatch boxed; Docker cleanup done"
+        return
     assert collect_run(dispatch.home, "boxed", codex_thread=SESSION) == "collected: dispatch boxed"
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
     row = _journal.get(dispatch.home, "boxed")
     assert row is not None
     assert row["session_id"] is None
-    assert sum("result" in call for call in containers.calls()) == (2 if pause == "result" else 1)
+    assert sum(call[3:4] == ["cp"] for call in containers.calls()) == (2 if pause == "result" else 1)
+    assert sum(call[3:4] == ["stop"] for call in containers.calls()) == 1
     assert not spool.exists()
 
 
@@ -1312,6 +1416,7 @@ def test_contained_forged_seal_waits_for_docker_even_with_a_detached_writer(disp
         pid = int(writer.read_text(encoding="ascii"))
         assert psutil.pid_exists(pid)
         assert not (dispatch.temp / "boxed.md").exists()
+        assert not any(call[3:4] == ["cp"] or "result" in call for call in containers.calls())
     finally:
         hold.unlink(missing_ok=True)
     result = dispatch.wait("boxed", CONTAINED_WAIT)
@@ -1324,11 +1429,11 @@ def test_contained_forged_seal_waits_for_docker_even_with_a_detached_writer(disp
 def test_contained_supervisor_ends_descendants_before_docker_collection(dispatch: DispatchBench, containers: Containers) -> None:
     configure_guest(dispatch)
     (containers.state / "detached-writer").touch()
-    hold = containers.state / "hold-result"
+    hold = containers.state / "hold-stop"
     hold.touch()
     try:
         dispatch.start("boxed", account="claude-g")
-        wait_for_guest_file(containers.state / "result-entered")
+        wait_for_guest_file(containers.state / "stop-entered")
         (writer,) = containers.state.glob("*.writer")
         pid = int(writer.read_text(encoding="ascii"))
         assert not psutil.pid_exists(pid)
@@ -1337,7 +1442,7 @@ def test_contained_supervisor_ends_descendants_before_docker_collection(dispatch
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
 
 
-def test_contained_engine_loss_preserves_spool_and_recovery(dispatch: DispatchBench, containers: Containers) -> None:
+def test_contained_engine_loss_preserves_result_and_recovery(dispatch: DispatchBench, containers: Containers) -> None:
     configure_guest(dispatch)
     (containers.state / "fail-stop").touch()
     dispatch.start("boxed", account="claude-g")
@@ -1351,9 +1456,17 @@ def test_contained_engine_loss_preserves_spool_and_recovery(dispatch: DispatchBe
         assert not (dispatch.temp / "boxed.md").exists()
     finally:
         offline.unlink()
+    replacement = containers.state / "engine-replaced"
+    replacement.touch()
+    try:
+        with pytest.raises(CollectError, match="engine has changed"):
+            collect_run(dispatch.home, "boxed", codex_thread=SESSION)
+        assert not any(call[3:4] == ["cp"] for call in containers.calls())
+    finally:
+        replacement.unlink()
         (containers.state / "fail-stop").unlink()
     assert collect_run(dispatch.home, "boxed", codex_thread=SESSION) == "collected: dispatch boxed"
-    assert sum("result" in call for call in containers.calls()) == 1
+    assert sum(call[3:4] == ["cp"] for call in containers.calls()) == 1
 
 
 def test_contained_stop_wins_over_a_successful_seal(dispatch: DispatchBench, containers: Containers) -> None:
@@ -1429,7 +1542,6 @@ def test_contained_startup_times_out_and_releases_its_cleanup_lock(tmp_path: Pat
         "endpoint": checked.endpoint,
         "engine": checked.engine,
         "launch_id": "",
-        "warm_key": "a" * 64,
     }
     assert reserve(home, "boxed", launch=launch)
     pid = os.getpid()
@@ -1580,17 +1692,18 @@ def test_invalid_project_file_refuses_admission(dispatch: DispatchBench, contain
     assert containers.calls() == []
 
 
-def test_old_rows_without_a_level_repeat_and_resume_as_standard(dispatch: DispatchBench) -> None:
+def test_dispatch_without_a_recorded_worker_refuses_repeat_and_resume(dispatch: DispatchBench) -> None:
     dispatch.start("old")
     assert dispatch.wait("old").returncode == 0
     with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-        (launch,) = db.execute("SELECT launch FROM dispatches").fetchone()
-        stored = json.loads(launch)
-        del stored["security"]
-        db.execute("UPDATE dispatches SET launch = ?, session_id = ?", (json.dumps(stored), SESSION))
-    assert dispatch.start("old")["skip"]
-    assert not dispatch.start("next", resume="old")["skip"]
-    assert dispatch.wait("next").returncode == 0
+        db.execute("UPDATE dispatches SET launch = json_remove(launch, '$.worker'), session_id = ?", (SESSION,))
+    message = "dispatch old has no recorded worker. Start a fresh dispatch with a new id."
+    with pytest.raises(DispatchError) as repeated:
+        dispatch.admit("old")
+    assert str(repeated.value) == message
+    with pytest.raises(DispatchError) as resumed:
+        dispatch.admit("next", resume="old")
+    assert str(resumed.value) == message
 
 
 def test_rejected_and_repeated_requests_build_nothing(containers: Containers, dispatch: DispatchBench) -> None:
@@ -1642,7 +1755,7 @@ def test_guest_folder_below_a_linked_parent_outside_the_home_is_refused(tmp_path
     home.mkdir()
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(outside / "linked" / "acct"), "worker": "container"})
     with pytest.raises(SecurityError, match="contains a link"):
-        _security.guest_folder(home, agent, [agent])
+        _security.guest_folder(home, agent, settings_for(agent))
 
 
 def test_guest_folder_below_a_linked_home_is_refused(tmp_path: Path) -> None:
@@ -1651,7 +1764,7 @@ def test_guest_folder_below_a_linked_home_is_refused(tmp_path: Path) -> None:
     link(redirected, real)
     agent = guest(redirected)
     with pytest.raises(SecurityError, match="contains a link"):
-        _security.guest_folder(redirected, agent, [agent])
+        _security.guest_folder(redirected, agent, settings_for(agent))
 
 
 def test_setup_and_install_never_run_the_host_cli_on_a_guest_folder(lifecycle: Lifecycle) -> None:
@@ -1689,10 +1802,9 @@ def test_host_launch_of_a_guest_account_is_refused(dispatch: DispatchBench) -> N
         run_account_result("claude-g", [], dispatch.home)
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize("tool", ["claude", "codex"])
-def test_contained_guest_runs_its_packaged_reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
-    image = tmp_path / "image"
+@pytest.fixture(scope="module")
+def packaged_guest(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    image = tmp_path_factory.mktemp("guest-image")
     _, files = _contained._image_inputs(PLUGIN_ROOT / "containment", None)
     for bundled_tool in ("claude", "codex", "copilot"):
         assert f"skills/legion-{bundled_tool}/limits.py" in files
@@ -1707,6 +1819,11 @@ def test_contained_guest_runs_its_packaged_reader(tmp_path: Path, monkeypatch: p
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
+    return image / "guest.py"
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_contained_guest_runs_its_packaged_reader(packaged_guest: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
     account = tmp_path / "account"
     account.mkdir()
     (account / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"guest-fixture","expiresAt":1}}', encoding="utf-8")
@@ -1736,11 +1853,12 @@ def exec_probe(program, words):
         print(json.dumps(words[3:]))
 
 os.execv = exec_probe
+os.getuid = lambda: 1000
 
 sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + 5), "/usr/local/bin/" + sys.argv[2]]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-    result = subprocess.run([sys.executable, "-I", "-c", driver, str(image / "guest.py"), tool], capture_output=True, timeout=10, creationflags=hidden_creation_flags(), check=False)
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", driver, str(packaged_guest), tool], capture_output=True, timeout=10, creationflags=hidden_creation_flags(), check=False)
     assert result.returncode == 0, result.stderr
     reply = json.loads(result.stdout)
     if tool == "claude":

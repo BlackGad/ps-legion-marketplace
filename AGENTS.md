@@ -67,6 +67,8 @@ uv run --project plugins/legion --frozen --extra mcp --extra teams --group dev p
 
 Parallel worktrees each need their own `UV_PROJECT_ENVIRONMENT` (for example `.legion/temp/python/env-<lane>`): a shared environment's editable install can point at another worktree.
 
+Pytest uses `.legion/temp/pt` in each checkout, keeping test paths short and parallel worktrees separate.
+
 The gate defaults `UV_PROJECT_ENVIRONMENT` to an absolute path under `.legion/temp/python/` outside the plugin cache and `LEGION_TEST_PWSH` to the absolute pwsh path. To override them, use absolute paths such as `(Join-Path $PWD '.legion/temp/python/env')` and `(Get-Command pwsh).Source`.
 
 CI runs the unit gate on Windows, macOS and Linux for ordinary pull requests. The marked process tests and the installed-client suite run on all three systems after each merge to main. Both integration suites must pass on the release pull request's head commit.

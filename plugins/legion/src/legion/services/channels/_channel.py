@@ -15,20 +15,22 @@ from legion.core._home import (
     guardian_profile,
     guardians_lock,
     home_path,
+<<<<<<< HEAD
     link_refusal,
     owner_path_safe,
     resolve_directory,
     same_path,
+=======
+>>>>>>> main
     settings_path,
 )
-from legion.core._launch_record import launch_path, read_guardian_launch
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
     Channel,
     ChannelDescriptor,
     PersonalisationSettings,
-    placement,
+    resolve_worker,
 )
 from legion.core._validate import load_descriptors
 from legion.services.accounts._launchers import nonlocal_refusal
@@ -50,8 +52,9 @@ def require_agent(settings: PersonalisationSettings, account: str) -> Agent:
     matches = [agent for agent in settings.agents if agent.id == account]
     if not matches:
         raise ChannelError(f"unknown account '{account}'")
-    if placement(matches[0]) != "local":
-        raise ChannelError(nonlocal_refusal(matches[0]))
+    worker = resolve_worker(settings, matches[0].worker)
+    if worker.kind != "local":
+        raise ChannelError(nonlocal_refusal(matches[0], worker.alias))
     return matches[0]
 
 
@@ -152,6 +155,7 @@ def _reserve_teams_removal(home: Path, channel_id: str, claim: ExitStack) -> Non
     claim.callback(_bridge.release_pid_file, pid_file, os.getpid(), home)
 
 
+<<<<<<< HEAD
 def greeted(home: Path, channel_id: str, launch_id: str) -> str:
     with _settings_io.writer(home):
         settings = _settings_io.load(home)
@@ -180,6 +184,9 @@ def greeted(home: Path, channel_id: str, launch_id: str) -> str:
         return f"greeted: channel {channel_id}"
 
 
+=======
+# Reads files only and starts no CLI. A bot folder's token file is looked for, never opened.
+>>>>>>> main
 def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
     settings = _settings_io.load(home)
     descriptor = _descriptor(kind)

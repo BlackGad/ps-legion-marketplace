@@ -84,6 +84,10 @@ class NamedRun:
         return root
 
     def stage(self, commit: str, source: IO[bytes]) -> None:
+        self.stage_inputs(source)
+        self.checkout(commit)
+
+    def stage_inputs(self, source: IO[bytes]) -> None:
         root = self._path()
         root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
@@ -92,6 +96,12 @@ class NamedRun:
             raise RunRefusalError("run folder already exists") from None
         try:
             exchange.unpack_input(root, source, launch=True)
+        except (OSError, ValueError):
+            raise RunRefusalError("could not stage the run") from None
+
+    def checkout(self, commit: str) -> None:
+        root = self._directory()
+        try:
             stage_checkout(root, commit)
         except (OSError, ValueError, subprocess.CalledProcessError):
             raise RunRefusalError("could not stage the run") from None
@@ -361,6 +371,9 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         launch = _read_launch(root)
         admitted = _read(root, STAGED, 65).decode("ascii").strip()
         member = prepare(launch)
+    except RunRefusalError as error:
+        _seal(root, code=1, failure=str(error))
+        return
     except (OSError, ValueError):
         _seal(root, code=1, failure="could not prepare the member")
         return

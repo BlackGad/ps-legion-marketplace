@@ -14,10 +14,15 @@ from typing import Optional
 
 from legion.core import _stop_event
 from legion.core._home import legion_home, settings_path
-from legion.core._settings_io import SettingsError, missing_settings_message
-from legion.core._settings_models import Agent, PersonalisationSettings, placement
+from legion.core._settings_io import SettingsError, load_or_empty, missing_settings_message
+from legion.core._settings_models import (
+    Agent,
+    PersonalisationSettings,
+    ResolvedWorker,
+    UnknownWorkerError,
+    resolve_worker,
+)
 from legion.core._validate import read_text
-from legion.services import workers
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.limits._models import (
@@ -57,21 +62,25 @@ class AccountLimits(LimitSnapshot):
     running: int
 
 
-def configured_accounts(home: Optional[Path]) -> list[Agent]:
+def _configured_settings(home: Optional[Path]) -> PersonalisationSettings:
     home = legion_home(home)
     file = settings_path(home)
     if not file.is_file():
         raise LimitsError(missing_settings_message(file))
     try:
-        agents = PersonalisationSettings.model_validate_json(read_text(file)).agents
+        settings = PersonalisationSettings.model_validate_json(read_text(file))
     except (OSError, ValueError) as error:
         raise LimitsError("legion settings are not valid: " + str(error).splitlines()[0]) from None
     seen: set[str] = set()
-    for agent in agents:
+    for agent in settings.agents:
         if agent.id in seen:
             raise LimitsError(f"duplicate account id '{agent.id}' in legion settings")
         seen.add(agent.id)
-    return agents
+    return settings
+
+
+def configured_accounts(home: Optional[Path]) -> list[Agent]:
+    return _configured_settings(home).agents
 
 
 def limits(
@@ -79,14 +88,15 @@ def limits(
     accounts: Sequence[str],
     *,
     progress: Callable[[str], None] | None = None,
-    remote_probe: Callable[[str, Agent, float], Measurement] | None = None,
+    remote_probe: Callable[[ResolvedWorker, Agent, float], Measurement] | None = None,
 ) -> list[AccountLimits]:
     if isinstance(accounts, (str, bytes)):
         raise LimitsError("pass account ids as a list or tuple")
     if not accounts:
         raise LimitsError("name at least one account")
     home = legion_home(home)
-    agents = {agent.id: agent for agent in configured_accounts(home)}
+    settings = _configured_settings(home)
+    agents = {agent.id: agent for agent in settings.agents}
     # Validate the complete selection before contacting an account.
     selected = []
     for account in accounts:
@@ -101,14 +111,13 @@ def limits(
         if agent.id not in checked:
             if progress is not None:
                 progress(agent.id)
-            if placement(agent) == "ssh" and remote_probe is not None:
-                try:
-                    identity = workers.worker_identity(home, agent)
-                    checked[agent.id] = check_account(home, agent, guest_probe=partial(remote_probe, identity, agent), worker_identity=identity)
-                except (SettingsError, StopIteration):
-                    checked[agent.id] = _unknown("worker unreachable")
+            try:
+                worker = resolve_worker(settings, agent.worker)
+            except UnknownWorkerError:
+                checked[agent.id] = _unknown("worker unreachable")
             else:
-                checked[agent.id] = check_account(home, agent)
+                guest_probe = partial(remote_probe, worker, agent) if worker.identity is not None and remote_probe is not None else None
+                checked[agent.id] = check_account(home, agent, guest_probe=guest_probe, worker_identity=worker.identity, worker=worker)
         reading = checked[agent.id]
         reports.append(AccountLimits(account=agent.id, tool=agent.tool, running=running[agent.tool, agent.id], **reading.model_dump()))
     return reports
@@ -142,14 +151,20 @@ def check_account(
     model: str | None = None,
     guest_probe: Callable[[float], Measurement] | None = None,
     worker_identity: str | None = None,
+    worker: ResolvedWorker | None = None,
 ) -> LimitSnapshot:
     if agent.provider:
         return _foundry_snapshot()
-    destination = placement(agent)
+    if worker is None:
+        try:
+            worker = resolve_worker(load_or_empty(home, references=False), agent.worker)
+        except UnknownWorkerError:
+            return _unknown("worker unreachable")
+    destination = worker.kind
     if destination != "local" and guest_probe is None:
         # Only the caller that holds the container or the pipe can probe.
         return _unknown("worker unreachable" if destination == "ssh" else "container check unavailable")
-    if retry_deadline(home, agent) is not None:
+    if retry_deadline(home, agent, worker=worker) is not None:
         return _unknown("check throttled")
     deadline = time.monotonic() + PROBE_SECONDS
     try:

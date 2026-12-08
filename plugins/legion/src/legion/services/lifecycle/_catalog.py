@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from legion.core._http import HttpsError, get_bytes
 from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
-from legion.core._settings_models import CatalogTool, PluginManifest, ToolsCatalog
+from legion.core._settings_models import CatalogTool, ToolsCatalog
 
 
 class CatalogError(ValueError):
@@ -19,6 +19,7 @@ SOURCE_FORMS = "Choose a local checkout or a GitHub owner/repository for the mar
 TEAMS_SOURCE_UNCHECKED = "Could not check the Teams extra in the replacement marketplace. Check the marketplace registration and try again."
 
 
+<<<<<<< HEAD
 def stable_version(source: str) -> str:
     try:
         data = get_bytes(f"https://raw.githubusercontent.com/{source}/stable/plugins/legion/plugin.json", 10)
@@ -37,6 +38,8 @@ def marketplace_project(source: str, ref: str) -> str:
     raise CatalogError(TEAMS_SOURCE_UNCHECKED)
 
 
+=======
+>>>>>>> main
 def load_catalog(source: str | Path, ref: str) -> ToolsCatalog:
     if Path(source).is_dir():
         data = (Path(source) / "plugins/legion/tools.json").read_bytes()

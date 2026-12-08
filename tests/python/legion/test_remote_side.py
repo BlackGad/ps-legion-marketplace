@@ -1,5 +1,6 @@
 import io
 import json
+import runpy
 import shlex
 import shutil
 import stat
@@ -18,7 +19,7 @@ from legion.core import _home
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core import _lifetime
 from legion.services.runs._named_run import NamedRun, RunRefusalError
-from legion.services.workers import run
+from legion.services.workers import _remote, run
 
 if sys.platform == "win32":
     import _winapi
@@ -319,3 +320,54 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
     assert call("account-remove").strip() == b"removed"
     assert call("account-remove").startswith(b"skip: account remove ")
     assert folder.is_dir()
+
+    state = run("build-box", "state", PROTOCOL, identity, TOKEN, timeout=25)
+    assert (state.code, state.failure, state.out) == (0, None, b"absent\n")
+    unsealed = run("build-box", "result", PROTOCOL, identity, TOKEN, timeout=25)
+    assert (unsealed.code, unsealed.failure, unsealed.out.strip()) == (2, None, b"result is not sealed")
+
+    run_dir = home / ".legion/run/remote" / TOKEN
+    (run_dir / "result").mkdir(parents=True)
+    (run_dir / "progress.log").write_bytes(b"\xffline\r\n")
+    files = {"stdout.tail": b"\x00\xff\r\n", "result.json": b"{}"}
+    for name, content in files.items():
+        (run_dir / "result" / name).write_bytes(content)
+
+    assert run("build-box", "state", PROTOCOL, identity, TOKEN, timeout=25).out == b"finished\n"
+    assert run("build-box", "stop", PROTOCOL, identity, TOKEN, timeout=25).out == b"sealed\n"
+    progress = run("build-box", "progress", PROTOCOL, identity, TOKEN, timeout=25)
+    assert (progress.code, progress.failure, progress.out) == (0, None, b"skipped 0 bytes\n\xef\xbf\xbdline\r\n")
+    sealed = run("build-box", "result", PROTOCOL, identity, TOKEN, timeout=25)
+    assert (sealed.code, sealed.failure) == (0, None)
+    with tarfile.open(fileobj=io.BytesIO(sealed.out), mode="r|") as bundle:
+        extracted = {}
+        for item in bundle:
+            member = bundle.extractfile(item)
+            assert member is not None
+            extracted[item.name] = member.read()
+    assert extracted == files
+    assert run("build-box", "discard", PROTOCOL, identity, TOKEN, timeout=25).out == b"discarded\n"
+    assert run("build-box", "discard", PROTOCOL, identity, TOKEN, timeout=25).out == b"skip: worker run (already done)\n"
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_start_and_supervisor_recheck_the_stock_account(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch, stopped: bool) -> None:
+    root = worker_home / ".legion/run/remote" / TOKEN
+    (root / "repo").mkdir(parents=True)
+    (root / "brief.md").write_bytes(b"task")
+    (root / "launch.json").write_text('{"args":[],"stdin":false,"mode":"review","author":["Member","member@example.invalid"]}', encoding="utf-8")
+    (root / "staged").write_text("b" * 40, encoding="ascii")
+    refused = remote(worker_home, "start", identity, TOKEN, ACCOUNT)
+    assert (refused.exit_code, refused.stdout.strip()) == (2, "account is not a stock worker account in its own folder")
+    assert not (root / "started").exists()
+
+    if stopped:
+        (root / "stop").touch()
+    monkeypatch.setattr(sys, "argv", ["_remote.py", str(worker_home), TOKEN, ACCOUNT])
+    runpy.run_path(str(Path(_remote.__file__)), run_name="__main__")
+    manifest = json.loads((root / "result/result.json").read_text(encoding="utf-8"))
+    assert manifest["stopped"] is stopped
+    if stopped:
+        assert not (root / "result/stderr.tail").exists()
+    else:
+        assert (root / "result/stderr.tail").read_bytes() == b"account is not a stock worker account in its own folder\n"

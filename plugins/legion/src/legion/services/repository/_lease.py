@@ -73,13 +73,6 @@ def guard_write(repo: Path, *, codex_thread: str | None = None) -> Iterator[None
         yield
 
 
-def require_holder(repo: Path) -> Lease:
-    current = state(repo)
-    if current.state == "yours" and current.lease is not None:
-        return current.lease
-    raise LeaseError("Run self-update from the session holding the overseer lease")
-
-
 def take(repo: Path, home: Path) -> str:
     launch_id = _requesting_launch_id()
     if not launch_id:

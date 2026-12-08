@@ -37,14 +37,18 @@ from legion.core._launch_record import launch_path, read_guardian_launch
 from legion.core._stop_event import awake_launches
 from legion.core._settings_models import (
     REMOVED_SECURITY_LEVEL,
+<<<<<<< HEAD
     Channel,
+=======
+    Agent,
+>>>>>>> main
     ChannelDescriptor,
     PersonalisationSettings,
     Placement,
     ProjectSettings,
     ToolDescriptor,
-    placement,
-    ssh_alias,
+    UnknownWorkerError,
+    resolve_worker,
 )
 from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
 from legion.core._validate import (
@@ -187,7 +191,7 @@ def channel_token_warnings(home: Path, settings: PersonalisationSettings | None)
         if folder := _targets.default_folder(home, tool):
             config_dirs.setdefault(tool.id, []).append(folder)
     if settings is not None:
-        for agent in (agent for agent in settings.agents if placement(agent) == "local"):
+        for agent in (agent for agent in settings.agents if _targets.is_host_account(settings, agent)):
             config_dirs.setdefault(agent.tool, []).append(_targets.account_folder(home, agent))
     seen: set[str] = set()
     warnings = []
@@ -259,6 +263,7 @@ def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSetti
     return SettingsState(state=state, path=str(file), diagnostic=diagnostic), settings
 
 
+<<<<<<< HEAD
 def _guardian_status(home: Path, guardians: list[str]) -> tuple[list[GuardianStatus], dict[tuple[str, str], str]]:
     awake = {guardian: (repo, launch_id) for guardian, repo, launch_id in awake_launches(home)} if guardians else {}
     rows = []
@@ -273,6 +278,15 @@ def _guardian_status(home: Path, guardians: list[str]) -> tuple[list[GuardianSta
                 codex_channels[guardian, channel] = launch_id
         rows.append(GuardianStatus(id=guardian, awake_in=location, channel=channel))
     return rows, codex_channels
+=======
+def _account_placement(settings: PersonalisationSettings, agent: Agent) -> tuple[Placement, str | None]:
+    try:
+        worker = resolve_worker(settings, agent.worker)
+    except UnknownWorkerError as error:
+        # Status can still display accounts from settings whose SSH enrollment is missing.
+        return "ssh", error.alias
+    return worker.kind, worker.alias
+>>>>>>> main
 
 
 def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
@@ -288,13 +302,13 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     pin = load_catalog(DEFAULT_SOURCE, "release").wiki if knowledge else None
     if settings is not None:
         for agent in settings.agents:
-            destination = placement(agent)
+            destination, alias = _account_placement(settings, agent)
             if destination == "ssh":
-                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, worker=ssh_alias(agent)))
+                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, worker=alias))
                 continue
             if destination == "container":
                 try:
-                    folder = container_folder(home, agent, settings.agents)
+                    folder = container_folder(home, agent, settings)
                     ready = login_file_present(folder, agent)
                 except (SecurityError, OSError):
                     ready = False

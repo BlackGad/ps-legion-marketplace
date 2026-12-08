@@ -14,8 +14,6 @@ import pytest
 from cli_runner import run
 from fake_cli import write_shim
 from launcher_fakes import only_on_path
-from test_guardian_state import registration
-from test_hook import channel_receipt
 
 from legion.services.channels import _channel
 from legion.core import _validate
@@ -69,48 +67,6 @@ def add_words(target: str = "123", guardian: str = "keeper", *, channel_id: str 
 
 def saved_channels(home: Path) -> list[dict[str, Any]]:
     return json.loads(settings_path(home).read_text(encoding="utf-8"))["channels"]
-
-
-def arm_greeting(home: Path) -> None:
-    path = settings_path(home)
-    settings = json.loads(path.read_text(encoding="utf-8"))
-    settings["channels"] = [{"id": "chat", "kind": "telegram", "target": "1", "guardian": "keeper", "greet": True}]
-    path.write_text(json.dumps(settings), encoding="utf-8")
-
-
-def test_greeted_owner_clears_non_owner_keeps_repeat_skips(home: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    arm_greeting(home)
-    for guardian in ("other", "keeper"):
-        launch = channel_receipt(home, home, guardian, "chat")
-        registration(home, os.getpid(), launch, guardian, home)
-        monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-        monkeypatch.setenv("LEGION_HOME", str(home))
-        before = settings_path(home).read_bytes()
-        code = run(["channel", "greeted", "chat"])
-        output = capsys.readouterr()
-        if guardian == "other":
-            assert code == 1
-            assert "live launch" in output.err
-            assert settings_path(home).read_bytes() == before
-        else:
-            assert code == 0
-            assert output.out == "greeted: channel chat\n"
-            assert not saved_channels(home)[0].get("greet")
-    before = settings_path(home).read_bytes()
-    assert legion(home, "greeted", "chat") == 0
-    assert capsys.readouterr().out == "skip: greeted channel chat (already done)\n"
-    assert settings_path(home).read_bytes() == before
-
-
-def test_greeted_ignores_leftover_receipt_of_dead_launcher(home: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    arm_greeting(home)
-    launch = channel_receipt(home, home, "keeper", "chat")
-    registration(home, 2147483647, launch, "keeper", home)
-    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    before = settings_path(home).read_bytes()
-    assert legion(home, "greeted", "chat") == 1
-    assert "live launch" in capsys.readouterr().err
-    assert settings_path(home).read_bytes() == before
 
 
 def test_add_binds_a_guardian_and_a_repeat_skips(home: Path, capsys: pytest.CaptureFixture[str]) -> None:

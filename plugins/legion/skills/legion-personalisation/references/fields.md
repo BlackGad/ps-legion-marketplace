@@ -12,15 +12,19 @@ Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missin
 | `agents[].tool` | Tool discovery chooses account, Foundry and launch adapters. |
 | `agents[].configDir` | The account launch, Foundry adapters and root installer select the account folder. Use a concrete folder, never `default`. |
 | `agents[].command` | Optional. The account's own CLI program, set only when it is not the tool's stock command; `legion account add --command` stores it. Subscription accounts only. |
-| `agents[].worker` | Omitted for local, `container` for a dedicated container profile, or an enrolled SSH alias. Qualify colliding SSH aliases with `ssh:`. |
+| `agents[].worker` | Omit for local or set to `local`. Use `container` for a dedicated container profile or name an enrolled SSH alias. Qualify SSH aliases named `local` or `container` with `ssh:`. |
 | `agents[].provider.kind` | Foundry runner selects provider dispatch; only Foundry is implemented. |
 | `provider.endpoint` | Foundry adapters connect to the selected HTTPS host. |
 | `provider.default` | Foundry adapters select the default deployment. |
 | `provider.deployments[].name` | Foundry picker and adapters use wire deployment IDs. |
 | `provider.deployments[].model` | The model-mapping adapter maps model IDs. |
 | `provider.deployments[].alias` | The alias adapter maps supported aliases. |
+<<<<<<< HEAD
 | `channels[].id/kind/target/guardian` | Selects a kind and verified destination owned by a Guardian. Each Guardian can own one channel across all kinds. |
 | `channels[].greet` | Optional boolean. A move or give sets it to `true` when a greeting is due. The owning Guardian acknowledges it after sending the greeting. |
+=======
+| `channels[].id/kind/target/guardian` | Selects a kind and verified destination owned by a Guardian. Each Guardian can own one channel per kind. |
+>>>>>>> main
 
 Never save secrets. The validator enforces the required fields, unique lowercase ids, channel bindings, the default deployment and the HTTPS host; fix what it reports. Validate every edit with the bundled schema. Check the output and exit code.
 

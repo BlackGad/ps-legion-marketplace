@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass
 from typing import (
     Annotated,
     Literal,
@@ -138,20 +139,21 @@ REMOTE_TOOLS = ["claude", "codex"]
 Placement = Literal["local", "container", "ssh"]
 
 
-def _placement(worker: object) -> Placement:
-    if worker is None or worker == "local":
-        return "local"
-    return "container" if worker == "container" else "ssh"
+def parse_worker(selector: object) -> tuple[Placement, str | None]:
+    if selector is None or selector == "local":
+        return "local", None
+    if selector == "container":
+        return "container", None
+    return "ssh", selector.removeprefix("ssh:") if isinstance(selector, str) else None
 
 
 def placement(agent: "Agent") -> Placement:
-    return _placement(agent.worker)
+    # Destination checks only need the syntax of a validated account.
+    return parse_worker(agent.worker)[0]
 
 
 def ssh_alias(agent: "Agent") -> str | None:
-    if placement(agent) == "ssh" and agent.worker is not None:
-        return agent.worker.removeprefix("ssh:")
-    return None
+    return parse_worker(agent.worker)[1]
 
 
 def ssh_selector(alias: str) -> str:
@@ -193,12 +195,12 @@ class Agent(SettingsModel):
             account, tool, worker = data.get("id"), data.get("tool"), data.get("worker")
             if "guest" in data:
                 message = f"Remove guest from local account {account}."
-                if data["guest"] is not False or _placement(worker) != "local":
+                if data["guest"] is not False or parse_worker(worker)[0] != "local":
                     message = (
                         f"Account {account} uses the removed guest setting. Remove the old account record and re-add it with legion add {tool} --id {account} --worker container. Keep its folder."
                     )
                 raise PydanticCustomError("removed_setting", "{message}", {"message": message})
-            missing = _placement(worker) != "ssh" and "configDir" not in data
+            missing = parse_worker(worker)[0] != "ssh" and "configDir" not in data
         try:
             agent = handler(data)
         except ValidationError as error:
@@ -217,7 +219,7 @@ class Agent(SettingsModel):
 
     @model_validator(mode="after")
     def _placement_fields(self) -> Self:
-        destination = placement(self)
+        destination, _ = parse_worker(self.worker)
         if destination == "local":
             return self
         refused = _REMOTE_REFUSED if destination == "ssh" else _CONTAINER_REFUSED
@@ -235,7 +237,6 @@ class Channel(SettingsModel):
     kind: Name
     target: Text
     guardian: Name
-    greet: Optional[bool] = None
 
 
 class PersonalisationSettings(SettingsModel):
@@ -258,6 +259,30 @@ class PersonalisationSettings(SettingsModel):
                 message = f"Account {row.get('id')} used SSH worker {worker}. Set its worker to ssh:{worker} to keep that binding."
                 raise PydanticCustomError("reserved_worker", "{message}", {"message": message})
         return data
+
+
+@dataclass(frozen=True)
+class ResolvedWorker:
+    selector: str
+    kind: Placement
+    alias: str | None
+    identity: str | None
+
+
+class UnknownWorkerError(ValueError):
+    def __init__(self, alias: str) -> None:
+        self.alias = alias
+        super().__init__(f"unknown worker '{alias}'")
+
+
+def resolve_worker(settings: PersonalisationSettings, selector: str | None) -> ResolvedWorker:
+    kind, alias = parse_worker(selector)
+    if alias is None:
+        return ResolvedWorker(kind, kind, None, None)
+    for worker in settings.workers or ():
+        if worker.id == alias:
+            return ResolvedWorker(ssh_selector(alias), "ssh", alias, worker.identity)
+    raise UnknownWorkerError(alias)
 
 
 REMOVED_SECURITY_LEVEL = "Remove securityLevel from project.json. Choose where a member runs with its account's worker."
