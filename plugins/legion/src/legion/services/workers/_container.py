@@ -6,7 +6,6 @@ import stat
 import subprocess
 import sys
 import tomllib
-from functools import partial
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -263,7 +262,7 @@ def container_signin(home: Path, account_id: str) -> int:
     try:
         agent = _binding(home, account_id)
         folder = _login_folder(home, agent)
-        container = _contained.preflight(previous=partial(_journal.verified_image, home), report_build_output=False)
+        container = _contained.preflight(home=home, tool=agent.tool, signin=True)
         if _binding(home, account_id) != agent or not _home.same_path(_login_folder(home, agent), folder):
             raise SecurityError("The container account changed while preparing sign-in")
         _run_signin(container, agent, folder)

@@ -217,7 +217,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion remote setup <alias> [--yes]` | Check the SSH connection and enroll the worker with approval. |
 | `legion account signin <id>` | Open interactive sign-in using the saved placement. |
 | `legion container lock <name> [--build-secret NAME]... [--runtime-secret NAME]...` | Build or resolve and approve a [named container base](#named-container-base). Run it in an interactive owner terminal. The name `default` is reserved for Legion's own container. |
-| `legion container info [<name>]` | Reserved for inspecting a container environment. Currently unavailable. Omit the name or pass `default` to select Legion's own container. |
+| `legion container info [<name>]` | Show source paths, approval evidence, current local image IDs per tool and matching accounts. Omit the name or pass `default` to select Legion's own container. |
 | `legion remote remove <alias>` | Forget the enrollment after removing its accounts. |
 | `legion account add <tool> <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion account remove <id>` | Remove an account and keep its folder. |
@@ -414,7 +414,9 @@ Each build and review starts in a fresh container. Each run receives the admitte
 
 Each input transfer can be stopped. It fails after 30 seconds without read progress. After the last byte, the guest has 900 seconds to finish staging. For a run with attachments, `LEGION_INBOX` points to the read-only copies beside the checkout. The account folder is the sole host mount.
 
-The Dev Container startup command has a 60-second limit. Legion removes the stopped container after settling its result. The dedicated account folder mounted at `/member/account` persists across runs. If Docker cannot confirm removal, the dispatch keeps a cleanup obligation. Retry via `legion collect <id>` after the same engine is available. Update and uninstall require pending container cleanup to finish. The image can be reused if the packaged inputs and toolchain selection match and the tag on the same engine still points to the recorded image ID. Repeating a dispatch ID with the same inputs returns its receipt.
+The Dev Container startup command has a 60-second limit. Legion removes the stopped container after settling its result. The dedicated account folder mounted at `/member/account` persists across runs. If Docker cannot confirm removal, the dispatch keeps a cleanup obligation. Retry via `legion collect <id>` after the same engine is available. Update and uninstall require pending container cleanup to finish. Repeating a dispatch ID with the same inputs returns its receipt.
+
+Sign-in uses the default environment even for an account that selects a named environment. Legion prepares an image on the first sign-in or dispatch that needs it. It builds the base, then the selected tool's Dockerfile, then Legion's fixed Dockerfile. The tool layer installs the detected host version for Linux, or the latest version when the host tool is absent. Docker labels let Legion reuse the verified image by its full ID on the same engine. After a successful build, Legion asks Docker to remove older Legion images for the same tool and base family. Images with foreign tags are skipped, and Docker can retain images in use by stopped or running containers. `legion update` makes zero Docker calls.
 
 When the runner is interrupted or Docker cannot confirm a stop, the target and output paths stay reserved. Run `legion collect <id>` as the repository lease holder. Bring the recorded engine online if it is unreachable. Collection uses the saved spool if the transfer already finished. With the owner's approval, `legion collect <id> --abandon` gives up an indeterminate result. A later seal cannot revive an abandoned dispatch.
 
@@ -430,20 +432,22 @@ Repeat `--build-secret NAME` for each host variable the Dockerfile build may rea
 
 Progress goes to stderr. The result is `Locked <name>: source sha256:<hash>, base sha256:<id>.` with complete digests. An unchanged, locally verified approval gives `skip: lock <name> (already done)`. If the approved base is missing locally, rerun the lock command to rebuild or resolve it.
 
+Run `legion container info <name>` in the checkout to see the source, tool and fixed Dockerfile paths, the current and recorded source hashes, the approved base ID, and the matching accounts. `legion container info` and `legion container info default` show the packaged environment. The report ends with `locked`, `changed`, or `not locked`. It shows `not built` when there is no current image and `unavailable` when Docker evidence cannot be read. This command only reads the environment.
+
 #### Contained toolchain
 
-For project-specific tools, commit `Dockerfile.legion` at the repository root. Its first line is `FROM <image>@sha256:<64 lowercase hex digits>` with a literal image reference. The rest is an optional POSIX shell script. Legion accepts UTF-8 with LF or CRLF, refuses control characters other than tab and text direction override characters, and runs the script once as root inside the image build using `/bin/sh -e`. `FROM` is the sole Dockerfile instruction. The script can use files from the base and fetch packages over the build network. The build context contains Legion's files and the script. Install tools where the member can use them, since shell exports apply only to that build step.
+For project-specific tools, commit `Dockerfile.legion` at the repository root. Its first line is `FROM <image>@sha256:<64 lowercase hex digits>` with a literal image reference. The rest is an optional POSIX shell script. Legion accepts UTF-8 with LF or CRLF, refuses control characters other than tab and text direction override characters, and runs the script once as root inside the base build using `/bin/sh -e`. `FROM` is the sole Dockerfile instruction. The script can use files from the base and fetch packages over the build network. The base and each subsequent layer get their own build context. Install tools where the member can use them, since shell exports apply only to that build step.
 
 This illustrative .NET SDK recipe uses an Ubuntu Noble base. Replace `<digest>` with the reviewed manifest digest before committing. Check the prerequisites against the exact image you select. [Custom image qualification](../plugins/legion/skills/legion-repository/references/contained.md#qualify-a-custom-image)
 
 ```text
 FROM mcr.microsoft.com/dotnet/sdk:8.0-noble@sha256:<digest>
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates git nodejs npm python3 python3-venv passwd coreutils
+apt-get install -y --no-install-recommends ca-certificates git passwd coreutils
 rm -rf /var/lib/apt/lists/*
 ```
 
-The Linux base and script need to provide `/bin/sh`, CA roots, Git, Node.js 18 or newer and npm compatible with the coding CLIs, Python 3.12 or newer with venv and pip, `useradd`, GNU `timeout` at `/usr/bin/timeout`, and `/usr/bin/env`. Leave the name `member`, UID 1000 and `/home/member` available, since Legion refuses a base that already holds them. Legion empties `/opt/legion` and `/work` before it adds its own files. The image must support the coding CLIs on the local engine's architecture. Legion creates the member user, installs uv, Claude Code and Codex, and checks the required tools on the guest PATH (`/usr/local/bin:/usr/bin:/bin`). A failed build is refused with one fixed line; the build output goes to the Legion log, where a prerequisite failure names what the recipe needs to provide.
+The Linux base and script need glibc, Git, CA certificates, a POSIX shell, GNU timeout, useradd and a free UID 1000. Leave the name `member` and `/home/member` available. Legion empties `/opt/legion` and `/work` before it adds its own files. The image must support the selected coding CLI on the local engine's architecture. The tool layer installs that CLI, and the fixed layer creates the member user, installs uv and its managed Python, and verifies the tool version as member.
 
 1. Review the base and script, then land the recipe in the host repository checkout. The recipe must be a regular tracked file whose index and checkout match HEAD.
 2. From that checkout's root, run `legion lock-toolchain` yourself in a host terminal. Legion records approval for the committed bytes in your local Legion configuration. The command prints `locked: repository toolchain`, or `skip: repository toolchain (already done)` for the same lock. It leaves Docker alone. A separate clone or a moved checkout needs its own approval. Keep the Legion home outside the repository and its worktrees; a run is refused when the lock folder sits inside the target worktree or holds it.

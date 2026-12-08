@@ -46,8 +46,10 @@ class BaseEngine:
         self.platform = f"linux/{arch}"
         self.id = info[2]
 
-    def _run(self, *args: str, timeout: int = _contained.CHECK_SECONDS, env: dict[str, str] | None = None, stdin: IO[bytes] | None = None, cwd: Path | None = None) -> RunResult:
-        return _contained.run(_contained.docker_command(self.docker, self.endpoint, *args), timeout, env=self.env if env is None else env, stdin=stdin, cwd=cwd)
+    def _run(self, *args: str, timeout: int | None = None, env: dict[str, str] | None = None, stdin: IO[bytes] | None = None, cwd: Path | None = None) -> RunResult:
+        return _contained.run(
+            _contained.docker_command(self.docker, self.endpoint, *args), _contained.CHECK_SECONDS if timeout is None else timeout, env=self.env if env is None else env, stdin=stdin, cwd=cwd
+        )
 
     def require_same_engine(self) -> None:
         result = self._run("info", "--format", "{{.ID}}")

@@ -12,7 +12,6 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
-from functools import partial
 from pathlib import (
     Path,
     PurePosixPath,
@@ -585,7 +584,7 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
 def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contained.Container:
     recipe = approved_toolchain(request.repo, home, request.worktree)
     guest_account(home, agent, request.repo, request.worktree)
-    return _contained.preflight(recipe=recipe, previous=partial(_journal.verified_image, home))
+    return _contained.preflight(home=home, tool=agent.tool, recipe=recipe)
 
 
 def _worker_changed(worker: str) -> _RefusalError:

@@ -79,7 +79,7 @@ def test_lock_refusals_before_writes(owner_lock: OwnerLock, tmp_path: Path, monk
     elif restriction == "pipe":
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     elif restriction == "outside":
-        monkeypatch.chdir(tmp_path)
+        monkeypatch.chdir(tmp_path.anchor)
     elif restriction == "windows":
         (docker.state / "engine-os").write_text("windows", encoding="utf-8")
     else:

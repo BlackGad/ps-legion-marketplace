@@ -390,10 +390,14 @@ def _private_paths(path: Path) -> bool:
     return True
 
 
+def _lock_filename(home: Path, repo: Path, name: str) -> Path:
+    return _home.full_path(_home.container_locks(home) / repository_key(repo) / f"{name}.json")
+
+
 def lock_path(home: Path, repo: Path, name: str, *, worktree: Path | None = None) -> Path:
     _validate_name(name)
     try:
-        path = _home.full_path(_home.container_locks(home) / repository_key(repo) / f"{name}.json")
+        path = _lock_filename(home, repo, name)
         if not _private_paths(path):
             raise ValueError
         roots = (repo,) if worktree is None else (repo, worktree)
@@ -457,6 +461,116 @@ def verify_lock(home: Path, repo: Path, name: str, *, endpoint: str, engine_id: 
     if record is None or evidence != (record.source_kind, record.source_hash, record.endpoint, record.engine_id, record.platform, record.base_image_id):
         raise _relock(name)
     return record
+
+
+def _same_source(source: SourceSnapshot | None, record: LockRecord) -> bool:
+    return source is not None and (source.kind, source.source_hash) == (record.source_kind, record.source_hash)
+
+
+def _approved_image(engine: BaseEngine, record: LockRecord) -> dict[str, object] | None:
+    if (engine.endpoint, engine.id, engine.platform) != (record.endpoint, record.engine_id, record.platform):
+        return None
+    image = engine.inspect(record.base_image_id)
+    return image if image is not None and image["Id"] == record.base_image_id else None
+
+
+def locked_base(home: Path, repo: Path, name: str, engine: BaseEngine, *, worktree: Path | None = None) -> LockRecord:
+    try:
+        source = capture_source(repo, name, capture=False)
+        record = load_lock(home, repo, name, worktree=worktree)
+        image = _approved_image(engine, record) if record is not None and _same_source(source, record) else None
+    except MissingSourceError:
+        raise
+    except (ContainerEnvironmentError, _security.SecurityError):
+        raise _relock(name) from None
+    if record is None or image is None:
+        raise _relock(name)
+    check_final_env(image, record, lambda _: None)
+    return record
+
+
+def check_final_env(image: dict[str, object], record: LockRecord | None, progress: Callable[[str], None]) -> None:
+    names = (*record.build_secrets, *record.runtime_secrets) if record is not None else ()
+    _check_image_env(image, {key.upper() for key in names}, "Could not verify the Legion member image; check the base requirements.", progress)
+
+
+def _named_evidence(home: Path, folder: Path, name: str) -> tuple[Path, SourceSnapshot | None, LockRecord | None, str]:
+    try:
+        repo = _host_checkout(folder, name)
+    except ContainerEnvironmentError:
+        repo = _home.resolve_directory(folder)
+    path = source_directory(repo, name)
+    source = None
+    try:
+        source = capture_source(repo, name, capture=False)
+        path /= "Dockerfile" if source.kind == "dockerfile" else "image"
+    except ContainerEnvironmentError:
+        pass
+    try:
+        _lock_filename(home, repo, name).lstat()
+        record = load_lock(home, repo, name)
+    except FileNotFoundError:
+        return path, source, None, "not locked"
+    except (OSError, ContainerEnvironmentError):
+        return path, source, None, "changed"
+    if source is None and record is not None:
+        path /= "Dockerfile" if record.source_kind == "dockerfile" else "image"
+    return path, source, record, "changed" if record is not None else "not locked"
+
+
+def environment_info(home: Path, folder: Path, name: str) -> list[str]:
+    _validate_name(name)
+    settings = _settings_io.load_or_empty(home)
+    selector = "container" if name == "default" else f"container:{name}"
+    accounts = sorted(agent.id for agent in settings.agents if agent.worker == selector)
+    definition = _contained.DEFINITION
+    state = "not locked"
+    source_hash = None
+    record = None
+    base_id = None
+    base_text = "not built"
+    try:
+        engine = BaseEngine()
+    except _security.SecurityError:
+        engine = None
+        base_text = "unavailable"
+    if name == "default":
+        path = definition / "Dockerfile.base"
+        source_hash = _contained.base_definition_hash(definition)
+        if engine is not None:
+            try:
+                base_id = _contained.known_default_base(home, engine, source_hash)
+            except _security.SecurityError:
+                base_text = "unavailable"
+    else:
+        path, source, record, state = _named_evidence(home, folder, name)
+        source_hash = source.source_hash if source is not None else None
+        if record is not None and _same_source(source, record) and engine is not None:
+            try:
+                if _approved_image(engine, record) is not None:
+                    state = "locked"
+                    base_id = record.base_image_id
+            except _security.SecurityError:
+                base_text = "unavailable"
+    lines = [
+        f"Source: {path}",
+        *(f"{label} Dockerfile: {_contained.tool_dockerfile(tool)}" for tool, label in _contained.TOOLS.items()),
+        f"Fixed Dockerfile: {definition / 'Dockerfile'}",
+        f"Current source hash: {source_hash or 'unavailable'}",
+        f"Recorded source hash: {record.source_hash if record else 'none'}",
+        f"Recorded base ID: {record.base_image_id if record else 'none'}",
+        f"Local base ID: {base_id or base_text}",
+    ]
+    for tool, label in _contained.TOOLS.items():
+        result = "not built" if engine is not None else "unavailable"
+        if engine is not None and source_hash is not None and (name == "default" or state == "locked"):
+            try:
+                named_id = base_id if record is not None else None
+                result = _contained.current_image_id(home, engine, tool, named_id or source_hash, base_id=named_id, record=record) or "not built"
+            except (OSError, ContainerEnvironmentError, _security.SecurityError):
+                result = "unavailable"
+        lines.append(f"{label} image: {result}")
+    return [*lines, f"Accounts: {', '.join(accounts) or 'none'}", f"Container {name}: {state}."]
 
 
 def _source_for_lock(repo: Path, name: str, progress: Callable[[str], None]) -> SourceSnapshot:

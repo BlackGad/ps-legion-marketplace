@@ -67,7 +67,7 @@ A limit snapshot has `state` (`current` or `unknown`), `observed_at` (check time
 | `legion remote remove <alias>` | Removes the local enrollment once its accounts are removed. |
 | `legion account signin <id>` | Opens interactive sign-in using the saved placement. |
 | `legion container lock <name> [--build-secret NAME]... [--runtime-secret NAME]...` | Owner-only approval of a named base from an interactive terminal in the host repository. The name `default` is reserved. |
-| `legion container info [<name>]` | Reserved for inspecting a container environment. Currently unavailable. Omit the name or pass `default` to select Legion's own container. |
+| `legion container info [<name>]` | Read source paths, approval evidence, current full image IDs by tool and matching accounts. Omit the name or pass `default` for the same packaged environment. |
 | `legion account add <tool> [<id>] [--remote <alias>] [--container <name>] [--yes]` | Previews and applies account-scoped setup. First-use SSH enrollment and missing container prerequisites appear in the same plan. An occupied container folder yields a single retry command with the selected home and environment and no ID. |
 | `legion collect <id> [--abandon]` | Requires the dispatch repository's lease. Exit 0 settled or abandoned, 1 refused, 4 placement unreachable or Docker stop unconfirmed, 5 still active. Codex CLI uses `CODEX_THREAD_ID`. Ask the owner before abandoning. Recorded abandonment releases the reservations and forgoes later results, even if placement cleanup is unconfirmed. |
 | `legion progress <id>` | Reads the available tail of a dispatched member's output. |
@@ -150,6 +150,8 @@ For example, add `"attachments": ["/home/owner/inputs/sample.csv"]` inside the `
 For a write-ahead retry, save the exact arguments in ignored local scratch and record the scratch reference in the handoff.
 
 Contained builds, reviews and resumes check the owner lock against the host checkout before contacting Docker. The review commit or lane worktree can contain a proposed `Dockerfile.legion` while admission still uses the host checkout's selection. Missing approval or a mismatch returns the [documented refusal](docs/reference.md#contained-toolchain) before Docker or reservation.
+
+Container sign-in and dispatch share first-use image preparation. Sign-in selects the default base from any directory. The selected tool version follows the host install, or resolves to the latest version on a cold need when the host tool is absent. Docker labels identify the verified derivative on subsequent calls. The runtime uses its full image ID. `legion update` makes zero Docker calls.
 
 The owner approves a named base through `container lock`. It writes the source hash, full base image ID, engine, platform and grant names under the effective home's `.legion/configuration/containers/<repo-key>/<name>.json`. Lock is a CLI-only owner operation. Follow the [owner-only approval rule](plugins/legion/skills/legion-repository/references/contained.md).
 
