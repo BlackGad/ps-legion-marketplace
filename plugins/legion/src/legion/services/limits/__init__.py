@@ -225,7 +225,7 @@ def report_lines(reports: list[AccountLimits]) -> list[str]:
             window = f"{row.limit_id}/{row.window}" if row.limit_id else row.window
             rows.append([item.account, item.tool, str(item.running), window, *row_display(item, row)])
     if not rows:
-        return ["No accounts yet; run legion add."]
+        return ["No accounts yet; run legion account add."]
     return table_lines(rows)
 
 

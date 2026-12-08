@@ -15,7 +15,10 @@ from legion.core._settings_models import (
     PersonalisationSettings,
     ProjectSettings,
     ToolDescriptor,
+    container_name,
+    parse_worker,
     placement,
+    resolve_worker,
     ssh_alias,
 )
 from legion.core._validate import validate_text
@@ -240,6 +243,7 @@ def test_settings_without_workers_stay_without_them() -> None:
         (LOCAL_ACCOUNT, "local", None),
         (LOCAL_ACCOUNT | {"worker": "local"}, "local", None),
         (LOCAL_ACCOUNT | {"worker": "container"}, "container", None),
+        (LOCAL_ACCOUNT | {"worker": "container:analysis"}, "container", None),
         (REMOTE_ACCOUNT, "ssh", "build-box"),
         (REMOTE_ACCOUNT | {"worker": "ssh:container"}, "ssh", "container"),
         (REMOTE_ACCOUNT | {"worker": "ssh:local"}, "ssh", "local"),
@@ -251,6 +255,21 @@ def test_account_placement_records_match_the_schema(account: dict[str, JsonValue
     assert (placement(settings.agents[0]), ssh_alias(settings.agents[0])) == (destination, alias)
     assert schema_problems(data) == 0
     assert validate_text("personalisation", json.dumps(data)) == []
+
+
+@pytest.mark.parametrize(("selector", "name"), [("container", None), ("container:analysis", "analysis")])
+def test_container_selector_is_preserved_without_an_ssh_alias(selector: str, name: str | None) -> None:
+    settings = PersonalisationSettings.model_validate(personalisation([LOCAL_ACCOUNT | {"worker": selector}]))
+    assert parse_worker(selector) == ("container", None)
+    resolved = resolve_worker(settings, settings.agents[0].worker)
+    assert (resolved.kind, resolved.alias, resolved.identity, resolved.selector) == ("container", None, None, selector)
+    assert container_name(resolved.selector) == name
+
+
+@pytest.mark.parametrize("selector", ["container:", "container:Bad_Name", "container:-analysis", "ssh:container"])
+def test_container_name_requires_a_valid_container_suffix(selector: str) -> None:
+    assert container_name(selector) is None
+    assert parse_worker(selector)[0] == "ssh"
 
 
 @pytest.mark.parametrize("alias", ["container", "local"])
@@ -271,7 +290,7 @@ def test_guest_is_rejected_by_presence_with_account_specific_guidance(value: boo
     expected = (
         "Remove guest from local account claude-a."
         if value is False
-        else "Account claude-a uses the removed guest setting. Remove the old account record and re-add it with legion add claude --id claude-a --worker container. Keep its folder."
+        else "Account claude-a uses the removed guest setting. Remove the old account record and re-add it with legion account add claude claude-a --container default. Keep its folder."
     )
     assert issues == [expected]
     assert schema_problems(data) > 0
@@ -292,6 +311,7 @@ def test_project_security_level_is_rejected_by_presence(value: str | bool | None
         (REMOTE_ACCOUNT | {"provider": FOUNDRY_PROVIDER}, "agents.0: Value error, an account on a worker does not allow provider"),
         ({"id": "claude-a", "tool": "claude"}, "agents.0.configDir: Field required"),
         (REMOTE_ACCOUNT | {"worker": "container"}, "agents.0.configDir: Field required"),
+        (REMOTE_ACCOUNT | {"worker": "container:analysis"}, "agents.0.configDir: Field required"),
         (LOCAL_ACCOUNT | {"worker": "container", "provider": FOUNDRY_PROVIDER}, "agents.0: Value error, an account on a container does not allow provider"),
         (LOCAL_ACCOUNT | {"worker": "container", "command": "wrapper"}, "agents.0: Value error, an account on a container does not allow command"),
         (LOCAL_ACCOUNT | {"worker": "container", "tool": "copilot"}, "agents.0: Value error, tool 'copilot' does not run in a container"),

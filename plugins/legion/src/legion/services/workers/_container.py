@@ -22,6 +22,7 @@ from legion.services.dispatch._contained_engine import AccountMount, GUEST_ACCOU
 from legion.services.dispatch._security import SecurityError
 from legion.services.installation._tool_install import current_platform
 from legion.services.workers._setup import signin_command
+from legion.core._settings_models import container_name
 
 _INSTALL_SECONDS = 600
 _MEMBER_UID = 1000  # Fixed by containment/check.sh.
@@ -202,14 +203,15 @@ def _binding(home: Path, account_id: str) -> Agent:
     settings = _settings_io.load_or_empty(home)
     agent = next((row for row in settings.agents if row.id == account_id), None)
     if agent is None:
-        raise SecurityError(f"No account named '{account_id}'; add the account on worker container first")
+        raise SecurityError(f"No account named '{account_id}'; add a container account first")
     return agent
 
 
 def _login_folder(home: Path, agent: Agent) -> Path:
     folder = _profile_folder(home, agent, _settings_io.load(home))
     if not folder.is_dir():
-        raise SecurityError(f"The account folder is missing; run legion add {agent.tool} --id {agent.id} --worker container")
+        name = container_name(agent.worker) or "default"
+        raise SecurityError(f"The account folder is missing; run legion account add {agent.tool} {agent.id} --container {name}")
     if _home.is_reparse(folder / _security.LOGIN_FILES[agent.tool]):
         raise SecurityError("The login file is linked; move the link out of the account folder")
     if agent.tool == "codex":
@@ -278,5 +280,5 @@ def container_signin(home: Path, account_id: str) -> int:
 
 
 def _signin_failed(home: Path, account_id: str, detail: str) -> int:
-    print(f"{detail}. Retry with {signin_command(home, 'container', account_id)}", file=sys.stderr)
+    print(f"{detail}. Retry with {signin_command(home, account_id)}", file=sys.stderr)
     return 1

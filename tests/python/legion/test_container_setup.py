@@ -60,8 +60,19 @@ def test_signin_leaves_nonempty_config_for_owner(tmp_path: Path, capsys: pytest.
     assert _container.container_signin(tmp_path, agent.id) == 1
     error = capsys.readouterr().err
     assert 'cli_auth_credentials_store = "file"' in error
-    assert f"worker signin container --account {agent.id}" in error
+    assert f"account signin {agent.id}" in error
     assert config.read_bytes() == contents
+
+
+def test_signin_with_a_missing_named_profile_keeps_the_environment_in_the_retry(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    agent = account(tmp_path).model_copy(update={"worker": "container:analysis"})
+    bind(tmp_path, agent)
+
+    assert _container.container_signin(tmp_path, agent.id) == 1
+
+    error = capsys.readouterr().err
+    assert f"legion account add codex {agent.id} --container analysis" in error
+    assert f"account signin {agent.id}" in error
 
 
 @pytest.mark.parametrize("contents", ['cli_auth_credentials_store = "keyring"\n', "credential_setting_must_not_be_printed = \n"])
@@ -148,7 +159,7 @@ def test_signin_checks_the_login_metadata_and_reports_a_retry(tmp_path: Path, mo
     else:
         assert "legion --home " in output.err
         assert str(tmp_path) in output.err
-        assert f"worker signin container --account {agent.id}" in output.err
+        assert f"account signin {agent.id}" in output.err
 
 
 @pytest.mark.parametrize(

@@ -216,7 +216,7 @@ def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSetti
             state = "invalid"
             if _has_removed_setting(error):
                 diagnostic = (
-                    "Remove guest from local account records in personalisation.json. For a former container account, remove its record, keep its folder, and re-add it with --worker container."
+                    "Remove guest from local account records in personalisation.json. For a former container account, remove its record, keep its folder, and re-add it with --container default."
                 )
             else:
                 issues = validate_text("personalisation", text, references=False)

@@ -1,6 +1,7 @@
 import io
 import math
 import os
+import re
 import sys
 import tempfile
 from collections.abc import Callable
@@ -371,7 +372,7 @@ def limits(context: click.Context, accounts: tuple[str, ...], as_json: bool) -> 
         if not accounts and not as_json:
             accounts = tuple(agent.id for agent in configured_accounts(context.obj))
             if not accounts:
-                click.echo("No accounts yet; run legion add.")
+                click.echo("No accounts yet; run legion account add.")
                 return
 
         def progress(account: str) -> None:
@@ -703,7 +704,7 @@ def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...]) 
     _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts)))
 
 
-@main.group(help="Configure, rename or remove accounts")
+@main.group(help="Add, sign in to, rename or remove accounts")
 def account() -> None:
     pass
 
@@ -718,18 +719,6 @@ def _report_account(context: click.Context, change: Callable[[], list[str]]) -> 
 
 
 _account_id_option = click.option("--id", "account_id", required=True, help="the account id")
-_account_tool_option = click.option("--tool", "tool_id", required=True, help="the tool, such as claude, codex or copilot")
-
-
-@account.command("add", help="Repair an existing subscription account or set its CLI program.")
-@_account_id_option
-@_account_tool_option
-@click.option("--command", help="the account's own CLI program, when it is not the tool's stock command")
-@click.pass_context
-def account_add(context: click.Context, account_id: str, tool_id: str, command: str | None) -> None:
-    from legion.services.accounts import _accounts
-
-    _report_account(context, lambda: _accounts.configure_subscription(_home.legion_home(context.obj), account_id, tool_id, command))
 
 
 @account.command("models", help="Show or change a Foundry account's deployments")
@@ -757,48 +746,96 @@ def setup(context: click.Context, yes: bool, knowledge: Optional[bool]) -> None:
     _run_lifecycle(context, "setup", yes, knowledge=knowledge)
 
 
-@main.group(help="Set up and manage SSH workers")
-def worker() -> None:
+@main.group(help="Manage SSH connections for accounts")
+def remote() -> None:
     pass
 
 
-@worker.command("setup", help="Check and enroll an SSH worker")
-@click.argument("worker_id")
-@click.option("--yes", is_flag=True, help="Apply the worker setup plan.")
+@remote.command("setup", help="Check and enroll an SSH alias")
+@click.argument("alias")
+@click.option("--yes", is_flag=True, help="Apply the remote setup plan.")
 @click.pass_context
-def worker_setup(context: click.Context, worker_id: str, yes: bool) -> None:
+def remote_setup(context: click.Context, alias: str, yes: bool) -> None:
     from legion.services.workers import _setup
 
-    _report_worker(context, lambda: _setup.setup(_home.legion_home(context.obj), worker_id, yes))
+    _report_worker(context, lambda: _setup.setup(_home.legion_home(context.obj), alias, yes))
 
 
-@worker.command("remove", help="Remove an SSH worker from local settings")
-@click.argument("worker_id")
+@remote.command("remove", help="Remove an SSH enrollment from local settings")
+@click.argument("alias")
 @click.pass_context
-def worker_remove(context: click.Context, worker_id: str) -> None:
+def remote_remove(context: click.Context, alias: str) -> None:
     from legion.services.workers import _setup
 
-    _report_worker(context, lambda: _setup.remove(_home.legion_home(context.obj), worker_id))
+    _report_worker(context, lambda: _setup.remove(_home.legion_home(context.obj), alias))
 
 
-@worker.command("signin", help="Open an interactive sign-in for a worker account")
-@click.argument("worker_id")
-@click.option("--account", required=True)
+@account.command("signin", help="Open interactive sign-in for an account")
+@click.argument("account_id", metavar="ID")
 @click.pass_context
-def worker_signin(context: click.Context, worker_id: str, account: str) -> None:
-    from legion.services.workers import _container, _setup
-    from legion.services.dispatch._security import SecurityError
+def account_signin(context: click.Context, account_id: str) -> None:
+    from legion.core import _settings_io
+    from legion.core._settings_models import placement
+    from legion.services.accounts._accounts import AccountError
+    from legion.services.accounts._launch import run_account_result
+    from legion.services.accounts._launchers import LauncherError
+    from legion.services.workers import WorkerError, _container, _setup
 
-    def signin() -> list[str]:
-        home = _home.legion_home(context.obj)
-        if worker_id == "container":
-            try:
-                context.exit(_container.container_signin(home, account))
-            except SecurityError as error:
-                raise click.ClickException(str(error)) from None
-        context.exit(_setup.signin(home, worker_id, account))
+    home = _home.legion_home(context.obj)
+    try:
+        agent = next((row for row in _settings_io.load(home).agents if row.id == account_id), None)
+        if agent is None:
+            raise AccountError(f"unknown account '{account_id}'")
+        destination = placement(agent)
+        if destination == "container":
+            context.exit(_container.container_signin(home, account_id))
+        if destination == "ssh":
+            context.exit(_setup.signin(home, account_id))
+        result = run_account_result(agent, [], home)
+        code = 0 if result.stop_reason else result.code
+        if code:
+            click.echo(f"Retry: {_setup.signin_command(home, account_id)}", err=True)
+        context.exit(code)
+    except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
+        click.echo(" ".join(str(error).split()), err=True)
+        context.exit(1)
 
-    _report_worker(context, signin)
+
+@main.group(help="Manage container environments")
+def container() -> None:
+    pass
+
+
+def _check_container_name(context: click.Context, name: str) -> None:
+    from legion.core._settings_models import NAME_PATTERN
+
+    if not re.fullmatch(NAME_PATTERN, name):
+        click.echo("Use a lowercase container name starting with a letter.", err=True)
+        context.exit(1)
+
+
+@container.command("lock", help="Approve a named container environment")
+@click.argument("name")
+@click.option("--build-secret", multiple=True, expose_value=False)
+@click.option("--runtime-secret", multiple=True, expose_value=False)
+@click.pass_context
+def container_lock(context: click.Context, name: str) -> None:
+    _check_container_name(context, name)
+    if name == "default":
+        click.echo("default is Legion's own container; choose another name.", err=True)
+        context.exit(1)
+    click.echo("Container lock is not available yet.", err=True)
+    context.exit(1)
+
+
+@container.command("info", help="Show a container environment. Omit NAME or use default to select Legion's own container.")
+@click.argument("name", required=False)
+@click.pass_context
+def container_info(context: click.Context, name: str | None) -> None:
+    if name is not None:
+        _check_container_name(context, name)
+    click.echo("Container info is not available yet.", err=True)
+    context.exit(1)
 
 
 def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> None:
@@ -808,11 +845,12 @@ def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> N
     _report_lines(context, change, (WorkerError, SettingsError, ValueError, OSError))
 
 
-@main.command("add", help="Add a new claude, codex or copilot account")
+@account.command("add", help="Add a new claude, codex or copilot account. Omit placement options for a local account.")
 @click.argument("tool")
 @click.option("--yes", is_flag=True, help="Apply without asking.")
-@click.option("--id", "account_id", help="Choose an account id.")
-@click.option("--worker", "worker_id", help="Choose local (default), container, or an SSH alias.")
+@click.argument("account_id", required=False, metavar="[ID]")
+@click.option("--remote", metavar="ALIAS", help="Use this SSH alias.")
+@click.option("--container", "container_name", metavar="NAME", help="Use a named container environment. Pass default to use Legion's own container.")
 @click.option("--source", hidden=True, help="where the plugin installer takes legion from")
 @click.option("--approval", hidden=True, help="Apply a specific preview.")
 @click.option("--provider", type=click.Choice(["foundry"]))
@@ -823,12 +861,13 @@ def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> N
 @click.option("--standard", is_flag=True)
 @click.option("--list", "list_only", is_flag=True)
 @click.pass_context
-def add(
+def account_add(
     context: click.Context,
     tool: str,
     yes: bool,
     account_id: str | None,
-    worker_id: str | None,
+    remote: str | None,
+    container_name: str | None,
     source: str | None,
     approval: str | None,
     provider: str | None,
@@ -839,9 +878,22 @@ def add(
     standard: bool,
     list_only: bool,
 ) -> None:
+    from legion.core._settings_models import NAME_PATTERN
+
+    if remote is not None and container_name is not None:
+        click.echo("Choose either --remote or --container.", err=True)
+        context.exit(1)
+    worker_id = "local"
+    if remote is not None:
+        if not re.fullmatch(NAME_PATTERN, remote):
+            click.echo("Use a lowercase SSH alias starting with a letter.", err=True)
+            context.exit(1)
+        worker_id = f"ssh:{remote}"
+    elif container_name is not None:
+        _check_container_name(context, container_name)
+        worker_id = "container" if container_name == "default" else f"container:{container_name}"
     if standard and (aliases or default_model):
         raise click.UsageError("--standard cannot be combined with --alias or --default")
-    worker_id = worker_id or "local"
     if worker_id != "local" and (provider is not None or endpoint or deployments or default_model or aliases or standard or list_only or source is not None):
         raise click.UsageError("Foundry and installer options require a local account")
     if provider is None:
@@ -1006,8 +1058,8 @@ def run_command(context: click.Context, account: str, arguments: tuple[str, ...]
 
 
 @account.command("rename", help="Give an account a new id; its folder stays")
-@_account_id_option
-@click.option("--new-id", required=True, help="the new account id")
+@click.argument("account_id", metavar="ID")
+@click.argument("new_id")
 @click.pass_context
 def account_rename(context: click.Context, account_id: str, new_id: str) -> None:
     from legion.services.accounts import _accounts
@@ -1015,10 +1067,10 @@ def account_rename(context: click.Context, account_id: str, new_id: str) -> None
     _report_account(context, lambda: _accounts.rename(_home.legion_home(context.obj), account_id, new_id))
 
 
-@main.command("remove", help="Remove an account (its folder is kept)")
-@_account_id_option
+@account.command("remove", help="Remove an account (its folder is kept)")
+@click.argument("account_id", metavar="ID")
 @click.pass_context
-def remove(context: click.Context, account_id: str) -> None:
+def account_remove(context: click.Context, account_id: str) -> None:
     from legion.services.accounts import _remove
 
     _report_account(context, lambda: _remove.remove(_home.legion_home(context.obj), account_id))

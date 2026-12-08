@@ -45,7 +45,6 @@ from legion.core._settings_models import (
     Placement,
     ResolvedWorker,
     resolve_worker,
-    ssh_selector,
 )
 from legion.services import workers
 from legion.core._session_id import valid_session_id
@@ -590,9 +589,7 @@ def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contain
 
 
 def _worker_changed(worker: str) -> _RefusalError:
-    return _RefusalError(
-        f"worker {worker} now reaches a different machine or login; settle its runs, then legion worker remove {ssh_selector(worker)} and set it up again. Dispatch again when it is fixed."
-    )
+    return _RefusalError(f"worker {worker} now reaches a different machine or login; settle its runs, then legion remote remove {worker} and set it up again. Dispatch again when it is fixed.")
 
 
 def _remote_reply(worker: str, verb: str, *operands: str, deadline: float) -> dict[str, object]:
@@ -645,7 +642,7 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, token: str) -> _
         raise _RefusalError(f"worker {worker}: invalid hello reply. Dispatch again when it is fixed.")
     account = _remote_reply(worker, "account", identity, agent.id, deadline=deadline)
     if account.get("state") != "ok" or account.get("tool") != agent.tool:
-        raise _RefusalError(f"account {agent.id} on {worker} is not ready; run legion add {agent.tool} --id {agent.id} --worker {ssh_selector(worker)}.")
+        raise _RefusalError(f"account {agent.id} on {worker} is not ready; run legion account add {agent.tool} {agent.id} --remote {worker}.")
     return _RemoteRun(run_layout(path, token), identity, root)
 
 
