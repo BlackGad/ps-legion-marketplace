@@ -8,11 +8,13 @@ import signal
 import subprocess
 import sys
 import sysconfig
+import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from ctypes import wintypes
 from pathlib import Path
+from threading import Thread
 from typing import Iterator, Optional
 
 from pydantic import BaseModel, ConfigDict
@@ -89,18 +91,54 @@ def run_foreground(command: str, arguments: Sequence[str]) -> int:
     return subprocess.run(_native_command(command, arguments), stdin=subprocess.DEVNULL, check=False).returncode
 
 
-def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str] | None, cwd: Path | None, live: bool) -> subprocess.Popen[bytes]:
+def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str] | None, cwd: Path | None, live: bool, bounded: bool) -> subprocess.Popen[bytes]:
     return subprocess.Popen(
         _native_command(command, arguments),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT if live else subprocess.PIPE,
+        stderr=subprocess.DEVNULL if bounded else (subprocess.STDOUT if live else subprocess.PIPE),
+        bufsize=0 if bounded else -1,
         env=env,
         cwd=cwd,
         start_new_session=sys.platform != "win32",
         # Suspended until it is in the job, so no process it starts can escape the timeout.
         creationflags=hidden_creation_flags() | (_CREATE_SUSPENDED if sys.platform == "win32" else 0),
     )
+
+
+def _bounded_stdout(process: subprocess.Popen[bytes], job: int | None, limit: int, timeout: float | None) -> RunResult:
+    if timeout is None or limit < 1:
+        raise ValueError("Bounded stdout requires a timeout and a positive byte limit")
+    assert process.stdout is not None
+    stream = process.stdout
+    output = bytearray()
+
+    def read() -> None:
+        try:
+            while len(output) <= limit and (chunk := stream.read(limit + 1 - len(output))):
+                output.extend(chunk)
+        except OSError:
+            output.clear()
+
+    deadline = time.monotonic() + timeout
+    reader = Thread(target=read, daemon=True)
+    reader.start()
+    try:
+        reader.join(timeout)
+        if not reader.is_alive() and len(output) <= limit:
+            code = process.wait(timeout=max(0, deadline - time.monotonic()))
+            return RunResult(exit_code=code, output=_text(bytes(output)), error="", timed_out=False)
+        timed_out = reader.is_alive()
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    finally:
+        if len(output) > limit or process.poll() is None or reader.is_alive():
+            _kill_tree(process, job)
+            process.wait()
+        stream.close()
+    if timed_out and _command_limit.get() is not None:
+        raise CommandTimeoutError("Child command timed out")
+    return RunResult(exit_code=-1, output="", error="", timed_out=timed_out)
 
 
 # Return exit code -1 and timed_out when the timeout kills the process tree.
@@ -113,6 +151,7 @@ def run_command(
     cwd: Optional[Path] = None,
     *,
     progress: Callable[[str], None] | None = None,
+    stdout_limit: int | None = None,
 ) -> RunResult:
     limit = _command_limit.get()
     if limit is not None:
@@ -120,7 +159,8 @@ def run_command(
         progress = None
     if progress is not None and timeout is not None:
         raise ValueError("Live output requires a command without a timeout")
-    process = _start_command(command, arguments, env, cwd, progress is not None)
+    # Small probes can cap stdout and discard stderr instead of capturing unbounded diagnostics.
+    process = _start_command(command, arguments, env, cwd, progress is not None, stdout_limit is not None)
     job = None
     if sys.platform == "win32":
         try:
@@ -130,6 +170,8 @@ def run_command(
             process.communicate()
             raise
     try:
+        if stdout_limit is not None:
+            return _bounded_stdout(process, job, stdout_limit, timeout)
         if progress is not None:
             assert process.stdout is not None
             with process.stdout:

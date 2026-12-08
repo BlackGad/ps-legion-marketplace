@@ -1,0 +1,6 @@
+# Requires glibc Linux, Git, CA certificates, a POSIX shell, GNU timeout, useradd and a free UID 1000.
+FROM ubuntu:24.04@sha256:7c06e91f61fa88c08cc74f7e1b7c69ae24910d745357e0dfe1d2c0322aaf20f9
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates coreutils git passwd \
+    && rm -rf /var/lib/apt/lists/*
+RUN if id ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi

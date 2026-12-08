@@ -215,7 +215,8 @@ def check_devcontainer(program: Path) -> None:
 
 
 def _image_inputs(definition: Path, recipe: ToolchainRecipe | None) -> tuple[str, dict[str, bytes]]:
-    files = {name: (definition / name).read_bytes() for name in ("Dockerfile", RECIPE, "devcontainer.json", "guest.py", "check.sh")}
+    files = {name: (definition / name).read_bytes() for name in (RECIPE, "devcontainer.json", "guest.py", "check.sh")}
+    files["Dockerfile"] = (definition / "Dockerfile.stock").read_bytes()
     files["plugin.json"] = (PLUGIN_ROOT / "plugin.json").read_bytes()
     for name, folder in (("skills", PLUGIN_ROOT / "skills"), ("hooks", PLUGIN_ROOT / "hooks"), ("legion", PACKAGE)):
         for path in sorted(folder.rglob("*")):
