@@ -63,6 +63,8 @@ def bot_folder_line(channel_id: str, ready: bool, setup: str) -> str:
 def add(home: Path, channel_id: str, kind: str, target: str, guardian: str) -> str:
     if not re.fullmatch(NAME_PATTERN, channel_id):
         raise ChannelError(f"id '{channel_id}' must match ^{NAME_PATTERN}$")
+    if kind == "teams":
+        raise ChannelError(f"Pair Teams with legion --pair {channel_id} --kind teams")
     path = settings_path(home)
     if not path.is_file():
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
@@ -94,13 +96,13 @@ def remove(home: Path, channel_id: str, *, warn: Callable[[str], None] = print) 
         with FileLock(lock), _settings_io.writer(home):
             settings = _settings_io.load_unchecked(home)
             rows = [channel for channel in settings.channels if channel.id == channel_id]
-            if not rows:
+            if not rows and not _has_teams_pairing_state(home, channel_id):
                 return f"skip: channel remove {channel_id} (already done)"
             awake = dict(_stop_event.awake_guardians(home))
             for row in rows:
                 if row.guardian in awake:
                     raise ChannelError(f"Guardian {row.guardian} is awake in {awake[row.guardian]}; close that session first")
-            if all(row.kind != "teams" for row in rows):
+            if rows and all(row.kind != "teams" for row in rows):
                 _remove_rows(home, settings, channel_id)
                 return f"removed: channel {channel_id}"
             _reserve_teams_removal(home, channel_id, claim)
@@ -109,7 +111,9 @@ def remove(home: Path, channel_id: str, *, warn: Callable[[str], None] = print) 
             settings = _settings_io.load_unchecked(home)
             if [row for row in settings.channels if row.id == channel_id] != rows:
                 raise ChannelError(f"channel {channel_id} changed; run channel remove again")
-            _remove_rows(home, settings, channel_id)
+            _teams.remove_bindings(home, channel_id)
+            if rows:
+                _remove_rows(home, settings, channel_id)
     if warning:
         warn(warning)
     return f"removed: channel {channel_id}"
@@ -118,6 +122,15 @@ def remove(home: Path, channel_id: str, *, warn: Callable[[str], None] = print) 
 def _remove_rows(home: Path, settings: PersonalisationSettings, channel_id: str) -> None:
     kept = [channel for channel in settings.channels if channel.id != channel_id]
     _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
+
+
+def _has_teams_pairing_state(home: Path, channel_id: str) -> bool:
+    if not re.fullmatch(NAME_PATTERN, channel_id):
+        return False
+    try:
+        return _teams.has_pairing_state(home, channel_id)
+    except _bridge.ClaimError as error:
+        raise ChannelError(str(error)) from None
 
 
 def _reserve_teams_removal(home: Path, channel_id: str, claim: ExitStack) -> None:

@@ -230,7 +230,7 @@ These are the main commands; `legion help` lists all of them:
 | `legion goals list` / `legion goals show <id-or-title-part>` | List goals with the current goal and milestone expanded, or show one goal with its milestones and queue. Both accept `--json` and `--all` |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests, ordered first, or show one. Both accept `--json` and `--all` |
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the repository's Guardian session. Choose a Guardian on first launch, or pass `--guardian` to assign an existing one. A bare launch connects the Guardian's current channel when the selected tool supports it. `--channel` confirms a channel the Guardian owns and the tool supports. `--no-channel` starts console-only for that launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md) |
-| `legion --guardian <g> --pair <id> [--kind <kind>]` | Pair a new channel for a Guardian with an interactive Claude account. `--kind` defaults to `telegram`. Use the repository's existing assignment to omit `--guardian`. |
+| `legion --pair <id> [--kind telegram\|teams] [--guardian <g>]` | Pair from a terminal with the Guardian stopped. The default Telegram flow opens Claude. The Teams flow pairs or repairs in the console and needs no coding-client account. Omit `--guardian` when the repository already has an assignment. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose which account leads the overseer. Use only one channel selector form. |
 | `legion guardian transfer <g> --from <repo> --to <repo> [--check]` | Move a sleeping Guardian to an empty assignment in a prepared repository. |
 | `legion guardian transfer --channel <id> --from <giver> --to <recipient> [--check]` | Give a channel between sleeping Guardians. The recipient must have no channel. |
@@ -357,6 +357,12 @@ When first assigning a Guardian without a channel, Legion offers console-only or
 
 The first run creates the bot folder and prints the path to its `.env`. Save the BotFather token privately in that file as `TELEGRAM_BOT_TOKEN=<token>`, then run the pairing command again. After fast start, use the printed `legion --pair <id>` command. Use the same repository and home for both runs. In the Claude session that opens, approve your private chat with `/telegram:access`. Send another message so the overseer can verify the chat ID, save the Guardian's binding and set the menu. Close the pairing session, then launch with `--channel <id>` to connect the verified bot. [Telegram connection steps](../plugins/legion/skills/legion-telegram/references/connect.md)
 
+### Pairing and repairing Teams
+
+Enable the optional dependencies with `legion setup --teams` and make the Teams-managed bot available in your personal chat using Socket Mode. Close the Guardian's session. From the repository terminal, run `legion --pair <id> --kind teams`. Add `--guardian <g>` to select an existing Guardian for an unassigned repository. A new pairing needs a Guardian with no channel and an unused lowercase channel ID. Use the original ID and Guardian to repair a binding or rotate the secret.
+
+Enter the bot client ID, tenant ID and client secret at the hidden prompts, then enter the displayed code at the hidden console prompt. When asked, send the code in a personal Teams message to the bot within two minutes. Check the displayed chat and Entra sender and enter `y` to save. Legion verifies the bot credential and saves the destination from that message. Repeat the exchange to repair a missing binding, verify a changed identity or conversation, or rotate the secret. If an updated interpreter loses vault access, restore access to the OS vault and re-pair while the Guardian is stopped. [Teams connection steps](../plugins/legion/skills/legion-teams/references/connect.md)
+
 ### Teams channel admission
 
 A Teams binding uses a local Codex account and the optional dependencies from `legion setup --teams`. Run `legion channel check --kind teams --account <account>` to check its binding and OS vault. Passive `legion status` shows the binding and installed dependencies and leaves the vault unchecked.
@@ -365,7 +371,7 @@ An attached launch starts console-only with an explanation when Teams is unavail
 
 The Teams transport opens outbound sockets to Teams. It accepts text from the verified sender in the bound personal chat. Replies and notices use that same chat. During a socket drop, the receiver records the disconnection while the SDK reconnects, then records when the sockets are ready again. The receiver exits if it loses channel ownership or its claim. After a clean stop, a restarted receiver reports starting until its sockets are ready. A Teams notice is confirmed when the service returns an activity ID. A vault read that exceeds 10 seconds fails the notice. If Teams cannot confirm a conduct farewell, conduct stops and keeps the attempt recorded so the chat can be checked.
 
-Teams uses macOS Keychain, Windows Credential Locker or an unlocked Linux Secret Service. Legion stores the client secret in the OS vault and the verified routing identifiers in an owner-only binding file. Windows and Linux vaults have unit-test coverage. Live vault verification covers macOS. Removing a Teams channel with `legion channel remove` or purging Legion with `legion uninstall --purge` also deletes the saved credential. If the vault dependency is missing or the platform has no supported vault, removal continues and names the service and entry to delete in the OS vault. If the vault is temporarily unavailable, restore access and retry the command.
+Teams uses macOS Keychain, Windows Credential Locker or an unlocked Linux Secret Service. Legion stores the client secret in the OS vault and the verified routing identifiers in an owner-only binding file. Windows and Linux vaults have unit-test coverage. Live vault verification covers macOS. Removing a Teams channel with `legion channel remove` or purging Legion with `legion uninstall --purge` also deletes its saved credentials. If the vault dependency is missing or the platform has no supported vault, removal continues and names the service and entries to delete in the OS vault. If the vault is temporarily unavailable, restore access and retry the command.
 
 ### Telegram command menu
 
@@ -584,7 +590,7 @@ The overseer explains both ways when asked and acts only after the owner's yes.
 | `legion-knowledge` | Consult and grow the cross-project wiki |
 | `legion-update` | Check versions and update legion after approval |
 | `legion-telegram` | Set up Telegram and use it to send and receive messages |
-| `legion-teams` | Check a Teams channel's binding and vault |
+| `legion-teams` | Pair, repair and check a Teams channel |
 | `legion-voice` | Recommend offline voice recognition and spoken replies |
 | `legion-claude`, `legion-codex`, `legion-copilot` | Run each CLI, check its limits, add or rename accounts |
 

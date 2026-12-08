@@ -104,6 +104,13 @@ def assert_unprepared(home: Path, repo: Path, record: Path) -> None:
     assert list((home / ".legion/guardians").iterdir()) == [(home / PROFILE).parent]
 
 
+def test_launcher_help_describes_both_pairing_flows(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["--pair", "chat", "--help"]) == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "telegram (default, opens Claude)" in help_text
+    assert "teams (pairs or repairs in the console)" in help_text
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("case", "error"),

@@ -21,6 +21,7 @@ from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from uuid import uuid4
 
 import psutil
 from pydantic import StringConstraints
@@ -48,8 +49,9 @@ VAULT_CHECK_TIMEOUT = 10
 SEND_TIMEOUT = 10
 MISSING_EXTRA = "Teams dependencies are missing; run legion setup --teams"
 _VAULT_TIMEOUT = "Teams vault check for client secret timed out; check the OS vault and try again"
-_BINDING_FILE = "binding.json"
-_VAULT_ACCOUNT = "client-secret"
+_BINDING_FILES = ("binding.json", "binding-next.json")
+_VAULT_ACCOUNTS = ("client-secret", "client-secret-next")
+_SECONDARY_KEY_PREFIX = "next-"
 _HEALTH_FILE = "health.json"
 _SERVICE_URL = "https://smba.trafficmanager.net/teams"
 _RECENT_ACTIVITIES = 1024
@@ -110,28 +112,61 @@ def folder(home: Path, channel_id: str) -> Path:
     return _home.channel_folder("channels/teams", channel_id, home)
 
 
-def _binding_path(home: Path, channel_id: str) -> Path:
-    path = folder(home, channel_id) / _BINDING_FILE
+def binding_slot(key: str) -> int:
+    return int(key.startswith(_SECONDARY_KEY_PREFIX))
+
+
+def new_binding_key(slot: int) -> str:
+    return (_SECONDARY_KEY_PREFIX if slot else "") + uuid4().hex
+
+
+def _binding_path(home: Path, channel_id: str, slot: int) -> Path:
+    path = folder(home, channel_id) / _BINDING_FILES[slot]
     if not _home.owner_path_safe(path, home):
         raise TeamsError(f"Teams binding: {_home.link_refusal(path)}")
     return path
 
 
-def read_binding(home: Path, channel: Channel) -> TeamsBinding:
-    path = _binding_path(home, channel.id)
+def binding_at(home: Path, channel_id: str, slot: int) -> TeamsBinding | None:
+    path = _binding_path(home, channel_id, slot)
     try:
-        if not path.is_file():
-            raise TeamsError(f"Teams binding for channel {channel.id} is missing; restore its verified binding")
-        if os.name != "nt" and path.stat().st_mode & 0o077:
-            raise TeamsError(f"Teams binding for channel {channel.id} must be readable only by its owner")
-        binding = TeamsBinding.model_validate_json(path.read_bytes())
+        mode = path.stat().st_mode
+        if not stat.S_ISREG(mode):
+            raise ValueError
+        if os.name != "nt" and mode & 0o077:
+            raise TeamsError(f"Teams binding for channel {channel_id} must be readable only by its owner")
+        return TeamsBinding.model_validate_json(path.read_bytes())
+    except FileNotFoundError:
+        return None
     except TeamsError:
         raise
     except (OSError, ValueError):
-        raise TeamsError(f"Teams binding for channel {channel.id} is unreadable or invalid; restore its verified binding") from None
+        raise TeamsError(f"Teams binding for channel {channel_id} is unreadable or invalid; restore its verified binding") from None
+
+
+def read_binding(home: Path, channel: Channel) -> TeamsBinding:
+    binding = binding_at(home, channel.id, binding_slot(channel.target))
+    if binding is None:
+        raise TeamsError(f"Teams binding for channel {channel.id} is missing; restore its verified binding")
     if binding.key != channel.target:
         raise TeamsError(f"Teams binding key for channel {channel.id} does not match settings; restore its verified binding")
     return binding
+
+
+def write_binding(home: Path, channel_id: str, binding: TeamsBinding) -> None:
+    path = _binding_path(home, channel_id, binding_slot(binding.key))
+    data = binding.model_dump_json(by_alias=True).encode("utf-8")
+    atomic_write_bytes(path, data, keep_mode=False, verify=lambda: _home.owner_path_safe(path, home))
+
+
+def remove_bindings(home: Path, channel_id: str) -> None:
+    paths = [_binding_path(home, channel_id, slot) for slot in (0, 1)]
+    for path in paths:
+        path.unlink(missing_ok=True)
+
+
+def has_pairing_state(home: Path, channel_id: str) -> bool:
+    return any(_bridge.live_pid_file(path, home) is not None for path in _receiver_pid_files(home, channel_id).values()) or any(_binding_path(home, channel_id, slot).exists() for slot in (0, 1))
 
 
 def _service(home: Path, channel_id: str) -> str:
@@ -215,8 +250,12 @@ def _vault(stage: str):
 
 def read_secret(home: Path, channel_id: str) -> str:
     service = _service(home, channel_id)
+    settings = _settings_io.load(home)
+    row = next((row for row in settings.channels if row.id == channel_id and row.kind == "teams"), None)
+    if row is None:
+        raise TeamsError("Teams binding is no longer registered")
     with _vault("check") as vault:
-        secret = vault.get_password(service, _VAULT_ACCOUNT)
+        secret = vault.get_password(service, _VAULT_ACCOUNTS[binding_slot(row.target)])
     if not secret:
         raise TeamsError(_VAULT_ERRORS[CheckCode.MISSING_SECRET], CheckCode.MISSING_SECRET)
     return secret
@@ -239,12 +278,30 @@ def _read_send_secret(home: Path, channel_id: str) -> str:
         raise TeamsError(_VAULT_TIMEOUT, CheckCode.UNAVAILABLE_VAULT) from None
 
 
-def delete_secret(home: Path, channel_id: str) -> None:
+def store_secret(home: Path, channel_id: str, binding: TeamsBinding, secret: str) -> None:
+    service = _service(home, channel_id)
+    with _vault("write") as vault:
+        vault.set_password(service, _VAULT_ACCOUNTS[binding_slot(binding.key)], secret)
+
+
+def _delete_secret_slots(home: Path, channel_id: str, slots: tuple[int, ...]) -> None:
     service = _service(home, channel_id)
     with _vault("delete") as vault:
         absent = import_module("keyring.errors").PasswordDeleteError
-        with suppress(absent):
-            vault.delete_password(service, _VAULT_ACCOUNT)
+        for slot in slots:
+            with suppress(absent):
+                vault.delete_password(service, _VAULT_ACCOUNTS[slot])
+
+
+def delete_secret(home: Path, channel_id: str) -> None:
+    _delete_secret_slots(home, channel_id, (0, 1))
+
+
+def discard_inactive_binding(home: Path, channel_id: str, active_key: str) -> None:
+    slot = 1 - binding_slot(active_key)
+    path = _binding_path(home, channel_id, slot)
+    _delete_secret_slots(home, channel_id, (slot,))
+    path.unlink(missing_ok=True)
 
 
 def delete_registered_secret(home: Path, channel_id: str) -> str | None:
@@ -253,7 +310,8 @@ def delete_registered_secret(home: Path, channel_id: str) -> str | None:
     except TeamsError as error:
         if error.code not in (CheckCode.MISSING_EXTRA, CheckCode.UNSUPPORTED_VAULT):
             raise
-        return f'warning: A saved Teams secret may remain in the OS vault. Delete the entry "{_VAULT_ACCOUNT}" under service "{_service(home, channel_id)}" there.'
+        entries = " and ".join(f'"{account}"' for account in _VAULT_ACCOUNTS)
+        return f'warning: A saved Teams secret may remain in the OS vault. Delete the entries {entries} under service "{_service(home, channel_id)}" there.'
     return None
 
 
@@ -383,7 +441,7 @@ def personal_message(activity: Any, tenant_id: str, *, sender_id: str | None = N
     conversation_tenant = getattr(conversation, "tenant_id", None)
     channel_tenant = getattr(getattr(getattr(activity, "channel_data", None), "tenant", None), "id", None)
     tenants = [value for value in (conversation_tenant, channel_tenant) if value is not None]
-    if not tenants or not tenant_id or any(value != tenant_id for value in tenants):
+    if not tenants or not tenant_id or any(not isinstance(value, str) or value.casefold() != tenant_id.casefold() for value in tenants):
         return None
     sender = getattr(getattr(activity, "from_", None), "aad_object_id", None)
     chat = getattr(conversation, "id", None)
@@ -468,7 +526,7 @@ def _quiet_sdk() -> Iterator[None]:
             logger.disabled = disabled
 
 
-def _new_app(binding: TeamsBinding, secret: str) -> Any:
+def _new_app(client_id: str, tenant_id: str, secret: str) -> Any:
     previous = os.environ.get("PYTHON_DOTENV_DISABLED")
     os.environ["PYTHON_DOTENV_DISABLED"] = "1"
     try:
@@ -482,9 +540,9 @@ def _new_app(binding: TeamsBinding, secret: str) -> Any:
         else:
             os.environ["PYTHON_DOTENV_DISABLED"] = previous
     return sdk.App(
-        client_id=binding.client_id,
+        client_id=client_id,
         client_secret=secret,
-        tenant_id=binding.tenant_id,
+        tenant_id=tenant_id,
         cloud=cloud.PUBLIC,
         service_url=_SERVICE_URL,
         socket_mode=sdk.SocketModeOptions(),
@@ -634,7 +692,7 @@ async def run(channel: str, repo: Path, launch_id: str, on_text: OnText, *, tool
         stage, failed = "socket delivery", 1
         with _quiet_sdk():
             try:
-                app = _new_app(binding, secret)
+                app = _new_app(binding.client_id, binding.tenant_id, secret)
             finally:
                 del secret
             require_claim()
@@ -658,7 +716,7 @@ async def _send(home: Path, channel: str, target: str, text: str, guardian: str 
     secret = _read_send_secret(home, channel)
     with _quiet_sdk():
         try:
-            app = _new_app(binding, secret)
+            app = _new_app(binding.client_id, binding.tenant_id, secret)
         finally:
             del secret
         async with asyncio.timeout(SEND_TIMEOUT):

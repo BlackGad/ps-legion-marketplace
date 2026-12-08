@@ -1,4 +1,12 @@
-# Check a Teams connection
+# Connect Teams
+
+Enable the optional Teams dependencies with `legion setup --teams`. Use a Teams-managed bot with Socket Mode enabled and install it in your personal Teams chat.
+
+1. Close the Guardian's session. In the repository terminal, run `legion --pair <id> --kind teams`. Use `--guardian <g>` to select an existing Guardian for an unassigned repository. For a new pairing, use an unused lowercase channel ID and a Guardian with no channel.
+2. Enter the bot client ID, tenant ID and client secret at the hidden prompts. Enter the displayed code at the hidden console prompt, then send the code in a personal Teams message to the bot when Legion asks.
+3. Check the displayed chat and Entra sender. Type `y` to save the verified binding. Teams pairing runs in the console and needs no coding-client account.
+
+Use the same channel ID and Guardian for repair or secret rotation. Repeat the personal message exchange with the current bot credentials and confirm the intended chat. If an updated interpreter loses vault access, restore access to the OS vault and re-pair while the Guardian is stopped.
 
 Run `legion channel check --kind teams --account <id>` to check the verified binding and vault. Passive status checks the binding and dependencies and leaves the vault unchecked.
 

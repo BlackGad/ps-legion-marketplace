@@ -139,8 +139,8 @@ def _launch_command(verb: str) -> click.Command:
         )
 
     if not verb:
-        click.option("--pair", help="Pair a new channel from an interactive Claude session.")(launch)
-        click.option("--kind", help="Channel kind for --pair (default: telegram).")(launch)
+        click.option("--pair", help="Pair a channel in a terminal with its Guardian stopped.")(launch)
+        click.option("--kind", help="Pairing kind: telegram (default, opens Claude) or teams (pairs or repairs in the console).")(launch)
     return launch
 
 

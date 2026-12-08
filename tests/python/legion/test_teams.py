@@ -27,10 +27,12 @@ if sys.platform == "win32":
 def teams_home(tmp_path: Path) -> tuple[Path, Channel]:
     home = tmp_path / "home"
     _home.create_guardian(home, "keeper", "# Keeper")
+    row = Channel(id="chat", kind="teams", target="fixture-key", guardian="keeper")
     with _settings_io.writer(home, require_existing=False):
-        _settings_io.save_locked(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [{"id": "codex-a", "tool": "codex", "configDir": "~/codex"}], "channels": []}))
-    assert _channel.add(home, "chat", "teams", "fixture-key", "keeper") == "added: channel chat"
-    return home, _settings_io.load(home).channels[0]
+        settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [{"id": "codex-a", "tool": "codex", "configDir": "~/codex"}], "channels": []})
+        settings.channels.append(row)
+        _settings_io.save_locked(home, settings)
+    return home, row
 
 
 @pytest.mark.parametrize(
