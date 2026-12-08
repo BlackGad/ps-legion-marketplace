@@ -78,7 +78,7 @@ def test_tool_skills_keep_owner_approval_and_resume_constraints(tool: str) -> No
     if tool != "copilot":
         assert "SHA-256" in install
         assert re.search(r"vendor|checksum|integrity", install, re.IGNORECASE)
-    assert "dispatch with `mode` `review`" in run
+    assert "dispatch with `request.mode` set to `review`" in run
     assert "legion wait <id>" in run
     assert "reviews.md#frozen-review-route" in run
 

@@ -311,7 +311,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
 
 
 def send_dispatch(connection: Connection, arguments: dict[str, Any], request: int, *, thread: str | None = SESSION) -> None:
-    params = {"name": "dispatch", "arguments": arguments}
+    params = {"name": "dispatch", "arguments": {"request": arguments}}
     if thread is not None:
         params["_meta"] = {"threadId": thread}
     connection.send("tools/call", params, request)

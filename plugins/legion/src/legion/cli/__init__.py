@@ -561,7 +561,7 @@ def lease() -> None:
 _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=None, help="the repository (default: current folder)")
 
 
-@main.command("takeover-brief", help="Read the repository and launch context after taking the overseer lease")
+@main.command("takeover-brief", help="Read takeover context. Run `legion lease take` at every takeover and after context compaction before resuming overseer work.")
 @click.option("--json", is_flag=True, required=True, expose_value=False, help="Print the typed takeover brief as JSON.")
 @_repo_option
 @click.pass_context
