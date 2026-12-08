@@ -8,7 +8,6 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import keyring.errors
-import psutil
 import pytest
 from cli_runner import run
 from filelock import FileLock
@@ -295,14 +294,11 @@ def test_teams_status_separates_live_claim_from_socket_readiness(teams_home: tup
         publish_launch(receipt, "codex", "codex-a", guardian=row.guardian, repo=home, channel=row.id)
         (folder / "bridge.pid").write_text(str(os.getpid()), encoding="ascii")
         check("starting")
-        started = psutil.Process().create_time()
-        health = {"pid": os.getpid(), "launch": launch_id, "started": started, "state": "ready"}
+        health = {"pid": os.getpid(), "launch": launch_id, "state": "ready", "since": "2026-01-01T00:00:00+00:00"}
         record = folder / "health.json"
-        record.write_text(json.dumps(health | {"started": started - 1}), encoding="utf-8")
+        record.write_text(json.dumps(health | {"pid": 0}), encoding="utf-8")
         check("stale")
-        record.write_text(json.dumps(health | {"started": started + 0.25}), encoding="utf-8")
-        check("ready")
-        record.write_text(json.dumps(health | {"started": 1e100}), encoding="utf-8")
+        record.write_text(json.dumps(health | {"launch": "b" * 32}), encoding="utf-8")
         check("stale")
         record.write_text(json.dumps(health), encoding="utf-8")
         check("ready")

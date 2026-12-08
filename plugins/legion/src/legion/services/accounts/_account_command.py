@@ -69,7 +69,8 @@ def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | 
                 raise LauncherError(f"{folder} must be empty; move its files out by hand") from None
             if next(folder.iterdir(), None) is not None:
                 raise LauncherError(f"{folder} must be empty; move its files out by hand")
-        environment[state.variable] = str(folder)
+        if state.token_file is not None:
+            environment[state.variable] = str(folder)
     if agent.provider is None:
         folder = full_path(home_path(agent.config_dir, home))
         return AccountCommand(program, prefix, {tool.config_env: str(folder), **environment}, clear)

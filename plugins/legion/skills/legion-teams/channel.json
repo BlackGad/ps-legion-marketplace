@@ -6,7 +6,7 @@
     "codex": {
       "variable": "LEGION_TEAMS_STATE_DIR",
       "folder": "channels/teams",
-      "remove": ["LEGION_TEAMS_CLIENT_SECRET"],
+      "remove": [],
       "credential": "os-vault",
       "setup": "check the Teams binding and OS vault with legion channel check --kind teams --account <id>"
     }

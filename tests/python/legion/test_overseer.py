@@ -1942,14 +1942,14 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
     script = teams_folder / "fake_bridge.py"
     script.write_text(
         "import json, os, sys, time\nfrom pathlib import Path\n"
-        "import psutil\nfrom legion.core._atomic_write import atomic_write_bytes\n"
+        "from legion.core._atomic_write import atomic_write_bytes\n"
         "from legion.services.channels._teams import claim_receiver\n"
         "home, launch = sys.argv[1:]\n"
         "pid_file = claim_receiver(Path(home), 'main', 'codex')\n"
         "assert pid_file is not None\n"
         "while not pid_file.with_name('connect').exists():\n"
         "    time.sleep(0.02)\n"
-        "record = dict(launch=launch, pid=os.getpid(), started=psutil.Process().create_time(), state='ready')\n"
+        "record = dict(launch=launch, pid=os.getpid(), state='ready', since='2026-01-01T00:00:00+00:00')\n"
         "atomic_write_bytes(pid_file.with_name('health.json'), json.dumps(record).encode())\n"
         "time.sleep(60)\n",
         encoding="utf-8",
@@ -1990,11 +1990,11 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
             assert children[0].poll() is None
             time.sleep(0.02)
         assert _bridge.live_pid_file(pid_path, home) == children[0].pid
-        assert _teams.health(home, "main", launch_id) == "starting"
+        assert _teams.receiver_status(home, "main", launch_id) == (True, "starting")
         assert socket_starting.wait(5)
         (teams_folder / "connect").touch()
         assert socket_ready.wait(5)
-        assert _teams.health(home, "main", launch_id) == "ready"
+        assert _teams.receiver_status(home, "main", launch_id) == (True, "ready")
         return 0
 
     monkeypatch.setattr(subprocess, "Popen", spawn)
@@ -2005,7 +2005,7 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
         launch = saved_launch(repo, home)
         assert len(children) == 1
         assert children[0].poll() is not None
-        assert _teams.health(home, "main", launch.launch_id) == "stopped"
+        assert _teams.receiver_status(home, "main", launch.launch_id) == (False, "stopped")
         assert not (teams_folder / "bridge.pid").exists()
         assert not (teams_folder / "health.json").exists()
         assert list(_stop_event.awake_launches(home)) == []
@@ -2049,13 +2049,14 @@ def inactive_teams_bridge(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("teams_folder")
 def test_teams_launch_falls_back_and_retries_while_preserving_generic_environment_variables(
-    home: Path, repo: Path, recording_account: Path, teams_folder: Path, inactive_teams_bridge: list[list[str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    home: Path, repo: Path, recording_account: Path, inactive_teams_bridge: list[list[str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     scripted_input(monkeypatch, "")
     monkeypatch.setenv("LEGION_TEAMS_STATE_DIR", str(home / "decoy"))
     inherited = ("CLIENT_ID", "CLIENT_SECRET", "TENANT_ID", "TEAMS_CLIENT_SECRET")
-    for name in (*inherited, "LEGION_TEAMS_CLIENT_SECRET"):
+    for name in inherited:
         monkeypatch.setenv(name, "fixture-value")
     results = iter([_teams.CheckCode.UNAVAILABLE_VAULT, _teams.CheckCode.READY])
 
@@ -2070,16 +2071,14 @@ def test_teams_launch_falls_back_and_retries_while_preserving_generic_environmen
     assert fallback["receipt"]["channel"] == ""
     assert "LEGION_TEAMS_STATE_DIR" not in fallback["environment"]
     assert all(fallback["environment"][name] for name in inherited)
-    assert not fallback["environment"]["LEGION_TEAMS_CLIENT_SECRET"]
     assert saved_launch(repo, home).channels == ["main"]
     assert not inactive_teams_bridge
     assert _overseer.run(repo, home) == 0
     assert len(inactive_teams_bridge) == 1
     connected = json.loads(recording_account.read_bytes())
     assert connected["receipt"]["channel"] == "main"
-    assert connected["environment"]["LEGION_TEAMS_STATE_DIR"] == str(teams_folder)
+    assert "LEGION_TEAMS_STATE_DIR" not in connected["environment"]
     assert all(connected["environment"][name] for name in inherited)
-    assert not connected["environment"]["LEGION_TEAMS_CLIENT_SECRET"]
 
     def normalized_args(record: dict[str, Any]) -> list[str]:
         return [word.replace(record["environment"]["LEGION_LAUNCH_ID"], "<launch>") for word in record["argv"]]
@@ -2110,7 +2109,6 @@ def test_terminal_tab_teams_admission_rechecks_state_after_probe(
                 settings = _settings_io.load(home)
                 settings.channels[0].target = "different-key"
                 save_settings(home, settings)
-                write_teams_binding(home, settings.channels[0])
             else:
                 (teams_folder / "bridge.pid").write_text(str(os.getpid()), encoding="utf-8")
         return subprocess.CompletedProcess(command, 0)
@@ -2123,7 +2121,7 @@ def test_terminal_tab_teams_admission_rechecks_state_after_probe(
         with pytest.raises(SystemExit) as result:
             runpy.run_module(_overseer.__name__, run_name="__main__")
     assert result.value.code == 1
-    reason = "channel settings changed" if change == "target" else "names live process"
+    reason = "does not match settings" if change == "target" else "names live process"
     assert reason in capsys.readouterr().err
     assert not recording_account.exists()
     assert not _launch_record.launch_path(home, child.launch_id).exists()

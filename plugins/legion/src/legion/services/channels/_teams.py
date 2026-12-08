@@ -27,7 +27,6 @@ from pydantic import StringConstraints
 
 from legion.core import (
     _home,
-    _process,
     _run,
     _settings_io,
     _stop_event,
@@ -364,29 +363,16 @@ def receiver_status(home: Path, channel_id: str, launch_id: str | None, *, pid: 
     try:
         record = _read_health(folder(home, channel_id) / _HEALTH_FILE, home)
         if record is not None and record.get("pid") == claims[0] and record.get("launch") == launch_id:
-            process = psutil.Process(claims[0])
-            started = record.get("started")
-            if (
-                isinstance(started, (int, float))
-                and _process.same_start_time(datetime.fromtimestamp(started, UTC), datetime.fromtimestamp(process.create_time(), UTC))
-                and _stop_event.still_running(process)
-            ):
-                state = record.get("state")
-                if state == "ready":
-                    return True, "ready"
-                if state == "disconnected":
-                    return True, "disconnected"
+            state = record.get("state")
+            if state == "ready":
+                return True, "ready"
+            if state == "disconnected":
+                return True, "disconnected"
     except FileNotFoundError:
         return True, "starting"
-    except psutil.NoSuchProcess:
-        return False, "stopped"
-    except (psutil.AccessDenied, OSError, OverflowError, ValueError):
+    except (OSError, ValueError):
         pass
     return True, "stale"
-
-
-def health(home: Path, channel_id: str, launch_id: str, *, pid: int | None = None) -> HealthState:
-    return receiver_status(home, channel_id, launch_id, pid=pid)[1]
 
 
 def _read_health(path: Path, home: Path) -> dict[str, object] | None:
@@ -418,7 +404,6 @@ def _write_health(path: Path, home: Path, launch_id: str, state: Literal["ready"
     record = {
         "launch": launch_id,
         "pid": os.getpid(),
-        "started": psutil.Process().create_time(),
         "state": state,
         "since": datetime.now(UTC).isoformat(timespec="milliseconds"),
     }

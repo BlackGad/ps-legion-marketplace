@@ -16,7 +16,6 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
-import psutil
 from click.testing import CliRunner
 from lease_fakes import write_lease
 from settings_fakes import save_settings
@@ -191,7 +190,7 @@ def test_teams_bridge_refuses_when_the_vault_is_lost_after_admission(tmp_path: P
     assert result.stderr == "Teams receiver failed during vault check\n"
     assert not sdk.calls
     assert not _inbox.has_pending(tmp_path, tmp_path)
-    assert _teams.health(tmp_path, channel.id, LAUNCH) == "stopped"
+    assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (False, "stopped")
 
 
 @pytest.mark.parametrize(
@@ -228,23 +227,23 @@ def test_teams_socket_tracks_health_and_releases_claim_on_cancel(tmp_path: Path,
     record = folder / "health.json"
 
     async def serve(app: FakeApp) -> None:
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "starting"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "starting")
         geos = app.options["socket_mode"].geos
         app.socket_mode.status = "ready"
         for geo in geos:
             app.handlers["ready"](SimpleNamespace(geo=geo))
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "ready"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "ready")
         first = json.loads(record.read_bytes())
-        assert first == {"launch": LAUNCH, "pid": os.getpid(), "started": psutil.Process().create_time(), "since": first["since"], "state": "ready"}
-        assert _teams.health(tmp_path, channel.id, "b" * 32) == "stale"
+        assert first == {"launch": LAUNCH, "pid": os.getpid(), "since": first["since"], "state": "ready"}
+        assert _teams.receiver_status(tmp_path, channel.id, "b" * 32) == (True, "stale")
         event = SimpleNamespace(geo=geos[0])
         app.socket_mode.status = "disconnected"
         app.handlers["disconnected"](event)
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "disconnected"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "disconnected")
         app.socket_mode.status = "ready"
         app.handlers["ready"](event)
         app.handlers["reconnected"](event)
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "ready"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "ready")
         raise asyncio.CancelledError
 
     async def unexpected(_text: str, _reply: _teams.Reply) -> None:
@@ -255,7 +254,7 @@ def test_teams_socket_tracks_health_and_releases_claim_on_cancel(tmp_path: Path,
         run_receiver(tmp_path, channel, unexpected)
     assert sdk.calls[-1] == ("stop",)
     assert not (folder / "bridge.pid").exists()
-    assert _teams.health(tmp_path, channel.id, LAUNCH) == "stopped"
+    assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (False, "stopped")
 
 
 def test_teams_socket_checks_claim_before_vault_and_again_before_delivery(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -294,7 +293,7 @@ def test_teams_socket_sanitizes_start_failure_and_releases_claim(tmp_path: Path,
 
     sdk.serve = serve
     assert run_receiver(tmp_path, channel, callback) == 1
-    assert _teams.health(tmp_path, channel.id, LAUNCH) == "stopped"
+    assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (False, "stopped")
     assert capsys.readouterr().err == "Teams receiver failed during socket delivery\n"
 
 
@@ -308,10 +307,10 @@ def test_teams_socket_refuses_a_terminal_disconnect(tmp_path: Path, channel: Cha
         app.socket_mode.status = "disconnected"
         app.handlers["disconnected"](SimpleNamespace(terminal=False))
         await asyncio.sleep(0)
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "disconnected"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "disconnected")
         app.socket_mode.status = "ready"
         app.handlers["reconnected"](SimpleNamespace())
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "ready"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "ready")
         app.socket_mode.status = "disconnected"
         app.handlers["disconnected"](SimpleNamespace(terminal=True, error=RuntimeError(VAULT_VALUE)))
         try:
@@ -397,7 +396,7 @@ def test_teams_socket_stops_serving_when_ownership_is_lost(tmp_path: Path, chann
     sdk.serve = serve
     assert run_receiver(tmp_path, channel, deliver) == _bridge.REFUSED
     assert sdk.calls[-1] == ("stop",)
-    assert _teams.health(tmp_path, channel.id, LAUNCH) == "stopped"
+    assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (False, "stopped")
 
 
 def test_teams_socket_restart_starts_without_the_previous_health_record(tmp_path: Path, channel: Channel, sdk: FakeApp) -> None:
@@ -407,10 +406,10 @@ def test_teams_socket_restart_starts_without_the_previous_health_record(tmp_path
         app.socket_mode.status = "ready"
         for geo in app.options["socket_mode"].geos:
             app.handlers["ready"](SimpleNamespace(geo=geo))
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "ready"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "ready")
 
     async def restart(_app: FakeApp) -> None:
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "starting"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "starting")
         assert not record.exists()
 
     def unexpected(_text: str, _reply: _teams.Reply) -> None:
@@ -418,7 +417,7 @@ def test_teams_socket_restart_starts_without_the_previous_health_record(tmp_path
 
     sdk.serve = first_run
     assert run_receiver(tmp_path, channel, unexpected) == _bridge.STOPPED
-    assert _teams.health(tmp_path, channel.id, LAUNCH) == "stopped"
+    assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (False, "stopped")
     sdk.serve = restart
     assert run_receiver(tmp_path, channel, unexpected) == _bridge.STOPPED
 
@@ -431,7 +430,7 @@ def test_teams_socket_only_cleans_up_health_it_owns(tmp_path: Path, channel: Cha
     async def serve(app: FakeApp) -> None:
         app.socket_mode.status = "ready"
         app.handlers["ready"](SimpleNamespace(geo=app.options["socket_mode"].geos[0]))
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "ready"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "ready")
         if changed == "claim":
             (folder / "bridge.pid").unlink()
         else:
@@ -450,14 +449,14 @@ def test_teams_socket_health_uses_the_sdk_aggregate_status(tmp_path: Path, chann
         event = SimpleNamespace(geo=app.options["socket_mode"].geos[0])
         app.socket_mode.status = "connecting"
         app.handlers["ready"](event)
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "starting"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "starting")
         app.socket_mode.status = "ready"
         app.handlers["ready"](event)
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "ready"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "ready")
         app.socket_mode.status = "disconnected"
         app.handlers["disconnected"](event)
         app.handlers["reconnected"](event)
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "disconnected"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "disconnected")
 
     def unexpected(_text: str, _reply: _teams.Reply) -> None:
         pytest.fail("unexpected activity")
@@ -582,16 +581,16 @@ def test_teams_sdk_socket_contract(tmp_path: Path, channel: Channel, monkeypatch
         nonlocal status
         event = SimpleNamespace(geo=adapter.options.geos[0])
         adapter.events.emit("ready", event)
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "starting"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "starting")
         status = sdk.SocketModeStatus.READY
         adapter.events.emit("ready", event)
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "ready"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "ready")
         status = sdk.SocketModeStatus.DISCONNECTED
         adapter.events.emit("disconnected", event)
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "disconnected"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "disconnected")
         status = sdk.SocketModeStatus.READY
         adapter.events.emit("reconnected", event)
-        assert _teams.health(tmp_path, channel.id, LAUNCH) == "ready"
+        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "ready")
 
     async def example_send(app: Any, conversation_id: str, text: Any) -> SimpleNamespace:
         assert app.id == "fixture-client"
