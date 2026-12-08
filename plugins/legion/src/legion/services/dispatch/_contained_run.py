@@ -2,12 +2,13 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
-from dataclasses import dataclass
+from contextlib import suppress
+from dataclasses import dataclass, field
 from functools import partial
 from io import BytesIO
 from pathlib import Path, PurePosixPath
@@ -34,6 +35,7 @@ from legion.services.dispatch._contained_engine import (
     UP_RESULT,
     UP_SECONDS,
     AccountMount,
+    GuestPaths,
     Owner,
     RecordedLaunch,
     run_folder,
@@ -48,16 +50,18 @@ from legion.services.limits.limit_probes import (
     probe_environment,
     probe_stdio,
 )
+from legion.services.runs._named_run import RESULT
 
 GUEST_HELPER = "/opt/legion/guest.py"
 GUEST_PYTHON = "/opt/legion/uv/bin/python"
 UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
 
 
-@dataclass(frozen=True)
+@dataclass
 class ContainedRun:
     home: Path
     dispatch_id: str
+    _previous_token: str | None = field(default=None, init=False)
 
     location = "the Contained container"
     owes_cleanup_from_probe = True
@@ -86,11 +90,13 @@ class ContainedRun:
         root.mkdir(mode=0o700)
         (root / "workspace").mkdir()
         (root / "docker-config").mkdir()
+        # A reused container can still hold a prior seal for this worktree token.
+        atomic_write_bytes(root / "staging-incomplete", b"staging\n")
         mount = AccountMount(folder)
         _render(root, launch["image"], mount)
         reused = _reuse(self.home, self.dispatch_id, launch, repo, mount)
         if reused:
-            owner, container = reused
+            owner, container, self._previous_token = reused
             _docker(owner, "start", container)
         else:
             try:
@@ -155,17 +161,19 @@ class ContainedRun:
 
     def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
         launch, owner, container = self._destination()
-        command = self._helper(owner, container, "stage-inputs", launch["run_token"], user="root", interactive=True)
+        previous = [self._previous_token] if self._previous_token is not None else []
+        command = self._helper(owner, container, "stage-inputs", launch["run_token"], *previous, user="root", interactive=True)
         inputs = "attachments" if launch.get("attachment_directory") else "inputs"
         deadline = _exchange.send_archive(home, command, archive, environment=owner.environment(), label=f"{inputs} to the Contained member")
         command = self._helper(owner, container, "checkout", launch["run_token"], commit)
         with tempfile.TemporaryFile(dir=self._scratch) as empty:
             _exchange.send_archive(home, command, empty, environment=owner.environment(), label="the Contained checkout plan", finish_seconds=deadline - time.monotonic())
+        (self._scratch / "staging-incomplete").unlink()
 
-    def _call(self, action: str, *args: str, timeout: float = 30, user: str = GUEST_USER) -> bytes:
+    def _call(self, action: str, *args: str, timeout: float = 30) -> bytes:
         launch, owner, container = self._destination()
         reply = BytesIO()
-        command = self._helper(owner, container, action, launch["run_token"], *args, user=user)
+        command = self._helper(owner, container, action, launch["run_token"], *args)
         self._receive(owner, command, reply, limit=_exchange.PROGRESS_WIRE_LIMIT if action == "progress" else 512, timeout=timeout)
         return reply.getvalue()
 
@@ -185,9 +193,10 @@ class ContainedRun:
         self._call("start", json.loads(row["request"])["tool"])
 
     def state(self, *, deadline: float | None = None) -> str:
-        if (self._scratch / "result.tar").is_file():
+        scratch = self._scratch
+        if (scratch / "result-ready").is_file() or (scratch / "result.tar").is_file():
             return "finished"
-        if self._record()[2] is None:
+        if (scratch / "staging-incomplete").is_file() or self._record()[2] is None:
             return "absent"
         timeout = 30 if deadline is None else min(30, max(0.001, deadline - time.monotonic()))
         return _exchange.read_state(self._call("state", timeout=timeout), self.location)
@@ -195,21 +204,35 @@ class ContainedRun:
     def stop(self) -> Literal["sealed", "unknown"]:
         if not self._record()[2]:
             return "unknown"
-        if self.state() == "finished":
+        scratch = self._scratch
+        if (scratch / "writers-stopped").is_file() and not (scratch / "result.tar").is_file():
+            # The copy never completed. A missing container cannot supply a result.
+            _, owner, container = self._destination()
+            return "unknown" if self._running(owner, container) is None else "sealed"
+        state = self.state()
+        if state == "finished":
             return "sealed"
-        if self._call("stop", timeout=45).strip() == b"sealed":
+        if state != "absent" and self._call("stop", timeout=45).strip() == b"sealed":
             return "sealed"
         _, owner, container = self._destination()
         self._stop_container(owner, container)
         return "unknown"
 
-    def _stop_container(self, owner: Owner, container: str) -> None:
+    def _stop_container(self, owner: Owner, container: str) -> bool:
         # A missing stop reply is recoverable by inspecting the same ID on the recorded engine.
-        try:
-            if owner.running(container):
+        running = self._running(owner, container)
+        if running:
+            with suppress(SecurityError):
                 _contained.run(owner.docker_command("stop", "--time", "0", container), env=owner.environment())
-                if owner.running(container):
-                    raise SecurityError("Docker could not stop the Contained container")
+            running = self._running(owner, container)
+            if running:
+                raise CollectError("Docker could not stop the Contained container", exit_code=4)
+        return running is not None
+
+    @staticmethod
+    def _running(owner: Owner, container: str) -> bool | None:
+        try:
+            return owner.running(container)
         except (OSError, SecurityError) as error:
             raise CollectError(str(error), exit_code=4) from None
 
@@ -217,33 +240,44 @@ class ContainedRun:
         scratch = self._scratch
         spool = scratch / "result.tar"
         barrier = scratch / "writers-stopped"
-        if not spool.is_file():
+        confirmed = barrier.is_file()
+        if not confirmed or not spool.is_file():
             launch, owner, container = self._destination()
-            command = self._helper(owner, container, "result", launch["run_token"])
-            print("Receiving the Contained result...", file=sys.stderr, flush=True)
-            atomic_write(spool, partial(self._receive, owner, command, limit=_exchange.RESULT_WIRE_LIMIT, timeout=900))
-        if not barrier.is_file():
-            _, owner, container = self._destination()
-            self._stop_container(owner, container)
-            atomic_write_bytes(barrier, b"stopped\n")
+            if not confirmed:
+                # Keep the seal observation across a crash before the stopped receipt is written.
+                atomic_write_bytes(scratch / "result-ready", b"ready\n")
+                exists = self._stop_container(owner, container)
+                atomic_write_bytes(barrier, b"stopped\n")
+            else:
+                running = self._running(owner, container)
+                if running:
+                    raise CollectError("Docker could not confirm the Contained container stopped", exit_code=4)
+                exists = running is False
+            if not exists and not spool.is_file():
+                raise CollectError("the Contained run has no verified container", exit_code=4)
+            if not spool.is_file():
+                result = GuestPaths(launch["run_token"]).layout.directory / RESULT
+                command = owner.docker_command("cp", f"{container}:{result}", "-")
+                print("Receiving the Contained result...", file=sys.stderr, flush=True)
+                atomic_write(spool, partial(self._receive, owner, command, limit=_exchange.RESULT_WIRE_LIMIT, timeout=900))
         with spool.open("rb") as source:
-            shutil.copyfileobj(source, archive)
+            _copy_result(source, archive)
 
     def discard(self) -> None:
-        _, owner, container = self._record()
+        _, owner, _ = self._record()
         scratch = self._scratch
         try:
             with owner.lock(self.home, timeout=5):
+                launch, owner, container = self._record()
                 if container and (scratch / "writers-stopped").is_file():
                     try:
-                        self._stop_container(owner, container)
-                        _docker(owner, "start", container)
-                        self._call("discard")
-                        self._call("discard", user="root")
-                        self._stop_container(owner, container)
-                        _journal.leave_idle(self.home, self.dispatch_id)
-                    except (OSError, SecurityError, CollectError):
+                        folder = launch["fingerprint"][2]
+                        assert folder is not None
+                        verify(owner, container, launch["image"], AccountMount(Path(folder)), warm=launch["warm_key"], running=False)
+                    except (OSError, SecurityError):
                         _journal.remove_owned_container(self.home, self.dispatch_id, owner)
+                    else:
+                        _journal.leave_idle(self.home, self.dispatch_id)
                 else:
                     _journal.remove_owned_container(self.home, self.dispatch_id, owner)
             _exchange.remove_scratch(scratch, scratch.parent)
@@ -251,9 +285,38 @@ class ContainedRun:
             raise CollectError("Docker has not confirmed Contained cleanup; try again later", exit_code=4) from error
 
     def progress(self) -> str:
-        if (self._scratch / "writers-stopped").is_file():
+        scratch = self._scratch
+        if (scratch / "writers-stopped").is_file():
             raise CollectError("the Contained run has stopped; collect its output tails")
+        if (scratch / "staging-incomplete").is_file():
+            raise CollectError("the Contained run has no verified container")
         return _exchange.read_progress(self._call("progress"), self.location)
+
+
+def _copy_result(source: IO[bytes], target: IO[bytes]) -> None:
+    # Docker includes the result directory. Pass only its bounded regular files
+    # to the shared manifest and result reader.
+    refusal = "the result archive contains an unexpected or unbounded file"
+    try:
+        with tarfile.open(fileobj=source, mode="r|") as incoming, tarfile.open(fileobj=target, mode="w|") as outgoing:
+            root = incoming.next()
+            if root is None or root.name != RESULT or not root.isdir() or root.size != 0:
+                raise CollectError(refusal)
+            seen = set()
+            while (entry := incoming.next()) is not None:
+                directory, _, name = entry.name.partition("/")
+                limit = _exchange.RESULT_LIMITS.get(name)
+                if directory != RESULT or entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or entry.sparse is not None or limit is None or not 0 <= entry.size <= limit or name in seen:
+                    raise CollectError(refusal)
+                seen.add(name)
+                stream = incoming.extractfile(entry)
+                assert stream is not None
+                clean = tarfile.TarInfo(name)
+                clean.size = entry.size
+                with stream:
+                    outgoing.addfile(clean, stream)
+    except (OSError, ValueError, tarfile.TarError, OverflowError):
+        raise CollectError("the result archive is unreadable") from None
 
 
 def _docker(owner: Owner, action: str, container: str) -> None:
@@ -306,7 +369,7 @@ def _check_tool(owner: Owner, container_id: str, tool: str) -> None:
         raise SecurityError(f"the Contained image cannot run {tool} as its non-root member")
 
 
-def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, mount: AccountMount) -> tuple[Owner, str] | None:
+def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, mount: AccountMount) -> tuple[Owner, str, str] | None:
     row = _journal.idle_container(home, repo, mount.source, engine=launch["engine"], endpoint=launch["endpoint"])
     if row is None:
         return None
@@ -328,7 +391,7 @@ def _reuse(home: Path, id: str, launch: RecordedLaunch, repo: Path, mount: Accou
                     pass
                 else:
                     if _journal.claim_idle_container(home, row["id"], id, owner):
-                        return owner, container
+                        return owner, container, previous["run_token"]
             _journal.remove_idle_container(home, row["id"], owner)
     except Timeout:
         # A concurrent dispatch or owner command has this container. Start a separate one.

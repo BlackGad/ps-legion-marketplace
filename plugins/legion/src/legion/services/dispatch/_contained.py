@@ -24,7 +24,8 @@ CHECK_SECONDS = 60
 GUEST_USER = "member"
 # The only keys a Legion definition uses. The runner adds the keys that carry per-run paths and names them in `rendered`.
 ALLOWED_KEYS = frozenset({"name", "image", "remoteUser", "containerUser", "updateRemoteUserUID", "overrideCommand", "runArgs"})
-RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges", "--runtime=runc"})
+ROOT_CAPABILITIES = frozenset({"DAC_OVERRIDE", "FOWNER"})
+RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges", "--runtime=runc"}) | {f"--cap-add={cap}" for cap in ROOT_CAPABILITIES}
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 # A build must not see the owner's proxy settings, which can carry credentials.
 PROXY_ARGS = [f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")]

@@ -5,5 +5,5 @@
   "containerUser": "member",
   "updateRemoteUserUID": false,
   "overrideCommand": true,
-  "runArgs": ["--cap-drop=ALL", "--security-opt=no-new-privileges", "--runtime=runc"]
+  "runArgs": ["--cap-drop=ALL", "--cap-add=DAC_OVERRIDE", "--cap-add=FOWNER", "--security-opt=no-new-privileges", "--runtime=runc"]
 }

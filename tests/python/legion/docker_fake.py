@@ -43,6 +43,8 @@ def up() -> None:
         "Config": {"User": config["containerUser"], "Labels": labels},
         "HostConfig": {
             "CapDrop": ["ALL"],
+            "CapAdd": [word.split("=", 1)[1] for word in config["runArgs"] if word.startswith("--cap-add=")],
+            "RestartPolicy": {"Name": "no"},
             "Runtime": next(word.split("=", 1)[1] for word in config["runArgs"] if word.startswith("--runtime=")),
             "SecurityOpt": ["no-new-privileges"],
             "NetworkMode": "bridge",
@@ -157,12 +159,16 @@ elif args[:1] in (["start"], ["stop"]):
     if operation == "stop":
         (state / "stop-completed").touch()
         wait_for_release("hold-after-stop")
+        if (state / "lose-stop-reply").exists():
+            raise SystemExit(1)
 elif args[:1] == ["ps"]:
     label, token = value("--filter").removeprefix("label=").split("=", 1)
     for path in state.glob("*.container"):
         if json.loads(path.read_text(encoding="utf-8"))["Config"]["Labels"].get(label) == token:
             print(path.stem)
 elif args[:1] == ["rm"]:
+    if (state / "fail-remove").exists():
+        raise SystemExit(1)
     (state / f"{args[-1]}.container").unlink()
     if (state / args[-1][:8]).is_dir():
         shutil.rmtree(state / args[-1][:8], onexc=remove_readonly)
@@ -181,5 +187,9 @@ elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args:
     from docker_guest_fake import helper
 
     helper()
+elif args[:1] == ["cp"]:
+    from docker_guest_fake import copy_result
+
+    copy_result()
 else:
     raise SystemExit(2)

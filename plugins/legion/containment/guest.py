@@ -2,7 +2,6 @@
 
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import time
@@ -12,27 +11,33 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "plugin" / "src"))
 from legion.core._attachment_inbox import INBOX
-from legion.core._exchange_archive import INPUT_BRIEF, INPUT_LAUNCH, INPUT_PACK
+from legion.core._exchange_archive import INPUT_BRIEF
 from legion.core._home import owner_path_safe
 from legion.core._skill_limits import load_limits
 from legion.services.runs._entry import RunContext, RunRefusalError, run_entry, run_layout, supervise
-from legion.services.runs._named_run import Launch, MemberCommand, NamedRun
+from legion.services.runs._named_run import RESULT, Launch, MemberCommand, NamedRun
 
-_INPUTS = {INPUT_BRIEF, INPUT_LAUNCH, INPUT_PACK, INBOX}
 _TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex"}
 _MEMBER_UID = 1000
 
 
 def member(root: Path, tool: str, launch: Launch) -> MemberCommand:
+    home = root / "home"
+    temporary = root / "tmp"
+    home.mkdir(mode=0o700)
+    temporary.mkdir(mode=0o700)
     account_variable = "CLAUDE_CONFIG_DIR" if tool == "claude" else "CODEX_HOME"
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
-        "HOME": "/home/member",
+        "HOME": str(home),
+        "TMPDIR": str(temporary),
+        "TMP": str(temporary),
+        "TEMP": str(temporary),
         "LEGION_ROLE": "member",
         "LEGION_PRIVATE_CHECKOUT": "1",
         "LEGION_TASK": str(root / INPUT_BRIEF),
-        "LEGION_HOME": "/home/member",
-        "UV_PROJECT_ENVIRONMENT": "/home/member/.legion-venv",
+        "LEGION_HOME": str(home),
+        "UV_PROJECT_ENVIRONMENT": str(home / ".legion-venv"),
         "TZ": "UTC",
         account_variable: "/member/account",
         "DISABLE_AUTOUPDATER": "1",
@@ -43,27 +48,16 @@ def member(root: Path, tool: str, launch: Launch) -> MemberCommand:
     return MemberCommand(tool, [_TOOLS[tool], *launch.args], env)
 
 
-def discard(root: Path) -> None:
-    # Docker has already stopped all run writers. Each UID removes the entries it owns.
-    if not root.exists():
-        return
-    if os.getuid() == 0:
-        inbox = root / INBOX
-        if not inbox.is_symlink() and inbox.is_dir() and inbox.stat().st_uid == 0:
-            inbox.chmod(0o700)
-            shutil.rmtree(inbox)
-        for name in _INPUTS - {INBOX}:
-            (root / name).unlink(missing_ok=True)
-        root.rmdir()
-    else:
-        for path in root.iterdir():
-            info = path.lstat()
-            if path.name in _INPUTS and info.st_uid == 0:
-                continue
-            if stat.S_ISDIR(info.st_mode):
-                shutil.rmtree(path)
-            else:
-                path.unlink()
+def reset(base: Path, previous: str, next_root: Path) -> None:
+    root = Path(run_layout(base, previous).directory)
+    if not owner_path_safe(root, base.parent):
+        raise RunRefusalError("run path contains a link")
+    if root.exists():
+        # The same worktree has the same token. A repeated stage must leave
+        # the new inputs in place once the previous seal has been removed.
+        if root == next_root and not (root / RESULT).exists(follow_symlinks=False):
+            raise RunRefusalError("run folder already exists")
+        shutil.rmtree(root)
 
 
 def probe(deadline: str, program: str) -> None:
@@ -81,18 +75,12 @@ def main(base: Path = Path("/work/runs")) -> None:
     if sys.argv[1:] == ["check"]:
         return
     action, token, *args = sys.argv[1:]
-    if action == "stage-inputs":
-        allowed_uids = (0,)
-    elif action == "discard":
-        allowed_uids = (0, _MEMBER_UID)
-    else:
-        allowed_uids = (_MEMBER_UID,)
-    if os.getuid() not in allowed_uids:
+    if os.getuid() != (0 if action == "stage-inputs" else _MEMBER_UID):
         raise RunRefusalError("wrong UID for Contained run command")
     # The image owns /work. Include /work/runs in the lexical link check.
     within = base.parent
     root = Path(run_layout(base, token).directory)
-    if action in {"discard", "probe"} and not owner_path_safe(root, within):
+    if action in {"stage-inputs", "probe"} and not owner_path_safe(root, within):
         raise RunRefusalError("run path contains a link")
 
     if action in {"start", "supervise"}:
@@ -106,7 +94,9 @@ def main(base: Path = Path("/work/runs")) -> None:
         lambda directory, tool: nullcontext(partial(member, directory, tool)),
     )
     match (action, args):
-        case ("stage-inputs", []):
+        case ("stage-inputs", [] | [_]):
+            if args:
+                reset(base, args[0], root)
             NamedRun(root, within=within).stage_inputs(sys.stdin.buffer)
             # Let the member create entries while the root-owned inputs stay protected.
             root.chmod(0o1777)
@@ -114,11 +104,9 @@ def main(base: Path = Path("/work/runs")) -> None:
             NamedRun(root, within=within).checkout(commit)
         case ("supervise", [tool]):
             supervise(context, token, tool)
-        case ("discard", []):
-            discard(root)
         case ("probe", [deadline, program]):
             probe(deadline, program)
-        case ("start" | "state" | "stop" | "result" | "progress", _):
+        case ("start" | "state" | "stop" | "progress", _):
             run_entry(context, action, token, tuple(args), sys.stdin.buffer, sys.stdout.buffer)
         case _:
             raise RunRefusalError("invalid Contained run command or operands")

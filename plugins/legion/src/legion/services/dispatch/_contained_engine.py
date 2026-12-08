@@ -38,6 +38,7 @@ class RecordedLaunch(TypedDict):
     run_token: str
     tag: str
     warm_key: str
+    fingerprint: list[str | None]
     attachment_directory: NotRequired[str]
 
 
@@ -134,12 +135,12 @@ class Owner:
             raise SecurityError("Docker has not confirmed removal of the Contained container")
         self.require_engine()
 
-    def running(self, id: str) -> bool:
+    def running(self, id: str) -> bool | None:
         checked = _contained.run(self.docker_command("inspect", "--type", "container", id), env=self.environment())
         if checked.exit_code:
             if not self._list():
                 self.require_engine()
-                return False
+                return None
             raise SecurityError("Docker could not confirm the Contained container stopped")
         try:
             (container,) = json.loads(checked.output)
@@ -160,10 +161,17 @@ class Owner:
 
 
 def _closed_profile(host: dict[str, object], network: dict[str, object]) -> bool:
-    forbidden = ("Privileged", "CapAdd", "Devices", "DeviceRequests", "DeviceCgroupRules", "PortBindings", "PublishAllPorts", "VolumesFrom", "Tmpfs", "GroupAdd", "Links")
+    forbidden = ("Privileged", "Devices", "DeviceRequests", "DeviceCgroupRules", "PortBindings", "PublishAllPorts", "VolumesFrom", "Tmpfs", "GroupAdd", "Links", "ReadonlyRootfs")
+    restart = host["RestartPolicy"]
+    caps = host["CapAdd"]
     return (
         not any(host.get(name) for name in forbidden)
         and host.get("CapDrop") == ["ALL"]
+        and isinstance(caps, list)
+        and len(caps) == len(_contained.ROOT_CAPABILITIES)
+        and {cap.removeprefix("CAP_") for cap in caps if isinstance(cap, str)} == _contained.ROOT_CAPABILITIES
+        and isinstance(restart, dict)
+        and restart.get("Name") in ("no", "")
         and host.get("Runtime") == "runc"
         and host.get("SecurityOpt") in (["no-new-privileges"], ["no-new-privileges:true"])
         and host.get("NetworkMode") in ("default", "bridge")

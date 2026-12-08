@@ -527,15 +527,15 @@ def verified_image(home: Path, tag: str, endpoint: str, engine: str) -> str | No
 
 
 def claim_idle_container(home: Path, previous: str, id: str, owner: Owner) -> bool:
-    # The caller holds the container lock. Record the ID only after running inspection passes.
+    # The caller holds the lock and has verified the stopped container.
     with _transaction(home) as connection:
         assert connection is not None
         row = connection.execute("SELECT launch FROM dispatches WHERE id = ? AND json_extract(launch, '$.container_idle') IS NOT NULL", (previous,)).fetchone()
         if row is None:
             return False
         moved = connection.execute(
-            "UPDATE dispatches SET launch = json_set(launch, '$.container_pending', 1, '$.container_owner', ?) WHERE id = ? AND state = 'running'",
-            (owner.token, id),
+            "UPDATE dispatches SET launch = json_set(launch, '$.container_pending', 1, '$.container_owner', ?, '$.container_id', ?) WHERE id = ? AND state = 'running'",
+            (owner.token, json.loads(row["launch"])["container_id"], id),
         )
         if not moved.rowcount:
             raise DispatchError("the runner no longer holds the Contained dispatch")
@@ -544,7 +544,7 @@ def claim_idle_container(home: Path, previous: str, id: str, owner: Owner) -> bo
 
 
 def leave_idle(home: Path, id: str) -> None:
-    # The caller holds the container lock and has stopped the cleaned container.
+    # The caller holds the container lock and has verified the stopped container.
     with _transaction(home) as connection:
         assert connection is not None
         moved = connection.execute(
