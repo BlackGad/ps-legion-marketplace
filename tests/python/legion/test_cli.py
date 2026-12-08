@@ -57,8 +57,10 @@ def test_unknown_command_exit_2(capsys: pytest.CaptureFixture[str]) -> None:
 )
 def test_container_command_contract(words: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.chdir(tmp_path)
-    assert run(["--home", str(tmp_path), *words]) == 0
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    monkeypatch.chdir(checkout)
+    assert run(["--home", str(tmp_path / "home"), *words]) == 0
     captured = capsys.readouterr()
     name = words[2] if len(words) == 3 else "default"
     assert captured.out.endswith(f"Container {name}: not locked.\n")
@@ -66,6 +68,15 @@ def test_container_command_contract(words: list[str], tmp_path: Path, monkeypatc
     assert "Claude image: unavailable" in captured.out
     assert "Accounts: none" in captured.out
     assert captured.err == ""
+    assert list(tmp_path.iterdir()) == [checkout]
+    assert list(checkout.iterdir()) == []
+
+
+def test_container_info_checks_approval_location_even_without_a_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    assert run(["--home", str(tmp_path), "container", "info", "analysis"]) == 0
+    assert capsys.readouterr().out.endswith("Container analysis: changed.\n")
     assert list(tmp_path.iterdir()) == []
 
 
@@ -135,14 +146,25 @@ def test_container_info_projects_current_images_without_writing(tmp_path: Path, 
     codex = _contained.preflight(home=home, tool="codex", name="analysis", repo=repo)
     capsys.readouterr()
     assert f"Codex image: {codex.image}" in info("analysis")
-    (docker.state / "images" / lock.base_image_id.replace(":", "-")).unlink()
-    missing = info("analysis")
-    assert "Container analysis: changed." in missing
-    assert codex.image not in missing
+    base = docker.state / "images" / lock.base_image_id.replace(":", "-")
     source.write_bytes(source.read_bytes() + b"\n# reviewed change\n")
     drifted = info("analysis")
     assert f"Current source hash: {lock.source_hash}" not in drifted
     assert f"Recorded source hash: {lock.source_hash}" in drifted
+    assert f"Local base ID: {lock.base_image_id}" in drifted
+    assert "Container analysis: changed." in drifted
+    assert codex.image not in drifted
+    (docker.state / "unreadable-image").touch()
+    unreadable = info("analysis")
+    assert "Local base ID: unavailable" in unreadable
+    assert "Codex image: unavailable" in unreadable
+    assert "Claude image: unavailable" in unreadable
+    assert "Codex image: unavailable" in info()
+    (docker.state / "unreadable-image").unlink()
+    base.unlink()
+    missing = info("analysis")
+    assert "Local base ID: not built" in missing
+    assert "Codex image: not built" in missing
     (docker.state / "offline").touch()
     offline = info("analysis")
     assert "Local base ID: unavailable" in offline

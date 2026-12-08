@@ -333,12 +333,19 @@ else:
 
 
 @pytest.mark.integration
-def test_stock_signin_process_uses_one_mount_and_leaves_a_login_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("malformed_env", [False, True])
+def test_stock_signin_process_uses_one_mount_and_leaves_a_login_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], malformed_env: bool) -> None:
     docker = Containers(tmp_path / "docker")
     docker.on_path(monkeypatch)
     agent = account(tmp_path).model_copy(update={"worker": "container:analysis"})
     folder = _container.prepare_container_profile(tmp_path, agent)
     bind(tmp_path, agent)
+    if malformed_env:
+        docker.set_image(Env=["without-equals"])
+        assert _container.container_signin(tmp_path, agent.id) == 1
+        assert "Could not verify the Legion member image; check the base requirements." in capsys.readouterr().err
+        assert not any("--tty" in call for call in docker.calls())
+        return
     assert _container.container_signin(tmp_path, agent.id) == 0
     (command,) = [call for call in docker.calls() if "--tty" in call]
     assert command.count("--mount") == 1

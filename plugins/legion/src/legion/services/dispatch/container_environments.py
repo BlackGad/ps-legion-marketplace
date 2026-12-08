@@ -390,14 +390,10 @@ def _private_paths(path: Path) -> bool:
     return True
 
 
-def _lock_filename(home: Path, repo: Path, name: str) -> Path:
-    return _home.full_path(_home.container_locks(home) / repository_key(repo) / f"{name}.json")
-
-
 def lock_path(home: Path, repo: Path, name: str, *, worktree: Path | None = None) -> Path:
     _validate_name(name)
     try:
-        path = _lock_filename(home, repo, name)
+        path = _home.full_path(_home.container_locks(home) / repository_key(repo) / f"{name}.json")
         if not _private_paths(path):
             raise ValueError
         roots = (repo,) if worktree is None else (repo, worktree)
@@ -448,37 +444,25 @@ def save_lock(home: Path, repo: Path, name: str, record: LockRecord, *, worktree
     return True
 
 
-def verify_lock(home: Path, repo: Path, name: str, *, endpoint: str, engine_id: str, platform: str, base_image_id: str | None, worktree: Path | None = None) -> LockRecord:
-    _validate_name(name)
-    try:
-        source = capture_source(repo, name, capture=False)
-        record = load_lock(home, repo, name, worktree=worktree)
-    except MissingSourceError:
-        raise
-    except ContainerEnvironmentError:
-        raise _relock(name) from None
-    evidence = (source.kind, source.source_hash, endpoint, engine_id, platform, base_image_id)
-    if record is None or evidence != (record.source_kind, record.source_hash, record.endpoint, record.engine_id, record.platform, record.base_image_id):
-        raise _relock(name)
-    return record
-
-
 def _same_source(source: SourceSnapshot | None, record: LockRecord) -> bool:
     return source is not None and (source.kind, source.source_hash) == (record.source_kind, record.source_hash)
 
 
-def _approved_image(engine: BaseEngine, record: LockRecord) -> dict[str, object] | None:
-    if (engine.endpoint, engine.id, engine.platform) != (record.endpoint, record.engine_id, record.platform):
-        return None
+def _same_engine(engine: BaseEngine, record: LockRecord) -> bool:
+    return (engine.endpoint, engine.id, engine.platform) == (record.endpoint, record.engine_id, record.platform)
+
+
+def _inspect_base(engine: BaseEngine, record: LockRecord) -> dict[str, object] | None:
     image = engine.inspect(record.base_image_id)
     return image if image is not None and image["Id"] == record.base_image_id else None
 
 
-def locked_base(home: Path, repo: Path, name: str, engine: BaseEngine, *, worktree: Path | None = None) -> LockRecord:
+def verify_lock(home: Path, repo: Path, name: str, engine: BaseEngine, *, worktree: Path | None = None) -> LockRecord:
+    _validate_name(name)
     try:
         source = capture_source(repo, name, capture=False)
         record = load_lock(home, repo, name, worktree=worktree)
-        image = _approved_image(engine, record) if record is not None and _same_source(source, record) else None
+        image = _inspect_base(engine, record) if record is not None and _same_source(source, record) and _same_engine(engine, record) else None
     except MissingSourceError:
         raise
     except (ContainerEnvironmentError, _security.SecurityError):
@@ -507,11 +491,8 @@ def _named_evidence(home: Path, folder: Path, name: str) -> tuple[Path, SourceSn
     except ContainerEnvironmentError:
         pass
     try:
-        _lock_filename(home, repo, name).lstat()
         record = load_lock(home, repo, name)
-    except FileNotFoundError:
-        return path, source, None, "not locked"
-    except (OSError, ContainerEnvironmentError):
+    except ContainerEnvironmentError:
         return path, source, None, "changed"
     if source is None and record is not None:
         path /= "Dockerfile" if record.source_kind == "dockerfile" else "image"
@@ -528,12 +509,10 @@ def environment_info(home: Path, folder: Path, name: str) -> list[str]:
     source_hash = None
     record = None
     base_id = None
-    base_text = "not built"
     try:
         engine = BaseEngine()
     except _security.SecurityError:
         engine = None
-        base_text = "unavailable"
     if name == "default":
         path = definition / "Dockerfile.base"
         source_hash = _contained.base_definition_hash(definition)
@@ -541,17 +520,21 @@ def environment_info(home: Path, folder: Path, name: str) -> list[str]:
             try:
                 base_id = _contained.known_default_base(home, engine, source_hash)
             except _security.SecurityError:
-                base_text = "unavailable"
+                engine = None
     else:
         path, source, record, state = _named_evidence(home, folder, name)
         source_hash = source.source_hash if source is not None else None
-        if record is not None and _same_source(source, record) and engine is not None:
+        if record is not None and engine is not None:
             try:
-                if _approved_image(engine, record) is not None:
-                    state = "locked"
+                if _inspect_base(engine, record) is not None:
                     base_id = record.base_image_id
+                    if _same_source(source, record) and _same_engine(engine, record):
+                        state = "locked"
+                else:
+                    engine.require_same_engine()
             except _security.SecurityError:
-                base_text = "unavailable"
+                engine = None
+    image_status = "unavailable" if engine is None else "not built"
     lines = [
         f"Source: {path}",
         *(f"{label} Dockerfile: {_contained.tool_dockerfile(tool)}" for tool, label in _contained.TOOLS.items()),
@@ -559,10 +542,10 @@ def environment_info(home: Path, folder: Path, name: str) -> list[str]:
         f"Current source hash: {source_hash or 'unavailable'}",
         f"Recorded source hash: {record.source_hash if record else 'none'}",
         f"Recorded base ID: {record.base_image_id if record else 'none'}",
-        f"Local base ID: {base_id or base_text}",
+        f"Local base ID: {base_id or image_status}",
     ]
     for tool, label in _contained.TOOLS.items():
-        result = "not built" if engine is not None else "unavailable"
+        result = image_status
         if engine is not None and source_hash is not None and (name == "default" or state == "locked"):
             try:
                 named_id = base_id if record is not None else None

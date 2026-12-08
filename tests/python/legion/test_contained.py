@@ -260,7 +260,8 @@ def test_every_docker_call_uses_the_verified_endpoint(containers: Containers) ->
 def test_preflight_never_calls_up(containers: Containers) -> None:
     _contained.preflight(home=containers.state.parent, tool="codex")
     assert not [call for call in containers.calls() if call[0] == "devcontainer" and call[1] == "up"]
-    assert not [call for call in containers.calls() if "run" in call[1:3]]
+    (probe,) = [call for call in containers.calls() if call[3:4] == ["run"]]
+    assert probe[-2:] == ["/usr/local/bin/codex", "--version"]
 
 
 @pytest.mark.parametrize("name", ["docker", "devcontainer"])

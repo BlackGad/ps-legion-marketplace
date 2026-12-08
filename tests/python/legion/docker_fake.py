@@ -147,6 +147,9 @@ elif args[:1] == ["info"]:
     else:
         print(engine)
 elif args[:2] == ["image", "inspect"]:
+    if (state / "unreadable-image").exists():
+        print("unreadable")
+        raise SystemExit(0)
     images = [find_image(reference) for reference in args[2:]]
     if None in images:
         print("Error: No such image", file=sys.stderr)

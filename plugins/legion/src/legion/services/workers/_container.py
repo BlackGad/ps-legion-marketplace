@@ -19,6 +19,7 @@ from legion.services.dispatch import _contained, _journal, _security
 from legion.services.dispatch._admit import _git_dirs
 from legion.services.dispatch._contained_engine import AccountMount, GUEST_ACCOUNT, GUEST_TOOLS
 from legion.services.dispatch._security import SecurityError
+from legion.services.dispatch.container_environments import ContainerEnvironmentError
 from legion.services.installation._tool_install import current_platform
 from legion.services.workers._setup import signin_command
 from legion.core._settings_models import container_name
@@ -270,10 +271,10 @@ def container_signin(home: Path, account_id: str) -> int:
             raise SecurityError("The tool exited without leaving a regular, non-linked login file in the account folder")
     except KeyboardInterrupt:
         return _signin_failed(home, account_id, "Sign-in interrupted")
+    except (SecurityError, _journal.DispatchError, ContainerEnvironmentError) as error:
+        return _signin_failed(home, account_id, str(error))
     except (_settings_io.SettingsError, OSError, ValueError):
         return _signin_failed(home, account_id, "Could not read Legion settings, open the profile or start Docker")
-    except (SecurityError, _journal.DispatchError) as error:
-        return _signin_failed(home, account_id, str(error))
     print(f"Login file present for {account_id}.")
     return 0
 

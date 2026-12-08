@@ -286,23 +286,7 @@ def _image_ids(engine: _container_base.BaseEngine, labels: dict[str, str]) -> li
 
 
 def _images(engine: _container_base.BaseEngine, labels: dict[str, str]) -> list[dict[str, object]]:
-    ids = _image_ids(engine, labels)
-    if not ids:
-        return []
-    inspected = engine._run("image", "inspect", *ids)
-    if inspected.exit_code:
-        # A candidate can disappear between listing and inspection.
-        images = [image for id in ids if (image := engine.inspect(id)) is not None]
-    else:
-        try:
-            images = json.loads(inspected.output)
-            if not isinstance(images, list) or any(not isinstance(image, dict) for image in images):
-                raise ValueError
-        except ValueError:
-            raise SecurityError("Docker returned an unreadable image description.") from None
-    return [
-        image for image in images if image.get("Id") in ids and image.get("Os") == "linux" and image.get("Architecture") == engine.platform.split("/")[1] and labels.items() <= _labels(image).items()
-    ]
+    return [image for id in _image_ids(engine, labels) if (image := engine.inspect(id)) is not None and image["Id"] == id and labels.items() <= _labels(image).items()]
 
 
 def _base_labels(owner: str, engine: _container_base.BaseEngine, digest: str) -> dict[str, str]:
@@ -310,7 +294,6 @@ def _base_labels(owner: str, engine: _container_base.BaseEngine, digest: str) ->
 
 
 def known_default_base(home: Path, engine: _container_base.BaseEngine, digest: str) -> str | None:
-
     images = _images(engine, _base_labels(container_environments.repository_key(home), engine, digest))
     return str(images[0]["Id"]) if images else None
 
@@ -333,9 +316,9 @@ class _Selection:
         }
 
 
-def _selection(owner: str, engine: _container_base.BaseEngine, tool: str, fixed: dict[str, bytes], installer: bytes, base: str, base_id: str | None, lineage: str) -> _Selection:
+def _selection(owner: str, engine: _container_base.BaseEngine, tool: str, fixed: dict[str, bytes], installer: bytes, definition: Path, base: str, base_id: str | None, lineage: str) -> _Selection:
     version = host_tool_version(tool)
-    packaged = _inputs_digest({**fixed, "tool/Dockerfile": installer})
+    packaged = _inputs_digest({**fixed, "tool/Dockerfile": installer, "devcontainer.json": (definition / "devcontainer.json").read_bytes()})
     selection = _fingerprint(engine.platform, tool, packaged, base, version or "")
     family = _fingerprint(engine.platform, tool, lineage)
     return _Selection(tool, version, base_id, {"owner": owner, "kind": "final", "tool": tool, "platform": engine.platform, "selection": selection}, family)
@@ -362,13 +345,8 @@ def _current_image(engine: _container_base.BaseEngine, selected: _Selection) -> 
     return None
 
 
-def _fixed_inputs(definition: Path) -> dict[str, bytes]:
-    return {**_fixed_files(definition), "devcontainer.json": (definition / "devcontainer.json").read_bytes()}
-
-
 def current_image_id(home: Path, engine: _container_base.BaseEngine, tool: str, base: str, *, base_id: str | None, record: container_environments.LockRecord | None) -> str | None:
-
-    selected = _selection(container_environments.repository_key(home), engine, tool, _fixed_inputs(DEFINITION), tool_dockerfile(tool).read_bytes(), base, base_id, base_id or "default")
+    selected = _selection(container_environments.repository_key(home), engine, tool, _fixed_files(DEFINITION), tool_dockerfile(tool).read_bytes(), DEFINITION, base, base_id, base_id or "default")
     image = _current_image(engine, selected)
     if image is None:
         return None
@@ -560,14 +538,14 @@ def preflight(
     record: container_environments.LockRecord | None = None
     if name != "default":
         assert repo is not None
-        record = container_environments.locked_base(home, repo, name, engine, worktree=worktree)
+        record = container_environments.verify_lock(home, repo, name, engine, worktree=worktree)
     base_id = record.base_image_id if record else None
     base_files = {} if record else _base_files(definition, recipe)
     base = base_id or _inputs_digest(base_files)
     installer = tool_dockerfile(tool).read_bytes()
-    fixed = _fixed_inputs(definition)
+    fixed = _fixed_files(definition)
     owner = container_environments.repository_key(home)
-    selected = _selection(owner, engine, tool, fixed, installer, base, base_id, base_id or (recipe.digest if recipe else "default"))
+    selected = _selection(owner, engine, tool, fixed, installer, definition, base, base_id, base_id or (recipe.digest if recipe else "default"))
     image = _current_image(engine, selected)
     if image is None:
         guard = _home.run_folder(home) / f"container-build-{_fingerprint(engine.id).removeprefix('sha256:')}.lock"
@@ -578,7 +556,6 @@ def preflight(
                 image = _current_image(engine, selected)
                 if image is None:
                     check_devcontainer(devcontainer)
-                    del fixed["devcontainer.json"]
                     image = _prepare(engine, selected, base_files, base, installer, fixed, name, signin, progress)
                     container_environments.check_final_env(image, record, progress)
                     engine.require_same_engine()
