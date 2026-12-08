@@ -34,9 +34,9 @@ from legion.services.dispatch._contained_engine import (
     UP_RESULT,
     UP_SECONDS,
     AccountMount,
-    GuestPaths,
     Owner,
     RecordedLaunch,
+    guest_layout,
     placement_directories,
     run_folder,
     verify,
@@ -246,7 +246,7 @@ class ContainedRun:
             if not exists:
                 raise CollectError("the Contained run has no verified container", exit_code=4)
             if not spool.is_file():
-                result = GuestPaths(launch["run_token"]).layout.directory / RESULT
+                result = guest_layout(launch["run_token"]).directory / RESULT
                 command = owner.docker_command("cp", f"{container}:{result}", "-")
                 print("Receiving the Contained result...", file=sys.stderr, flush=True)
                 atomic_write(spool, partial(self._receive, owner, command, limit=_exchange.RESULT_WIRE_LIMIT, timeout=900))

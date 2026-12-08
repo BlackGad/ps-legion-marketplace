@@ -55,13 +55,8 @@ def placement_directories(repo: Path, account: Path) -> list[list[int]]:
     return identities
 
 
-@dataclass(frozen=True)
-class GuestPaths:
-    token: str
-
-    @property
-    def layout(self) -> RunLayout:
-        return run_layout(PurePosixPath("/work/runs"), self.token)
+def guest_layout(token: str) -> RunLayout:
+    return run_layout(PurePosixPath("/work/runs"), token)
 
 
 @dataclass(frozen=True)

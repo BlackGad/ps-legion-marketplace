@@ -60,7 +60,7 @@ from legion.services.dispatch import (
     _security,
 )
 from legion.services.dispatch._attention import attention
-from legion.services.dispatch._contained_engine import GuestPaths, placement_directories
+from legion.services.dispatch._contained_engine import guest_layout, placement_directories
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.toolchains import approved_toolchain
@@ -411,7 +411,7 @@ def guest_account(home: Path, agent: Agent, repo: Path, worktree: Path) -> Path:
     return _security.guest_folder(home, agent, _settings_io.load(home), (repo, worktree, common, worktree_common, git_dir))
 
 
-def _check_resume(home: Path, request: Request, session: str | None, worker: ResolvedWorker, bound_account: list[str | None]) -> None:
+def _check_resume(home: Path, request: Request, session: str | None, worker: ResolvedWorker, bound_account: list[str | None], remote: _RemoteRun | None = None) -> None:
     if not request.resume:
         return
     prior = _journal.get(home, request.resume)
@@ -428,6 +428,12 @@ def _check_resume(home: Path, request: Request, session: str | None, worker: Res
         or json.loads(prior["request"])["account"] != request.account
     ):
         raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account, worker and worktree")
+    if remote is not None:
+        root = previous.get("root")
+        token = previous.get("run_token")
+        flavor = type(remote.layout.repo)
+        if not isinstance(root, str) or not isinstance(token, str) or run_layout(flavor(root), token).repo != remote.layout.repo:
+            raise _RefusalError(f"cannot resume {request.resume}; the worker checkout path changed. Start a fresh dispatch with a new id.")
 
 
 def _reserve_and_spawn(
@@ -461,7 +467,7 @@ def _reserve_and_spawn(
             raise _RefusalError(_home.link_refusal(directory))
         if directory.exists():
             raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
-    _check_resume(home, request, session, worker, bound_account)
+    _check_resume(home, request, session, worker, bound_account, remote)
     report, stdout, log, fallback, streams = _outputs(home, request, plan, layout, destination)
     captured = _target_git.capture(request.worktree, review_commit=commit)
     commit = captured.commit
@@ -684,7 +690,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 destination = worker.kind
                 _check_resume(home, request, session, worker, bound_account)
                 if destination == "container":
-                    layout = GuestPaths(token).layout
+                    layout = guest_layout(token)
                 else:
                     _require_repository(request.repo)
                     _require_active_dispatch(home, request.repo, codex_thread)
@@ -693,6 +699,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                         assert worker.alias is not None
                         assert worker.identity is not None
                         remote = _preflight_remote(agent, worker.alias, worker.identity, token)
+                        _check_resume(home, request, session, worker, bound_account, remote)
                         layout = remote.layout
                     else:
                         target(agent, get_tool(agent.tool), home, worker=worker)
