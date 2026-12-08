@@ -444,6 +444,20 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
     assert row is not None
     assert SESSION in json.loads(row["launch"])["args"]
 
+    moved = bench.worker_home.parent / "moved-home"
+    shutil.copytree(bench.worker_home, moved)
+    (bench.worker_home.parent / "legion.py").write_text(
+        f"import os\nos.environ['HOME'] = os.environ['USERPROFILE'] = {str(moved)!r}\n" + WORKER_CLI,
+        encoding="utf-8",
+    )
+    moved_resume = request.model_copy(update={"id": "moved-resume", "resume": ID, "report": output / "moved.md"})
+    with pytest.raises(
+        DispatchError,
+        match=rf"^cannot resume {ID}; the worker checkout path changed\. Start a fresh dispatch with a new id\.$",
+    ):
+        start(bench.home, moved_resume, codex_thread=SESSION)
+    assert _journal.get(bench.home, "moved-resume") is None
+
 
 @pytest.mark.integration
 def test_wait_returns_the_remote_claude_response_when_no_report_was_written(bench: Bench) -> None:
