@@ -33,7 +33,7 @@ from legion.core._home import (
     scan_guardians,
     settings_path,
 )
-from legion.core._launch_record import read_guardian_launch
+from legion.core._launch_record import launch_path, read_guardian_launch
 from legion.core._stop_event import awake_launches
 from legion.core._settings_models import (
     REMOVED_SECURITY_LEVEL,
@@ -89,6 +89,8 @@ class TeamsReadiness(BaseModel):
     binding: Literal["ready", "unavailable"]
     extra: Literal["installed", "missing"]
     vault: Literal["unchecked"] = "unchecked"
+    receiver_running: bool
+    socket: _teams.HealthState
 
 
 class ChannelStatus(BaseModel):
@@ -100,7 +102,7 @@ class ChannelStatus(BaseModel):
     teams: TeamsReadiness | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
-def _channel_status(home: Path, channel: Channel) -> ChannelStatus:
+def _channel_status(home: Path, channel: Channel, launch_id: str | None) -> ChannelStatus:
     status = ChannelStatus(id=channel.id, kind=channel.kind, guardian=channel.guardian)
     if channel.kind != "teams":
         return status
@@ -109,7 +111,9 @@ def _channel_status(home: Path, channel: Channel) -> ChannelStatus:
         _teams.read_binding(home, channel)
     except _teams.TeamsError:
         binding = "unavailable"
-    return status.model_copy(update={"teams": TeamsReadiness(binding=binding, extra="installed" if _teams.installed() else "missing")})
+    running, socket = _teams.receiver_status(home, channel.id, launch_id)
+    readiness = TeamsReadiness(binding=binding, extra="installed" if _teams.installed() else "missing", receiver_running=running, socket=socket)
+    return status.model_copy(update={"teams": readiness})
 
 
 class RepositoryStatus(BaseModel):
@@ -255,6 +259,22 @@ def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSetti
     return SettingsState(state=state, path=str(file), diagnostic=diagnostic), settings
 
 
+def _guardian_status(home: Path, guardians: list[str]) -> tuple[list[GuardianStatus], dict[tuple[str, str], str]]:
+    awake = {guardian: (repo, launch_id) for guardian, repo, launch_id in awake_launches(home)} if guardians else {}
+    rows = []
+    codex_channels = {}
+    for guardian in guardians:
+        location, launch_id = awake.get(guardian, (None, ""))
+        receipt = read_guardian_launch(home, launch_id) if launch_id and owner_path_safe(launch_path(home, launch_id), home) else None
+        channel = None
+        if receipt is not None and receipt.guardian == guardian and location and same_path(receipt.repo, Path(location)):
+            channel = receipt.channel
+            if channel and receipt.lease.tool == "codex":
+                codex_channels[guardian, channel] = launch_id
+        rows.append(GuardianStatus(id=guardian, awake_in=location, channel=channel))
+    return rows, codex_channels
+
+
 def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     home = legion_home(home)
     settings_state, settings = read_settings_state(home)
@@ -308,13 +328,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
             repository = repository.model_copy(update={"guardian": read_guardian(repo, home)})
         except (OSError, RepositoryError) as error:
             warnings.append(str(error))
-    awake = {guardian: (repo, launch_id) for guardian, repo, launch_id in awake_launches(home)} if guardians else {}
-    guardian_status = []
-    for guardian in guardians:
-        location, launch_id = awake.get(guardian, (None, ""))
-        receipt = read_guardian_launch(home, launch_id) if launch_id else None
-        channel = receipt.channel if receipt is not None and receipt.guardian == guardian and location and same_path(receipt.repo, Path(location)) else None
-        guardian_status.append(GuardianStatus(id=guardian, awake_in=location, channel=channel))
+    guardian_status, codex_channels = _guardian_status(home, guardians)
     dispatch_repo = repo
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):
@@ -324,7 +338,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         settings=settings_state,
         accounts=accounts,
         outlanders=outlanders,
-        channels=[_channel_status(home, channel) for channel in settings.channels] if settings else [],
+        channels=[_channel_status(home, channel, codex_channels.get((channel.guardian, channel.id))) for channel in settings.channels] if settings else [],
         guardians=guardian_status,
         repository=repository,
         knowledge=KnowledgeStatus(

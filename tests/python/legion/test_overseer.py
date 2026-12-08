@@ -25,6 +25,7 @@ from settings_fakes import save_settings
 from teams_fakes import patch_probe, write_teams_binding
 
 from legion.services.channels import (
+    _bridge,
     _channel,
     _overseer,
     _receivers,
@@ -2062,7 +2063,7 @@ def test_bridge_stops_only_owned_process_and_clears_only_its_pid(home: Path, pid
             raise stop_error
 
     process = SimpleNamespace(pid=123, kill=kill, wait=wait)
-    _overseer.stop_bridge(cast(subprocess.Popen[bytes], process), home, home)
+    _overseer.stop_bridge(cast(subprocess.Popen[bytes], process), home, home, kind="telegram", launch_id="a" * 32)
     assert events == (["kill"] if isinstance(stop_error, PermissionError) else ["kill", "wait"])
     assert pid_file.exists() == (pid != process.pid)
 
@@ -2129,8 +2130,118 @@ def teams_folder(home: Path) -> Path:
 
 
 @pytest.mark.integration
+def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    patch_probe(monkeypatch, lambda *_args, **_kwargs: SimpleNamespace(returncode=0))
+    script = teams_folder / "fake_bridge.py"
+    script.write_text(
+        "import json, os, sys, time\nfrom pathlib import Path\n"
+        "import psutil\nfrom legion.core._atomic_write import atomic_write_bytes\n"
+        "from legion.services.channels._teams import claim_receiver\n"
+        "home, launch = sys.argv[1:]\n"
+        "pid_file = claim_receiver(Path(home), 'main', 'codex')\n"
+        "assert pid_file is not None\n"
+        "while not pid_file.with_name('connect').exists():\n"
+        "    time.sleep(0.02)\n"
+        "record = dict(launch=launch, pid=os.getpid(), started=psutil.Process().create_time(), state='ready')\n"
+        "atomic_write_bytes(pid_file.with_name('health.json'), json.dumps(record).encode())\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    start_process = subprocess.Popen
+    children = []
+    socket_starting = threading.Event()
+    socket_ready = threading.Event()
+    echo = _overseer.click.echo
+
+    def spawn(words: list[str], **options: Any) -> Any:
+        if words[1:3] != ["-m", "legion.cli"] or "bridge" not in words:
+            return start_process(words, **options)
+        launch_id = options["env"]["LEGION_LAUNCH_ID"]
+        assert words[5:] == ["teams", "bridge", "--channel", "main", "--repo", str(repo), "--launch", launch_id]
+        assert options["cwd"] == repo
+        receipt = _launch_record.read_guardian_launch(home, launch_id)
+        assert receipt is not None
+        assert receipt.channel == "main"
+        child = start_process([words[0], str(script), str(home), launch_id], **options)
+        children.append(child)
+        return child
+
+    def console(message: object = None, **options: Any) -> None:
+        echo(message, **options)
+        if message == "Teams receiver for channel main: process running, socket starting":
+            socket_starting.set()
+        if message == "Teams receiver for channel main: process running, socket ready":
+            socket_ready.set()
+
+    def account(*_args: object, before_start: Any, launch_id: str, **_kwargs: Any) -> int:
+        before_start({})
+        assert len(children) == 1
+        pid_path = teams_folder / "bridge.pid"
+        deadline = time.monotonic() + 5
+        while not pid_path.exists():
+            assert time.monotonic() < deadline
+            assert children[0].poll() is None
+            time.sleep(0.02)
+        assert _bridge.live_pid_file(pid_path, home) == children[0].pid
+        assert _teams.health(home, "main", launch_id) == "starting"
+        assert socket_starting.wait(5)
+        (teams_folder / "connect").touch()
+        assert socket_ready.wait(5)
+        assert _teams.health(home, "main", launch_id) == "ready"
+        return 0
+
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    monkeypatch.setattr(_overseer, "run_account", account)
+    monkeypatch.setattr(_overseer.click, "echo", console)
+    try:
+        launch = _overseer.fresh_launch(repo, home, _settings_io.load(home), "fixture", "codex-a", report=None)
+        assert _overseer.start_launch(repo, launch, in_place=True) == 0
+        assert len(children) == 1
+        assert children[0].poll() is not None
+        assert _teams.health(home, "main", launch.launch_id) == "stopped"
+        assert not (teams_folder / "bridge.pid").exists()
+        assert not (teams_folder / "health.json").exists()
+        assert list(_stop_event.awake_launches(home)) == []
+        assert capsys.readouterr().err.splitlines() == [
+            "Teams receiver for channel main: process running, socket starting",
+            "Teams receiver for channel main: process running, socket ready",
+        ]
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=5)
+
+
+@pytest.mark.usefixtures("teams_folder")
+def test_claude_launch_explains_teams_is_unavailable_and_starts_console_only(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    scripted_input(monkeypatch, "")
+    calls = fake_account(monkeypatch, code=0)
+    patch_probe(monkeypatch, lambda *_args, **_kwargs: pytest.fail("Claude launch probed the Teams vault"))
+    assert _overseer.run(repo, home, account="claude-a") == 0
+    assert len(calls) == 1
+    assert calls[0][5] == {}
+    assert "Teams channel main needs a local Codex account" in capsys.readouterr().err
+
+
+@pytest.fixture
+def inactive_teams_bridge(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    start_process = subprocess.Popen
+    commands = []
+
+    def spawn(words: list[str], **options: Any) -> Any:
+        if words[1:3] == ["-m", "legion.cli"] and words[5:7] == ["teams", "bridge"]:
+            commands.append(words)
+            return start_process([words[0], "-c", "pass"], **options)
+        return start_process(words, **options)
+
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    return commands
+
+
+@pytest.mark.integration
 def test_teams_launch_falls_back_and_retries_while_preserving_generic_environment_variables(
-    home: Path, repo: Path, recording_account: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    home: Path, repo: Path, recording_account: Path, teams_folder: Path, inactive_teams_bridge: list[list[str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     scripted_input(monkeypatch, "")
     monkeypatch.setenv("LEGION_TEAMS_STATE_DIR", str(home / "decoy"))
@@ -2152,7 +2263,9 @@ def test_teams_launch_falls_back_and_retries_while_preserving_generic_environmen
     assert all(fallback["environment"][name] for name in inherited)
     assert not fallback["environment"]["LEGION_TEAMS_CLIENT_SECRET"]
     assert saved_launch(repo, home).channels == ["main"]
+    assert not inactive_teams_bridge
     assert _overseer.run(repo, home) == 0
+    assert len(inactive_teams_bridge) == 1
     connected = json.loads(recording_account.read_bytes())
     assert connected["receipt"]["channel"] == "main"
     assert connected["environment"]["LEGION_TEAMS_STATE_DIR"] == str(teams_folder)
@@ -2164,6 +2277,7 @@ def test_teams_launch_falls_back_and_retries_while_preserving_generic_environmen
 
     assert normalized_args(fallback) == normalized_args(connected)
     assert _overseer.run(repo, home, no_channel=True) == 0
+    assert len(inactive_teams_bridge) == 1
     assert saved_launch(repo, home).channels == []
 
 
@@ -2203,7 +2317,9 @@ def test_detached_teams_admission_rechecks_state_after_probe(home: Path, repo: P
 
 @pytest.mark.integration
 @pytest.mark.parametrize("console_only", [False, True])
-def test_teams_prepare_resume_probes_only_the_saved_channel(home: Path, repo: Path, recording_account: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, console_only: bool) -> None:
+def test_teams_prepare_resume_probes_only_the_saved_channel(
+    home: Path, repo: Path, recording_account: Path, teams_folder: Path, inactive_teams_bridge: list[list[str]], monkeypatch: pytest.MonkeyPatch, console_only: bool
+) -> None:
     launch_id = "a" * 32
     channels = [] if console_only else ["main"]
     last = _overseer.LastLaunch(account="codex-a", guardian="fixture", launch_id=launch_id, channels=channels, session=THREAD)
@@ -2229,3 +2345,4 @@ def test_teams_prepare_resume_probes_only_the_saved_channel(home: Path, repo: Pa
     environment = json.loads(recording_account.read_bytes())["environment"]
     assert environment.get("LEGION_TEAMS_STATE_DIR") == (None if console_only else str(teams_folder))
     assert probes == channels * 2
+    assert len(inactive_teams_bridge) == len(channels)

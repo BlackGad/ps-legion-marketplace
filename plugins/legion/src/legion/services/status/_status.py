@@ -42,7 +42,9 @@ def _account_lines(agent: AccountStatus) -> list[str]:
 def _channel_line(channel: ChannelStatus) -> str:
     line = f"channels {channel.id} ({channel.kind}) -> {channel.guardian}"
     if channel.teams is not None:
-        line += f" (binding {channel.teams.binding}, dependencies {channel.teams.extra}, vault {channel.teams.vault})"
+        teams = channel.teams
+        receiver = "running" if teams.receiver_running else "stopped"
+        line += f" (binding {teams.binding}, dependencies {teams.extra}, vault {teams.vault}, receiver {receiver}, socket {teams.socket})"
     return line
 
 

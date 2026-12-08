@@ -591,6 +591,17 @@ def teams_check(context: click.Context, channel: str) -> None:
     click.echo("Teams binding and vault: ready")
 
 
+@teams.command("bridge", help="Internal Codex receiver for verified Teams messages")
+@click.option("--channel", required=True)
+@click.option("--repo", required=True, type=click.Path(path_type=Path))
+@click.option("--launch", "launch_id", required=True)
+@click.pass_context
+def teams_bridge(context: click.Context, channel: str, repo: Path, launch_id: str) -> None:
+    from legion.services.channels import _teams
+
+    context.exit(_teams.bridge(channel, repo, launch_id, home=context.obj))
+
+
 @teams.command("send", help="Internal sender for verified Teams channels. Reads UTF-8 text from standard input.")
 @click.option("--channel", required=True)
 @click.option("--target", required=True)

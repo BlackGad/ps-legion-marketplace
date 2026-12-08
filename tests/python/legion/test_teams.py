@@ -8,13 +8,15 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import keyring.errors
+import psutil
 import pytest
 from cli_runner import run
 from filelock import FileLock
 from pydantic import ValidationError
 from teams_fakes import patch_probe, store_secret, write_teams_binding
 
-from legion.core import _home, _settings_io
+from legion.core import _home, _settings_io, _stop_event
+from legion.core._launch_record import launch_path, publish_launch
 from legion.core._settings_models import Channel, ChannelState, PersonalisationSettings
 from legion.services.channels import _channel, _teams
 from legion.services.installation import _handover, _uv_tool
@@ -258,10 +260,53 @@ def test_passive_status_reports_the_binding_without_probing_the_vault(teams_home
     args = ["--home", str(home), "status"]
     assert run([*args, "--json"]) == 0
     [channel] = json.loads(capsys.readouterr().out)["channels"]
-    assert channel == {"id": "chat", "kind": "teams", "guardian": "keeper", "teams": {"binding": "unavailable", "extra": "installed", "vault": "unchecked"}}
+    assert channel == {
+        "id": "chat",
+        "kind": "teams",
+        "guardian": "keeper",
+        "teams": {"binding": "unavailable", "extra": "installed", "vault": "unchecked", "receiver_running": False, "socket": "stopped"},
+    }
     write_teams_binding(home, row)
     assert run(args) == 0
-    assert "channels chat (teams) -> keeper (binding ready, dependencies installed, vault unchecked)" in capsys.readouterr().out
+    assert "channels chat (teams) -> keeper (binding ready, dependencies installed, vault unchecked, receiver stopped, socket stopped)" in capsys.readouterr().out
+
+
+def test_teams_status_separates_live_claim_from_socket_readiness(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home, row = teams_home
+    folder = write_teams_binding(home, row)
+    launch_id = "a" * 32
+    receipt = launch_path(home, launch_id)
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("passive status must not open the vault or SDK")
+
+    patch_probe(monkeypatch, forbidden)
+    monkeypatch.setattr(_teams, "import_module", forbidden)
+    args = ["--home", str(home), "status"]
+
+    def check(socket: str) -> None:
+        assert run([*args, "--json"]) == 0
+        [channel] = json.loads(capsys.readouterr().out)["channels"]
+        assert channel["teams"] == {"binding": "ready", "extra": "installed", "vault": "unchecked", "receiver_running": True, "socket": socket}
+        assert run(args) == 0
+        assert f"receiver running, socket {socket})" in capsys.readouterr().out
+
+    with _stop_event.registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian=row.guardian, repo=str(home.resolve())):
+        publish_launch(receipt, "codex", "codex-a", guardian=row.guardian, repo=home, channel=row.id)
+        (folder / "bridge.pid").write_text(str(os.getpid()), encoding="ascii")
+        check("starting")
+        started = psutil.Process().create_time()
+        health = {"pid": os.getpid(), "launch": launch_id, "started": started, "state": "ready"}
+        record = folder / "health.json"
+        record.write_text(json.dumps(health | {"started": started - 1}), encoding="utf-8")
+        check("stale")
+        record.write_text(json.dumps(health), encoding="utf-8")
+        check("ready")
+        record.write_text(json.dumps(health | {"state": "disconnected"}), encoding="utf-8")
+        check("disconnected")
+        record.write_text(json.dumps(health), encoding="utf-8")
+        publish_launch(receipt, "codex", "codex-a", guardian=row.guardian, repo=home, channel="")
+        check("stale")
 
 
 def fake_purge(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

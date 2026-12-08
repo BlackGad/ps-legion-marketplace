@@ -376,17 +376,19 @@ def _environment(launch: Launch) -> dict[str, str]:
 
 
 def start_bridge(launch: Launch, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str]) -> Optional[subprocess.Popen[bytes]]:
-    folder = folders.get("telegram")
-    if launch.tool != "codex" or folder is None:
+    if launch.tool != "codex" or not launch.channels:
         return None
-    channel = launch.channels["telegram"]
+    kind, channel = next(iter(launch.channels.items()))
+    folder = folders.get(kind)
+    if kind not in ("telegram", "teams") or folder is None:
+        return None
     python = sys.executable
     child_env = environment | {LAUNCH_ID: launch.launch_id}
     if sys.platform == "win32" and sys.prefix != sys.base_prefix:
         # Use CPython's virtual-environment lookup without the Windows redirector process.
         python = getattr(sys, "_base_executable", sys.executable)
         child_env["__PYVENV_LAUNCHER__"] = sys.executable
-    command = [python, "-m", "legion.cli", "--home", str(home), "telegram", "bridge", "--channel", channel, "--repo", str(repo), "--launch", launch.launch_id]
+    command = [python, "-m", "legion.cli", "--home", str(home), kind, "bridge", "--channel", channel, "--repo", str(repo), "--launch", launch.launch_id]
     output_path, error_path = folder / "bridge.log", folder / "bridge.err"
     for path in (output_path, error_path):
         if not _home.owner_path_safe(path, home):
@@ -398,16 +400,41 @@ def start_bridge(launch: Launch, repo: Path, home: Path, folders: dict[str, Path
         return subprocess.Popen(command, cwd=repo, env=child_env, stdin=subprocess.DEVNULL, stdout=output, stderr=error)
 
 
-def stop_bridge(process: subprocess.Popen[bytes], folder: Path, home: Path) -> None:
+def stop_bridge(process: subprocess.Popen[bytes], folder: Path, home: Path, *, kind: str, launch_id: str) -> None:
     # The direct interpreter owns the PID claim. Kill only the process this launch started.
     try:
         process.kill()
         process.wait(timeout=5)
     except (OSError, subprocess.TimeoutExpired):
-        pass
-    filenames = _channel._descriptor("telegram").receiver_pid_files or {}
+        if kind == "teams" and process.poll() is None:
+            return
+    filenames = _channel._descriptor(kind).receiver_pid_files or {}
     if filename := filenames.get("codex"):
-        _bridge.release_pid_file(folder / filename, process.pid, home)
+        path = folder / filename
+        if kind == "teams":
+            _teams.release_receiver(path, process.pid, home, launch_id)
+        else:
+            _bridge.release_pid_file(path, process.pid, home)
+
+
+def _wait_for_bridge(process: subprocess.Popen[bytes], launch: Launch, home: Path, stopping: Callable[[], bool], wait: Callable[[float], bool]) -> int:
+    channel = launch.channels.get("teams")
+    socket: _teams.HealthState | None = None
+    while not stopping():
+        if (code := process.poll()) is not None:
+            if channel is not None:
+                reason = "stopped after refusing this launch" if code == _bridge.REFUSED else "stopped"
+                click.echo(f"Teams receiver for channel {channel}: process {reason}; see bridge.err in the channel folder", err=True)
+            return code
+        if channel is not None:
+            state = _teams.health(home, channel, launch.launch_id, pid=process.pid)
+            if state == "stopped" and socket is None:
+                state = "starting"
+            if state != socket:
+                click.echo(f"Teams receiver for channel {channel}: process running, socket {state}", err=True)
+                socket = state
+        wait(_receivers.POLL_INTERVAL)
+    return _bridge.STOPPED
 
 
 def _bridge_worker(launch: Launch, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str], stop: threading.Event, cleanup: ExitStack) -> Callable[[], None] | None:
@@ -418,11 +445,12 @@ def _bridge_worker(launch: Launch, repo: Path, home: Path, folders: dict[str, Pa
     pending = start_bridge(launch, repo, home, folders, environment)
     if pending is None:
         return None
-    folder = folders["telegram"]
+    kind = next(iter(launch.channels))
+    folder = folders[kind]
 
     def clean_pending() -> None:
         if pending is not None:
-            stop_bridge(pending, folder, home)
+            stop_bridge(pending, folder, home, kind=kind, launch_id=launch.launch_id)
 
     def run_bridge() -> int:
         nonlocal pending
@@ -431,18 +459,14 @@ def _bridge_worker(launch: Launch, repo: Path, home: Path, folders: dict[str, Pa
             try:
                 process = start_bridge(launch, repo, home, folders, environment)
             except (OSError, OverseerError) as error:
-                click.echo(f"telegram: {' '.join(str(error).split())}", err=True)
+                click.echo(f"{kind}: {' '.join(str(error).split())}", err=True)
                 return _bridge.REFUSED
             if process is None:
                 return _bridge.REFUSED
         try:
-            while not stopping():
-                if (code := process.poll()) is not None:
-                    return code
-                stop.wait(_receivers.POLL_INTERVAL)
-            return _bridge.STOPPED
+            return _wait_for_bridge(process, launch, home, stopping, stop.wait)
         finally:
-            stop_bridge(process, folder, home)
+            stop_bridge(process, folder, home, kind=kind, launch_id=launch.launch_id)
 
     def registration_live() -> bool:
         return _stop_event.guardian_registration(home, launch.launch_id) == registration
@@ -451,7 +475,7 @@ def _bridge_worker(launch: Launch, repo: Path, home: Path, folders: dict[str, Pa
         return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid(), launch_id=launch.launch_id)
 
     def supervise() -> None:
-        _receivers.supervise_bridge(run_bridge, registration_live, stopping, wait=stop.wait, clock=time.monotonic)
+        _receivers.supervise_bridge(run_bridge, registration_live, stopping, kind=kind, wait=stop.wait, clock=time.monotonic)
 
     cleanup.callback(clean_pending)
     return supervise
@@ -473,7 +497,7 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, settings: Personali
         if folder is None or filename is None:
             return
         pid_file = folder / filename
-        binding = _owned_channel(settings, channel, launch.guardian)
+        telegram_target = _owned_channel(settings, channel, launch.guardian).target if kind == "telegram" else None
 
         def stopping() -> bool:
             return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid(), launch_id=launch.launch_id)
@@ -482,10 +506,10 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, settings: Personali
             failed = _receivers.watch_receiver(pid_file, stopping, wait=stop.wait, clock=time.monotonic, home=home)
             if failed and not stopping():
                 click.echo(f"{kind} receiver for channel {channel} stopped; close and reopen this session", err=True)
-                if kind == "telegram":
+                if telegram_target is not None:
                     _telegram.send(
                         channel,
-                        binding.target,
+                        telegram_target,
                         "Telegram stopped listening for this session; close and reopen it to hear you again.",
                         "plain",
                         None,

@@ -43,7 +43,7 @@ from legion.core._settings_models import (
     placement,
 )
 from legion.core._validate import load_descriptors
-from legion.services.channels import _bridge
+from legion.services.channels import _bridge, _inbox
 
 VAULT_CHECK_TIMEOUT = 10
 SEND_TIMEOUT = 10
@@ -376,25 +376,37 @@ def claim_receiver(home: Path, channel_id: str, tool: str, require_owner: Callab
     return path if _bridge.claim_pid_file(path, list(paths.values()), home, require_owner) else None
 
 
-# Read socket health for the launch without probing the vault or SDK.
-def health(home: Path, channel_id: str, launch_id: str) -> HealthState:
+# Read the live claim and socket health without probing the vault or SDK.
+def receiver_status(home: Path, channel_id: str, launch_id: str | None, *, pid: int | None = None) -> tuple[bool, HealthState]:
     try:
-        claims = [pid for path in _receiver_pid_files(home, channel_id).values() if (pid := _bridge.live_pid_file(path, home)) is not None]
-        if not claims:
-            return "stopped"
+        claims = [claim for path in _receiver_pid_files(home, channel_id).values() if (claim := _bridge.live_pid_file(path, home)) is not None]
+    except (_bridge.ClaimError, OSError, ValueError):
+        return False, "stale"
+    if not claims or (pid is not None and pid not in claims):
+        return False, "stopped"
+    if len(claims) != 1 or launch_id is None:
+        return True, "stale"
+    try:
         record = _read_health(folder(home, channel_id) / _HEALTH_FILE, home)
+        if record is not None and record.get("pid") == claims[0] and record.get("launch") == launch_id:
+            process = psutil.Process(claims[0])
+            if record.get("started") == process.create_time() and _stop_event.still_running(process):
+                state = record.get("state")
+                if state == "ready":
+                    return True, "ready"
+                if state == "disconnected":
+                    return True, "disconnected"
     except FileNotFoundError:
-        return "starting"
-    except (_bridge.ClaimError, TeamsError, OSError, ValueError):
-        return "stale"
-    if len(claims) != 1 or record is None or record.get("pid") != claims[0] or record.get("launch") != launch_id:
-        return "stale"
-    state = record.get("state")
-    if state == "ready":
-        return "ready"
-    if state == "disconnected":
-        return "disconnected"
-    return "stale"
+        return True, "starting"
+    except psutil.NoSuchProcess:
+        return False, "stopped"
+    except (psutil.AccessDenied, OSError, ValueError):
+        pass
+    return True, "stale"
+
+
+def health(home: Path, channel_id: str, launch_id: str, *, pid: int | None = None) -> HealthState:
+    return receiver_status(home, channel_id, launch_id, pid=pid)[1]
 
 
 def _read_health(path: Path, home: Path) -> dict[str, object] | None:
@@ -408,18 +420,28 @@ def _read_health(path: Path, home: Path) -> dict[str, object] | None:
     return record if isinstance(record, dict) else None
 
 
-def _remove_health(path: Path, home: Path, launch_id: str) -> None:
-    # The caller still holds the PID claim lock.
-    with suppress(OSError, ValueError):
-        record = _read_health(path, home)
-        if record is not None and record.get("pid") == os.getpid() and record.get("launch") == launch_id:
-            path.unlink()
+def release_receiver(pid_file: Path, pid: int, home: Path, launch_id: str) -> None:
+    path = pid_file.with_name(_HEALTH_FILE)
+
+    def remove_health() -> None:
+        with suppress(OSError, ValueError):
+            record = _read_health(path, home)
+            if record is not None and record.get("pid") == pid and record.get("launch") == launch_id:
+                path.unlink()
+
+    _bridge.release_pid_file(pid_file, pid, home, before_release=remove_health)
 
 
 def _write_health(path: Path, home: Path, launch_id: str, state: Literal["ready", "disconnected"]) -> None:
     if not _home.owner_path_safe(path, home):
         raise OSError
-    record = {"launch": launch_id, "pid": os.getpid(), "state": state, "since": datetime.now(UTC).isoformat(timespec="milliseconds")}
+    record = {
+        "launch": launch_id,
+        "pid": os.getpid(),
+        "started": psutil.Process().create_time(),
+        "state": state,
+        "since": datetime.now(UTC).isoformat(timespec="milliseconds"),
+    }
     atomic_write_bytes(path, (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8"), keep_mode=False)
 
 
@@ -688,6 +710,7 @@ async def run(channel: str, repo: Path, launch_id: str, on_text: OnText, *, tool
             raise TeamsError("Teams receiver authorization failed for the PID claim")
 
         require_claim()
+        stage = "vault check"
         secret = read_secret(root, channel)
         stage, failed = "socket delivery", 1
         with quiet_sdk():
@@ -707,8 +730,20 @@ async def run(channel: str, repo: Path, launch_id: str, on_text: OnText, *, tool
         return failed
     finally:
         if pid_file is not None:
-            path = pid_file.parent / _HEALTH_FILE
-            _bridge.release_pid_file(pid_file, os.getpid(), root, before_release=lambda: _remove_health(path, root, launch_id))
+            release_receiver(pid_file, os.getpid(), root, launch_id)
+
+
+def bridge(channel: str, repo: Path, launch_id: str, *, home: Path | None = None) -> int:
+    root = _home.legion_home(home)
+    repo = _home.resolve_directory(repo)
+
+    def deliver(text: str, _reply: Reply) -> None:
+        _inbox.send(repo, "teams", text, home=root)
+
+    try:
+        return asyncio.run(run(channel, repo, launch_id, deliver, home=root))
+    except KeyboardInterrupt:
+        return _bridge.STOPPED
 
 
 async def _send(home: Path, channel: str, target: str, text: str, guardian: str | None) -> None:
