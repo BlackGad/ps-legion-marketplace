@@ -172,7 +172,7 @@ def helper() -> None:
     record = json.loads((state / f"{id}.container").read_text(encoding="utf-8"))
     assert record["State"]["Running"]
     user = value("--user")
-    if action == "stage":
+    if action == "stage-inputs":
         assert user == "root"
         (state / "stage-entered").touch()
         wait_for_release("hold-stage")

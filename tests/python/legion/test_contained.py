@@ -67,6 +67,7 @@ pytestmark = pytest.mark.integration
 dispatch = dispatch_fixture
 lifecycle = lifecycle_fixture
 LOGIN = {"claude": ".credentials.json", "codex": "auth.json"}
+GUEST_TOKEN = "a" * 32
 # Startup runs Git and two detached Python processes before the Docker checks.
 CONTAINED_WAIT = "120"
 
@@ -594,7 +595,8 @@ def test_contained_dispatch_checks_the_container_before_running_the_guest(dispat
     operations = [call[3] if call[0] == "docker" and call[1] == "--host" else call[1] for call in calls]
     assert operations.index("up") < operations.index("inspect") < operations.index("exec")
     verbs = [call[call.index("/opt/legion/guest.py") + 1] for call in calls if "/opt/legion/guest.py" in call]
-    assert verbs.index("probe") < verbs.index("stage") < verbs.index("checkout") < verbs.index("start") < verbs.index("result") < verbs.index("discard")
+    assert verbs.index("probe") < verbs.index("stage-inputs") < verbs.index("checkout") < verbs.index("start") < verbs.index("result") < verbs.index("discard")
+    assert verbs.count("start") == 1
     assert operations.index("stop") < next(index for index, call in enumerate(calls) if "discard" in call)
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     assert (containers.state / "up-endpoint").read_text(encoding="utf-8") == endpoint
@@ -703,7 +705,7 @@ def test_contained_build_delivers_attachment_snapshot(
     for entry in inbox_entries:
         assert (entry["mode"], entry["uid"], entry["gid"], entry["uname"], entry["gname"], entry["pax_headers"]) == (0o444, 0, 0, "", "", {})
     calls = containers.calls()
-    for action, user in (("stage", "root"), ("checkout", "member"), ("discard", "member"), ("discard", "root")):
+    for action, user in (("stage-inputs", "root"), ("checkout", "member"), ("start", "member"), ("discard", "member"), ("discard", "root")):
         assert any("/opt/legion/guest.py" in call and action in call and call[call.index("--user") + 1] == user for call in calls)
     output = "\n".join(" ".join(call) for call in calls) + log.read_text(encoding="utf-8") + receipt.model_dump_json()
     assert all(private not in output for private in (str(binary), str(note), binary.name, note.name, "private attachment sentinel"))
@@ -751,11 +753,44 @@ def guest_input(*members: tuple[tarfile.TarInfo, bytes], objects: bytes = b"pack
     return output.getvalue()
 
 
-def run_stock_helper(action: str, root: Path, *args: str, archive: bytes = b"", prefix: tuple[str, ...] = ()) -> subprocess.CompletedProcess[bytes]:
-    # Use the production handler in a separate process with a disposable equivalent of /work/runs/<token>.
-    driver = "import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])[sys.argv[2]](Path(sys.argv[3]), *sys.argv[4:])"
+def run_stock_helper(
+    packaged_guest: Path,
+    action: str,
+    root: Path,
+    *args: str,
+    archive: bytes = b"",
+    prefix: tuple[str, ...] = (),
+    uid: int = 1000,
+) -> subprocess.CompletedProcess[bytes]:
+    # Substitute the image's run base and the UID reported by Docker on this test host.
+    driver = """import os, runpy, subprocess, sys
+from pathlib import Path
+
+helper, base, uid, action, *args = sys.argv[1:]
+base = Path(base)
+os.getuid = lambda: int(uid)
+main = runpy.run_path(helper)["main"]
+if action == "start":
+    def capture_supervisor(words, **kwargs):
+        assert words[:4] == [sys.executable, "-I", "-B", helper]
+        with (base / "supervisors").open("a", encoding="ascii") as out:
+            out.write(" ".join(words[4:]) + "\\n")
+    subprocess.Popen = capture_supervisor
+elif action == "supervise":
+    popen = subprocess.Popen
+    def run_fixture(words, **kwargs):
+        assert words == ["/usr/local/bin/codex"]
+        assert kwargs["env"]["CODEX_HOME"] == "/member/account"
+        kwargs["env"] = os.environ.copy() | {"CODEX_HOME": str(base / "account")}
+        script = "from pathlib import Path; Path('../out/report.md').write_text('fixture report', encoding='utf-8')"
+        return popen([sys.executable, "-I", "-B", "-c", script], **kwargs)
+    subprocess.Popen = run_fixture
+
+sys.argv = [helper, action, *args]
+main(base)
+"""
     return subprocess.run(
-        [*prefix, sys.executable, "-I", "-B", "-c", driver, str(PLUGIN_ROOT / "containment" / "guest.py"), action, str(root), *args],
+        [*prefix, sys.executable, "-I", "-B", "-c", driver, str(packaged_guest), str(root.parent), str(uid), action, root.name, *args],
         input=archive,
         capture_output=True,
         timeout=20,
@@ -780,6 +815,7 @@ def run_stock_helper(action: str, root: Path, *args: str, archive: bytes = b"", 
     ],
 )
 def test_stock_guest_refuses_invalid_attachment_archive(
+    packaged_guest: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
@@ -793,19 +829,21 @@ def test_stock_guest_refuses_invalid_attachment_archive(
         entry.linkname = "private link target"
     members = [] if previous is None else [(tarfile.TarInfo(previous), b"prior bytes")]
     members.append((entry, b"private attachment sentinel" if kind == tarfile.REGTYPE else b""))
-    result = run_stock_helper("stage", tmp_path / "root", archive=guest_input(*members))
+    root = tmp_path / GUEST_TOKEN
+    result = run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input(*members), uid=0)
     assert result.returncode != 0
     assert not result.stdout
-    assert result.stderr.decode().splitlines()[-1] == "ValueError: Could not deliver the attachment inbox to the member."
-    assert not (tmp_path / "root/repo").exists()
-    assert not (tmp_path / "root/outside.txt").exists()
+    assert result.stderr.decode().splitlines()[-1].endswith(": could not stage the run")
+    assert not (root / "repo").exists()
+    assert not (root / "outside.txt").exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the guest directory and file modes are POSIX")
-def test_stock_guest_marks_inputs_read_only(tmp_path: Path) -> None:
-    root = tmp_path / "root"
-    result = run_stock_helper("stage", root, archive=guest_input((tarfile.TarInfo("inbox/input.bin"), b"input")))
+def test_stock_guest_marks_inputs_read_only(packaged_guest: Path, tmp_path: Path) -> None:
+    root = tmp_path / GUEST_TOKEN
+    result = run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input((tarfile.TarInfo("inbox/input.bin"), b"input")), uid=0)
     assert result.returncode == 0, result.stderr
+    assert stat.S_IMODE(root.stat().st_mode) == 0o1777
     inbox = root / "inbox"
     assert stat.S_IMODE(inbox.stat().st_mode) == 0o555
     entries = list(inbox.iterdir())
@@ -815,17 +853,39 @@ def test_stock_guest_marks_inputs_read_only(tmp_path: Path) -> None:
     assert (root / INPUT_LAUNCH).stat().st_mode & 0o222 == 0
     inbox.chmod(0o700)
     shutil.rmtree(root)
-    assert run_stock_helper("stage", root, archive=guest_input()).returncode == 0
+    assert run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input(), uid=0).returncode == 0
     assert not (root / "inbox").exists()
     shutil.rmtree(root)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the stock member helper uses Linux process ownership")
-def test_stock_guest_builds_as_member_with_root_owned_inputs(tmp_path: Path) -> None:
+def test_stock_guest_builds_as_member_with_root_owned_inputs(packaged_guest: Path, tmp_path: Path) -> None:
     sudo = shutil.which("sudo")
     member_uid = tmp_path.stat().st_uid
     if member_uid == 0 or sudo is None or subprocess.run([sudo, "-n", "true"], check=False, capture_output=True, timeout=5, creationflags=hidden_creation_flags()).returncode:
         pytest.skip("requires an unprivileged test user with passwordless sudo for the root-side helper")
+    commit, objects = pack_guest_commit(tmp_path)
+    root = tmp_path / GUEST_TOKEN
+    privileged = (sudo, "-n")
+    archive = guest_input((tarfile.TarInfo("inbox/input.bin"), b"input"), objects=objects)
+    staged = run_stock_helper(packaged_guest, "stage-inputs", root, archive=archive, prefix=privileged, uid=0)
+    assert staged.returncode == 0, staged.stderr
+    try:
+        for path in (root / "brief.md", root / INPUT_PACK, root / "inbox", root / "inbox/input.bin"):
+            assert path.stat().st_uid == 0
+            assert not os.access(path, os.W_OK)
+        with pytest.raises(PermissionError):
+            (root / INPUT_PACK).unlink()
+        checkout = run_stock_helper(packaged_guest, "checkout", root, commit, uid=1000)
+        assert checkout.returncode == 0, checkout.stderr
+        (root / "out/report.md").write_text("report", encoding="utf-8")
+        assert (root / "repo").stat().st_uid == (root / "out").stat().st_uid == member_uid
+    finally:
+        assert run_stock_helper(packaged_guest, "discard", root, uid=1000).returncode == 0
+        assert run_stock_helper(packaged_guest, "discard", root, prefix=privileged, uid=0).returncode == 0
+
+
+def pack_guest_commit(tmp_path: Path) -> tuple[str, bytes]:
     host = tmp_path / "host"
     host.mkdir()
     git(host, "init", "-q", "-b", "main")
@@ -835,35 +895,99 @@ def test_stock_guest_builds_as_member_with_root_owned_inputs(tmp_path: Path) -> 
     target = _target_git.capture(host)
     objects = tmp_path / INPUT_PACK
     _exchange.pack_objects(target, objects)
-    root = tmp_path / "run"
-    privileged = (sudo, "-n")
-    archive = guest_input((tarfile.TarInfo("inbox/input.bin"), b"input"), objects=objects.read_bytes())
-    staged = run_stock_helper("stage", root, archive=archive, prefix=privileged)
+    return target.commit, objects.read_bytes()
+
+
+def test_packaged_guest_stages_checks_out_and_starts_once(packaged_guest: Path, tmp_path: Path) -> None:
+    check = subprocess.run([sys.executable, "-I", "-B", str(packaged_guest), "check"], capture_output=True, timeout=10, creationflags=hidden_creation_flags(), check=False)
+    assert (check.returncode, check.stdout, check.stderr) == (0, b"", b"")
+    commit, objects = pack_guest_commit(tmp_path)
+    root = tmp_path / GUEST_TOKEN
+    archive = guest_input(objects=objects)
+    staged = run_stock_helper(packaged_guest, "stage-inputs", root, archive=archive, uid=0)
     assert staged.returncode == 0, staged.stderr
-    try:
-        for path in (root / "brief.md", root / INPUT_PACK, root / "inbox", root / "inbox/input.bin"):
-            assert path.stat().st_uid == 0
-            assert not os.access(path, os.W_OK)
-        with pytest.raises(PermissionError):
-            (root / INPUT_PACK).unlink()
-        checkout = run_stock_helper("stage_checkout", root, target.commit)
-        assert checkout.returncode == 0, checkout.stderr
-        (root / "out/report.md").write_text("report", encoding="utf-8")
-        assert git(root / "repo", "config", "--local", "user.email") == "member@example.invalid"
-        assert (root / "repo").stat().st_uid == (root / "out").stat().st_uid == member_uid
-        assert git(root / "repo", "rev-list", "HEAD") == target.commit
-        assert (root / "repo/tracked.txt").read_text() == "code\n"
-    finally:
-        assert run_stock_helper("discard", root).returncode == 0
-        assert run_stock_helper("discard", root, prefix=privileged).returncode == 0
+    assert not (root / "repo").exists()
+    repeated = run_stock_helper(packaged_guest, "stage-inputs", root, archive=archive, uid=0)
+    assert repeated.returncode != 0
+    assert b"run folder already exists" in repeated.stderr
+    checkout = run_stock_helper(packaged_guest, "checkout", root, commit)
+    assert checkout.returncode == 0, checkout.stderr
+    assert git(root / "repo", "config", "--local", "user.email") == "member@example.invalid"
+    assert git(root / "repo", "rev-list", "HEAD") == commit
+    assert (root / "repo/tracked.txt").read_text() == "code\n"
+    assert (root / "out").is_dir()
+    for action in ("start", "supervise"):
+        result = run_stock_helper(packaged_guest, action, root, "copilot")
+        assert result.returncode != 0
+        assert b"unsupported Contained tool" in result.stderr
+        assert not (root / "started").exists()
+    started = run_stock_helper(packaged_guest, "start", root, "codex")
+    assert (started.returncode, started.stdout) == (0, b"started\n"), started.stderr
+    repeated = run_stock_helper(packaged_guest, "start", root, "codex")
+    assert repeated.returncode != 0
+    assert b"already started" in repeated.stderr
+    assert (tmp_path / "supervisors").read_text().splitlines() == [f"supervise {GUEST_TOKEN} codex"]
+    supervised = run_stock_helper(packaged_guest, "supervise", root, "codex")
+    assert supervised.returncode == 0, supervised.stderr
+    result = run_stock_helper(packaged_guest, "result", root)
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as output:
+        report = output.extractfile("report.md")
+        assert report is not None
+        assert report.read() == b"fixture report"
 
 
-def test_stock_guest_accepts_large_and_many_attachments(tmp_path: Path) -> None:
-    root = tmp_path / "root"
+@pytest.mark.parametrize(
+    ("action", "uid", "args"),
+    [
+        ("stage-inputs", 1000, ()),
+        ("checkout", 0, ("b" * 40,)),
+        ("start", 0, ("codex",)),
+        ("supervise", 1001, ("codex",)),
+        ("discard", 1001, ()),
+    ],
+)
+def test_packaged_guest_refuses_the_wrong_uid(packaged_guest: Path, tmp_path: Path, action: str, uid: int, args: tuple[str, ...]) -> None:
+    root = tmp_path / GUEST_TOKEN
+    result = run_stock_helper(packaged_guest, action, root, *args, uid=uid)
+    assert result.returncode != 0
+    assert b"wrong UID for Contained run command" in result.stderr
+    assert not root.exists()
+
+
+@pytest.mark.parametrize(
+    ("action", "args", "linked_base"),
+    [
+        ("stage-inputs", (), True),
+        ("checkout", ("b" * 40,), False),
+        ("start", ("codex",), True),
+        ("supervise", ("codex",), False),
+        ("state", (), True),
+        ("discard", (), False),
+    ],
+)
+def test_packaged_guest_refuses_linked_run_paths(packaged_guest: Path, tmp_path: Path, action: str, args: tuple[str, ...], linked_base: bool) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    base = tmp_path / "runs"
+    root = base / GUEST_TOKEN
+    if linked_base:
+        link(base, outside)
+    else:
+        base.mkdir()
+        link(root, outside)
+    result = run_stock_helper(packaged_guest, action, root, *args, uid=0 if action == "stage-inputs" else 1000)
+    assert result.returncode != 0
+    assert b"run path contains a link" in result.stderr
+    assert not list(outside.iterdir())
+
+
+def test_stock_guest_accepts_large_and_many_attachments(packaged_guest: Path, tmp_path: Path) -> None:
+    root = tmp_path / GUEST_TOKEN
     size = 9 * 1024**2
     members = [(tarfile.TarInfo("inbox/large.bin"), bytes(size))]
     members += [(tarfile.TarInfo(f"inbox/empty-{number}.txt"), b"") for number in range(33)]
-    result = run_stock_helper("stage", root, archive=guest_input(*members))
+    result = run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input(*members), uid=0)
     assert result.returncode == 0, result.stderr
     inbox = root / "inbox"
     entries = list(inbox.iterdir())
@@ -1690,10 +1814,9 @@ def test_host_launch_of_a_guest_account_is_refused(dispatch: DispatchBench) -> N
         run_account_result("claude-g", [], dispatch.home)
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize("tool", ["claude", "codex"])
-def test_contained_guest_runs_its_packaged_reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
-    image = tmp_path / "image"
+@pytest.fixture(scope="module")
+def packaged_guest(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    image = tmp_path_factory.mktemp("guest-image")
     _, files = _contained._image_inputs(PLUGIN_ROOT / "containment", None)
     for bundled_tool in ("claude", "codex", "copilot"):
         assert f"skills/legion-{bundled_tool}/limits.py" in files
@@ -1708,6 +1831,11 @@ def test_contained_guest_runs_its_packaged_reader(tmp_path: Path, monkeypatch: p
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
+    return image / "guest.py"
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_contained_guest_runs_its_packaged_reader(packaged_guest: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
     account = tmp_path / "account"
     account.mkdir()
     (account / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"guest-fixture","expiresAt":1}}', encoding="utf-8")
@@ -1737,11 +1865,12 @@ def exec_probe(program, words):
         print(json.dumps(words[3:]))
 
 os.execv = exec_probe
+os.getuid = lambda: 1000
 
 sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + 5), "/usr/local/bin/" + sys.argv[2]]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-    result = subprocess.run([sys.executable, "-I", "-c", driver, str(image / "guest.py"), tool], capture_output=True, timeout=10, creationflags=hidden_creation_flags(), check=False)
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", driver, str(packaged_guest), tool], capture_output=True, timeout=10, creationflags=hidden_creation_flags(), check=False)
     assert result.returncode == 0, result.stderr
     reply = json.loads(result.stdout)
     if tool == "claude":

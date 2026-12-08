@@ -155,7 +155,7 @@ class ContainedRun:
 
     def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
         launch, owner, container = self._destination()
-        command = self._helper(owner, container, "stage", launch["run_token"], user="root", interactive=True)
+        command = self._helper(owner, container, "stage-inputs", launch["run_token"], user="root", interactive=True)
         inputs = "attachments" if launch.get("attachment_directory") else "inputs"
         deadline = _exchange.send_archive(home, command, archive, environment=owner.environment(), label=f"{inputs} to the Contained member")
         command = self._helper(owner, container, "checkout", launch["run_token"], commit)
