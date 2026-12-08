@@ -98,9 +98,10 @@ def exercise(root: Path, mode: str) -> None:
         mark(root, "confirmed", confirmed)
 
 
-def macos_process(pid: int, ppid: int) -> Mock:
+def macos_process(pid: int, ppid: int, *, created: float = 1.0) -> Mock:
     process = Mock(pid=pid)
     process.ppid.return_value = ppid
+    process.create_time.return_value = created
     process.is_running.return_value = True
     process.children.return_value = []
 
@@ -187,6 +188,66 @@ def test_macos_throttles_observation_until_shutdown(monkeypatch: pytest.MonkeyPa
 
         assert _lifetime.end_and_confirm(owned)
         assert process_iter.call_count == 2
+
+    child.kill.assert_called()
+
+
+def test_macos_observes_processes_on_each_shutdown_iteration(monkeypatch: pytest.MonkeyPatch) -> None:
+    parent = macos_process(100, 1)
+    child = macos_process(101, 100)
+    clock = Mock()
+    clock.monotonic.return_value = 0.0
+    process_iter = Mock(side_effect=[[parent], [parent, child]])
+
+    def exit_after_second_kill() -> None:
+        if parent.kill.call_count == 2:
+            parent.is_running.return_value = False
+
+    parent.kill.side_effect = exit_after_second_kill
+    simulate_macos(monkeypatch, parent, process_iter, clock)
+
+    with _lifetime.own(["worker"]) as owned:
+        assert _lifetime.end_and_confirm(owned)
+
+    assert process_iter.call_count == 2
+    assert clock.sleep.call_count == 2
+    child.kill.assert_called_once()
+
+
+@pytest.mark.parametrize("creation_error", [pytest.param(None, id="older"), psutil.NoSuchProcess, psutil.AccessDenied])
+def test_macos_skips_children_without_a_valid_creation_time(monkeypatch: pytest.MonkeyPatch, creation_error: type[psutil.Error] | None) -> None:
+    parent = macos_process(100, 1, created=10)
+    child = macos_process(101, 100, created=30)
+    invalid_child = macos_process(102, 101, created=20)
+    invalid_descendant = macos_process(103, 102, created=40)
+    if creation_error is not None:
+        invalid_child.create_time.side_effect = creation_error(102)
+    clock = Mock()
+    clock.monotonic.return_value = 0.0
+    process_iter = Mock(return_value=[invalid_descendant, invalid_child, child, parent])
+    simulate_macos(monkeypatch, parent, process_iter, clock)
+
+    with _lifetime.own(["worker"]) as owned:
+        assert _lifetime.end_and_confirm(owned)
+
+    invalid_child.kill.assert_not_called()
+    invalid_descendant.kill.assert_not_called()
+    child.kill.assert_called()
+
+
+@pytest.mark.parametrize("scan_method", ["ppid", "create_time"])
+def test_macos_cannot_confirm_shutdown_after_access_denied_for_tracked_process(monkeypatch: pytest.MonkeyPatch, scan_method: str) -> None:
+    parent = macos_process(100, 1)
+    child = macos_process(101, 100)
+    clock = Mock()
+    clock.monotonic.return_value = 0.0
+    process_iter = Mock(return_value=[parent, child])
+    simulate_macos(monkeypatch, parent, process_iter, clock)
+
+    with _lifetime.own(["worker"]) as owned:
+        owned.poll()
+        getattr(child, scan_method).side_effect = psutil.AccessDenied(child.pid)
+        assert not _lifetime.end_and_confirm(owned)
 
     child.kill.assert_called()
 

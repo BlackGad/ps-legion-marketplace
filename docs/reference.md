@@ -482,7 +482,7 @@ The worker receives the admitted commit and its tree and starts from a fresh sha
 
 `legion progress <id>` and MCP `progress` read the latest 64 KiB of available member output, with a line counting skipped bytes. This is an on-demand read while the worker still holds the run folder. `legion wait` reads the host journal without contacting the worker.
 
-The worker seals a result after its supervisor confirms shutdown. On Windows a job object must report zero active processes. A worker whose SSH job prevents breakaway returns a failed start. On Linux the supervisor adopts and reaps descendants. On macOS it checks the process group and the descendants sampled while they were visible. A descendant that leaves the group through a parent that exits between samples can escape that check. If the supervisor cannot confirm shutdown, the result remains unsettled.
+The worker seals a result after its supervisor confirms shutdown. On Windows a job object must report zero active processes. A worker whose SSH job prevents breakaway returns a failed start. On Linux the supervisor adopts and reaps descendants. On macOS it checks the process group and looks for descendants on every shutdown step while it still tracks processes. A descendant that leaves the group through a parent that exits between samples can escape that check. If the supervisor cannot confirm shutdown, including when a permission error prevents observing a tracked process, the result remains unsettled.
 
 ### Collect a remote result
 

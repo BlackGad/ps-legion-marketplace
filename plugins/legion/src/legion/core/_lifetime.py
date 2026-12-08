@@ -78,11 +78,11 @@ class OwnedProcess:
         return self.process.poll()
 
     def _observe_macos(self) -> None:
-        pending: deque[int] = deque()
+        pending: deque[psutil.Process] = deque()
         for parent in self._seen.copy():
             try:
                 if parent.is_running():
-                    pending.append(parent.pid)
+                    pending.append(parent)
                 else:
                     self._seen.discard(parent)
             except psutil.NoSuchProcess:
@@ -105,9 +105,30 @@ class OwnedProcess:
                     self._observation_failed = True
 
         while pending:
-            children = by_parent.pop(pending.popleft(), [])
-            self._seen.update(children)
-            pending.extend(child.pid for child in children)
+            parent = pending.popleft()
+            children = by_parent.pop(parent.pid, [])
+            if not children:
+                continue
+            parent_created = self._macos_creation_time(parent)
+            if parent_created is None:
+                continue
+            for child in children:
+                child_created = self._macos_creation_time(child)
+                # The parent PID in the snapshot may have been reused.
+                if child_created is None or child_created < parent_created:
+                    continue
+                self._seen.add(child)
+                pending.append(child)
+
+    def _macos_creation_time(self, process: psutil.Process) -> float | None:
+        try:
+            return process.create_time()
+        except psutil.NoSuchProcess:
+            return None
+        except psutil.AccessDenied:
+            if process in self._seen:
+                self._observation_failed = True
+            return None
 
 
 # Use in a dedicated supervisor. On Linux it owns and reaps every child of that process.
@@ -237,7 +258,7 @@ def _end_macos(owned: OwnedProcess, deadline: float) -> bool:
         if time.monotonic() >= deadline:
             return False
         time.sleep(_POLL_SECONDS)
-        owned.poll()
+        owned.poll(force=True)
 
 
 class _Accounting(ctypes.Structure):
