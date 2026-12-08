@@ -120,7 +120,8 @@ async def _match_dm(app: Any, tenant_id: str, code: str) -> _teams.PersonalMessa
 
 
 def _verified_binding(client_id: str, tenant_id: str, secret: str, key: str) -> _teams.TeamsBinding | None:
-    code = secrets.token_urlsafe(12)
+    # Avoid punctuation that Teams can format and characters that look alike.
+    code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(10))
     click.echo("Authenticating the Teams bot and opening the pairing socket.")
     with _teams.quiet_sdk():
         try:
