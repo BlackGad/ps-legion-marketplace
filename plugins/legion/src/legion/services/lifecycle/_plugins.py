@@ -26,14 +26,12 @@ from legion.core._settings_models import (
 
 
 Copy = tuple[str, Path]
-Marketplace = tuple[str | Path, str]
 
 
 @dataclass(frozen=True)
 class Installation:
     existing_copy: Copy | None
     commands: list[list[str]]
-    marketplace: Marketplace | None = None
 
 
 class PluginError(ValueError):
@@ -255,19 +253,10 @@ def installation_steps(
         steps.extend(_removal_steps(plugin, listed, registered))
         ready = registered = False
 
-    remote = _marketplace_origin(entry, folder, item, marketplace) if registered and not (checkout or pin) else None
-    if not registered:
-        replacement = (checkout or source.location, branch)
-    elif remote:
-        replacement = (remote[0], remote[1]) if isinstance(remote[1], str) and remote[1] else None
-    elif local:
-        replacement = (local, branch)
-    else:
-        replacement = None
     if ready and enabled and updating:
-        if local and not remote and before and _targets.plugin_digest(local / "plugins/legion") == _targets.plugin_digest(before[1]):
+        if local and before and _marketplace_origin(entry, folder, item, marketplace) is None and _targets.plugin_digest(local / "plugins/legion") == _targets.plugin_digest(before[1]):
             return Installation(before, [])
-        return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args], replacement)
+        return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args])
     if ready and enabled:
         return Installation(before, [])
     if not registered:
@@ -275,7 +264,7 @@ def installation_steps(
     if plugin.marketplace_update and not checkout:
         steps.append(plugin.marketplace_update)
     steps.append(plugin.install)
-    return Installation(before, steps, replacement)
+    return Installation(before, steps)
 
 
 def install(

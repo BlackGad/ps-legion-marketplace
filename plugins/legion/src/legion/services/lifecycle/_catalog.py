@@ -16,17 +16,6 @@ class CatalogError(ValueError):
 
 
 SOURCE_FORMS = "Choose a local checkout or a GitHub owner/repository for the marketplace source."
-TEAMS_SOURCE_UNCHECKED = "Could not check the Teams extra in the replacement marketplace. Check the marketplace registration and try again."
-
-
-def marketplace_project(source: str, ref: str) -> str:
-    if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source) and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", ref) and ".." not in ref:
-        url = f"https://raw.githubusercontent.com/{source}/{ref}/plugins/legion/pyproject.toml"
-        try:
-            return get_bytes(url, 10).decode("utf-8")
-        except (HttpsError, httpx.HTTPError, UnicodeError):
-            pass
-    raise CatalogError(TEAMS_SOURCE_UNCHECKED)
 
 
 def load_catalog(source: str | Path, ref: str) -> ToolsCatalog:

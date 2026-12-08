@@ -6,7 +6,7 @@ import os
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
-from functools import cache, cmp_to_key, partial
+from functools import cmp_to_key, partial
 from pathlib import Path
 from typing import Literal
 
@@ -59,13 +59,7 @@ from legion.services.installation import (
 )
 from legion.services.installation._update import compare_versions
 from legion.services.lifecycle import _plugins, _targets
-from legion.services.lifecycle._catalog import (
-    CatalogError,
-    TEAMS_SOURCE_UNCHECKED,
-    catalog_tool,
-    load_catalog,
-    marketplace_project,
-)
+from legion.services.lifecycle._catalog import CatalogError, catalog_tool, load_catalog
 from legion.services.repository._footprints import FootprintError
 from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.workers import WorkerError, _container
@@ -153,7 +147,7 @@ def plan(
         uv = _uv_tool.find_uv()
         enabled_teams = teams and uv is not None and _uv_tool.installed_teams(uv, require_support=True)
         agents = [agent for agent in settings.agents if _targets.is_host_account(settings, agent)]
-        pending_plugin = _setup_steps(changes, home, catalog.tools, agents, origin, roots, teams=teams)
+        pending_plugin = _setup_steps(changes, home, catalog.tools, agents, origin, roots)
         if teams and not agents:
             for entry in catalog.tools:
                 stock = _targets.outlander(home, entry)
@@ -166,14 +160,7 @@ def plan(
         _knowledge_steps(changes, home, catalog.tools, settings, agents, catalog.wiki, enabled, only_changes=finishing)
         existing = _uv_tool.installed_version(uv) if uv else None
         teams_needed = teams and not enabled_teams
-        expected, root = _newest(roots) if roots else (_uv_tool.plugin_version(PLUGIN_ROOT), PLUGIN_ROOT)
-        if teams and (roots or not pending_plugin) and (teams_needed or existing != expected):
-            try:
-                _uv_tool.require_teams(root)
-            except _uv_tool.UvToolError as error:
-                if pending_plugin:
-                    raise LifecycleError(f"{error} Run `legion update` first, then repeat `legion setup --teams`.") from error
-                raise
+        expected = _newest(roots)[0] if roots else _uv_tool.plugin_version(PLUGIN_ROOT)
         command_needed = pending_plugin or existing != expected or teams_needed or bool(uv and _uv_tool.path_missing(uv))
         if command_needed or teams:
             changes.steps.append(_command_step(home, roots, changes, fallback=not agents, needed=command_needed, teams=teams))
@@ -284,10 +271,6 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
         existing = _uv_tool.installed_version(uv, updating=updating) if uv is not None else None
         replacing = uv is None or _uv_tool.replacement_needed(_uv_tool.plugin_version(expected_root), existing, home, receipt)
         command_needed = replacing or (uv is not None and not updating and _uv_tool.path_repair_needed(uv))
-        if uv is not None and existing is not None and (replacing or plugins_may_change) and _uv_tool.installed_teams(uv):
-            if updating:
-                click.echo("Checking that replacement sources provide Teams...")
-            _check_replacement_teams(existing, expected_root, checkout_root, plugin_plans)
     except _run.CommandTimeoutError:
         raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
     if updating and uv is not None and (command_needed or plugins_may_change):
@@ -307,30 +290,6 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
         if not updating:
             changes.notices.clear()
             changes.summary = "Nothing to do. Legion is already installed for the available targets."
-
-
-def _check_replacement_teams(existing: str, expected_root: Path, checkout_root: Path | None, plugin_plans: list[_plugins.Installation]) -> None:
-    replacements = [plan.marketplace for plan in plugin_plans if plan.commands]
-    if checkout_root or not replacements:
-        _uv_tool.require_teams(expected_root)
-        return
-
-    for marketplace in dict.fromkeys(replacements):
-        _check_marketplace_teams(marketplace)
-    # A newer unchanged copy can still supply the replacement command.
-    for plan in plugin_plans:
-        if not plan.commands and (copy := plan.existing_copy) and compare_versions(copy[0], existing) > 0:
-            _uv_tool.require_teams(copy[1])
-
-
-def _check_marketplace_teams(marketplace: _plugins.Marketplace | None) -> None:
-    if marketplace is None:
-        raise LifecycleError(TEAMS_SOURCE_UNCHECKED)
-    source, ref = marketplace
-    if isinstance(source, Path):
-        _uv_tool.require_teams(source / "plugins/legion")
-    else:
-        _uv_tool.check_teams(marketplace_project(source, ref), source)
 
 
 def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
@@ -763,8 +722,6 @@ def _setup_steps(
     agents: list[Agent],
     source: _plugins.Source,
     roots: list[Copy],
-    *,
-    teams: bool,
 ) -> bool:
     file = settings_path(home)
     if not file.is_file():
@@ -774,7 +731,6 @@ def _setup_steps(
     by_tool = {entry.id: entry for entry in entries}
     missing_tools: set[str] = set()
     pending_plugin = False
-    check_teams = cache(_check_marketplace_teams) if teams else None
     seen: set[tuple[str, str]] = set()
     for agent in agents:
         entry = by_tool[agent.tool]
@@ -783,18 +739,9 @@ def _setup_steps(
             continue
         seen.add(key)
         copy = _profile_plugin_copy(home, agent, entry)
-        plugin_plan = None
         if copy is not None:
             roots.append(copy)
-        elif check_teams is not None:
-            command = _targets.account_command(home, entry, agent.command)
-            target = entry.model_copy(update={"command": command}) if command is not None else entry
-            folder = _targets.account_folder(home, agent)
-            if command is None and folder.is_dir():
-                raise LifecycleError(TEAMS_SOURCE_UNCHECKED)
-            plugin_plan = _plugins.installation_steps(target, folder, source)
-            check_teams(plugin_plan.marketplace)
-        steps = _profile_steps(home, agent, entry, source, roots, offer_install=entry.id not in missing_tools, needs_plugin=copy is None, notices=changes.notices, plugin_plan=plugin_plan)
+        steps = _profile_steps(home, agent, entry, source, roots, offer_install=entry.id not in missing_tools, needs_plugin=copy is None, notices=changes.notices)
         if steps and steps[0].target == entry.id:
             missing_tools.add(entry.id)
         pending_plugin |= copy is None
@@ -823,7 +770,6 @@ def _profile_steps(
     needs_plugin: bool,
     notices: list[str] | None = None,
     prepare: Step | None = None,
-    plugin_plan: _plugins.Installation | None = None,
 ) -> list[Step]:
     folder = _targets.account_folder(home, agent)
     command = _targets.account_command(home, entry, agent.command)
@@ -843,7 +789,7 @@ def _profile_steps(
     if missing_settings:
         actions.append(f"Set defaults for {', '.join(missing_settings)} in {folder / 'settings.json'}")
     if actions:
-        action = partial(_setup_account, home, agent, entry, tool, source, roots, needs_plugin, plugin_plan=plugin_plan)
+        action = partial(_setup_account, home, agent, entry, tool, source, roots, needs_plugin)
         steps.append(Step(" and ".join(actions), agent.id, folder, action))
     elif notices is not None:
         notices.extend(f"skip: {key} in {folder} (already done)" for key in tool.account_settings or {})
@@ -859,8 +805,6 @@ def _setup_account(
     roots: list[Copy],
     needs_plugin: bool,
     say: Say,
-    *,
-    plugin_plan: _plugins.Installation | None,
 ) -> str:
     folder = _targets.account_folder(home, agent)
     command = _targets.account_command(home, entry, agent.command)
@@ -883,7 +827,7 @@ def _setup_account(
         return "already done"
     if not needs_plugin:
         raise LifecycleError(f"Legion in {folder} changed; preview the command again.")
-    return _install_plugin(entry, folder, source, roots, say, prepared=plugin_plan)
+    return _install_plugin(entry, folder, source, roots, say)
 
 
 def _set_knowledge(home: Path, catalog: ToolsCatalog, choice: bool, say: Say) -> str:

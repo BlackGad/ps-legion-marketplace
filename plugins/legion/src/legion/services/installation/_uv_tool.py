@@ -4,7 +4,6 @@ import os
 import shutil
 import sys
 import tempfile
-import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
@@ -305,27 +304,6 @@ def replacement_needed(version: str, existing: str | None, home: Path, receipt: 
     return not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt
 
 
-def require_teams(root: Path) -> None:
-    try:
-        project = (root / "pyproject.toml").read_text(encoding="utf-8")
-    except FileNotFoundError:
-        project = ""
-    except (OSError, UnicodeError) as error:
-        raise UvToolError(f"Could not read the Teams extra from the replacement source at {root}") from error
-    check_teams(project, root)
-
-
-def check_teams(project: str, source: str | Path) -> None:
-    try:
-        teams = tomllib.loads(project)["project"]["optional-dependencies"]["teams"]
-    except KeyError:
-        teams = None
-    except (TypeError, ValueError) as error:
-        raise UvToolError(f"Could not read the Teams extra from the replacement source at {source}") from error
-    if not isinstance(teams, list) or not teams:
-        raise UvToolError(f"The replacement source at {source} does not provide the Teams extra. Use a Legion source that includes Teams.")
-
-
 def _check_install_home(home: Path) -> None:
     if not owner_path_safe(home / ".legion", home):
         raise _settings_io.SettingsError("The legion folder contains a link; resolve it before installing")
@@ -372,8 +350,6 @@ def install(
             return Result("on PATH", (f"legion command {version} is on PATH.",))
         return Result("already done", (f"skip: legion command {version} (already done)",))
     teams = teams or enabled_teams
-    if teams:
-        require_teams(plugin_root)
     spec = f"{plugin_root}[mcp,teams]" if teams else f"{plugin_root}[mcp]"
     if dry_run:
         shell = [display_command([uv, "tool", "update-shell"])] if update_shell else []
