@@ -180,7 +180,12 @@ def plan(
         teams_needed = teams and not enabled_teams
         expected, root = _newest(roots) if roots else (_uv_tool.plugin_version(PLUGIN_ROOT), PLUGIN_ROOT)
         if teams and (roots or not pending_plugin) and (teams_needed or existing != expected):
-            _uv_tool.require_teams(root)
+            try:
+                _uv_tool.require_teams(root)
+            except _uv_tool.UvToolError as error:
+                if pending_plugin:
+                    raise LifecycleError(f"{error} Run `legion update` first, then repeat `legion setup --teams`.") from error
+                raise
         command_needed = pending_plugin or existing != expected or teams_needed or bool(uv and _uv_tool.path_missing(uv))
         if command_needed or teams:
             changes.steps.append(_command_step(home, roots, changes, fallback=not agents, needed=command_needed, teams=teams))

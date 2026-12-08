@@ -73,7 +73,8 @@ def plugin_version(plugin_root: Path) -> str:
 
 
 def _installed_tool(uv: str, *, extras: Literal["optional", "required"] | None = None) -> str | None:
-    result = run_command(uv, ["tool", "list", *(["--show-extras"] if extras else []), "--color", "never"])
+    # uv can report argument errors before applying --color.
+    result = run_command(uv, ["tool", "list", *(["--show-extras"] if extras else []), "--color", "never"], env={**os.environ, "NO_COLOR": "1"})
     if result.exit_code != 0:
         if extras is None:
             return None

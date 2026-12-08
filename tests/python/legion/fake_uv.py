@@ -65,13 +65,14 @@ def main(args: list[str]) -> int:
 
 
 def list_tools(state_file: Path, *, show_extras: bool, color: bool) -> int:
-    def style(line: str) -> str:
-        return f"\x1b[1m{line}\x1b[0m" if color else line
-
     if show_extras:
         listing = os.environ.get("FAKE_UV_EXTRAS_LISTING")
         if listing == "unsupported":
-            print(style("error: unexpected argument '--show-extras' found") + "\n\nUsage: uv tool list [OPTIONS]\n\nFor more information, try '--help'.", file=sys.stderr)
+            # uv can report argument errors before applying --color.
+            error = "error: unexpected argument '--show-extras' found"
+            if "CLICOLOR_FORCE" in os.environ and "NO_COLOR" not in os.environ:
+                error = f"\x1b[1m{error}\x1b[0m"
+            print(error + "\n\nUsage: uv tool list [OPTIONS]\n\nFor more information, try '--help'.", file=sys.stderr)
             return 2
         if listing == "failed":
             print("error: failed to read installed tools", file=sys.stderr)
@@ -80,7 +81,8 @@ def list_tools(state_file: Path, *, show_extras: bool, color: bool) -> int:
         state = json.loads(state_file.read_text(encoding="utf-8"))
         if "version" in state:
             extras = f" [extras: {', '.join(state['extras'])}]" if show_extras else ""
-            print(style(f"legion v{state['version']}{extras}") + "\n- legion")
+            line = f"legion v{state['version']}{extras}"
+            print((f"\x1b[1m{line}\x1b[0m" if color else line) + "\n- legion")
     return 0
 
 

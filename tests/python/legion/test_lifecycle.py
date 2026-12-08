@@ -252,7 +252,7 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
             if cwd is not None:
                 invocation.chdir(cwd)
             if env is not None:
-                for name in CONFIG.values():
+                for name in (*CONFIG.values(), "NO_COLOR"):
                     if name in env:
                         invocation.setenv(name, env[name])
             if tool == "uv":
@@ -546,6 +546,8 @@ def test_base_install_and_setup_without_teams_imports(lifecycle: Lifecycle, monk
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_base_update_does_not_read_uv_receipt(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, extras_listing: str) -> None:
     monkeypatch.setenv("FAKE_UV_EXTRAS_LISTING", extras_listing)
+    monkeypatch.setenv("CLICOLOR_FORCE", "1")
+    monkeypatch.delenv("NO_COLOR", raising=False)
     lifecycle.install()
     receipt = Path(os.environ["UV_TOOL_DIR"]) / "legion/uv-receipt.toml"
     receipt.write_text("synthetic receipt format\n", encoding="utf-8")
@@ -583,6 +585,7 @@ def test_setup_teams_refuses_older_uv_without_changes(lifecycle: Lifecycle, monk
     before_home = {path: None if path.is_dir() else path.read_bytes() for path in lifecycle.home.rglob("*")}
     monkeypatch.setenv("FAKE_UV_EXTRAS_LISTING", "unsupported")
     monkeypatch.setenv("CLICOLOR_FORCE", "1")
+    monkeypatch.delenv("NO_COLOR", raising=False)
 
     for approval in ((), ("--yes",)):
         result = lifecycle.invoke("setup", "--teams", *approval, code=1)
@@ -641,7 +644,7 @@ def test_packaged_setup_teams_requires_a_source(lifecycle: Lifecycle, monkeypatc
     assert lifecycle.uv.read_bytes() == before
 
 
-@pytest.mark.parametrize("replacement", ["with-teams", "without-teams", "unreadable"])
+@pytest.mark.parametrize("replacement", ["with-teams", "without-teams", "unreadable", "mixed-copies"])
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_setup_teams_checks_marketplace_for_accounts_awaiting_copies(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, replacement: str) -> None:
     lifecycle.enable("claude", "codex")
@@ -659,8 +662,16 @@ def test_setup_teams_checks_marketplace_for_accounts_awaiting_copies(lifecycle: 
     claude, codex = lifecycle.account("claude"), lifecycle.account("codex")
     claude.mkdir(parents=True)
     codex.mkdir()
+    installed = []
+    if replacement == "mixed-copies":
+        copy = plugin_root("claude", claude)
+        shutil.copytree(root, copy)
+        manifest = copy / "plugin.json"
+        manifest.write_text(json.dumps({**read_json(manifest), "version": "0.0.1"}), encoding="utf-8")
+        (copy / "pyproject.toml").write_text(project.read_text(encoding="utf-8").split("\nteams =")[0] + "\n", encoding="utf-8")
+        installed.append(PLUGIN)
     claude_state = claude / "fake-cli.json"
-    claude_state.write_text(json.dumps({"marketplaces": {marketplace: {"root": str(lifecycle.source), "source": {"repo": repo, "ref": branch}}}, "plugins": []}), encoding="utf-8")
+    claude_state.write_text(json.dumps({"marketplaces": {marketplace: {"root": str(lifecycle.source), "source": {"repo": repo, "ref": branch}}}, "plugins": installed}), encoding="utf-8")
     lifecycle.settings.parent.mkdir(parents=True)
     lifecycle.settings.write_text(
         json.dumps({"schemaVersion": 1, "agents": [{"id": folder.name, "tool": tool, "configDir": str(folder)} for tool, folder in (("claude", claude), ("codex", codex))], "channels": []}),
@@ -688,7 +699,11 @@ def test_setup_teams_checks_marketplace_for_accounts_awaiting_copies(lifecycle: 
     refused = replacement != "with-teams"
     result = lifecycle.invoke("setup", "--teams", "--yes", code=int(refused))
 
-    assert f"https://raw.githubusercontent.com/{repo}/{branch}/plugins/legion/pyproject.toml" in fetched
+    if replacement == "mixed-copies":
+        assert f"https://raw.githubusercontent.com/{default_repo}/stable/plugins/legion/pyproject.toml" in fetched
+        ordered(result.stderr, "does not provide the Teams extra", "Run `legion update` first, then repeat `legion setup --teams`.")
+    else:
+        assert f"https://raw.githubusercontent.com/{repo}/{branch}/plugins/legion/pyproject.toml" in fetched
     if refused:
         assert ("Could not check the Teams extra" if replacement == "unreadable" else "does not provide the Teams extra") in result.stderr
         assert snapshot() == before
