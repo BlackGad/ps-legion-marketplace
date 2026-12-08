@@ -450,7 +450,7 @@ def test_standard_dispatch_makes_no_docker_call_and_records_standard(dispatch: D
     dispatch.start("plain")
     assert dispatch.wait("plain").returncode == 0
     assert containers.calls() == []
-    assert journal_rows(dispatch)[0][1]["security"] == "standard"
+    assert journal_rows(dispatch)[0][1]["worker"] == "local"
 
 
 def test_one_repository_admits_local_container_and_qualified_ssh_accounts(dispatch: DispatchBench, containers: Containers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -471,7 +471,7 @@ def test_one_repository_admits_local_container_and_qualified_ssh_accounts(dispat
     assert receipt["tool"] == "claude"
     assert receipt["guest_check_pending"] is True
     launch = dict(journal_rows(dispatch))["boxed"]
-    assert launch["security"] == "contained"
+    assert launch["worker"] == "container"
     assert launch["image"] == "sha256:" + "cd" * 32
     assert len(containers.builds()) == 1
     capture = json.loads((containers.state / "build.json").read_bytes())
@@ -502,8 +502,8 @@ else:
     before = containers.calls()
     dispatch.start("remote", account="codex-remote", worktree=second_worktree(dispatch))
     records = dict(journal_rows(dispatch))
-    assert records["local"]["security"] == "standard"
-    assert records["remote"]["worker"] == "container"
+    assert records["local"]["worker"] == "local"
+    assert records["remote"]["worker"] == "ssh:container"
     assert records["remote"]["identity"] == identity
     assert dispatch.wait("remote").returncode == 1
     remote = data["agents"][-1]
@@ -1581,17 +1581,18 @@ def test_invalid_project_file_refuses_admission(dispatch: DispatchBench, contain
     assert containers.calls() == []
 
 
-def test_old_rows_without_a_level_repeat_and_resume_as_standard(dispatch: DispatchBench) -> None:
+def test_dispatch_without_a_recorded_worker_refuses_repeat_and_resume(dispatch: DispatchBench) -> None:
     dispatch.start("old")
     assert dispatch.wait("old").returncode == 0
     with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-        (launch,) = db.execute("SELECT launch FROM dispatches").fetchone()
-        stored = json.loads(launch)
-        del stored["security"]
-        db.execute("UPDATE dispatches SET launch = ?, session_id = ?", (json.dumps(stored), SESSION))
-    assert dispatch.start("old")["skip"]
-    assert not dispatch.start("next", resume="old")["skip"]
-    assert dispatch.wait("next").returncode == 0
+        db.execute("UPDATE dispatches SET launch = json_remove(launch, '$.worker'), session_id = ?", (SESSION,))
+    message = "dispatch old has no recorded worker. Start a fresh dispatch with a new id."
+    with pytest.raises(DispatchError) as repeated:
+        dispatch.admit("old")
+    assert str(repeated.value) == message
+    with pytest.raises(DispatchError) as resumed:
+        dispatch.admit("next", resume="old")
+    assert str(resumed.value) == message
 
 
 def test_rejected_and_repeated_requests_build_nothing(containers: Containers, dispatch: DispatchBench) -> None:

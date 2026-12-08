@@ -244,7 +244,7 @@ See the [remote worker setup and account commands](#remote-workers).
 
 #### Member dispatches
 
-The overseer holds the repository lease and calls the `dispatch` MCP tool with one `request` object containing the account, repository, worktree, instruction and report paths, and a chosen dispatch ID. A Codex client supplies its thread ID in the MCP call metadata. The receipt gives the runner PID when available and the evidence paths. It also names runs in this repository that need a wait and finished runs to collect, or reports an error if the check could not read them. The runner continues after MCP stdin closes. After a cancelled or disconnected call, repeat with the same ID and inputs to recover the receipt. If dispatch refuses, the call returns the reason.
+The overseer holds the repository lease and calls the `dispatch` MCP tool with one `request` object containing the account, repository, worktree, instruction and report paths, and a chosen dispatch ID. A Codex client supplies its thread ID in the MCP call metadata. The receipt gives the runner PID when available and the evidence paths. It also names runs in this repository that need a wait and finished runs to collect, or reports an error if the check could not read them. The runner continues after MCP stdin closes. After a cancelled or disconnected call, repeat with the same ID and inputs to recover the receipt. If dispatch refuses, the call returns the reason. When the earlier record has no worker, repeat and resume require a fresh dispatch with a new ID. Use `legion collect <id>` to settle any result still owed on the earlier run.
 
 Use the optional `attachments` list inside `request` to supply private inputs as absolute host file paths. For example, set `"attachments": ["/home/owner/inputs/sample.csv"]` in `request` and tell the member to read `sample.csv` from `LEGION_INBOX`. Omit the field or pass `[]` for a run without attachments. Retrying the same ID with the same inputs reuses the original run even if the source files have changed or gone away. Each resume takes its own list. MCP clients that request progress can see the copy as it runs. The receipt warns when the total exceeds 1 GiB, and copying has no size or count cap.
 
@@ -450,7 +450,7 @@ Use the printed container sign-in command for each container account.
 The Docker bridge can reach private services, the LAN, the host gateway and metadata endpoints depending on the host network.
 Legion trusts the host Git and Docker executables it finds by name.
 Expanded Git bundles, logs and the output tar stream can exhaust host resources, and Legion sets no container memory or process limits.
-Retire the task worktree after a lost build because a runner can die partway through updating it.
+After settling a lost build, check the task worktree before reusing it because a runner can die partway through updating it.
 Treat run logs as sensitive and use revocable guest logins, since the guest can print or send its credentials.
 Choose a folder dedicated to the guest account, since Legion checks the path to it and leaves links inside it uninspected.
 Host helper processes that the runner starts inherit its environment, and a refused import can leave unreferenced objects from the result bundle in the host Git repository until Git's own cleanup prunes them.

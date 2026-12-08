@@ -131,7 +131,8 @@ if 'hold' in sys.argv or (config / 'hold').exists():
 (root / 'out' / 'report.md').write_text(sys.stdin.read() + source, encoding='utf-8')
 Path('result.txt').write_text(source, encoding='utf-8')
 subprocess.run(['git', 'add', 'result.txt'], check=True)
-subprocess.run(['git', '-c', 'user.useConfigOnly=true', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'member result'], check=True)
+subprocess.run(['git', '-c', 'user.useConfigOnly=true', '-c', 'core.hooksPath=/dev/null', 'commit', '--allow-empty', '-qm', 'member result'], check=True)
+print('session id: 13131313-1313-1313-1313-131313131313', file=sys.stderr, flush=True)
 sys.exit(3 if (config / 'fail').exists() else 0)
 """
 
@@ -391,20 +392,17 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
     attachment = bench.home / "attachment.txt"
     attachment.write_text("attachment contents", encoding="utf-8")
     bench.workers.mark("drop-reply-discard")
-    receipt = start(
-        bench.home,
-        Request(
-            id=ID,
-            account=ACCOUNT,
-            mode="build",
-            brief=output / "brief.md",
-            report=output / "report.md",
-            repo=bench.home / "repo",
-            worktree=worktree,
-            attachments=[attachment],
-        ),
-        codex_thread=SESSION,
+    request = Request(
+        id=ID,
+        account=ACCOUNT,
+        mode="build",
+        brief=output / "brief.md",
+        report=output / "report.md",
+        repo=bench.home / "repo",
+        worktree=worktree,
+        attachments=[attachment],
     )
+    receipt = start(bench.home, request, codex_thread=SESSION)
     assert receipt.guest_check_pending
     waited = bench.cli("wait", ID, "--timeout", "45")
     assert waited.exit_code == 0, waited.output
@@ -433,6 +431,18 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
         assert f"closed: dispatch {ID}" in payload["content"][0]["text"]
     finally:
         connection.close()
+
+    calls = bench.verbs()
+    assert start(bench.home, request, codex_thread=SESSION).skip
+    assert bench.verbs() == calls
+    assert bench.row()["session_id"] == SESSION
+    resumed = request.model_copy(update={"id": "resumed", "resume": ID, "report": output / "resumed.md"})
+    assert not start(bench.home, resumed, codex_thread=SESSION).skip
+    waited = bench.cli("wait", "resumed", "--timeout", "45")
+    assert waited.exit_code == 0, waited.output
+    row = _journal.get(bench.home, "resumed")
+    assert row is not None
+    assert SESSION in json.loads(row["launch"])["args"]
 
 
 @pytest.mark.integration
