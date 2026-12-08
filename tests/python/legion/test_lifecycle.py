@@ -8,7 +8,12 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import redirect_stderr, redirect_stdout, suppress
 from dataclasses import dataclass
 from functools import partialmethod
@@ -227,6 +232,27 @@ def test_update_announces_marketplace_before_the_listing_returns(lifecycle: Life
     assert len(seen) == 1
     ordered(seen[0], "Checking the update source...", "Checking Codex marketplaces")
     assert str(lifecycle.outlander("codex")) in seen[0]
+    assert capsys.readouterr().out.splitlines()[-1] == "Preview complete. Nothing changed."
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_scans_the_plugin_cache_once_after_the_announced_probes(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    lifecycle.enable("codex")
+    lifecycle.install()
+    cache = plugin_root("codex", lifecycle.outlander("codex"))
+    scan = Path.rglob
+    progress: list[str] = []
+
+    def record_scan(folder: Path, pattern: str) -> Iterator[Path]:
+        if folder == cache and pattern == "plugin.json":
+            progress.append(capsys.readouterr().out)
+        return scan(folder, pattern)
+
+    monkeypatch.setattr(Path, "rglob", record_scan)
+    assert main.main(["--home", str(lifecycle.home), "update", "--source", str(lifecycle.source), "--dry-run"], standalone_mode=False) == 0
+
+    assert len(progress) == 1, progress
+    ordered(progress[0], "Checking Codex marketplaces", "Checking Codex plugins")
     assert capsys.readouterr().out.splitlines()[-1] == "Preview complete. Nothing changed."
 
 

@@ -210,9 +210,9 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
         if not updating and not any(command for _, command in folders):
             changes.notices.extend((f"skip: {entry.id} (not installed)", entry.install_hint))
         for folder, command in folders:
-            version = _targets.installed_version(folder, entry) or "not installed"
             target = _update_target(home, entry, folder, settings.agents) if updating else None
-            line = f"{changes.name.capitalize()} legion for {entry.id} in {folder} ({version})"
+            version = (_targets.installed_version(folder, entry) or "not installed") if not updating else None
+            line = f"Install legion for {entry.id} in {folder} ({version})" if version is not None else ""
             try:
                 if command is None:
                     message = f"{entry.id} command is missing"
@@ -679,27 +679,27 @@ def _with_knowledge(home: Path, run: Callable[[], str], say: Say) -> str:
         return run()
 
 
+def _initialize_hub(home: Path, updating: bool, say: Say) -> str:
+    def initialize() -> str:
+        lines: list[str] = []
+        try:
+            return "ready" if _knowledge_hub.initialize(home, lines) else "already done"
+        except _knowledge_hub.KnowledgeGitError as error:
+            if not updating:
+                raise
+            raise LifecycleError(f"git {error.operation} exited with code {error.exit_code}. Check Git in the knowledge hub, then run legion update again") from None
+        finally:
+            for line in lines:
+                say(line)
+
+    return _with_knowledge(home, initialize, say)
+
+
 def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agents: list[Agent], pin: PluginPin | None, enabled: bool | None, *, only_changes: bool = False) -> None:
     if not enabled or pin is None:
         return
 
     updating = changes.name == "update"
-
-    def hub(say: Say) -> str:
-        def initialize() -> str:
-            lines: list[str] = []
-            try:
-                return "ready" if _knowledge_hub.initialize(home, lines) else "already done"
-            except _knowledge_hub.KnowledgeGitError as error:
-                if not updating:
-                    raise
-                raise LifecycleError(f"git {error.operation} exited with code {error.exit_code}. Check Git in the knowledge hub, then run legion update again") from None
-            finally:
-                for line in lines:
-                    say(line)
-
-        return _with_knowledge(home, initialize, say)
-
     folder = home / ".legion/knowledge"
     if updating:
         click.echo("Checking the knowledge hub...")
@@ -707,7 +707,8 @@ def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agen
     else:
         prepare_hub = not changes.dry_run and (not only_changes or _knowledge_hub.hub_status(home) != "ready")
     if prepare_hub:
-        changes.steps.append(Step(f"Prepare the knowledge hub in {folder}", "knowledge hub", folder, hub, needs_yes=updating, progress="Preparing the knowledge hub..."))
+        action = partial(_initialize_hub, home, updating)
+        changes.steps.append(Step(f"Prepare the knowledge hub in {folder}", "knowledge hub", folder, action, needs_yes=updating, progress="Preparing the knowledge hub..."))
 
     by_tool = {entry.id: entry for entry in entries}
     seen: set[tuple[str, str]] = set()
