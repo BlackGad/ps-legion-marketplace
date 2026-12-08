@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.38.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.37.0...v0.38.0) (2026-12-08)
+
+
+### Features
+
+* **accounts:** set up any account by its worker ([#208](https://github.com/BlackGad/ps-legion-marketplace/issues/208)) ([4a3eac4](https://github.com/BlackGad/ps-legion-marketplace/commit/4a3eac4c39530bb5705bb2c93cb3054a83f6e5e1))
+
+
+### Fixes
+
+* session issues found on 0.37.0 ([#209](https://github.com/BlackGad/ps-legion-marketplace/issues/209)) ([a7259e4](https://github.com/BlackGad/ps-legion-marketplace/commit/a7259e4bf2ec625e45147ea91fcbbe1f46676831))
+
 ## [0.37.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.36.0...v0.37.0) (2026-12-07)
 
 
