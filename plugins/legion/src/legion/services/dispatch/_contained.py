@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import RunResult, run_command
@@ -115,9 +116,9 @@ def definition_issues(folder: Path) -> list[str]:
     return issues
 
 
-def run(command: list[str], timeout: int = CHECK_SECONDS, *, env: dict[str, str] | None = None, cwd: Path | None = None) -> RunResult:
+def run(command: list[str], timeout: int = CHECK_SECONDS, *, env: dict[str, str] | None = None, cwd: Path | None = None, stdin: IO[bytes] | None = None) -> RunResult:
     try:
-        result = run_command(command[0], command[1:], timeout, env, cwd)
+        result = run_command(command[0], command[1:], timeout, env, cwd) if stdin is None else run_command(command[0], command[1:], timeout, env, cwd, stdin=stdin)
     except OSError as error:
         raise SecurityError(f"{Path(command[0]).stem} {command[1]} did not finish: {error}") from None
     if result.timed_out:
@@ -125,12 +126,13 @@ def run(command: list[str], timeout: int = CHECK_SECONDS, *, env: dict[str, str]
     return result
 
 
-def selected_local_endpoint(docker: Path) -> str:
-    endpoint = os.environ.get("DOCKER_HOST")
-    if endpoint and os.environ.get("DOCKER_CONTEXT"):
+def selected_local_endpoint(docker: Path, *, env: dict[str, str] | None = None) -> str:
+    settings = os.environ if env is None else env
+    endpoint = settings.get("DOCKER_HOST")
+    if endpoint and settings.get("DOCKER_CONTEXT"):
         raise SecurityError("DOCKER_HOST and DOCKER_CONTEXT are both set; keep one so the Docker engine is unambiguous")
     if not endpoint:
-        result = run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"])
+        result = run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], env=env)
         if result.exit_code or not result.output.strip():
             raise SecurityError("Docker could not resolve the selected context; select a working local context or set DOCKER_HOST to its local socket")
         endpoint = result.output.strip()

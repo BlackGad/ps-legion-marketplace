@@ -816,16 +816,26 @@ def _check_container_name(context: click.Context, name: str) -> None:
 
 @container.command("lock", help="Approve a named container environment")
 @click.argument("name")
-@click.option("--build-secret", multiple=True, expose_value=False)
-@click.option("--runtime-secret", multiple=True, expose_value=False)
+@click.option("--build-secret", metavar="NAME", multiple=True, help="Grant a host variable to the Dockerfile build.")
+@click.option("--runtime-secret", metavar="NAME", multiple=True, help="Record a host variable name approved for runtime.")
 @click.pass_context
-def container_lock(context: click.Context, name: str) -> None:
-    _check_container_name(context, name)
-    if name == "default":
-        click.echo("default is Legion's own container; choose another name.", err=True)
+def container_lock(context: click.Context, name: str, build_secret: tuple[str, ...], runtime_secret: tuple[str, ...]) -> None:
+    from legion.services.dispatch import container_environments
+    from legion.services.dispatch._security import SecurityError
+
+    try:
+        result = container_environments.lock_environment(
+            _home.legion_home(context.meta["session_home"]),
+            Path.cwd(),
+            name,
+            build_secrets=build_secret,
+            runtime_secrets=runtime_secret,
+            progress=lambda message: click.echo(message, err=True),
+        )
+    except (container_environments.ContainerEnvironmentError, SecurityError) as error:
+        click.echo(str(error), err=True)
         context.exit(1)
-    click.echo("Container lock is not available yet.", err=True)
-    context.exit(1)
+    click.echo(result)
 
 
 @container.command("info", help="Show a container environment. Omit NAME or use default to select Legion's own container.")
