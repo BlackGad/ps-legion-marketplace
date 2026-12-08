@@ -428,6 +428,8 @@ The base needs glibc Linux, Git, CA certificates, a POSIX shell, GNU timeout, us
 
 Repeat `--build-secret NAME` for each host variable the Dockerfile build may read. For example, after setting `PACKAGE_TOKEN` in the host environment, run `legion container lock analysis --build-secret PACKAGE_TOKEN` and consume it with `RUN --mount=type=secret,id=PACKAGE_TOKEN,required=true` in the Dockerfile. Repeat `--runtime-secret NAME` to record names approved for runtime. Each invocation replaces both lists, so omitting a flag clears that list. Runtime values are unnecessary at lock. Legion refuses a granted name already set in the image's `ENV`. Build code can read and copy any secret you grant it.
 
+For a run with runtime grants, set the approved variables in the dispatcher environment, including the environment inherited by the MCP server when dispatching through it. The member receives the values when it starts. Explicitly empty values are valid, and the encoded map must fit in 64 KiB. Legion keeps delivery in memory and recovery can collect a started run without the values. The member can read, copy or transmit the secrets it receives.
+
 Progress goes to stderr. The result is `Locked <name>: source sha256:<hash>, base sha256:<id>.` with complete digests. An unchanged, locally verified approval gives `skip: lock <name> (already done)`. If the approved base is missing locally, rerun the lock command to rebuild or resolve it.
 
 #### Contained toolchain

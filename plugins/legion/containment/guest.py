@@ -12,6 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "plugin" / "src"))
 from legion.core._attachment_inbox import INBOX
 from legion.core._exchange_archive import INPUT_BRIEF
 from legion.core._home import owner_path_safe
+from legion.core._runtime_grants import (
+    RUNTIME_GRANT_LIMIT,
+    START_GRANTS_REFUSED,
+    SUPERVISOR_GRANTS,
+    ContainerEnvironmentError,
+    decode_runtime_grants,
+)
 from legion.core._skill_limits import load_limits
 from legion.services.runs._entry import RunContext, RunRefusalError, run_entry, run_layout, supervise
 from legion.services.runs._named_run import Launch, MemberCommand, NamedRun
@@ -20,7 +27,7 @@ _TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex"}
 _MEMBER_UID = 1000
 
 
-def member(root: Path, tool: str, launch: Launch) -> MemberCommand:
+def member(root: Path, tool: str, launch: Launch, *, grants: dict[str, str]) -> MemberCommand:
     home = root / "home"
     temporary = root / "tmp"
     home.mkdir(mode=0o700)
@@ -44,7 +51,7 @@ def member(root: Path, tool: str, launch: Launch) -> MemberCommand:
     }
     if (root / INBOX).is_dir():
         env["LEGION_INBOX"] = str(root / INBOX)
-    return MemberCommand(tool, [_TOOLS[tool], *launch.args], env)
+    return MemberCommand(tool, [_TOOLS[tool], *launch.args], env | grants)
 
 
 def probe(deadline: str, program: str) -> None:
@@ -62,6 +69,7 @@ def main(base: Path = Path("/work/runs")) -> None:
     if sys.argv[1:] == ["check"]:
         return
     action, token, *args = sys.argv[1:]
+    inherited = os.environ.pop(SUPERVISOR_GRANTS, None)
     if os.getuid() != (0 if action == "stage-inputs" else _MEMBER_UID):
         raise RunRefusalError("wrong UID for Contained run command")
     # The image owns /work. Include /work/runs in the lexical link check.
@@ -74,11 +82,24 @@ def main(base: Path = Path("/work/runs")) -> None:
         (tool,) = args
         if tool not in _TOOLS:
             raise RunRefusalError("unsupported Contained tool")
+    supervisor_env = os.environ.copy()
+    grants = {}
+    if action == "start":
+        payload = sys.stdin.buffer.read(RUNTIME_GRANT_LIMIT + 1)
+        if payload:
+            try:
+                decode_runtime_grants(payload)
+            except ContainerEnvironmentError:
+                sys.stdout.buffer.write(START_GRANTS_REFUSED)
+                return
+            supervisor_env[SUPERVISOR_GRANTS] = payload.decode("utf-8")
+    elif action == "supervise" and inherited is not None:
+        grants = decode_runtime_grants(inherited.encode("utf-8"))
     context = RunContext(
         base,
         within,
-        lambda token, tool: ([sys.executable, "-I", "-B", __file__, "supervise", token, tool], os.environ.copy()),
-        lambda directory, tool: nullcontext(partial(member, directory, tool)),
+        lambda token, tool: ([sys.executable, "-I", "-B", __file__, "supervise", token, tool], supervisor_env),
+        lambda directory, tool: nullcontext(partial(member, directory, tool, grants=grants)),
     )
     match (action, args):
         case ("stage-inputs", []):

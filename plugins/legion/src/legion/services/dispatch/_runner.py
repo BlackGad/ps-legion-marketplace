@@ -210,8 +210,15 @@ def _wait_exchange(home: Path, id: str, pid: int, account: str, placement: Place
     if not stop_requested():
         print(f"Starting member on {placement.location}...", file=sys.stderr, flush=True)
         # An interrupted reply cannot tell us whether the worker started. Only state is safe to retry.
-        with suppress(CollectError):
+        try:
             placement.start(account)
+        except _contained_run.RuntimeGrantStartError as error:
+            state, reason = ("stopped", UPDATE_STOP) if stop_requested() else ("failed", str(error))
+            code = _finish_exchange(home, id, pid, state, reason, settlement_cleanup=True)
+            _collect_exchange(home, id, pid, placement, stop_requested)
+            return code
+        except CollectError:
+            pass
     counter = 0
     while not stop_requested():
         reply = None

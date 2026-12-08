@@ -19,6 +19,7 @@ from filelock import Timeout
 from legion.core import _stop_event
 from legion.core._atomic_write import atomic_write, atomic_write_bytes
 from legion.core._detach import DetachError, spawn_detached
+from legion.core._runtime_grants import RUNTIME_GRANT_REFUSAL, START_GRANTS_REFUSED
 from legion.core._settings_models import Agent
 from legion.services.dispatch import (
     _contained,
@@ -43,6 +44,7 @@ from legion.services.dispatch._contained_engine import (
 )
 from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch._security import SecurityError
+from legion.services.dispatch.container_environments import ContainerEnvironmentError, runtime_grant_payload
 from legion.services.limits.limit_probes import (
     CLEANUP_SECONDS,
     Measurement,
@@ -54,6 +56,11 @@ from legion.services.runs._named_run import RESULT
 GUEST_HELPER = "/opt/legion/guest.py"
 GUEST_PYTHON = "/opt/legion/uv/bin/python"
 UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
+
+
+class RuntimeGrantStartError(CollectError):
+    def __init__(self) -> None:
+        super().__init__(RUNTIME_GRANT_REFUSAL)
 
 
 @dataclass
@@ -159,27 +166,40 @@ class ContainedRun:
         with tempfile.TemporaryFile(dir=self._scratch) as empty:
             _exchange.send_archive(home, command, empty, environment=owner.environment(), label="the Contained checkout plan", finish_seconds=deadline - time.monotonic())
 
-    def _call(self, action: str, *args: str, timeout: float = 30) -> bytes:
+    def _call(self, action: str, *args: str, timeout: float = 30, stdin: bytes | None = None) -> bytes:
         launch, owner, container = self._destination()
         reply = BytesIO()
-        command = self._helper(owner, container, action, launch["run_token"], *args)
-        self._receive(owner, command, reply, limit=_exchange.PROGRESS_WIRE_LIMIT if action == "progress" else 512, timeout=timeout)
+        command = self._helper(owner, container, action, launch["run_token"], *args, interactive=stdin is not None)
+        self._receive(owner, command, reply, limit=_exchange.PROGRESS_WIRE_LIMIT if action == "progress" else 512, timeout=timeout, stdin=stdin)
         return reply.getvalue()
 
-    def _receive(self, owner: Owner, command: list[str], output: IO[bytes], *, limit: int, timeout: float) -> None:
+    def _receive(self, owner: Owner, command: list[str], output: IO[bytes], *, limit: int, timeout: float, stdin: bytes | None = None) -> None:
         try:
-            code, detail = _exchange.receive_bytes(command, owner.environment(), output, limit=limit, timeout=timeout, label="the Contained reply")
+            code, detail = _exchange.receive_bytes(command, owner.environment(), output, limit=limit, timeout=timeout, label="the Contained reply", stdin=stdin)
         except (OSError, subprocess.TimeoutExpired):
             raise CollectError("the Contained exchange did not finish; try again later", exit_code=4) from None
         if code:
-            if detail:
+            if detail and stdin is None:
                 print(" ".join(detail.decode("utf-8", "replace").split())[-300:], file=sys.stderr, flush=True)
             raise CollectError("the Contained exchange failed")
 
     def start(self, account: str) -> None:
         row = _journal.get(self.home, self.dispatch_id)
         assert row is not None
-        self._call("start", json.loads(row["request"])["tool"])
+        launch: RecordedLaunch = json.loads(row["launch"])
+        try:
+            names = launch.get("runtime_secrets", [])
+            if not isinstance(names, list):
+                raise RuntimeGrantStartError()
+            payload = runtime_grant_payload("the container", names, os.environ)
+        except ContainerEnvironmentError:
+            raise RuntimeGrantStartError() from None
+        reply = self._call("start", json.loads(row["request"])["tool"], stdin=payload)
+        if payload is not None:
+            if reply == START_GRANTS_REFUSED:
+                raise RuntimeGrantStartError()
+            if reply != b"started\n":
+                raise CollectError("the Contained start reply was unavailable", exit_code=4)
 
     def state(self, *, deadline: float | None = None) -> str:
         scratch = self._scratch
