@@ -387,9 +387,10 @@ def test_packaged_base_digest_is_not_a_placeholder() -> None:
 
 
 def test_image_carries_the_hooks_and_the_code_they_import() -> None:
-    dockerfile = (_contained.DEFINITION / "Dockerfile").read_text(encoding="utf-8")
-    for destination in ("/opt/legion/plugin/hooks", "/opt/legion/plugin/plugin.json", "/opt/legion/plugin/src/legion"):
-        assert f" {destination}\n" in dockerfile.replace("\r\n", "\n") + "\n"
+    for name in ("Dockerfile.stock", "Dockerfile"):
+        dockerfile = (_contained.DEFINITION / name).read_text(encoding="utf-8")
+        for destination in ("/opt/legion/plugin/hooks", "/opt/legion/plugin/plugin.json", "/opt/legion/plugin/src/legion"):
+            assert f" {destination}\n" in dockerfile + "\n"
     # The hook entry resolves the package beside it exactly as the image lays it out.
     assert "src" in (PLUGIN_ROOT / "hooks" / "session_start.py").read_text(encoding="utf-8")
     assert (_contained.PACKAGE / "hook" / "__init__.py").is_file()
@@ -422,7 +423,8 @@ def test_tampered_definition_stops_preflight_before_any_docker_call(tmp_path: Pa
 def test_changed_definition_builds_a_new_tag(tmp_path: Path) -> None:
     first = _contained.preflight()
     folder = copy_definition(tmp_path)
-    (folder / "Dockerfile").write_text((folder / "Dockerfile").read_text(encoding="utf-8") + "\nENV EXTRA=1\n", encoding="utf-8")
+    dockerfile = folder / "Dockerfile.stock"
+    dockerfile.write_text(dockerfile.read_text(encoding="utf-8") + "\nENV EXTRA=1\n", encoding="utf-8")
     assert _contained.preflight(folder).tag != first.tag
 
 
@@ -1142,7 +1144,7 @@ def test_contained_changed_legion_layer_rebuilds_the_image(dispatch: DispatchBen
         shutil.copytree(PLUGIN_ROOT / name, data / name, ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("plugin.json", "tools.json", "helpers.json"):
         shutil.copyfile(PLUGIN_ROOT / name, data / name)
-    layer = data / "containment" / "Dockerfile"
+    layer = data / "containment" / "Dockerfile.stock"
     layer.write_bytes(layer.read_bytes() + b"\nENV LAYER_REVISION=2\n")
     run_mcp = "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module('legion.cli', run_name='__main__')"
     server = [sys.executable, "-c", run_mcp, str(source), "--home", str(dispatch.home), "mcp"]
