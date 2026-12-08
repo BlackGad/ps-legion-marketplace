@@ -57,7 +57,7 @@ def test_changed_placement_refuses_repeat_and_resume_with_the_same_account_and_f
 
     # The existing receipt has the same tool and profile, but ran locally before the account changed.
     fingerprint = ["claude", None, os.path.normcase(str(folder.resolve()))]
-    assert reserve(home, "earlier", repo=repo, launch={"security": "standard", "fingerprint": fingerprint})
+    assert reserve(home, "earlier", repo=repo, launch={"worker": "local", "fingerprint": fingerprint})
     assert _journal.claim(home, "earlier", 123, time.time())
     assert _journal.finish(home, "earlier", 123, "done", exit_code=0, session_id="f" * 32)
     with closing(sqlite3.connect(_home.dispatch_journal(home))) as db, db:

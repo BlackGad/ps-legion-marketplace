@@ -123,7 +123,6 @@ class _Plan(BaseModel, extra="forbid", strict=True):
 @dataclass(frozen=True)
 class _RemoteRun:
     layout: RunLayout
-    worker: str
     identity: str
     root: str
 
@@ -281,13 +280,9 @@ def _check_worktree_identity(request: Request) -> None:
 def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) -> str | None:
     _check_worktree_identity(request)
     _journal.reconcile(home, recover_contained=contained)
-    if conflict := _journal.worktree_conflict(home, key, request.mode):
-        id, state = conflict
-        if state in ("pending", "cleanup"):
-            raise _RefusalError(f"{request.worktree} has unsettled dispatch {id}")
-        if state in ("lost", "stopped"):
-            raise _RefusalError(f"{request.worktree} is retired after {state} dispatch {id}; recover in a fresh worktree")
-        raise _RefusalError(f"{request.worktree} has active dispatch {id}")
+    if conflict := _journal.worktree_conflict(home, key):
+        id, _ = conflict
+        raise _RefusalError(f"{request.worktree} has unsettled dispatch {id}")
     if request.mode == "build":
         if request.commit is not None:
             raise _RefusalError("build dispatches do not accept commit")
@@ -329,19 +324,23 @@ def _outputs(home: Path, request: Request, plan: _Plan, layout: RunLayout, desti
     return report, stdout, log, fallback, streams
 
 
-def recorded_placement(launch: Mapping[str, object]) -> Placement:
-    if "worker" in launch:
-        return "ssh"
-    return "container" if launch.get("security") == "contained" else "local"
+def _require_recorded_worker(launch: Mapping[str, object], id: str) -> None:
+    if not launch.get("worker"):
+        raise _RefusalError(f"dispatch {id} has no recorded worker. Start a fresh dispatch with a new id.")
 
 
 def matches_launch_account(launch: Mapping[str, object], worker: ResolvedWorker, bound_account: list[str | None]) -> bool:
-    return recorded_placement(launch) == worker.kind and launch.get("worker") == worker.alias and launch.get("fingerprint") == bound_account
+    if launch.get("identity") != worker.identity or launch.get("fingerprint") != bound_account:
+        return False
+    if worker.alias is not None:
+        return _journal.recorded_ssh_alias(launch) == worker.alias
+    return launch.get("worker") == worker.selector
 
 
 def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
     previous = json.loads(row["request"])
     launch = json.loads(row["launch"])
+    _require_recorded_worker(launch, request.id)
     selected = account_and_worker(home, request.account)
     if selected is None or not matches_launch_account(launch, selected[1], fingerprint(home, *selected)) or launch.get("attachment_identity") != _attachments.identity(request.attachments):
         raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
@@ -417,6 +416,8 @@ def _check_resume(home: Path, request: Request, session: str | None, worker: Res
         return
     prior = _journal.get(home, request.resume)
     previous = json.loads(prior["launch"]) if prior else {}
+    if prior is not None:
+        _require_recorded_worker(previous, request.resume)
     if (
         prior is None
         or not session
@@ -469,7 +470,7 @@ def _reserve_and_spawn(
         "fingerprint": bound_account,
         "commit": commit,
         "resume": request.resume,
-        "security": "contained" if destination == "container" else "standard",
+        "worker": worker.selector,
         "guest_check_pending": True,
         "ref": captured.ref,
         "stdin": plan.stdin == "brief",
@@ -498,7 +499,7 @@ def _reserve_and_spawn(
             engine=container.engine,
         )
     if remote is not None:
-        launch.update(worker=remote.worker, identity=remote.identity, root=remote.root)
+        launch.update(identity=remote.identity, root=remote.root)
     if request.commit != commit:
         launch["requested_commit"] = request.commit
     launch.update(snapshot.metadata)
@@ -642,7 +643,7 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, token: str) -> _
     account = _remote_reply(worker, "account", identity, agent.id, deadline=deadline)
     if account.get("state") != "ok" or account.get("tool") != agent.tool:
         raise _RefusalError(f"account {agent.id} on {worker} is not ready; run legion add {agent.tool} --id {agent.id} --worker {ssh_selector(worker)}.")
-    return _RemoteRun(run_layout(path, token), worker, identity, root)
+    return _RemoteRun(run_layout(path, token), identity, root)
 
 
 def start(home: Path, request: Request, *, codex_thread: str | None, copy_progress: Callable[[str], None] | None = None) -> Receipt:
@@ -675,13 +676,14 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
         with ExitStack() as staged:
             try:
+                if request.resume and (prior := _journal.get(home, request.resume)):
+                    _require_recorded_worker(json.loads(prior["launch"]), request.resume)
+                    session = prior["session_id"]
                 selected = account_and_worker(home, request.account)
                 if selected is None:
                     raise _RefusalError(f"unknown account '{request.account}'")
                 agent, worker = selected
                 bound_account = fingerprint(home, agent, worker)
-                if request.resume and (prior := _journal.get(home, request.resume)):
-                    session = prior["session_id"]
                 destination = worker.kind
                 _check_resume(home, request, session, worker, bound_account)
                 if destination == "container":

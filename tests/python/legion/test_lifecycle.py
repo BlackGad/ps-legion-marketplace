@@ -522,14 +522,14 @@ def assert_update_refuses_surviving_runner(lifecycle: Lifecycle, monkeypatch: py
             denial.setattr(psutil.Process, action, partialmethod(deny_runner, action=action))
         first = lifecycle.invoke(*args, code=1)
         assert not lifecycle.uv.exists()
-        assert _journal.worktree_conflict(home, "wt", "build") == ("working", "stopped")
+        assert _journal.worktree_conflict(home, "wt") is None
         assert _journal.close_dispatch(home, "working") == "closed: dispatch working"
         retry = lifecycle.invoke(*args, code=1)
     for result in (first, retry):
         ordered(result.output, "Warning: dispatch working", f"process {runner.pid} (dispatch working)")
     assert attempts == 4
     assert not lifecycle.uv.exists()
-    assert _journal.worktree_conflict(home, "wt", "build") == ("working", "stopped")
+    assert _journal.worktree_conflict(home, "wt") is None
 
 
 @pytest.mark.parametrize("scenario", ["plain", "reused-pid", "denied-child", "denied-runner"])
@@ -1603,6 +1603,7 @@ def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) ->
     ordered(
         result.output,
         "Warning: dispatch working (claude-a, started pending)",
+        "Settle any outstanding result with legion collect working before reusing its worktree.",
         "Planned changes",
         *(f"Update the {tool.capitalize()} plugin for " for tool, _ in targets),
         QUESTION + "\n",

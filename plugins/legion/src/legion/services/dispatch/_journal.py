@@ -14,6 +14,7 @@ import psutil
 from filelock import Timeout
 
 from legion.core import _home, _stop_event
+from legion.core._settings_models import parse_worker
 from legion.services.dispatch import _attachments
 from legion.services.dispatch._contained_engine import Owner
 from legion.services.dispatch._security import SecurityError
@@ -39,7 +40,7 @@ CREATE INDEX dispatches_worktree ON dispatches (worktree_key, state);
 """
 
 # The format-1 launch keys "remote" and "remote_outcome" record exchange settlement.
-# The worker alias and identity are separate from that obligation.
+# The worker selector and identity are separate from that obligation.
 
 
 class DispatchError(Exception):
@@ -47,6 +48,15 @@ class DispatchError(Exception):
 
 
 Row = sqlite3.Row
+
+
+def recorded_ssh_alias(launch: Mapping[str, object]) -> str | None:
+    worker = launch.get("worker")
+    if not isinstance(worker, str):
+        return None
+    _, alias = parse_worker(worker)
+    # Older SSH launches stored the bare alias, including aliases that collide with built-ins.
+    return worker if alias is None and launch.get("identity") else alias
 
 
 UNREADABLE = "{} is not a readable journal; move it aside"
@@ -213,18 +223,15 @@ def get(home: Path, id: str) -> Row | None:
     return row
 
 
-def worktree_conflict(home: Path, key: str, mode: str) -> tuple[str, str] | None:
+def worktree_conflict(home: Path, key: str) -> tuple[str, str] | None:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return None
         row = connection.execute(
-            """SELECT id, COALESCE(json_extract(launch, '$.remote'), state) AS conflict FROM dispatches WHERE worktree_key = ?
-               AND (json_extract(launch, '$.remote') IS NOT NULL
-                    OR (json_extract(launch, '$.worker') IS NULL AND json_extract(launch, '$.remote_outcome') IS NULL
-                        AND (state = 'lost' OR (state = 'stopped' AND reason LIKE ? || '%')
-                             OR (state IN ('starting', 'running') AND (? = 'build' OR mode = 'build')))))
+            """SELECT id, json_extract(launch, '$.remote') AS conflict FROM dispatches WHERE worktree_key = ?
+               AND json_extract(launch, '$.remote') IS NOT NULL
                ORDER BY state IN ('starting', 'running'), requested_at, id LIMIT 1""",
-            (key, UPDATE_FORCE_STOP, mode),
+            (key,),
         ).fetchone()
     return (row["id"], row["conflict"]) if row else None
 
@@ -235,14 +242,15 @@ def account_dispatch(home: Path, account: str, folder: Path, *, contained_only: 
         if connection is None:
             return None
         rows = connection.execute(
-            "SELECT id, request, launch FROM dispatches WHERE json_extract(launch, '$.worker') IS NULL "
-            "AND (state IN ('starting', 'running') OR json_extract(launch, '$.container_pending') = 1) ORDER BY requested_at, id"
+            "SELECT id, request, launch FROM dispatches WHERE state IN ('starting', 'running') OR json_extract(launch, '$.container_pending') = 1 ORDER BY requested_at, id"
         ).fetchall()
     for row in rows:
         launch = json.loads(row["launch"])
         # This is the recorded transport, independent of the account's current settings.
-        contained = launch.get("security") == "contained"
-        if contained_only and not contained:
+        worker = launch.get("worker")
+        if recorded_ssh_alias(launch) is not None:
+            continue
+        if contained_only and not (worker == "container" or (worker is None and "engine" in launch)):
             continue
         if json.loads(row["request"])["account"] == account:
             return row["id"]
@@ -510,7 +518,7 @@ def verified_image(home: Path, tag: str, endpoint: str, engine: str) -> str | No
             return None
         row = connection.execute(
             "SELECT json_extract(launch, '$.image') AS image FROM dispatches"
-            " WHERE json_extract(launch, '$.security') = 'contained' AND json_extract(launch, '$.tag') = ?"
+            " WHERE json_extract(launch, '$.tag') = ?"
             " AND json_extract(launch, '$.endpoint') = ? AND json_extract(launch, '$.engine') = ?"
             " ORDER BY requested_at DESC LIMIT 1",
             (tag, endpoint, engine),
@@ -689,7 +697,8 @@ def close_dispatch(home: Path, id: str) -> str:
         if row["state"] in ACTIVE:
             raise DispatchError(f"dispatch {id} is still {row['state']}")
         if launch.get("remote"):
-            location = f" on worker {launch['worker']}" if "worker" in launch else ""
+            alias = recorded_ssh_alias(launch)
+            location = f" on worker {alias}" if alias is not None else ""
             raise DispatchError(f"dispatch {id} still has a result to settle{location}; run legion collect {id}.")
         if launch.get("container_pending"):
             hint = FORGET_CONTAINER_HINT.format(id=id)

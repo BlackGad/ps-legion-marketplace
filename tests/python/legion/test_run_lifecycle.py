@@ -2,11 +2,13 @@
 # The placement-specific boundaries stay in test_dispatch, test_contained, test_remote_dispatch and test_exchange.
 
 import json
+import shutil
+import sqlite3
 import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import psutil
 import pytest
@@ -32,6 +34,7 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._exchange import CollectError
 from legion.services.repository import _lease
+from legion.services.status import dispatch_status
 
 pytestmark = pytest.mark.integration
 
@@ -130,7 +133,7 @@ class Placement:
     def assert_released(self, mode: Mode = "build") -> None:
         row = self.row()
         assert self.phase() is None
-        assert _journal.worktree_conflict(self.home, row["worktree_key"], "build") is None
+        assert _journal.worktree_conflict(self.home, row["worktree_key"]) is None
         assert _journal.reserved_outputs(self.home) == set()
         assert _journal.unsettled(self.home) == []
         assert not git(self.worktree, "status", "--porcelain", "--untracked-files=all")
@@ -146,7 +149,7 @@ class Placement:
 
     def assert_held(self) -> None:
         row = self.row()
-        assert _journal.worktree_conflict(self.home, row["worktree_key"], "build") is not None
+        assert _journal.worktree_conflict(self.home, row["worktree_key"]) is not None
         assert _journal.reserved_outputs(self.home)
         with pytest.raises(DispatchError, match=f"legion collect {ID}"):
             close_dispatch(self.home, ID, codex_thread=SESSION)
@@ -315,12 +318,41 @@ def test_a_lost_runner_keeps_the_target_until_the_result_is_collected(placement:
     placement.assert_released()
 
 
-def test_a_late_collect_settles_the_run_like_the_runner_would(placement: Placement) -> None:
+def test_a_late_collect_settles_the_run_like_the_runner_would(placement: Placement, monkeypatch: pytest.MonkeyPatch) -> None:
     held_build(placement)
+    row = placement.row()
+    launch = json.loads(row["launch"])
+    assert launch["worker"] == {"standard": "local", "contained": "container", "ssh": "build-box"}[placement.name]
     placement.kill_runner()
+    if placement.name != "ssh":
+        # A format-1 host launch can owe settlement even though it never recorded a worker.
+        with sqlite3.connect(_home.dispatch_journal(placement.home)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (1,)
+            db.execute("UPDATE dispatches SET launch = json_remove(launch, '$.worker') WHERE id = ?", (ID,))
     assert placement.wait().code == 4
+    assert _journal.worktree_conflict(placement.home, row["worktree_key"]) == (ID, "pending")
+    warnings: list[str] = []
+    repo = Path(json.loads(row["request"])["repo"])
+    assert [(run.id, run.state) for run in dispatch_status(repo, placement.home, warnings)] == [(ID, "lost")]
+    assert warnings == []
     placement.release()
-    assert placement.collect_when_sealed() == f"collected: dispatch {ID}"
+    if placement.name == "standard":
+        run_folder = placement.run_folder()
+        remove = shutil.rmtree
+
+        def refuse_discard(path: Path, *args: Any, **kwargs: Any) -> None:
+            if path == run_folder:
+                raise OSError("fixture could not discard the run")
+            remove(path, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(shutil, "rmtree", refuse_discard)
+            with pytest.raises(CollectError, match="fixture could not discard the run"):
+                placement.collect_when_sealed()
+        assert _journal.worktree_conflict(placement.home, row["worktree_key"]) == (ID, "cleanup")
+        assert placement.collect() == f"skip: dispatch {ID} (already collected)"
+    else:
+        assert placement.collect_when_sealed() == f"collected: dispatch {ID}"
     assert placement.row()["state"] == "done"
     assert placement.row()["session_id"] is None
     assert placement.imported()

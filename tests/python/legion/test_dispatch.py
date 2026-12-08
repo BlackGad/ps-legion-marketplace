@@ -423,7 +423,7 @@ def test_mcp_dispatch_refuses_a_missing_account_executable(dispatch: DispatchBen
 
 
 @pytest.mark.parametrize("finishes_during_stop", [False, True], ids=["unregistered", "finishes-during-stop"])
-def test_approved_update_force_stops_an_unregistered_runner_and_retires_its_worktree(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, finishes_during_stop: bool) -> None:
+def test_approved_update_force_stops_an_unregistered_runner_and_holds_its_worktree(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, finishes_during_stop: bool) -> None:
     ready = dispatch.temp / "unregistered-runner"
     release = dispatch.temp / "release"
     script = """
@@ -1231,7 +1231,7 @@ def collect_when_sealed(dispatch: DispatchBench, id: str) -> str:
 
 
 @pytest.mark.parametrize("kind", ["update", "lost"])
-def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench, kind: str) -> None:
+def test_running_dispatch_stops_or_holds_its_worktree_for_collection(dispatch: DispatchBench, kind: str) -> None:
     (dispatch.temp / "hold").touch()
     if kind == "lost":
         source = dispatch.home.parent / "input.txt"
