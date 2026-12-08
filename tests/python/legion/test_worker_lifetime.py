@@ -6,7 +6,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, suppress
 from pathlib import Path
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import psutil
 import pytest
@@ -95,6 +96,99 @@ def exercise(root: Path, mode: str) -> None:
             await_file(root / "end")
             confirmed = _lifetime.end_and_confirm(owned)
         mark(root, "confirmed", confirmed)
+
+
+def macos_process(pid: int, ppid: int) -> Mock:
+    process = Mock(pid=pid)
+    process.ppid.return_value = ppid
+    process.is_running.return_value = True
+    process.children.return_value = []
+
+    def exit_process() -> None:
+        process.is_running.return_value = False
+
+    process.kill.side_effect = exit_process
+    return process
+
+
+def simulate_macos(monkeypatch: pytest.MonkeyPatch, parent: Mock, process_iter: Mock, clock: Mock) -> Mock:
+    popen = Mock(pid=parent.pid, stdin=None, stdout=None, stderr=None)
+    popen.poll.return_value = None
+
+    def advance(seconds: float) -> None:
+        clock.monotonic.return_value += seconds
+
+    clock.sleep.side_effect = advance
+    monkeypatch.setattr(_lifetime, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(_lifetime, "signal", SimpleNamespace(SIGKILL=9))
+    monkeypatch.setattr(_lifetime, "time", clock)
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=popen))
+    monkeypatch.setattr(psutil, "Process", Mock(return_value=parent))
+    monkeypatch.setattr(psutil, "process_iter", process_iter)
+    monkeypatch.setattr(os, "killpg", Mock(side_effect=ProcessLookupError), raising=False)
+    return popen
+
+
+def test_macos_observes_descendants_with_one_process_table_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    parent = macos_process(100, 1)
+    child = macos_process(101, 100)
+    sibling = macos_process(102, 100)
+    grandchild = macos_process(103, 101)
+    late_child = macos_process(104, 103)
+    unrelated = macos_process(200, 1)
+    unrelated.ppid.side_effect = psutil.AccessDenied(200)
+    clock = Mock()
+    clock.monotonic.return_value = 0.0
+    process_iter = Mock(return_value=[grandchild, child, sibling, parent, unrelated])
+    simulate_macos(monkeypatch, parent, process_iter, clock)
+
+    with _lifetime.own(["worker"]) as owned:
+        owned.poll()
+        assert process_iter.call_count == 1
+
+        parent.is_running.return_value = False
+        child.ppid.return_value = sibling.ppid.return_value = grandchild.ppid.return_value = 1
+        process_iter.return_value = [late_child, grandchild, child, sibling, unrelated]
+        clock.monotonic.return_value = 0.25
+        owned.poll()
+        assert process_iter.call_count == 2
+
+        late_child.ppid.return_value = 1
+        assert _lifetime.end_and_confirm(owned)
+
+    parent.kill.assert_not_called()
+    child.kill.assert_called()
+    sibling.kill.assert_called()
+    grandchild.kill.assert_called()
+    late_child.kill.assert_called()
+    unrelated.kill.assert_not_called()
+
+
+def test_macos_throttles_observation_until_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
+    parent = macos_process(100, 1)
+    child = macos_process(101, 100)
+    clock = Mock()
+    clock.monotonic.return_value = 0.0
+    process_iter = Mock(return_value=[parent])
+    popen = simulate_macos(monkeypatch, parent, process_iter, clock)
+    calls = Mock()
+    calls.attach_mock(process_iter, "process_iter")
+    calls.attach_mock(popen.poll, "poll")
+
+    with _lifetime.own(["worker"]) as owned:
+        owned.poll()
+        assert calls.mock_calls[-2:] == [call.process_iter(), call.poll()]
+        process_iter.return_value = [parent, child]
+        clock.monotonic.return_value = 0.24
+        owned.poll()
+        owned.poll()
+        assert process_iter.call_count == 1
+        assert popen.poll.call_count == 3
+
+        assert _lifetime.end_and_confirm(owned)
+        assert process_iter.call_count == 2
+
+    child.kill.assert_called()
 
 
 @pytest.mark.integration
