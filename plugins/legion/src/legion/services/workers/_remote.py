@@ -7,7 +7,8 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -22,11 +23,17 @@ from legion.core import (
 from legion.core._attachment_inbox import INBOX
 from legion.core._run import _native_command, launch_environment
 from legion.core._settings_models import NAME_PATTERN, Agent, placement
+from legion.core._skill_limits import load_limits
 from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
-from legion.core._skill_limits import load_limits
 from legion.services.limits.limit_probes import PROBE_SECONDS, probe_account_environment
-from legion.services.runs import _named_run
+from legion.services.runs._entry import (
+    RunContext,
+    RunRefusalError,
+    run_entry,
+    supervise,
+)
+from legion.services.runs._named_run import Launch, MemberCommand
 from legion.services.workers import UNENROLLED
 
 _OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
@@ -40,7 +47,6 @@ _PATTERNS = {
     "commit": r"[0-9a-f]{40}|[0-9a-f]{64}",
 }
 _ACCOUNT_VERBS = {"account", "account-add", "account-remove", "signin", "probe"}
-_RUN_VERBS = {"stage", "start", "state", "result", "stop", "discard", "progress"}
 _OPERANDS = dict(_exchange_archive.VERBS)
 
 
@@ -166,14 +172,14 @@ def _environment(home: Path) -> dict[str, str]:
     return env
 
 
-def _supervisor_command(home: Path, run: Path, account: str) -> tuple[list[str], dict[str, str]]:
+def _supervisor_command(home: Path, token: str, account: str) -> tuple[list[str], dict[str, str]]:
     state, _ = worker_account(home, account)
     if state != "ok":
         raise RemoteRefusalError("account is not a stock worker account in its own folder")
-    return [sys.executable, "-I", "-m", "legion.services.workers._remote", str(home), str(run), account], _environment(home)
+    return [sys.executable, "-I", "-m", "legion.services.workers._remote", str(home), token, account], _environment(home)
 
 
-def _prepare(home: Path, run: Path, agent: Agent, launch: _named_run.Launch) -> _named_run.MemberCommand:
+def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberCommand:
     try:
         tool = _accounts.get_tool(agent.tool)
         program, prefix = _launchers.command_prefix(_launchers.target(agent, tool, home))
@@ -190,27 +196,23 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: _named_run.Launch) -> 
     inbox = run / INBOX
     if inbox.is_dir() and _home.owner_path_safe(inbox, run):
         env["LEGION_INBOX"] = str(inbox)
-    return _named_run.MemberCommand(tool.id, command, env)
+    return MemberCommand(tool.id, command, env)
 
 
-def _run_verb(home: Path, path: Path, verb: str, operands: dict[str, str]) -> None:
-    run = _named_run.NamedRun(path, within=home)
-    if verb == "stage":
-        run.stage(operands["commit"], sys.stdin.buffer)
-        print("staged")
-    elif verb == "start":
-        run.start(lambda: _supervisor_command(home, path, operands["account"]))
-        print("started")
-    elif verb == "state":
-        print(run.state())
-    elif verb == "result":
-        run.result(sys.stdout.buffer)
-    elif verb == "stop":
-        print(run.stop())
-    elif verb == "progress":
-        run.progress(sys.stdout.buffer)
-    elif verb == "discard":
-        print("discarded" if run.discard() else "skip: worker run (already done)")
+@contextmanager
+def _member_scope(home: Path, directory: Path, account: str) -> Iterator[Callable[[Launch], MemberCommand]]:
+    try:
+        account_state, verified = worker_account(home, account)
+    except (_settings_io.SettingsError, RemoteRefusalError, OSError, ValueError):
+        verified = None
+        account_state = "mismatch"
+    if account_state != "ok" or verified is None:
+        raise RunRefusalError("account is not a stock worker account in its own folder")
+    yield partial(_prepare, home, directory, verified)
+
+
+def _context(home: Path) -> RunContext:
+    return RunContext(_home.run_folder(home) / "remote", home, partial(_supervisor_command, home), partial(_member_scope, home))
 
 
 def main(argv: Sequence[str], *, home: Path | None = None) -> int:
@@ -230,10 +232,10 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
         if sys.platform not in _OS:
             raise RemoteRefusalError("this worker operating system is not supported")
         home = _home.full_path(_home.legion_home(home))
-        root = _home.run_folder(home) / "remote"
-        identity_file = _identity_file(root, home)
+        context = _context(home)
+        identity_file = _identity_file(context.base, home)
         if verb == "hello":
-            print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(root), "identity": _read_identity(identity_file)}))
+            print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": _read_identity(identity_file)}))
         elif verb == "enroll":
             print(_enroll(identity_file))
         else:
@@ -243,12 +245,10 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
                 raise RemoteRefusalError("worker identity does not match")
             if verb in _ACCOUNT_VERBS:
                 return _account(home, verb, operands["account"], operands.get("tool"))
-            if verb in _RUN_VERBS:
-                _run_verb(home, root / operands["token"], verb, operands)
-            else:
-                raise RemoteRefusalError("worker verb is unavailable")
+            run_entry(context, verb, operands["token"], tuple(argv[4:]), sys.stdin.buffer, sys.stdout.buffer)
+            sys.stdout.buffer.flush()
         return 0
-    except (RemoteRefusalError, _named_run.RunRefusalError) as error:
+    except (RemoteRefusalError, RunRefusalError) as error:
         print(error)
     except _launchers.StockProgramMissingError as error:
         print(f"the {error.tool} program is not installed on this worker")
@@ -258,14 +258,4 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
 
 
 if __name__ == "__main__":
-    worker_home, path = map(Path, sys.argv[1:3])
-    run = _named_run.NamedRun(path, within=worker_home)
-    try:
-        account_state, verified = worker_account(worker_home, sys.argv[3])
-    except (_settings_io.SettingsError, RemoteRefusalError, OSError, ValueError):
-        verified = None
-        account_state = "mismatch"
-    if account_state != "ok" or verified is None:
-        run.seal_failure("account is not a stock worker account in its own folder")
-    else:
-        run.supervise(partial(_prepare, worker_home, path, verified))
+    supervise(_context(Path(sys.argv[1])), sys.argv[2], sys.argv[3])
