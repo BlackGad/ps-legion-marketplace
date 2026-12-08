@@ -527,5 +527,5 @@ def test_completed_skip_never_rearms(home: Path, repos: tuple[Path, Path], monke
 def test_old_rows_without_greet_stay_silent(home: Path, repos: tuple[Path, Path]) -> None:
     source, _ = repos
     launch = channel_receipt(home, source, "keeper", "chat")
-    assert "Connected channel: chat." in guardian_note(source, str(home), launch)
+    assert "Connected channel: chat (Telegram)." in guardian_note(source, str(home), launch)
     assert "Owed greeting" not in guardian_note(source, str(home), launch)
