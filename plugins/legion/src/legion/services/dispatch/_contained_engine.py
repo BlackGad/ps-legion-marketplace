@@ -11,6 +11,7 @@ from filelock import FileLock
 from legion.core import _home
 from legion.services.dispatch import _contained
 from legion.services.dispatch._contained import GUEST_USER
+from legion.services.dispatch._container_base import docker_client_environment
 from legion.services.dispatch._security import SecurityError
 from legion.services.runs._entry import RunLayout, run_layout
 
@@ -35,6 +36,7 @@ class RecordedLaunch(TypedDict):
     run_token: str
     placement_directories: list[list[int]]
     attachment_directory: NotRequired[str]
+    runtime_secrets: NotRequired[list[str]]
 
 
 def run_folder(home: Path, launch: RecordedLaunch) -> Path:
@@ -107,10 +109,13 @@ class Owner:
         return f"{OWNER_LABEL}={self.token}"
 
     def environment(self) -> dict[str, str]:
-        return _contained.docker_environment(self.endpoint)
+        env = docker_client_environment()
+        env.pop("DOCKER_CONTEXT", None)
+        env["DOCKER_HOST"] = self.endpoint
+        return env
 
     def require_engine(self) -> None:
-        if _contained.engine_id(self.docker, self.endpoint) != self.engine:
+        if _contained.engine_id(self.docker, self.endpoint, env=self.environment()) != self.engine:
             raise SecurityError("the recorded Contained Docker engine has changed")
 
     def docker_command(self, *args: str) -> list[str]:

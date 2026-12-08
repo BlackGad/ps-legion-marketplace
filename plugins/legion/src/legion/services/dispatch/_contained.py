@@ -158,8 +158,8 @@ def docker_command(docker: Path, endpoint: str, *args: str) -> list[str]:
     return [str(docker), "--host", endpoint, *args]
 
 
-def engine_id(docker: Path, endpoint: str) -> str:
-    result = run(docker_command(docker, endpoint, "info", "--format", "{{.ID}}"), env=docker_environment(endpoint))
+def engine_id(docker: Path, endpoint: str, *, env: dict[str, str] | None = None) -> str:
+    result = run(docker_command(docker, endpoint, "info", "--format", "{{.ID}}"), env=docker_environment(endpoint) if env is None else env)
     if result.exit_code or not result.output.strip():
         raise SecurityError("the Contained Docker engine is unavailable; start Docker and make sure this login can access its socket")
     return result.output.strip()

@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from container_fakes import SAFE_IMAGE, Containers
-from fake_cli import write_shim
 from legion.core import _plugin
 from legion.core import _settings_io
 from legion.core._settings_models import PersonalisationSettings
@@ -80,22 +79,11 @@ def test_lock_refusals_before_writes(owner_lock: OwnerLock, tmp_path: Path, monk
     elif restriction == "pipe":
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     elif restriction == "outside":
-        outside = tmp_path / "outside"
-        outside.mkdir()
+        # A bare repository has no checkout even when pytest's base sits inside this repository.
+        outside = tmp_path / "outside.git"
         git = shutil.which("git")
         assert git is not None
-        shim = tmp_path / "git.py"
-        # Lock clears Git overrides. Set a discovery ceiling in the test executable itself.
-        shim.write_text(
-            f"""import os, subprocess, sys
-os.environ['GIT_CEILING_DIRECTORIES'] = {tmp_path.resolve().as_posix()!r}
-sys.exit(subprocess.run([{git!r}, *sys.argv[2:]], check=False).returncode)
-""",
-            encoding="utf-8",
-        )
-        bin_dir = tmp_path / "outside-bin"
-        write_shim(bin_dir, "git", shim)
-        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        subprocess.run([git, "init", "--bare", "-q", str(outside)], check=True)
         monkeypatch.chdir(outside)
     elif restriction == "windows":
         (docker.state / "engine-os").write_text("windows", encoding="utf-8")

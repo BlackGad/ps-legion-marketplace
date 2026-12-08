@@ -15,7 +15,6 @@ from collections.abc import (
 )
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
-from typing import Literal
 
 from pydantic import (
     BaseModel,
@@ -25,90 +24,31 @@ from pydantic import (
 )
 from pydantic.alias_generators import to_camel
 
-from legion.core import _home, _settings_io
+from legion.core import _home, _runtime_grants, _settings_io
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._run import is_member
+from legion.core._runtime_grants import (
+    ENV_IDENTIFIER,
+    ContainerEnvironmentError,
+    SourceKind,
+    canonical_grants,
+    unique_object,
+)
 from legion.core._settings_models import NAME_PATTERN
 from legion.services.dispatch import _contained, _security
 from legion.services.dispatch._container_base import BaseEngine, host_environment
 
-SourceKind = Literal["dockerfile", "image"]
+RUNTIME_GRANT_LIMIT = _runtime_grants.RUNTIME_GRANT_LIMIT
+decode_runtime_grants = _runtime_grants.decode_runtime_grants
+encode_runtime_grants = _runtime_grants.encode_runtime_grants
+
 _DIGEST = r"sha256:[0-9a-f]{64}"
 _COMPONENT = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
 _REGISTRY = r"(?:[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?"
 _IMAGE_REFERENCE = re.compile(rf"((?:{_REGISTRY}/)?(?:{_COMPONENT}/)*{_COMPONENT})(?::[A-Za-z0-9_][A-Za-z0-9_.-]{{0,127}})?@{_DIGEST}")
 _BAD_IMAGE = "The image file must contain one image reference pinned by sha256 digest."
 _PRIVATE = "The container approval folder must be private and outside exposed folders."
-_ENV_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# Also reserve the controls removed by launch_environment and member_environment.
-_RESERVED = frozenset(
-    {
-        "HOME",
-        "USER",
-        "LOGNAME",
-        "PATH",
-        "PATHEXT",
-        "SHELL",
-        "PWD",
-        "OLDPWD",
-        "CDPATH",
-        "IFS",
-        "ENV",
-        "BASH_ENV",
-        "BASHOPTS",
-        "SHELLOPTS",
-        "ZDOTDIR",
-        "USERPROFILE",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "SYSTEMROOT",
-        "WINDIR",
-        "COMSPEC",
-        "TEMP",
-        "VIRTUAL_ENV",
-        "__PYVENV_LAUNCHER__",
-        "NODE_OPTIONS",
-        "NODE_PATH",
-        "NPM_CONFIG_USERCONFIG",
-        "SSL_CERT_FILE",
-        "SSL_CERT_DIR",
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "FTP_PROXY",
-        "ALL_PROXY",
-        "NO_PROXY",
-        "CLAUDECODE",
-        "CLAUDE_CONFIG_DIR",
-        "CODEX_HOME",
-        "CODEX_THREAD_ID",
-        "OPENAI_BASE_URL",
-        "ANTHROPIC_BASE_URL",
-        "BUN_OPTIONS",
-    }
-)
-_RESERVED_PREFIXES = (
-    "LEGION_",
-    "TMP",
-    "LD_",
-    "DYLD_",
-    "PYTHON",
-    "DOCKER_",
-    "BUILDKIT_",
-    "BUILDX_",
-    "BASH_FUNC_",
-    "XDG_",
-    "UV_",
-    "GIT_CONFIG_",
-    "CLAUDE_CODE_",
-)
-RUNTIME_GRANT_LIMIT = 64 * 1024
-_OVERSIZED = "Runtime secrets exceed the 64 KiB start limit."
-_BAD_PAYLOAD = "Could not deliver the granted runtime secrets; the member was not started."
 _SENSITIVE_ENV = re.compile(r"(?:^|_)(?:TOKEN|PASSWORD|PASSWD|SECRET|PRIVATE_KEY|API_KEY)(?:_|$)", re.IGNORECASE)
-
-
-class ContainerEnvironmentError(ValueError):
-    pass
 
 
 class MissingSourceError(ContainerEnvironmentError):
@@ -285,67 +225,17 @@ def capture_source(repo: Path, name: str, *, capture: bool = True) -> SourceSnap
         raise ContainerEnvironmentError(f"Cannot safely read the build context for {name}; check its files and links.") from None
 
 
-def canonical_grants(build: Iterable[str], runtime: Iterable[str], *, source_kind: SourceKind) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    seen: dict[str, str] = {}
-    phases: list[tuple[str, ...]] = []
-    for phase in (build, runtime):
-        names: set[str] = set()
-        for name in phase:
-            if not isinstance(name, str) or not _ENV_IDENTIFIER.fullmatch(name):
-                raise ContainerEnvironmentError("Use a portable environment variable name for each secret.")
-            upper = name.upper()
-            if upper in _RESERVED or upper.startswith(_RESERVED_PREFIXES):
-                raise ContainerEnvironmentError(f"Secret name {name} is reserved for launch controls.")
-            if seen.setdefault(upper, name) != name:
-                raise ContainerEnvironmentError("Secret names differ only by case.")
-            names.add(name)
-        phases.append(tuple(sorted(names)))
-    build_names, runtime_names = phases
-    if build_names and source_kind != "dockerfile":
-        raise ContainerEnvironmentError("Build secrets require a Dockerfile source.")
-    return build_names, runtime_names
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError
-        result[key] = value
-    return result
-
-
-def encode_runtime_grants(values: Mapping[str, str]) -> bytes:
-    _, names = canonical_grants((), values, source_kind="dockerfile")
-    if any(not isinstance(value, str) or "\0" in value for value in values.values()):
-        raise ContainerEnvironmentError(_BAD_PAYLOAD)
-    if sum(len(name) + len(values[name]) for name in names) > RUNTIME_GRANT_LIMIT:
-        raise ContainerEnvironmentError(_OVERSIZED)
-    try:
-        encoded = json.dumps({name: values[name] for name in names}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    except UnicodeError:
-        raise ContainerEnvironmentError(_BAD_PAYLOAD) from None
-    if len(encoded) > RUNTIME_GRANT_LIMIT:
-        raise ContainerEnvironmentError(_OVERSIZED)
-    return encoded
-
-
-def decode_runtime_grants(payload: bytes) -> dict[str, str]:
-    if len(payload) > RUNTIME_GRANT_LIMIT:
-        raise ContainerEnvironmentError(_OVERSIZED)
-    try:
-        raw = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_object)
-    except (ValueError, RecursionError):
-        raise ContainerEnvironmentError(_BAD_PAYLOAD) from None
-    if not isinstance(raw, dict):
-        raise ContainerEnvironmentError(_BAD_PAYLOAD)
-    values: dict[str, str] = {}
-    for name, value in raw.items():
-        if not isinstance(value, str):
-            raise ContainerEnvironmentError(_BAD_PAYLOAD)
-        values[name] = value
-    encode_runtime_grants(values)
-    return values
+# Check approved names against the environment the detached runner inherits.
+def runtime_grant_payload(environment_name: str, names: Iterable[str], environment: Mapping[str, str]) -> bytes | None:
+    _, approved = canonical_grants((), names, source_kind="dockerfile")
+    values = {}
+    for name in approved:
+        # Python's Windows environment uses uppercase keys. Keep the approved spelling in the Linux guest.
+        key = name.upper() if os.name == "nt" else name
+        if key not in environment:
+            raise ContainerEnvironmentError(f"Set runtime secret {name} before running {environment_name}.")
+        values[name] = environment[key]
+    return encode_runtime_grants(values) if values else None
 
 
 class LockRecord(BaseModel):
@@ -408,7 +298,7 @@ def _read_lock(path: Path) -> LockRecord | None:
         data = path.read_bytes()
     except FileNotFoundError:
         return None
-    raw = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object)
+    raw = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
     if not isinstance(raw, dict) or raw.keys() != {to_camel(name) for name in LockRecord.model_fields}:
         raise ValueError
     return LockRecord.model_validate_json(data)
@@ -494,7 +384,7 @@ def _check_image_env(image: dict[str, object], grants: set[str], failure: str, p
     if collision is not None:
         raise ContainerEnvironmentError(f"Image ENV {collision} conflicts with a granted secret; remove the baked ENV.")
     for key in names:
-        if _ENV_IDENTIFIER.fullmatch(key) and _SENSITIVE_ENV.search(key):
+        if ENV_IDENTIFIER.fullmatch(key) and _SENSITIVE_ENV.search(key):
             progress(f"Warning: image sets potentially sensitive ENV {key}.")
 
 

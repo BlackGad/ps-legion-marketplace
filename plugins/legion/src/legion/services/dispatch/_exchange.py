@@ -78,6 +78,11 @@ def _read_diagnostic(stderr: IO[bytes]) -> bytes:
     return prefix
 
 
+def _write_input(pipe: IO[bytes], data: bytes) -> None:
+    with suppress(BrokenPipeError), pipe:
+        pipe.write(data)
+
+
 def receive_bytes(
     command: list[str],
     environment: Mapping[str, str],
@@ -86,17 +91,18 @@ def receive_bytes(
     limit: int,
     timeout: float,
     label: str,
+    stdin: bytes | None = None,
 ) -> tuple[int, bytes]:
     with (
         subprocess.Popen(
             _native_command(command[0], command[1:]),
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=environment,
             creationflags=hidden_creation_flags(),
         ) as process,
-        ThreadPoolExecutor(max_workers=1) as executor,
+        ThreadPoolExecutor(max_workers=2 if stdin is not None else 1) as executor,
     ):
         assert process.stdout is not None
         assert process.stderr is not None
@@ -114,6 +120,10 @@ def receive_bytes(
         timer.start()
         try:
             diagnostic = executor.submit(_read_diagnostic, process.stderr)
+            writer = None
+            if stdin is not None:
+                assert process.stdin is not None
+                writer = executor.submit(_write_input, process.stdin, stdin)
             remaining = limit
             while chunk := process.stdout.read(min(remaining + 1, 65536)):
                 if len(chunk) > remaining:
@@ -124,6 +134,8 @@ def receive_bytes(
             stderr = diagnostic.result()
             if timed_out.is_set():
                 raise subprocess.TimeoutExpired(command, timeout)
+            if writer is not None:
+                writer.result()
             return code, stderr
         finally:
             timer.cancel()

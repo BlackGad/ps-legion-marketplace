@@ -25,10 +25,14 @@ def host_environment() -> dict[str, str]:
     return {key: os.environ[key] for key in _HOST_KEYS if key in os.environ}
 
 
+def docker_client_environment() -> dict[str, str]:
+    return {**host_environment(), **{key: os.environ[key] for key in _DOCKER_KEYS if key in os.environ}}
+
+
 class BaseEngine:
     def __init__(self) -> None:
         self.docker = _contained._required("docker")
-        env = {**host_environment(), **{key: os.environ[key] for key in _DOCKER_KEYS if key in os.environ}}
+        env = docker_client_environment()
         self.endpoint = _contained.selected_local_endpoint(self.docker, env=env)
         if not self.endpoint.isprintable():
             raise SecurityError(_ENGINE_UNAVAILABLE)
