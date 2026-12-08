@@ -141,8 +141,8 @@ class Launch(TypedDict):
     attachment_directory: NotRequired[str]
 
 
-def local_run_folder(home: Path, token: str) -> Path:
-    return _home.run_folder(home) / "local" / token
+def local_run_base(home: Path) -> Path:
+    return _home.run_folder(home) / "local"
 
 
 # One logical worktree has one run at a time. A stable folder lets tools reopen sessions by path.

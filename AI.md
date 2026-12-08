@@ -207,6 +207,7 @@ The journal at `<home>/.legion/dispatch.sqlite3` keeps one row per reservation, 
 | `Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate.` | Launch, setup and update exit 1 and leave owner data unchanged. Edit the rows by hand and run `legion validate`. It prints the same line first and also reports unrelated schema, Guardian profile and project file issues. |
 | `Guardian <g> is awake in <repo>; close that session first` | Close that Guardian's session, then retry. |
 | `Error: <source> points to the .legion folder "<folder>". Use its parent "<parent>" instead.` | Exit 1 for a recognised Legion data directory used as home. Pass its parent. `<source>` is `--home` or `LEGION_HOME`. |
+| `<path> contains a link; use a real path` during local run admission | The proposed run path has a linked component below the Legion home. Ask the owner to correct the path before retrying. |
 | `dispatch <id> still has a result to settle on worker <w>; run legion collect <id>.` | Settle the remote run while holding the repository lease, then close it. |
 | `worker <w> cannot be reached; try again later.` | Collection exit 4. Retry once the worker is reachable. |
 | `dispatch <id> is still running on worker <w>; try again later.` | Collection exit 5. Wait before retrying. |

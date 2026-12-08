@@ -172,7 +172,7 @@ class Standard(Placement):
         (self.temp / "hold").unlink(missing_ok=True)
 
     def run_folder(self) -> Path:
-        return _exchange.local_run_folder(self.home, json.loads(self.row()["launch"])["run_token"])
+        return _exchange.local_run_base(self.home) / json.loads(self.row()["launch"])["run_token"]
 
 
 class Contained(Placement):
