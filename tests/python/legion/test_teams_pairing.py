@@ -403,19 +403,20 @@ def test_interrupted_vault_write_can_be_repaired_by_pairing_again(pairing: Pairi
     original = pairing.row
     binding = _teams.read_binding(pairing.home, original)
     replacement = "fixture-replacement-secret"
+    new_client = "55555555-5555-4555-8555-555555555555"
 
     with pairing.monkeypatch.context() as interrupt:
         interrupt.setattr(pairing, "interrupt_vault_write", True)
-        assert pairing.command(inputs=(CLIENT, TENANT, replacement)) == 1
+        assert pairing.command(inputs=(new_client, TENANT, replacement)) == 1
         assert "vault write for client secret failed" in pairing.output
         assert replacement not in pairing.output
 
     assert pairing.row == original
     assert _teams.read_binding(pairing.home, original) == binding
     assert not pairing.vault.values
-    assert pairing.command(inputs=(CLIENT, TENANT, replacement)) == 0, pairing.output
+    assert pairing.command(inputs=(new_client, TENANT, replacement)) == 0, pairing.output
     assert pairing.row == original
-    assert _teams.read_binding(pairing.home, original) == binding
+    assert _teams.read_binding(pairing.home, original) == binding.model_copy(update={"client_id": new_client})
     assert list(pairing.vault.values.values()) == [replacement]
 
 
