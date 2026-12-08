@@ -266,7 +266,7 @@ else:
 with unavailable:
     runpy.run_module('legion.services.workers._remote', run_name='__main__')
 """
-    subprocess.run([sys.executable, "-I", "-c", script, str(home), str(root), ACCOUNT], check=True, timeout=30)
+    subprocess.run([sys.executable, "-I", "-c", script, str(home), TOKEN, ACCOUNT], check=True, timeout=30)
     assert (root / "out/report.md").read_bytes() == b"brief"
     assert (root / "unknown").read_text(encoding="utf-8").strip() == "writer shutdown could not be confirmed"
     assert not (root / "result").exists()
