@@ -27,6 +27,7 @@ from legion.core import (
     _settings_io,
     _stop_event,
 )
+from legion.core._atomic_write import atomic_write_bytes
 from legion.core._launch_record import LAUNCH_ID
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import NAME_PATTERN, Agent, PersonalisationSettings
@@ -58,6 +59,10 @@ class DeliveryError(ConductError):
     def __init__(self, lines: list[str]) -> None:
         super().__init__("channel delivery failed")
         self.lines = lines
+
+
+class _DeliveryNotAttemptedError(ConductError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -512,9 +517,9 @@ def _send(home: Path, binding: _Binding, text: str) -> str:
     if binding.kind == "teams":
         try:
             outcome = subprocess.run(
-                [sys.executable, "-m", "legion.cli", "--home", str(home), "teams", "send", "--channel", binding.id, "--target", binding.target, f"--text={text}"],
+                [sys.executable, "-m", "legion.cli", "--home", str(home), "teams", "send", "--channel", binding.id, "--target", binding.target],
                 env=_teams.command_environment(),
-                stdin=subprocess.DEVNULL,
+                input=text.encode("utf-8"),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=TEAMS_SEND_TIMEOUT,
@@ -522,8 +527,12 @@ def _send(home: Path, binding: _Binding, text: str) -> str:
             )
         except subprocess.TimeoutExpired:
             raise ConductError("Teams delivery timed out") from None
+        except FileNotFoundError:
+            raise _DeliveryNotAttemptedError("Teams delivery was not attempted because the send command could not start") from None
         except OSError:
             raise ConductError("Teams delivery could not start") from None
+        if outcome.returncode == 2:  # Click rejected the command before invoking the sender.
+            raise _DeliveryNotAttemptedError("Teams delivery was not attempted because the send command is unavailable or rejected its arguments")
         if outcome.returncode:
             raise ConductError("Teams delivery was not confirmed")
         return "confirmed"
@@ -554,12 +563,37 @@ def _result(report: Path) -> str:
     return text
 
 
-def _attempt(home: Path, brief: Brief, channel: str) -> Path:
+def _attempt(home: Path, brief: Brief, channel: str) -> tuple[Path, Path]:
     path = brief.folder / f"farewell-{channel}.attempt"
+    pending = path.with_suffix(".pending")
     _safe_path(path, home)
-    if path.exists():
+    _safe_path(pending, home)
+    if path.exists() or pending.exists():
         raise ConductError(f"farewell on channel {channel} was already attempted; check the chat and the report")
-    return path
+    return path, pending
+
+
+def _send_farewell(home: Path, brief: Brief, binding: _Binding) -> str:
+    attempt, pending = _attempt(home, brief, binding.id)
+    if binding.kind != "teams":
+        with attempt.open("x", encoding="utf-8") as output:
+            messages = _send(home, binding, binding.farewell)
+            output.write(messages + "\n")
+        return messages
+    # An interrupted Teams send may have delivered. Reserve it before starting the process.
+    pending.touch(mode=0o600, exist_ok=False)
+    record: bytes | None = b""
+    try:
+        messages = _send(home, binding, binding.farewell)
+        record = (messages + "\n").encode("utf-8")
+    except _DeliveryNotAttemptedError:
+        record = None
+        raise
+    finally:
+        if record is not None:
+            atomic_write_bytes(attempt, record, keep_mode=False)
+        pending.unlink(missing_ok=True)
+    return messages
 
 
 def notify(home: Path, brief_path: Path, what: Literal["farewell", "report"]) -> list[str]:
@@ -600,13 +634,7 @@ def notify(home: Path, brief_path: Path, what: Literal["farewell", "report"]) ->
                 lines.append(f"skipped: channel {binding.id} (binding changed)")
                 continue
             try:
-                if farewell:
-                    attempt = _attempt(home, brief, binding.id)
-                    with attempt.open("x", encoding="utf-8") as output:
-                        messages = _send(home, binding, binding.farewell)
-                        output.write(messages + "\n")
-                else:
-                    messages = _send(home, binding, result)
+                messages = _send_farewell(home, brief, binding) if farewell else _send(home, binding, result)
                 lines.append(f"sent: {what} on channel {binding.id} (message {messages})")
             except (ConductError, OSError) as error:
                 lines.append(f"failed: {what} on channel {binding.id}: {' '.join(str(error).split())}")

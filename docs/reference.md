@@ -363,7 +363,7 @@ A Teams binding uses a local Codex account and the optional dependencies from `l
 
 An attached launch starts console-only with an explanation when Teams is unavailable or the selected account is Claude. The next eligible launch retries the current binding. Detached wake, its child, and conduct refuse an unavailable Teams channel and record the reason in the wake log under `~/.legion/temp/wake/`. A later wake retries the check. Self-update preserves an explicitly console-only launch.
 
-Teams uses macOS Keychain, Windows Credential Locker or an unlocked Linux Secret Service. Legion stores the client secret in the OS vault and the verified routing identifiers in an owner-only binding file. Windows and Linux vaults have unit-test coverage. Live vault verification covers macOS. Removing a Teams channel with `legion channel remove` or purging Legion with `legion uninstall --purge` also deletes the saved credential.
+Teams uses macOS Keychain, Windows Credential Locker or an unlocked Linux Secret Service. Legion stores the client secret in the OS vault and the verified routing identifiers in an owner-only binding file. Windows and Linux vaults have unit-test coverage. Live vault verification covers macOS. Removing a Teams channel with `legion channel remove` or purging Legion with `legion uninstall --purge` also deletes the saved credential. If the vault dependency is missing or the platform has no supported vault, removal continues and names the service and entry to delete in the OS vault. If the vault is temporarily unavailable, restore access and retry the command.
 
 ### Telegram command menu
 

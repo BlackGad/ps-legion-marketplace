@@ -2129,12 +2129,14 @@ def teams_folder(home: Path) -> Path:
 
 
 @pytest.mark.integration
-def test_teams_launch_falls_back_in_the_terminal_and_retries_without_inheriting_credentials(
+def test_teams_launch_falls_back_and_retries_while_preserving_generic_environment_variables(
     home: Path, repo: Path, recording_account: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     scripted_input(monkeypatch, "")
     monkeypatch.setenv("LEGION_TEAMS_STATE_DIR", str(home / "decoy"))
-    monkeypatch.setenv("CLIENT_SECRET", "fixture-secret")
+    inherited = ("CLIENT_ID", "CLIENT_SECRET", "TENANT_ID", "TEAMS_CLIENT_SECRET")
+    for name in (*inherited, "LEGION_TEAMS_CLIENT_SECRET"):
+        monkeypatch.setenv(name, "fixture-value")
     results = iter([_teams.CheckCode.UNAVAILABLE_VAULT, _teams.CheckCode.READY])
 
     def probe(command: list[str], **_options: Any) -> subprocess.CompletedProcess:
@@ -2147,13 +2149,15 @@ def test_teams_launch_falls_back_in_the_terminal_and_retries_without_inheriting_
     fallback = json.loads(recording_account.read_bytes())
     assert fallback["receipt"]["channel"] == ""
     assert "LEGION_TEAMS_STATE_DIR" not in fallback["environment"]
-    assert fallback["environment"]["CLIENT_SECRET"] is False
+    assert all(fallback["environment"][name] for name in inherited)
+    assert not fallback["environment"]["LEGION_TEAMS_CLIENT_SECRET"]
     assert saved_launch(repo, home).channels == ["main"]
     assert _overseer.run(repo, home) == 0
     connected = json.loads(recording_account.read_bytes())
     assert connected["receipt"]["channel"] == "main"
     assert connected["environment"]["LEGION_TEAMS_STATE_DIR"] == str(teams_folder)
-    assert connected["environment"]["CLIENT_SECRET"] is False
+    assert all(connected["environment"][name] for name in inherited)
+    assert not connected["environment"]["LEGION_TEAMS_CLIENT_SECRET"]
 
     def normalized_args(record: dict[str, Any]) -> list[str]:
         return [word.replace(record["environment"]["LEGION_LAUNCH_ID"], "<launch>") for word in record["argv"]]

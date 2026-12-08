@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 import sys
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from enum import IntEnum
 from importlib import import_module
 from importlib.util import find_spec
@@ -15,7 +15,6 @@ from typing import Annotated
 from pydantic import StringConstraints
 
 from legion.core import _home, _run, _settings_io
-from legion.core._atomic_write import atomic_write_bytes
 from legion.core._settings_models import (
     NAME_PATTERN,
     Channel,
@@ -25,7 +24,7 @@ from legion.core._settings_models import (
 )
 from legion.core._validate import load_descriptors
 
-VAULT_CHECK_TIMEOUT = 5
+VAULT_CHECK_TIMEOUT = 10
 MISSING_EXTRA = "Teams dependencies are missing; run legion setup --teams"
 _BINDING_FILE = "binding.json"
 _VAULT_ACCOUNT = "client-secret"
@@ -103,12 +102,6 @@ def read_binding(home: Path, channel: Channel) -> TeamsBinding:
     if binding.key != channel.target:
         raise TeamsError(f"Teams binding key for channel {channel.id} does not match settings; restore its verified binding")
     return binding
-
-
-def write_binding(home: Path, channel_id: str, binding: TeamsBinding) -> None:
-    path = _binding_path(home, channel_id)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    atomic_write_bytes(path, (binding.model_dump_json(by_alias=True, indent=2) + "\n").encode("utf-8"), keep_mode=False)
 
 
 def _service(home: Path, channel_id: str) -> str:
@@ -199,17 +192,22 @@ def read_secret(home: Path, channel_id: str) -> str:
     return secret
 
 
-def store_secret(home: Path, channel_id: str, secret: str) -> None:
-    service = _service(home, channel_id)
-    with _vault("store") as vault:
-        vault.set_password(service, _VAULT_ACCOUNT, secret)
-
-
 def delete_secret(home: Path, channel_id: str) -> None:
     service = _service(home, channel_id)
     with _vault("delete") as vault:
-        if vault.get_password(service, _VAULT_ACCOUNT) is not None:
+        absent = import_module("keyring.errors").PasswordDeleteError
+        with suppress(absent):
             vault.delete_password(service, _VAULT_ACCOUNT)
+
+
+def delete_registered_secret(home: Path, channel_id: str) -> str | None:
+    try:
+        delete_secret(home, channel_id)
+    except TeamsError as error:
+        if error.code not in (CheckCode.MISSING_EXTRA, CheckCode.UNSUPPORTED_VAULT):
+            raise
+        return f'warning: A saved Teams secret may remain in the OS vault. Delete the entry "{_VAULT_ACCOUNT}" under service "{_service(home, channel_id)}" there.'
+    return None
 
 
 def check_credential(home: Path, channel_id: str) -> None:

@@ -462,25 +462,88 @@ def test_notify_refuses_changed_binding(approved: tuple[Path, Path, dict[str, An
     assert list(path.parent.iterdir()) == [path]
 
 
-def test_notify_teams_farewell_timeout_leaves_an_attempt(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_notify_teams_farewell_sends_stdin_and_records_the_attempt(
+    approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, timed_out: bool
+) -> None:
+    home, path, data = approved
+    change_rows(home, ROW | {"kind": "teams", "target": "fixture-key"})
+    message = "Moving — please follow.\nNext line."
+    data["channels"][0].update(kind="teams", target="fixture-key", farewell=message)
+    calls = []
+
+    def send(command: list[str], **options: Any) -> subprocess.CompletedProcess:
+        assert command == [sys.executable, "-m", "legion.cli", "--home", str(home), "teams", "send", "--channel", "chat", "--target", "fixture-key"]
+        assert options["input"] == message.encode("utf-8")
+        assert "stdin" not in options
+        assert options["timeout"] == _conduct.TEAMS_SEND_TIMEOUT
+        assert not (path.parent / "farewell-chat.attempt").exists()
+        assert (path.parent / "farewell-chat.pending").is_file()
+        calls.append(command)
+        if timed_out:
+            raise subprocess.TimeoutExpired(command, options["timeout"], output="fixture secret")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", send)
+    assert notify(approved, "farewell") == int(timed_out)
+    output = capsys.readouterr()
+    if timed_out:
+        assert output.err == "failed: farewell on channel chat: Teams delivery timed out\n"
+    else:
+        assert output.out == "sent: farewell on channel chat (message confirmed)\n"
+    assert (path.parent / "farewell-chat.attempt").read_bytes() == (b"" if timed_out else b"confirmed\n")
+    assert not (path.parent / "farewell-chat.pending").exists()
+    assert notify(approved, "farewell") == 1
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("sender_status", ["missing", "usage-error", "unconfirmed"])
+def test_notify_teams_farewell_can_retry_when_the_sender_never_attempted_delivery(
+    approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, sender_status: str
+) -> None:
     home, path, data = approved
     change_rows(home, ROW | {"kind": "teams", "target": "fixture-key"})
     data["channels"][0].update(kind="teams", target="fixture-key")
     calls = []
 
-    def timeout(command: list[str], **options: Any) -> subprocess.CompletedProcess:
-        assert command[-7:] == ["teams", "send", "--channel", "chat", "--target", "fixture-key", "--text=Moving"]
-        assert options["timeout"] == _conduct.TEAMS_SEND_TIMEOUT
-        assert (path.parent / "farewell-chat.attempt").is_file()
+    def send(command: list[str], **_options: Any) -> subprocess.CompletedProcess:
+        assert not (path.parent / "farewell-chat.attempt").exists()
         calls.append(command)
-        raise subprocess.TimeoutExpired(command, options["timeout"], output="fixture secret")
+        if len(calls) == 1:
+            if sender_status == "missing":
+                raise FileNotFoundError()
+            return subprocess.CompletedProcess(command, 2 if sender_status == "usage-error" else 1)
+        return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(subprocess, "run", timeout)
+    monkeypatch.setattr(subprocess, "run", send)
     assert notify(approved, "farewell") == 1
-    assert capsys.readouterr().err == "failed: farewell on channel chat: Teams delivery timed out\n"
-    assert (path.parent / "farewell-chat.attempt").read_bytes() == b""
+    output = capsys.readouterr()
+    attempt = path.parent / "farewell-chat.attempt"
+    assert not (path.parent / "farewell-chat.pending").exists()
+    if sender_status == "unconfirmed":
+        assert "Teams delivery was not confirmed" in output.err
+        assert attempt.read_bytes() == b""
+        assert notify(approved, "farewell") == 1
+        assert len(calls) == 1
+    else:
+        assert "Teams delivery was not attempted" in output.err
+        assert not attempt.exists()
+        assert notify(approved, "farewell") == 0
+        assert len(calls) == 2
+
+
+def test_notify_teams_farewell_refuses_a_pending_send_after_interruption(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, path, data = approved
+    change_rows(home, ROW | {"kind": "teams", "target": "fixture-key"})
+    data["channels"][0].update(kind="teams", target="fixture-key")
+    (path.parent / "farewell-chat.pending").touch()
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("a previous sender may have delivered the farewell")
+
+    monkeypatch.setattr(subprocess, "run", forbidden)
     assert notify(approved, "farewell") == 1
-    assert len(calls) == 1
+    assert "was already attempted; check the chat and the report" in capsys.readouterr().err
 
 
 def test_notify_report_sends_result_section_to_still_matching_channels(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:

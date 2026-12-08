@@ -1,3 +1,4 @@
+import ctypes
 import json
 import os
 import subprocess
@@ -11,7 +12,7 @@ import pytest
 from cli_runner import run
 from filelock import FileLock
 from pydantic import ValidationError
-from teams_fakes import patch_probe, write_teams_binding
+from teams_fakes import patch_probe, store_secret, write_teams_binding
 
 from legion.core import _home, _settings_io
 from legion.core._settings_models import Channel, ChannelState, PersonalisationSettings
@@ -44,15 +45,14 @@ def test_channel_descriptor_requires_one_supported_credential_source(credential:
 def test_vault_probe_is_bounded_and_reports_only_the_stage(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch) -> None:
     home, row = teams_home
     folder = write_teams_binding(home, row)
-    monkeypatch.setenv("CLIENT_SECRET", "fixture-should-not-travel")
     monkeypatch.setenv("LEGION_TEAMS_STATE_DIR", str(folder.parent))
     calls = []
 
     def timeout(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         calls.append(command)
-        assert kwargs["timeout"] == _teams.VAULT_CHECK_TIMEOUT
+        assert kwargs["timeout"] == 10
         assert kwargs["stdin"] == kwargs["stdout"] == kwargs["stderr"] == subprocess.DEVNULL
-        assert not {"CLIENT_SECRET", "LEGION_TEAMS_STATE_DIR"} & kwargs["env"].keys()
+        assert "LEGION_TEAMS_STATE_DIR" not in kwargs["env"]
         assert command == [sys.executable, "-m", "legion.cli", "--home", str(home), "teams", "check", "--channel", row.id]
         raise subprocess.TimeoutExpired(command, kwargs["timeout"], output="sensitive output")
 
@@ -117,11 +117,13 @@ class WindowsVault:
                 raise keyring.errors.KeyringLocked("fixture-secret")
             return self.values.get((service, user))
 
-    def set_password(self, service: str, user: str, password: str) -> None:
-        self.values[service, user] = password
-
     def delete_password(self, service: str, user: str) -> None:
-        del self.values[service, user]
+        with FileLock(_home.guardians_lock(self.home), timeout=0):
+            if self.locked:
+                raise keyring.errors.KeyringLocked("fixture-secret")
+            if (service, user) not in self.values:
+                raise keyring.errors.PasswordDeleteError()
+            del self.values[service, user]
 
 
 def windows_vault(home: Path, monkeypatch: pytest.MonkeyPatch) -> WindowsVault:
@@ -131,6 +133,56 @@ def windows_vault(home: Path, monkeypatch: pytest.MonkeyPatch) -> WindowsVault:
     monkeypatch.setattr(module, "WinVaultKeyring", lambda: vault, raising=False)
     monkeypatch.setitem(sys.modules, module.__name__, module)
     return vault
+
+
+def test_delete_secret_calls_delete_without_reading_and_accepts_absence(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, row = teams_home
+    vault = windows_vault(home, monkeypatch)
+    store_secret(home, row.id, vault.values, "fixture-secret")
+
+    def forbidden(*_args: str) -> None:
+        pytest.fail("deletion must not read the secret")
+
+    monkeypatch.setattr(vault, "get_password", forbidden)
+    _teams.delete_secret(home, row.id)
+    assert not vault.values
+    _teams.delete_secret(home, row.id)
+
+
+@pytest.mark.parametrize("backend_raises", [False, True])
+def test_darwin_keychain_disables_interaction_and_restores_it(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch, backend_raises: bool) -> None:
+    home, row = teams_home
+    changes = []
+    allowed = 1
+
+    def get_allowed(previous: Any) -> int:
+        ctypes.cast(previous, ctypes.POINTER(ctypes.c_ubyte))[0] = allowed
+        return 0
+
+    def set_allowed(value: ctypes.c_ubyte | int) -> int:
+        nonlocal allowed
+        allowed = value.value if isinstance(value, ctypes.c_ubyte) else value
+        changes.append(allowed)
+        return 0
+
+    def get_password(_service: str, _user: str) -> str:
+        assert allowed == 0
+        if backend_raises:
+            raise keyring.errors.KeyringLocked()
+        return "fixture-secret"
+
+    security = SimpleNamespace(SecKeychainGetUserInteractionAllowed=get_allowed, SecKeychainSetUserInteractionAllowed=set_allowed)
+    monkeypatch.setattr(_teams, "ctypes", SimpleNamespace(CDLL=lambda _path: security, POINTER=ctypes.POINTER, c_ubyte=ctypes.c_ubyte, byref=ctypes.byref))
+    module = ModuleType("keyring.backends.macOS")
+    monkeypatch.setattr(module, "Keyring", lambda: SimpleNamespace(get_password=get_password), raising=False)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(_teams, "sys", SimpleNamespace(platform="darwin"))
+    if backend_raises:
+        with pytest.raises(_teams.TeamsError, match="unlock or restore access"):
+            _teams.read_secret(home, row.id)
+    else:
+        assert _teams.read_secret(home, row.id) == "fixture-secret"
+    assert changes == [0, 1]
 
 
 def test_windows_vault_aliases_explicit_check_and_retriable_remove(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -146,7 +198,7 @@ def test_windows_vault_aliases_explicit_check_and_retriable_remove(teams_home: t
     words = ["--home", str(home), "teams", "check", "--channel", row.id]
     assert run(words) == _teams.CheckCode.MISSING_SECRET
     assert "could not find the client secret" in capsys.readouterr().err
-    _teams.store_secret(home, row.id, "fixture-secret")
+    store_secret(home, row.id, vault.values, "fixture-secret")
     assert _teams.read_secret(alias, row.id) == "fixture-secret"
     assert run(words) == 0
     assert capsys.readouterr().out == "Teams binding and vault: ready\n"
@@ -210,10 +262,7 @@ def test_passive_status_reports_the_binding_without_probing_the_vault(teams_home
     assert "channels chat (teams) -> keeper (binding ready, dependencies installed, vault unchecked)" in capsys.readouterr().out
 
 
-def test_purge_deletes_the_registered_teams_vault_entry_and_skips_on_repeat(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    home, row = teams_home
-    vault = windows_vault(home, monkeypatch)
-    _teams.store_secret(home, row.id, "fixture-secret")
+def fake_purge(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(home / "empty-path"))
     monkeypatch.setattr(_uv_tool, "find_uv", lambda: None)
 
@@ -222,6 +271,13 @@ def test_purge_deletes_the_registered_teams_vault_entry_and_skips_on_repeat(team
             _handover.purge_folder(folder)
 
     monkeypatch.setattr(_handover, "start", scheduled)
+
+
+def test_purge_deletes_the_registered_teams_vault_entry_and_skips_on_repeat(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home, row = teams_home
+    vault = windows_vault(home, monkeypatch)
+    store_secret(home, row.id, vault.values, "fixture-secret")
+    fake_purge(home, monkeypatch)
     words = ["--home", str(home), "uninstall", "--purge", "--yes"]
     assert run([*words, "--dry-run"]) == 0
     assert vault.values
@@ -237,3 +293,41 @@ def test_purge_deletes_the_registered_teams_vault_entry_and_skips_on_repeat(team
     assert not vault.values
     assert run(words) == 0
     assert "skip: purge (already done)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("operation", ["remove", "purge"])
+@pytest.mark.parametrize("vault_status", ["missing-extra", "unsupported-platform"])
+def test_removal_without_a_supported_vault_warns_and_continues(
+    teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], operation: str, vault_status: str
+) -> None:
+    home, row = teams_home
+    vault = windows_vault(home, monkeypatch)
+    store_secret(home, row.id, vault.values, "fixture-secret")
+    [(service, entry)] = vault.values
+    if vault_status == "missing-extra":
+        monkeypatch.setitem(sys.modules, "keyring", None)
+    else:
+        monkeypatch.setattr(_teams, "sys", SimpleNamespace(platform="fixture"))
+    if operation == "remove":
+        words = ["channel", "remove", "--id", row.id]
+    else:
+        fake_purge(home, monkeypatch)
+        words = ["uninstall", "--purge", "--yes"]
+
+    args = ["--home", str(home), *words]
+    assert run(args) == 0
+    output = capsys.readouterr()
+    warnings = [line for line in (output.out + output.err).splitlines() if line.startswith("warning:")]
+    assert len(warnings) == 1
+    assert "may remain in the OS vault" in warnings[0]
+    assert "delete" in warnings[0].lower()
+    assert service in warnings[0]
+    assert entry in warnings[0]
+    assert "fixture-secret" not in output.out + output.err
+    if operation == "remove":
+        assert not _settings_io.load(home).channels
+    else:
+        assert not _home.settings_path(home).exists()
+    assert vault.values
+    assert run(args) == 0
+    assert "warning:" not in "".join(capsys.readouterr())

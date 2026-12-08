@@ -756,7 +756,7 @@ def channel_add(context: click.Context, channel_id: str, kind: str, target: str,
 def channel_remove(context: click.Context, channel_id: str) -> None:
     from legion.services.channels import _channel
 
-    _report_channel(context, lambda: [_channel.remove(_home.legion_home(context.obj), channel_id)])
+    _report_channel(context, lambda: [_channel.remove(_home.legion_home(context.obj), channel_id, warn=click.echo)])
 
 
 @channel.command("greeted", help="Acknowledge a greeting sent on this channel")

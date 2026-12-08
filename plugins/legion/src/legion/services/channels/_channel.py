@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+from collections.abc import Callable
 from contextlib import ExitStack
 from importlib import import_module
 from pathlib import Path
@@ -85,7 +86,7 @@ def add(home: Path, channel_id: str, kind: str, target: str, guardian: str) -> s
         return f"added: channel {channel_id}"
 
 
-def remove(home: Path, channel_id: str) -> str:
+def remove(home: Path, channel_id: str, *, warn: Callable[[str], None] = print) -> str:
     path = settings_path(home)
     if not path.is_file():
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
@@ -104,12 +105,14 @@ def remove(home: Path, channel_id: str) -> str:
                 _remove_rows(home, settings, channel_id)
                 return f"removed: channel {channel_id}"
             _reserve_teams_removal(home, channel_id, claim)
-        _teams.delete_secret(home, channel_id)
+        warning = _teams.delete_registered_secret(home, channel_id)
         with FileLock(lock), _settings_io.writer(home):
             settings = _settings_io.load_unchecked(home)
             if [row for row in settings.channels if row.id == channel_id] != rows:
                 raise ChannelError(f"channel {channel_id} changed; run channel remove again")
             _remove_rows(home, settings, channel_id)
+    if warning:
+        warn(warning)
     return f"removed: channel {channel_id}"
 
 

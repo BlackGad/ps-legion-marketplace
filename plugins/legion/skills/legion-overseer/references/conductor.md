@@ -7,6 +7,7 @@ Never kill a process, install anything, edit settings or channel files, delete f
 
 1. Send the approved farewell. Record the outcome for every channel. If the command fails or delivery is unconfirmed, stop the cutover before sleep and finish the report.
    Never automatically resend an ambiguous farewell. Record which chat the overseer needs to check before any new approved send.
+   If Teams reports that delivery was not attempted, record that outcome. The approved farewell can be retried once the send command is available and accepts its arguments.
 
 ```sh
 {farewell}

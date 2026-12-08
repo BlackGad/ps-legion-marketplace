@@ -392,7 +392,9 @@ def _removal_handover(home: Path, hub: bool, stopped: bool, stop_cleanup: ExitSt
         for channel in _load_settings(home, []).channels:
             if channel.kind == "teams":
                 say(f"Removing the Teams vault entry for {channel.id}")
-                _teams.delete_secret(home, channel.id)
+                warning = _teams.delete_registered_secret(home, channel.id)
+                if warning:
+                    say(warning)
     for line in _user_path.remove(home, purge):
         say(line)
     with_knowledge = False
