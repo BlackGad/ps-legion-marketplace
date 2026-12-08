@@ -471,15 +471,6 @@ def _registered_binding(home: Path, channel_id: str, *, target: str | None = Non
         binding = read_binding(home, row)
     except TeamsError:
         raise TeamsError("Teams authorization failed for channel binding") from None
-    for other in settings.channels:
-        if other.kind != "teams" or other.id == row.id:
-            continue
-        try:
-            other_binding = read_binding(home, other)
-        except TeamsError:
-            continue
-        if other_binding.client_id.casefold() == binding.client_id.casefold():
-            raise TeamsError("Teams authorization failed for bot client ID")
     return row, binding
 
 
