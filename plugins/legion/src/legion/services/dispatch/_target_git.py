@@ -142,20 +142,6 @@ def _init(folder: Path, target: Target) -> None:
     )
 
 
-def staging(target: Target, root: Path) -> Exchange:
-    root = _home.full_path(root)
-    temp = target.worktree / ".legion" / "temp"
-    if not _home.is_under(root, temp) or not _home.owner_path_safe(root, target.worktree):
-        raise DispatchError("staging needs a fresh unlinked directory inside the worktree temp folder")
-    try:
-        root.mkdir(parents=True)
-        exchange = Exchange(root)
-        exchange.out.mkdir()
-    except OSError as error:
-        raise DispatchError("could not create the exchange in worktree temp") from error
-    return exchange
-
-
 def author(target: Target) -> tuple[str, str]:
     if target.ref is None:
         return "Legion Member", "member@example.invalid"
