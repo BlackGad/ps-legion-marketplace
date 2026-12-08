@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
+from launcher_fakes import only_on_path
 from ssh_fake import Workers, windows_executable
 
 from legion.cli import main
@@ -125,20 +126,46 @@ def test_account_add_names_a_missing_worker_program(worker_home: Path, identity:
     [
         {},
         {"command": "custom-command"},
-        {"guest": True},
+        {"worker": "container"},
         {"configDir": "~/other-folder"},
         {"provider": {"kind": "foundry", "endpoint": "https://example.invalid", "default": "test-deployment", "deployments": [{"name": "test-deployment"}]}},
     ],
 )
-def test_account_returns_the_actual_tool_and_detects_nonstock_accounts(worker_home: Path, identity: str, overrides: dict[str, object]) -> None:
+def test_account_returns_the_actual_tool_and_detects_nonstock_accounts(worker_home: Path, identity: str, overrides: dict[str, object], monkeypatch: pytest.MonkeyPatch) -> None:
+    binaries = worker_home / "bin"
+    binaries.mkdir()
+    only_on_path(monkeypatch, binaries)
     assert json.loads(remote(worker_home, "account", identity, ACCOUNT).stdout) == {"state": "absent", "tool": None}
     settings = _home.settings_path(worker_home)
     settings.parent.mkdir(parents=True, exist_ok=True)
     agent = {"id": ACCOUNT, "tool": "claude", "configDir": f"~/.legion/agents/{ACCOUNT}", **overrides}
     settings.write_text(json.dumps({"schemaVersion": 1, "agents": [agent], "channels": []}), encoding="utf-8")
+    if not overrides:
+        missing = remote(worker_home, "account", identity, ACCOUNT)
+        assert (missing.exit_code, missing.stdout.strip()) == (2, "the claude program is not installed on this worker")
+        program = binaries / ("claude.exe" if sys.platform == "win32" else "claude")
+        program.touch(mode=0o700)
+        pending = remote(worker_home, "account", identity, ACCOUNT)
+        assert pending.exit_code == 0, pending.output
+        assert json.loads(pending.stdout) == {"state": "absent", "tool": "claude"}
+        folder = worker_home / ".legion/agents" / ACCOUNT
+        assert not folder.exists()
+        folder.mkdir(parents=True)
     result = remote(worker_home, "account", identity, ACCOUNT)
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {"state": "mismatch" if overrides else "ok", "tool": "claude"}
+
+
+def test_account_add_refuses_an_unrelated_empty_folder(worker_home: Path, identity: str) -> None:
+    folder = worker_home / ".legion/agents" / ACCOUNT
+    folder.mkdir(parents=True)
+
+    probe = remote(worker_home, "account", identity, ACCOUNT)
+    assert json.loads(probe.stdout) == {"state": "mismatch", "tool": None}
+    added = remote(worker_home, "account-add", identity, ACCOUNT, "codex")
+    assert (added.exit_code, added.stdout.strip()) == (2, "could not complete the worker request")
+    assert folder.is_dir()
+    assert not _home.settings_path(worker_home).exists()
 
 
 def archive(*entries: tuple[str, bytes]) -> bytes:
@@ -278,7 +305,7 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
         return reply.out
 
     assert call("account-add", "codex").strip() == b"added"
-    assert call("account-add", "codex").startswith(b"skip: account ")
+    assert call("account-add", "codex").strip() == f"skip: account {ACCOUNT} (already done)".encode()
     folder = home / ".legion/agents" / ACCOUNT
     assert json.loads(call("account")) == {"state": "ok", "tool": "codex"}
     assert json.loads(call("signin", stdin=b"sign in")) == [str(folder), [], "sign in"]

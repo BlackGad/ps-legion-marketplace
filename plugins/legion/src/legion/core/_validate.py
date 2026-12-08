@@ -10,10 +10,12 @@ from pydantic_core import ErrorDetails
 from legion.core._home import guardian_profile, scan_guardians, settings_path
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import (
+    REMOTE_TOOLS,
     ChannelDescriptor,
     PersonalisationSettings,
     ProjectSettings,
     ToolDescriptor,
+    ssh_alias,
 )
 from legion.core._text import decode_text
 
@@ -40,6 +42,8 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 # One schema problem as `agents[0].id: <message>`, the path written like legion's own messages.
 def _describe(problem: ErrorDetails) -> str:
+    if problem["type"] in ("removed_setting", "reserved_worker"):
+        return problem["msg"]
     where = "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in problem["loc"]).removeprefix(".")
     return f"{where}: {problem['msg']}" if where else problem["msg"]
 
@@ -47,10 +51,6 @@ def _describe(problem: ErrorDetails) -> str:
 def load_descriptors[Descriptor: BaseModel](model: type[Descriptor], file_name: str) -> list[Descriptor]:
     paths = sorted((PLUGIN_ROOT / "skills").glob(f"legion-*/{file_name}"))
     return [model.model_validate_json(path.read_text(encoding="utf-8")) for path in paths]
-
-
-# The tools a worker runs; Copilot runs on this machine only for now.
-REMOTE_TOOLS = ("claude", "codex")
 
 
 def _reference_issues(settings: PersonalisationSettings, tools: list[ToolDescriptor], channel_kinds: list[ChannelDescriptor]) -> list[str]:
@@ -67,10 +67,11 @@ def _reference_issues(settings: PersonalisationSettings, tools: list[ToolDescrip
             issues.append(f"agents: duplicate id '{agent.id}'")
         if agent.tool not in tool_ids:
             issues.append(f"agents: unknown tool '{agent.tool}'")
-        if agent.worker is not None and agent.worker not in worker_ids:
-            issues.append(f"agents: account '{agent.id}' names unknown worker '{agent.worker}'")
-        if agent.worker is not None and agent.tool not in REMOTE_TOOLS:
-            issues.append(f"agents: account '{agent.id}' cannot run on a worker; tool '{agent.tool}' runs on this machine only")
+        if (alias := ssh_alias(agent)) is not None:
+            if alias not in worker_ids:
+                issues.append(f"agents: account '{agent.id}' names unknown worker '{alias}'")
+            if agent.tool not in REMOTE_TOOLS:
+                issues.append(f"agents: account '{agent.id}' cannot run on a worker; tool '{agent.tool}' runs on this machine only")
         ids.append(agent.id)
     channel_ids: list[str] = []
     owners: dict[tuple[str, str], str] = {}
@@ -156,7 +157,8 @@ def validate_text(kind: str, text: str, *, references: bool = True) -> list[str]
                 old_row_error = len(location) == 3 and location[0] == "channels" and location[1] in old_rows
                 if old_row_error and (location[2] == "accounts" or (location[2] == "guardian" and problem["type"] == "missing")):
                     continue
-                issues.append(_framed(_describe(problem)))
+                message = _describe(problem)
+                issues.append(message if problem["type"] in ("removed_setting", "reserved_worker") else _framed(message))
             return issues
         if not isinstance(settings, PersonalisationSettings) or not references:
             return []

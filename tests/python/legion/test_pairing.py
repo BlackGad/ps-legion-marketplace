@@ -119,6 +119,8 @@ def assert_unprepared(home: Path, repo: Path, record: Path) -> None:
         ("codex-account", "pairing requires a Claude account"),
         ("foundry", "pairing requires a Claude subscription account"),
         ("no-claude", "pairing requires a Claude subscription account"),
+        ("container", "pairing requires a Claude subscription account"),
+        ("explicit-container", "runs in a local container"),
     ],
 )
 def test_pair_refuses_before_any_mutation(
@@ -136,7 +138,7 @@ def test_pair_refuses_before_any_mutation(
         args += ["--channel", "other"]
     elif case == "no-channel":
         args += ["--no-channel"]
-    elif case in ("existing", "owns-kind", "foundry", "no-claude"):
+    elif case in ("existing", "owns-kind", "foundry", "no-claude", "container", "explicit-container"):
         data = json.loads((home / SETTINGS).read_text(encoding="utf-8"))
         if case == "foundry":
             del data["agents"][0]["command"]
@@ -144,6 +146,11 @@ def test_pair_refuses_before_any_mutation(
             args += ["--account", "claude-a"]
         elif case == "no-claude":
             data["agents"].pop(0)
+        elif case in ("container", "explicit-container"):
+            del data["agents"][0]["command"]
+            data["agents"][0]["worker"] = "container"
+            if case == "explicit-container":
+                args += ["--account", "claude-a"]
         else:
             data["channels"] = [{"id": "bot" if case == "existing" else "other", "kind": "telegram", "target": "123", "guardian": "first"}]
         (home / SETTINGS).write_text(json.dumps(data), encoding="utf-8")

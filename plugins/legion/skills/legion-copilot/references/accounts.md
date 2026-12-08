@@ -1,6 +1,6 @@
 # Copilot CLI accounts
 
-Create an account with `legion add`, as [create.md](../../legion-personalisation/references/create.md) describes, and follow the [shared account rules](../../legion-personalisation/references/fields.md#account-setup). The owner logs in once by starting `copilot` with `COPILOT_HOME` set to the account's folder; setup's `log in:` column shows the command. Never handle tokens or credential files.
+Create an account with `legion add copilot` using the [add guide](../../legion-personalisation/references/create.md). The printed local sign-in command starts `copilot` with `COPILOT_HOME` set to the account folder. Copilot accounts run locally. The owner runs the command to log in and handles credential files.
 
 ## Foundry agent
 

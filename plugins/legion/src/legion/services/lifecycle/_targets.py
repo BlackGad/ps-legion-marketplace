@@ -19,6 +19,7 @@ from legion.core._settings_models import (
     PluginManifest,
     PluginPin,
     ToolDescriptor,
+    placement,
 )
 from legion.core._validate import read_text
 from legion.services.accounts._launchers import registered_command
@@ -28,9 +29,9 @@ LEGION_MARKETPLACE = "ps-legion-marketplace"
 LEGION_PLUGIN = f"legion@{LEGION_MARKETPLACE}"
 
 
-# Setup, update and removal act on accounts whose folder is on this machine, not on guest or remote accounts.
+# Host setup and update maintain local accounts.
 def is_host_account(agent: Agent) -> bool:
-    return not agent.guest and agent.worker is None
+    return placement(agent) == "local"
 
 
 def account_folder(home: Path, agent: Agent) -> Path:

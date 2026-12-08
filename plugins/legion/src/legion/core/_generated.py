@@ -38,3 +38,8 @@ def write_generated(path: Path, text: str | bytes, executable: bool) -> bool:
 
 def shell_literal(value: str) -> str:
     return "'" + value.replace("'", "'\"'\"'") + "'"
+
+
+def owner_shell_literal(value: str) -> str:
+    # Windows shows PowerShell, whose single-quoted text doubles a quote.
+    return "'" + value.replace("'", "''") + "'" if sys.platform == "win32" else shell_literal(value)

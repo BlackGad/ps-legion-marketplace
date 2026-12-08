@@ -125,15 +125,17 @@ def run(command: list[str], timeout: int = CHECK_SECONDS, *, env: dict[str, str]
     return result
 
 
-def _local_endpoint(docker: Path) -> str:
+def selected_local_endpoint(docker: Path) -> str:
     endpoint = os.environ.get("DOCKER_HOST")
     if endpoint and os.environ.get("DOCKER_CONTEXT"):
         raise SecurityError("DOCKER_HOST and DOCKER_CONTEXT are both set; keep one so the Docker engine is unambiguous")
     if not endpoint:
         result = run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"])
-        endpoint = result.output.strip() if result.exit_code == 0 else ""
+        if result.exit_code or not result.output.strip():
+            raise SecurityError("Docker could not resolve the selected context; select a working local context or set DOCKER_HOST to its local socket")
+        endpoint = result.output.strip()
     if not local_endpoint(endpoint):
-        raise SecurityError("Contained members need a local Docker engine; the configured Docker endpoint is not local")
+        raise SecurityError("Contained members need a local Docker engine; select a local Docker context or set DOCKER_HOST to its local socket")
     return endpoint
 
 
@@ -157,7 +159,7 @@ def docker_command(docker: Path, endpoint: str, *args: str) -> list[str]:
 def engine_id(docker: Path, endpoint: str) -> str:
     result = run(docker_command(docker, endpoint, "info", "--format", "{{.ID}}"), env=docker_environment(endpoint))
     if result.exit_code or not result.output.strip():
-        raise SecurityError("the Contained Docker engine is unavailable")
+        raise SecurityError("the Contained Docker engine is unavailable; start Docker and make sure this login can access its socket")
     return result.output.strip()
 
 
@@ -207,6 +209,11 @@ def _required(name: str) -> Path:
     return found
 
 
+def check_devcontainer(program: Path) -> None:
+    if run([str(program), "--version"]).exit_code:
+        raise SecurityError("the devcontainer command does not run; repair it and verify devcontainer --version")
+
+
 def _image_inputs(definition: Path, recipe: ToolchainRecipe | None) -> tuple[str, dict[str, bytes]]:
     files = {name: (definition / name).read_bytes() for name in ("Dockerfile", RECIPE, "devcontainer.json", "guest.py", "check.sh")}
     files["plugin.json"] = (PLUGIN_ROOT / "plugin.json").read_bytes()
@@ -233,7 +240,7 @@ def _image_inputs(definition: Path, recipe: ToolchainRecipe | None) -> tuple[str
     return f"legion-member:{digest.hexdigest()}", files
 
 
-def _build(docker: Path, endpoint: str, tag: str, env: dict[str, str], files: dict[str, bytes]) -> str:
+def _build(docker: Path, endpoint: str, tag: str, env: dict[str, str], files: dict[str, bytes], *, report_build_output: bool) -> str:
     print("Preparing the Legion member image...", file=sys.stderr, flush=True)
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
@@ -248,6 +255,8 @@ def _build(docker: Path, endpoint: str, tag: str, env: dict[str, str], files: di
         built = run(command, BUILD_SECONDS, env={**env, "BUILDKIT_PROGRESS": "plain"}, cwd=root)
         image_id = id_file.read_text(encoding="utf-8").strip() if not built.exit_code and id_file.is_file() else ""
     if not image_id:
+        if not report_build_output:
+            raise SecurityError("Docker could not build the stock Legion member image; check the local Docker engine and its network access")
         # Build output comes from the recipe and the base image, so it goes to the log, not into the refusal.
         print((built.output + "\n" + built.error)[-4000:], file=sys.stderr, flush=True)
         raise SecurityError("docker build of the Legion member image failed; see the Legion log and check Dockerfile.legion")
@@ -262,12 +271,13 @@ def preflight(
     *,
     recipe: ToolchainRecipe | None = None,
     previous: Callable[[str, str, str], str | None] | None = None,
+    report_build_output: bool = True,
 ) -> Container:
     definition = DEFINITION if definition is None else definition
     if issues := definition_issues(definition):
         raise SecurityError("; ".join(issues))
     docker, devcontainer = _required("docker"), _required("devcontainer")
-    endpoint = _local_endpoint(docker)
+    endpoint = selected_local_endpoint(docker)
     env = docker_environment(endpoint)
     engine = engine_id(docker, endpoint)
     tag, files = _image_inputs(definition, recipe)
@@ -275,9 +285,8 @@ def preflight(
     cached = _inspect(docker, endpoint, tag, env) if recorded and IMAGE_ID.fullmatch(recorded) else None
     image_id = recorded if cached and cached.get("Id") == recorded else None
     if image_id is None:
-        if run([str(devcontainer), "--version"], env=env).exit_code:
-            raise SecurityError("the devcontainer command does not run")
-        image_id = _build(docker, endpoint, tag, env, files)
+        check_devcontainer(devcontainer)
+        image_id = _build(docker, endpoint, tag, env, files, report_build_output=report_build_output)
     image = _inspect(docker, endpoint, image_id, env)
     if image is None or image.get("Id") != image_id:
         raise SecurityError("the Legion member image cannot be inspected by its ID")

@@ -104,7 +104,7 @@ def test_preflight_refuses_unknown_route_repository(approved: tuple[Path, Path, 
 
 
 @pytest.mark.parametrize("route", ["from", "to"])
-def test_conduct_refuses_contained_repositories_before_claiming_the_task(approved: tuple[Path, Path, dict[str, Any]], route: str, capsys: pytest.CaptureFixture[str]) -> None:
+def test_conduct_refuses_obsolete_project_settings_before_claiming_the_task(approved: tuple[Path, Path, dict[str, Any]], route: str, capsys: pytest.CaptureFixture[str]) -> None:
     _, brief, data = approved
     project = Path(data[route]) / ".legion/configuration/project.json"
     settings = json.loads(project.read_text(encoding="utf-8"))
@@ -112,8 +112,21 @@ def test_conduct_refuses_contained_repositories_before_claiming_the_task(approve
     project.write_text(json.dumps(settings), encoding="utf-8")
     for flags in (("--check",), ()):
         assert conduct(approved, *flags) == 1
-        assert "Guardian conduct is unavailable for Contained repositories" in capsys.readouterr().err
+        assert "Remove securityLevel from project.json. Choose where a member runs with its account's worker." in capsys.readouterr().err
         assert list(brief.parent.iterdir()) == [brief]
+
+
+def test_conduct_refuses_a_container_account_for_the_initiator(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:
+    home, brief, _ = approved
+    path = _home.settings_path(home)
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    agent = settings["agents"][0]
+    del agent["command"]
+    agent["worker"] = "container"
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    assert conduct(approved, "--check") == 1
+    assert f"account {ACCOUNT} runs in a local container" in capsys.readouterr().err
+    assert list(brief.parent.iterdir()) == [brief]
 
 
 def test_preflight_accepts_only_the_initiator_awake(approved: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:

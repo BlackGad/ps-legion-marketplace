@@ -12,7 +12,7 @@ Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missin
 | `agents[].tool` | Tool discovery chooses account, Foundry and launch adapters. |
 | `agents[].configDir` | The account launch, Foundry adapters and root installer select the account folder. Use a concrete folder, never `default`. |
 | `agents[].command` | Optional. The account's own CLI program, set only when it is not the tool's stock command; `legion account add --command` stores it. Subscription accounts only. |
-| `agents[].guest` | Optional boolean. `true` marks an account used only by Contained members: its folder is mounted into the container and treated as exposed, so Legion does not launch it on the host, and the dispatch checks refuse it in a Standard repository. |
+| `agents[].worker` | Omitted for local, `container` for a dedicated container profile, or an enrolled SSH alias. Qualify colliding SSH aliases with `ssh:`. |
 | `agents[].provider.kind` | Foundry runner selects provider dispatch; only Foundry is implemented. |
 | `provider.endpoint` | Foundry adapters connect to the selected HTTPS host. |
 | `provider.default` | Foundry adapters select the default deployment. |
@@ -36,8 +36,8 @@ For tool operations read `skills/legion-<agent.tool>/SKILL.md`; stop if missing.
 
 ## Account setup
 
-Create a local account with `legion add <tool>`. It gets a fresh folder at `~/.legion/agents/<id>`. Never read credentials or test sign-in. Only the owner logs in, by starting the tool itself with the account's folder variable set, as setup's `log in:` column shows; `legion` and `legion pick` start only the overseer. Use the matching tool's account guide for commands.
+Create a local account with `legion add <tool>`. It gets a fresh folder at `~/.legion/agents/<id>`. Never read credentials or test sign-in. Only the owner logs in, by starting the tool itself with the account's folder variable set, as shown on the final `Sign in:` line; `legion` and `legion pick` start only the overseer. Use the matching tool's account guide for commands.
 
 Each local account needs a registered marketplace and an enabled legion plugin in its recorded config folder. Setup repairs a missing registration or disabled plugin. Use the update flow to change versions. Explain the install and get the owner's yes. Reuse approval already given. Expand `~/` against the chosen home. Use `legion setup` and `legion add` after the owner approves installing a missing CLI or legion. Report setup as incomplete if installation fails or is declined.
 
-For an SSH account, follow the [worker account commands](../../../../../docs/reference.md#ssh-worker-accounts). The owner signs in with `legion worker signin <worker> --account <id>`. If the account record is missing on the worker, repeat `legion add <tool> --id <id> --worker <worker> --yes` with the owner's approval to recreate it.
+For an SSH account, follow the [worker account commands](../../../../../docs/reference.md#remote-workers). The owner signs in with `legion worker signin <worker> --account <id>`. If the account record is missing on the worker, repeat `legion add <tool> --id <id> --worker <worker> --yes` to recreate it once its default folder is free.

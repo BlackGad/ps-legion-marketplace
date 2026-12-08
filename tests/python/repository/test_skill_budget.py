@@ -112,8 +112,8 @@ def test_skill_flow_budget(name: str, cap: int, files: tuple[str, ...]) -> None:
 
 def test_personalisation_and_launcher_rules() -> None:
     create = read("legion-personalisation/references/create.md")
-    assert "unrecorded account" in create
-    assert "finish setup with `legion setup`" in create
+    assert "Preview `legion add <tool> [--id <id>]`" in create
+    assert "Use `legion setup` for whole-home repairs" in create
     assert "For `install failed` or `installed: open a new terminal`" not in create
     assert not re.search(r"\birm\b", "\n".join(map(read, OWNED)), re.IGNORECASE)
     personalisation = read("legion-personalisation/SKILL.md")

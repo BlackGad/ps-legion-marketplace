@@ -1,0 +1,282 @@
+# Container add plans host prerequisites. Owner sign-in uses only the packaged member image and the dedicated profile.
+
+import os
+import platform
+import stat
+import subprocess
+import sys
+import tomllib
+from functools import partial
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+from legion.core import _home, _settings_io
+from legion.core._atomic_write import atomic_write_bytes
+from legion.core._run import _native_command, display_command, run_command
+from legion.core._settings_models import Agent
+from legion.services.accounts._launchers import find_command
+from legion.services.dispatch import _contained, _journal, _security
+from legion.services.dispatch._admit import _git_dirs
+from legion.services.dispatch._contained_engine import AccountMount, GUEST_ACCOUNT, GUEST_TOOLS
+from legion.services.dispatch._security import SecurityError
+from legion.services.installation._tool_install import current_platform
+from legion.services.workers._setup import signin_command
+
+_INSTALL_SECONDS = 600
+_MEMBER_UID = 1000  # Fixed by containment/check.sh.
+_LINUX_FOLDER = "Use a Linux login with UID 1000 and a dedicated account folder owned and writable by that login"
+_ENGINE_PROFILE = '{{if eq .OperatingSystem "Docker Desktop"}}desktop{{else}}native{{range .SecurityOptions}}{{println}}{{.}}{{end}}{{end}}'
+
+
+class Prerequisite(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    tool: str
+    hint: str
+    command: list[str] | None = None
+    owner_only: bool = False
+
+
+def _docker_package_available() -> bool:
+    apt_cache = find_command("apt-cache")
+    if not find_command("apt-get") or apt_cache is None:
+        return False
+    try:
+        if platform.freedesktop_os_release().get("ID") != "ubuntu":
+            return False
+        result = run_command(str(apt_cache), ["policy", "docker.io"], 15, {**os.environ, "LC_ALL": "C"})
+    except OSError:
+        return False
+    if result.exit_code or result.timed_out:
+        return False
+    for line in result.output.splitlines():
+        label, _, value = line.strip().partition(":")
+        if label == "Candidate":
+            return value.strip() not in {"", "(none)"}
+    return False
+
+
+def _docker_prerequisite() -> Prerequisite:
+    host = current_platform()
+    command = None
+    if host == "windows" and find_command("winget"):
+        command = ["winget", "install", "--id", "Docker.DockerDesktop", "--exact"]
+    elif host == "macos" and find_command("brew"):
+        command = ["brew", "install", "--cask", "docker-desktop"]
+    elif host == "linux" and _docker_package_available():
+        command = ["sudo", "apt-get", "install", "docker.io"]
+    hint = "Install a supported local Docker engine, start it and make sure this login can access it."
+    if command:
+        hint = f"Run {display_command(command)} yourself, then start Docker and make sure this login can access it."
+    return Prerequisite(tool="docker", hint=hint, command=command, owner_only=True)
+
+
+def container_prerequisites() -> list[Prerequisite]:
+    steps: list[Prerequisite] = []
+    docker = find_command("docker")
+    devcontainer = find_command("devcontainer")
+    if docker is None:
+        steps.append(_docker_prerequisite())
+    else:
+        _contained.engine_id(docker, _contained.selected_local_endpoint(docker))
+    if devcontainer is not None:
+        _contained.check_devcontainer(devcontainer)
+    elif find_command("npm"):
+        command = ["npm", "install", "-g", "@devcontainers/cli"]
+        steps.append(Prerequisite(tool="devcontainer", hint=f"Install the Dev Container CLI: {display_command(command)}", command=command))
+    else:
+        steps.append(Prerequisite(tool="devcontainer", hint="Install Node.js and put npm on PATH so Legion can install the Dev Container CLI.", owner_only=True))
+    return steps
+
+
+def apply_prerequisites(steps: list[Prerequisite]) -> None:
+    pending = container_prerequisites()
+    if any(step not in steps for step in pending):
+        raise SecurityError("the container prerequisites changed; preview add again before approving the new steps")
+    for step in pending:
+        if step.owner_only or step.command is None:
+            raise SecurityError(step.hint)
+    for step in steps:
+        if step not in pending:
+            print(f"skip: {step.tool} (already done)", flush=True)
+            continue
+        assert step.command is not None
+        program = find_command(step.command[0])
+        if program is None:
+            raise SecurityError(f"{step.command[0]} left PATH; restore it and run add again")
+        print(step.hint, flush=True)
+        try:
+            result = run_command(str(program), step.command[1:], _INSTALL_SECONDS)
+        except OSError:
+            raise SecurityError(f"Could not start {step.command[0]}; check the installation and run add again") from None
+        if result.timed_out or result.exit_code:
+            raise SecurityError(f"Could not install {step.tool}; check that {step.command[0]} can install global packages and run add again")
+    if pending and (remaining := container_prerequisites()):
+        raise SecurityError(f"{remaining[0].tool} is still missing; {remaining[0].hint}")
+    for step in pending:
+        print(f"Installed {step.tool}.", flush=True)
+
+
+def _profile_folder(home: Path, agent: Agent, agents: list[Agent]) -> Path:
+    protected: list[Path] = []
+    root = _home.find_repo_root(Path.cwd())
+    marker = root / ".git"
+    if marker.exists() or (root / ".legion/state").exists():
+        protected.append(root)
+    if marker.is_file() or (marker / "commondir").exists():
+        try:
+            protected.extend(_git_dirs(root))
+        except _journal.DispatchError:
+            raise SecurityError("Could not verify the current Git worktree; run from outside it and use a dedicated account folder") from None
+    protected.extend(Path(value) for key in ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"] if (value := os.environ.get(key)))
+    folder = _security.container_folder(home, agent, agents, protected)
+    AccountMount(folder).argument()
+    return folder
+
+
+def _check_linux_access(folder: Path, docker: Path, endpoint: str) -> None:
+    command = _contained.docker_command(docker, endpoint, "info", "--format", _ENGINE_PROFILE)
+    result = _contained.run(command, env=_contained.docker_environment(endpoint))
+    engine, *options = result.output.strip().splitlines() or [""]
+    if result.exit_code or engine not in {"native", "desktop"}:
+        raise SecurityError("Start Docker and make sure this login can inspect its engine")
+    if engine == "desktop":
+        return
+    if any(option.split(",", 1)[0] in {"name=rootless", "name=userns"} for option in options):
+        raise SecurityError("Select Docker Desktop or a local Docker engine without user namespace remapping")
+    try:
+        info = folder.stat()
+    except FileNotFoundError:
+        if getattr(os, "geteuid", lambda: None)() == _MEMBER_UID:
+            return
+    else:
+        if info.st_uid == _MEMBER_UID and info.st_mode & stat.S_IRWXU == stat.S_IRWXU:
+            return
+    raise SecurityError(_LINUX_FOLDER)
+
+
+def check_profile_access(folder: Path) -> None:
+    if current_platform() == "linux" and (docker := find_command("docker")) is not None:
+        _check_linux_access(folder, docker, _contained.selected_local_endpoint(docker))
+
+
+def _config_contents(config: Path) -> bytes | None:
+    if _home.is_reparse(config):
+        raise SecurityError("Replace the linked Codex config.toml with a regular file")
+    try:
+        info = config.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise SecurityError("Use a regular, unshared file for Codex config.toml")
+    return config.read_bytes()
+
+
+def _file_store(folder: Path) -> None:
+    config = folder / "config.toml"
+    try:
+        contents = _config_contents(config)
+        if not contents:
+            atomic_write_bytes(config, b'cli_auth_credentials_store = "file"\n', verify=lambda: _config_contents(config) == contents)
+            return
+        if tomllib.loads(contents.decode("utf-8")).get("cli_auth_credentials_store") != "file":
+            raise SecurityError(f'Set cli_auth_credentials_store = "file" at the top level of {config}')
+    except (OSError, ValueError):
+        raise SecurityError("Use a readable, writable Codex config.toml with valid UTF-8 TOML") from None
+
+
+def container_profile_folder(home: Path, agent: Agent) -> Path:
+    return _profile_folder(home, agent, _settings_io.load_or_empty(home).agents)
+
+
+def prepare_container_profile(home: Path, agent: Agent) -> Path:
+    folder = container_profile_folder(home, agent)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if agent.tool == "codex":
+        _file_store(folder)
+    return folder
+
+
+def _binding(home: Path, account_id: str) -> Agent:
+    settings = _settings_io.load_or_empty(home)
+    agent = next((row for row in settings.agents if row.id == account_id), None)
+    if agent is None:
+        raise SecurityError(f"No account named '{account_id}'; add the account on worker container first")
+    return agent
+
+
+def _login_folder(home: Path, agent: Agent) -> Path:
+    folder = _profile_folder(home, agent, _settings_io.load(home).agents)
+    if not folder.is_dir():
+        raise SecurityError(f"The account folder is missing; run legion add {agent.tool} --id {agent.id} --worker container")
+    if _home.is_reparse(folder / _security.LOGIN_FILES[agent.tool]):
+        raise SecurityError("The login file is linked; move the link out of the account folder")
+    if agent.tool == "codex":
+        _file_store(folder)
+    return folder
+
+
+def _run_signin(container: _contained.Container, agent: Agent, folder: Path) -> None:
+    variable = "CODEX_HOME" if agent.tool == "codex" else "CLAUDE_CONFIG_DIR"
+    login = ["login", "--device-auth"] if agent.tool == "codex" else []
+    command = _contained.docker_command(
+        container.docker,
+        container.endpoint,
+        "run",
+        "--rm",
+        "--interactive",
+        "--tty",
+        "--pull=never",
+        "--log-driver=none",
+        "--network=bridge",
+        "--user",
+        _contained.GUEST_USER,
+        *sorted(_contained.RUN_ARGS),
+        "--mount",
+        AccountMount(folder).argument() + ",bind-recursive=disabled",
+        *(word for proxy in _contained.PROXY_ARGS for word in ["--env", proxy]),
+        container.image,
+        "/usr/bin/env",
+        "-i",
+        "HOME=/home/member",
+        "PATH=/usr/local/bin:/usr/bin:/bin",
+        "TERM=xterm",
+        "DISABLE_AUTOUPDATER=1",
+        "DISABLE_TELEMETRY=1",
+        f"{variable}={GUEST_ACCOUNT}",
+        GUEST_TOOLS[agent.tool],
+        *login,
+    )
+    if _contained.engine_id(container.docker, container.endpoint) != container.engine:
+        raise SecurityError("The selected Docker engine changed while preparing sign-in")
+    if current_platform() == "linux":
+        _check_linux_access(folder, container.docker, container.endpoint)
+    print(f"Opening {agent.tool} sign-in in the Legion member container...", flush=True)
+    if subprocess.run(_native_command(command[0], command[1:]), env=_contained.docker_environment(container.endpoint), check=False).returncode:
+        raise SecurityError("Container sign-in failed; check the tool's message and make sure the account folder is writable by the member")
+
+
+def container_signin(home: Path, account_id: str) -> int:
+    try:
+        agent = _binding(home, account_id)
+        folder = _login_folder(home, agent)
+        container = _contained.preflight(previous=partial(_journal.verified_image, home), report_build_output=False)
+        if _binding(home, account_id) != agent or not _home.same_path(_login_folder(home, agent), folder):
+            raise SecurityError("The container account changed while preparing sign-in")
+        _run_signin(container, agent, folder)
+        if not _home.owner_path_safe(folder, Path(folder.anchor)) or not _security.login_file_present(folder, agent):
+            raise SecurityError("The tool exited without leaving a regular, non-linked login file in the account folder")
+    except KeyboardInterrupt:
+        return _signin_failed(home, account_id, "Sign-in interrupted")
+    except (_settings_io.SettingsError, OSError, ValueError):
+        return _signin_failed(home, account_id, "Could not read Legion settings, open the profile or start Docker")
+    except (SecurityError, _journal.DispatchError) as error:
+        return _signin_failed(home, account_id, str(error))
+    print(f"Login file present for {account_id}.")
+    return 0
+
+
+def _signin_failed(home: Path, account_id: str, detail: str) -> int:
+    print(f"{detail}. Retry with {signin_command(home, 'container', account_id)}", file=sys.stderr)
+    return 1
