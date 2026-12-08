@@ -361,7 +361,9 @@ The first run creates the bot folder and prints the path to its `.env`. Save the
 
 Enable the optional dependencies with `legion setup --teams` and make the Teams-managed bot available in your personal chat using Socket Mode. Close the Guardian's session. From the repository terminal, run `legion --pair <id> --kind teams`. Add `--guardian <g>` to select an existing Guardian for an unassigned repository. A new pairing needs a Guardian with no channel and an unused lowercase channel ID. Use the original ID and Guardian to repair a binding or rotate the secret.
 
-Enter the bot client ID, tenant ID and client secret at the hidden prompts, then enter the displayed code at the hidden console prompt. When asked, send the code in a personal Teams message to the bot within two minutes. Check the displayed chat and Entra sender and enter `y` to save. Legion verifies the bot credential and saves the destination from that message. Repeat the exchange to repair a missing binding, verify a changed identity or conversation, or rotate the secret. If an updated interpreter loses vault access, restore access to the OS vault and re-pair while the Guardian is stopped. [Teams connection steps](../plugins/legion/skills/legion-teams/references/connect.md)
+Enter the bot client ID, tenant ID and client secret at the hidden prompts, then enter a fresh challenge of your choice at the hidden console prompt. When asked, send the exact challenge text in a personal Teams message to the bot within two minutes. Check the displayed chat and Entra sender and enter `y` to save. Legion verifies the bot credential and saves the destination from that message. Repeat the exchange to repair a missing binding, verify a changed identity or conversation, or rotate the secret. If an updated interpreter loses vault access, restore access to the OS vault and re-pair while the Guardian is stopped. [Teams connection steps](../plugins/legion/skills/legion-teams/references/connect.md)
+
+`legion channel remove --id <id>` also clears the saved binding and vault entries left by an interrupted Teams pairing, even before the channel is registered.
 
 ### Teams channel admission
 

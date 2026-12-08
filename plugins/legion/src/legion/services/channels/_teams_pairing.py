@@ -20,9 +20,9 @@ from legion.core._settings_models import NAME_PATTERN, Channel
 from legion.services.channels import _teams
 
 _CONNECT_TIMEOUT = 30
-_CODE_TIMEOUT = 120
+_CHALLENGE_TIMEOUT = 120
 _AUTH_FAILED = "Teams pairing failed during socket authentication. Check the bot client ID, tenant ID and client secret, and that the bot has Socket Mode enabled."
-_CODE_EXPIRED = "Teams pairing code expired; run the pairing command again"
+_CHALLENGE_EXPIRED = "Teams pairing challenge expired; run the pairing command again"
 
 
 def claim_bot_identities(home: Path, channel_id: str, claim: ExitStack) -> None:
@@ -44,7 +44,9 @@ def _require_unique_bot(home: Path, channel_id: str, client_id: str) -> None:
         for slot in (0, 1):
             other = _teams.binding_at(home, candidate.name, slot)
             if other is not None and other.client_id.casefold() == client_id:
-                raise _teams.TeamsError(f"Teams bot client ID is already bound or reserved for channel {candidate.name}; use that channel ID")
+                raise _teams.TeamsError(
+                    f"Teams bot client ID is already bound or reserved for channel {candidate.name}; use that channel ID or remove it with legion channel remove --id {candidate.name}"
+                )
 
 
 def _hidden(prompt: str) -> str:
@@ -67,7 +69,7 @@ def _guid(field: str) -> str:
     raise _teams.TeamsError(f"Teams {field} must be a GUID")
 
 
-async def _match_dm(app: Any, tenant_id: str, code: str) -> _teams.PersonalMessage:
+async def _match_dm(app: Any, tenant_id: str, challenge: str) -> _teams.PersonalMessage:
     loop = asyncio.get_running_loop()
     ready: asyncio.Future[None] = loop.create_future()
     match: asyncio.Future[_teams.PersonalMessage] = loop.create_future()
@@ -76,18 +78,21 @@ async def _match_dm(app: Any, tenant_id: str, code: str) -> _teams.PersonalMessa
     def on_ready(_event: Any) -> None:
         nonlocal deadline
         if not ready.done() and app.socket_mode.status == "ready":
-            deadline = monotonic() + _CODE_TIMEOUT
-            click.echo("Send the code in a personal Teams message to the bot within two minutes.")
+            deadline = monotonic() + _CHALLENGE_TIMEOUT
+            click.echo("Send the exact challenge text in a personal Teams message to the bot within two minutes.")
             ready.set_result(None)
 
     async def on_message(context: Any) -> None:
         if not ready.done() or match.done():
             return
         if monotonic() >= deadline:
-            match.set_exception(_teams.TeamsError(_CODE_EXPIRED))
+            match.set_exception(_teams.TeamsError(_CHALLENGE_EXPIRED))
             return
-        message = _teams.personal_message(context.activity, tenant_id)
-        if message is not None and message.text == code:
+        activity = context.activity
+        if getattr(activity, "text", None) != challenge:
+            return
+        message = _teams.personal_message(activity, tenant_id)
+        if message is not None:
             match.set_result(message)
 
     start = None
@@ -103,8 +108,8 @@ async def _match_dm(app: Any, tenant_id: str, code: str) -> _teams.PersonalMessa
         if match.done():
             return match.result()
         if start.done():
-            raise _teams.TeamsError("Teams pairing socket closed before receiving the code; run the pairing command again")
-        raise _teams.TeamsError(_CODE_EXPIRED)
+            raise _teams.TeamsError("Teams pairing socket closed before receiving the challenge; run the pairing command again")
+        raise _teams.TeamsError(_CHALLENGE_EXPIRED)
     finally:
         if start is not None:
             start.cancel()
@@ -116,20 +121,19 @@ async def _match_dm(app: Any, tenant_id: str, code: str) -> _teams.PersonalMessa
 
 
 def _verified_binding(client_id: str, tenant_id: str, secret: str, key: str) -> _teams.TeamsBinding | None:
-    code = secrets.token_urlsafe(12)
-    click.echo(f"Teams pairing code: {code}")
-    if _hidden("Enter the code shown above (hidden): ").strip() != code:
-        raise _teams.TeamsError("The console entry did not match the Teams pairing code; run the pairing command again")
+    challenge = _hidden("Choose a fresh Teams pairing challenge (hidden): ")
+    if not challenge.strip():
+        raise _teams.TeamsError("Teams pairing challenge is required")
     click.echo("Authenticating the Teams bot and opening the pairing socket.")
-    with _teams._quiet_sdk():
+    with _teams.quiet_sdk():
         try:
-            app = _teams._new_app(client_id, tenant_id, secret)
+            app = _teams.new_app(client_id, tenant_id, secret)
         except _teams.TeamsError:
             raise
         except Exception:
             raise _teams.TeamsError(_AUTH_FAILED) from None
         try:
-            message = asyncio.run(_match_dm(app, tenant_id, code))
+            message = asyncio.run(_match_dm(app, tenant_id, challenge))
         except _teams.TeamsError:
             raise
         except Exception:
@@ -167,8 +171,8 @@ def pair(
     try:
         client_id = _guid("bot client ID")
         tenant_id = _guid("tenant ID")
-        secret = _hidden("Teams client secret: ")
-        if not secret.strip():
+        secret = _hidden("Teams client secret: ").strip()
+        if not secret:
             raise _teams.TeamsError("Teams client secret is required")
         _require_unique_bot(home, channel_id, client_id)
         binding = _verified_binding(client_id, tenant_id, secret, _teams.new_binding_key(slot))
@@ -181,17 +185,16 @@ def pair(
     verify()
     already_saved = False
     if previous is not None and previous == binding.model_copy(update={"key": previous.key}):
-        # The exact chat stays admitted. A newly authenticated secret can replace the current one in place.
-        binding = previous
         try:
             already_saved = secrets.compare_digest(_teams.read_secret(home, channel_id).encode(), secret.encode())
         except _teams.TeamsError as error:
             if error.code not in (_teams.CheckCode.MISSING_SECRET, _teams.CheckCode.UNAVAILABLE_VAULT):
                 raise
-    else:
+        if already_saved:
+            binding = previous
+    if not already_saved:
         # The verified candidate reserves the bot even if interrupted before the vault or settings write.
         _teams.write_binding(home, channel_id, binding)
-    if not already_saved:
         _teams.store_secret(home, channel_id, binding, secret)
     del secret
     publish(binding)

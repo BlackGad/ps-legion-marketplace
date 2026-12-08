@@ -89,30 +89,38 @@ def add(home: Path, channel_id: str, kind: str, target: str, guardian: str) -> s
 
 def remove(home: Path, channel_id: str, *, warn: Callable[[str], None] = print) -> str:
     path = settings_path(home)
-    if not path.is_file():
+    if not path.is_file() and not _has_teams_pairing_state(home, channel_id):
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
+
+    def current() -> tuple[PersonalisationSettings | None, list[Channel]]:
+        if not path.exists():
+            return None, []
+        settings = _settings_io.load_unchecked(home)
+        return settings, [channel for channel in settings.channels if channel.id == channel_id]
+
     lock = guardians_lock(home)
     with ExitStack() as claim:
-        with FileLock(lock), _settings_io.writer(home):
-            settings = _settings_io.load_unchecked(home)
-            rows = [channel for channel in settings.channels if channel.id == channel_id]
+        with FileLock(lock), _settings_io.writer(home, require_existing=False):
+            settings, rows = current()
             if not rows and not _has_teams_pairing_state(home, channel_id):
+                if settings is None:
+                    raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
                 return f"skip: channel remove {channel_id} (already done)"
             awake = dict(_stop_event.awake_guardians(home))
             for row in rows:
                 if row.guardian in awake:
                     raise ChannelError(f"Guardian {row.guardian} is awake in {awake[row.guardian]}; close that session first")
-            if rows and all(row.kind != "teams" for row in rows):
+            if settings is not None and rows and all(row.kind != "teams" for row in rows):
                 _remove_rows(home, settings, channel_id)
                 return f"removed: channel {channel_id}"
             _reserve_teams_removal(home, channel_id, claim)
         warning = _teams.delete_registered_secret(home, channel_id)
-        with FileLock(lock), _settings_io.writer(home):
-            settings = _settings_io.load_unchecked(home)
-            if [row for row in settings.channels if row.id == channel_id] != rows:
+        with FileLock(lock), _settings_io.writer(home, require_existing=False):
+            settings, current_rows = current()
+            if current_rows != rows:
                 raise ChannelError(f"channel {channel_id} changed; run channel remove again")
             _teams.remove_bindings(home, channel_id)
-            if rows:
+            if settings is not None and rows:
                 _remove_rows(home, settings, channel_id)
     if warning:
         warn(warning)

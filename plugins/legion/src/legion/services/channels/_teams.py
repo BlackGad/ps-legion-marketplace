@@ -507,7 +507,7 @@ def _launch_owner(home: Path, channel_id: str, repo: Path, launch_id: str, tool:
 
 
 @contextmanager
-def _quiet_sdk() -> Iterator[None]:
+def quiet_sdk() -> Iterator[None]:
     # Their exception and HTTP logs can include credentials, conversation IDs or URLs.
     names = ("microsoft_teams", "httpx", "httpx2", "httpcore", "httpcore2", "websockets", "msal", "urllib3")
     prefixes = tuple(f"{name}." for name in names)
@@ -526,7 +526,7 @@ def _quiet_sdk() -> Iterator[None]:
             logger.disabled = disabled
 
 
-def _new_app(client_id: str, tenant_id: str, secret: str) -> Any:
+def new_app(client_id: str, tenant_id: str, secret: str) -> Any:
     previous = os.environ.get("PYTHON_DOTENV_DISABLED")
     os.environ["PYTHON_DOTENV_DISABLED"] = "1"
     try:
@@ -690,9 +690,9 @@ async def run(channel: str, repo: Path, launch_id: str, on_text: OnText, *, tool
         require_claim()
         secret = read_secret(root, channel)
         stage, failed = "socket delivery", 1
-        with _quiet_sdk():
+        with quiet_sdk():
             try:
-                app = _new_app(binding.client_id, binding.tenant_id, secret)
+                app = new_app(binding.client_id, binding.tenant_id, secret)
             finally:
                 del secret
             require_claim()
@@ -714,9 +714,9 @@ async def run(channel: str, repo: Path, launch_id: str, on_text: OnText, *, tool
 async def _send(home: Path, channel: str, target: str, text: str, guardian: str | None) -> None:
     row, binding = _registered_binding(home, channel, target=target, guardian=guardian)
     secret = _read_send_secret(home, channel)
-    with _quiet_sdk():
+    with quiet_sdk():
         try:
-            app = _new_app(binding.client_id, binding.tenant_id, secret)
+            app = new_app(binding.client_id, binding.tenant_id, secret)
         finally:
             del secret
         async with asyncio.timeout(SEND_TIMEOUT):
