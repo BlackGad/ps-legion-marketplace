@@ -20,9 +20,9 @@ from legion.core._settings_models import NAME_PATTERN, Channel
 from legion.services.channels import _teams
 
 _CONNECT_TIMEOUT = 30
-_CHALLENGE_TIMEOUT = 120
+_CODE_TIMEOUT = 120
 _AUTH_FAILED = "Teams pairing failed during socket authentication. Check the bot client ID, tenant ID and client secret, and that the bot has Socket Mode enabled."
-_CHALLENGE_EXPIRED = "Teams pairing challenge expired; run the pairing command again"
+_CODE_EXPIRED = "Teams pairing code expired. Run the pairing command again."
 
 
 def claim_bot_identities(home: Path, channel_id: str, claim: ExitStack) -> None:
@@ -67,7 +67,7 @@ def _guid(field: str) -> str:
     raise _teams.TeamsError(f"Teams {field} must be a GUID")
 
 
-async def _match_dm(app: Any, tenant_id: str, challenge: str) -> _teams.PersonalMessage:
+async def _match_dm(app: Any, tenant_id: str, code: str) -> _teams.PersonalMessage:
     loop = asyncio.get_running_loop()
     ready: asyncio.Future[None] = loop.create_future()
     match: asyncio.Future[_teams.PersonalMessage] = loop.create_future()
@@ -76,18 +76,19 @@ async def _match_dm(app: Any, tenant_id: str, challenge: str) -> _teams.Personal
     def on_ready(_event: Any) -> None:
         nonlocal deadline
         if not ready.done() and app.socket_mode.status == "ready":
-            deadline = monotonic() + _CHALLENGE_TIMEOUT
-            click.echo("Send the exact challenge text in a personal Teams message to the bot within two minutes.")
+            deadline = monotonic() + _CODE_TIMEOUT
+            click.echo("Send this code exactly as shown in a personal Teams message to the bot within two minutes.")
+            click.echo(f"Teams pairing code: {code}")
             ready.set_result(None)
 
     async def on_message(context: Any) -> None:
         if not ready.done() or match.done():
             return
         if monotonic() >= deadline:
-            match.set_exception(_teams.TeamsError(_CHALLENGE_EXPIRED))
+            match.set_exception(_teams.TeamsError(_CODE_EXPIRED))
             return
         activity = context.activity
-        if getattr(activity, "text", None) != challenge:
+        if getattr(activity, "text", None) != code:
             return
         message = _teams.personal_message(activity, tenant_id)
         if message is not None:
@@ -106,8 +107,8 @@ async def _match_dm(app: Any, tenant_id: str, challenge: str) -> _teams.Personal
         if match.done():
             return match.result()
         if start.done():
-            raise _teams.TeamsError("Teams pairing socket closed before receiving the challenge; run the pairing command again")
-        raise _teams.TeamsError(_CHALLENGE_EXPIRED)
+            raise _teams.TeamsError("Teams pairing socket closed before receiving the code. Run the pairing command again.")
+        raise _teams.TeamsError(_CODE_EXPIRED)
     finally:
         if start is not None:
             start.cancel()
@@ -119,9 +120,7 @@ async def _match_dm(app: Any, tenant_id: str, challenge: str) -> _teams.Personal
 
 
 def _verified_binding(client_id: str, tenant_id: str, secret: str, key: str) -> _teams.TeamsBinding | None:
-    challenge = _hidden("Choose a fresh Teams pairing challenge (hidden): ")
-    if not challenge.strip():
-        raise _teams.TeamsError("Teams pairing challenge is required")
+    code = secrets.token_urlsafe(12)
     click.echo("Authenticating the Teams bot and opening the pairing socket.")
     with _teams.quiet_sdk():
         try:
@@ -131,7 +130,7 @@ def _verified_binding(client_id: str, tenant_id: str, secret: str, key: str) -> 
         except Exception:
             raise _teams.TeamsError(_AUTH_FAILED) from None
         try:
-            message = asyncio.run(_match_dm(app, tenant_id, challenge))
+            message = asyncio.run(_match_dm(app, tenant_id, code))
         except _teams.TeamsError:
             raise
         except Exception:

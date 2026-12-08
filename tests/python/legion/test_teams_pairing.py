@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import sys
 from importlib.machinery import ModuleSpec
 from pathlib import Path
@@ -29,7 +30,6 @@ from legion.services.repository import _repository
 CLIENT = "11111111-1111-4111-8111-111111111111"
 TENANT = "22222222-2222-4222-8222-222222222222"
 VAULT_VALUE = "fixture-teams-secret"
-CHALLENGE = "fixture-hidden-challenge"
 
 
 class Pairing:
@@ -41,7 +41,7 @@ class Pairing:
         self.capsys = capsys
         self.vault = windows_vault(self.home, monkeypatch)
         self.app = FakeApp()
-        self.challenge = ""
+        self.code = ""
         self.output = ""
         self.prompts: list[str] = []
         self.interrupt_vault_write = False
@@ -107,18 +107,14 @@ class Pairing:
             _settings_io.save_locked(self.home, settings)
 
     def command(self, channel: str = "chat", *, inputs: tuple[str, ...] = (CLIENT, TENANT, VAULT_VALUE), confirm: str = "y\n") -> int:
-        if len(inputs) == 3:
-            inputs = (*inputs, CHALLENGE)
         answers = iter(inputs)
 
         def hidden(prompt: str) -> str:
             self.prompts.append(prompt)
-            answer = next(answers)
-            if len(self.prompts) == 4:
-                self.challenge = answer
-            return answer
+            return next(answers)
 
         self.prompts.clear()
+        self.code = ""
         self.output = ""
         input_text(self.monkeypatch, confirm)
         self.monkeypatch.setattr("getpass.getpass", hidden)
@@ -131,17 +127,25 @@ class Pairing:
         app.socket_mode.status = "ready"
         app.handlers["ready"](SimpleNamespace())
 
+    def pairing_ready(self, app: FakeApp) -> None:
+        self.ready(app)
+        printed = self.capsys.readouterr()
+        self.output += printed.out + printed.err
+        displayed = re.search(r"^Teams pairing code: ([A-Za-z0-9_-]+)$", printed.out, re.MULTILINE)
+        assert displayed
+        self.code = displayed[1]
+
     async def message(self, app: FakeApp, *, sender: str | None = "fixture-sender", chat: str | None = "fixture-chat", tenant: str = TENANT, scope: str = "personal", text: str | None = None) -> None:
         await app.message(
             activity(
-                text=self.challenge if text is None else text,
+                text=self.code if text is None else text,
                 conversation=SimpleNamespace(id=chat, tenant_id=tenant, conversation_type=scope),
                 from_=SimpleNamespace(aad_object_id=sender),
             )
         )
 
     async def match(self, app: FakeApp) -> None:
-        self.ready(app)
+        self.pairing_ready(app)
         await self.message(app)
 
 
@@ -172,11 +176,14 @@ def test_pairing_strips_surrounding_whitespace_from_the_secret(pairing: Pairing)
     assert _teams.read_secret(pairing.home, pairing.row.id) == VAULT_VALUE
 
 
-def test_pairing_accepts_a_hidden_console_challenge(pairing: Pairing) -> None:
-    challenge = f" {CHALLENGE} "
-    assert pairing.command(inputs=(CLIENT, TENANT, VAULT_VALUE, challenge)) == 0, pairing.output
-    assert CHALLENGE not in pairing.output
-    assert "Teams pairing code:" not in pairing.output
+def test_pairing_displays_the_code_to_send_in_teams(pairing: Pairing, caplog: pytest.LogCaptureFixture) -> None:
+    assert pairing.command() == 0
+    assert "Teams pairing code:" in pairing.output
+    assert len(pairing.prompts) == 3
+    assert pairing.code not in caplog.text
+    assert pairing.code not in (_teams.folder(pairing.home, pairing.row.id) / "binding.json").read_text(encoding="utf-8")
+    assert pairing.code not in _home.settings_path(pairing.home).read_text(encoding="utf-8")
+    assert not _home.inbox_root(pairing.home).exists()
 
 
 def test_public_teams_sdk_helpers_create_an_app_and_quiet_sdk_logs(pairing: Pairing) -> None:
@@ -195,7 +202,6 @@ def test_public_teams_sdk_helpers_create_an_app_and_quiet_sdk_logs(pairing: Pair
         ((VAULT_VALUE, TENANT, CLIENT), "Teams bot client ID must be a GUID", 1),
         ((CLIENT, VAULT_VALUE), "Teams tenant ID must be a GUID", 2),
         ((CLIENT, TENANT, " "), "Teams client secret is required", 3),
-        ((CLIENT, TENANT, VAULT_VALUE, ""), "Teams pairing challenge is required", 4),
     ],
 )
 def test_pairing_validates_each_hidden_field(pairing: Pairing, inputs: tuple[str, ...], error: str, prompt_count: int) -> None:
@@ -208,16 +214,20 @@ def test_pairing_validates_each_hidden_field(pairing: Pairing, inputs: tuple[str
     assert not _settings_io.load(pairing.home).channels
 
 
-def test_only_a_matching_personal_chat_can_bind_and_the_challenge_is_single_use(pairing: Pairing) -> None:
+def test_only_a_matching_personal_chat_can_bind_and_the_code_is_single_use(pairing: Pairing) -> None:
+    first_code = "fixture-first-code"
+    codes = iter((first_code, "fixture-second-code"))
+    pairing.monkeypatch.setattr("secrets.token_urlsafe", lambda _nbytes: next(codes))
+
     async def serve(app: FakeApp) -> None:
-        await pairing.message(app, sender="before-ready")
-        pairing.ready(app)
+        await pairing.message(app, sender="before-ready", text=first_code)
+        pairing.pairing_ready(app)
         await pairing.message(app, tenant=CLIENT)
         await pairing.message(app, scope="groupChat")
         await pairing.message(app, sender=None)
         await pairing.message(app, chat=None)
         await pairing.message(app, text="unmatched")
-        await pairing.message(app, sender="extra-space", text=f" {pairing.challenge} ")
+        await pairing.message(app, sender="extra-space", text=f" {pairing.code} ")
         await pairing.message(app, sender="verified", chat="personal")
         await pairing.message(app, sender="second", chat="other")
 
@@ -226,15 +236,15 @@ def test_only_a_matching_personal_chat_can_bind_and_the_challenge_is_single_use(
     assert "Confirm Teams chat personal from Entra sender verified" in pairing.output
     binding = _teams.read_binding(pairing.home, pairing.row)
     assert (binding.sender_id, binding.conversation_id) == ("verified", "personal")
-    prior_challenge = pairing.challenge
+    prior_code = pairing.code
 
     async def replay(app: FakeApp) -> None:
-        pairing.ready(app)
-        await pairing.message(app, text=prior_challenge, sender="replay", chat="other")
+        pairing.pairing_ready(app)
+        await pairing.message(app, text=prior_code, sender="replay", chat="other")
         await pairing.message(app, sender="verified", chat="personal")
 
     pairing.app.serve = replay
-    assert pairing.command(inputs=(CLIENT, TENANT, VAULT_VALUE, "fresh-owner-challenge")) == 0
+    assert pairing.command() == 0
     assert "skip: Teams channel chat (already done)" in pairing.output
     assert _teams.read_binding(pairing.home, pairing.row) == binding
 
@@ -244,14 +254,14 @@ def test_pairing_cancellation_and_expiry_leave_no_binding(pairing: Pairing, abor
     async def serve(app: FakeApp) -> None:
         clock = [0.0]
         pairing.monkeypatch.setattr(_teams_pairing, "monotonic", lambda: clock[0])
-        pairing.ready(app)
+        pairing.pairing_ready(app)
         clock[0] = 121
         await pairing.message(app)
 
     if abort == "expiry":
         pairing.app.serve = serve
         assert pairing.command() == 1
-        assert "pairing challenge expired" in pairing.output
+        assert "pairing code expired" in pairing.output
     elif abort == "eof":
         assert pairing.command(confirm="") == 0
         assert "Teams pairing cancelled." in pairing.output
@@ -352,12 +362,12 @@ def test_repair_ignores_sdk_details_and_can_rotate_the_secret(pairing: Pairing, 
     assert _teams.read_binding(pairing.home, original) == previous
 
     async def wrong_dm(app: FakeApp) -> None:
-        pairing.ready(app)
-        await pairing.message(app, text="wrong challenge")
+        pairing.pairing_ready(app)
+        await pairing.message(app, text="wrong code")
 
     pairing.app.serve = wrong_dm
     assert pairing.command(inputs=(CLIENT, TENANT, replacement)) == 1
-    assert "before receiving the challenge" in pairing.output
+    assert "before receiving the code" in pairing.output
     assert _teams.read_secret(pairing.home, original.id) == VAULT_VALUE
 
     pairing.app.serve = pairing.match
@@ -383,7 +393,7 @@ def test_repair_verifies_a_changed_identity_or_missing_chat(pairing: Pairing, ch
         (_teams.folder(pairing.home, original.id) / "binding.json").unlink()
 
     async def replacement(app: FakeApp) -> None:
-        pairing.ready(app)
+        pairing.pairing_ready(app)
         await pairing.message(app, sender=sender, chat=chat, tenant=tenant)
 
     pairing.app.serve = replacement
