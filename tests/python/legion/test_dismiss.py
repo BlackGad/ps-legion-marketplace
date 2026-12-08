@@ -215,7 +215,7 @@ def test_only_original_codex_launch_and_conversation_can_dismiss(repo: Path, mon
     assert legion("dismiss", "--yes").exit_code == 1
     monkeypatch.setenv("LEGION_LAUNCH_ID", holder)
     monkeypatch.setenv("CODEX_THREAD_ID", "another")
-    for command in (("lease", "release"), ("dismiss", "--yes"), ("update", "--self", "--yes")):
+    for command in [["lease", "release"], ["dismiss", "--yes"]]:
         result = legion(*command)
         assert result.exit_code == 1, result.output
         assert "lease" in result.output
@@ -231,7 +231,6 @@ def test_only_original_codex_launch_and_conversation_can_dismiss(repo: Path, mon
     monkeypatch.setenv("LEGION_LAUNCH_ID", holder)
     assert "another session" in legion("lease", "status").output
     assert "dismiss requires the overseer lease" in legion("dismiss", "--yes").output
-    assert "holding the overseer lease" in legion("update", "--self", "--yes").output
     monkeypatch.setenv("LEGION_LAUNCH_ID", other)
     assert legion("dismiss", "--yes").exit_code == 0
     assert not (repo / ".legion").exists()

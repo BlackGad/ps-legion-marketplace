@@ -18,7 +18,7 @@ from legion.core import _home, _stop_event
 from legion.core._detach import DetachError
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent
-from legion.services.accounts._launch import TRANSFER_STOP, UPDATE_STOP
+from legion.services.accounts._launch import UPDATE_STOP
 from legion.services.dispatch import (
     _attachments,
     _contained_run,
@@ -59,7 +59,7 @@ class Placement(Protocol):
     def owes_cleanup_from_probe(self) -> bool: ...
     def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None: ...
     def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement: ...
-    def stage(self, home: Path, commit: str, launch_id: str, archive: IO[bytes]) -> None: ...
+    def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None: ...
     def start(self, account: str) -> None: ...
     def state(self, *, deadline: float | None = None) -> str: ...
     def stop(self) -> Literal["sealed", "unknown"]: ...
@@ -120,11 +120,10 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
             raise DispatchError(changed)
         return agent
 
-    launch_id = launch["launch_id"]
     stop = Event()
 
     def stopped() -> bool:
-        return _stop_event.stop_raised(home, pid=pid, launch_id=launch_id)
+        return _stop_event.stop_raised(home, pid=pid)
 
     # The Contained container exists from the probe on, so it owes cleanup even before staging and is discarded at once.
     def non_start(state: str, reason: str, *, staged: bool = False) -> int:
@@ -137,7 +136,7 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
 
     def refused(error: Exception, fallback: str, *, staged: bool = False) -> int:
         if stopped():
-            return non_start("stopped", _stop_reason(home, launch_id), staged=staged)
+            return non_start("stopped", UPDATE_STOP, staged=staged)
         return non_start("failed", str(error) or fallback, staged=staged)
 
     try:
@@ -145,8 +144,8 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
     except (DispatchError, SettingsError, StopIteration, OSError, ValueError):
         return non_start("failed", changed)
     if stopped():
-        return non_start("stopped", _stop_reason(home, launch_id))
-    with _stop_event.registered(home, account=(agent.tool, account, "member")), _stop_event.watching(home, stop.set, wait_for_stop=True, launch_id=launch_id):
+        return non_start("stopped", UPDATE_STOP)
+    with _stop_event.registered(home, account=(agent.tool, account, "member")), _stop_event.watching(home, stop.set, wait_for_stop=True):
         try:
             reset = _probe_member(home, request, placement, agent)
             current_account()
@@ -155,26 +154,22 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
         if reset:
             return non_start("failed", limit_reached_line(account, reset))
         if stopped():
-            return non_start("stopped", _stop_reason(home, launch_id))
+            return non_start("stopped", UPDATE_STOP)
         if error := _stage(home, request, launch, placement, stopped):
             return refused(error, f"{placement.location}: the member did not start", staged=True)
-        return _wait_exchange(home, id, pid, account, placement, stop, launch_id, monotonic)
+        return _wait_exchange(home, id, pid, account, placement, stop, monotonic)
 
 
 # A stop that arrives while staging ends the run as stopped, with the staged inputs owed cleanup.
 def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, placement: Placement, stopped: Callable[[], bool]) -> Exception | None:
     try:
         with _exchange.input_archive(home, request, launch) as archive:
-            placement.stage(home, launch["commit"], launch["launch_id"], archive)
+            placement.stage(home, launch["commit"], archive)
         if stopped():
             return _exchange.AttachmentTransferStoppedError()
     except (_exchange.AttachmentTransferStoppedError, DispatchError, SecurityError, _attachments.AttachmentError, OSError, ValueError) as error:
         return error
     return None
-
-
-def _stop_reason(home: Path, launch_id: str) -> str:
-    return TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
 
 
 def _finish_exchange(home: Path, id: str, pid: int, state: str, reason: str, *, settlement_cleanup: bool = False, clear_pending: bool = False) -> int:
@@ -192,9 +187,8 @@ def _collect_exchange(home: Path, id: str, pid: int, placement: Placement, stop_
         reason = " ".join(str(error).split())
         row = _journal.get(home, id)
         if row is not None and row["state"] == "running":
-            launch_id = json.loads(row["launch"])["launch_id"]
             stopped = stop_requested()
-            cause = f"{_stop_reason(home, launch_id)}. " if stopped else ""
+            cause = f"{UPDATE_STOP}. " if stopped else ""
             return _finish_exchange(home, id, pid, "stopped" if stopped else "lost", f"{cause}{reason}. Run legion collect {id} to settle it.")
         # The outcome may already be durable even when discard failed.
         print(f"{reason} Run legion collect {id} to finish cleanup.", file=sys.stderr, flush=True)
@@ -202,9 +196,9 @@ def _collect_exchange(home: Path, id: str, pid: int, placement: Placement, stop_
     return (row["exit_code"] or int(row["state"] == "failed")) if row is not None else 1
 
 
-def _wait_exchange(home: Path, id: str, pid: int, account: str, placement: Placement, stop: Event, launch_id: str, monotonic: Callable[[], float]) -> int:
+def _wait_exchange(home: Path, id: str, pid: int, account: str, placement: Placement, stop: Event, monotonic: Callable[[], float]) -> int:
     def stop_requested() -> bool:
-        return stop.is_set() or _stop_event.stop_raised(home, pid=pid, launch_id=launch_id)
+        return stop.is_set() or _stop_event.stop_raised(home, pid=pid)
 
     last_beat = datetime.now(UTC)
     deadline = monotonic() + SILENCE_SECONDS
@@ -236,7 +230,7 @@ def _wait_exchange(home: Path, id: str, pid: int, account: str, placement: Place
     with suppress(CollectError):
         if placement.stop() == "sealed":
             return _collect_exchange(home, id, pid, placement, lambda: True)
-    return _finish_exchange(home, id, pid, "stopped", f"{_stop_reason(home, launch_id)}. The member may still run on {placement.location}; legion collect {id} settles it.")
+    return _finish_exchange(home, id, pid, "stopped", f"{UPDATE_STOP}. The member may still run on {placement.location}; legion collect {id} settles it.")
 
 
 def silence_deadline(reply: str | None, last_counter: int, deadline: float, now: float) -> tuple[Literal["finished", "waiting", "lost"], int, float]:
@@ -293,7 +287,7 @@ def _settle(
                 checkout=checkout,
             )
         state = "stopped" if stopped or outcome.stopped else ("done" if outcome.succeeded else "failed")
-        cause = _stop_reason(home, launch["launch_id"]) if stopped else ("stop requested" if state == "stopped" else None)
+        cause = UPDATE_STOP if stopped else ("stop requested" if state == "stopped" else None)
         reason = ". ".join(part for part in (cause, quota) if part) or None
         return _journal.finish(
             home,

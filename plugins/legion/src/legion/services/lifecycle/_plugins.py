@@ -15,7 +15,8 @@ from legion.services.accounts._launchers import command_prefix
 from legion.services.lifecycle import _targets
 from legion.services.lifecycle._targets import LEGION_MARKETPLACE, LEGION_PLUGIN
 from legion.core._home import resolve_directory, same_path
-from legion.core._run import RunResult, display_command, run_command
+from legion.core._apply import Say
+from legion.core._run import CommandTimeoutError, display_command, run_command
 from legion.core._settings_models import (
     CatalogTool,
     JsonListing,
@@ -25,18 +26,27 @@ from legion.core._settings_models import (
 
 
 Copy = tuple[str, Path]
-Installation = tuple[Copy | None, list[list[str]]]
+
+
+@dataclass(frozen=True)
+class Installation:
+    existing_copy: Copy | None
+    commands: list[list[str]]
 
 
 class PluginError(ValueError):
     pass
 
 
-class PluginCommandError(PluginError):
-    def __init__(self, message: str, command: str, result: RunResult) -> None:
-        super().__init__(message)
-        self.command = command
-        self.result = result
+@dataclass(frozen=True)
+class UpdateTarget:
+    tool: str
+    name: str
+    say: Say
+
+    @property
+    def label(self) -> str:
+        return f"{self.tool} for {self.name}"
 
 
 @dataclass(frozen=True)
@@ -54,7 +64,7 @@ class Source:
         return cls(location, ref, explicit, checkout, _targets.plugin_digest(checkout / "plugins/legion") if checkout else None)
 
 
-def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bool = False, progress: Callable[[str], None] | None = None) -> str:
+def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bool = False, progress: Callable[[str], None] | None = None, *, quiet: bool = False) -> str:
     env = dict(os.environ)
     env[entry.config_env] = str(folder)
     if listing:
@@ -64,20 +74,39 @@ def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bo
     result = run_command(str(program), [*prefix, *arguments], env=env, cwd=Path(tempfile.gettempdir()), progress=progress)
     if result.exit_code:
         detail = result.error.strip() or result.output.strip()
+        if quiet:
+            if re.search(
+                r"(local (path|folder|directory|source|marketplace)|filesystem|directory source).{0,80}(not supported|unsupported|not allowed|not permitted|cannot|refus|rejected)",
+                " ".join(detail.split()),
+                re.IGNORECASE,
+            ):
+                raise PluginError("this tool does not support this local marketplace. Use its published source")
+            raise PluginError(f"the tool exited with code {result.exit_code}. Check that it works for this folder, then retry")
         message = f"{entry.command} {'listing ' if listing else ''}exited {result.exit_code}" + (f"\n{detail}" if detail else "")
-        raise PluginCommandError(message, display_command([str(program), *prefix, *arguments]), result)
+        raise PluginError(message)
     return result.output
 
 
-def _listing(entry: CatalogTool, folder: Path, kind: str) -> str:
+def _listing(entry: CatalogTool, folder: Path, kind: str, target: UpdateTarget | None) -> str:
     if not folder.is_dir():
         return ""
     arguments = entry.plugin.marketplace_list if kind == "marketplace" else entry.plugin.list_command
-    return _execute(entry, arguments, folder, listing=True)
+    if target is None:
+        return _execute(entry, arguments, folder, listing=True)
+    tool, name = target.tool, target.name
+    action = f"checking {tool} {kind}s for {name}"
+    target.say(f"Checking {tool} {kind}s for {name}...")
+    try:
+        return _execute(entry, arguments, folder, listing=True, quiet=True)
+    except CommandTimeoutError:
+        raise CommandTimeoutError(f"Update failed while {action} (timed out).") from None
+    except (PluginError, OSError) as error:
+        reason = error.strerror if isinstance(error, OSError) else str(error)
+        raise PluginError(f"{action}: {reason or 'could not start the tool'}") from None
 
 
-def _marketplace_item(entry: CatalogTool, folder: Path, name: str) -> dict[str, object]:
-    output = _listing(entry, folder, "marketplace")
+def _marketplace_item(entry: CatalogTool, folder: Path, name: str, target: UpdateTarget | None = None) -> dict[str, object]:
+    output = _listing(entry, folder, "marketplace", target)
     if not output:
         return {}
     try:
@@ -104,8 +133,8 @@ def _row_id(line: str) -> str | None:
     return None
 
 
-def _plugin_state(entry: CatalogTool, folder: Path, plugin_id: str) -> tuple[bool, bool, str | None]:
-    output = _listing(entry, folder, "plugin")
+def _plugin_state(entry: CatalogTool, folder: Path, plugin_id: str, target: UpdateTarget | None = None) -> tuple[bool, bool, str | None]:
+    output = _listing(entry, folder, "plugin", target)
     if not output:
         return False, False, None
     listing = entry.plugin.listing
@@ -191,7 +220,7 @@ def installation_steps(
     *,
     pin: PluginPin | None = None,
     updating: bool = False,
-    stable_version: Callable[[str], str] | None = None,
+    target: UpdateTarget | None = None,
 ) -> Installation:
     checkout = source.checkout
     plugin = _wiki_recipe(entry.plugin, pin) if pin else entry.plugin
@@ -202,8 +231,8 @@ def installation_steps(
     location = checkout.as_posix() if checkout else str(source.location)
     add = [word.replace("{source}", location).replace("{ref}", branch) for word in template]
 
-    item = _marketplace_item(entry, folder, marketplace)
-    listed, enabled, version = _plugin_state(entry, folder, plugin_id)
+    item = _marketplace_item(entry, folder, marketplace, target)
+    listed, enabled, version = _plugin_state(entry, folder, plugin_id, target)
     registered = bool(item)
     steps: list[list[str]] = []
     before = _targets.plugin_copy(folder, entry, version=version) if listed and not pin else None
@@ -217,7 +246,7 @@ def installation_steps(
     elif checkout:
         matching = local is not None and same_path(checkout, local)
         if matching and ready and before and _targets.plugin_digest(before[1]) == source.digest:
-            return before, [] if enabled else [plugin.install]
+            return Installation(before, [] if enabled else [plugin.install])
         steps.extend(_removal_steps(plugin, listed, registered))
         ready = registered = False
     elif (source.explicit or source.ref == "main") and registered and not _marketplace_matches(entry, folder, item, str(source.location), branch, marketplace):
@@ -226,19 +255,17 @@ def installation_steps(
 
     if ready and enabled and updating:
         remote = _marketplace_origin(entry, folder, item, marketplace)
-        if stable_version and before and remote and remote[1] == "stable" and before[0] == stable_version(remote[0]):
-            return before, []
         if local and not remote and before and _targets.plugin_digest(local / "plugins/legion") == _targets.plugin_digest(before[1]):
-            return before, []
-        return before, [args for args in (plugin.marketplace_update, plugin.update) if args]
+            return Installation(before, [])
+        return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args])
     if ready and enabled:
-        return before, []
+        return Installation(before, [])
     if not registered:
         steps.append(add)
     if plugin.marketplace_update and not checkout:
         steps.append(plugin.marketplace_update)
     steps.append(plugin.install)
-    return before, steps
+    return Installation(before, steps)
 
 
 def install(
@@ -251,12 +278,15 @@ def install(
     pin: PluginPin | None = None,
     updating: bool = False,
     prepared: Installation | None = None,
+    target: UpdateTarget | None = None,
 ) -> tuple[Copy | None, str]:
-    before, steps = prepared if prepared is not None else installation_steps(entry, folder, source, pin=pin, updating=updating)
-    if not steps:
+    prepared = prepared or installation_steps(entry, folder, source, pin=pin, updating=updating, target=target)
+    before = prepared.existing_copy
+    if not prepared.commands:
         label = pin.plugin_id if pin else f"legion {before[0]}" if before else None
         if label:
-            say(f"skip: {label} in {folder} (already done)")
+            if target is None:
+                say(f"skip: {label} in {folder} (already done)")
             return before, "already done"
 
     before_digest = None
@@ -264,16 +294,19 @@ def install(
         folder.mkdir(parents=True, exist_ok=True)
         if updating and before:
             before_digest = _targets.plugin_digest(before[1])
-    for arguments in steps:
-        run_step(entry, arguments, folder, dry_run, say)
+    for arguments in prepared.commands:
+        if target is None:
+            run_step(entry, arguments, folder, dry_run, say)
+        else:
+            _update_step(entry, arguments, folder, dry_run)
     if dry_run:
         return before, "previewed"
     if pin:
-        if not _marketplace_matches(entry, folder, _marketplace_item(entry, folder, pin.marketplace), pin.source, pin.tag, pin.marketplace):
+        if not _marketplace_matches(entry, folder, _marketplace_item(entry, folder, pin.marketplace, target), pin.source, pin.tag, pin.marketplace):
             raise PluginError(f"llm-wiki marketplace could not be verified at {pin.tag}")
         return None, "ready"
 
-    _, enabled, listed_version = _plugin_state(entry, folder, LEGION_PLUGIN)
+    _, enabled, listed_version = _plugin_state(entry, folder, LEGION_PLUGIN, target)
     after = _targets.plugin_copy(folder, entry, version=listed_version) if enabled else None
     if after is None:
         raise PluginError(f"{entry.id} legion copy is missing after {'update' if updating else 'install'}")
@@ -281,16 +314,33 @@ def install(
     if source.digest is not None and _targets.plugin_digest(root) != source.digest:
         raise PluginError(f"{entry.id} did not install the checkout contents in {folder}")
     if updating and before:
-        if before[0] != version:
-            say(f"legion {before[0]} -> {version}")
-            return after, f"{before[0]} -> {version}"
-        update_steps = [args for args in (entry.plugin.marketplace_update, entry.plugin.update) if args]
-        if steps == update_steps and before_digest == _targets.plugin_digest(root):
-            say(f"skip: legion {version} in {folder} (already done)")
-            return after, "already done"
+        return after, _update_result(entry, before, after, before_digest, prepared.commands, say)
     if entry.hooks.hint:
         say(entry.hooks.hint)
     return after, f"installed legion {version}"
+
+
+def _update_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bool) -> None:
+    if dry_run:
+        return
+    try:
+        _execute(entry, arguments, folder, quiet=True)
+    except CommandTimeoutError:
+        raise CommandTimeoutError("the tool timed out. Run legion update again") from None
+    except OSError as error:
+        raise PluginError(error.strerror or "could not start the tool") from None
+
+
+def _update_result(entry: CatalogTool, before: Copy, after: Copy, before_digest: str | None, steps: list[list[str]], say: Say) -> str:
+    version, root = after
+    if before[0] != version:
+        return f"{before[0]} -> {version}"
+    update_steps = [args for args in (entry.plugin.marketplace_update, entry.plugin.update) if args]
+    if steps == update_steps and before_digest == _targets.plugin_digest(root):
+        return "already done"
+    if entry.hooks.hint:
+        say(entry.hooks.hint)
+    return f"installed legion {version}"
 
 
 def _wiki_recipe(plugin: Plugin, pin: PluginPin) -> Plugin:

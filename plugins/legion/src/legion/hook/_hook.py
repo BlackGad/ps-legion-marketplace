@@ -1,5 +1,5 @@
 # The session-start hook: tells a new session whether it is a legion member or in an orchestrated repo.
-# Every session waits for it, so it uses only the standard library and the stdlib-only lease and update modules.
+# Every session waits for it, so it uses only the standard library and the stdlib-only launch and lease modules.
 
 import json
 import os
@@ -11,19 +11,14 @@ from pathlib import Path
 from typing import Optional, TextIO
 
 from legion.core._home import (
-    check_guardian_id,
     guardian_profile,
     find_repo_root,
     resolve_directory,
     same_path,
-    settings_path,
 )
 from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import LAUNCH_ID, PAIRING, read_guardian_launch
 from legion.core._lease_record import LeaseUnreadableError, read_lease
-from legion.core._plugin import PLUGIN_ROOT
-from legion.core._text import read_json
-from legion.services.installation import _update
 
 MEMBER = (
     "legion: you are a legion member. Load the legion-member skill to read your task from LEGION_TASK and follow it. "
@@ -85,14 +80,7 @@ def mode_text(folder: Path, environment: Mapping[str, str]) -> str:
     repo = find_repo_root(folder)
     if not (repo / ".legion" / "state" / "handoff.md").exists():
         return ""
-    lines = [ORCHESTRATED + lease_note(repo)]
-    try:
-        update = _update.get_update(PLUGIN_ROOT, Path(configured_home) if configured_home else None, cache_only=True)
-        if update is not None and update.newer:
-            lines.append(f'legion {update.available} is available (installed {update.installed}); say "update legion" to update.')
-    except Exception:
-        pass  # An update check failure keeps the mode guidance.
-    text = " ".join(lines) + "\n" + guardian_note(repo, configured_home, environment.get(LAUNCH_ID, ""), environment.get(PAIRING, ""))
+    text = ORCHESTRATED + lease_note(repo) + "\n" + guardian_note(repo, configured_home, environment.get(LAUNCH_ID, ""), environment.get(PAIRING, ""))
     hub = knowledge_hub(configured_home)
     return text if hub is None else f"{text}\n{hub_block(hub).text}"
 
@@ -109,20 +97,7 @@ def guardian_note(repo: Path, configured_home: str | None, launch_id: str, pairi
                     channel = f"Pairing channel {pairing}: run /telegram:access, then send the bot a message. Use legion-telegram to save the verified chat."
                 else:
                     channel = "Console only: no channel connected."
-                note = f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
-                if launch.channel:
-                    try:
-                        path = settings_path(home)
-                        if path.stat().st_size <= 1024 * 1024:
-                            rows = read_json(path).get("channels")
-                            if isinstance(rows, list):
-                                row = next((row for row in rows if isinstance(row, dict) and row.get("id") == launch.channel), {})
-                                if row.get("greet") is True and row.get("guardian") == launch.guardian:
-                                    check_guardian_id(launch.channel)
-                                    note += f"\nOwed greeting on channel {launch.channel}: after legion lease take, greet in that chat in your voice, then run legion channel greeted {launch.channel}."
-                    except (OSError, RuntimeError, TypeError, ValueError):
-                        pass  # Keep launch identity when settings cannot be read.
-                return note
+                return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
         except (OSError, RuntimeError, ValueError):
             pass  # Keep the mode guidance if the home or Guardian path is unavailable.
     return NO_GUARDIAN

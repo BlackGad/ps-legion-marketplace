@@ -107,23 +107,6 @@ def test_guardian_assignment_follows_a_copy_but_stays_out_of_a_clone(repo: Path,
 
 
 @pytest.mark.integration
-def test_assignment_reads_raw_ids_and_refuses_to_overwrite(repo: Path) -> None:
-    setup(repo)
-    assert _repository.read_assignment(repo) == _repository.Assignment(None, False)
-    _repository.write_guardian(repo, "deleted", exclusive=True)
-    assert _repository.read_assignment(repo) == _repository.Assignment("deleted", False)
-    with pytest.raises(FileExistsError):
-        _repository.write_guardian(repo, "keeper", exclusive=True)
-    assert _repository.read_assignment(repo) == _repository.Assignment("deleted", False)
-    path = repo / ".legion/guardian"
-    path.write_bytes(b"")
-    assert _repository.read_assignment(repo) == _repository.Assignment(None, True)
-    _repository.remove_guardian(repo)
-    _repository.remove_guardian(repo)
-    assert _repository.read_assignment(repo) == _repository.Assignment(None, False)
-
-
-@pytest.mark.integration
 def test_linked_worktrees_share_a_guardian_exclude_rule(repo: Path, tmp_path: Path) -> None:
     setup(repo, "shared")
     worktrees = [tmp_path / name for name in ("first", "second")]

@@ -30,7 +30,7 @@ from ssh_fake import Workers
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._stop_event import stop_marker, stop_path
+from legion.core._stop_event import stop_path
 from legion.services.dispatch import (
     DispatchError,
     Receipt,
@@ -1104,13 +1104,13 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
     with monkeypatch.context() as changed:
         changed.setenv("LEGION_ROLE", "member")
         dispatch.refuse("member", "member")
-    marker = stop_marker(dispatch.home, dispatch.launch)
+    marker = stop_path(dispatch.home)
     invalid_repo = dispatch.repo / "missing"
     log = dispatch.temp / "existing.md.log"
     with dispatch.connect() as connection:
         dispatch.refuse("thread", "lease", thread="other-thread", connection=connection)
         marker.touch()
-        dispatch.refuse("stop", "stop", connection=connection)
+        dispatch.refuse("stop", "an update is running", connection=connection)
         marker.unlink()
         dispatch.refuse("main", "builds run in a linked worktree", worktree=dispatch.repo, connection=connection)
         dispatch.refuse("non-git", f"{invalid_repo} is not a Git repository", repo=str(invalid_repo), connection=connection)
@@ -1229,7 +1229,7 @@ def collect_when_sealed(dispatch: DispatchBench, id: str) -> str:
             time.sleep(0.1)
 
 
-@pytest.mark.parametrize("kind", ["transfer", "update", "lost"])
+@pytest.mark.parametrize("kind", ["update", "lost"])
 def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench, kind: str) -> None:
     (dispatch.temp / "hold").touch()
     if kind == "lost":
@@ -1262,7 +1262,7 @@ def test_running_dispatch_stops_or_retires_its_worktree(dispatch: DispatchBench,
         dispatch.start("again")
         assert dispatch.wait("again").returncode == 0
     else:
-        marker = stop_marker(dispatch.home, dispatch.launch) if kind == "transfer" else stop_path(dispatch.home)
+        marker = stop_path(dispatch.home)
         marker.touch()
         try:
             result = dispatch.wait("first")
@@ -1311,8 +1311,8 @@ def test_runner_rechecks_its_reservation(
         Path(settings["agents"][0]["command"]).unlink()
         expected = "could not prepare the member"
     else:
-        stop_marker(dispatch.home, dispatch.launch).touch()
-        expected = "stopped for a Guardian transfer"
+        stop_path(dispatch.home).touch()
+        expected = "stopped for an update"
     invoke(dispatch.cli("_dispatch-run", "first"))
     result = dispatch.wait("first")
     assert result.returncode == (3 if failure == "before-start stop" else 1)
@@ -1450,7 +1450,6 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
         ("contained", "Remove securityLevel from project.json"),
         ("lease", "dispatch requires the overseer lease"),
         ("update", "an update is running; try again after it"),
-        ("transfer", "this Guardian launch is stopping"),
         ("resume", "cannot resume earlier"),
     ],
 )
@@ -1461,8 +1460,6 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         project.write_text('{"schemaVersion":1,"securityLevel":"contained"}', encoding="utf-8")
     elif case == "update":
         stop_path(dispatch.home).touch()
-    elif case == "transfer":
-        stop_marker(dispatch.home, dispatch.launch).touch()
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one", resume="earlier" if case == "resume" else None))
     with pytest.raises(DispatchError, match=reason):
         start(dispatch.home, request, codex_thread="other" if case == "lease" else SESSION)

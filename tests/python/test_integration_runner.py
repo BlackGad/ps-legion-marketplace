@@ -154,10 +154,22 @@ def test_wait_tool_version_waits_for_the_handover_to_clear_stop(tmp_path: Path, 
     stop.touch()
     instance.tool_version = Mock(return_value="1.2.4")
     instance.legion_executable = Mock(return_value=executable)
-    monkeypatch.setattr(runner.time, "sleep", lambda _seconds: stop.unlink())
+    log = instance.home / ".legion/temp/uv-tool.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("Installing Legion 1.2.4...\n", encoding="utf-8")
+    pauses: list[float] = []
 
-    instance.wait_tool_version("1.2.4")
+    def advance(seconds: float) -> None:
+        pauses.append(seconds)
+        if stop.exists():
+            stop.unlink()
+        else:
+            log.write_text("Installing Legion 1.2.4...\nLegion updated.\n", encoding="utf-8")
 
+    monkeypatch.setattr(runner.time, "sleep", advance)
+    instance.wait_tool_version("1.2.4", handover=True)
+
+    assert len(pauses) == 2
     assert not stop.exists()
 
 
@@ -229,7 +241,6 @@ def test_steps_keep_first_repeat_order(tmp_path: Path) -> None:
         "repo-private",
         "repo-shared",
         "channel",
-        "guardian-transfer-check",
         "foundry-launch",
         "no-pwsh",
         "uninstall",
@@ -271,22 +282,31 @@ def test_knowledge_setup_restores_checkout_after_uninstall(tmp_path: Path, step:
     getattr(instance, f"knowledge_{step}")(False)
 
 
-def test_update_first_reinstalls_a_tool_then_repeat_is_stable(tmp_path: Path) -> None:
+@pytest.mark.parametrize("refused", [False, True])
+def test_update_first_reinstalls_a_tool_then_repeat_is_stable(tmp_path: Path, refused: bool) -> None:
     instance = make_runner(tmp_path)
     expected = json.loads((instance.checkout / "plugins/legion/plugin.json").read_text(encoding="utf-8"))["version"]
     calls = []
     owner_calls = []
     instance.active = lambda: ["codex"]
     instance.targets["codex"] = (str(instance.checkout), "release")
+    if refused:
+        instance.not_tested["claude"] = "claude refuses a local marketplace folder"
     instance.cli = lambda tool, args, _folder=None: calls.append((tool, tuple(args))) or ""
     instance.listing = lambda *_args, **_kwargs: False
-    repeat_output = f"Checking installed tools for changes...\nchecked: codex plugin marketplace list --json\n{runner.UPDATE_NO_CHANGES}"
+    repeat_output = f"Checking the update source...\nChecking Codex marketplaces...\n{runner.UPDATE_NO_CHANGES}"
 
     def legion(*args: str, **kwargs: bool) -> str:
         calls.append((args, kwargs))
         owner_calls.append(args)
+        if refused:
+            output = f"Installing the Codex plugin for {instance.folder('codex')}...\n" if len(owner_calls) == 1 else ""
+            raise RuntimeError(
+                f"legion exited 1\n{output}Claude (stock) failed: this tool does not support this local marketplace. Use its published source.\n"
+                "Update incomplete. Earlier steps may have succeeded. Run legion update again."
+            )
         if len(owner_calls) == 1:
-            return f"Update legion for codex\nResults:\ncodex  {instance.folder('codex')}  installed legion {expected}"
+            return f"Installing the Codex plugin for {instance.folder('codex')}...\nLegion updated."
         return repeat_output
 
     instance.legion = legion
@@ -297,11 +317,11 @@ def test_update_first_reinstalls_a_tool_then_repeat_is_stable(tmp_path: Path) ->
     instance.update(False)
     instance.update(True)
     assert calls[:2] == [("codex", tuple(instance.catalog["codex"]["plugin"][name])) for name in ("uninstall", "marketplaceRemove")]
-    assert calls[2:] == [(("update", "--source", str(instance.checkout), "--yes"), {"owner": True}), (("update", "--yes"), {"owner": True})]
+    assert calls[2:] == [(("update", "--source", str(instance.checkout), "--yes"), {"owner": True})] * 2
     assert instance.home_snapshot.call_args_list == [call(update=True), call(update=True)]
     assert instance.check_tool.call_args_list == [call(expected), call(expected)]
-    instance.legion = Mock(return_value=f"Update plan:\n{repeat_output}")
-    with pytest.raises(AssertionError, match="Update plan:"):
+    instance.legion = Mock(return_value=f"Planned changes\n{repeat_output}")
+    with pytest.raises(AssertionError, match="Planned changes"):
         instance.update(True)
 
 
@@ -312,14 +332,14 @@ def test_update_rejects_a_release_instead_of_the_checkout(tmp_path: Path) -> Non
     instance.targets["codex"] = (str(instance.checkout), "release")
     instance.cli = lambda *_args, **_kwargs: ""
     instance.listing = lambda *_args, **_kwargs: False
-    instance.legion = lambda *_args, **_kwargs: f"Update legion for codex\nResults:\ncodex  {instance.folder('codex')}  installed legion {expected}"
+    instance.legion = lambda *_args, **_kwargs: f"Installing the Codex plugin for {instance.folder('codex')}...\nLegion updated."
     instance.version = lambda _tool, _folder: expected
     instance.installed_source_matches = lambda _tool, _folder: False
     with pytest.raises(AssertionError, match="update did not keep the PR checkout source"):
         instance.update(False)
 
 
-def test_published_source_repeat_uses_documented_owner_command(tmp_path: Path) -> None:
+def test_published_source_repeat_keeps_the_selected_source_and_ref(tmp_path: Path) -> None:
     instance = make_runner(tmp_path)
     expected = json.loads((instance.checkout / "plugins/legion/plugin.json").read_text(encoding="utf-8"))["version"]
     instance.active = lambda: ["claude"]
@@ -329,11 +349,7 @@ def test_published_source_repeat_uses_documented_owner_command(tmp_path: Path) -
     calls = []
     instance.legion = lambda *args, **kwargs: (
         calls.append((args, kwargs))
-        or (
-            f"Update legion for claude\nResults:\nclaude  {instance.folder('claude')}  installed legion {expected}"
-            if len(calls) == 1
-            else f"Update legion for claude\nskip: legion {expected} (already done)"
-        )
+        or (f"Installing the Claude plugin for {instance.folder('claude')}...\nLegion updated." if len(calls) == 1 else f"Checking Claude marketplaces...\n{runner.UPDATE_NO_CHANGES}")
     )
     instance.version = lambda _tool, _folder: expected
     instance.installed_source_matches = lambda _tool, _folder: True
@@ -341,7 +357,7 @@ def test_published_source_repeat_uses_documented_owner_command(tmp_path: Path) -
     instance.check_tool = Mock()
     instance.update(False)
     instance.update(True)
-    assert calls == [(("update", "--source", runner.MARKETPLACE, "--ref", "main", "--yes"), {"owner": True}), (("update", "--yes"), {"owner": True})]
+    assert calls == [(("update", "--source", runner.MARKETPLACE, "--ref", "main", "--yes"), {"owner": True})] * 2
     assert instance.cli.call_args_list == [call("claude", instance.catalog["claude"]["plugin"][name]) for name in ("uninstall", "marketplaceRemove")]
     assert instance.home_snapshot.call_args_list == [call(update=True), call(update=True)]
     assert instance.check_tool.call_args_list == [call(expected), call(expected)]
@@ -385,7 +401,8 @@ def test_update_uv_tool_repeats_on_the_upgraded_fixture_then_purges(tmp_path: Pa
         child.cli = Mock()
         child.version = Mock(side_effect=[current] * len(runner.TOOLS) + [candidate] * len(runner.TOOLS))
         child.stage_candidate = Mock(return_value=candidate)
-        child.legion = Mock(side_effect=[f"legion {current} -> {candidate}", json.dumps(status), f"skip: legion command {candidate} (already done)", "removed"])
+        update_result = "Legion command replacement scheduled. Check the log before restarting." if runner.WINDOWS else "Legion updated."
+        child.legion = Mock(side_effect=[update_result, json.dumps(status), runner.UPDATE_NO_CHANGES, "removed"])
         child.uv_tool_snapshot = Mock(return_value={"state": "candidate"})
         child.check_tool = Mock()
         child.wait_tool_version = Mock()
@@ -423,7 +440,7 @@ def test_update_uv_tool_repeats_on_the_upgraded_fixture_then_purges(tmp_path: Pa
     assert child.version.call_args_list == [call(tool, child.folder(tool)) for tool in runner.TOOLS] * 2
     child.stage_candidate.assert_called_once_with(release, current, initial_pin)
     assert child.check_tool.call_args_list == [call(current), call(candidate)]
-    child.wait_tool_version.assert_called_once_with(candidate)
+    child.wait_tool_version.assert_called_once_with(candidate, handover=runner.WINDOWS)
     assert child.installed_click.call_count == 2
     update = call("update", "--yes", owner=True)
     assert child.legion.call_args_list == [update, call("status", "--json", owner=True), update, call("uninstall", "--purge", "--yes", owner=True)]

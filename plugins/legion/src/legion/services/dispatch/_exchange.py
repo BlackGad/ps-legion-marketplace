@@ -223,7 +223,6 @@ class AttachmentTransferStoppedError(_attachments.AttachmentError):
 
 def send_archive(
     home: Path,
-    launch_id: str,
     command: list[str],
     source: IO[bytes],
     *,
@@ -233,7 +232,7 @@ def send_archive(
     finish_seconds: float = 900,
     explain: Callable[[int, bytes], str | None] | None = None,
 ) -> float:
-    if _stop_event.stop_raised(home, launch_id=launch_id):
+    if _stop_event.stop_raised(home):
         raise AttachmentTransferStoppedError
     size = os.fstat(source.fileno()).st_size
     print(f"Sending {label}...", file=sys.stderr, flush=True)
@@ -255,7 +254,7 @@ def send_archive(
                 report_at = now + _attachments.PROGRESS_SECONDS
                 offset = 0
                 while True:
-                    if _stop_event.stop_raised(home, launch_id=launch_id):
+                    if _stop_event.stop_raised(home):
                         raise AttachmentTransferStoppedError
                     remaining = deadline - time.monotonic()
                     try:
@@ -288,7 +287,7 @@ def send_archive(
                         process.wait(timeout=_stop_event.CHECK_SECONDS)
     except OSError:
         raise _attachments.AttachmentError(DELIVERY_FAILED) from None
-    if _stop_event.stop_raised(home, launch_id=launch_id):
+    if _stop_event.stop_raised(home):
         raise AttachmentTransferStoppedError
     if code:
         raise _attachments.AttachmentError(f"Could not send {label}" + (f": {reason}." if reason else "."))

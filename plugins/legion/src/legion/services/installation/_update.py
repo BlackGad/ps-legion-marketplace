@@ -1,4 +1,4 @@
-# Shared by the command and session-start hook; cached checks use only the standard library.
+# Check the stable release and cache the result of the manual check.
 import contextlib
 import json
 import os
@@ -16,8 +16,7 @@ from legion.core._home import legion_home, update_cache_path
 SOURCE = "BlackGad/ps-legion-marketplace"
 MANIFEST_URL = f"https://raw.githubusercontent.com/{SOURCE}/stable/plugins/legion/plugin.json"
 CHECK_SECONDS = 3
-FAILURE = "legion: update check failed; could not read the installed or GitHub plugin manifest."
-UPDATE_COMMAND = "legion update"
+FAILURE = "Update check failed. Could not read the installed or GitHub plugin manifest."
 _VERSION = re.compile(r"([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?")
 
 
@@ -92,8 +91,8 @@ def _manifest_version(text: str) -> str:
 
 
 def _download(deadline: float) -> str:
-    # A socket timeout does not bound DNS, redirects or a trickling body. A daemon worker also
-    # lets the process exit at the deadline; neither interpreter shutdown nor a hook waits for it.
+    # A socket timeout does not bound DNS, redirects or a trickling body.
+    # The daemon worker lets the CLI exit at the deadline even if the request stalls.
     downloaded: list[str] = []
 
     def fetch() -> None:
@@ -113,7 +112,7 @@ def _download(deadline: float) -> str:
     return downloaded[0]
 
 
-def get_update(plugin_root: Path, home: Optional[Path] = None, *, force: bool = False, cache_only: bool = False) -> Optional[Update]:
+def get_update(plugin_root: Path, home: Optional[Path] = None, *, force: bool = False) -> Optional[Update]:
     deadline = time.monotonic() + CHECK_SECONDS
     try:
         installed = _manifest_version((plugin_root / "plugin.json").read_text(encoding="utf-8-sig"))
@@ -128,8 +127,6 @@ def get_update(plugin_root: Path, home: Optional[Path] = None, *, force: bool = 
             except (OSError, ValueError, TypeError):
                 pass
         if cached is None:
-            if cache_only:
-                return None
             checked_at = datetime.now(UTC)
             try:
                 cached = UpdateCache(SOURCE, checked_at, _manifest_version(_download(deadline)), False)
@@ -140,25 +137,10 @@ def get_update(plugin_root: Path, home: Optional[Path] = None, *, force: bool = 
             raise OSError("Marketplace check failed")
         return Update(installed, cached.available, compare_versions(cached.available, installed) > 0)
     except (OSError, ValueError, TypeError):
-        if force:
-            raise
         return None
 
 
-# Publish the whole record at once, so a session that reads the cache never sees a partial one.
-# A cache that cannot be saved must not prevent checks or session starts, nor change their result.
+# Publish the whole record at once. A failed cache write does not change the check result.
 def _save_cache(path: Path, cached: UpdateCache) -> None:
     with contextlib.suppress(OSError):
         atomic_write_bytes(path, cached.to_json().replace("\n", os.linesep).encode("utf-8"), keep_mode=False)
-
-
-def check_lines(plugin_root: Path, home: Optional[Path] = None, *, force: bool = False) -> list[str]:
-    try:
-        result = get_update(plugin_root, home, force=force)
-        if result is None:
-            return [FAILURE]  # Any failure without --force; only the session-start hook stays silent about it.
-        if not result.newer:
-            return [f"legion {result.installed} is up to date."]
-        return [f"legion installed: {result.installed}", f"legion available: {result.available}", UPDATE_COMMAND]
-    except (OSError, ValueError, TypeError):
-        return [FAILURE]

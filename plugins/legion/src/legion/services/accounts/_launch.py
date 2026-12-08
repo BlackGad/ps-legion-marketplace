@@ -44,7 +44,6 @@ def _foreground() -> bool:
 
 
 READER_SECONDS = 5
-TRANSFER_STOP = "legion: stopped for a Guardian transfer; it continues from the handoff where it wakes"
 UPDATE_STOP = "legion: stopped for an update; continue from the handoff afterwards"
 
 
@@ -218,7 +217,7 @@ def run_account_result(
         with stop_lock:
             if stop_reason is not None:
                 return
-            stop_reason = TRANSFER_STOP if _stop_event.stop_requested(home, launch_id) else UPDATE_STOP
+            stop_reason = UPDATE_STOP
         _end_child(identity, stop_reason)
 
     def stop_after_start() -> None:
@@ -226,14 +225,14 @@ def run_account_result(
         stop()
 
     def stop_before_start() -> bool:
-        if _stop_event.stop_raised(home, pid=os.getpid(), launch_id=launch_id):
+        if _stop_event.stop_raised(home, pid=os.getpid()):
             stop()
             return True
         return False
 
     tracking = nullcontext() if guardian else _stop_event.registered(home, account=registration, launch_id="" if member else launch_id)
     try:
-        with tracking, _stop_event.watching(home, stop_after_start, wait_for_stop=True, launch_id=launch_id):
+        with tracking, _stop_event.watching(home, stop_after_start, wait_for_stop=True):
             try:
                 if command.provider_file:
                     write_provider(*command.provider_file)

@@ -28,6 +28,4 @@ The owner can also run `legion` directly. Follow the [shared launcher guide](../
 
 The new session follows the [takeover steps](takeover.md) and confirms takeover through the channel skill. A failed launch leaves accurate handoff evidence. The old session must reacquire the lease before resuming oversight.
 
-For an approved Guardian move or give, use the [transfer sequence](transfer.md#check-and-dispatch). Announce on the console after the ready check. The conductor sends the approved farewells and the result through the verified bindings. The freshly woken overseer takes the lease, reads the handoff and report, and greets only where the session hook names an owed greeting.
-
 Before every owner question after taking the lease, write the exact decision needed to handoff. Pre-lease questions write nothing. Ask real design, scope, API, budget or tool choices. Recommend first and explain tradeoffs briefly. Ask as the [console and channels rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.

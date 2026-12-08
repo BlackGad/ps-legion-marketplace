@@ -180,13 +180,12 @@ def test_committed_schemas_match_generated_output() -> None:
     assert {f"{name}.schema.json" for name in strategy} <= set(committed)
 
 
-def test_channel_greet_is_optional_and_requires_a_boolean() -> None:
+def test_channel_rejects_unknown_settings() -> None:
     row = {"id": "chat", "kind": "telegram", "target": "1", "guardian": "keeper"}
-    assert "greet" not in Channel.model_validate(row).model_dump(exclude_none=True)
-    assert Channel.model_validate(row | {"greet": True}).greet is True
-    for invalid in ("yes", 1, None):
-        with pytest.raises(ValidationError, match="greet"):
-            Channel.model_validate(row | {"greet": invalid})
+    assert Channel.model_validate(row).id == "chat"
+    with pytest.raises(ValidationError) as error:
+        Channel.model_validate(row | {"unknown": True})
+    assert problems(error) == ["unknown: Extra inputs are not permitted"]
 
 
 def test_agent_command_is_a_non_empty_text_and_stays_in_field_order() -> None:

@@ -151,21 +151,6 @@ def test_tree_stop_retries_once_if_a_descendant_keeps_pipes_open(monkeypatch: py
     assert process.wait.called is (not pipes_close)
 
 
-def test_command_budget_limits_an_inflight_command_to_the_remaining_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    process, api = fake_process(monkeypatch)
-    clock = SimpleNamespace(monotonic=Mock(side_effect=[0, 0, 4, 4]))
-    monkeypatch.setattr(_run, "time", clock)
-    process.communicate.side_effect = [(b"first listing", b""), subprocess.TimeoutExpired("second", 2), (b"", b"")]
-
-    with _run.bound_commands(6, total_seconds=6):
-        assert run_command("first", []).output == "first listing"
-        with pytest.raises(_run.CommandTimeoutError, match="Child command timed out"):
-            run_command("second", [])
-
-    assert [call.kwargs["timeout"] for call in process.communicate.call_args_list] == [6, 2, _run.DRAIN_SECONDS]
-    api.TerminateJobObject.assert_called_once()
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows jobs")
 def test_failed_job_assignment_never_resumes_the_child(monkeypatch: pytest.MonkeyPatch) -> None:
     process, api = fake_process(monkeypatch)

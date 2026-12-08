@@ -235,7 +235,6 @@ class Channel(SettingsModel):
     kind: Name
     target: Text
     guardian: Name
-    greet: Optional[bool] = None
 
 
 class PersonalisationSettings(SettingsModel):

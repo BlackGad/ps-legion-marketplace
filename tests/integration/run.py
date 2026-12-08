@@ -40,7 +40,7 @@ ENDPOINT = "https://example-resource.cognitiveservices.azure.com"
 WINDOWS = sys.platform == "win32"
 CODEX_PROBE_SECONDS = 120
 INSTALLATION_NO_CHANGES = "Nothing to do. Legion is already installed for the available targets."
-UPDATE_NO_CHANGES = "Nothing to do. Legion is already up to date."
+UPDATE_NO_CHANGES = "Legion is already up to date."
 
 
 @dataclass
@@ -685,32 +685,32 @@ class Runner:
             require(not self.listing(target, self.folder(target)), f"{target} remains installed before update")
             self.state["update_target"] = target
         target = self.state["update_target"]
-        if repeat:
-            output = self.legion("update", "--yes", owner=True)
-        else:
-            source, ref = self.targets[target]
-            arguments = ["update", "--source", source]
-            if ref == "main":
-                arguments += ["--ref", "main"]
-            try:
-                output = self.legion(*arguments, "--yes", owner=True)
-            except RuntimeError as error:
-                output = str(error)
-                refused = self.local_source_refusals(output)
-                if not refused or refused - self.not_tested.keys():
-                    raise
+        source, ref = self.targets[target]
+        arguments = ["update", "--source", source]
+        if ref == "main":
+            arguments += ["--ref", "main"]
+        refused = False
+        incomplete = "Update incomplete. Earlier steps may have succeeded. Run legion update again."
+        try:
+            output = self.legion(*arguments, "--yes", owner=True)
+        except RuntimeError as error:
+            output = str(error)
+            failures = [line for line in output.splitlines() if " failed: " in line]
+            if not failures or any("this tool does not support this local marketplace" not in line or line.split()[0].lower() not in self.not_tested for line in failures):
+                raise
+            refused = True
+        result = output.rsplit("\n", 1)[-1]
         if not repeat:
-            restored = rf"^{re.escape(target)}\s+{re.escape(str(self.folder(target)))}\s+installed legion {re.escape(expected)}$"
-            require(re.search(restored, output, re.MULTILINE) is not None, output)
-        elif all(self.targets[tool][1] != "main" for tool in active):
-            lines = output.splitlines()
-            require(lines[-1:] == [UPDATE_NO_CHANGES], output)
-            require(all(line == "Checking installed tools for changes..." or line.startswith("checked: ") for line in lines[:-1]), output)
+            contains(output, f"Installing the {target.capitalize()} plugin for {self.folder(target)}")
+            if result.startswith("Legion command replacement scheduled. Check "):
+                self.wait_tool_version(expected, handover=True)
+            else:
+                require(result == (incomplete if refused else "Legion updated."), output)
         else:
-            contains(output, "already done")
+            require(result == (incomplete if refused else UPDATE_NO_CHANGES), output)
+            if not refused and all(self.targets[tool][1] != "main" for tool in active):
+                require("Planned changes" not in output, output)
         for tool in active:
-            if not repeat:
-                contains(output, f"Update legion for {tool}")
             require(self.version(tool, self.folder(tool)) == expected, f"{tool} version changed away from the checkout")
             require(self.installed_source_matches(tool, self.folder(tool)), f"{tool} update did not keep the PR checkout source")
         if repeat:
@@ -744,11 +744,19 @@ class Runner:
         python = self.tool_dir / ("legion/Scripts/python.exe" if WINDOWS else "legion/bin/python")
         return self.run([str(python), "-I", "-c", "from importlib.metadata import version; print(version('click'))"])
 
-    def wait_tool_version(self, version: str) -> None:
+    def wait_tool_version(self, version: str, *, handover: bool = False) -> None:
         deadline = time.monotonic() + 90
         stop = self.home / ".legion/run/stop"
         receipt = self.tool_dir / "legion/uv-receipt.toml"
-        while stop.exists() or self.tool_version() != version or not self.legion_executable().is_file() or not receipt.is_file():
+        log = self.home / ".legion/temp/uv-tool.log"
+        while True:
+            complete = True
+            if handover:
+                lines = log.read_text(encoding="utf-8").splitlines()
+                require(not any(line.startswith("legion handover failed:") for line in lines), f"check the update result in {log}")
+                complete = lines[-1:] == ["Legion updated."]
+            if complete and not stop.exists() and self.tool_version() == version and self.legion_executable().is_file() and receipt.is_file():
+                return
             require(time.monotonic() < deadline, f"the detached uv install did not complete for legion {version}")
             time.sleep(0.5)
 
@@ -794,10 +802,13 @@ class Runner:
         updated_pin = upgrade.click_pin()
         require(updated_pin != pin, f"candidate {version} still locks Click {pin}")
         output = upgrade.legion("update", "--yes", owner=True)
-        contains(output, f"legion {current} -> {version}")
+        if WINDOWS:
+            require(output.splitlines()[-1].startswith("Legion command replacement scheduled. Check "), output)
+        else:
+            require(output.splitlines()[-1:] == ["Legion updated."], output)
         for tool in TOOLS:
             require(upgrade.version(tool, upgrade.folder(tool)) == version, f"{tool} did not update to {version}")
-        upgrade.wait_tool_version(version)
+        upgrade.wait_tool_version(version, handover=WINDOWS)
         upgrade.check_tool(version)
         require(upgrade.installed_click() == updated_pin, f"legion {version} did not install Click {updated_pin}")
         status = json.loads(upgrade.legion("status", "--json", owner=True))
@@ -854,7 +865,7 @@ asyncio.run(main())
     def repeat_uv_update_and_purge(self, version: str) -> None:
         before = self.uv_tool_snapshot()
         output = self.legion("update", "--yes", owner=True)
-        contains(output, f"skip: legion command {version} (already done)")
+        require(output.splitlines()[-1:] == [UPDATE_NO_CHANGES], output)
         unchanged(before, self.uv_tool_snapshot())
         require(not (self.home / ".legion/run/stop").exists(), "the repeat started a detached replacement")
 
@@ -1006,31 +1017,6 @@ asyncio.run(main())
             lines.append(removed)
         require("ci-bot" not in [channel["id"] for channel in self.settings().get("channels", [])], "ci-bot binding remains")
         return "\n".join(lines)
-
-    def guardian_transfer_check(self, repeat: bool) -> str:
-        source, destination = (self.work / name for name in ("transfer-source", "transfer-destination"))
-        if not repeat:
-            for repo in (source, destination):
-                self.new_repo(repo.name)
-                self.legion("repository", "setup", "--repo", str(repo), owner=True)
-            (source / ".legion/guardian").write_text("ci-guardian\n", encoding="utf-8")
-        with tempfile.TemporaryDirectory(prefix="transfer-home-", dir=self.work) as folder:
-            home = Path(folder)
-            legion = home / ".legion"
-            profile = legion / "guardians/ci-guardian/profile.md"
-            profile.parent.mkdir(parents=True)
-            profile.write_text("# CI Guardian\n", encoding="utf-8")
-            (legion / "configuration").mkdir()
-            (legion / "configuration/personalisation.json").write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": []}), encoding="utf-8")
-            (legion / "run").mkdir()
-            runtime = [r"\.legion/run/guardians\.lock"]
-            before = snapshot(source), snapshot(destination), snapshot(home, runtime)
-            output = self.legion("--home", str(home), "guardian", "transfer", "ci-guardian", "--from", str(source), "--to", str(destination), "--check", owner=True)
-            require(output.startswith("ready: ci-guardian "), f"move check did not report ready: {output}")
-            after = snapshot(source), snapshot(destination), snapshot(home, runtime)
-            for original, observed in zip(before, after, strict=True):
-                unchanged(original, observed)
-            return output
 
     @contextmanager
     def fake_az(self):
@@ -1376,7 +1362,6 @@ asyncio.run(main())
             ("repo-private", lambda repeat: self.repository("private", repeat)),
             ("repo-shared", lambda repeat: self.repository("shared", repeat)),
             ("channel", self.channel),
-            ("guardian-transfer-check", self.guardian_transfer_check),
             ("foundry-launch", self.foundry),
             ("no-pwsh", self.no_pwsh),
             ("uninstall", self.uninstall),
