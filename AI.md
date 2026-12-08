@@ -80,6 +80,8 @@ A limit snapshot has `state` (`current` or `unknown`), `observed_at` (check time
 | `legion dismiss [--yes]` | Removes orchestration from the current repository. If a lease exists, dismissal requires its holder. Private state history is removed with the repository's orchestration files. |
 | `legion tool install --tool <id> [--method <winget-msi-or-zip>] [--yes]` | Shows the tool install plan. `--yes` applies it. The method override is Windows only. |
 
+With knowledge enabled, update reports a planning failure for each host account whose tool is absent from the selected catalog and continues independent checks. The CLI also reports unexpected update errors in the final result.
+
 ## MCP tools
 
 | Tool | Inputs | Result |

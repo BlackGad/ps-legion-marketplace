@@ -712,7 +712,14 @@ def _knowledge_steps(changes: Plan, home: Path, entries: list[CatalogTool], agen
     by_tool = {entry.id: entry for entry in entries}
     seen: set[tuple[str, str]] = set()
     for agent in (agent for agent in agents if _targets.is_host_account(agent)):
-        entry = by_tool[agent.tool]
+        entry = by_tool.get(agent.tool)
+        if entry is None:
+            if updating:
+                target = f"{agent.id} knowledge"
+                reason = f"The selected catalog does not list {agent.tool}."
+                click.echo(f"{target} check failed. {reason}")
+                changes.failures.append(Failure(target, reason))
+            continue
         folder = _targets.account_folder(home, agent)
         key = agent.tool, _targets.folder_key(folder)
         if key not in seen and not _targets.is_default_folder(home, entry, folder):

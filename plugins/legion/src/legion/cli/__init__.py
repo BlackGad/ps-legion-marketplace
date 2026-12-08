@@ -272,6 +272,11 @@ def _run_lifecycle(
             message = f"Update failed. {message}"
         click.echo(message, err=True)
         context.exit(1)
+    except Exception as error:
+        if intent != "update":
+            raise
+        click.echo(f"Update failed. Unexpected error ({type(error).__name__}).", err=True)
+        context.exit(1)
     context.exit(code)
 
 

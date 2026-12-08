@@ -85,6 +85,8 @@ Run `legion add <tool> [--id <id>]` to create an account in `~/.legion/agents/<i
 
 Run `legion update --check` to compare the installed version with the published release on the `stable` branch. `--force` refreshes the result in `~/.legion/temp/update.json` and reports check failures. The check leaves the installation untouched. An update follows the registered track unless you select a different one.
 
+With knowledge enabled, update reports accounts whose tools are absent from the selected catalog and continues checking the other targets. A preview with any failed checks exits with an error.
+
 ### Tools catalog
 
 Three files describe the tools legion knows:

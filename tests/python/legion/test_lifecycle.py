@@ -245,6 +245,41 @@ def test_update_displays_the_id_of_a_custom_catalog_tool(lifecycle: Lifecycle) -
     ordered(output, "Checking custom marketplaces", "Checking custom plugins", "Preview complete. Nothing changed.")
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_reports_an_account_missing_from_the_selected_catalog(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = lifecycle.source / "plugins/legion/tools.json"
+    catalog = read_json(path)
+    assert catalog["wiki"]
+    catalog["tools"] = [tool for tool in catalog["tools"] if tool["id"] != "codex"]
+    path.write_text(json.dumps(catalog), encoding="utf-8")
+    lifecycle.settings.parent.mkdir(parents=True)
+    settings = {
+        "schemaVersion": 1,
+        "agents": [{"id": "codex1", "tool": "codex", "configDir": str(lifecycle.account("codex"))}],
+        "channels": [],
+        "knowledgeEnabled": True,
+    }
+    lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
+    monkeypatch.setattr(_knowledge_hub, "needs_initialization", lambda _home: False)
+
+    output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run", code=1).output
+
+    ordered(output, "Checking the knowledge hub...", "codex1 knowledge check failed. The selected catalog does not list codex.", "Checking the installed Legion command...")
+    assert [line for line in output.splitlines() if line.startswith("Update failed")] == ["Update failed. Nothing changed."]
+    assert output.splitlines()[-1] == "Update failed. Nothing changed."
+
+
+def test_update_reports_one_result_when_planning_raises_unexpectedly(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken_catalog(*_args: object) -> None:
+        raise RuntimeError("test error in catalog loading")
+
+    monkeypatch.setattr(_lifecycle, "load_catalog", broken_catalog)
+
+    output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run", code=1).output
+
+    assert output.splitlines() == ["Checking the update source...", "Update failed. Unexpected error (RuntimeError)."]
+
+
 @pytest.mark.parametrize("interrupted", ["pointer", "initial-commit", None])
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_update_repairs_interrupted_hub_initialization(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, interrupted: str | None) -> None:
