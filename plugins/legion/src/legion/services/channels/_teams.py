@@ -41,7 +41,7 @@ from legion.core._settings_models import (
     ChannelDescriptor,
     SchemaVersion,
     SettingsModel,
-    placement,
+    resolve_worker,
 )
 from legion.core._validate import load_descriptors
 from legion.services.channels import _bridge, _inbox
@@ -510,26 +510,22 @@ def _registered_binding(home: Path, channel_id: str, *, target: str | None = Non
 
 
 def _launch_owner(home: Path, channel_id: str, repo: Path, launch_id: str, tool: str) -> tuple[psutil.Process, str]:
-    if not re.fullmatch(r"[a-f0-9]{32}", launch_id) or _stop_event.stop_raised(home, pid=os.getpid(), launch_id=launch_id):
+    if not re.fullmatch(r"[a-f0-9]{32}", launch_id) or _stop_event.stop_raised(home, pid=os.getpid()):
         raise TeamsError(_LAUNCH_REFUSAL)
     if not _home.owner_path_safe(launch_path(home, launch_id), home):
         raise TeamsError(_LAUNCH_REFUSAL)
     receipt = read_guardian_launch(home, launch_id)
-    registration = next(((process, lines) for process, lines in _stop_event.registrations(home) if lines[3] == launch_id), None)
-    if receipt is None or registration is None or receipt.channel != channel_id:
+    if receipt is None or receipt.channel != channel_id:
         raise TeamsError(_LAUNCH_REFUSAL)
-    process, (_, registered_tool, account, _, guardian, registered_repo) = registration
-    if (
-        registered_tool != tool
-        or receipt.lease.tool != tool
-        or receipt.lease.account != account
-        or receipt.guardian != guardian
-        or not _home.same_path(receipt.repo, repo)
-        or not _home.same_path(Path(registered_repo), repo)
-    ):
+    account = receipt.lease.account
+    registration = _stop_event.guardian_registration(home, launch_id, account=account)
+    if registration is None:
+        raise TeamsError(_LAUNCH_REFUSAL)
+    process, registered_tool, guardian, registered_repo = registration
+    if registered_tool != tool or receipt.lease.tool != tool or receipt.guardian != guardian or not _home.same_path(receipt.repo, repo) or not _home.same_path(Path(registered_repo), repo):
         raise TeamsError(_LAUNCH_REFUSAL)
     settings = _settings_io.load(home)
-    if not any(agent.id == account and agent.tool == tool and placement(agent) == "local" for agent in settings.agents):
+    if not any(agent.id == account and agent.tool == tool and agent.provider is None and resolve_worker(settings, agent.worker).kind == "local" for agent in settings.agents):
         raise TeamsError(_LAUNCH_REFUSAL)
     return process, guardian
 
@@ -760,12 +756,9 @@ def bridge(channel: str, repo: Path, launch_id: str, *, home: Path | None = None
         return _bridge.STOPPED
 
 
-async def _send(home: Path, channel: str, target: str | None, text: str, guardian: str | None, launch: tuple[Path, str] | None) -> None:
-    owner = None
-    if launch is not None:
-        owner = _launch_owner(home, channel, *launch, "codex")
-        guardian = owner[1]
-    row, binding = _registered_binding(home, channel, target=target, guardian=guardian)
+async def _send(home: Path, channel: str, text: str, launch: tuple[Path, str]) -> None:
+    owner = _launch_owner(home, channel, *launch, "codex")
+    row, binding = _registered_binding(home, channel, guardian=owner[1])
     secret = _read_send_secret(home, channel)
     with quiet_sdk():
         try:
@@ -774,7 +767,7 @@ async def _send(home: Path, channel: str, target: str | None, text: str, guardia
             del secret
         async with asyncio.timeout(SEND_TIMEOUT):
             await app.initialize()
-            if launch is not None and _launch_owner(home, channel, *launch, "codex") != owner:
+            if _launch_owner(home, channel, *launch, "codex") != owner:
                 raise TeamsError("Teams send authorization changed for the active launch")
             _, current = _registered_binding(home, channel, target=row.target, guardian=row.guardian)
             if current != binding:
@@ -783,25 +776,12 @@ async def _send(home: Path, channel: str, target: str | None, text: str, guardia
 
 
 # Send plain text to the currently registered binding. Exit 0 requires confirmation.
-def send(
-    channel: str,
-    target: str | None,
-    text: str,
-    text_format: str = "text",
-    reply_to: int | None = None,
-    files: list[Path] | None = None,
-    *,
-    home: Path | None = None,
-    guardian: str | None = None,
-    launch: tuple[Path, str] | None = None,
-    quiet: bool = False,
-) -> int:
+def send(channel: str, text: str, *, home: Path | None = None, launch: tuple[Path, str]) -> int:
     try:
-        if text_format != "text" or reply_to is not None or files or not text.strip():
+        if not text.strip():
             raise TeamsError("Teams send requires plain message text")
-        asyncio.run(_send(_home.legion_home(home), channel, target, text, guardian, launch))
+        asyncio.run(_send(_home.legion_home(home), channel, text, launch))
     except Exception as error:
-        if not quiet:
-            print(str(error) if isinstance(error, TeamsError) else "Teams send failed during message setup or delivery", file=sys.stderr)
+        print(str(error) if isinstance(error, TeamsError) else "Teams send failed during message setup or delivery", file=sys.stderr)
         return 1
     return 0

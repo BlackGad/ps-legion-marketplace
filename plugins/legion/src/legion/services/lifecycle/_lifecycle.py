@@ -6,7 +6,7 @@ import os
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
-from functools import cmp_to_key, partial
+from functools import cache, cmp_to_key, partial
 from pathlib import Path
 from typing import Literal
 
@@ -64,11 +64,7 @@ from legion.services.lifecycle._catalog import (
     TEAMS_SOURCE_UNCHECKED,
     catalog_tool,
     load_catalog,
-<<<<<<< HEAD
     marketplace_project,
-    stable_version,
-=======
->>>>>>> main
 )
 from legion.services.repository._footprints import FootprintError
 from legion.services.dispatch._security import SecurityError, container_folder
@@ -133,11 +129,7 @@ def plan(
     ref: str = "release",
     dry_run: bool = False,
     knowledge: bool | None = None,
-<<<<<<< HEAD
     teams: bool = False,
-    self_update: bool = False,
-=======
->>>>>>> main
     finishing: bool = False,
 ) -> Plan:
     updating = intent == "update"
@@ -158,30 +150,20 @@ def plan(
         changes.source_label = label
     roots: list[Copy] = []
     if intent == "setup":
-<<<<<<< HEAD
         uv = _uv_tool.find_uv()
         enabled_teams = teams and uv is not None and _uv_tool.installed_teams(uv, require_support=True)
-        agents = [agent for agent in settings.agents if _targets.is_host_account(agent)]
+        agents = [agent for agent in settings.agents if _targets.is_host_account(settings, agent)]
         pending_plugin = _setup_steps(changes, home, catalog.tools, agents, origin, roots, teams=teams)
         if teams and not agents:
             for entry in catalog.tools:
                 stock = _targets.outlander(home, entry)
                 if stock and (copy := _plugins.registered_copy(entry, stock[0])):
                     roots.append(copy)
-=======
-        agents = [agent for agent in settings.agents if _targets.is_host_account(settings, agent)]
-        pending_plugin = _setup_steps(changes, home, catalog.tools, agents, origin, roots)
->>>>>>> main
         if knowledge is not None:
             line = f"Turn knowledge {'on' if knowledge else 'off'}"
             changes.steps.append(Step(line, "knowledge", file.parent, partial(_set_knowledge, home, catalog, knowledge)))
         enabled = knowledge if knowledge is not None else settings.knowledge_enabled
-<<<<<<< HEAD
-        _knowledge_steps(changes, home, catalog.tools, agents, catalog.wiki, enabled, only_changes=finishing)
-=======
         _knowledge_steps(changes, home, catalog.tools, settings, agents, catalog.wiki, enabled, only_changes=finishing)
-        uv = _uv_tool.find_uv()
->>>>>>> main
         existing = _uv_tool.installed_version(uv) if uv else None
         teams_needed = teams and not enabled_teams
         expected, root = _newest(roots) if roots else (_uv_tool.plugin_version(PLUGIN_ROOT), PLUGIN_ROOT)
@@ -241,13 +223,7 @@ def _failed_check(changes: Plan, target: _plugins.UpdateTarget, error: Exception
 
 def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, updating: bool) -> None:
     dry_run = changes.dry_run
-<<<<<<< HEAD
     plugin_plans: list[_plugins.Installation] = []
-    release = cache(stable_version) if rollback else None
-=======
-    copies: list[Copy] = []
-    plugins_may_change = False
->>>>>>> main
     for entry in catalog.tools:
         folders = _targets.folders(home, entry, settings)
         if not updating and not any(command for _, command in folders):
@@ -272,17 +248,9 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
                 else:
                     changes.steps.append(Step(line, entry.id, folder, partial(_removal_error, error)))
                 continue
-<<<<<<< HEAD
-            plugin_plans.append(prepared)
-            action = partial(_install_plugin, target, folder, source, roots, dry_run=dry_run, updating=updating, prepared=prepared)
-            changes.steps.append(Step(line, entry.id, folder, action, needs_yes=bool(prepared.steps)))
-    fallback = not changes.steps
-=======
             before = prepared.existing_copy
             needs_yes = bool(prepared.commands)
-            plugins_may_change = plugins_may_change or needs_yes
-            if before:
-                copies.append(before)
+            plugin_plans.append(prepared)
             progress = None
             if target:
                 line = f"{'Update' if before else 'Install'} the {target.tool} plugin for {target.name}."
@@ -290,7 +258,6 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
             action = partial(_install_plugin, tool, folder, source, roots, dry_run=dry_run, updating=updating, prepared=prepared, target=target)
             changes.steps.append(Step(line, target.label if target else entry.id, folder, action, needs_yes=needs_yes, progress=progress))
     fallback = not changes.steps and not changes.failures
->>>>>>> main
     if fallback:
         changes.notices.insert(0, "No coding CLI is installed. Run legion setup to install one.")
         if source.explicit and not source.checkout:
@@ -300,27 +267,30 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
                 changes.source_label = (changes.source_label or str(source.location)) + " (no available CLI for this marketplace; the command uses the bundled copy)"
     if updating:
         _knowledge_steps(changes, home, catalog.tools, settings, settings.agents, catalog.wiki, settings.knowledge_enabled)
-    _plan_command(changes, home, source, roots, copies, fallback=fallback, plugins_may_change=plugins_may_change)
+    _plan_command(changes, home, source, roots, plugin_plans, fallback=fallback)
 
 
-def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool) -> None:
+def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], plugin_plans: list[_plugins.Installation], *, fallback: bool) -> None:
     updating = changes.name == "update"
     if updating:
         click.echo("Checking the installed Legion command...")
     uv = _uv_tool.find_uv()
     checkout_root = source.checkout / "plugins/legion" if source.checkout else None
     receipt = f"{checkout_root}\n{source.digest}" if checkout_root else None
-<<<<<<< HEAD
-    replacing = uv is None or _command_replacement_needed(uv, home, checkout_root, receipt, plugin_plans)
-    command_needed = replacing or (uv is not None and not updating and _uv_tool.path_repair_needed(uv))
-    if updating and not rollback and uv is not None and (command_needed or any(plan.steps for plan in plugin_plans)):
-=======
+    copies = [plan.existing_copy for plan in plugin_plans if plan.existing_copy]
+    plugins_may_change = any(plan.commands for plan in plugin_plans)
+    expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
     try:
-        command_needed = uv is None or _uv_tool.replacement_needed(uv, expected_root, home, receipt, updating=updating) or (not updating and _uv_tool.path_repair_needed(uv))
+        existing = _uv_tool.installed_version(uv, updating=updating) if uv is not None else None
+        replacing = uv is None or _uv_tool.replacement_needed(_uv_tool.plugin_version(expected_root), existing, home, receipt)
+        command_needed = replacing or (uv is not None and not updating and _uv_tool.path_repair_needed(uv))
+        if uv is not None and existing is not None and (replacing or plugins_may_change) and _uv_tool.installed_teams(uv):
+            if updating:
+                click.echo("Checking that replacement sources provide Teams...")
+            _check_replacement_teams(existing, expected_root, checkout_root, plugin_plans)
     except _run.CommandTimeoutError:
         raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
     if updating and uv is not None and (command_needed or plugins_may_change):
->>>>>>> main
         changes.notices.extend(_uv_tool.dispatch_stop_warnings(home))
     if not updating or plugins_may_change or (command_needed and (fallback or copies)):
         step = _command_step(home, roots, changes, fallback=fallback, checkout_root=checkout_root, receipt=receipt, needed=command_needed or (updating and plugins_may_change), updating=updating)
@@ -339,26 +309,18 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
             changes.summary = "Nothing to do. Legion is already installed for the available targets."
 
 
-def _command_replacement_needed(uv: str, home: Path, checkout_root: Path | None, receipt: str | None, plugin_plans: list[_plugins.Installation]) -> bool:
-    copies = [plan.before for plan in plugin_plans if plan.before]
-    expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
-    existing = _uv_tool.installed_version(uv)
-    replacing = _uv_tool.replacement_needed(_uv_tool.plugin_version(expected_root), existing, home, receipt)
-    replacements = [plan.marketplace for plan in plugin_plans if plan.steps]
-    if existing is None or not (replacing or replacements) or not _uv_tool.installed_teams(uv):
-        return replacing
+def _check_replacement_teams(existing: str, expected_root: Path, checkout_root: Path | None, plugin_plans: list[_plugins.Installation]) -> None:
+    replacements = [plan.marketplace for plan in plugin_plans if plan.commands]
     if checkout_root or not replacements:
-        if replacing:
-            _uv_tool.require_teams(expected_root)
-        return replacing
+        _uv_tool.require_teams(expected_root)
+        return
 
     for marketplace in dict.fromkeys(replacements):
         _check_marketplace_teams(marketplace)
     # A newer unchanged copy can still supply the replacement command.
     for plan in plugin_plans:
-        if not plan.steps and plan.before and compare_versions(plan.before[0], existing) > 0:
-            _uv_tool.require_teams(plan.before[1])
-    return replacing
+        if not plan.commands and (copy := plan.existing_copy) and compare_versions(copy[0], existing) > 0:
+            _uv_tool.require_teams(copy[1])
 
 
 def _check_marketplace_teams(marketplace: _plugins.Marketplace | None) -> None:
@@ -514,7 +476,6 @@ def _newest(roots: list[Copy]) -> Copy:
     return max(roots, key=cmp_to_key(lambda left, right: compare_versions(left[0], right[0])))
 
 
-<<<<<<< HEAD
 def _command_step(
     home: Path,
     roots: list[Copy],
@@ -525,17 +486,12 @@ def _command_step(
     receipt: str | None = None,
     needed: bool = True,
     updating: bool = False,
-    rollback: bool = False,
     teams: bool = False,
 ) -> Step:
     line = "Refresh the legion command with uv"
     if teams:
         line += " with the Teams extra"
     line += " (running Legion sessions end before replacement)"
-=======
-def _command_step(home: Path, roots: list[Copy], changes: Plan, *, fallback: bool, checkout_root: Path | None = None, receipt: str | None = None, needed: bool = True, updating: bool = False) -> Step:
-    line = "Refresh the legion command with uv (running Legion sessions end before replacement)"
->>>>>>> main
     if not updating:
         line += " and put uv's tool folder on your PATH if needed"
     if _uv_tool.find_uv() is None:
@@ -546,11 +502,7 @@ def _command_step(home: Path, roots: list[Copy], changes: Plan, *, fallback: boo
             return "skipped (no successful plugin copy)"
         root = checkout_root or (_newest(roots)[1] if roots else PLUGIN_ROOT)
         version = _uv_tool.plugin_version(root)
-<<<<<<< HEAD
-        outcome = _uv_tool.install(root, home, dry_run=changes.dry_run, update_shell=not updating, updating=updating, progress=say, receipt=receipt, rollback=rollback, teams=teams)
-=======
-        outcome = _uv_tool.install(root, home, dry_run=changes.dry_run, update_shell=not updating, updating=updating, progress=say, receipt=receipt)
->>>>>>> main
+        outcome = _uv_tool.install(root, home, dry_run=changes.dry_run, update_shell=not updating, updating=updating, progress=say, receipt=receipt, teams=teams)
         if outcome.state in ("previewed", "already done"):
             if not updating:
                 for line in outcome.lines:
@@ -1073,11 +1025,7 @@ def _plan_wiki_update(changes: Plan, home: Path, agent: Agent, entry: CatalogToo
 
 def _wiki_needs_install(changes: Plan, entry: CatalogTool, folder: Path, pin: PluginPin) -> bool:
     try:
-<<<<<<< HEAD
-        steps = _plugins.installation_steps(entry, folder, _plugins.Source(pin.source, pin.tag), pin=pin).steps
-=======
         prepared = _plugins.installation_steps(entry, folder, _plugins.Source(pin.source, pin.tag), pin=pin)
->>>>>>> main
     except _plugins.PluginError:
         # A broken Legion copy can also break the wiki listing.
         if changes.name == "setup" and any(step.needs_yes and same_path(step.folder, folder) for step in changes.steps):

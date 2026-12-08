@@ -15,13 +15,8 @@ from legion.core._home import (
     guardian_profile,
     guardians_lock,
     home_path,
-<<<<<<< HEAD
     link_refusal,
     owner_path_safe,
-    resolve_directory,
-    same_path,
-=======
->>>>>>> main
     settings_path,
 )
 from legion.core._settings_models import (
@@ -145,7 +140,7 @@ def _has_teams_pairing_state(home: Path, channel_id: str) -> bool:
 
 
 def _reserve_teams_removal(home: Path, channel_id: str, claim: ExitStack) -> None:
-    # The same claim fences admission, transfer and pairing while the vault is outside the Guardian lock.
+    # The same claim fences admission and pairing while the vault is outside the Guardian lock.
     try:
         pid_file = _teams.claim_receiver(home, channel_id, "codex")
     except (_bridge.ClaimError, _teams.TeamsError) as error:
@@ -155,38 +150,7 @@ def _reserve_teams_removal(home: Path, channel_id: str, claim: ExitStack) -> Non
     claim.callback(_bridge.release_pid_file, pid_file, os.getpid(), home)
 
 
-<<<<<<< HEAD
-def greeted(home: Path, channel_id: str, launch_id: str) -> str:
-    with _settings_io.writer(home):
-        settings = _settings_io.load(home)
-        row = next((channel for channel in settings.channels if channel.id == channel_id), None)
-        if row is None:
-            raise ChannelError(f"channel {channel_id} does not exist")
-        refusal = f"channel {channel_id} must be acknowledged from its owner's live launch"
-        registered = _stop_event.guardian_registration(home, launch_id)
-        if registered is None or not owner_path_safe(launch_path(home, launch_id), home):
-            raise ChannelError(refusal)
-        _, tool, guardian, repo = registered
-        receipt = read_guardian_launch(home, launch_id)
-        if (
-            receipt is None
-            or receipt.channel != channel_id
-            or receipt.guardian != guardian
-            or guardian != row.guardian
-            or receipt.lease.tool != tool
-            or not same_path(receipt.repo, resolve_directory(Path(repo)))
-        ):
-            raise ChannelError(refusal)
-        if row.greet is not True:
-            return f"skip: greeted channel {channel_id} (already done)"
-        row.greet = None
-        _settings_io.save_locked(home, settings)
-        return f"greeted: channel {channel_id}"
-
-
-=======
-# Reads files only and starts no CLI. A bot folder's token file is looked for, never opened.
->>>>>>> main
+# Explicit readiness checks probe the Teams vault and check Telegram's token path.
 def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
     settings = _settings_io.load(home)
     descriptor = _descriptor(kind)

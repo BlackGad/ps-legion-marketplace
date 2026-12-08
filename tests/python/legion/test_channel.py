@@ -102,17 +102,8 @@ def test_add_refuses_a_second_channel_across_kinds(home: Path, capsys: pytest.Ca
     path.write_text(json.dumps(settings), encoding="utf-8")
     before = path.read_bytes()
     assert legion(home, *add_words(channel_id="second")) == 1
-    assert capsys.readouterr().err.splitlines() == [f"channel 'second': Guardian keeper already owns {first_kind} channel 'first'; remove or give it away first"]
+    assert capsys.readouterr().err.splitlines() == [f"channel 'second': Guardian keeper already owns {first_kind} channel 'first'; remove it first"]
     assert path.read_bytes() == before
-
-
-def test_greeted_requires_the_channel_on_the_live_receipt(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    arm_greeting(home)
-    launch = channel_receipt(home, home, "keeper", "another")
-    registration(home, os.getpid(), launch, "keeper", home)
-    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    assert legion(home, "greeted", "chat") == 1
-    assert saved_channels(home)[0]["greet"] is True
 
 
 @pytest.mark.parametrize("linked", [False, True])

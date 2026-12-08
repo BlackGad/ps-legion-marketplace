@@ -15,6 +15,7 @@ from legion.core._home import (
     find_repo_root,
     resolve_directory,
     same_path,
+    settings_path,
 )
 from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import (
@@ -24,6 +25,7 @@ from legion.core._launch_record import (
     read_guardian_launch,
 )
 from legion.core._lease_record import LeaseUnreadableError, read_lease
+from legion.core._text import read_json
 
 MEMBER = (
     "legion: you are a legion member. Load the legion-member skill to read your task from LEGION_TASK and follow it. "
@@ -126,12 +128,6 @@ def connected_channel_note(home: Path, launch: GuardianLaunch) -> str:
         note = f"Connected channel: {channel} ({kind.title()})."
     if kind == "teams":
         note += "\nUse legion-teams for replies, pairing and repair."
-        if row.get("greet") is True:
-            note += (
-                f"\nOwed greeting on channel {channel}: after legion lease take, use legion-teams to greet in that chat in your voice, then run legion channel greeted {channel} after Teams confirms."
-            )
-    elif row.get("greet") is True:
-        note += f"\nOwed greeting on channel {channel}: after legion lease take, greet in that chat in your voice, then run legion channel greeted {channel}."
     return note
 
 

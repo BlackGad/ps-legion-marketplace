@@ -19,7 +19,7 @@ If uv is missing, the bootstrap offers to install it before Legion shows its pla
 
 The install plan names the marketplace source. See [plan approval and results](#first-run). Use `-Yes` for the PowerShell bootstrap or `sh -s -- --yes` for the piped POSIX bootstrap to approve the questions in advance. For a POSIX bootstrap with a directly supplied yes or no, run the script from a file so its stdin can carry the answer.
 
-Install and setup can add the Legion command to PATH with the same approval. If Legion is unavailable in the current terminal, open a new terminal first. Add the uv tool folder named in the result only if the command is still unavailable. Update leaves PATH alone and says `Nothing to do. Legion is already up to date.` when there are no changes.
+Install and setup can add the Legion command to PATH with the same approval. If Legion is unavailable in the current terminal, open a new terminal first. Add the uv tool folder named in the result only if the command is still unavailable. Update leaves PATH alone and says `Legion is already up to date.` when there are no changes.
 
 By default, the script installs legion for every installed coding CLI, using the targets below. If none is installed, it says so and prints each CLI's install hint; add an account with `legion add <tool>`, which installs the CLI. Repeated runs skip completed steps and preserve hook approval.
 
@@ -42,15 +42,7 @@ Update shows progress before planning, each slow check and each applicable chang
 
 When knowledge is enabled, update can finish setting up the knowledge hub, including its first Git commit when Git is available and a missing llm-wiki pointer. It keeps an existing pointer to another hub. If a Git step fails during hub setup, update shows the operation, exit code and a retry hint.
 
-<<<<<<< HEAD
-### Overseer self-update
-
-After approval, a Legion-launched overseer with the lease and a saved handoff can run `legion update --self --yes` from its repository. Close other Legion sessions first. The command first prints `Checking installed tools for changes...` and one `checked:` line per finished probe. The check stops after about 90 seconds in total (a catalog download can add its own short limit) with `timed out while checking for changes` and leaves the overseer running. Before queuing the update, Legion checks the saved launch, the registered launcher and the token file for any saved channel it can still reconnect. For Copilot, get the current conversation ID with `/session id` and pass `--session-id <id>`. A current installation leaves the overseer running. After updating, Legion resumes the conversation with the saved Guardian and account if the repository still names that Guardian. It drops a saved channel that has disappeared, changed owner or become unsupported. The overseer reports the result on connected channels. If relaunch fails, check the repository's `.legion/temp/self-update.log`, open Legion there in a terminal and read the saved handoff. Legion asks which Guardian to assign if the repository has none. The log records each update stage and includes the command, exit code and last output lines for a command failure.
-
-On Windows, the session reopens in a new Windows Terminal tab when `wt` is on PATH and the tab arguments contain no semicolons. Legion uses a minimized console if it skips Windows Terminal, cannot start `wt`, or receives a nonzero exit code from it. If `wt` exits successfully and the tab never acknowledges startup, the request times out and the current overseer stays open. The update worker gives each update command three minutes and restores the previous command if the uv replacement fails. Success means the relaunched overseer took the lease within 90 seconds. The worker reports startup failures locally and attempts to notify the Guardian through its saved channel if it still owns that channel. Worker start-up errors go to `<home>/.legion/temp/self-update.err`.
-=======
 MCP servers and `legion run` wrappers register their process IDs in `<home>/.legion/run/` and check for the stop file about once a second. Update and uninstall signal registered sessions in that home, exempt the caller and its ancestors, and wait up to 30 seconds. Before approval, the update plan names each active dispatch, its account, and when it started. An approved update uses the journal to include starting and running dispatches with a recorded runner identity in the wait. After the wait, Legion records `stopped` with the reason `force-stopped by legion update` before attempting to end surviving runner trees whose process ID and creation time match the journal, including unregistered runners. An unsettled result keeps its worktree reserved until `legion collect <id>` clears it. If other registered sessions are still running, Legion clears the stop file and stops before replacing the command. A stop file left by an interrupted run expires after ten minutes. On Windows, the helper that replaces or removes the command waits up to 60 seconds for the executable to be released.
->>>>>>> main
 
 ### Installer parameters
 
@@ -178,14 +170,14 @@ After the installed version changes, Legion checks for pending setup work when y
 
 Setup installs a missing CLI first, then adds the account and installs legion before login. It shows plugin commands and their output as they run. For a new account, the result includes `log in: <command>`, which starts the tool itself with the account's folder variable set. Run it once outside legion and log in. `legion` and `legion pick` start only the overseer. If CLI installation fails or needs a new terminal, retry the add after the tool is available. If the account was added and the plugin failed, run `legion setup` to finish. Setup writes:
 
-- `~/.legion/configuration/personalisation.json`: account folders and verified channels owned by Guardians. Each Guardian can own one channel. To switch kinds, remove or give away the current channel first. Validated against `plugins/legion/schemas/personalisation.schema.json`. It never holds tokens.
+- `~/.legion/configuration/personalisation.json`: account folders and verified channels owned by Guardians. Each Guardian can own one channel. To switch kinds, remove the current channel first. Validated against `plugins/legion/schemas/personalisation.schema.json`. It never holds tokens.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
 
 For every Claude account, setup adds the permission rule `Bash(LEGION_ROLE=member *)` to its `settings.json` so the overseer can start legion members without a prompt. Setup also fills missing `attribution.commit` and `attribution.pr` values with empty strings to turn off Claude's default commit and pull request attribution. Setup preserves values you have already set and reports `skip: attribution in <folder> (already done)` on repeat.
 
 Setup also installs the `legion` command as a uv tool (`uv tool install`, from the plugin copy, pinned to the plugin's `uv.lock`). Inside the same yes, setup and the installer run `uv tool update-shell`, which edits your shell profile or, on Windows, your user PATH so the tool folder is on PATH; the plan shows that line before consent and a dry run lists it. If the tool is already installed and its folder is missing from PATH, `legion status` reports it and setup offers to run just `uv tool update-shell` for the command. On Windows this checks the saved user and machine PATH. On macOS and Linux it checks the shell's current PATH. Without a yes nothing is installed or edited. Legion records only what it adds itself: a permission rule you already had stays yours. Open a new terminal if needed.
 
-The standard command installation includes MCP. To add the optional Teams dependencies, preview `legion setup --teams`. Answer `y` at the prompt or use `legion setup --teams --yes` to apply. You can use the plugin installed from the marketplace in your default CLI folder. When an account is waiting for its plugin copy, setup checks the marketplace that will supply it. Setup can add Teams to the current Legion version, and a repeat skips the command replacement once Teams is installed. Teams setup requires a uv version that supports `uv tool list --show-extras`. Plain update and self-update carry the installed Teams choice forward, including a replacement deferred until the current command exits. Setup and update check that the replacement source provides Teams before making changes when they add or carry forward the extra. The plan stops if Legion cannot verify the source. If setup stops because the selected installed copy lacks Teams while another account is waiting for its copy, run `legion update` first, then repeat `legion setup --teams`.
+The standard command installation includes MCP. To add the optional Teams dependencies, preview `legion setup --teams`. Answer `y` at the prompt or use `legion setup --teams --yes` to apply. You can use the plugin installed from the marketplace in your default CLI folder. When an account is waiting for its plugin copy, setup checks the marketplace that will supply it. Setup can add Teams to the current Legion version, and a repeat skips the command replacement once Teams is installed. Teams setup requires a uv version that supports `uv tool list --show-extras`. Manual update carries the installed Teams choice forward, including a replacement deferred until the current command exits. Setup and update check that the replacement source provides Teams before making changes when they add or carry forward the extra. The plan stops if Legion cannot verify the source. If setup stops because the selected installed copy lacks Teams while another account is waiting for its copy, run `legion update` first, then repeat `legion setup --teams`.
 
 An outlander is your default `~/.claude`, `~/.codex` or `~/.copilot` folder when that tool's stock command is on PATH. Install puts Legion there for first setup and your own work; `legion status` lists outlanders separately from accounts. The optional llm-wiki plugin goes into Legion accounts only.
 
@@ -238,15 +230,6 @@ These are the main commands; `legion help` lists all of them:
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the repository's Guardian session. Choose a Guardian on first launch, or pass `--guardian` to assign an existing one. A bare launch connects the Guardian's current channel when the selected tool supports it. `--channel` confirms a channel the Guardian owns and the tool supports. `--no-channel` starts console-only for that launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md) |
 | `legion --pair <id> [--kind telegram\|teams] [--guardian <g>]` | Pair from a terminal with the Guardian stopped. The default Telegram flow opens Claude. The Teams flow pairs or repairs in the console and needs no coding-client account. Omit `--guardian` when the repository already has an assignment. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose which account leads the overseer. Use only one channel selector form. |
-<<<<<<< HEAD
-| `legion guardian transfer <g> --from <repo> --to <repo> [--check]` | Move a sleeping Guardian to an empty assignment in a prepared repository. |
-| `legion guardian transfer --channel <id> --from <giver> --to <recipient> [--check]` | Give a channel between sleeping Guardians. The recipient must have no channel. |
-| `legion guardian sleep <g> [--launch-id <id>]` | Stop one Guardian launch and wait for its processes and receivers to clear. If the launch has active dispatches, it stays awake and Legion lists their IDs. |
-| `legion guardian wake <g> <repo> [--account <id>] [--report <path>]` | Launch the assigned Guardian fresh and wait for that launch to take the lease. |
-| `legion guardian conduct <brief> --account <id> <g> --from <repo> --to <repo> [--check]` | Check or dispatch an approved move from the initiating lease holder. For a give, use `--channel <id>` in place of `<g>` and pass Guardian IDs to `--from` and `--to`. |
-| `legion guardian notify <brief> farewell\|report` | Send the approved farewell once per channel attempt or the report's Result section to still-matching bindings. |
-=======
->>>>>>> main
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
 | `legion limits [--id <id>]... [--json]` | Check account quota and show live member counts. Repeat `--id` to select accounts. JSON requires explicit IDs. Bare text selects all configured accounts |
 | `legion lease take\|status\|release` | Take, check or release this repository's overseer lease; the overseer skill runs it |
@@ -274,17 +257,6 @@ Run `legion progress <id>` to read the latest 64 KiB of available member output 
 
 If close asks you to remove leftover files, find the run's attachment folder under `<home>/.legion/run/`. Its name is the `attachment_directory` in that dispatch's launch record in `<home>/.legion/dispatch.sqlite3`. Remove the leftover entries in that folder, then close the dispatch again.
 
-<<<<<<< HEAD
-#### Guardian transfers
-
-An active overseer saves its handoff and asks you to approve the exact move or give, including where and with which accounts the initiator wakes or is restored. For a move, the initiator wakes in the destination and can be restored in the source. For a give, both use the initiating repository. The brief records both account choices. Conduct preflight checks the brief against the initiating launch, lease, ownership, verified channels and both launch plans. It permits only the initiator to be awake. On readiness the overseer announces on the console and dispatches a detached conductor. A `conducting:` result means the conductor registered. The report is written during the cutover. [Approval and dispatch](../plugins/legion/skills/legion-overseer/references/transfer.md)
-
-The conductor confirms the farewell before sleeping the initiator. Direct transfer requires all affected Guardians and receivers to be stopped. `transfer --check` reports readiness, a completed operation or a refusal without changing ownership. A move uses both explicit repository paths. A give updates the channel's owner and keeps its state folder, credential and verified target. The conductor writes the transfer result before waking only the initiator. The new session takes the lease, reads the destination's handoff and the report, and presents the result on its console. The conductor appends the wake outcome and sends the result to the approved chats whose bindings still match. [Conductor cutover and recovery](../plugins/legion/skills/legion-overseer/references/conductor.md)
-
-Moved channels and a given channel carry an owed greeting. The hook names the pending greeting for the channel in the launch receipt. When the greeting is delivered, `legion channel greeted <id>` clears it from the live Guardian's owning session. Leave it pending if delivery fails.
-
-=======
->>>>>>> main
 #### Account limits
 
 Use `legion limits --id codex-a` to check one account. Each check reports the windows it observes and the live member count. The JSON also includes the time of the check. Legion allows up to five seconds for one metadata attempt per account, including startup and cleanup. The check sends no model prompt. A failed check shows unknown capacity and a short reason. Foundry shows `pay per use · current deployment headroom unknown`.
@@ -326,7 +298,7 @@ The owner command also accepts these account, channel and repository verbs:
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
 | `legion channel check --kind <kind> --account <account>` | Check channel prerequisites for the named account |
-| `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
+| `legion channel remove --id <id>` | Remove a channel binding while its Guardian is stopped |
 | `legion telegram menu --channel <id>` | Set the selected channel bot's command menu |
 | `legion teams send --channel <id>` | Send UTF-8 text from standard input to the active Codex Guardian's verified Teams chat |
 | `legion repository setup --repo <path> [--mode shared] [--gate <command>] [--rules-file <file>]` | Set up repository orchestration |
@@ -338,11 +310,7 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 
 Legion uses the Guardian named in the repository's local `.legion/guardian` file. Launch refuses if Git tracks the file. If the checkout has no assignment, run `legion` in a terminal to choose an existing Guardian or create one with an ID, a display name, and one line of tone. Legion finishes asking about the Guardian, account, and repository setup before it saves the choice or prepares the repository. You can also pass `--guardian <id>` to assign an existing Guardian. Unattended launches require a prepared repository, a Guardian assignment or explicit Guardian ID, and an account the launcher can select without asking. Close the session before starting that Guardian in another repository or choosing a different Guardian here. To choose again, close the session, remove `.legion/guardian`, and run `legion`.
 
-<<<<<<< HEAD
-Telegram launch refuses if the selected bot folder is missing its token file or names a live receiver for either tool. The refusal identifies the file and how to proceed. On self-update resume, Legion waits up to 15 seconds for the previous receiver to exit before refusing. Console-only sessions, members, direct account runs, probes and inbox nudges use the empty `~/.legion/channels/telegram/.none` folder. Keep it empty. On Telegram, Claude sessions can download incoming audio to a local file. The Codex inbox receives text or captions and cannot fetch audio. Both the Claude plugin and Legion sender send audio as a document. See [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out).
-=======
-Launch refuses if the selected bot folder is missing its token file or names a live receiver for either tool. The refusal identifies the file and how to proceed. Console-only sessions, members, direct account runs, probes and inbox nudges use the empty `~/.legion/channels/telegram/.none` folder. Keep it empty. On Telegram, Claude sessions can download incoming audio to a local file. The Codex inbox receives text or captions and cannot fetch audio. Both the Claude plugin and Legion sender send audio as a document. See [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out).
->>>>>>> main
+A Telegram launch refuses if the selected bot folder is missing its token file or names a live receiver for either tool. The refusal identifies the file and how to proceed. Console-only sessions, members, direct account runs, probes and inbox nudges use the empty `~/.legion/channels/telegram/.none` folder. Keep it empty. On Telegram, Claude sessions can download incoming audio to a local file. The Codex inbox receives text or captions and cannot fetch audio. Both the Claude plugin and Legion sender send audio as a document. See [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out).
 
 Legion waits five seconds before retrying a crashed Codex bridge and makes up to five restarts in any rolling ten minutes. The terminal warns once if the bridge uses up its retries. For Claude, Legion warns once in the terminal and sends the warning to the connected Telegram chat if the receiver fails to start within 60 seconds or the session stays open for three seconds after the receiver exits. Close and reopen the session to reconnect.
 
@@ -386,15 +354,13 @@ Enter the bot client ID, tenant ID and client secret at the hidden prompts, then
 
 A Teams binding uses a local Codex account and the optional dependencies from `legion setup --teams`. Run `legion channel check --kind teams --account <account>` to check its binding and OS vault. Passive `legion status` shows the binding, installed dependencies, receiver liveness and socket readiness. It leaves the vault unchecked.
 
-An attached launch starts console-only with an explanation when Teams is unavailable or the selected account is Claude. The next eligible launch retries the current binding. Detached wake, its child, and conduct refuse an unavailable Teams channel and record the reason in the wake log under `~/.legion/temp/wake/`. A later wake retries the check. Self-update preserves an explicitly console-only launch.
+The launcher starts console-only with an explanation if Teams is unavailable or the selected account is Claude. The next eligible launch retries the current binding. A Windows Terminal tab rechecks readiness and the binding before starting the client.
 
 The Teams receiver opens outbound sockets and delivers text from the verified sender in the bound personal chat to the repository inbox. It nudges the Codex thread holding the repository lease. The terminal shows starting while the child process claims the channel and opens the socket. During a temporary socket drop, the receiver reports disconnected while the SDK reconnects, then reports ready again. Status shows starting for a live claim without a readiness record and stale when a record cannot be matched to the active launch and receiver process.
 
 The Teams receiver stops with the Codex session. Losing authorization or the receiver claim also stops it. If vault access fails between admission and receiver startup, or the SDK reports a terminal authorization failure, the receiver refuses and Legion stops retrying. For receiver diagnostics, check `bridge.err` in `~/.legion/channels/teams/<id>/`. If Teams rejects the bot credentials, close the Guardian's session, repair the channel with `legion --pair <id> --kind teams`, then reopen the session. For a vault access failure, restore access before reopening the session.
 
 From the active Codex Guardian, pipe UTF-8 text to `legion teams send --channel <id>` using the connected channel ID from the hook. Interactive terminal input produces a usage error. The command uses the verified personal chat and exits 0 only when Teams returns an activity ID. The repository inbox reserves `--from teams` and `--from telegram` for its bridges. [Teams sending guide](../plugins/legion/skills/legion-teams/references/send.md)
-
-Conduct sends through the approved Guardian's verified binding. If Teams cannot confirm a conduct farewell, conduct stops and keeps the attempt recorded so the chat can be checked. Self-update sends a Teams failure notice only after the old launch has stopped and only if the Guardian still owns the saved channel. Self-update also records the result locally. A vault read that exceeds 10 seconds fails the notice.
 
 Teams uses macOS Keychain, Windows Credential Locker or an unlocked Linux Secret Service. Legion stores the client secret in the OS vault and the verified routing identifiers in an owner-only binding file. Windows and Linux vaults have unit-test coverage. Live vault verification covers macOS. Removing a Teams channel with `legion channel remove` or purging Legion with `legion uninstall --purge` also deletes its saved credentials. If the vault dependency is missing or the platform has no supported vault, removal continues and names the service and entries to delete in the OS vault. If the vault is temporarily unavailable, restore access and retry the command.
 
@@ -614,7 +580,7 @@ The overseer explains both ways when asked and acts only after the owner's yes.
 | `legion-member` | The working agent's contract and report |
 | `legion-knowledge` | Consult and grow the cross-project wiki |
 | `legion-telegram` | Set up Telegram and use it to send and receive messages |
-| `legion-teams` | Set up Teams and greet or reply from a Codex Guardian |
+| `legion-teams` | Set up Teams and reply from a Codex Guardian |
 | `legion-voice` | Recommend offline voice recognition and spoken replies |
 | `legion-claude`, `legion-codex`, `legion-copilot` | Run each CLI, check its limits, add or rename accounts |
 

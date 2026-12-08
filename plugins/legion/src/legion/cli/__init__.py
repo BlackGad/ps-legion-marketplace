@@ -265,17 +265,11 @@ def _run_lifecycle(
                 knowledge=knowledge,
                 teams=teams,
             )
-<<<<<<< HEAD
-            applying_update = intent == "update" and not dry_run
             result = apply(changes, yes=yes, errors=_lifecycle.ERRORS)
             code = result.exit_code
             finish_teams_setup = teams and result.applied and (yes or any(step.needs_yes for step in changes.steps))
             finish_plain_setup = not teams and setup_without_run_folder and not dry_run and run_folder.is_dir()
             if code == 0 and (finish_teams_setup or finish_plain_setup):
-=======
-            code = apply(changes, yes=yes, errors=_lifecycle.ERRORS).exit_code
-            if setup_without_run_folder and not dry_run and code == 0 and run_folder.is_dir():
->>>>>>> main
                 _lifecycle.first_run(home, setup_completed=True)
     except _lifecycle.ERRORS as error:
         message = " ".join(str(error).split())
@@ -601,33 +595,25 @@ def teams_bridge(context: click.Context, channel: str, repo: Path, launch_id: st
 
 @teams.command("send", help="Send a message to the verified Teams chat from its active Codex Guardian. Reads UTF-8 text from standard input.")
 @click.option("--channel", required=True, help="The connected Teams channel ID.")
-@click.option("--target", hidden=True)
-@click.option("--guardian", hidden=True)
 @click.pass_context
-def teams_send(context: click.Context, channel: str, target: str | None, guardian: str | None) -> None:
+def teams_send(context: click.Context, channel: str) -> None:
     from legion.core import _run
     from legion.core._launch_record import LAUNCH_ID
     from legion.services.channels import _teams
 
-    # Conduct supplies the approved binding and owner for its bounded send.
-    if (target is None) != (guardian is None) or target == "" or guardian == "":
-        raise click.UsageError("A Teams notice requires both its approved target and Guardian")
     if sys.stdin.isatty():
         raise click.UsageError("Pipe the message text to legion teams send on standard input.")
-    launch = None
-    if guardian is None:
-        launch_id = os.environ.get(LAUNCH_ID, "")
-        if not launch_id or _run.is_member(os.environ):
-            raise click.ClickException("Teams send requires an active Codex Guardian")
-        launch = (_home.find_repo_root(Path.cwd()), launch_id)
+    launch_id = os.environ.get(LAUNCH_ID, "")
+    if not launch_id or _run.is_member(os.environ):
+        raise click.ClickException("Teams send requires an active Codex Guardian")
+    launch = (_home.find_repo_root(Path.cwd()), launch_id)
     try:
         text = sys.stdin.buffer.read().decode("utf-8")
     except (OSError, ValueError):
         click.echo("Teams send could not read UTF-8 message text", err=True)
         context.exit(1)
-    if launch is not None:
-        click.echo("Sending to the verified Teams chat...", err=True)
-    code = _teams.send(channel, target, text, home=context.meta["session_home"], guardian=guardian, launch=launch)
+    click.echo("Sending to the verified Teams chat...", err=True)
+    code = _teams.send(channel, text, home=context.meta["session_home"], launch=launch)
     if code == 0:
         click.echo("Teams confirmed delivery.")
     context.exit(code)
@@ -773,22 +759,7 @@ def channel_remove(context: click.Context, channel_id: str) -> None:
     _report_channel(context, lambda: [_channel.remove(_home.legion_home(context.obj), channel_id, warn=click.echo)])
 
 
-<<<<<<< HEAD
-@channel.command("greeted", help="Acknowledge a greeting sent on this channel")
-@click.argument("channel_id")
-@click.pass_context
-def channel_greeted(context: click.Context, channel_id: str) -> None:
-    from legion.core._launch_record import LAUNCH_ID
-    from legion.services.channels import _channel
-
-    home = _home.legion_home(context.meta["session_home"])
-    _report_channel(context, lambda: [_channel.greeted(home, channel_id, os.environ.get(LAUNCH_ID, ""))])
-
-
-@channel.command("check", help="Check channel prerequisites for each account")
-=======
-@channel.command("check", help="Show what a channel needs for each account, without starting any CLI")
->>>>>>> main
+@channel.command("check", help="Show what a channel needs for each account without starting a coding client")
 @_channel_kind_option
 @_channel_accounts_option
 @click.pass_context

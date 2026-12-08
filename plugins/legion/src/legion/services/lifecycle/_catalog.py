@@ -19,15 +19,6 @@ SOURCE_FORMS = "Choose a local checkout or a GitHub owner/repository for the mar
 TEAMS_SOURCE_UNCHECKED = "Could not check the Teams extra in the replacement marketplace. Check the marketplace registration and try again."
 
 
-<<<<<<< HEAD
-def stable_version(source: str) -> str:
-    try:
-        data = get_bytes(f"https://raw.githubusercontent.com/{source}/stable/plugins/legion/plugin.json", 10)
-        return PluginManifest.model_validate_json(data).version
-    except (HttpsError, httpx.HTTPError, ValidationError):
-        raise CatalogError("Could not check the registered stable marketplace for an update.") from None
-
-
 def marketplace_project(source: str, ref: str) -> str:
     if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source) and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", ref) and ".." not in ref:
         url = f"https://raw.githubusercontent.com/{source}/{ref}/plugins/legion/pyproject.toml"
@@ -38,8 +29,6 @@ def marketplace_project(source: str, ref: str) -> str:
     raise CatalogError(TEAMS_SOURCE_UNCHECKED)
 
 
-=======
->>>>>>> main
 def load_catalog(source: str | Path, ref: str) -> ToolsCatalog:
     if Path(source).is_dir():
         data = (Path(source) / "plugins/legion/tools.json").read_bytes()

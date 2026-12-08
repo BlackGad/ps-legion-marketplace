@@ -17,4 +17,4 @@ In PowerShell, set `$OutputEncoding` to UTF-8 for the text pipe.
 }
 ```
 
-The command uses the verified personal chat and succeeds only after Teams confirms. You can send before a new DM arrives. For an owed greeting, take the lease with `legion lease take`, send the greeting, then run `legion channel greeted <id>` after confirmation. If a reply or notice fails, report it in the console. If a farewell is unconfirmed, check the chat before sending again.
+The command uses the verified personal chat and succeeds only after Teams confirms. You can send before a new DM arrives. If delivery fails, report it in the console.

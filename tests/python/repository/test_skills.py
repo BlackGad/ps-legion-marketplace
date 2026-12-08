@@ -43,7 +43,7 @@ def test_teams_skill_guides_private_setup_and_confirmed_replies() -> None:
     for phrase in ("Never paste the secret into the ID prompts", "hidden **Teams client secret** prompt", "re-pair while the Guardian is stopped"):
         assert phrase in connect
     send = read("legion-teams/references/send.md")
-    for phrase in ("legion teams send --channel <id>", "standard input", "after Teams confirms", "legion channel greeted <id>"):
+    for phrase in ("legion teams send --channel <id>", "standard input", "after Teams confirms", "active Codex Guardian"):
         assert phrase in send
     assert "--target" not in send
 

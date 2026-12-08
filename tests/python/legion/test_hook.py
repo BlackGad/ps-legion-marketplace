@@ -281,69 +281,18 @@ assert not banned.intersection(sys.modules), banned.intersection(sys.modules)
     assert result.returncode == 0, result.stderr
 
 
-<<<<<<< HEAD
-def greeting_note(repo: Path, home: Path, channel: str, settings: str) -> str:
-    path = home / ".legion/configuration/personalisation.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(settings, encoding="utf-8")
-    launch_id = channel_receipt(home, repo, "keeper", channel)
-    return mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id})
-
-
-def test_hook_lists_owed_greeting_for_the_receipt_channel(repo: Path, tmp_path: Path) -> None:
-    settings = json.dumps({"channels": [{"id": row, "kind": "telegram", "guardian": "keeper", "greet": True} for row in ("first", "chat")]})
-    text = greeting_note(repo, tmp_path / "home", "chat", settings)
-    assert text.splitlines()[-2:] == [
-        "Connected channel: chat (Telegram).",
-        "Owed greeting on channel chat: after legion lease take, greet in that chat in your voice, then run legion channel greeted chat.",
-    ]
-
-
-@pytest.mark.parametrize("greet", [False, True])
-def test_hook_directs_a_codex_guardian_to_teams(repo: Path, tmp_path: Path, greet: bool) -> None:
+@pytest.mark.parametrize(("kind", "owner", "expected"), [("telegram", "keeper", "chat (Telegram)"), ("teams", "keeper", "chat (Teams)"), ("teams", "other", "chat")])
+def test_hook_names_the_kind_of_the_receipt_channel(repo: Path, tmp_path: Path, kind: str, owner: str, expected: str) -> None:
     home = tmp_path / "home"
-    launch_id = register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper")
-    receipt = home / ".legion/run" / f"{launch_id}.launch"
-    receipt.write_text(json.dumps(json.loads(receipt.read_bytes()) | {"channel": "chat"}), encoding="utf-8")
+    launch_id = channel_receipt(home, repo, "keeper", "chat")
     settings = home / ".legion/configuration/personalisation.json"
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"channels": [{"id": "chat", "kind": "teams", "guardian": "keeper", "greet": greet}]}), encoding="utf-8")
+    settings.write_text(json.dumps({"channels": [{"id": "chat", "kind": kind, "guardian": owner}]}), encoding="utf-8")
     text = mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id})
-    assert "Connected channel: chat (Teams)." in text
-    assert "Use legion-teams for replies, pairing and repair." in text
-    assert ("use legion-teams to greet in that chat" in text) is greet
-    assert ("after Teams confirms" in text) is greet
+    assert f"Connected channel: {expected}." in text
+    assert ("Use legion-teams for replies, pairing and repair." in text) == (kind == "teams" and owner == "keeper")
 
 
-@pytest.mark.parametrize(
-    ("channel", "owner", "greet"),
-    [("", "keeper", True), ("chat", "other", True), ("chat", "keeper", False)],
-)
-def test_hook_silent_for_console_only_unowned_or_acknowledged_row(repo: Path, tmp_path: Path, channel: str, owner: str, greet: bool) -> None:
-    settings = json.dumps({"channels": [{"id": "chat", "guardian": owner, "greet": greet}]})
-    text = greeting_note(repo, tmp_path / "home", channel, settings)
-    assert "You are Guardian keeper" in text
-    assert "Owed greeting" not in text
-
-
-@pytest.mark.parametrize(
-    "settings",
-    [
-        "{bad json",
-        '{"channels":[{"id":"chat","guardian":"keeper","greet":"yes"}]}',
-        '{"channels":[{"id":"Chat","guardian":"keeper","greet":true}]}',
-        '{"channels":[{"id":"chat","guardian":"keeper","greet":true}]}' + " " * (1024 * 1024),
-    ],
-    ids=["invalid-json", "non-boolean", "invalid-id", "oversize"],
-)
-def test_malformed_settings_keep_guardian_identity(repo: Path, tmp_path: Path, settings: str) -> None:
-    text = greeting_note(repo, tmp_path / "home", "chat", settings)
-    assert "You are Guardian keeper" in text
-    assert "Owed greeting" not in text
-
-
-=======
->>>>>>> main
 @pytest.mark.integration
 def test_nothing_to_say_prints_nothing_or_an_empty_object(tmp_path: Path) -> None:
     assert run_hook(stdin="", cwd=tmp_path).stdout == ""

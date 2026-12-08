@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import Mock
 
 import psutil
 import pytest
@@ -2000,8 +2001,8 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
     monkeypatch.setattr(_overseer, "run_account", account)
     monkeypatch.setattr(_overseer.click, "echo", console)
     try:
-        launch = _overseer.fresh_launch(repo, home, _settings_io.load(home), "fixture", "codex-a", report=None)
-        assert _overseer.start_launch(repo, launch, in_place=True) == 0
+        assert _overseer.run(repo, home, tool="codex") == 0
+        launch = saved_launch(repo, home)
         assert len(children) == 1
         assert children[0].poll() is not None
         assert _teams.health(home, "main", launch.launch_id) == "stopped"
@@ -2089,9 +2090,15 @@ def test_teams_launch_falls_back_and_retries_while_preserving_generic_environmen
 
 @pytest.mark.integration
 @pytest.mark.parametrize("change", ["target", "receiver"])
-def test_detached_teams_admission_rechecks_state_after_probe(home: Path, repo: Path, recording_account: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, change: str) -> None:
-    launch = _overseer.fresh_launch(repo, home, _settings_io.load(home), "fixture", "codex-a", report=None)
-    launch.detached = True
+def test_terminal_tab_teams_admission_rechecks_state_after_probe(
+    home: Path, repo: Path, recording_account: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], change: str
+) -> None:
+    capture = Mock(return_value=0)
+    with monkeypatch.context() as parent:
+        parent.setattr(_overseer, "start_launch", capture)
+        patch_probe(parent, lambda *_args, **_kwargs: SimpleNamespace(returncode=0))
+        assert _overseer.run(repo, home, account="codex-a") == 0
+    launch = capture.call_args.args[1]
     # Child receives ordinary JSON, so no in-process readiness from its parent is reused.
     child = _overseer.Launch.model_validate_json(launch.model_dump_json())
 
@@ -2114,41 +2121,7 @@ def test_detached_teams_admission_rechecks_state_after_probe(home: Path, repo: P
         with pytest.raises(SystemExit) as result:
             runpy.run_module(_overseer.__name__, run_name="__main__")
     assert result.value.code == 1
-    [log] = (home / ".legion/temp/wake").glob("*.log")
     reason = "channel settings changed" if change == "target" else "names live process"
-    assert reason in log.read_text(encoding="utf-8")
+    assert reason in capsys.readouterr().err
     assert not recording_account.exists()
     assert not _launch_record.launch_path(home, child.launch_id).exists()
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("console_only", [False, True])
-def test_teams_prepare_resume_probes_only_the_saved_channel(
-    home: Path, repo: Path, recording_account: Path, teams_folder: Path, inactive_teams_bridge: list[list[str]], monkeypatch: pytest.MonkeyPatch, console_only: bool
-) -> None:
-    launch_id = "a" * 32
-    channels = [] if console_only else ["main"]
-    last = _overseer.LastLaunch(account="codex-a", guardian="fixture", launch_id=launch_id, channels=channels, session=THREAD)
-    _overseer.save_last(repo, home, last)
-    probes: list[str] = []
-
-    def probe(command: list[str], **_options: Any) -> subprocess.CompletedProcess:
-        with FileLock(_home.guardians_lock(home), timeout=0):
-            probes.append(command[-1])
-        return subprocess.CompletedProcess(command, 0)
-
-    patch_probe(monkeypatch, probe)
-    saved = _overseer.prepare_resume(repo, home, Lease("codex", "codex-a", launch_id, THREAD), None)
-    assert saved.channels == channels
-    assert probes == channels
-    _overseer.save_last(repo, home, saved)
-    result = repo / _overseer.RESULT
-    result.parent.mkdir(parents=True, exist_ok=True)
-    result.write_text("Updated.\n", encoding="utf-8")
-    assert _overseer.resume_saved(repo, home) == 0
-    receipt = json.loads(recording_account.read_bytes())["receipt"]
-    assert receipt["channel"] == ("" if console_only else "main")
-    environment = json.loads(recording_account.read_bytes())["environment"]
-    assert environment.get("LEGION_TEAMS_STATE_DIR") == (None if console_only else str(teams_folder))
-    assert probes == channels * 2
-    assert len(inactive_teams_bridge) == len(channels)

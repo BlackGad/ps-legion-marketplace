@@ -47,12 +47,8 @@ class Plan:
 
 @dataclass
 class Results:
-<<<<<<< HEAD
-    failures: list[tuple[str, str]]
-    applied: bool = False
-=======
     failures: list[Failure]
->>>>>>> main
+    applied: bool = False
 
     @property
     def exit_code(self) -> int:

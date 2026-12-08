@@ -46,7 +46,7 @@ def test_old_rows_give_the_line_first_and_keep_schema_issues() -> None:
 def test_one_channel_per_guardian_across_kinds(second_kind: str) -> None:
     row = {"kind": "telegram", "target": "1", "guardian": "keeper"}
     data = {"schemaVersion": 1, "agents": [], "channels": [row | {"id": "first"}, row | {"id": "second", "kind": second_kind}]}
-    assert _validate.validate_text("personalisation", json.dumps(data)) == ["channel 'second': Guardian keeper already owns telegram channel 'first'; remove or give it away first"]
+    assert _validate.validate_text("personalisation", json.dumps(data)) == ["channel 'second': Guardian keeper already owns telegram channel 'first'; remove it first"]
 
 
 def write_bom_crlf(path: Path) -> Path:

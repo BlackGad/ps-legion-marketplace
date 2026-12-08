@@ -37,11 +37,8 @@ from legion.core._launch_record import launch_path, read_guardian_launch
 from legion.core._stop_event import awake_launches
 from legion.core._settings_models import (
     REMOVED_SECURITY_LEVEL,
-<<<<<<< HEAD
-    Channel,
-=======
     Agent,
->>>>>>> main
+    Channel,
     ChannelDescriptor,
     PersonalisationSettings,
     Placement,
@@ -263,7 +260,15 @@ def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSetti
     return SettingsState(state=state, path=str(file), diagnostic=diagnostic), settings
 
 
-<<<<<<< HEAD
+def _account_placement(settings: PersonalisationSettings, agent: Agent) -> tuple[Placement, str | None]:
+    try:
+        worker = resolve_worker(settings, agent.worker)
+    except UnknownWorkerError as error:
+        # Status can still display accounts from settings whose SSH enrollment is missing.
+        return "ssh", error.alias
+    return worker.kind, worker.alias
+
+
 def _guardian_status(home: Path, guardians: list[str]) -> tuple[list[GuardianStatus], dict[tuple[str, str], str]]:
     awake = {guardian: (repo, launch_id) for guardian, repo, launch_id in awake_launches(home)} if guardians else {}
     rows = []
@@ -278,15 +283,6 @@ def _guardian_status(home: Path, guardians: list[str]) -> tuple[list[GuardianSta
                 codex_channels[guardian, channel] = launch_id
         rows.append(GuardianStatus(id=guardian, awake_in=location, channel=channel))
     return rows, codex_channels
-=======
-def _account_placement(settings: PersonalisationSettings, agent: Agent) -> tuple[Placement, str | None]:
-    try:
-        worker = resolve_worker(settings, agent.worker)
-    except UnknownWorkerError as error:
-        # Status can still display accounts from settings whose SSH enrollment is missing.
-        return "ssh", error.alias
-    return worker.kind, worker.alias
->>>>>>> main
 
 
 def status(repo: Path, home: Optional[Path] = None) -> StatusReport:

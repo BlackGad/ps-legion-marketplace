@@ -420,8 +420,6 @@ def test_interrupted_repair_or_rotation_preserves_active_route_and_reserves_bot(
     assert pairing.row == original
     assert _teams.read_binding(pairing.home, original) == active
     assert _teams.read_secret(pairing.home, original.id) == VAULT_VALUE
-    assert _teams.send(original.id, original.target, "fixture notice", home=pairing.home, guardian=original.guardian) == 0
-    assert pairing.app.calls[-1] == ("send", active.conversation_id, "fixture notice")
     pairing.assign("other")
     assert pairing.command("extra") == 1
     assert "already bound or reserved for channel chat" in pairing.output

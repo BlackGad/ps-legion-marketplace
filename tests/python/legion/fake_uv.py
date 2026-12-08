@@ -3,6 +3,7 @@
 import json
 import os
 import runpy
+import shutil
 import sys
 from pathlib import Path
 
@@ -87,18 +88,12 @@ def install(state_file: Path, operands: list[str]) -> None:
     assert ("keyring==25.7.0" in pins) == (extras == "mcp,teams]")
     root = Path(source)
     version = json.loads((root / "plugin.json").read_text(encoding="utf-8"))["version"]
-<<<<<<< HEAD
-    if os.environ.get("FAKE_OVERSEER_BARE_PYTHON"):
-        shutil.rmtree(Path(os.environ["UV_TOOL_DIR"]) / "legion")
     tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
     tool.mkdir(parents=True, exist_ok=True)
     selected = extras[:-1].split(",")
     requirement = ", ".join(('name = "legion"', f"extras = {json.dumps(selected)}", f"directory = {json.dumps(str(root), ensure_ascii=False)}"))
     (tool / "uv-receipt.toml").write_text(f"[tool]\nrequirements = [{{ {requirement} }}]\n", encoding="utf-8")
     state_file.write_text(json.dumps({"version": version, "source": str(root), "extras": selected}), encoding="utf-8")
-=======
-    state_file.write_text(json.dumps({"version": version, "source": str(root)}), encoding="utf-8")
->>>>>>> main
     bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
     if os.environ.get("FAKE_UV_MISSING_ENTRY"):
         (bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")).unlink()

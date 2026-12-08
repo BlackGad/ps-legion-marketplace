@@ -28,7 +28,6 @@ from legion.core._launch_record import launch_path, publish_launch
 from legion.core._run import RunResult
 from legion.core._settings_models import Channel, PersonalisationSettings
 from legion.services.channels import _bridge, _inbox, _teams
-from legion.services.lifecycle._self_update import failure_recipients
 
 LAUNCH = "a" * 32
 VAULT_VALUE = "fixture-secret"
@@ -477,42 +476,32 @@ def test_teams_send_cli_authorizes_and_requires_confirmation(tmp_path: Path, cha
 
     monkeypatch.setattr(_teams, "read_secret", secret)
     words = ["--home", str(tmp_path), "teams", "send", "--channel", channel.id]
-    assert runner.invoke(main, [*words, "--target", channel.target], input="hello").exit_code == 2
-    approved = [*words, "--guardian", channel.guardian]
-    assert runner.invoke(main, [*approved, "--target", "wrong"], input="hello").exit_code == 1
-    assert runner.invoke(main, [*words, "--target", channel.target, "--guardian", "other"], input="hello").exit_code == 1
-    assert not sdk.calls
-    authorized = [*approved, "--target", channel.target]
-    assert runner.invoke(main, authorized, input=b"\xff").exit_code == 1
+    (tmp_path / ".legion/state").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH)
+    assert runner.invoke(main, words, input="hello").exit_code == 1
     assert not reads
-    assert not sdk.calls
-    assert runner.invoke(main, authorized, input="snowman \u2603\n".encode()).exit_code == 0
-    assert reads == [channel.id]
-    assert sdk.calls == [("initialize",), ("send", "fixture-conversation", "snowman \u2603\n")]
-    assert sdk.options["service_url"] == "https://smba.trafficmanager.net/teams"
-    assert sdk.options["client_secret"] == VAULT_VALUE
-    sdk.response = SimpleNamespace(id="")
-    assert runner.invoke(main, authorized, input="hello").exit_code == 1
-    sdk.send_error = True
-    with caplog.at_level(logging.DEBUG, logger="microsoft_teams.apps"):
-        refused = runner.invoke(main, authorized, input="hello")
+    with _stop_event.registered(tmp_path, account=("codex", "codex-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(tmp_path)):
+        assert runner.invoke(main, words, input=b"\xff").exit_code == 1
+        assert not reads
+        assert not sdk.calls
+        assert runner.invoke(main, words, input="snowman \u2603\n".encode()).exit_code == 0
+        assert reads == [channel.id]
+        assert sdk.calls == [("initialize",), ("send", "fixture-conversation", "snowman \u2603\n")]
+        assert sdk.options["service_url"] == "https://smba.trafficmanager.net/teams"
+        assert sdk.options["client_secret"] == VAULT_VALUE
+        sdk.response = SimpleNamespace(id="")
+        assert runner.invoke(main, words, input="hello").exit_code == 1
+        sdk.send_error = True
+        with caplog.at_level(logging.DEBUG, logger="microsoft_teams.apps"):
+            refused = runner.invoke(main, words, input="hello")
     assert refused.exit_code == 1
     assert "Teams send" in refused.output
     assert VAULT_VALUE not in refused.output
     assert VAULT_VALUE not in caplog.text
 
 
-def test_teams_failure_notice_uses_the_current_owner_and_binding(tmp_path: Path, channel: Channel, sdk: FakeApp) -> None:
-    assert failure_recipients([channel], [channel.id], "other") == []
-    assert failure_recipients([channel], [], channel.guardian) == []
-    assert failure_recipients([channel], [channel.id], channel.guardian) == [channel]
-    assert _teams.send(channel.id, channel.target, "update failed", home=tmp_path, guardian="other", quiet=True) == 1
-    assert not sdk.calls
-    assert _teams.send(channel.id, channel.target, "update failed", home=tmp_path, guardian=channel.guardian, quiet=True) == 0
-    assert sdk.calls == [("initialize",), ("send", "fixture-conversation", "update failed")]
-
-
-def test_teams_failure_notice_times_out_during_the_vault_check(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_teams_send_times_out_during_the_vault_check(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     release = threading.Event()
     readers: list[threading.Thread] = []
 
@@ -524,7 +513,8 @@ def test_teams_failure_notice_times_out_during_the_vault_check(tmp_path: Path, c
     monkeypatch.setattr(_teams, "read_secret", secret)
     monkeypatch.setattr(_teams, "VAULT_CHECK_TIMEOUT", 0.05)
     try:
-        assert _teams.send(channel.id, channel.target, "update failed", home=tmp_path, guardian=channel.guardian) == 1
+        with _stop_event.registered(tmp_path, account=("codex", "codex-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(tmp_path)):
+            assert _teams.send(channel.id, "reply", home=tmp_path, launch=(tmp_path, LAUNCH)) == 1
         assert readers
         assert readers[0].is_alive()
         assert capsys.readouterr().err.startswith("Teams vault check for client secret timed out")
@@ -563,7 +553,8 @@ def test_teams_sdk_transport_silences_logs_with_root_at_info(tmp_path: Path, cha
     monkeypatch.setattr(sdk.SocketModeAdapter, "start", start)
     with caplog.at_level(logging.INFO):
         if operation == "send":
-            assert _teams.send(channel.id, channel.target, "notice", home=tmp_path) == 0
+            with _stop_event.registered(tmp_path, account=("codex", "codex-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(tmp_path)):
+                assert _teams.send(channel.id, "reply", home=tmp_path, launch=(tmp_path, LAUNCH)) == 0
         else:
             assert run_receiver(tmp_path, channel, lambda *_: pytest.fail("unexpected activity")) == _bridge.STOPPED
     assert attempts == [operation]

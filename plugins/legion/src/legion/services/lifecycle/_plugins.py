@@ -26,22 +26,14 @@ from legion.core._settings_models import (
 
 
 Copy = tuple[str, Path]
-<<<<<<< HEAD
 Marketplace = tuple[str | Path, str]
-=======
->>>>>>> main
 
 
 @dataclass(frozen=True)
 class Installation:
-<<<<<<< HEAD
-    before: Copy | None
-    steps: list[list[str]]
-    marketplace: Marketplace | None = None
-=======
     existing_copy: Copy | None
     commands: list[list[str]]
->>>>>>> main
+    marketplace: Marketplace | None = None
 
 
 class PluginError(ValueError):
@@ -273,18 +265,9 @@ def installation_steps(
     else:
         replacement = None
     if ready and enabled and updating:
-<<<<<<< HEAD
-        if stable_version and before and remote and remote[1] == "stable" and before[0] == stable_version(remote[0]):
-            return Installation(before, [])
         if local and not remote and before and _targets.plugin_digest(local / "plugins/legion") == _targets.plugin_digest(before[1]):
             return Installation(before, [])
         return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args], replacement)
-=======
-        remote = _marketplace_origin(entry, folder, item, marketplace)
-        if local and not remote and before and _targets.plugin_digest(local / "plugins/legion") == _targets.plugin_digest(before[1]):
-            return Installation(before, [])
-        return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args])
->>>>>>> main
     if ready and enabled:
         return Installation(before, [])
     if not registered:
@@ -292,11 +275,7 @@ def installation_steps(
     if plugin.marketplace_update and not checkout:
         steps.append(plugin.marketplace_update)
     steps.append(plugin.install)
-<<<<<<< HEAD
     return Installation(before, steps, replacement)
-=======
-    return Installation(before, steps)
->>>>>>> main
 
 
 def install(
@@ -311,15 +290,9 @@ def install(
     prepared: Installation | None = None,
     target: UpdateTarget | None = None,
 ) -> tuple[Copy | None, str]:
-<<<<<<< HEAD
-    prepared = prepared if prepared is not None else installation_steps(entry, folder, source, pin=pin, updating=updating)
-    before, steps = prepared.before, prepared.steps
-    if not steps:
-=======
     prepared = prepared or installation_steps(entry, folder, source, pin=pin, updating=updating, target=target)
     before = prepared.existing_copy
     if not prepared.commands:
->>>>>>> main
         label = pin.plugin_id if pin else f"legion {before[0]}" if before else None
         if label:
             if target is None:

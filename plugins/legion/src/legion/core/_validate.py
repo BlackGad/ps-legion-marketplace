@@ -88,7 +88,7 @@ def _reference_issues(settings: PersonalisationSettings, tools: list[ToolDescrip
             issues.append(f"unknown channel kind '{channel.kind}'")
         first = owners.setdefault(channel.guardian, channel)
         if first.id != channel.id:
-            issues.append(f"channel '{channel.id}': Guardian {channel.guardian} already owns {first.kind} channel '{first.id}'; remove or give it away first")
+            issues.append(f"channel '{channel.id}': Guardian {channel.guardian} already owns {first.kind} channel '{first.id}'; remove it first")
     return issues
 
 
