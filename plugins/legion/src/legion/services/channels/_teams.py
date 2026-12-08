@@ -28,6 +28,7 @@ from pydantic import StringConstraints
 
 from legion.core import (
     _home,
+    _process,
     _run,
     _settings_io,
     _stop_event,
@@ -390,7 +391,12 @@ def receiver_status(home: Path, channel_id: str, launch_id: str | None, *, pid: 
         record = _read_health(folder(home, channel_id) / _HEALTH_FILE, home)
         if record is not None and record.get("pid") == claims[0] and record.get("launch") == launch_id:
             process = psutil.Process(claims[0])
-            if record.get("started") == process.create_time() and _stop_event.still_running(process):
+            started = record.get("started")
+            if (
+                isinstance(started, (int, float))
+                and _process.same_start_time(datetime.fromtimestamp(started, UTC), datetime.fromtimestamp(process.create_time(), UTC))
+                and _stop_event.still_running(process)
+            ):
                 state = record.get("state")
                 if state == "ready":
                     return True, "ready"
@@ -400,7 +406,7 @@ def receiver_status(home: Path, channel_id: str, launch_id: str | None, *, pid: 
         return True, "starting"
     except psutil.NoSuchProcess:
         return False, "stopped"
-    except (psutil.AccessDenied, OSError, ValueError):
+    except (psutil.AccessDenied, OSError, OverflowError, ValueError):
         pass
     return True, "stale"
 
@@ -583,15 +589,15 @@ async def _send_confirmed(app: Any, binding: TeamsBinding, text: Any) -> None:
 
 def _track_health(
     socket_mode: Any,
-    require_claim: Callable[[], None],
+    require_active: Callable[[bool], None],
     write_health: Callable[[Literal["ready", "disconnected"]], None],
 ) -> None:
     state: Literal["ready", "disconnected"] | None = None
 
-    def change_health(_event: Any) -> None:
+    def change_health(_event: Any, terminal_disconnect: bool = False) -> None:
         nonlocal state
         try:
-            require_claim()
+            require_active(terminal_disconnect)
         except TeamsError:
             return
         current = socket_mode.status
@@ -603,8 +609,12 @@ def _track_health(
             else:
                 state = current
 
-    for name in ("ready", "disconnected", "reconnected"):
-        socket_mode.events.on(name, change_health)
+    def disconnected(event: Any) -> None:
+        change_health(event, terminal_disconnect=getattr(event, "terminal", False) is True)
+
+    socket_mode.events.on("ready", change_health)
+    socket_mode.events.on("disconnected", disconnected)
+    socket_mode.events.on("reconnected", change_health)
 
 
 async def _receive(
@@ -613,16 +623,20 @@ async def _receive(
     on_text: OnText,
     require_claim: Callable[[], None],
     write_health: Callable[[Literal["ready", "disconnected"]], None],
+    *,
+    channel: str,
 ) -> None:
     recent: set[str] = set()
     order: deque[str] = deque()
     refusal: TeamsError | None = None
 
-    def require_active() -> None:
+    def require_active(terminal_disconnect: bool = False) -> None:
         nonlocal refusal
         if refusal is not None:
             raise refusal
         try:
+            if terminal_disconnect:
+                raise TeamsError(f"Teams receiver lost socket authorization. Repair the channel with legion --pair {channel} --kind teams")
             require_claim()
         except TeamsError as error:
             refusal = error
@@ -664,12 +678,12 @@ async def _receive(
     start = asyncio.create_task(app.start(port=3978))
     try:
         await start
-    except asyncio.CancelledError:
-        if refusal is None:
-            raise
+    except asyncio.CancelledError as error:
+        raise (refusal or error) from None
     finally:
         with suppress(Exception):
             await app.stop()
+    # The SDK can handle cancellation and return from start normally.
     if refusal is not None:
         raise refusal
 
@@ -720,7 +734,7 @@ async def run(channel: str, repo: Path, launch_id: str, on_text: OnText, *, tool
                 del secret
             require_claim()
             path = pid_file.parent / _HEALTH_FILE
-            await _receive(app, binding, on_text, require_claim, lambda state: _write_health(path, root, launch_id, state))
+            await _receive(app, binding, on_text, require_claim, lambda state: _write_health(path, root, launch_id, state), channel=channel)
         return _bridge.STOPPED
     except TeamsError as error:
         print(error, file=sys.stderr)

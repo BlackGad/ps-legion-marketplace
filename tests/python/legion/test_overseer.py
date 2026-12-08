@@ -2129,6 +2129,25 @@ def teams_folder(home: Path) -> Path:
     return write_teams_binding(home, row)
 
 
+def test_teams_bridge_waits_for_a_slow_claim(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    launch = _overseer.Launch(account="codex-a", home=str(home), arguments=[], guardian="keeper", channels={"teams": "main"})
+    health = iter([(False, "stopped"), (False, "stopped"), (False, "stopped"), (True, "starting"), (True, "ready"), (False, "stopped")])
+    polls = iter([None, None, None, None, None, None, _bridge.REFUSED])
+    process = cast(subprocess.Popen[bytes], SimpleNamespace(pid=123, poll=lambda: next(polls)))
+    monkeypatch.setattr(_teams, "receiver_status", lambda *_args, **_kwargs: next(health))
+
+    assert _overseer._wait_for_bridge(process, launch, home, lambda: False, lambda _seconds: False) == _bridge.REFUSED
+    assert capsys.readouterr().err.splitlines() == [
+        "Teams receiver for channel main: process running, socket starting",
+        "Teams receiver for channel main: process running, socket ready",
+        "Teams receiver for channel main: process running, socket stopped",
+        (
+            "Teams receiver for channel main: process stopped after refusing this launch. See bridge.err in the channel folder. "
+            "If Teams rejected the bot credentials, close the Guardian session and repair the channel with legion --pair main --kind teams"
+        ),
+    ]
+
+
 @pytest.mark.integration
 def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     patch_probe(monkeypatch, lambda *_args, **_kwargs: SimpleNamespace(returncode=0))

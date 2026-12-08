@@ -299,6 +299,38 @@ def test_teams_socket_sanitizes_start_failure_and_releases_claim(tmp_path: Path,
     assert capsys.readouterr().err == "Teams receiver failed during socket delivery\n"
 
 
+def test_teams_socket_refuses_a_terminal_disconnect(tmp_path: Path, channel: Channel, sdk: FakeApp, capsys: pytest.CaptureFixture[str]) -> None:
+    cancelled = False
+
+    async def serve(app: FakeApp) -> None:
+        nonlocal cancelled
+        app.socket_mode.status = "ready"
+        app.handlers["ready"](SimpleNamespace())
+        app.socket_mode.status = "disconnected"
+        app.handlers["disconnected"](SimpleNamespace(terminal=False))
+        await asyncio.sleep(0)
+        assert _teams.health(tmp_path, channel.id, LAUNCH) == "disconnected"
+        app.socket_mode.status = "ready"
+        app.handlers["reconnected"](SimpleNamespace())
+        assert _teams.health(tmp_path, channel.id, LAUNCH) == "ready"
+        app.socket_mode.status = "disconnected"
+        app.handlers["disconnected"](SimpleNamespace(terminal=True, error=RuntimeError(VAULT_VALUE)))
+        try:
+            await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+
+    sdk.serve = serve
+    assert run_receiver(tmp_path, channel, lambda *_: pytest.fail("unexpected activity")) == _bridge.REFUSED
+    assert cancelled
+    assert sdk.calls == [("start", 3978), ("stop",)]
+    folder = _teams.folder(tmp_path, channel.id)
+    assert not (folder / "bridge.pid").exists()
+    assert not (folder / "health.json").exists()
+    assert capsys.readouterr().err == "Teams receiver lost socket authorization. Repair the channel with legion --pair chat --kind teams\n"
+
+
 @pytest.mark.parametrize("change", ["missing", "wrong-account", "wrong-tool", "wrong-repo", "console-only", "foreign-owner", "wrong-channel"])
 def test_teams_socket_checks_the_launch_before_opening_the_vault(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, change: str) -> None:
     monkeypatch.setattr(_teams, "read_secret", lambda *_: pytest.fail("refused launch tried opening the vault"))

@@ -300,6 +300,10 @@ def test_teams_status_separates_live_claim_from_socket_readiness(teams_home: tup
         record = folder / "health.json"
         record.write_text(json.dumps(health | {"started": started - 1}), encoding="utf-8")
         check("stale")
+        record.write_text(json.dumps(health | {"started": started + 0.25}), encoding="utf-8")
+        check("ready")
+        record.write_text(json.dumps(health | {"started": 1e100}), encoding="utf-8")
+        check("stale")
         record.write_text(json.dumps(health), encoding="utf-8")
         check("ready")
         record.write_text(json.dumps(health | {"state": "disconnected"}), encoding="utf-8")
