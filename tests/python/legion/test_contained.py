@@ -39,6 +39,7 @@ from legion.core._plugin import PLUGIN_ROOT
 from legion.services.accounts._launch import run_account_result
 from legion.services.accounts._launchers import LauncherError
 from legion.core._settings_models import Agent
+from settings_fakes import settings_for
 from legion.services.dispatch import (
     DispatchError,
     _attachments,
@@ -142,27 +143,27 @@ def test_linked_project_folder_is_refused(tmp_path: Path) -> None:
 
 def test_designated_account_returns_its_resolved_folder(tmp_path: Path) -> None:
     agent = guest(tmp_path)
-    assert _home.same_path(_security.guest_folder(tmp_path, agent, [agent]), _home.resolve_directory(Path(agent.config_dir)))
+    assert _home.same_path(_security.guest_folder(tmp_path, agent, settings_for(agent)), _home.resolve_directory(Path(agent.config_dir)))
 
 
 def test_codex_account_needs_its_auth_file(tmp_path: Path) -> None:
     agent = guest(tmp_path, "codex-g", "codex")
-    assert _security.guest_folder(tmp_path, agent, [agent])
+    assert _security.guest_folder(tmp_path, agent, settings_for(agent))
 
 
 def test_only_a_container_account_can_supply_a_mount(tmp_path: Path) -> None:
     agent = guest(tmp_path).model_copy(update={"worker": None})
     with pytest.raises(SecurityError, match="not a container account"):
-        _security.container_folder(tmp_path, agent, [agent])
+        _security.container_folder(tmp_path, agent, settings_for(agent))
 
 
 def test_account_without_a_file_backed_login_is_refused(tmp_path: Path) -> None:
     agent = guest(tmp_path)
     folder = Path(agent.config_dir)
     (folder / ".credentials.json").unlink()
-    assert _security.container_folder(tmp_path, agent, [agent]) == folder.resolve()
+    assert _security.container_folder(tmp_path, agent, settings_for(agent)) == folder.resolve()
     with pytest.raises(SecurityError, match="file-backed login"):
-        _security.guest_folder(tmp_path, agent, [agent])
+        _security.guest_folder(tmp_path, agent, settings_for(agent))
 
 
 def test_account_folder_may_not_be_the_host_tool_folder(tmp_path: Path) -> None:
@@ -171,7 +172,7 @@ def test_account_folder_may_not_be_the_host_tool_folder(tmp_path: Path) -> None:
     (host / ".credentials.json").write_text("{}", encoding="utf-8")
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(host), "worker": "container"})
     with pytest.raises(SecurityError, match="host"):
-        _security.guest_folder(tmp_path, agent, [agent])
+        _security.guest_folder(tmp_path, agent, settings_for(agent))
 
 
 @pytest.mark.parametrize("folder", ["", ".legion", ".legion/state", ".legion/configuration", ".ssh", ".aws/profile"])
@@ -181,7 +182,7 @@ def test_account_folder_may_not_hold_or_sit_in_owner_data(tmp_path: Path, folder
     (path / ".credentials.json").write_text("{}", encoding="utf-8")
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(path), "worker": "container"})
     with pytest.raises(SecurityError, match="owner"):
-        _security.guest_folder(tmp_path, agent, [agent])
+        _security.guest_folder(tmp_path, agent, settings_for(agent))
 
 
 def test_account_folder_may_not_hold_the_home_above_it(tmp_path: Path) -> None:
@@ -190,7 +191,7 @@ def test_account_folder_may_not_hold_the_home_above_it(tmp_path: Path) -> None:
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(parent), "worker": "container"})
     try:
         with pytest.raises(SecurityError, match="owner"):
-            _security.guest_folder(tmp_path, agent, [agent])
+            _security.guest_folder(tmp_path, agent, settings_for(agent))
     finally:
         (parent / ".credentials.json").unlink()
 
@@ -202,7 +203,7 @@ def test_account_folder_may_not_overlap_another_account(tmp_path: Path, other: s
     path = {"same": folder, "inside": folder / "nested", "above": folder.parent}[other]
     neighbour = Agent.model_validate({"id": "codex-a", "tool": "codex", "configDir": str(path)})
     with pytest.raises(SecurityError, match="codex-a"):
-        _security.guest_folder(tmp_path, agent, [agent, neighbour])
+        _security.guest_folder(tmp_path, agent, settings_for(agent, neighbour))
 
 
 def test_account_folder_may_not_be_linked(tmp_path: Path) -> None:
@@ -214,7 +215,7 @@ def test_account_folder_may_not_be_linked(tmp_path: Path) -> None:
     link(agents / "claude-g", real)
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(agents / "claude-g"), "worker": "container"})
     with pytest.raises(SecurityError, match="contains a link"):
-        _security.guest_folder(tmp_path, agent, [agent])
+        _security.guest_folder(tmp_path, agent, settings_for(agent))
 
 
 def test_alias_of_another_accounts_folder_is_an_overlap(tmp_path: Path) -> None:
@@ -223,7 +224,7 @@ def test_alias_of_another_accounts_folder_is_an_overlap(tmp_path: Path) -> None:
     link(alias, Path(agent.config_dir))
     neighbour = Agent.model_validate({"id": "claude-b", "tool": "claude", "configDir": str(alias)})
     with pytest.raises(SecurityError, match="claude-b"):
-        _security.guest_folder(tmp_path, agent, [agent, neighbour])
+        _security.guest_folder(tmp_path, agent, settings_for(agent, neighbour))
 
 
 # --- Preflight --------------------------------------------------------------------------------------------------
@@ -1642,7 +1643,7 @@ def test_guest_folder_below_a_linked_parent_outside_the_home_is_refused(tmp_path
     home.mkdir()
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(outside / "linked" / "acct"), "worker": "container"})
     with pytest.raises(SecurityError, match="contains a link"):
-        _security.guest_folder(home, agent, [agent])
+        _security.guest_folder(home, agent, settings_for(agent))
 
 
 def test_guest_folder_below_a_linked_home_is_refused(tmp_path: Path) -> None:
@@ -1651,7 +1652,7 @@ def test_guest_folder_below_a_linked_home_is_refused(tmp_path: Path) -> None:
     link(redirected, real)
     agent = guest(redirected)
     with pytest.raises(SecurityError, match="contains a link"):
-        _security.guest_folder(redirected, agent, [agent])
+        _security.guest_folder(redirected, agent, settings_for(agent))
 
 
 def test_setup_and_install_never_run_the_host_cli_on_a_guest_folder(lifecycle: Lifecycle) -> None:

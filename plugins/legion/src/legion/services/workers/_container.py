@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict
 from legion.core import _home, _settings_io
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._run import _native_command, display_command, run_command
-from legion.core._settings_models import Agent
+from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch import _contained, _journal, _security
 from legion.services.dispatch._admit import _git_dirs
@@ -118,7 +118,7 @@ def apply_prerequisites(steps: list[Prerequisite]) -> None:
         print(f"Installed {step.tool}.", flush=True)
 
 
-def _profile_folder(home: Path, agent: Agent, agents: list[Agent]) -> Path:
+def _profile_folder(home: Path, agent: Agent, settings: PersonalisationSettings) -> Path:
     protected: list[Path] = []
     root = _home.find_repo_root(Path.cwd())
     marker = root / ".git"
@@ -130,7 +130,7 @@ def _profile_folder(home: Path, agent: Agent, agents: list[Agent]) -> Path:
         except _journal.DispatchError:
             raise SecurityError("Could not verify the current Git worktree; run from outside it and use a dedicated account folder") from None
     protected.extend(Path(value) for key in ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"] if (value := os.environ.get(key)))
-    folder = _security.container_folder(home, agent, agents, protected)
+    folder = _security.container_folder(home, agent, settings, protected)
     AccountMount(folder).argument()
     return folder
 
@@ -187,7 +187,7 @@ def _file_store(folder: Path) -> None:
 
 
 def container_profile_folder(home: Path, agent: Agent) -> Path:
-    return _profile_folder(home, agent, _settings_io.load_or_empty(home).agents)
+    return _profile_folder(home, agent, _settings_io.load_or_empty(home))
 
 
 def prepare_container_profile(home: Path, agent: Agent) -> Path:
@@ -207,7 +207,7 @@ def _binding(home: Path, account_id: str) -> Agent:
 
 
 def _login_folder(home: Path, agent: Agent) -> Path:
-    folder = _profile_folder(home, agent, _settings_io.load(home).agents)
+    folder = _profile_folder(home, agent, _settings_io.load(home))
     if not folder.is_dir():
         raise SecurityError(f"The account folder is missing; run legion add {agent.tool} --id {agent.id} --worker container")
     if _home.is_reparse(folder / _security.LOGIN_FILES[agent.tool]):

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from dispatch_fakes import reserve
+from settings_fakes import settings_for
 
 from legion.core import _home
 from legion.core._settings_models import Agent, PersonalisationSettings
@@ -24,9 +25,9 @@ def test_folder_selection_accepts_a_container_that_has_not_signed_in(tmp_path: P
     folder = tmp_path / "profile"
     folder.mkdir()
     agent = Agent.model_validate({"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(folder)})
-    assert _security.container_folder(tmp_path, agent, [agent]) == folder.resolve()
+    assert _security.container_folder(tmp_path, agent, settings_for(agent)) == folder.resolve()
     with pytest.raises(_security.SecurityError, match="file-backed login"):
-        _security.guest_folder(tmp_path, agent, [agent])
+        _security.guest_folder(tmp_path, agent, settings_for(agent))
 
 
 @pytest.mark.parametrize("worker", ["local", "container"])
@@ -35,7 +36,7 @@ def test_container_mount_refuses_overlap_with_any_other_host_profile(tmp_path: P
     agent = Agent.model_validate({"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(profile)})
     other = Agent.model_validate({"id": "codex-other", "tool": "codex", "worker": worker, "configDir": str(profile / "other")})
     with pytest.raises(_security.SecurityError, match="shares its folder with account 'codex-other'"):
-        _security.container_folder(tmp_path, agent, [agent, other])
+        _security.container_folder(tmp_path, agent, settings_for(agent, other))
 
 
 def test_channel_account_must_run_locally_even_when_its_folder_is_on_the_host(tmp_path: Path) -> None:

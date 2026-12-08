@@ -16,7 +16,7 @@ from legion.services.accounts import _accounts
 from legion.cli import main
 from legion.core import _settings_io
 from legion.core._home import settings_path
-from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._validate import settings_issues
 from legion.services.foundry import codex
 
@@ -102,6 +102,8 @@ def test_add_saves_the_account_and_writes_the_picker_but_no_launcher_and_a_repea
     add(bench)
     settings = _settings_io.load(bench.home)
     agent = settings.agents[0]
+    assert agent.worker is None
+    assert resolve_worker(settings, agent.worker).kind == "local"
     assert agent.provider is not None
     assert agent.provider.endpoint == ENDPOINT
     assert agent.provider.deployments[0].model == "claude-opus-x"

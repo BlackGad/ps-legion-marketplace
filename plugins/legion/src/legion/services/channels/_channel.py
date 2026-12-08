@@ -20,7 +20,7 @@ from legion.core._settings_models import (
     Channel,
     ChannelDescriptor,
     PersonalisationSettings,
-    placement,
+    resolve_worker,
 )
 from legion.core._validate import load_descriptors
 from legion.services.accounts._launchers import nonlocal_refusal
@@ -41,8 +41,9 @@ def require_agent(settings: PersonalisationSettings, account: str) -> Agent:
     matches = [agent for agent in settings.agents if agent.id == account]
     if not matches:
         raise ChannelError(f"unknown account '{account}'")
-    if placement(matches[0]) != "local":
-        raise ChannelError(nonlocal_refusal(matches[0]))
+    worker = resolve_worker(settings, matches[0].worker)
+    if worker.kind != "local":
+        raise ChannelError(nonlocal_refusal(matches[0], worker.alias))
     return matches[0]
 
 

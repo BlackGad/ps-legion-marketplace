@@ -33,7 +33,7 @@ from legion.services.dispatch._admit import (
     matches_launch_account,
     recorded_placement,
     review_unchanged,
-    selected_account,
+    account_and_worker,
 )
 from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch._journal import DispatchError
@@ -115,10 +115,10 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
     changed = f"account {account} changed since dispatch; dispatch again"
 
     def current_account() -> Agent:
-        agent = selected_account(home, account)
-        if agent is None or not matches_launch_account(launch, agent, fingerprint(home, agent)):
+        selected = account_and_worker(home, account)
+        if selected is None or not matches_launch_account(launch, selected[1], fingerprint(home, *selected)):
             raise DispatchError(changed)
-        return agent
+        return selected[0]
 
     stop = Event()
 
