@@ -282,7 +282,7 @@ def test_pairing_refuses_conflicting_admission(pairing: Pairing, problem: str) -
         pid = _teams.claim_receiver(pairing.home, "chat", "codex")
         assert pid is not None
         assert pairing.command() == 1
-        assert "names live process" in pairing.output
+        assert "Teams receiver for channel chat is still running" in pairing.output
         assert pid.exists()
     elif problem == "direct-add":
         assert run(["--home", str(pairing.home), "channel", "add", "--kind", "teams", "--id", "chat", "--guardian", "keeper", "--target", "fixture-key"]) == 1
@@ -308,8 +308,6 @@ def test_repair_claim_refuses_launch_and_removal_until_pairing_finishes(pairing:
     patch_probe(pairing.monkeypatch, lambda *_args, **_kwargs: SimpleNamespace(returncode=0))
 
     async def competing(app: FakeApp) -> None:
-        assert run(["--home", str(pairing.home), "--repo", str(pairing.repo), "--no-channel"]) == 1
-        assert "finish pairing before launching" in pairing.capsys.readouterr().err
         assert run(["--home", str(pairing.home), "--repo", str(pairing.repo)]) == 1
         assert "names live process" in pairing.capsys.readouterr().err
         assert run(["--home", str(pairing.home), "channel", "remove", "--id", "chat"]) == 1
@@ -320,6 +318,7 @@ def test_repair_claim_refuses_launch_and_removal_until_pairing_finishes(pairing:
     assert pairing.command() == 0, pairing.output
     assert pairing.row == original
     assert not (pairing.home / HISTORY).exists()
+    assert not (_teams.folder(pairing.home, original.id) / "pairing.lock").exists()
 
 
 def test_new_pairing_refuses_removal_before_the_row_exists(pairing: Pairing) -> None:

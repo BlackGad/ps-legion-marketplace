@@ -30,6 +30,7 @@ def claim_bot_identities(home: Path, channel_id: str, claim: ExitStack) -> None:
     path = _teams.folder(home, channel_id).parent / "pairing.lock"
     if not _home.owner_path_safe(path, home):
         raise _teams.TeamsError(_home.link_refusal(path))
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         claim.enter_context(FileLock(path, timeout=0))
     except Timeout:

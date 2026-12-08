@@ -280,8 +280,6 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
     if launch.channels and (agent.tool != launch.tool or agent.provider is not None):
         raise OverseerError(CHANNEL_CHANGED)
     folders: dict[str, Path] = {}
-    if "teams" not in launch.channels:
-        _check_owned_teams_pairing(settings, launch.guardian, home)
     for kind, channel_id in launch.channels.items():
         row = next((row for row in settings.channels if row.id == channel_id and row.kind == kind and row.guardian == launch.guardian), None)
         if row is None:
@@ -297,20 +295,6 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
                 _check_receiver(folder / filename, home)
             folders[kind] = folder
     return folders
-
-
-def _check_owned_teams_pairing(settings: PersonalisationSettings, guardian: str, home: Path) -> None:
-    # A console-only launch does not check receiver PIDs. It still must wait for repair.
-    row = next((row for row in settings.channels if row.guardian == guardian and row.kind == "teams"), None)
-    if row is None:
-        return
-    path = _teams.folder(home, row.id) / "pairing.lock"
-    if _home.owner_path_safe(path, home) and path.is_file():
-        try:
-            with FileLock(path, timeout=0):
-                pass
-        except Timeout:
-            raise OverseerError(f"Teams channel {row.id} is being paired; finish pairing before launching") from None
 
 
 def _require_credentials_structure(home: Path, row: Channel, state: ChannelState) -> None:
@@ -774,7 +758,8 @@ def _pairing_state(settings: PersonalisationSettings, pair: str, kind: str, home
     if not interactive():
         raise OverseerError("pairing requires an interactive terminal")
     _check_pairing_rows(settings, pair, None, kind)
-    _pairing_paths(home, state, pair)
+    if kind != "teams":
+        _pairing_paths(home, state, pair)
 
 
 def _check_pairing_account(settings: PersonalisationSettings, account: str | None, tool: str | None, pairing_agents: list[Agent]) -> None:
@@ -814,16 +799,12 @@ def _pair_teams(repo: Path, home: Path, channel: str, guardian: str | None, *, l
     if needs_setup and not _confirm_repository_setup():
         return 0
     lock = _home.guardians_lock(home)
-    descriptor, state = _pairing_descriptor("teams")
-    _, pairing_lock = _pairing_paths(home, state, channel)
     with ExitStack() as claim:
         try:
             with FileLock(lock):
                 _repository.check_guardian_untracked(repo)
                 _check_admission(repo, home, guardian, _repository.read_guardian(repo, home), assign=assign, profile=profile)
                 existing = _check_pairing_rows(_settings_io.load_or_empty(home), channel, guardian, "teams")
-                pairing_lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                _hold_pairing(home, channel, descriptor, pairing_lock, claim)
                 _teams_pairing.claim_bot_identities(home, channel, claim)
                 pid_file = _teams.claim_receiver(home, channel, "codex")
                 if pid_file is None:
