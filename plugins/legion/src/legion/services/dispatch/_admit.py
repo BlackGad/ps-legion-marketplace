@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import (
     Path,
-    PurePath,
     PurePosixPath,
     PureWindowsPath,
 )
@@ -66,6 +65,7 @@ from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.toolchains import approved_toolchain
 from legion.services.repository import _lease
+from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
 
 
 DispatchId = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$", max_length=64)]
@@ -121,31 +121,11 @@ class _Plan(BaseModel, extra="forbid", strict=True):
 
 
 @dataclass(frozen=True)
-class _PrivateRun:
-    directory: PurePath
-
-    @property
-    def repo(self) -> str:
-        return str(self.directory / "repo")
-
-    @property
-    def brief(self) -> str:
-        return str(self.directory / _exchange_archive.INPUT_BRIEF)
-
-    @property
-    def report(self) -> str:
-        return str(self.directory / "out" / _exchange_archive.RESULT_REPORTS[0])
-
-
-@dataclass(frozen=True)
-class _RemoteRun(_PrivateRun):
+class _RemoteRun:
+    layout: RunLayout
     worker: str
     identity: str
     root: str
-
-
-class _LocalRun(_PrivateRun):
-    pass
 
 
 class _RefusalError(DispatchError):
@@ -206,7 +186,7 @@ def _normalize(request: Request) -> Request:
     return request.model_copy(update=paths)
 
 
-def _plan(agent: Agent, request: Request, session: str | None, guest: GuestPaths | _PrivateRun) -> _Plan:
+def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout) -> _Plan:
     script = PLUGIN_ROOT / "skills" / f"legion-{agent.tool}" / "plan.py"
     if not script.is_file():
         raise _RefusalError(f"{agent.tool} plan is missing")
@@ -214,7 +194,7 @@ def _plan(agent: Agent, request: Request, session: str | None, guest: GuestPaths
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     payload = request.model_dump(mode="json", include={"brief", "report", "worktree", "model"})
-    payload.update(brief=guest.brief, report=guest.report, worktree=guest.repo)
+    payload.update(brief=str(layout.brief), report=str(layout.report), worktree=str(layout.repo))
     payload["resume"] = session
     failure = f"{agent.tool} plan failed"
     try:
@@ -316,14 +296,15 @@ def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) 
     return commit
 
 
-def _outputs(home: Path, request: Request, plan: _Plan, guest: GuestPaths | _PrivateRun) -> tuple[Path, Path, Path, Path, dict[str, str]]:
+def _outputs(home: Path, request: Request, plan: _Plan, layout: RunLayout, destination: Placement) -> tuple[Path, Path, Path, Path, dict[str, str]]:
     temp = request.worktree / ".legion" / "temp"
     report = request.report
     stdout, log, last = (report.with_name(report.name + suffix) for suffix in (".stdout.md", ".log", ".last.md"))
-    guest_outputs = {guest.report: report, guest.report + ".stdout.md": stdout, guest.report + ".last.md": last}
+    member_report = str(layout.report)
+    guest_outputs = {member_report: report, member_report + ".stdout.md": stdout, member_report + ".last.md": last}
     if plan.fallback not in guest_outputs or any("\0" in arg for arg in plan.args):
-        placement = "Contained" if isinstance(guest, GuestPaths) else "remote" if isinstance(guest, _RemoteRun) else "local"
-        raise _RefusalError(f"invalid {placement} dispatch plan")
+        label = {"container": "Contained", "ssh": "remote", "local": "local"}[destination]
+        raise _RefusalError(f"invalid {label} dispatch plan")
     fallback = guest_outputs[plan.fallback]
     streams = _exchange.stream_destinations(str(log), stdout_fallback=str(fallback) if fallback == stdout else None)
     outputs = (report, stdout, log, fallback, *(Path(path) for path in streams))
@@ -452,13 +433,14 @@ def _reserve_and_spawn(
     launch_id: str,
     caller: str,
     container: _contained.Container | None,
-    guest: GuestPaths | _PrivateRun,
+    layout: RunLayout,
+    remote: _RemoteRun | None,
     bound_account: list[str | None],
     snapshot: _attachments.Snapshot,
 ) -> Receipt:
     key = os.path.normcase(str(request.worktree))
     commit = _check_worktree(home, request, key, contained=container is not None)
-    remote = guest if isinstance(guest, _RemoteRun) else None
+    destination = placement(agent)
     folder = None
     if container is not None:
         folder = guest_account(home, agent, request.repo, request.worktree)
@@ -466,10 +448,14 @@ def _reserve_and_spawn(
         folder = _account_folder(home, agent)
         if busy := _journal.account_dispatch(home, agent.id, folder, contained_only=True):
             raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
-    if isinstance(guest, _LocalRun) and Path(guest.directory).exists():
-        raise _RefusalError(f"{guest.directory} is left from an earlier run; remove it before dispatching again")
+    if destination == "local":
+        directory = Path(layout.directory)
+        if not _home.owner_path_safe(directory, home):
+            raise _RefusalError(_home.link_refusal(directory))
+        if directory.exists():
+            raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
     _check_resume(home, request, session, agent, bound_account)
-    report, stdout, log, fallback, streams = _outputs(home, request, plan, guest)
+    report, stdout, log, fallback, streams = _outputs(home, request, plan, layout, destination)
     captured = _target_git.capture(request.worktree, review_commit=commit)
     commit = captured.commit
     launch = {
@@ -477,15 +463,14 @@ def _reserve_and_spawn(
         "fingerprint": bound_account,
         "commit": commit,
         "resume": request.resume,
-        "security": "contained" if placement(agent) == "container" else "standard",
+        "security": "contained" if destination == "container" else "standard",
         "guest_check_pending": True,
         "ref": captured.ref,
         "stdin": plan.stdin == "brief",
         "remote": "pending",
-        "run_token": guest.token if isinstance(guest, GuestPaths) else guest.directory.name,
+        "run_token": layout.directory.name,
     }
     if container is not None:
-        assert isinstance(guest, GuestPaths)
         assert folder is not None
         if request.resume:
             prior = _journal.get(home, request.resume)
@@ -659,7 +644,7 @@ def _preflight_remote(home: Path, agent: Agent, token: str) -> _RemoteRun:
     account = _remote_reply(worker, "account", identity, agent.id, deadline=deadline)
     if account.get("state") != "ok" or account.get("tool") != agent.tool:
         raise _RefusalError(f"account {agent.id} on {worker} is not ready; run legion add {agent.tool} --id {agent.id} --worker {ssh_selector(worker)}.")
-    return _RemoteRun(path / token, worker, identity, root)
+    return _RemoteRun(run_layout(path, token), worker, identity, root)
 
 
 def start(home: Path, request: Request, *, codex_thread: str | None, copy_progress: Callable[[str], None] | None = None) -> Receipt:
@@ -687,7 +672,8 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         if row := _journal.get(home, request.id):
             return request, _repeat(home, request, row)
         token = _exchange.run_token(os.path.normcase(str(request.worktree)))
-        guest: GuestPaths | _PrivateRun | None = None
+        layout: RunLayout | None = None
+        remote = None
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
         with ExitStack() as staged:
             try:
@@ -700,17 +686,18 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 destination = placement(agent)
                 _check_resume(home, request, session, agent, bound_account)
                 if destination == "container":
-                    guest = GuestPaths(token)
+                    layout = GuestPaths(token).layout
                 else:
                     _require_repository(request.repo)
                     _require_active_dispatch(home, request.repo, codex_thread)
                     _check_worktree_identity(request)
                     if destination == "ssh":
-                        guest = _preflight_remote(home, agent, token)
+                        remote = _preflight_remote(home, agent, token)
+                        layout = remote.layout
                     else:
                         target(agent, get_tool(agent.tool), home)
-                        guest = _LocalRun(_exchange.local_run_folder(home, token))
-                plan = _plan(agent, request, session, guest)
+                        layout = run_layout(_exchange.local_run_base(home), token)
+                plan = _plan(agent, request, session, layout)
                 if destination == "container":
                     _require_active_dispatch(home, request.repo, codex_thread)
                     container = _preflight_contained(home, request, agent)
@@ -723,6 +710,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 _settings_io.SettingsError,
                 AccountError,
                 LauncherError,
+                RunRefusalError,
                 OSError,
                 ValueError,
             ) as error:
@@ -738,7 +726,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 assert agent is not None
                 assert bound_account is not None
                 assert snapshot is not None
-                assert guest is not None
+                assert layout is not None
                 _require_repository(request.repo)
                 with _lease.guard(request.repo):
                     _require_active_dispatch(home, request.repo, codex_thread)
@@ -754,7 +742,8 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                         launch_id,
                         launch.guardian if launch else "",
                         container,
-                        guest,
+                        layout,
+                        remote,
                         bound_account,
                         snapshot,
                     )
@@ -766,6 +755,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         _settings_io.SettingsError,
         AccountError,
         LauncherError,
+        RunRefusalError,
         OSError,
         ValueError,
     ) as error:

@@ -4,10 +4,17 @@ import json
 import os
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import (
+    Path,
+    PurePath,
+    PurePosixPath,
+    PureWindowsPath,
+)
 from typing import Any
 
 import pytest
+
+from legion.services.runs._entry import run_layout
 
 pytestmark = pytest.mark.integration
 
@@ -165,3 +172,17 @@ def test_bad_input_exits_with_one_stderr_line(tool, raw):
 def test_codex_new_run_keeps_awkward_worktree_as_one_argument():
     folder = "/w x/a&b;c/ünï"
     assert folder in plan("codex", worktree=folder)["args"]
+
+
+@pytest.mark.parametrize("base", [PureWindowsPath("D:/Worker Home/runs"), PurePosixPath("/work/runs")])
+def test_plan_uses_destination_path_flavor_for_arguments_and_fallback(base: PurePath) -> None:
+    token = "a" * 32
+    root = base / token
+    layout = run_layout(base, token)
+    paths = {"brief": str(layout.brief), "report": str(layout.report), "worktree": str(layout.repo)}
+    codex = plan("codex", **paths)
+    assert codex["args"][3] == str(root / "repo")
+    assert codex["fallback"] == str(root / "out" / "report.md.last.md")
+    copilot = plan("copilot", **paths)
+    assert f"Read and follow the task in {root / 'brief.md'}." in copilot["args"]
+    assert copilot["fallback"] == str(root / "out" / "report.md.stdout.md")

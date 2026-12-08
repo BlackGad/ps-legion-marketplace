@@ -41,6 +41,7 @@ from legion.services.dispatch import (
     _wait,
     close_dispatch as close_run,
     collect as collect_run,
+    progress,
     start,
 )
 from legion.services.dispatch._admit import fingerprint
@@ -102,7 +103,7 @@ class DispatchBench:
     @property
     def private(self) -> Path:
         # The member's private folder: its checkout is private/repo and its brief private/brief.md.
-        return _exchange.local_run_folder(self.home, _exchange.run_token(os.path.normcase(str(self.worktree))))
+        return _home.run_folder(self.home) / "local" / _exchange.run_token(os.path.normcase(str(self.worktree)))
 
     def arguments(self, id: str, *, tool: str = "claude", worktree: Path | None = None, **options: Any) -> dict[str, Any]:
         root = self.worktree if worktree is None else worktree
@@ -1553,9 +1554,14 @@ def test_a_build_works_from_one_commit_in_a_fresh_checkout_and_returns_checked_c
     git(dispatch.worktree, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "second")
     admitted = head(dispatch)
     assert git(dispatch.worktree, "rev-list", "--count", "HEAD") == "2"
-    member_triggers(dispatch, "commit")
-    dispatch.start("first")
-    assert dispatch.wait("first").returncode == 0
+    member_triggers(dispatch, "commit", "report")
+    with dispatch.connect() as connection, dispatch.held_dispatch("first", connection):
+        dispatch.wait_for_start()
+        deadline = time.monotonic() + 10
+        while SESSION not in (output := progress(dispatch.home, "first")) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert output.startswith("skipped 0 bytes\n")
+        assert SESSION in output
     (record,) = dispatch.member_records()
     # The member never saw the host checkout or its history, and its folder is gone after settlement.
     assert Path(record["cwd"]) == dispatch.private / "repo"
@@ -1567,7 +1573,29 @@ def test_a_build_works_from_one_commit_in_a_fresh_checkout_and_returns_checked_c
     assert git(dispatch.worktree, "rev-parse", "HEAD^") == admitted
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "member result"
     assert (dispatch.worktree / "result.txt").read_text(encoding="utf-8") == "member result"
+    assert (dispatch.temp / "first.md").read_text(encoding="utf-8") == "member report"
     assert not git(dispatch.worktree, "status", "--porcelain", "--untracked-files=all")
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_local_admission_refuses_an_existing_run_or_linked_base(dispatch: DispatchBench, tmp_path: Path, linked: bool) -> None:
+    if linked:
+        sentinel = tmp_path / "outside-run-base"
+        sentinel.mkdir()
+        base = dispatch.private.parent
+        if sys.platform == "win32":
+            _winapi.CreateJunction(str(sentinel), str(base))
+        else:
+            base.symlink_to(sentinel, target_is_directory=True)
+        refusal = "contains a link; use a real path"
+    else:
+        dispatch.private.mkdir(parents=True)
+        sentinel = dispatch.private
+        refusal = "is left from an earlier run; remove it before dispatching again"
+    with pytest.raises(DispatchError, match=refusal):
+        dispatch.admit("first")
+    assert not _home.dispatch_journal(dispatch.home).exists()
+    assert list(sentinel.iterdir()) == []
 
 
 def test_a_dirty_target_is_refused_at_admission_and_import_naming_the_paths(dispatch: DispatchBench) -> None:
@@ -1604,7 +1632,8 @@ def test_resume_reopens_the_session_in_a_fresh_checkout(dispatch: DispatchBench)
     assert first["cwd"] == second["cwd"]
 
 
-def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("code", [0, 3])
+def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int) -> None:
     settings_file = _home.settings_path(dispatch.home)
     settings = json.loads(settings_file.read_text(encoding="utf-8"))
     settings["agents"].append(foundry("foundry-a", "copilot", "fixture-model", [{"name": "fixture-model"}]))
@@ -1612,7 +1641,7 @@ def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(di
     logs = tmp_path / "logs"
     logs.mkdir()
     write_executable(tmp_path, "az", {})
-    write_executable(tmp_path, "copilot", {})
+    write_executable(tmp_path, "copilot", {"LEGION_FAKE_COPILOT_EXIT": str(code)})
     git_exe = shutil.which("git")
     assert git_exe is not None
     monkeypatch.setenv("PATH", os.pathsep.join((str(tmp_path), str(Path(git_exe).parent))))
@@ -1625,7 +1654,9 @@ def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(di
     monkeypatch.setenv("LEGION_FAKE_AZ_ANSWERS", str(answers))
     dispatch.start("foundry", account="foundry-a", tool="copilot")
     result = dispatch.wait("foundry")
-    assert result.returncode == 0, result.stdout
+    assert result.returncode == (1 if code else 0), result.stdout
+    if code:
+        assert f"failed: foundry exit {code}" in result.stdout
     (call,) = (json.loads(line) for line in (logs / "copilot.jsonl").read_text(encoding="utf-8").splitlines())
     assert Path(call["folder"]) == dispatch.private / "repo"
     assert call["providers"] is not None

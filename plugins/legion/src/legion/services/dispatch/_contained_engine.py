@@ -5,16 +5,16 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NotRequired, TypedDict
 
 from filelock import FileLock
 
 from legion.core import _home
-from legion.core._attachment_inbox import INBOX
 from legion.services.dispatch import _contained
 from legion.services.dispatch._contained import GUEST_USER
 from legion.services.dispatch._security import SecurityError
+from legion.services.runs._entry import RunLayout, run_layout
 
 GUEST_ACCOUNT = "/member/account"
 GUEST_TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex"}
@@ -65,28 +65,8 @@ class GuestPaths:
     token: str
 
     @property
-    def root(self) -> str:
-        return f"/work/runs/{self.token}"
-
-    @property
-    def repo(self) -> str:
-        return f"{self.root}/repo"
-
-    @property
-    def out(self) -> str:
-        return f"{self.root}/out"
-
-    @property
-    def brief(self) -> str:
-        return f"{self.root}/brief.md"
-
-    @property
-    def inbox(self) -> str:
-        return f"{self.root}/{INBOX}"
-
-    @property
-    def report(self) -> str:
-        return f"{self.out}/report.md"
+    def layout(self) -> RunLayout:
+        return run_layout(PurePosixPath("/work/runs"), self.token)
 
 
 @dataclass(frozen=True)
