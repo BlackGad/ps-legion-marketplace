@@ -89,7 +89,7 @@ class Request(BaseModel):
     resume: DispatchId | None = None
     expected_minutes: ExpectedMinutes | None = None
     task: TaskTitle | None = None
-    attachments: list[Path] = Field(default_factory=list)
+    attachments: list[Path] = Field(default=[], description="Absolute host paths of files to supply in the member's inbox.")
 
 
 class _AttentionPayload(TypedDict):
