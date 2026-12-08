@@ -11,6 +11,7 @@ from pydantic import (
 )
 
 from legion.services.dispatch import DispatchError, read_dispatches
+from legion.services.channels import _teams
 from legion.services.repository import _lease
 from legion.services.repository._repository import (
     PROJECT_FILE,
@@ -36,6 +37,7 @@ from legion.core._launch_record import read_guardian_launch
 from legion.core._stop_event import awake_launches
 from legion.core._settings_models import (
     REMOVED_SECURITY_LEVEL,
+    Channel,
     ChannelDescriptor,
     PersonalisationSettings,
     Placement,
@@ -81,12 +83,33 @@ class OutlanderStatus(BaseModel):
     legion_version: Optional[str]
 
 
+class TeamsReadiness(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    binding: Literal["ready", "unavailable"]
+    extra: Literal["installed", "missing"]
+    vault: Literal["unchecked"] = "unchecked"
+
+
 class ChannelStatus(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: str
     kind: str
     guardian: str
+    teams: TeamsReadiness | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def _channel_status(home: Path, channel: Channel) -> ChannelStatus:
+    status = ChannelStatus(id=channel.id, kind=channel.kind, guardian=channel.guardian)
+    if channel.kind != "teams":
+        return status
+    binding: Literal["ready", "unavailable"] = "ready"
+    try:
+        _teams.read_binding(home, channel)
+    except _teams.TeamsError:
+        binding = "unavailable"
+    return status.model_copy(update={"teams": TeamsReadiness(binding=binding, extra="installed" if _teams.installed() else "missing")})
 
 
 class RepositoryStatus(BaseModel):
@@ -166,6 +189,8 @@ def channel_token_warnings(home: Path, settings: PersonalisationSettings | None)
     warnings = []
     for channel in channels:
         for tool_id, state in (channel.state or {}).items():
+            if state.token_file is None:
+                continue
             for config in config_dirs.get(tool_id, []):
                 folder = config / state.folder
                 token = folder / state.token_file
@@ -299,7 +324,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         settings=settings_state,
         accounts=accounts,
         outlanders=outlanders,
-        channels=[ChannelStatus(id=channel.id, kind=channel.kind, guardian=channel.guardian) for channel in settings.channels] if settings else [],
+        channels=[_channel_status(home, channel) for channel in settings.channels] if settings else [],
         guardians=guardian_status,
         repository=repository,
         knowledge=KnowledgeStatus(

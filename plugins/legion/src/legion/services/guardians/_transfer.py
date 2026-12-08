@@ -120,10 +120,10 @@ def _channel(settings: PersonalisationSettings, channel_id: str) -> Channel | No
     return next((row for row in settings.channels if row.id == channel_id), None)
 
 
-def _require_room(channels: list[Channel], kind: str, recipient: str) -> None:
+def _require_room(channels: list[Channel], recipient: str) -> None:
     for row in channels:
-        if row.guardian == recipient and row.kind == kind:
-            raise TransferError(f"{recipient} already owns {kind} channel '{row.id}'")
+        if row.guardian == recipient:
+            raise TransferError(f"{recipient} already owns {row.kind} channel '{row.id}'; remove or give it away first")
 
 
 def _check_give(home: Path, channel_id: str, giver: str, recipient: str, allow_launch: str) -> tuple[str, Channel]:
@@ -141,7 +141,7 @@ def _check_give(home: Path, channel_id: str, giver: str, recipient: str, allow_l
         return f"skip: give channel {channel_id} (already done)", row
     if row.guardian != giver:
         raise TransferError(f"channel {channel_id} belongs to {row.guardian}, not {giver}")
-    _require_room(channels, row.kind, recipient)
+    _require_room(channels, recipient)
     return f"ready: channel {channel_id} from {giver} to {recipient}", row
 
 
@@ -165,7 +165,7 @@ def give(home: Path, channel_id: str, giver: str, recipient: str, *, check: bool
             channels = _owned(settings, *guardians)
             _guardian_state.require_no_update(home)
             _guardian_state.require_clear(home, guardians=guardians, repos=(), channels=channels)
-            _require_room(channels, current.kind, recipient)
+            _require_room(channels, recipient)
             current.guardian = recipient
             current.greet = True
             _settings_io.save_locked(home, settings)

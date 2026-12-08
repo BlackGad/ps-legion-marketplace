@@ -5,7 +5,7 @@ from pathlib import Path
 
 from legion.core import _guardian_state, _home, _settings_io
 from legion.core._guardian_state import GuardianStateError
-from legion.services.channels import _overseer
+from legion.services.channels import _overseer, _teams
 from legion.services.lifecycle import _lifecycle, _self_update
 from legion.services.repository import _lease, _repository
 
@@ -14,6 +14,20 @@ def _shell_path(path: Path) -> str:
     if sys.platform == "win32":
         return "'" + str(path).replace("'", "''") + "'"
     return shlex.quote(str(path))
+
+
+def _child_failure(home: Path, launch: _overseer.Launch, code: int) -> str:
+    log = _overseer._wake_log(launch)
+    try:
+        if _home.owner_path_safe(log, home):
+            lines = log.read_text(encoding="utf-8").strip().splitlines()
+            if "teams" not in launch.channels:
+                log.unlink()
+            if lines:
+                return lines[-1]
+    except OSError:
+        pass
+    return f"exited with code {code} before taking a lease"
 
 
 def wake(home: Path, guardian: str, repo: Path, *, account: str | None, report: Path | None) -> list[str]:
@@ -31,9 +45,13 @@ def wake(home: Path, guardian: str, repo: Path, *, account: str | None, report: 
     _overseer._validate_project(project)
     _overseer._check_admission(repo, home, guardian, _repository.read_guardian(repo, home))
     report = _home.full_path(report) if report is not None else None
-    launch = _overseer.fresh_launch(repo, home, _settings_io.load(home), guardian, account, report=report)
+    launch = None
     try:
+        launch = _overseer.fresh_launch(repo, home, _settings_io.load(home), guardian, account, report=report)
         child = _overseer.open_detached(repo, launch)
+    except _teams.TeamsError as error:
+        _overseer.log_wake_refusal(home, error, launch=launch)
+        raise GuardianStateError(str(error)) from None
     except OSError as error:
         raise GuardianStateError(f"{guardian} did not start: {error}") from None
 
@@ -44,17 +62,7 @@ def wake(home: Path, guardian: str, repo: Path, *, account: str | None, report: 
             connection = ", ".join(f"channel {channel}" for channel in launch.channels.values()) or "console only"
             return [f"woke: {guardian} in {repo} on {launch.account}, {connection}"]
         if child is not None and (code := child.poll()) is not None:
-            log = _overseer._wake_log(launch)
-            detail = f"exited with code {code} before taking a lease"
-            try:
-                if _home.owner_path_safe(log, home):
-                    lines = log.read_text(encoding="utf-8").strip().splitlines()
-                    if lines:
-                        detail = lines[-1]
-                    log.unlink()
-            except OSError:
-                pass
-            raise GuardianStateError(f"{guardian} did not start: {detail}")
+            raise GuardianStateError(f"{guardian} did not start: {_child_failure(home, launch, code)}")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             command = f"legion guardian wake {guardian} {_shell_path(repo)} --account {launch.account}"

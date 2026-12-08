@@ -1,0 +1,239 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any
+
+import keyring.errors
+import pytest
+from cli_runner import run
+from filelock import FileLock
+from pydantic import ValidationError
+from teams_fakes import patch_probe, write_teams_binding
+
+from legion.core import _home, _settings_io
+from legion.core._settings_models import Channel, ChannelState, PersonalisationSettings
+from legion.services.channels import _channel, _teams
+from legion.services.installation import _handover, _uv_tool
+
+if sys.platform == "win32":
+    import _winapi
+
+
+@pytest.fixture
+def teams_home(tmp_path: Path) -> tuple[Path, Channel]:
+    home = tmp_path / "home"
+    _home.create_guardian(home, "keeper", "# Keeper")
+    with _settings_io.writer(home, require_existing=False):
+        _settings_io.save_locked(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [{"id": "codex-a", "tool": "codex", "configDir": "~/codex"}], "channels": []}))
+    assert _channel.add(home, "chat", "teams", "fixture-key", "keeper") == "added: channel chat"
+    return home, _settings_io.load(home).channels[0]
+
+
+@pytest.mark.parametrize(
+    "credential",
+    [{}, {"tokenFile": ".env", "credential": "os-vault"}, {"tokenFile": "../secret"}, {"tokenFile": "unsafe\\file"}, {"tokenFile": ".."}, {"credential": "plaintext"}],
+)
+def test_channel_descriptor_requires_one_supported_credential_source(credential: dict[str, str]) -> None:
+    with pytest.raises(ValidationError):
+        ChannelState.model_validate({"variable": "STATE", "folder": "channels/example", "remove": [], "setup": "configure channel", **credential})
+
+
+def test_vault_probe_is_bounded_and_reports_only_the_stage(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, row = teams_home
+    folder = write_teams_binding(home, row)
+    monkeypatch.setenv("CLIENT_SECRET", "fixture-should-not-travel")
+    monkeypatch.setenv("LEGION_TEAMS_STATE_DIR", str(folder.parent))
+    calls = []
+
+    def timeout(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        calls.append(command)
+        assert kwargs["timeout"] == _teams.VAULT_CHECK_TIMEOUT
+        assert kwargs["stdin"] == kwargs["stdout"] == kwargs["stderr"] == subprocess.DEVNULL
+        assert not {"CLIENT_SECRET", "LEGION_TEAMS_STATE_DIR"} & kwargs["env"].keys()
+        assert command == [sys.executable, "-m", "legion.cli", "--home", str(home), "teams", "check", "--channel", row.id]
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"], output="sensitive output")
+
+    patch_probe(monkeypatch, timeout)
+    assert _channel.check(home, "teams", ["codex-a"])[-1] == "chat       Teams vault check for client secret timed out; check the OS vault and try again"
+    assert len(calls) == 1
+
+
+def test_missing_dependencies_and_binding_are_reported_without_a_probe(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, _ = teams_home
+
+    def probe(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("probe requires both installed dependencies and a binding")
+
+    patch_probe(monkeypatch, probe)
+    assert "binding for channel chat is missing" in _channel.check(home, "teams", ["codex-a"])[-1]
+    monkeypatch.setitem(sys.modules, "keyring", None)
+    assert "run legion setup --teams" in _channel.check(home, "teams", ["codex-a"])[-1]
+
+
+@pytest.mark.parametrize("problem", ["bad-id", "linked", "permissions", "wrong-key", "invalid-json"])
+def test_binding_refuses_unsafe_or_unverified_state(teams_home: tuple[Path, Channel], problem: str) -> None:
+    home, row = teams_home
+    folder = write_teams_binding(home, row)
+    path = folder / "binding.json"
+    if problem == "bad-id":
+        row = row.model_copy(update={"id": "../outside"})
+        reason = "invalid channel ID"
+    elif problem == "linked":
+        alternate = folder.with_name("alternate")
+        folder.rename(alternate)
+        if sys.platform == "win32":
+            _winapi.CreateJunction(str(alternate), str(folder))
+        else:
+            folder.symlink_to(alternate, target_is_directory=True)
+        reason = "contains a link"
+    elif problem == "permissions":
+        if os.name == "nt":
+            pytest.skip("Windows relies on the owner profile ACL")
+        path.chmod(0o644)
+        reason = "readable only by its owner"
+    elif problem == "wrong-key":
+        row = row.model_copy(update={"target": "other-key"})
+        reason = "does not match settings"
+    else:
+        path.write_text('{"clientSecret":"fixture-secret"}', encoding="utf-8")
+        reason = "unreadable or invalid"
+    with pytest.raises(_teams.TeamsError, match=reason) as error:
+        _teams.read_binding(home, row)
+    assert "fixture-secret" not in str(error.value)
+
+
+class WindowsVault:
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.values: dict[tuple[str, str], str] = {}
+        self.locked = False
+
+    def get_password(self, service: str, user: str) -> str | None:
+        with FileLock(_home.guardians_lock(self.home), timeout=0):
+            if self.locked:
+                raise keyring.errors.KeyringLocked("fixture-secret")
+            return self.values.get((service, user))
+
+    def set_password(self, service: str, user: str, password: str) -> None:
+        self.values[service, user] = password
+
+    def delete_password(self, service: str, user: str) -> None:
+        del self.values[service, user]
+
+
+def windows_vault(home: Path, monkeypatch: pytest.MonkeyPatch) -> WindowsVault:
+    vault = WindowsVault(home)
+    monkeypatch.setattr(_teams, "sys", SimpleNamespace(platform="win32", executable=sys.executable))
+    module = ModuleType("keyring.backends.Windows")
+    monkeypatch.setattr(module, "WinVaultKeyring", lambda: vault, raising=False)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    return vault
+
+
+def test_windows_vault_aliases_explicit_check_and_retriable_remove(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home, row = teams_home
+    write_teams_binding(home, row)
+    alias = home.with_name("alias")
+    if sys.platform == "win32":
+        _winapi.CreateJunction(str(home), str(alias))
+    else:
+        alias.symlink_to(home, target_is_directory=True)
+    vault = windows_vault(home, monkeypatch)
+    monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "keyrings.alt.file.PlaintextKeyring")
+    words = ["--home", str(home), "teams", "check", "--channel", row.id]
+    assert run(words) == _teams.CheckCode.MISSING_SECRET
+    assert "could not find the client secret" in capsys.readouterr().err
+    _teams.store_secret(home, row.id, "fixture-secret")
+    assert _teams.read_secret(alias, row.id) == "fixture-secret"
+    assert run(words) == 0
+    assert capsys.readouterr().out == "Teams binding and vault: ready\n"
+    vault.locked = True
+    assert run(words) == _teams.CheckCode.UNAVAILABLE_VAULT
+    output = capsys.readouterr().err
+    assert "unlock or restore access" in output
+    assert "fixture-secret" not in output
+    with pytest.raises(_teams.TeamsError, match="delete for client secret failed"):
+        _channel.remove(home, row.id)
+    assert _settings_io.load(home).channels == [row]
+    vault.locked = False
+    assert _channel.remove(home, row.id) == "removed: channel chat"
+    assert not vault.values
+    assert _channel.remove(home, row.id) == "skip: channel remove chat (already done)"
+
+
+def test_unsupported_os_refuses_keyring_fallback(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, row = teams_home
+    monkeypatch.setattr(_teams, "sys", SimpleNamespace(platform="fixture"))
+    with pytest.raises(_teams.TeamsError, match="requires a supported OS vault"):
+        _teams.read_secret(home, row.id)
+
+
+@pytest.mark.parametrize("locked", ["collection", "item"])
+def test_secret_service_refuses_locked_items_without_unlocking(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch, locked: str) -> None:
+    home, row = teams_home
+    storage_name = "secretstorage"
+    calls: list[str] = []
+    bus = SimpleNamespace(close=lambda: calls.append("close"))
+
+    def forbidden() -> None:
+        pytest.fail("a locked vault must never prompt or return the secret")
+
+    item = SimpleNamespace(is_locked=lambda: locked == "item", unlock=forbidden, get_secret=forbidden)
+    collection = SimpleNamespace(is_locked=lambda: locked == "collection", unlock=forbidden, connection=bus, search_items=lambda _: [item])
+    storage = ModuleType(storage_name)
+    monkeypatch.setattr(storage, "dbus_init", lambda: bus, raising=False)
+    monkeypatch.setattr(storage, "Collection", lambda *_: collection, raising=False)
+    monkeypatch.setitem(sys.modules, storage_name, storage)
+    monkeypatch.setattr(_teams, "sys", SimpleNamespace(platform="linux"))
+    with pytest.raises(_teams.TeamsError, match="unlock or restore access"):
+        _teams.read_secret(home, row.id)
+    assert calls == ["close"]
+
+
+def test_passive_status_reports_the_binding_without_probing_the_vault(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home, row = teams_home
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("passive status must not query the vault")
+
+    patch_probe(monkeypatch, forbidden)
+    monkeypatch.setattr(_teams, "import_module", forbidden)
+    args = ["--home", str(home), "status"]
+    assert run([*args, "--json"]) == 0
+    [channel] = json.loads(capsys.readouterr().out)["channels"]
+    assert channel == {"id": "chat", "kind": "teams", "guardian": "keeper", "teams": {"binding": "unavailable", "extra": "installed", "vault": "unchecked"}}
+    write_teams_binding(home, row)
+    assert run(args) == 0
+    assert "channels chat (teams) -> keeper (binding ready, dependencies installed, vault unchecked)" in capsys.readouterr().out
+
+
+def test_purge_deletes_the_registered_teams_vault_entry_and_skips_on_repeat(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home, row = teams_home
+    vault = windows_vault(home, monkeypatch)
+    _teams.store_secret(home, row.id, "fixture-secret")
+    monkeypatch.setenv("PATH", str(home / "empty-path"))
+    monkeypatch.setattr(_uv_tool, "find_uv", lambda: None)
+
+    def scheduled(_command: list[str], _cleanup: list[Path], *, purge: list[Path], **_kwargs: Any) -> None:
+        for folder in purge:
+            _handover.purge_folder(folder)
+
+    monkeypatch.setattr(_handover, "start", scheduled)
+    words = ["--home", str(home), "uninstall", "--purge", "--yes"]
+    assert run([*words, "--dry-run"]) == 0
+    assert vault.values
+    capsys.readouterr()
+    vault.locked = True
+    assert run(words) == 1
+    assert "Teams vault delete for client secret failed" in capsys.readouterr().out
+    assert _home.settings_path(home).is_file()
+    vault.locked = False
+    assert run(words) == 0
+    assert "Removing the Teams vault entry for chat" in capsys.readouterr().out
+    assert not _home.settings_path(home).exists()
+    assert not vault.values
+    assert run(words) == 0
+    assert "skip: purge (already done)" in capsys.readouterr().out

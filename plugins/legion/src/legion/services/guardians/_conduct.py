@@ -32,7 +32,12 @@ from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import NAME_PATTERN, Agent, PersonalisationSettings
 from legion.services.accounts import _launchers
 from legion.services.accounts._accounts import get_tool
-from legion.services.channels import _channel, _overseer, _telegram
+from legion.services.channels import (
+    _channel,
+    _overseer,
+    _teams,
+    _telegram,
+)
 from legion.services.dispatch import _security
 from legion.services.guardians import _transfer
 from legion.services.repository import _lease, _repository
@@ -42,6 +47,7 @@ Name = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
 UNSAFE_OPERAND = re.compile(r"""[\x00-\x1f\x7f'"&,|;<>`$%!*?(){}\[\]]""")
 BRIEF_JSON = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 SENDERS = {"telegram": _telegram.send}
+TEAMS_SEND_TIMEOUT = 15
 
 
 class ConductError(Exception):
@@ -235,7 +241,7 @@ def _require_bindings(settings: PersonalisationSettings, brief: Brief, *, comple
         raise ConductError(f"channels for {brief.giver} changed; check the approval")
 
 
-def _require_wake(home: Path, settings: PersonalisationSettings, guardian: str, repo_value: str, account: str) -> None:
+def _require_wake(home: Path, settings: PersonalisationSettings, guardian: str, repo_value: str, account: str) -> _overseer.Launch:
     repo = _repo(repo_value)
     project = repo / _repository.PROJECT_FILE
     _safe_path(project, repo)
@@ -244,9 +250,10 @@ def _require_wake(home: Path, settings: PersonalisationSettings, guardian: str, 
     launch = _overseer.fresh_launch(repo, home, settings, guardian, account, report=None)
     if not _overseer.reachable(repo, launch):
         raise ConductError(_overseer.unreachable_message(repo, launch))
+    return launch
 
 
-def _preflight_locked(home: Path, brief: Brief, account: str, operation: Operation) -> tuple[list[str], Agent | None]:
+def _inspect_preflight(home: Path, brief: Brief, account: str, operation: Operation) -> tuple[list[str], Agent | None, tuple[_overseer.Launch, ...]]:
     _guardian_state.require_no_update(home)
     _require_operation(brief, operation)
     initiator = brief.initiator
@@ -266,14 +273,14 @@ def _preflight_locked(home: Path, brief: Brief, account: str, operation: Operati
     completed = lines[0].startswith("skip:")
     _require_bindings(settings, brief, completed=completed)
     if completed:
-        return lines, None
+        return lines, None, ()
     assigned = _repository.read_assignment(_repo(initiator.repo))
     if assigned.unreadable or assigned.guardian != initiator.guardian:
         raise ConductError("the initiating Guardian assignment changed; check the approval")
     _require_senders(brief.channels)
     selected = _channel.require_agent(settings, account)
     _launchers.target(selected, get_tool(selected.tool), home)
-    _require_wake(home, settings, initiator.guardian, brief.restore_repo, brief.restore_account)
+    restore = _require_wake(home, settings, initiator.guardian, brief.restore_repo, brief.restore_account)
     if approved.kind == "give":
         forward = settings.model_copy(deep=True)
         for row in forward.channels:
@@ -281,14 +288,52 @@ def _preflight_locked(home: Path, brief: Brief, account: str, operation: Operati
                 row.guardian = approved.destination
     else:
         forward = settings
-    _require_wake(home, forward, initiator.guardian, brief.wake_repo, brief.wake_account)
+    wake = _require_wake(home, forward, initiator.guardian, brief.wake_repo, brief.wake_account)
+    return lines, selected, (restore, wake)
+
+
+def _teams_routes(launches: tuple[_overseer.Launch, ...]) -> dict[str, _overseer.Launch]:
+    return {launch.channels["teams"]: launch for launch in launches if "teams" in launch.channels}
+
+
+def _probe_wakes(home: Path, brief: Brief, account: str, operation: Operation) -> dict[str, str | None]:
+    if not any(binding.kind == "teams" for binding in brief.channels):
+        return {}
+    launch = None
+    try:
+        _, _, launches = _inspect_preflight(home, brief, account, operation)
+        routes = _teams_routes(launches)
+        settings = _settings_io.load(home)
+        for launch in routes.values():
+            # Give can project a new owner for the wake. The probe reads the still-approved current binding.
+            row = next((row for row in settings.channels if row.kind == "teams" and row.id == launch.channels["teams"] and row.target == launch.teams_target), None)
+            if row is None:
+                raise ConductError("the Teams binding changed; check the approval")
+            _teams.vault_ready(home, row)
+    except _teams.TeamsError as error:
+        _overseer.log_wake_refusal(home, error, launch=launch)
+        raise ConductError(str(error)) from None
+    return {channel_id: route.teams_target for channel_id, route in routes.items()}
+
+
+def _preflight_locked(home: Path, brief: Brief, account: str, operation: Operation, checked: dict[str, str | None]) -> tuple[list[str], Agent | None]:
+    try:
+        lines, selected, launches = _inspect_preflight(home, brief, account, operation)
+    except _teams.TeamsError as error:
+        _overseer.log_wake_refusal(home, error)
+        raise ConductError(str(error)) from None
+    if selected is not None and checked != {channel_id: route.teams_target for channel_id, route in _teams_routes(launches).items()}:
+        error = ConductError("the Teams wake binding changed; check the approval")
+        _overseer.log_wake_refusal(home, error)
+        raise error
     return lines, selected
 
 
 def preflight(home: Path, brief: Brief, account: str, operation: Operation) -> list[str]:
     _guardian_state.require_no_update(home)
+    checked = _probe_wakes(home, brief, account, operation)
     with FileLock(_home.guardians_lock(home)):
-        lines, _ = _preflight_locked(home, brief, account, operation)
+        lines, _ = _preflight_locked(home, brief, account, operation, checked)
     return lines
 
 
@@ -433,8 +478,9 @@ def conduct(home: Path, brief_path: Path, account: str, operation: Operation, *,
     if check:
         return preflight(home, brief, account, operation)
     task = brief.folder / "task.md"
+    checked = _probe_wakes(home, brief, account, operation)
     with FileLock(_home.guardians_lock(home)):
-        lines, selected = _preflight_locked(home, brief, account, operation)
+        lines, selected = _preflight_locked(home, brief, account, operation, checked)
         if selected is None:
             return lines
         _safe_path(task, home)
@@ -458,11 +504,29 @@ def conduct(home: Path, brief_path: Path, account: str, operation: Operation, *,
 
 def _require_senders(channels: tuple[_Binding, ...]) -> None:
     for binding in channels:
-        if binding.kind not in SENDERS:
+        if binding.kind != "teams" and binding.kind not in SENDERS:
             raise ConductError(f"channel kind {binding.kind} cannot send; nothing sent")
 
 
 def _send(home: Path, binding: _Binding, text: str) -> str:
+    if binding.kind == "teams":
+        try:
+            outcome = subprocess.run(
+                [sys.executable, "-m", "legion.cli", "--home", str(home), "teams", "send", "--channel", binding.id, "--target", binding.target, f"--text={text}"],
+                env=_teams.command_environment(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=TEAMS_SEND_TIMEOUT,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise ConductError("Teams delivery timed out") from None
+        except OSError:
+            raise ConductError("Teams delivery could not start") from None
+        if outcome.returncode:
+            raise ConductError("Teams delivery was not confirmed")
+        return "confirmed"
     ids, errors = io.StringIO(), io.StringIO()
     with redirect_stdout(ids), redirect_stderr(errors):
         code = SENDERS[binding.kind](binding.id, binding.target, text, "text", None, [], home=home)

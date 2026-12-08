@@ -1,7 +1,10 @@
-# Channel bindings in the owner's settings: add, remove, and a files-only readiness check.
+# Channel bindings in the owner's settings and explicit readiness checks.
 
+import os
 import re
 import shutil
+from contextlib import ExitStack
+from importlib import import_module
 from pathlib import Path
 
 from filelock import FileLock
@@ -12,6 +15,7 @@ from legion.core._home import (
     guardian_profile,
     guardians_lock,
     home_path,
+    link_refusal,
     owner_path_safe,
     resolve_directory,
     same_path,
@@ -28,6 +32,7 @@ from legion.core._settings_models import (
 )
 from legion.core._validate import load_descriptors
 from legion.services.accounts._launchers import nonlocal_refusal
+from legion.services.channels import _teams
 
 
 class ChannelError(Exception):
@@ -84,17 +89,51 @@ def remove(home: Path, channel_id: str) -> str:
     path = settings_path(home)
     if not path.is_file():
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
-    with FileLock(guardians_lock(home)), _settings_io.writer(home):
-        settings = _settings_io.load_unchecked(home)
-        kept = [channel for channel in settings.channels if channel.id != channel_id]
-        if len(kept) == len(settings.channels):
-            return f"skip: channel remove {channel_id} (already done)"
-        awake = dict(_stop_event.awake_guardians(home))
-        for channel in settings.channels:
-            if channel.id == channel_id and channel.guardian in awake:
-                raise ChannelError(f"Guardian {channel.guardian} is awake in {awake[channel.guardian]}; close that session first")
-        _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
-        return f"removed: channel {channel_id}"
+    lock = guardians_lock(home)
+    with ExitStack() as claim:
+        with FileLock(lock), _settings_io.writer(home):
+            settings = _settings_io.load_unchecked(home)
+            rows = [channel for channel in settings.channels if channel.id == channel_id]
+            if not rows:
+                return f"skip: channel remove {channel_id} (already done)"
+            awake = dict(_stop_event.awake_guardians(home))
+            for row in rows:
+                if row.guardian in awake:
+                    raise ChannelError(f"Guardian {row.guardian} is awake in {awake[row.guardian]}; close that session first")
+            if all(row.kind != "teams" for row in rows):
+                _remove_rows(home, settings, channel_id)
+                return f"removed: channel {channel_id}"
+            _reserve_teams_removal(home, channel_id, claim)
+        _teams.delete_secret(home, channel_id)
+        with FileLock(lock), _settings_io.writer(home):
+            settings = _settings_io.load_unchecked(home)
+            if [row for row in settings.channels if row.id == channel_id] != rows:
+                raise ChannelError(f"channel {channel_id} changed; run channel remove again")
+            _remove_rows(home, settings, channel_id)
+    return f"removed: channel {channel_id}"
+
+
+def _remove_rows(home: Path, settings: PersonalisationSettings, channel_id: str) -> None:
+    kept = [channel for channel in settings.channels if channel.id != channel_id]
+    _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
+
+
+def _reserve_teams_removal(home: Path, channel_id: str, claim: ExitStack) -> None:
+    # The same claim fences admission, transfer and pairing while the vault is outside the Guardian lock.
+    bridge = import_module("legion.services.channels._bridge")
+    telegram = import_module("legion.services.channels._telegram")
+    folder = _teams.folder(home, channel_id)
+    pid_file = folder / "bridge.pid"
+    if not owner_path_safe(pid_file, home):
+        raise ChannelError(link_refusal(pid_file))
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        reserved = bridge._claim_pid_file(pid_file, [pid_file], home, lambda: None)
+    except telegram.TelegramError as error:
+        raise ChannelError(str(error)) from None
+    if not reserved:
+        raise ChannelError(f"Teams receiver for channel {channel_id} is still running; stop it first")
+    claim.callback(bridge.release_pid_file, pid_file, os.getpid(), home)
 
 
 def greeted(home: Path, channel_id: str, launch_id: str) -> str:
@@ -109,7 +148,14 @@ def greeted(home: Path, channel_id: str, launch_id: str) -> str:
             raise ChannelError(refusal)
         _, tool, guardian, repo = registered
         receipt = read_guardian_launch(home, launch_id)
-        if receipt is None or receipt.guardian != guardian or guardian != row.guardian or receipt.lease.tool != tool or not same_path(receipt.repo, resolve_directory(Path(repo))):
+        if (
+            receipt is None
+            or receipt.channel != channel_id
+            or receipt.guardian != guardian
+            or guardian != row.guardian
+            or receipt.lease.tool != tool
+            or not same_path(receipt.repo, resolve_directory(Path(repo)))
+        ):
             raise ChannelError(refusal)
         if row.greet is not True:
             return f"skip: greeted channel {channel_id} (already done)"
@@ -118,7 +164,6 @@ def greeted(home: Path, channel_id: str, launch_id: str) -> str:
         return f"greeted: channel {channel_id}"
 
 
-# Reads files only and starts no CLI. A bot folder's token file is looked for, never opened.
 def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
     settings = _settings_io.load(home)
     descriptor = _descriptor(kind)
@@ -135,6 +180,9 @@ def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
         if agent.tool not in descriptor.launch:
             lines.append(f"{account:<10} not supported ({kind} supports: {', '.join(descriptor.launch)})")
             continue
+        if kind == "teams":
+            lines.append(f"{account:<10} {'Teams dependencies installed' if _teams.installed() else _teams.MISSING_EXTRA}")
+            continue
         folder = ready.plugin_folder.get(agent.tool) if ready is not None else None
         if not folder:
             lines.append(f"{account:<10} {kind} plugin not needed")
@@ -143,7 +191,18 @@ def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
         lines.append(f"{account:<10} {kind} plugin {'found' if found else 'not found'}")
     if state is not None:
         for row in settings.channels:
-            if row.kind == kind:
+            if row.kind != kind:
+                continue
+            if state.credential == "os-vault":
+                try:
+                    _teams.vault_ready(home, row)
+                except _teams.TeamsError as error:
+                    lines.append(f"{row.id:<10} {error}")
+                else:
+                    lines.append(f"{row.id:<10} Teams binding and vault: ready")
+            elif state.token_file is not None:
                 token = channel_folder(state.folder, row.id, home) / state.token_file
+                if not owner_path_safe(token, home):
+                    raise ChannelError(link_refusal(token))
                 lines.append(bot_folder_line(row.id, token.is_file(), state.setup))
     return lines

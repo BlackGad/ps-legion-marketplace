@@ -48,6 +48,7 @@ from legion.core._settings_models import (
     placement,
 )
 from legion.core._validate import read_text
+from legion.services.channels import _teams
 from legion.services.accounts import _accounts, _launchers
 from legion.services.installation import (
     _knowledge_hub,
@@ -91,6 +92,7 @@ ERRORS = (
     _tool_install.ToolInstallError,
     _uv_tool.UvToolError,
     _knowledge_hub.KnowledgeError,
+    _teams.TeamsError,
     FootprintError,
     OSError,
 )
@@ -386,6 +388,11 @@ def _remove_from(entry: CatalogTool, folder: Path, arguments: list[list[str]], d
 def _removal_handover(home: Path, hub: bool, stopped: bool, stop_cleanup: ExitStack, say: Say, *, purge: bool, dry_run: bool) -> str | StepResult:
     if dry_run:
         return "previewed"
+    if purge and owner_path_safe(settings_path(home), home):
+        for channel in _load_settings(home, []).channels:
+            if channel.kind == "teams":
+                say(f"Removing the Teams vault entry for {channel.id}")
+                _teams.delete_secret(home, channel.id)
     for line in _user_path.remove(home, purge):
         say(line)
     with_knowledge = False

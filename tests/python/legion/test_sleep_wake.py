@@ -19,6 +19,7 @@ from dispatch_fakes import reserve
 from filelock import FileLock
 from launcher_fakes import agent
 from settings_fakes import save_settings
+from teams_fakes import patch_probe, write_teams_binding
 
 from legion.core import (
     _home,
@@ -30,7 +31,7 @@ from legion.core._guardian_state import GuardianStateError
 from legion.core._run import RunResult
 from legion.core._lease_record import Lease, lease_path
 from legion.core._settings_models import Channel, PersonalisationSettings
-from legion.services.channels import _overseer
+from legion.services.channels import _overseer, _teams
 from legion.services.dispatch import _journal
 from legion.services.guardians._sleep import sleep
 from legion.services.guardians._wake import wake
@@ -516,3 +517,45 @@ def test_two_admissions_through_path_aliases_admit_one(prepared: tuple[Path, Pat
         (repo / "tool-finished").touch()
         for process in processes:
             process.communicate(timeout=10)
+
+
+def test_teams_wake_refuses_unavailable_vault_and_retries_on_the_next_wake(prepared: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home, repo = prepared
+    row = Channel(id="main", kind="teams", target="fixture-key", guardian=GUARDIAN)
+    settings = _settings_io.load(home)
+    settings.agents = [settings.agents[0].model_copy(update={"id": "codex-a", "tool": "codex"})]
+    settings.channels = [row]
+    save_settings(home, settings)
+    write_teams_binding(home, row)
+    results = iter([_teams.CheckCode.UNAVAILABLE_VAULT, _teams.CheckCode.READY])
+
+    def probe(command: list[str], **_options: Any) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(command, next(results))
+
+    patch_probe(monkeypatch, probe)
+    terminal_calls = []
+    real_run, which = subprocess.run, shutil.which
+
+    def terminal(command: list[str], **options: Any) -> subprocess.CompletedProcess:
+        if command[0] != "fixture-wt":
+            return real_run(command, **options)
+        terminal_calls.append(command)
+        launch = _overseer.Launch.model_validate_json(base64.urlsafe_b64decode(command[-1]))
+        assert launch.detached
+        assert launch.channels == {"teams": "main"}
+        path = lease_path(repo)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(Lease("codex", launch.account, launch.launch_id).to_json(), encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(_overseer, "WINDOWS", True)
+    monkeypatch.setattr(shutil, "which", lambda command: "fixture-wt" if command == "wt" else which(command))
+    monkeypatch.setattr(subprocess, "run", terminal)
+    assert guardian(home, "wake", GUARDIAN, str(repo), "--account", "codex-a") == 1
+    assert not terminal_calls
+    [log] = (home / ".legion/temp/wake").glob("*.log")
+    assert "unlock or restore access to the OS vault" in log.read_text(encoding="utf-8")
+    assert "unlock or restore access to the OS vault" in capsys.readouterr().err
+    assert guardian(home, "wake", GUARDIAN, str(repo), "--account", "codex-a") == 0
+    assert len(terminal_calls) == 1
+    assert "on codex-a, channel main" in capsys.readouterr().out

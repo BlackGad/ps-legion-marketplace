@@ -172,7 +172,7 @@ After the installed version changes, Legion checks for pending setup work when y
 
 Setup installs a missing CLI first, then adds the account and installs legion before login. It shows plugin commands and their output as they run. For a new account, the result includes `log in: <command>`, which starts the tool itself with the account's folder variable set. Run it once outside legion and log in. `legion` and `legion pick` start only the overseer. If CLI installation fails or needs a new terminal, retry the add after the tool is available. If the account was added and the plugin failed, run `legion setup` to finish. Setup writes:
 
-- `~/.legion/configuration/personalisation.json`: account folders and verified channels owned by Guardians. Each Guardian can own one channel per kind. Validated against `plugins/legion/schemas/personalisation.schema.json`. It never holds tokens.
+- `~/.legion/configuration/personalisation.json`: account folders and verified channels owned by Guardians. Each Guardian can own one channel. To switch kinds, remove or give away the current channel first. Validated against `plugins/legion/schemas/personalisation.schema.json`. It never holds tokens.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
 
 For every Claude account, setup adds the permission rule `Bash(LEGION_ROLE=member *)` to its `settings.json` so the overseer can start legion members without a prompt. Setup also fills missing `attribution.commit` and `attribution.pr` values with empty strings to turn off Claude's default commit and pull request attribution. Setup preserves values you have already set and reports `skip: attribution in <folder> (already done)` on repeat.
@@ -229,11 +229,11 @@ These are the main commands; `legion help` lists all of them:
 | `legion remember TEXT [--scope repo\|global\|knowledge] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. The MCP equivalent is `remember`. |
 | `legion goals list` / `legion goals show <id-or-title-part>` | List goals with the current goal and milestone expanded, or show one goal with its milestones and queue. Both accept `--json` and `--all` |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests, ordered first, or show one. Both accept `--json` and `--all` |
-| `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the repository's Guardian session. Choose a Guardian on first launch, or pass `--guardian` to assign an existing one. A bare launch connects the Guardian's current channels supported by the selected tool. `--channel` confirms a channel the Guardian owns and the tool supports. `--no-channel` starts console-only for that launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md) |
+| `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the repository's Guardian session. Choose a Guardian on first launch, or pass `--guardian` to assign an existing one. A bare launch connects the Guardian's current channel when the selected tool supports it. `--channel` confirms a channel the Guardian owns and the tool supports. `--no-channel` starts console-only for that launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md) |
 | `legion --guardian <g> --pair <id> [--kind <kind>]` | Pair a new channel for a Guardian with an interactive Claude account. `--kind` defaults to `telegram`. Use the repository's existing assignment to omit `--guardian`. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose which account leads the overseer. Use only one channel selector form. |
 | `legion guardian transfer <g> --from <repo> --to <repo> [--check]` | Move a sleeping Guardian to an empty assignment in a prepared repository. |
-| `legion guardian transfer --channel <id> --from <giver> --to <recipient> [--check]` | Give a channel between sleeping Guardians. The recipient must have room for that kind. |
+| `legion guardian transfer --channel <id> --from <giver> --to <recipient> [--check]` | Give a channel between sleeping Guardians. The recipient must have no channel. |
 | `legion guardian sleep <g> [--launch-id <id>]` | Stop one Guardian launch and wait for its processes and receivers to clear. If the launch has active dispatches, it stays awake and Legion lists their IDs. |
 | `legion guardian wake <g> <repo> [--account <id>] [--report <path>]` | Launch the assigned Guardian fresh and wait for that launch to take the lease. |
 | `legion guardian conduct <brief> --account <id> <g> --from <repo> --to <repo> [--check]` | Check or dispatch an approved move from the initiating lease holder. For a give, use `--channel <id>` in place of `<g>` and pass Guardian IDs to `--from` and `--to`. |
@@ -270,7 +270,7 @@ If close asks you to remove leftover files, find the run's attachment folder und
 
 An active overseer saves its handoff and asks you to approve the exact move or give, including where and with which accounts the initiator wakes or is restored. For a move, the initiator wakes in the destination and can be restored in the source. For a give, both use the initiating repository. The brief records both account choices. Conduct preflight checks the brief against the initiating launch, lease, ownership, verified channels and both launch plans. It permits only the initiator to be awake. On readiness the overseer announces on the console and dispatches a detached conductor. A `conducting:` result means the conductor registered. The report is written during the cutover. [Approval and dispatch](../plugins/legion/skills/legion-overseer/references/transfer.md)
 
-The conductor confirms the farewell before sleeping the initiator. Direct transfer requires all affected Guardians and receivers to be stopped. `transfer --check` reports readiness, a completed operation or a refusal without changing ownership. A move uses both explicit repository paths. A give updates the channel's owner and keeps its bot folder, token and verified target. The conductor writes the transfer result before waking only the initiator. The new session takes the lease, reads the destination's handoff and the report, and presents the result on its console. The conductor appends the wake outcome and sends the result to the approved chats whose bindings still match. [Conductor cutover and recovery](../plugins/legion/skills/legion-overseer/references/conductor.md)
+The conductor confirms the farewell before sleeping the initiator. Direct transfer requires all affected Guardians and receivers to be stopped. `transfer --check` reports readiness, a completed operation or a refusal without changing ownership. A move uses both explicit repository paths. A give updates the channel's owner and keeps its state folder, credential and verified target. The conductor writes the transfer result before waking only the initiator. The new session takes the lease, reads the destination's handoff and the report, and presents the result on its console. The conductor appends the wake outcome and sends the result to the approved chats whose bindings still match. [Conductor cutover and recovery](../plugins/legion/skills/legion-overseer/references/conductor.md)
 
 Moved channels and a given channel carry an owed greeting. The hook names the pending greeting for the channel in the launch receipt. When the greeting is delivered, `legion channel greeted <id>` clears it from the live Guardian's owning session. Leave it pending if delivery fails.
 
@@ -314,7 +314,7 @@ The owner command also accepts these account, channel and repository verbs:
 | `legion account rename --id <id> --new-id <new>` | Rename an account id; keep its folder |
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
-| `legion channel check --kind telegram --account <account>` | Show channel prerequisites without launching a tool |
+| `legion channel check --kind <kind> --account <account>` | Check channel prerequisites for the named account |
 | `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
 | `legion channel greeted <id>` | Clear an owed greeting after confirming delivery from the owner's live launch |
 | `legion telegram menu --channel <id>` | Set the selected channel bot's command menu |
@@ -327,7 +327,7 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 
 Legion uses the Guardian named in the repository's local `.legion/guardian` file. Launch refuses if Git tracks the file. If the checkout has no assignment, run `legion` in a terminal to choose an existing Guardian or create one with an ID, a display name, and one line of tone. Legion finishes asking about the Guardian, account, and repository setup before it saves the choice or prepares the repository. You can also pass `--guardian <id>` to assign an existing Guardian. Unattended launches require a prepared repository, a Guardian assignment or explicit Guardian ID, and an account the launcher can select without asking. Close the session before starting that Guardian in another repository or choosing a different Guardian here. To choose again, close the session, remove `.legion/guardian`, and run `legion`.
 
-Launch refuses if the selected bot folder is missing its token file or names a live receiver for either tool. The refusal identifies the file and how to proceed. On self-update resume, Legion waits up to 15 seconds for the previous receiver to exit before refusing. Console-only sessions, members, direct account runs, probes and inbox nudges use the empty `~/.legion/channels/telegram/.none` folder. Keep it empty. On Telegram, Claude sessions can download incoming audio to a local file. The Codex inbox receives text or captions and cannot fetch audio. Both the Claude plugin and Legion sender send audio as a document. See [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out).
+Telegram launch refuses if the selected bot folder is missing its token file or names a live receiver for either tool. The refusal identifies the file and how to proceed. On self-update resume, Legion waits up to 15 seconds for the previous receiver to exit before refusing. Console-only sessions, members, direct account runs, probes and inbox nudges use the empty `~/.legion/channels/telegram/.none` folder. Keep it empty. On Telegram, Claude sessions can download incoming audio to a local file. The Codex inbox receives text or captions and cannot fetch audio. Both the Claude plugin and Legion sender send audio as a document. See [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out).
 
 Legion waits five seconds before retrying a crashed Codex bridge and makes up to five restarts in any rolling ten minutes. The terminal warns once if the bridge uses up its retries. For Claude, Legion warns once in the terminal and sends the warning to the connected Telegram chat if the receiver fails to start within 60 seconds or the session stays open for three seconds after the receiver exits. Close and reopen the session to reconnect.
 
@@ -353,9 +353,17 @@ The check is read-only. It prints one line per finding and exits 1 if it finds a
 
 ### Pairing Telegram
 
-When first assigning a Guardian without a Telegram binding, Legion offers console-only or Telegram pairing if an eligible Claude account is available. From a terminal in the repository, `legion --guardian <g> --pair <id>` enters the same flow. Use a new channel ID and a Claude subscription account. Close the Guardian's running session before pairing.
+When first assigning a Guardian without a channel, Legion offers console-only or Telegram pairing if an eligible Claude account is available. From a terminal in the repository, `legion --guardian <g> --pair <id>` enters the same flow. Use a new channel ID, a Guardian with no channel and a Claude subscription account. Close the Guardian's running session before pairing.
 
 The first run creates the bot folder and prints the path to its `.env`. Save the BotFather token privately in that file as `TELEGRAM_BOT_TOKEN=<token>`, then run the pairing command again. After fast start, use the printed `legion --pair <id>` command. Use the same repository and home for both runs. In the Claude session that opens, approve your private chat with `/telegram:access`. Send another message so the overseer can verify the chat ID, save the Guardian's binding and set the menu. Close the pairing session, then launch with `--channel <id>` to connect the verified bot. [Telegram connection steps](../plugins/legion/skills/legion-telegram/references/connect.md)
+
+### Teams channel admission
+
+A Teams binding uses a local Codex account and the optional dependencies from `legion setup --teams`. Run `legion channel check --kind teams --account <account>` to check its binding and OS vault. Passive `legion status` shows the binding and installed dependencies and leaves the vault unchecked.
+
+An attached launch starts console-only with an explanation when Teams is unavailable or the selected account is Claude. The next eligible launch retries the current binding. Detached wake, its child, and conduct refuse an unavailable Teams channel and record the reason in the wake log under `~/.legion/temp/wake/`. A later wake retries the check. Self-update preserves an explicitly console-only launch.
+
+Teams uses macOS Keychain, Windows Credential Locker or an unlocked Linux Secret Service. Legion stores the client secret in the OS vault and the verified routing identifiers in an owner-only binding file. Windows and Linux vaults have unit-test coverage. Live vault verification covers macOS. Removing a Teams channel with `legion channel remove` or purging Legion with `legion uninstall --purge` also deletes the saved credential.
 
 ### Telegram command menu
 
@@ -574,6 +582,7 @@ The overseer explains both ways when asked and acts only after the owner's yes.
 | `legion-knowledge` | Consult and grow the cross-project wiki |
 | `legion-update` | Check versions and update legion after approval |
 | `legion-telegram` | Set up Telegram and use it to send and receive messages |
+| `legion-teams` | Check a Teams channel's binding and vault |
 | `legion-voice` | Recommend offline voice recognition and spoken replies |
 | `legion-claude`, `legion-codex`, `legion-copilot` | Run each CLI, check its limits, add or rename accounts |
 

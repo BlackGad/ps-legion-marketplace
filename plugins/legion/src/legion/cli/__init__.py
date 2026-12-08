@@ -117,8 +117,8 @@ def _launch_command(verb: str) -> click.Command:
     @click.option("--account")
     @click.option("--guardian", help="Choose an existing Guardian for the repository.")
     @click.option("--tool")
-    @click.option("--channel", "channels", multiple=True)
-    @click.option("--no-channel", is_flag=True)
+    @click.option("--channel", "channels", multiple=True, help="Use this Guardian's channel.")
+    @click.option("--no-channel", is_flag=True, help="Launch in the console only.")
     @click.option("--repo", type=click.Path(path_type=Path))
     @click.option("--argument", "arguments", multiple=True, help="A literal tool argument; repeat for each word (use --argument=--flag for flags).")
     @click.pass_context
@@ -568,6 +568,29 @@ def telegram_bridge(context: click.Context, channel: str, repo: Path, launch_id:
     context.exit(_bridge.run(channel, repo, launch_id, home=context.obj))
 
 
+@main.group(help="Internal Teams channel commands")
+def teams() -> None:
+    pass
+
+
+@teams.command("check", help="Internal vault readiness probe")
+@click.option("--channel", required=True)
+@click.pass_context
+def teams_check(context: click.Context, channel: str) -> None:
+    from legion.core._settings_io import SettingsError
+    from legion.services.channels import _teams
+
+    try:
+        _teams.check_credential(_home.legion_home(context.obj), channel)
+    except _teams.TeamsError as error:
+        click.echo(str(error), err=True)
+        context.exit(error.code)
+    except (SettingsError, OSError, ValueError):
+        click.echo("Teams binding could not be checked; run legion validate", err=True)
+        context.exit(_teams.CheckCode.INVALID_BINDING)
+    click.echo("Teams binding and vault: ready")
+
+
 @main.group(help="Take, check or release this repository's overseer lease")
 def lease() -> None:
     pass
@@ -747,7 +770,7 @@ def channel_greeted(context: click.Context, channel_id: str) -> None:
     _report_channel(context, lambda: [_channel.greeted(home, channel_id, os.environ.get(LAUNCH_ID, ""))])
 
 
-@channel.command("check", help="Show what a channel needs for each account, without starting any CLI")
+@channel.command("check", help="Check channel prerequisites for each account")
 @_channel_kind_option
 @_channel_accounts_option
 @click.pass_context

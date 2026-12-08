@@ -404,14 +404,17 @@ def test_give_and_give_back(home: Path, repos: tuple[Path, Path], capsys: pytest
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("problem", ["third owner", "collision", "profile", "giver awake", "recipient awake", "update"])
+@pytest.mark.parametrize("problem", ["third owner", "collision", "cross-kind collision", "profile", "giver awake", "recipient awake", "update"])
 def test_give_refusals(home: Path, capsys: pytest.CaptureFixture[str], problem: str) -> None:
     if problem == "third owner":
         save_rows(home, ROW | {"guardian": "other"})
         message = "other"
-    elif problem == "collision":
-        save_rows(home, ROW.copy(), UNRELATED | {"guardian": "recipient"})
-        message = "recipient already owns telegram channel 'spare'"
+    elif problem.endswith("collision"):
+        kind = "teams" if problem == "cross-kind collision" else "telegram"
+        save_rows(home, ROW.copy(), UNRELATED | {"guardian": "recipient", "kind": kind})
+        message = f"recipient already owns {kind} channel 'spare'"
+        assert give(home, "keeper", "recipient", "--check") == 1
+        assert message in capsys.readouterr().err
     elif problem == "profile":
         _home.guardian_profile(home, "recipient").unlink()
         message = "Guardian recipient does not exist"

@@ -138,13 +138,23 @@ def test_add_refusals_print_one_line_and_change_nothing(home: Path, capsys: pyte
     assert settings_path(home).read_bytes() == before
 
 
-def test_add_refuses_a_second_row_of_the_kind_for_the_guardian(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("second_kind", ["telegram", "teams"])
+def test_add_refuses_a_second_channel_across_kinds(home: Path, capsys: pytest.CaptureFixture[str], second_kind: str) -> None:
     assert legion(home, *add_words()) == 0
     capsys.readouterr()
     before = settings_path(home).read_bytes()
-    assert legion(home, *add_words(channel_id="second")) == 1
-    assert capsys.readouterr().err.splitlines() == ["channel 'second': Guardian keeper already owns telegram channel 'my-telegram'"]
+    assert legion(home, *add_words(channel_id="second", kind=second_kind)) == 1
+    assert capsys.readouterr().err.splitlines() == ["channel 'second': Guardian keeper already owns telegram channel 'my-telegram'; remove or give it away first"]
     assert settings_path(home).read_bytes() == before
+
+
+def test_greeted_requires_the_channel_on_the_live_receipt(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    arm_greeting(home)
+    launch = channel_receipt(home, home, "keeper", "another")
+    registration(home, os.getpid(), launch, "keeper", home)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
+    assert legion(home, "greeted", "chat") == 1
+    assert saved_channels(home)[0]["greet"] is True
 
 
 @pytest.mark.parametrize("linked", [False, True])

@@ -19,13 +19,16 @@ from typing import Any, cast
 import psutil
 import pytest
 from cli_runner import run
+from filelock import FileLock
 from launcher_fakes import recording_cli, write_executable
 from settings_fakes import save_settings
+from teams_fakes import patch_probe, write_teams_binding
 
 from legion.services.channels import (
     _channel,
     _overseer,
     _receivers,
+    _teams,
     _telegram,
 )
 from legion.services.accounts import _launch
@@ -1629,7 +1632,7 @@ def test_repeated_explicit_channel_does_not_repeat_arguments(home: Path, repo: P
 
 
 @pytest.mark.integration
-def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_bare_launch_uses_the_guardians_channel_descriptor(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     plugin = tmp_path / "plugin"
     skills = plugin / "skills"
     shutil.copytree(_validate.PLUGIN_ROOT / "skills", skills)
@@ -1644,13 +1647,15 @@ def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home:
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     settings = _settings_io.load(home)
     settings.agents.append(settings.agents[0].model_copy(update={"id": "fourth-a", "tool": "fourth"}))
-    settings.channels.append(settings.channels[0].model_copy(update={"id": "extra", "kind": "fixture"}))
+    settings.channels = [settings.channels[0].model_copy(update={"id": "extra", "kind": "fixture"})]
     save_settings(home, settings)
     assert _overseer.run(repo, home, account="fourth-a", arguments=("--account", "account value", "", "2026-11-19")) == 0
     assert launched[-1][1].arguments == ["--account", "account value", "", "2026-11-19", "--interactive", "space value", "continue as the overseer"]
-    assert _overseer.run(repo, home, account="claude-a", channels=("main", "extra", "extra")) == 0
+    with pytest.raises(_overseer.OverseerError, match="choose one --channel"):
+        _overseer.run(repo, home, account="claude-a", channels=("main", "extra"))
+    assert _overseer.run(repo, home, account="claude-a", channels=("extra", "extra")) == 0
     args = launched[-1][1].arguments
-    assert args[2:] == ["--channels", "plugin:telegram@claude-plugins-official", *literals, "--", "continue as the overseer"]
+    assert args[2:] == [*literals, "--", "continue as the overseer"]
     _overseer.save_last(repo, home, _overseer.LastLaunch(account="claude-a", guardian="previous"))
     lease = _lease.lease_path(repo)
     lease.parent.mkdir(parents=True)
@@ -2112,3 +2117,111 @@ def test_python_module_bridge_needs_no_uv(home: Path, repo: Path) -> None:
     assert result.returncode == 5
     assert "does not own channel 'main'" in result.stderr
     assert not (home / ".legion/channels").exists()
+
+
+@pytest.fixture
+def teams_folder(home: Path) -> Path:
+    settings = _settings_io.load(home)
+    row = settings.channels[0].model_copy(update={"kind": "teams", "target": "fixture-key"})
+    settings.channels = [row]
+    save_settings(home, settings)
+    return write_teams_binding(home, row)
+
+
+@pytest.mark.integration
+def test_teams_launch_falls_back_in_the_terminal_and_retries_without_inheriting_credentials(
+    home: Path, repo: Path, recording_account: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scripted_input(monkeypatch, "")
+    monkeypatch.setenv("LEGION_TEAMS_STATE_DIR", str(home / "decoy"))
+    monkeypatch.setenv("CLIENT_SECRET", "fixture-secret")
+    results = iter([_teams.CheckCode.UNAVAILABLE_VAULT, _teams.CheckCode.READY])
+
+    def probe(command: list[str], **_options: Any) -> subprocess.CompletedProcess:
+        with FileLock(_home.guardians_lock(home), timeout=0):
+            return subprocess.CompletedProcess(command, next(results))
+
+    patch_probe(monkeypatch, probe)
+    assert _overseer.run(repo, home, account="codex-a", channels=("main",)) == 0
+    assert "unlock or restore access to the OS vault; starting console only" in capsys.readouterr().err
+    fallback = json.loads(recording_account.read_bytes())
+    assert fallback["receipt"]["channel"] == ""
+    assert "LEGION_TEAMS_STATE_DIR" not in fallback["environment"]
+    assert fallback["environment"]["CLIENT_SECRET"] is False
+    assert saved_launch(repo, home).channels == ["main"]
+    assert _overseer.run(repo, home) == 0
+    connected = json.loads(recording_account.read_bytes())
+    assert connected["receipt"]["channel"] == "main"
+    assert connected["environment"]["LEGION_TEAMS_STATE_DIR"] == str(teams_folder)
+    assert connected["environment"]["CLIENT_SECRET"] is False
+
+    def normalized_args(record: dict[str, Any]) -> list[str]:
+        return [word.replace(record["environment"]["LEGION_LAUNCH_ID"], "<launch>") for word in record["argv"]]
+
+    assert normalized_args(fallback) == normalized_args(connected)
+    assert _overseer.run(repo, home, no_channel=True) == 0
+    assert saved_launch(repo, home).channels == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("change", ["target", "receiver"])
+def test_detached_teams_admission_rechecks_state_after_probe(home: Path, repo: Path, recording_account: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, change: str) -> None:
+    launch = _overseer.fresh_launch(repo, home, _settings_io.load(home), "fixture", "codex-a", report=None)
+    launch.detached = True
+    # Child receives ordinary JSON, so no in-process readiness from its parent is reused.
+    child = _overseer.Launch.model_validate_json(launch.model_dump_json())
+
+    def probe(command: list[str], **_options: Any) -> subprocess.CompletedProcess:
+        with FileLock(_home.guardians_lock(home), timeout=0):
+            if change == "target":
+                settings = _settings_io.load(home)
+                settings.channels[0].target = "different-key"
+                save_settings(home, settings)
+                write_teams_binding(home, settings.channels[0])
+            else:
+                (teams_folder / "bridge.pid").write_text(str(os.getpid()), encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0)
+
+    patch_probe(monkeypatch, probe)
+    payload = base64.urlsafe_b64encode(child.model_dump_json().encode()).decode()
+    with monkeypatch.context() as entry:
+        entry.setattr(sys, "argv", [_overseer.__name__, str(repo), payload])
+        entry.delitem(sys.modules, _overseer.__name__)
+        with pytest.raises(SystemExit) as result:
+            runpy.run_module(_overseer.__name__, run_name="__main__")
+    assert result.value.code == 1
+    [log] = (home / ".legion/temp/wake").glob("*.log")
+    reason = "channel settings changed" if change == "target" else "names live process"
+    assert reason in log.read_text(encoding="utf-8")
+    assert not recording_account.exists()
+    assert not _launch_record.launch_path(home, child.launch_id).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("console_only", [False, True])
+def test_teams_prepare_resume_probes_only_the_saved_channel(home: Path, repo: Path, recording_account: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, console_only: bool) -> None:
+    launch_id = "a" * 32
+    channels = [] if console_only else ["main"]
+    last = _overseer.LastLaunch(account="codex-a", guardian="fixture", launch_id=launch_id, channels=channels, session=THREAD)
+    _overseer.save_last(repo, home, last)
+    probes: list[str] = []
+
+    def probe(command: list[str], **_options: Any) -> subprocess.CompletedProcess:
+        with FileLock(_home.guardians_lock(home), timeout=0):
+            probes.append(command[-1])
+        return subprocess.CompletedProcess(command, 0)
+
+    patch_probe(monkeypatch, probe)
+    saved = _overseer.prepare_resume(repo, home, Lease("codex", "codex-a", launch_id, THREAD), None)
+    assert saved.channels == channels
+    assert probes == channels
+    _overseer.save_last(repo, home, saved)
+    result = repo / _overseer.RESULT
+    result.parent.mkdir(parents=True, exist_ok=True)
+    result.write_text("Updated.\n", encoding="utf-8")
+    assert _overseer.resume_saved(repo, home) == 0
+    receipt = json.loads(recording_account.read_bytes())["receipt"]
+    assert receipt["channel"] == ("" if console_only else "main")
+    environment = json.loads(recording_account.read_bytes())["environment"]
+    assert environment.get("LEGION_TEAMS_STATE_DIR") == (None if console_only else str(teams_folder))
+    assert probes == channels * 2
