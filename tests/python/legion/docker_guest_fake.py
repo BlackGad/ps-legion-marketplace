@@ -44,6 +44,20 @@ def guest_paths(id: str, token: str) -> Path:
     return state / id[:8] / token[:8]
 
 
+def copy_result() -> None:
+    _, source, destination = args
+    id, _, path = source.partition(":")
+    _, work, runs, token, result = path.split("/")
+    assert (work, runs, result, destination) == ("work", "runs", "result", "-")
+    record = json.loads((state / f"{id}.container").read_text(encoding="utf-8"))
+    assert not record["State"]["Running"]
+    (state / "result-entered").touch()
+    wait_for_release("hold-result")
+    root = guest_paths(id, token) / result
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|", dereference=False) as archive:
+        archive.add(root, arcname=result)
+
+
 def member(id: str, token: str, tool: str, *words: str) -> None:
     record = json.loads((state / f"{id}.container").read_text(encoding="utf-8"))
     mounts = {item["Destination"]: Path(item["Source"]) for item in record["Mounts"]}
@@ -55,6 +69,12 @@ def member(id: str, token: str, tool: str, *words: str) -> None:
     stdin = sys.stdin.buffer.read()
     inbox = root / "inbox"
     inbox_env = f"/work/runs/{token}/inbox" if inbox.is_dir() else None
+    if (state / "mark-private").exists():
+        for folder in (repo, out, root / "home", root / "tmp"):
+            folder.mkdir(exist_ok=True)
+            assert not (folder / "private-marker").exists()
+            (folder / "private-marker").write_text("private", encoding="utf-8")
+        (login.parent / "account-marker").touch()
     details = {
         "argv": ["--user", "member", f"/usr/local/bin/{tool}", *words],
         "stdin": stdin.decode("utf-8"),
@@ -118,7 +138,7 @@ def member(id: str, token: str, tool: str, *words: str) -> None:
 
 
 def writer(id: str, report: Path) -> None:
-    script = "import sys, time\nfrom pathlib import Path\nfor _ in range(300):\n Path(sys.argv[1]).with_suffix('.writer').touch()\n time.sleep(.1)"
+    script = "import sys, time\nfrom pathlib import Path\nfor _ in range(300):\n Path(sys.argv[1]).touch()\n time.sleep(.1)"
     process = subprocess.Popen(
         [sys.executable, "-I", "-c", script, str(report)],
         stdin=subprocess.DEVNULL,
@@ -174,6 +194,7 @@ def helper() -> None:
     user = value("--user")
     if action == "stage-inputs":
         assert user == "root"
+        assert not options
         (state / "stage-entered").touch()
         wait_for_release("hold-stage")
         root.mkdir(parents=True)
@@ -194,15 +215,8 @@ def helper() -> None:
         print(run.state())
     elif action == "stop":
         print(run.stop())
-    elif action == "result":
-        (state / "result-entered").touch()
-        wait_for_release("hold-result")
-        run.result(sys.stdout.buffer)
     elif action == "progress":
         run.progress(sys.stdout.buffer)
-    elif action == "discard":
-        if user == "root":
-            run.discard()
     else:
         raise SystemExit(2)
 

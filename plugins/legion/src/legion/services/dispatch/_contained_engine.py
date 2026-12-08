@@ -1,8 +1,6 @@
 # Check and remove only the container that carries a host-generated dispatch label.
 
-import hashlib
 import json
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -19,7 +17,6 @@ from legion.services.runs._entry import RunLayout, run_layout
 GUEST_ACCOUNT = "/member/account"
 GUEST_TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex"}
 OWNER_LABEL = "org.legion.dispatch"
-WARM_LABEL = "org.legion.warm"
 UP_RESULT = "up.json"
 UP_SECONDS = 60
 CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
@@ -36,28 +33,26 @@ class RecordedLaunch(TypedDict):
     ref: str | None
     launch_id: str
     run_token: str
-    tag: str
-    warm_key: str
+    placement_directories: list[list[int]]
     attachment_directory: NotRequired[str]
 
 
 def run_folder(home: Path, launch: RecordedLaunch) -> Path:
-    token = launch["run_token"]
+    token = launch["container_owner"]
     if not re.fullmatch(r"[0-9a-f]{32}", token):
-        raise SecurityError("the recorded Contained run token is invalid")
+        raise SecurityError("the recorded Contained container owner is invalid")
     folder = _home.run_folder(home) / f"contained-{token}"
     if not _home.owner_path_safe(folder, home):
         raise SecurityError(_home.link_refusal(folder))
     return folder
 
 
-def warm_key(repo: Path, account: Path, tag: str, image: str) -> str:
-    identity = []
+def placement_directories(repo: Path, account: Path) -> list[list[int]]:
+    identities = []
     for path in (repo, account):
-        resolved = _home.resolve_directory(path)
-        info = resolved.stat()
-        identity.append((os.path.normcase(str(resolved)), info.st_dev, info.st_ino))
-    return hashlib.sha256(json.dumps([*identity, tag, image]).encode("utf-8")).hexdigest()
+        info = _home.resolve_directory(path).stat()
+        identities.append([info.st_dev, info.st_ino])
+    return identities
 
 
 @dataclass(frozen=True)
@@ -126,33 +121,51 @@ class Owner:
     def docker_command(self, *args: str) -> list[str]:
         return _contained.docker_command(self.docker, self.endpoint, *args)
 
-    def remove(self) -> None:
+    def cleanup_target(self, recorded: str | None) -> str | None:
         self.require_engine()
-        for id in self._list():
-            _contained.run(self.docker_command("rm", "--force", id), env=self.environment())
-        if self._list():
+        owned = self._list()
+        if not owned:
+            if recorded is not None and self._list(f"id={recorded}"):
+                raise SecurityError("Docker could not confirm the Contained container identity")
+            self.require_engine()
+            return None
+        if len(owned) != 1 or (recorded is not None and owned != [recorded]):
+            raise SecurityError("Docker could not confirm the Contained container identity")
+        (id,) = owned
+        if self._running_owned(id) is None:
+            raise SecurityError("Docker could not confirm the Contained container identity")
+        self.require_engine()
+        return id
+
+    def remove(self, id: str) -> None:
+        self.require_engine()
+        _contained.run(self.docker_command("rm", "--force", id), env=self.environment())
+        if self._list(f"id={id}") or self._list():
             raise SecurityError("Docker has not confirmed removal of the Contained container")
         self.require_engine()
 
-    def running(self, id: str) -> bool:
+    def running(self, id: str) -> bool | None:
+        running = self._running_owned(id)
+        if running is None and (self._list(f"id={id}") or self._list()):
+            raise SecurityError("Docker could not confirm the Contained container stopped")
+        self.require_engine()
+        return running
+
+    def _running_owned(self, id: str) -> bool | None:
         checked = _contained.run(self.docker_command("inspect", "--type", "container", id), env=self.environment())
         if checked.exit_code:
-            if not self._list():
-                self.require_engine()
-                return False
-            raise SecurityError("Docker could not confirm the Contained container stopped")
+            return None
         try:
             (container,) = json.loads(checked.output)
             running = container["State"]["Running"]
             if container["Id"] == id and container["Config"]["Labels"][OWNER_LABEL] == self.token and type(running) is bool:
-                self.require_engine()
                 return running
         except (KeyError, TypeError, ValueError):
             pass
         raise SecurityError("Docker could not confirm the Contained container identity")
 
-    def _list(self) -> list[str]:
-        listed = _contained.run(self.docker_command("ps", "--all", "--no-trunc", "--filter", f"label={self.label}", "--format", "{{.ID}}"), env=self.environment())
+    def _list(self, filter_by: str | None = None) -> list[str]:
+        listed = _contained.run(self.docker_command("ps", "--all", "--no-trunc", "--filter", filter_by or f"label={self.label}", "--format", "{{.ID}}"), env=self.environment())
         ids = listed.output.split()
         if listed.exit_code or any(not CONTAINER_ID.fullmatch(id) for id in ids):
             raise SecurityError("Docker could not list the owned Contained containers")
@@ -160,10 +173,14 @@ class Owner:
 
 
 def _closed_profile(host: dict[str, object], network: dict[str, object]) -> bool:
-    forbidden = ("Privileged", "CapAdd", "Devices", "DeviceRequests", "DeviceCgroupRules", "PortBindings", "PublishAllPorts", "VolumesFrom", "Tmpfs", "GroupAdd", "Links")
+    forbidden = ("Privileged", "Devices", "DeviceRequests", "DeviceCgroupRules", "PortBindings", "PublishAllPorts", "VolumesFrom", "Tmpfs", "GroupAdd", "Links", "ReadonlyRootfs")
+    restart = host["RestartPolicy"]
     return (
         not any(host.get(name) for name in forbidden)
         and host.get("CapDrop") == ["ALL"]
+        and host["CapAdd"] in (None, [])
+        and isinstance(restart, dict)
+        and restart.get("Name") in ("no", "")
         and host.get("Runtime") == "runc"
         and host.get("SecurityOpt") in (["no-new-privileges"], ["no-new-privileges:true"])
         and host.get("NetworkMode") in ("default", "bridge")
@@ -179,7 +196,7 @@ def _closed_profile(host: dict[str, object], network: dict[str, object]) -> bool
     )
 
 
-def verify(owner: Owner, id: str, image: str, mount: AccountMount, *, warm: str, running: bool = True) -> None:
+def verify(owner: Owner, id: str, image: str, mount: AccountMount) -> None:
     owner.require_engine()
     checked = _contained.run(owner.docker_command("inspect", "--type", "container", id), env=owner.environment())
     if checked.exit_code:
@@ -192,10 +209,9 @@ def verify(owner: Owner, id: str, image: str, mount: AccountMount, *, warm: str,
         matches = (
             container["Id"] == id
             and labels.get(OWNER_LABEL) == owner.token
-            and labels.get(WARM_LABEL) == warm
             and container["Image"] == image
             and config["User"] == GUEST_USER
-            and container["State"]["Running"] is running
+            and container["State"]["Running"] is True
             and _closed_profile(container["HostConfig"], container["NetworkSettings"])
             and len(actual) == 1
             and mount.matches(actual[0])
