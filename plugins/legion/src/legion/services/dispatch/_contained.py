@@ -24,8 +24,7 @@ CHECK_SECONDS = 60
 GUEST_USER = "member"
 # The only keys a Legion definition uses. The runner adds the keys that carry per-run paths and names them in `rendered`.
 ALLOWED_KEYS = frozenset({"name", "image", "remoteUser", "containerUser", "updateRemoteUserUID", "overrideCommand", "runArgs"})
-ROOT_CAPABILITIES = frozenset({"DAC_OVERRIDE", "FOWNER"})
-RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges", "--runtime=runc"}) | {f"--cap-add={cap}" for cap in ROOT_CAPABILITIES}
+RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges", "--runtime=runc"})
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 # A build must not see the owner's proxy settings, which can carry credentials.
 PROXY_ARGS = [f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")]
@@ -266,7 +265,7 @@ def _build(docker: Path, endpoint: str, tag: str, env: dict[str, str], files: di
     return image_id
 
 
-# The journal can authorize reuse after the account's container has gone away.
+# The journal can authorize image reuse after the previous container is gone.
 def preflight(
     definition: Path | None = None,
     *,

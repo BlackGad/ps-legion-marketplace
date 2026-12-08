@@ -1,7 +1,6 @@
 # Run the shared supervisor in the image under the member UID.
 
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -15,7 +14,7 @@ from legion.core._exchange_archive import INPUT_BRIEF
 from legion.core._home import owner_path_safe
 from legion.core._skill_limits import load_limits
 from legion.services.runs._entry import RunContext, RunRefusalError, run_entry, run_layout, supervise
-from legion.services.runs._named_run import RESULT, Launch, MemberCommand, NamedRun
+from legion.services.runs._named_run import Launch, MemberCommand, NamedRun
 
 _TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex"}
 _MEMBER_UID = 1000
@@ -46,18 +45,6 @@ def member(root: Path, tool: str, launch: Launch) -> MemberCommand:
     if (root / INBOX).is_dir():
         env["LEGION_INBOX"] = str(root / INBOX)
     return MemberCommand(tool, [_TOOLS[tool], *launch.args], env)
-
-
-def reset(base: Path, previous: str, next_root: Path) -> None:
-    root = Path(run_layout(base, previous).directory)
-    if not owner_path_safe(root, base.parent):
-        raise RunRefusalError("run path contains a link")
-    if root.exists():
-        # The same worktree has the same token. A repeated stage must leave
-        # the new inputs in place once the previous seal has been removed.
-        if root == next_root and not (root / RESULT).exists(follow_symlinks=False):
-            raise RunRefusalError("run folder already exists")
-        shutil.rmtree(root)
 
 
 def probe(deadline: str, program: str) -> None:
@@ -94,9 +81,7 @@ def main(base: Path = Path("/work/runs")) -> None:
         lambda directory, tool: nullcontext(partial(member, directory, tool)),
     )
     match (action, args):
-        case ("stage-inputs", [] | [_]):
-            if args:
-                reset(base, args[0], root)
+        case ("stage-inputs", []):
             NamedRun(root, within=within).stage_inputs(sys.stdin.buffer)
             # Let the member create entries while the root-owned inputs stay protected.
             root.chmod(0o1777)

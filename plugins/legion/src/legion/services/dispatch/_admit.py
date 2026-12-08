@@ -60,7 +60,7 @@ from legion.services.dispatch import (
     _security,
 )
 from legion.services.dispatch._attention import attention
-from legion.services.dispatch._contained_engine import GuestPaths, warm_key
+from legion.services.dispatch._contained_engine import GuestPaths, placement_directories
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.toolchains import approved_toolchain
@@ -479,20 +479,17 @@ def _reserve_and_spawn(
     }
     if container is not None:
         assert folder is not None
+        directories = placement_directories(request.repo, folder)
         if request.resume:
             prior = _journal.get(home, request.resume)
             previous = json.loads(prior["launch"]) if prior is not None else {}
-            if (
-                previous.get("engine") != container.engine
-                or previous.get("endpoint") != container.endpoint
-                or previous.get("warm_key") != warm_key(request.repo, folder, previous["tag"], previous["image"])
-            ):
+            if previous.get("engine") != container.engine or previous.get("endpoint") != container.endpoint or previous.get("placement_directories") != directories:
                 raise _RefusalError(f"cannot resume {request.resume}; the Contained placement changed")
         launch.update(
             image=container.image,
             tag=container.tag,
             container_owner=uuid4().hex,
-            warm_key=warm_key(request.repo, folder, container.tag, container.image),
+            placement_directories=directories,
             docker=str(container.docker),
             devcontainer=str(container.devcontainer),
             endpoint=container.endpoint,

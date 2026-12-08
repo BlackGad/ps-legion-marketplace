@@ -5,12 +5,10 @@ import io
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
 import time
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -58,13 +56,6 @@ def copy_result() -> None:
     root = guest_paths(id, token) / result
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|", dereference=False) as archive:
         archive.add(root, arcname=result)
-
-
-def remove_readonly(function: Callable[[str], object], name: str, error: BaseException) -> None:
-    if not isinstance(error, PermissionError):
-        raise error
-    Path(name).chmod(stat.S_IWRITE)
-    function(name)
 
 
 def member(id: str, token: str, tool: str, *words: str) -> None:
@@ -203,15 +194,7 @@ def helper() -> None:
     user = value("--user")
     if action == "stage-inputs":
         assert user == "root"
-        if (state / "hold-before-reset").exists():
-            (state / "reset-entered").touch()
-            wait_for_release("hold-before-reset")
-            raise SystemExit(1)
-        if options:
-            (previous,) = options
-            old = guest_paths(id, previous)
-            if old.exists():
-                shutil.rmtree(old, onexc=remove_readonly)
+        assert not options
         (state / "stage-entered").touch()
         wait_for_release("hold-stage")
         root.mkdir(parents=True)
