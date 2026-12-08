@@ -34,13 +34,10 @@ def main(args: list[str]) -> int:
         print(f"fake uv: {verb} failed", file=sys.stderr)
         return 1
 
-    state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
     if verb == "list":
         assert operands in ([], ["--show-extras"]), args
-        if "version" in state:
-            extras = f" [extras: {', '.join(state['extras'])}]" if operands else ""
-            print(f"legion v{state['version']}{extras}\n- legion")
-    elif verb == "dir":
+        return list_tools(state_file, show_extras=bool(operands))
+    if verb == "dir":
         print(os.environ["UV_TOOL_BIN_DIR" if operands == ["--bin"] else "UV_TOOL_DIR"])
     elif verb == "export":
         assert (Path.cwd() / "plugin.json").is_file()
@@ -60,6 +57,23 @@ def main(args: list[str]) -> int:
             Path(os.environ["LEGION_TEST_USER_PATH_FILE"]).write_text(os.environ["UV_TOOL_BIN_DIR"], encoding="utf-8")
     else:
         raise ValueError(f"unexpected uv arguments: {args}")
+    return 0
+
+
+def list_tools(state_file: Path, *, show_extras: bool) -> int:
+    if show_extras:
+        listing = os.environ.get("FAKE_UV_EXTRAS_LISTING")
+        if listing == "unsupported":
+            print("error: unexpected argument '--show-extras' found\n\nUsage: uv tool list [OPTIONS]\n\nFor more information, try '--help'.", file=sys.stderr)
+            return 2
+        if listing == "failed":
+            print("error: failed to read installed tools", file=sys.stderr)
+            return 2
+    if state_file.exists():
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        if "version" in state:
+            extras = f" [extras: {', '.join(state['extras'])}]" if show_extras else ""
+            print(f"legion v{state['version']}{extras}\n- legion")
     return 0
 
 

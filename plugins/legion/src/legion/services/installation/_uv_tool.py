@@ -72,12 +72,17 @@ def plugin_version(plugin_root: Path) -> str:
         raise UvToolError(str(error)) from error
 
 
-def _installed_tool(uv: str, *, show_extras: bool = False) -> str | None:
-    result = run_command(uv, ["tool", "list", *(["--show-extras"] if show_extras else [])])
+def _installed_tool(uv: str, *, extras: Literal["optional", "required"] | None = None) -> str | None:
+    result = run_command(uv, ["tool", "list", *(["--show-extras"] if extras else [])])
     if result.exit_code != 0:
-        if show_extras:
-            raise UvToolError("Could not check installed Legion extras. Use a uv version that supports `uv tool list --show-extras`.")
-        return None
+        if extras is None:
+            return None
+        if result.exit_code == 2 and result.error.partition("\n")[0].rstrip() == "error: unexpected argument '--show-extras' found":
+            if extras == "required":
+                raise UvToolError("Teams setup needs a newer uv. Update uv with `uv self update` or your package manager, then try again.")
+            # Legion only enables Teams with a uv that can report installed extras.
+            return None
+        raise UvToolError("Could not check installed Legion extras. Use a uv version that supports `uv tool list --show-extras`.")
     for line in result.output.splitlines():
         words = line.split()
         if len(words) > 1 and words[0] == TOOL and words[1].startswith("v"):
@@ -92,8 +97,8 @@ def installed_version(uv: str) -> Optional[str]:
 
 
 # Read uv's selection from its tool environment, including for callers outside the tool.
-def installed_teams(uv: str) -> bool:
-    line = _installed_tool(uv, show_extras=True) or ""
+def installed_teams(uv: str, *, require_support: bool = False) -> bool:
+    line = _installed_tool(uv, extras="required" if require_support else "optional") or ""
     extras = line.partition(" [extras: ")[2].partition("]")[0]
     return any(extra.strip() == "teams" for extra in extras.split(","))
 
@@ -354,7 +359,7 @@ def install(
     version = plugin_version(plugin_root)
     existing = installed_version(uv)
     replacing = replacement_needed(version, existing, home, receipt)
-    enabled_teams = existing is not None and (replacing or teams) and installed_teams(uv)
+    enabled_teams = (teams or (existing is not None and replacing)) and installed_teams(uv, require_support=teams)
     if not replacing and (not teams or enabled_teams):
         if update_shell and path_repair_needed(uv):
             if dry_run:

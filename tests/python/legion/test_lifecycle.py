@@ -214,7 +214,7 @@ def lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lifecycle:
     home.mkdir()
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(home))
-    for name in (*CONFIG.values(), "FAKE_CLI_FAIL", "FAKE_CLI_FAIL_FOLDER", "FAKE_UV_FAIL", "LEGION_BOOTSTRAP_POWERSHELL"):
+    for name in (*CONFIG.values(), "FAKE_CLI_FAIL", "FAKE_CLI_FAIL_FOLDER", "FAKE_UV_FAIL", "FAKE_UV_EXTRAS_LISTING", "LEGION_BOOTSTRAP_POWERSHELL"):
         monkeypatch.delenv(name, raising=False)
     bin_dir = tmp_path.resolve() / "bin with spaces"
     write_shim(bin_dir, "uv", Path(__file__).with_name("fake_uv.py"))
@@ -542,8 +542,10 @@ def test_base_install_and_setup_without_teams_imports(lifecycle: Lifecycle, monk
     assert install[2].endswith("[mcp]")
 
 
+@pytest.mark.parametrize("extras_listing", ["current", "unsupported"])
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_base_update_does_not_read_uv_receipt(lifecycle: Lifecycle) -> None:
+def test_base_update_does_not_read_uv_receipt(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, extras_listing: str) -> None:
+    monkeypatch.setenv("FAKE_UV_EXTRAS_LISTING", extras_listing)
     lifecycle.install()
     receipt = Path(os.environ["UV_TOOL_DIR"]) / "legion/uv-receipt.toml"
     receipt.write_text("synthetic receipt format\n", encoding="utf-8")
@@ -555,6 +557,41 @@ def test_base_update_does_not_read_uv_receipt(lifecycle: Lifecycle) -> None:
     assert ["tool", "list", "--show-extras"] in commands
     assert [command for command in commands if command[:2] == ["tool", "install"]][-1][2].endswith("[mcp]")
     assert read_json(lifecycle.uv)["version"] == UPDATED
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_refuses_other_extras_listing_failures(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.install()
+    lifecycle.publish_update()
+    before = lifecycle.uv.read_bytes()
+    monkeypatch.setenv("FAKE_UV_EXTRAS_LISTING", "failed")
+
+    result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes", code=1)
+
+    assert "Could not check installed Legion extras." in result.stderr
+    assert lifecycle.uv.read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", ["fresh", "same-version"])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_setup_teams_refuses_older_uv_without_changes(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    if mode == "same-version":
+        lifecycle.install()
+    log = lifecycle.uv.with_suffix(".log")
+    prior_calls = len(calls(log)) if log.exists() else 0
+    before_tool = lifecycle.uv.read_bytes() if lifecycle.uv.exists() else None
+    before_home = {path: None if path.is_dir() else path.read_bytes() for path in lifecycle.home.rglob("*")}
+    monkeypatch.setenv("FAKE_UV_EXTRAS_LISTING", "unsupported")
+
+    for approval in ((), ("--yes",)):
+        result = lifecycle.invoke("setup", "--teams", *approval, code=1)
+        assert "uv self update" in result.stderr
+        assert "package manager" in result.stderr
+        assert {path: None if path.is_dir() else path.read_bytes() for path in lifecycle.home.rglob("*")} == before_home
+        assert (lifecycle.uv.read_bytes() if lifecycle.uv.exists() else None) == before_tool
+    commands = calls(log)[prior_calls:]
+    assert ["tool", "list", "--show-extras"] in commands
+    assert all(command[:2] == ["tool", "list"] for command in commands)
 
 
 @pytest.mark.parametrize("mode", ["fresh", "same-version"])

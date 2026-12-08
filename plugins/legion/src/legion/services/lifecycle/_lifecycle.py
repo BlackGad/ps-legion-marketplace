@@ -162,6 +162,8 @@ def plan(
     changes.source_label = _source_label(origin)
     roots: list[Copy] = []
     if intent == "setup":
+        uv = _uv_tool.find_uv()
+        enabled_teams = teams and uv is not None and _uv_tool.installed_teams(uv, require_support=True)
         agents = [agent for agent in settings.agents if _targets.is_host_account(agent)]
         pending_plugin = _setup_steps(changes, home, catalog.tools, agents, origin, roots)
         if knowledge is not None:
@@ -169,9 +171,8 @@ def plan(
             changes.steps.append(Step(line, "knowledge", file.parent, partial(_set_knowledge, home, catalog, knowledge)))
         enabled = knowledge if knowledge is not None else settings.knowledge_enabled
         _knowledge_steps(changes, home, catalog.tools, agents, catalog.wiki, enabled, only_changes=finishing)
-        uv = _uv_tool.find_uv()
         existing = _uv_tool.installed_version(uv) if uv else None
-        teams_needed = teams and (uv is None or existing is None or not _uv_tool.installed_teams(uv))
+        teams_needed = teams and (existing is None or not enabled_teams)
         if teams_needed:
             _uv_tool.require_teams(_newest(roots)[1] if roots else PLUGIN_ROOT, setup=True)
         expected = _newest(roots)[0] if roots else _uv_tool.plugin_version(PLUGIN_ROOT)
