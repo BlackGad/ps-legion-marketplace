@@ -363,9 +363,8 @@ def test_repair_ignores_sdk_details_and_can_rotate_the_secret(pairing: Pairing, 
 
     pairing.app.serve = pairing.match
     assert pairing.command(inputs=(CLIENT, TENANT, replacement)) == 0
-    assert pairing.row.target != original.target
-    current = _teams.read_binding(pairing.home, pairing.row)
-    assert current == previous.model_copy(update={"key": pairing.row.target})
+    assert pairing.row == original
+    assert _teams.read_binding(pairing.home, original) == previous
     assert list(pairing.vault.values.values()) == [replacement]
     assert replacement not in pairing.output
     folder = _teams.folder(pairing.home, original.id)
@@ -393,43 +392,32 @@ def test_repair_verifies_a_changed_identity_or_missing_chat(pairing: Pairing, ch
     assert pairing.row == original
     assert _teams.read_secret(pairing.home, original.id) == VAULT_VALUE
     assert pairing.command(inputs=(client, tenant, "new-credential")) == 0
-    assert pairing.row.target != original.target
+    assert pairing.row == original
     binding = _teams.read_binding(pairing.home, pairing.row)
     assert (binding.client_id, binding.tenant_id, binding.sender_id, binding.conversation_id) == (client, tenant, sender, chat)
     assert _teams.read_secret(pairing.home, pairing.row.id) == "new-credential"
     assert list(pairing.vault.values.values()) == ["new-credential"]
 
 
-@pytest.mark.parametrize("where", ["vault", "settings"])
-@pytest.mark.parametrize("same_identity", [False, True], ids=["repair", "rotation"])
-def test_interrupted_repair_or_rotation_preserves_active_route_and_reserves_bot(pairing: Pairing, where: str, same_identity: bool) -> None:
+def test_interrupted_vault_write_can_be_repaired_by_pairing_again(pairing: Pairing) -> None:
     assert pairing.command() == 0
     original = pairing.row
-    active = _teams.read_binding(pairing.home, original)
-    new_client = CLIENT if same_identity else "55555555-5555-4555-8555-555555555555"
-    new_inputs = (new_client, TENANT, "new-credential")
+    binding = _teams.read_binding(pairing.home, original)
+    replacement = "fixture-replacement-secret"
 
     with pairing.monkeypatch.context() as interrupt:
-        if where == "vault":
-            interrupt.setattr(pairing, "interrupt_vault_write", True)
-        else:
-            pairing.interrupt_settings_write(interrupt)
-        assert pairing.command(inputs=new_inputs) == 1
-        assert ("vault write for client secret failed" if where == "vault" else "fixture settings write interrupted") in pairing.output
+        interrupt.setattr(pairing, "interrupt_vault_write", True)
+        assert pairing.command(inputs=(CLIENT, TENANT, replacement)) == 1
+        assert "vault write for client secret failed" in pairing.output
+        assert replacement not in pairing.output
 
     assert pairing.row == original
-    assert _teams.read_binding(pairing.home, original) == active
-    assert _teams.read_secret(pairing.home, original.id) == VAULT_VALUE
-    pairing.assign("other")
-    assert pairing.command("extra") == 1
-    assert "already bound or reserved for channel chat" in pairing.output
-    assert pairing.command("extra", inputs=new_inputs) == 1
-    assert "already bound or reserved for channel chat" in pairing.output
-    pairing.assign("keeper")
-    assert pairing.command(inputs=new_inputs) == 0, pairing.output
-    assert pairing.row.target != original.target
-    assert _teams.read_binding(pairing.home, pairing.row).client_id == new_client
-    assert list(pairing.vault.values.values()) == ["new-credential"]
+    assert _teams.read_binding(pairing.home, original) == binding
+    assert not pairing.vault.values
+    assert pairing.command(inputs=(CLIENT, TENANT, replacement)) == 0, pairing.output
+    assert pairing.row == original
+    assert _teams.read_binding(pairing.home, original) == binding
+    assert list(pairing.vault.values.values()) == [replacement]
 
 
 @pytest.mark.parametrize("has_settings", [True, False], ids=["existing-settings", "first-pairing"])

@@ -21,7 +21,6 @@ from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Annotated, Any, Literal
-from uuid import uuid4
 
 import psutil
 from pydantic import StringConstraints
@@ -50,9 +49,7 @@ VAULT_CHECK_TIMEOUT = 10
 SEND_TIMEOUT = 10
 MISSING_EXTRA = "Teams dependencies are missing; run legion setup --teams"
 _VAULT_TIMEOUT = "Teams vault check for client secret timed out; check the OS vault and try again"
-_BINDING_FILES = ("binding.json", "binding-next.json")
-_VAULT_ACCOUNTS = ("client-secret", "client-secret-next")
-_SECONDARY_KEY_PREFIX = "next-"
+_VAULT_ACCOUNT = "client-secret"
 _HEALTH_FILE = "health.json"
 _SERVICE_URL = "https://smba.trafficmanager.net/teams"
 _RECENT_ACTIVITIES = 1024
@@ -113,23 +110,15 @@ def folder(home: Path, channel_id: str) -> Path:
     return _home.channel_folder("channels/teams", channel_id, home)
 
 
-def binding_slot(key: str) -> int:
-    return int(key.startswith(_SECONDARY_KEY_PREFIX))
-
-
-def new_binding_key(slot: int) -> str:
-    return (_SECONDARY_KEY_PREFIX if slot else "") + uuid4().hex
-
-
-def _binding_path(home: Path, channel_id: str, slot: int) -> Path:
-    path = folder(home, channel_id) / _BINDING_FILES[slot]
+def _binding_path(home: Path, channel_id: str) -> Path:
+    path = folder(home, channel_id) / "binding.json"
     if not _home.owner_path_safe(path, home):
         raise TeamsError(f"Teams binding: {_home.link_refusal(path)}")
     return path
 
 
-def binding_at(home: Path, channel_id: str, slot: int) -> TeamsBinding | None:
-    path = _binding_path(home, channel_id, slot)
+def binding_at(home: Path, channel_id: str) -> TeamsBinding | None:
+    path = _binding_path(home, channel_id)
     try:
         mode = path.stat().st_mode
         if not stat.S_ISREG(mode):
@@ -146,7 +135,7 @@ def binding_at(home: Path, channel_id: str, slot: int) -> TeamsBinding | None:
 
 
 def read_binding(home: Path, channel: Channel) -> TeamsBinding:
-    binding = binding_at(home, channel.id, binding_slot(channel.target))
+    binding = binding_at(home, channel.id)
     if binding is None:
         raise TeamsError(f"Teams binding for channel {channel.id} is missing; restore its verified binding")
     if binding.key != channel.target:
@@ -155,19 +144,17 @@ def read_binding(home: Path, channel: Channel) -> TeamsBinding:
 
 
 def write_binding(home: Path, channel_id: str, binding: TeamsBinding) -> None:
-    path = _binding_path(home, channel_id, binding_slot(binding.key))
+    path = _binding_path(home, channel_id)
     data = binding.model_dump_json(by_alias=True).encode("utf-8")
     atomic_write_bytes(path, data, keep_mode=False, verify=lambda: _home.owner_path_safe(path, home))
 
 
-def remove_bindings(home: Path, channel_id: str) -> None:
-    paths = [_binding_path(home, channel_id, slot) for slot in (0, 1)]
-    for path in paths:
-        path.unlink(missing_ok=True)
+def remove_binding(home: Path, channel_id: str) -> None:
+    _binding_path(home, channel_id).unlink(missing_ok=True)
 
 
 def has_pairing_state(home: Path, channel_id: str) -> bool:
-    return any(_bridge.live_pid_file(path, home) is not None for path in _receiver_pid_files(home, channel_id).values()) or any(_binding_path(home, channel_id, slot).exists() for slot in (0, 1))
+    return any(_bridge.live_pid_file(path, home) is not None for path in _receiver_pid_files(home, channel_id).values()) or _binding_path(home, channel_id).exists()
 
 
 def _service(home: Path, channel_id: str) -> str:
@@ -256,7 +243,7 @@ def read_secret(home: Path, channel_id: str) -> str:
     if row is None:
         raise TeamsError("Teams binding is no longer registered")
     with _vault("check") as vault:
-        secret = vault.get_password(service, _VAULT_ACCOUNTS[binding_slot(row.target)])
+        secret = vault.get_password(service, _VAULT_ACCOUNT)
     if not secret:
         raise TeamsError(_VAULT_ERRORS[CheckCode.MISSING_SECRET], CheckCode.MISSING_SECRET)
     return secret
@@ -279,30 +266,18 @@ def _read_send_secret(home: Path, channel_id: str) -> str:
         raise TeamsError(_VAULT_TIMEOUT, CheckCode.UNAVAILABLE_VAULT) from None
 
 
-def store_secret(home: Path, channel_id: str, binding: TeamsBinding, secret: str) -> None:
+def store_secret(home: Path, channel_id: str, secret: str) -> None:
     service = _service(home, channel_id)
     with _vault("write") as vault:
-        vault.set_password(service, _VAULT_ACCOUNTS[binding_slot(binding.key)], secret)
-
-
-def _delete_secret_slots(home: Path, channel_id: str, slots: tuple[int, ...]) -> None:
-    service = _service(home, channel_id)
-    with _vault("delete") as vault:
-        absent = import_module("keyring.errors").PasswordDeleteError
-        for slot in slots:
-            with suppress(absent):
-                vault.delete_password(service, _VAULT_ACCOUNTS[slot])
+        vault.set_password(service, _VAULT_ACCOUNT, secret)
 
 
 def delete_secret(home: Path, channel_id: str) -> None:
-    _delete_secret_slots(home, channel_id, (0, 1))
-
-
-def discard_inactive_binding(home: Path, channel_id: str, active_key: str) -> None:
-    slot = 1 - binding_slot(active_key)
-    path = _binding_path(home, channel_id, slot)
-    _delete_secret_slots(home, channel_id, (slot,))
-    path.unlink(missing_ok=True)
+    service = _service(home, channel_id)
+    with _vault("delete") as vault:
+        absent = import_module("keyring.errors").PasswordDeleteError
+        with suppress(absent):
+            vault.delete_password(service, _VAULT_ACCOUNT)
 
 
 def delete_registered_secret(home: Path, channel_id: str) -> str | None:
@@ -311,8 +286,7 @@ def delete_registered_secret(home: Path, channel_id: str) -> str | None:
     except TeamsError as error:
         if error.code not in (CheckCode.MISSING_EXTRA, CheckCode.UNSUPPORTED_VAULT):
             raise
-        entries = " and ".join(f'"{account}"' for account in _VAULT_ACCOUNTS)
-        return f'warning: A saved Teams secret may remain in the OS vault. Delete the entries {entries} under service "{_service(home, channel_id)}" there.'
+        return f'warning: A saved Teams secret may remain in the OS vault. Delete the entry "{_VAULT_ACCOUNT}" under service "{_service(home, channel_id)}" there.'
     return None
 
 

@@ -94,7 +94,6 @@ class Launch(BaseModel):
     saved: LastLaunch | None = None
     environment: dict[str, str] = Field(default_factory=dict)
     channels: dict[str, str] = Field(default_factory=dict, max_length=1)
-    teams_target: str | None = None
     pairing: tuple[str, str] | None = None
     launch_id: str = Field(default_factory=lambda: uuid.uuid4().hex, pattern=r"^[0-9a-f]{32}$")
     _vault_checked: bool = PrivateAttr(default=False)
@@ -235,8 +234,6 @@ def _launch(
         if agent.tool not in descriptor.launch:
             raise OverseerError(f"channel '{binding.id}' does not support tool '{agent.tool}'")
         launch.channels[binding.kind] = binding.id
-        if binding.kind == "teams":
-            launch.teams_target = binding.target
         channel_args.extend(descriptor.launch[agent.tool])
     if pairing is not None:
         channel_args.extend(_channel._descriptor(pairing[0]).launch["claude"])
@@ -296,8 +293,6 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
         if state is not None:
             folder = _home.channel_folder(state.folder, channel_id, home)
             _require_credentials_structure(home, row, state)
-            if kind == "teams" and row.target != launch.teams_target:
-                raise OverseerError(CHANNEL_CHANGED)
             for filename in (descriptor.receiver_pid_files or {}).values():
                 _check_receiver(folder / filename, home)
             folders[kind] = folder
@@ -330,7 +325,7 @@ def _check_launch_vault(launch: Launch, *, console_fallback: bool = False) -> No
         return
     home = Path(launch.home)
     row = _owned_channel(_settings_io.load(home), channel_id, launch.guardian)
-    if (row.kind, row.target) != ("teams", launch.teams_target):
+    if row.kind != "teams":
         raise OverseerError(CHANNEL_CHANGED)
     try:
         _teams.vault_ready(home, row)
@@ -339,7 +334,6 @@ def _check_launch_vault(launch: Launch, *, console_fallback: bool = False) -> No
             raise
         click.echo(f"{error}; starting console only", err=True)
         launch.channels.clear()
-        launch.teams_target = None
     else:
         launch._vault_checked = True
 
@@ -860,12 +854,9 @@ def _pair_teams(repo: Path, home: Path, channel: str, guardian: str | None, *, l
                 with _claim_repository(repo, home, guardian, assign=assign, profile=profile):
                     if needs_setup:
                         _prepare_repository(repo)
-                if existing is not None and existing.target == binding.key:
-                    return
-                settings.channels = [row for row in settings.channels if row.id != channel]
-                row = Channel(id=channel, kind="teams", guardian=guardian, target=binding.key) if existing is None else existing.model_copy(update={"target": binding.key})
-                settings.channels.append(row)
-                _settings_io.save_locked(home, settings)
+                if existing is None:
+                    settings.channels.append(Channel(id=channel, kind="teams", guardian=guardian, target=binding.key))
+                    _settings_io.save_locked(home, settings)
 
         return _teams_pairing.pair(home, channel, existing, verify, publish)
 

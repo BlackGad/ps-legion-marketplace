@@ -10,7 +10,7 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 from time import monotonic
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import click
 from filelock import FileLock, Timeout
@@ -41,12 +41,9 @@ def _require_unique_bot(home: Path, channel_id: str, client_id: str) -> None:
     for candidate in directory.iterdir():
         if candidate.name == channel_id or not re.fullmatch(NAME_PATTERN, candidate.name):
             continue
-        for slot in (0, 1):
-            other = _teams.binding_at(home, candidate.name, slot)
-            if other is not None and other.client_id.casefold() == client_id:
-                raise _teams.TeamsError(
-                    f"Teams bot client ID is already bound or reserved for channel {candidate.name}; use that channel ID or remove it with legion channel remove --id {candidate.name}"
-                )
+        other = _teams.binding_at(home, candidate.name)
+        if other is not None and other.client_id.casefold() == client_id:
+            raise _teams.TeamsError(f"Teams bot client ID is already bound or reserved for channel {candidate.name}; use that channel ID or remove it with legion channel remove --id {candidate.name}")
 
 
 def _hidden(prompt: str) -> str:
@@ -158,16 +155,14 @@ def pair(
 ) -> int:
     if not _teams.installed():
         raise _teams.TeamsError(_teams.MISSING_EXTRA)
-    previous = None
-    slot = 0
-    if existing is not None:
-        active = _teams.binding_slot(existing.target)
-        previous = _teams.binding_at(home, channel_id, active)
-        if previous is not None and previous.key != existing.target:
-            raise _teams.TeamsError(f"Teams binding key for channel {channel_id} does not match settings; restore its verified binding")
-        slot = 1 - active
     # Refuse linked or unreadable destinations before asking for credentials.
-    _teams.binding_at(home, channel_id, slot)
+    previous = _teams.binding_at(home, channel_id)
+    if existing is not None:
+        key = existing.target
+        if previous is not None and previous.key != key:
+            raise _teams.TeamsError(f"Teams binding key for channel {channel_id} does not match settings; restore its verified binding")
+    else:
+        key = previous.key if previous is not None else uuid4().hex
     try:
         client_id = _guid("bot client ID")
         tenant_id = _guid("tenant ID")
@@ -175,7 +170,7 @@ def pair(
         if not secret:
             raise _teams.TeamsError("Teams client secret is required")
         _require_unique_bot(home, channel_id, client_id)
-        binding = _verified_binding(client_id, tenant_id, secret, _teams.new_binding_key(slot))
+        binding = _verified_binding(client_id, tenant_id, secret, key)
         if binding is None:
             raise click.Abort
     except (EOFError, KeyboardInterrupt, click.Abort):
@@ -184,23 +179,17 @@ def pair(
 
     verify()
     already_saved = False
-    if previous is not None and previous == binding.model_copy(update={"key": previous.key}):
+    if existing is not None and previous == binding:
         try:
             already_saved = secrets.compare_digest(_teams.read_secret(home, channel_id).encode(), secret.encode())
         except _teams.TeamsError as error:
             if error.code not in (_teams.CheckCode.MISSING_SECRET, _teams.CheckCode.UNAVAILABLE_VAULT):
                 raise
-        if already_saved:
-            binding = previous
     if not already_saved:
-        # The verified candidate reserves the bot even if interrupted before the vault or settings write.
-        _teams.write_binding(home, channel_id, binding)
-        _teams.store_secret(home, channel_id, binding, secret)
+        _teams.store_secret(home, channel_id, secret)
+        if previous != binding:
+            _teams.write_binding(home, channel_id, binding)
     del secret
     publish(binding)
-    try:
-        _teams.discard_inactive_binding(home, channel_id, binding.key)
-    except (_teams.TeamsError, OSError):
-        click.echo("The Teams chat is saved. Run pairing again to finish removing the previous binding and secret.", err=True)
     click.echo(f"skip: Teams channel {channel_id} (already done)" if already_saved else f"paired: Teams channel {channel_id}")
     return 0

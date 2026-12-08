@@ -117,7 +117,7 @@ def remove(home: Path, channel_id: str, *, warn: Callable[[str], None] = print) 
             settings, current_rows = current()
             if current_rows != rows:
                 raise ChannelError(f"channel {channel_id} changed; run channel remove again")
-            _teams.remove_bindings(home, channel_id)
+            _teams.remove_binding(home, channel_id)
             if settings is not None and rows:
                 _remove_rows(home, settings, channel_id)
     if warning:

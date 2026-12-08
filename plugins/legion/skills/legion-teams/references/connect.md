@@ -8,7 +8,7 @@ Complete the [installation steps](install.md) before pairing.
 4. Choose a fresh challenge at the hidden console prompt. When Legion asks, send the exact challenge within two minutes in your personal chat with the bot, signed into Teams as yourself.
 5. Check the displayed chat, tenant and Entra sender. Type `y` to save the verified binding. Teams pairing runs in the console without a coding-client account.
 
-Use the same channel ID and Guardian for repair or secret rotation. Repeat the personal message exchange with the current bot credentials and confirm the intended chat. If an updated interpreter loses vault access, restore access to the OS vault and re-pair while the Guardian is stopped.
+Use the same channel ID and Guardian for repair or secret rotation. Repeat the personal message exchange with the current bot credentials and confirm the intended chat. If pairing crashes while saving, re-pair once with the Guardian stopped. If an updated interpreter loses vault access, restore access to the OS vault and re-pair while the Guardian is stopped.
 
 Run `legion channel check --kind teams --account <account>` to check the verified binding and vault. Start the local Codex Guardian with `legion --channel <id>` from the repository terminal. Passive `legion status` shows the binding, dependencies and socket readiness while leaving the vault unchecked.
 
