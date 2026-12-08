@@ -16,7 +16,7 @@ class CatalogError(ValueError):
 
 
 SOURCE_FORMS = "Choose a local checkout or a GitHub owner/repository for the marketplace source."
-TEAMS_SOURCE_UNCHECKED = "Could not check the Teams extra in the replacement marketplace. Run `legion update --source <checkout>` with a checkout that includes Teams."
+TEAMS_SOURCE_UNCHECKED = "Could not check the Teams extra in the replacement marketplace. Check the marketplace registration and try again."
 
 
 def stable_version(source: str) -> str:

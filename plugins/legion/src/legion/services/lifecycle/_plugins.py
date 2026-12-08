@@ -233,7 +233,7 @@ def installation_steps(
 
     remote = _marketplace_origin(entry, folder, item, marketplace) if registered and not (checkout or pin) else None
     if not registered:
-        replacement = (source.location, branch)
+        replacement = (checkout or source.location, branch)
     elif remote:
         replacement = (remote[0], remote[1]) if isinstance(remote[1], str) and remote[1] else None
     elif local:

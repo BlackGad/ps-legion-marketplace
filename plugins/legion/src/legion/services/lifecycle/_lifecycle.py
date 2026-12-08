@@ -165,17 +165,22 @@ def plan(
         uv = _uv_tool.find_uv()
         enabled_teams = teams and uv is not None and _uv_tool.installed_teams(uv, require_support=True)
         agents = [agent for agent in settings.agents if _targets.is_host_account(agent)]
-        pending_plugin = _setup_steps(changes, home, catalog.tools, agents, origin, roots)
+        pending_plugin = _setup_steps(changes, home, catalog.tools, agents, origin, roots, teams=teams)
+        if teams and not agents:
+            for entry in catalog.tools:
+                stock = _targets.outlander(home, entry)
+                if stock and (copy := _plugins.registered_copy(entry, stock[0])):
+                    roots.append(copy)
         if knowledge is not None:
             line = f"Turn knowledge {'on' if knowledge else 'off'}"
             changes.steps.append(Step(line, "knowledge", file.parent, partial(_set_knowledge, home, catalog, knowledge)))
         enabled = knowledge if knowledge is not None else settings.knowledge_enabled
         _knowledge_steps(changes, home, catalog.tools, agents, catalog.wiki, enabled, only_changes=finishing)
         existing = _uv_tool.installed_version(uv) if uv else None
-        teams_needed = teams and (existing is None or not enabled_teams)
-        if teams_needed:
-            _uv_tool.require_teams(_newest(roots)[1] if roots else PLUGIN_ROOT, setup=True)
-        expected = _newest(roots)[0] if roots else _uv_tool.plugin_version(PLUGIN_ROOT)
+        teams_needed = teams and not enabled_teams
+        expected, root = _newest(roots) if roots else (_uv_tool.plugin_version(PLUGIN_ROOT), PLUGIN_ROOT)
+        if teams and (roots or not pending_plugin) and (teams_needed or existing != expected):
+            _uv_tool.require_teams(root)
         command_needed = pending_plugin or existing != expected or teams_needed or bool(uv and _uv_tool.path_missing(uv))
         if command_needed or teams:
             changes.steps.append(_command_step(home, roots, changes, fallback=not agents, needed=command_needed, teams=teams))
@@ -276,9 +281,9 @@ def _command_replacement_needed(uv: str, home: Path, checkout_root: Path | None,
 
     for marketplace in dict.fromkeys(replacements):
         _check_marketplace_teams(marketplace)
-    # An unchanged copy can still be the newest successful copy used for the command.
+    # A newer unchanged copy can still supply the replacement command.
     for plan in plugin_plans:
-        if not plan.steps and plan.before and plan.before[0] != existing:
+        if not plan.steps and plan.before and compare_versions(plan.before[0], existing) > 0:
             _uv_tool.require_teams(plan.before[1])
     return replacing
 
@@ -704,6 +709,8 @@ def _setup_steps(
     agents: list[Agent],
     source: _plugins.Source,
     roots: list[Copy],
+    *,
+    teams: bool,
 ) -> bool:
     file = settings_path(home)
     if not file.is_file():
@@ -713,6 +720,7 @@ def _setup_steps(
     by_tool = {entry.id: entry for entry in entries}
     missing_tools: set[str] = set()
     pending_plugin = False
+    check_teams = cache(_check_marketplace_teams) if teams else None
     seen: set[tuple[str, str]] = set()
     for agent in agents:
         entry = by_tool[agent.tool]
@@ -721,9 +729,18 @@ def _setup_steps(
             continue
         seen.add(key)
         copy = _profile_plugin_copy(home, agent, entry)
+        plugin_plan = None
         if copy is not None:
             roots.append(copy)
-        steps = _profile_steps(home, agent, entry, source, roots, offer_install=entry.id not in missing_tools, needs_plugin=copy is None, notices=changes.notices)
+        elif check_teams is not None:
+            command = _targets.account_command(home, entry, agent.command)
+            target = entry.model_copy(update={"command": command}) if command is not None else entry
+            folder = _targets.account_folder(home, agent)
+            if command is None and folder.is_dir():
+                raise LifecycleError(TEAMS_SOURCE_UNCHECKED)
+            plugin_plan = _plugins.installation_steps(target, folder, source)
+            check_teams(plugin_plan.marketplace)
+        steps = _profile_steps(home, agent, entry, source, roots, offer_install=entry.id not in missing_tools, needs_plugin=copy is None, notices=changes.notices, plugin_plan=plugin_plan)
         if steps and steps[0].target == entry.id:
             missing_tools.add(entry.id)
         pending_plugin |= copy is None
@@ -752,6 +769,7 @@ def _profile_steps(
     needs_plugin: bool,
     notices: list[str] | None = None,
     prepare: Step | None = None,
+    plugin_plan: _plugins.Installation | None = None,
 ) -> list[Step]:
     folder = _targets.account_folder(home, agent)
     command = _targets.account_command(home, entry, agent.command)
@@ -771,7 +789,7 @@ def _profile_steps(
     if missing_settings:
         actions.append(f"Set defaults for {', '.join(missing_settings)} in {folder / 'settings.json'}")
     if actions:
-        action = partial(_setup_account, home, agent, entry, tool, source, roots, needs_plugin)
+        action = partial(_setup_account, home, agent, entry, tool, source, roots, needs_plugin, plugin_plan=plugin_plan)
         steps.append(Step(" and ".join(actions), agent.id, folder, action))
     elif notices is not None:
         notices.extend(f"skip: {key} in {folder} (already done)" for key in tool.account_settings or {})
@@ -787,6 +805,8 @@ def _setup_account(
     roots: list[Copy],
     needs_plugin: bool,
     say: Say,
+    *,
+    plugin_plan: _plugins.Installation | None,
 ) -> str:
     folder = _targets.account_folder(home, agent)
     command = _targets.account_command(home, entry, agent.command)
@@ -809,7 +829,7 @@ def _setup_account(
         return "already done"
     if not needs_plugin:
         raise LifecycleError(f"Legion in {folder} changed; preview the command again.")
-    return _install_plugin(entry, folder, source, roots, say)
+    return _install_plugin(entry, folder, source, roots, say, prepared=plugin_plan)
 
 
 def _set_knowledge(home: Path, catalog: ToolsCatalog, choice: bool, say: Say) -> str:

@@ -73,7 +73,7 @@ def plugin_version(plugin_root: Path) -> str:
 
 
 def _installed_tool(uv: str, *, extras: Literal["optional", "required"] | None = None) -> str | None:
-    result = run_command(uv, ["tool", "list", *(["--show-extras"] if extras else [])])
+    result = run_command(uv, ["tool", "list", *(["--show-extras"] if extras else []), "--color", "never"])
     if result.exit_code != 0:
         if extras is None:
             return None
@@ -303,17 +303,17 @@ def replacement_needed(version: str, existing: str | None, home: Path, receipt: 
     return existing != version or _source_changed(home, receipt)
 
 
-def require_teams(root: Path, *, setup: bool = False) -> None:
+def require_teams(root: Path) -> None:
     try:
         project = (root / "pyproject.toml").read_text(encoding="utf-8")
     except FileNotFoundError:
         project = ""
     except (OSError, UnicodeError) as error:
         raise UvToolError(f"Could not read the Teams extra from the replacement source at {root}") from error
-    check_teams(project, root, setup=setup)
+    check_teams(project, root)
 
 
-def check_teams(project: str, source: str | Path, *, setup: bool = False) -> None:
+def check_teams(project: str, source: str | Path) -> None:
     try:
         teams = tomllib.loads(project)["project"]["optional-dependencies"]["teams"]
     except KeyError:
@@ -321,8 +321,7 @@ def check_teams(project: str, source: str | Path, *, setup: bool = False) -> Non
     except (TypeError, ValueError) as error:
         raise UvToolError(f"Could not read the Teams extra from the replacement source at {source}") from error
     if not isinstance(teams, list) or not teams:
-        retry = "Run setup from a Legion source that includes Teams." if setup else "Use a Legion source that includes Teams."
-        raise UvToolError(f"The replacement source at {source} does not provide the Teams extra. {retry}")
+        raise UvToolError(f"The replacement source at {source} does not provide the Teams extra. Use a Legion source that includes Teams.")
 
 
 def _check_install_home(home: Path) -> None:
