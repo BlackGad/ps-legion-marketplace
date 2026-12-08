@@ -47,4 +47,14 @@ folders are outside the containers.
 A fault in a report becomes a deterministic test first. Put lifecycle fixes in
 `tests/python/legion/test_lifecycle.py` and playground fixes in
 `tests/python/test_playground.py`. Watch the test fail before fixing it.
-Pytest never starts a container.
+The offline pytest gate never starts a container.
+
+## Fresh Contained runs on Linux Docker
+
+Use a reachable Linux Docker engine, the installed Dev Container CLI, and a local stock Legion member image built from the current checkout. Set `LEGION_PLAY_MEMBER_IMAGE` to that image's tag. On native Linux use UID 1000 so the disposable account bind is writable by the member.
+
+```text
+uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n 0 --no-cov -s -o "pythonpath=tests/python/legion tests/python" tests/playground/contained_runs.py
+```
+
+This qualification uses real Docker and a fixture coding tool. It dispatches two builds through the Dev Container CLI, times each run, and checks that each has a distinct container with one start, one stop and one removal. Both runs deliver their commits and reports. The account marker survives, and each run starts with fresh checkout, input, output, home and temp paths.

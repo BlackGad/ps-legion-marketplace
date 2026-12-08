@@ -32,7 +32,7 @@ def up() -> None:
     label, token = value("--id-label").split("=", 1)
     id = token * 2
     if (state / "hang-up").exists():
-        (state / f"{id}.container").write_text(json.dumps({"Config": {"Labels": {label: token}}}), encoding="utf-8")
+        (state / f"{id}.container").write_text(json.dumps({"Id": id, "Config": {"Labels": {label: token}}, "State": {"Running": True}}), encoding="utf-8")
         time.sleep(5)
     config = json.loads(Path(value("--config")).read_text(encoding="utf-8"))
     image = json.loads((state / "image.json").read_text(encoding="utf-8"))
@@ -43,6 +43,8 @@ def up() -> None:
         "Config": {"User": config["containerUser"], "Labels": labels},
         "HostConfig": {
             "CapDrop": ["ALL"],
+            "CapAdd": [word.split("=", 1)[1] for word in config["runArgs"] if word.startswith("--cap-add=")],
+            "RestartPolicy": {"Name": "no"},
             "Runtime": next(word.split("=", 1)[1] for word in config["runArgs"] if word.startswith("--runtime=")),
             "SecurityOpt": ["no-new-privileges"],
             "NetworkMode": "bridge",
@@ -132,37 +134,42 @@ elif args[:1] == ["build"]:
     (state / value("--tag").replace(":", "-")).touch()
 elif args[:1] == ["inspect"]:
     inspect()
-elif args[:1] in (["start"], ["stop"]):
-    operation, id = args[0], args[-1]
+elif args[:1] == ["stop"]:
+    id = args[-1]
     path = state / f"{id}.container"
     record = json.loads(path.read_text(encoding="utf-8"))
-    if (state / f"fail-{operation}").exists():
+    if (state / "fail-stop").exists():
         raise SystemExit(1)
-    if operation == "stop":
-        (state / "stop-entered").touch()
-        wait_for_release("hold-stop")
-        pid_file = state / f"{id}.writer"
-        if pid_file.is_file():
-            import psutil
+    (state / "stop-entered").touch()
+    wait_for_release("hold-stop")
+    pid_file = state / f"{id}.writer"
+    if pid_file.is_file():
+        import psutil
 
-            try:
-                process = psutil.Process(int(pid_file.read_text(encoding="ascii")))
-                process.kill()
-            except (psutil.NoSuchProcess, psutil.ZombieProcess):
-                pass
-    elif record["State"]["Running"]:
-        raise SystemExit(1)
-    record["State"]["Running"] = operation == "start"
+        try:
+            process = psutil.Process(int(pid_file.read_text(encoding="ascii")))
+            process.kill()
+        except (psutil.NoSuchProcess, psutil.ZombieProcess):
+            pass
+    record["State"]["Running"] = False
     path.write_text(json.dumps(record), encoding="utf-8")
-    if operation == "stop":
-        (state / "stop-completed").touch()
-        wait_for_release("hold-after-stop")
+    (state / "stop-completed").touch()
+    wait_for_release("hold-after-stop")
+    if (state / "lose-stop-reply").exists():
+        raise SystemExit(1)
 elif args[:1] == ["ps"]:
-    label, token = value("--filter").removeprefix("label=").split("=", 1)
+    key, _, value_filter = value("--filter").partition("=")
     for path in state.glob("*.container"):
-        if json.loads(path.read_text(encoding="utf-8"))["Config"]["Labels"].get(label) == token:
+        if key == "id":
+            matches = path.stem == value_filter
+        else:
+            label, _, token = value_filter.partition("=")
+            matches = json.loads(path.read_text(encoding="utf-8"))["Config"]["Labels"].get(label) == token
+        if matches:
             print(path.stem)
 elif args[:1] == ["rm"]:
+    if (state / "fail-remove").exists():
+        raise SystemExit(1)
     (state / f"{args[-1]}.container").unlink()
     if (state / args[-1][:8]).is_dir():
         shutil.rmtree(state / args[-1][:8], onexc=remove_readonly)
@@ -181,5 +188,9 @@ elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args:
     from docker_guest_fake import helper
 
     helper()
+elif args[:1] == ["cp"]:
+    from docker_guest_fake import copy_result
+
+    copy_result()
 else:
     raise SystemExit(2)

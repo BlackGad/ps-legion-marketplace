@@ -159,7 +159,7 @@ def test_late_collection_settles_a_sealed_result(bench: Bench, previous: str, co
     assert (row["state"], row["exit_code"], row["session_id"]) == (expected, code, None)
     assert ("collected later" in row["reason"]) == (previous == "lost")
     assert _journal.unsettled(bench.home) == []
-    assert _journal.worktree_conflict(bench.home, "wt", "build") is None
+    assert _journal.worktree_conflict(bench.home, "wt") is None
     assert (bench.output / "report.md").read_bytes() == b"sealed report"
     assert (bench.output / "report.md.last.md").read_bytes() == b"fallback"
     assert (bench.output / "report.md.log.member-stdout").read_bytes() == b"out"
@@ -206,7 +206,7 @@ def test_late_collection_waits_for_a_sealed_result(bench: Bench, reply: str, cod
         bench.collect()
     assert caught.value.exit_code == code
     assert bench.verbs() == ["state"]
-    assert _journal.worktree_conflict(bench.home, "wt", "build") == (ID, "pending")
+    assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
 
 
 def test_abandon_preserves_the_result_when_stop_reports_sealed(bench: Bench) -> None:
@@ -215,7 +215,7 @@ def test_abandon_preserves_the_result_when_stop_reports_sealed(bench: Bench) -> 
     with pytest.raises(_exchange.CollectError, match=rf"^dispatch {ID} has a result ready; run legion collect {ID}$"):
         bench.collect(abandon=True)
     assert bench.verbs() == ["stop"]
-    assert _journal.worktree_conflict(bench.home, "wt", "build") == (ID, "pending")
+    assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
     assert bench.collect() == f"collected: dispatch {ID}"
 
 
@@ -226,7 +226,7 @@ def test_abandon_is_final_when_discard_is_unconfirmed(bench: Bench, marker: str)
     (bench.run / "discard-journal").write_text(str(bench.home), encoding="utf-8")
     bench.workers.mark(marker)
     assert bench.collect(abandon=True) == f"abandoned: dispatch {ID}; remote cleanup not confirmed"
-    assert _journal.worktree_conflict(bench.home, "wt", "build") is None
+    assert _journal.worktree_conflict(bench.home, "wt") is None
     assert _journal.reserved_outputs(bench.home) == set()
     if marker == "drop-request-discard":
         bench.seal()
@@ -255,7 +255,7 @@ def test_collection_rechecks_the_lease_after_worker_state(bench: Bench) -> None:
 
     assert bench.verbs() == ["state"]
     assert not list(bench.output.iterdir())
-    assert _journal.worktree_conflict(bench.home, "wt", "build") == (ID, "pending")
+    assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
 
 
 def test_worker_state_is_queried_with_the_dispatch_lock_held(bench: Bench) -> None:
@@ -279,7 +279,7 @@ def test_oversized_wire_result_leaves_the_run_pending(bench: Bench) -> None:
 
     assert bench.verbs() == ["state", "result"]
     assert not list(bench.output.iterdir())
-    assert _journal.worktree_conflict(bench.home, "wt", "build") == (ID, "pending")
+    assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
 
 
 @pytest.mark.parametrize("code", [-(2**63) - 1, 2**63, True, "0", None])
@@ -292,7 +292,7 @@ def test_invalid_result_exit_is_refused_before_publication(bench: Bench, code: o
 
     assert bench.verbs() == ["state", "result"]
     assert not list(bench.output.iterdir())
-    assert _journal.worktree_conflict(bench.home, "wt", "build") == (ID, "pending")
+    assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
 
 
 @pytest.mark.parametrize(
@@ -312,7 +312,7 @@ def test_abandon_releases_the_worktree_even_when_cleanup_cannot_be_confirmed(ben
     row = bench.row()
     assert row["state"] == "lost"
     assert row["reason"].endswith(f"abandoned by the owner; {cleanup}")
-    assert _journal.worktree_conflict(bench.home, "wt", "build") is None
+    assert _journal.worktree_conflict(bench.home, "wt") is None
     assert _journal.reserved_outputs(bench.home) == set()
 
 

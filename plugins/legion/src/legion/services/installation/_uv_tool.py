@@ -38,7 +38,6 @@ from legion.services.dispatch import (
 from legion.services.dispatch._journal import (
     FORGET_CONTAINER_HINT,
     Dispatch,
-    stop_idle_containers,
 )
 from legion.services.installation import _handover, _user_path
 from legion.services.installation._constraints import export_constraints
@@ -130,7 +129,7 @@ def dispatch_stop_warnings(home: Path) -> list[str]:
         reconcile(home)
         return [
             f"Warning: dispatch {row.id} ({row.account}, started {row.started or 'pending'}) will be stopped and force-ended "
-            f"if it is still running after {_stop_event.WAIT_SECONDS:g} seconds. Force-ending retires its worktree."
+            f"if it is still running after {_stop_event.WAIT_SECONDS:g} seconds. Settle any outstanding result with legion collect {row.id} before reusing its worktree."
             for row in read_dispatches(home, include_update_stopped=True)
             if row.state != "stopped" or _dispatch_runner(row) is not None
         ]
@@ -169,7 +168,6 @@ def stop_running(home: Path, *, updating: bool = False, removing: bool = False) 
                 require_no_active_dispatches(home)
             if updating:
                 reconcile(home)
-            stop_idle_containers(home)
             runners = tuple(runner for _, runner in _dispatch_runners(home)) if updating else ()
             stopping = True
             remaining = set(_stop_event.stop_all(home, timeout=_stop_event.WAIT_SECONDS, updating=updating, runners=runners))
@@ -180,7 +178,6 @@ def stop_running(home: Path, *, updating: bool = False, removing: bool = False) 
                 remaining = {pid for pid in remaining if _pid_still_running(pid)}
                 reconcile(home, after_update_stop=True)
                 _require_container_cleanup(home)
-            stop_idle_containers(home)
         if remaining:
             ids = ", ".join(f"{pid} (dispatch {dispatch_survivors[pid]})" if pid in dispatch_survivors else str(pid) for pid in sorted(remaining))
             raise UvToolError(f"legion is still running after {_stop_event.WAIT_SECONDS:g} seconds (process {ids}); close those sessions and run the command again")

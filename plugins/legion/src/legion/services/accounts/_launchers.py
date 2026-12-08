@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
+from legion.core import _settings_io
 from legion.core._home import (
     full_path,
     home_path,
@@ -13,9 +14,9 @@ from legion.core._home import (
 )
 from legion.core._settings_models import (
     Agent,
+    ResolvedWorker,
     ToolDescriptor,
-    placement,
-    ssh_alias,
+    resolve_worker,
 )
 
 
@@ -23,8 +24,7 @@ class LauncherError(Exception):
     pass
 
 
-def nonlocal_refusal(agent: Agent) -> str:
-    alias = ssh_alias(agent)
+def nonlocal_refusal(agent: Agent, alias: str | None) -> str:
     destination = f"on worker {alias}" if alias is not None else "in a local container"
     return f"account {agent.id} runs {destination}; only accounts on this machine lead or run directly."
 
@@ -69,9 +69,11 @@ def command_prefix(program: Path) -> tuple[Path, list[str]]:
     return program, []
 
 
-def target(agent: Agent, tool: ToolDescriptor, home: Path) -> Path:
-    if placement(agent) != "local":
-        raise LauncherError(nonlocal_refusal(agent))
+def target(agent: Agent, tool: ToolDescriptor, home: Path, *, worker: ResolvedWorker | None = None) -> Path:
+    if worker is None:
+        worker = resolve_worker(_settings_io.load_or_empty(home, references=False), agent.worker)
+    if worker.kind != "local":
+        raise LauncherError(nonlocal_refusal(agent, worker.alias))
     if agent.command is not None:
         command = registered_command(agent.command, home)
         if command is not None:

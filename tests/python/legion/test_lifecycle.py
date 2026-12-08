@@ -41,7 +41,9 @@ from legion.core import _process, _stop_event
 from legion.core._apply import apply
 from legion.core._home import create_guardian
 from legion.core._run import RunResult
-from legion.core._settings_models import Agent
+from settings_fakes import settings_for
+
+from legion.core._settings_models import Agent, Worker
 from legion.services.dispatch import _contained, _journal
 from legion.services.installation import (
     _constraints,
@@ -401,7 +403,9 @@ def test_lifecycle_targets_keep_stock_and_host_accounts_and_skip_guests(lifecycl
         Agent.model_validate({"id": "remote", "tool": tool, "worker": "build-box"}),
     ]
 
-    assert _targets.folders(lifecycle.home, entry, agents) == [(outlander, tool), (managed, tool)]
+    settings = settings_for(*agents)
+    settings.workers = [Worker(id="build-box", identity="a" * 32)]
+    assert _targets.folders(lifecycle.home, entry, settings) == [(outlander, tool), (managed, tool)]
 
 
 @pytest.mark.integration
@@ -518,14 +522,14 @@ def assert_update_refuses_surviving_runner(lifecycle: Lifecycle, monkeypatch: py
             denial.setattr(psutil.Process, action, partialmethod(deny_runner, action=action))
         first = lifecycle.invoke(*args, code=1)
         assert not lifecycle.uv.exists()
-        assert _journal.worktree_conflict(home, "wt", "build") == ("working", "stopped")
+        assert _journal.worktree_conflict(home, "wt") is None
         assert _journal.close_dispatch(home, "working") == "closed: dispatch working"
         retry = lifecycle.invoke(*args, code=1)
     for result in (first, retry):
         ordered(result.output, "Warning: dispatch working", f"process {runner.pid} (dispatch working)")
     assert attempts == 4
     assert not lifecycle.uv.exists()
-    assert _journal.worktree_conflict(home, "wt", "build") == ("working", "stopped")
+    assert _journal.worktree_conflict(home, "wt") is None
 
 
 @pytest.mark.parametrize("scenario", ["plain", "reused-pid", "denied-child", "denied-runner"])
@@ -1599,6 +1603,7 @@ def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) ->
     ordered(
         result.output,
         "Warning: dispatch working (claude-a, started pending)",
+        "Settle any outstanding result with legion collect working before reusing its worktree.",
         "Planned changes",
         *(f"Update the {tool.capitalize()} plugin for " for tool, _ in targets),
         QUESTION + "\n",

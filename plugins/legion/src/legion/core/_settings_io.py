@@ -68,10 +68,10 @@ def _load(home: Path, *, references: bool) -> PersonalisationSettings:
 
 
 # Adding the first account starts from empty settings.
-def load_or_empty(home: Path) -> PersonalisationSettings:
+def load_or_empty(home: Path, *, references: bool = True) -> PersonalisationSettings:
     if not settings_path(home).exists():
         return PersonalisationSettings.model_validate_json(EMPTY)
-    return load(home)
+    return _load(home, references=references)
 
 
 # Checks first, then a temp file beside the settings replaces them, so a failed write leaves the old file.

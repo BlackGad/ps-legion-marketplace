@@ -2,8 +2,10 @@
 
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from typing import IO, Literal
@@ -12,23 +14,20 @@ from legion.core import _exchange_archive, _home, _settings_io
 from legion.core._attachment_inbox import INBOX
 from legion.core._run import _native_command, launch_environment
 from legion.core._settings_models import Agent
-from legion.services.runs import _named_run
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.dispatch._admit import member_environment, selected_account
-from legion.services.dispatch._exchange import CollectError, local_run_folder
+from legion.services.dispatch._exchange import CollectError, local_run_base
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.foundry.copilot import write_provider
 from legion.services.limits.limit_probes import Measurement, probe
-
-
-def _refused[T](action: Callable[[], T]) -> T:
-    try:
-        return action()
-    except _named_run.RunRefusalError as error:
-        raise CollectError(str(error)) from None
-    except OSError as error:
-        raise CollectError(f"local run: {error.strerror or error}") from None
+from legion.services.runs._entry import (
+    RunContext,
+    RunRefusalError,
+    run_entry,
+    supervise,
+)
+from legion.services.runs._named_run import Launch, MemberCommand
 
 
 @dataclass(frozen=True)
@@ -42,8 +41,15 @@ class LocalRun:
     location = "this host"
     worker_identity = None
 
-    def _run(self) -> _named_run.NamedRun:
-        return _named_run.NamedRun(local_run_folder(self.home, self.token), within=self.home)
+    def _send(self, verb: str, *operands: str, source: IO[bytes] | None = None, target: IO[bytes] | None = None) -> bytes:
+        reply = BytesIO()
+        try:
+            run_entry(_context(self.home), verb, self.token, operands, BytesIO() if source is None else source, reply if target is None else target)
+        except RunRefusalError as error:
+            raise CollectError(str(error)) from None
+        except OSError as error:
+            raise CollectError(f"local run: {error.strerror or error}") from None
+        return reply.getvalue()
 
     def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None:
         pass
@@ -53,28 +59,25 @@ class LocalRun:
             return probe(agent.tool, account_command(agent, self.home), Path(folder), deadline)
 
     def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
-        _refused(lambda: self._run().stage(commit, archive))
+        self._send("stage", commit, source=archive)
 
     def start(self, account: str) -> None:
-        command = [sys.executable, "-I", "-m", "legion.services.dispatch._local_run", str(self.home), str(local_run_folder(self.home, self.token)), account]
-        _refused(lambda: self._run().start(lambda: (command, launch_environment())))
+        self._send("start", account)
 
     def state(self, *, deadline: float | None = None) -> str:
-        return _refused(self._run().state)
+        return self._send("state").decode("ascii").removesuffix("\n")
 
     def stop(self) -> Literal["sealed", "unknown"]:
-        return _refused(self._run().stop)
+        return "sealed" if self._send("stop") == b"sealed\n" else "unknown"
 
     def result(self, archive: IO[bytes]) -> None:
-        _refused(lambda: self._run().result(archive))
+        self._send("result", target=archive)
 
     def discard(self) -> None:
-        _refused(self._run().discard)
+        self._send("discard")
 
     def progress(self) -> str:
-        reply = BytesIO()
-        _refused(lambda: self._run().progress(reply))
-        return reply.getvalue().decode("utf-8")
+        return self._send("progress").decode("utf-8")
 
 
 class FoundrySignInError(Exception):
@@ -88,38 +91,45 @@ def foundry_token() -> AzAccessToken:
         raise FoundrySignInError("foundry sign-in needed: run az login, then dispatch again") from None
 
 
-def _prepare(home: Path, run: Path, agent: Agent, launch: _named_run.Launch, provider: list[Path]) -> _named_run.MemberCommand:
-    try:
-        command = account_command(agent, home, token_check=foundry_token)
-        inbox = run / INBOX
-        environment = command.environment(member_environment(run / _exchange_archive.INPUT_BRIEF, inbox if inbox.is_dir() and _home.owner_path_safe(inbox, run) else None))
-        environment["LEGION_PRIVATE_CHECKOUT"] = "1"
-        if command.provider_file:
-            write_provider(*command.provider_file)
-            provider.append(command.provider_file[0])
-        words = command.words(launch.args)
-    except (LauncherError, FoundrySignInError, OSError, ValueError) as error:
-        raise ValueError("could not prepare the member") from error
-    return _named_run.MemberCommand(agent.tool, _native_command(words[0], words[1:]), environment, eligible=agent.provider is None, zone=None)
-
-
-def _supervise(home: Path, folder: Path, account: str) -> None:
-    run = _named_run.NamedRun(folder, within=home)
+@contextmanager
+def _member_scope(home: Path, directory: Path, account: str) -> Iterator[Callable[[Launch], MemberCommand]]:
     try:
         agent = selected_account(home, account)
     except _settings_io.SettingsError:
         agent = None
     if agent is None:
-        run.seal_failure(f"account {account} is not set up")
-        return
-    provider: list[Path] = []
-    try:
-        run.supervise(lambda launch: _prepare(home, folder, agent, launch, provider))
-    finally:
-        # The tool has stopped; its token file must not outlive it.
-        for path in provider:
-            path.unlink(missing_ok=True)
+        raise RunRefusalError(f"account {account} is not set up")
+
+    with ExitStack() as scope:
+
+        def prepare(launch: Launch) -> MemberCommand:
+            try:
+                command = account_command(agent, home, token_check=foundry_token)
+            except (LauncherError, FoundrySignInError) as error:
+                raise ValueError("could not prepare the member") from error
+            inbox = directory / INBOX
+            environment = command.environment(member_environment(directory / _exchange_archive.INPUT_BRIEF, inbox if inbox.is_dir() and _home.owner_path_safe(inbox, directory) else None))
+            environment["LEGION_PRIVATE_CHECKOUT"] = "1"
+            if command.provider_file:
+                path, content = command.provider_file
+                write_provider(path, content)
+                scope.callback(path.unlink, missing_ok=True)
+            words = command.words(launch.args)
+            return MemberCommand(agent.tool, _native_command(words[0], words[1:]), environment, eligible=agent.provider is None, zone=None)
+
+        yield prepare
+
+
+def _context(home: Path) -> RunContext:
+    def supervisor_command(token: str, principal: str) -> tuple[list[str], dict[str, str]]:
+        command = [sys.executable, "-I", "-m", "legion.services.dispatch._local_run", str(home), "supervise", token, principal]
+        return command, launch_environment()
+
+    return RunContext(local_run_base(home), home, supervisor_command, partial(_member_scope, home))
 
 
 if __name__ == "__main__":
-    _supervise(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    _, home, verb, token, principal = sys.argv
+    if verb != "supervise":
+        raise SystemExit("invalid local supervisor command")
+    supervise(_context(Path(home)), token, principal)

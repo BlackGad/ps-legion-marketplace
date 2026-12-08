@@ -12,7 +12,7 @@ Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missin
 | `agents[].tool` | Tool discovery chooses account, Foundry and launch adapters. |
 | `agents[].configDir` | The account launch, Foundry adapters and root installer select the account folder. Use a concrete folder, never `default`. |
 | `agents[].command` | Optional. The account's own CLI program, set only when it is not the tool's stock command; `legion account add --command` stores it. Subscription accounts only. |
-| `agents[].worker` | Omitted for local, `container` for a dedicated container profile, or an enrolled SSH alias. Qualify colliding SSH aliases with `ssh:`. |
+| `agents[].worker` | Omit for local or set to `local`. Use `container` for a dedicated container profile or name an enrolled SSH alias. Qualify SSH aliases named `local` or `container` with `ssh:`. |
 | `agents[].provider.kind` | Foundry runner selects provider dispatch; only Foundry is implemented. |
 | `provider.endpoint` | Foundry adapters connect to the selected HTTPS host. |
 | `provider.default` | Foundry adapters select the default deployment. |

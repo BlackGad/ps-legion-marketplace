@@ -145,7 +145,6 @@ def test_contained_build_review_and_resume_refuse_a_stale_lock(dispatch: Dispatc
     review = {"mode": "review", "commit": git(dispatch.worktree, "rev-parse", "HEAD"), "account": agent.id}
     dispatch.start("review", **review)
     assert dispatch.wait("review", CONTAINED_WAIT).returncode == 0
-    (parked,) = containers.state.glob("*.container")
 
     git(dispatch.repo, "rm", "--", NAME)
     commit(dispatch.repo)
@@ -155,11 +154,9 @@ def test_contained_build_review_and_resume_refuse_a_stale_lock(dispatch: Dispatc
     git(dispatch.worktree, "switch", "fixture")
     dispatch.refuse("unlocked-build", MISMATCH, account=agent.id)
     assert containers.calls() == calls
-    assert parked.is_file()
     assert lock(dispatch.home, dispatch.repo, monkeypatch).exit_code == 0
     dispatch.start("stock", account=agent.id)
     assert dispatch.wait("stock", CONTAINED_WAIT).returncode == 0
-    assert not parked.exists()
     assert len(containers.builds()) == 2
     launches = dict(journal_rows(dispatch))
     assert launches["review"]["image"] == launches["stock"]["image"]

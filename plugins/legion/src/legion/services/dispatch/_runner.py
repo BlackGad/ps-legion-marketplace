@@ -31,9 +31,8 @@ from legion.services.dispatch._admit import (
     _require_lease,
     fingerprint,
     matches_launch_account,
-    recorded_placement,
     review_unchanged,
-    selected_account,
+    account_and_worker,
 )
 from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch._journal import DispatchError
@@ -68,16 +67,21 @@ class Placement(Protocol):
     def progress(self) -> str: ...
 
 
-def _placement(home: Path, id: str, launch: Mapping[str, str]) -> Placement | None:
-    destination = recorded_placement(launch)
-    if destination == "ssh":
-        return _remote_run.RemoteRun(launch["worker"], launch["identity"], launch["run_token"])
-    if "run_token" in launch:
-        if destination == "container":
-            return _contained_run.ContainedRun(home, id)
-        if launch.get("security") == "standard":
-            return _local_run.LocalRun(home, launch["run_token"])
-    return None
+def _placement(home: Path, id: str, launch: Mapping[str, str], *, recover: bool = False) -> Placement | None:
+    token, selector = launch.get("run_token"), launch.get("worker")
+    if token is None:
+        return None
+    if alias := _journal.recorded_ssh_alias(launch):
+        identity = launch.get("identity")
+        return _remote_run.RemoteRun(alias, identity, token) if identity else None
+    if selector is None:
+        # A named exchange can still owe settlement from before host selectors were recorded.
+        if not recover or launch.get("identity") or not (launch.get("remote") or launch.get("remote_outcome")):
+            return None
+        selector = "container" if "engine" in launch else "local"
+    if selector == "container":
+        return _contained_run.ContainedRun(home, id)
+    return _local_run.LocalRun(home, token) if selector == "local" else None
 
 
 def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.monotonic) -> int:
@@ -89,7 +93,7 @@ def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.m
     request, launch = json.loads(row["request"]), json.loads(row["launch"])
     if placement := _placement(home, id, launch):
         return _run_exchange(home, id, pid, request, launch, placement, monotonic)
-    return _finish_exchange(home, id, pid, "failed", "the dispatch has no named member run")
+    return _finish_exchange(home, id, pid, "failed", "the dispatch has no named member run", clear_pending=launch.get("remote") == "pending")
 
 
 def _review_checkout(worktree: Path, commit: str) -> str:
@@ -115,10 +119,10 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
     changed = f"account {account} changed since dispatch; dispatch again"
 
     def current_account() -> Agent:
-        agent = selected_account(home, account)
-        if agent is None or not matches_launch_account(launch, agent, fingerprint(home, agent)):
+        selected = account_and_worker(home, account)
+        if selected is None or not matches_launch_account(launch, selected[1], fingerprint(home, *selected)):
             raise DispatchError(changed)
-        return agent
+        return selected[0]
 
     stop = Event()
 
@@ -252,7 +256,7 @@ def _row(home: Path, id: str) -> _journal.Row:
 
 def progress(home: Path, id: str) -> str:
     launch = json.loads(_row(home, id)["launch"])
-    placement = _placement(home, id, launch)
+    placement = _placement(home, id, launch, recover=True)
     if placement is None:
         raise CollectError(f"dispatch {id} does not use a named member run.")
     if launch.get("remote") is None:
@@ -350,7 +354,7 @@ def collect(home: Path, id: str, *, abandon: bool = False, codex_thread: str | N
             row = _row(home, id)
         launch = json.loads(row["launch"])
         phase = launch.get("remote")
-        placement = _placement(home, id, launch)
+        placement = _placement(home, id, launch, recover=True)
         if placement is None:
             raise CollectError(f"dispatch {id} does not use a named member run.")
         running = f"dispatch {id} is still running on {placement.location}; try again later."
