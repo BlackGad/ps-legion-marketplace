@@ -43,11 +43,14 @@ def main(args: list[str]) -> int:
     elif verb == "export":
         assert (Path.cwd() / "plugin.json").is_file()
         print("fake-dependency==1.0.0")
+        if "teams" in operands:
+            print("keyring==25.7.0\nmicrosoft-teams-apps==2.2.1\nmicrosoft-teams-api==2.2.1")
     elif verb == "install":
         install(state_file, operands)
     elif verb == "uninstall":
         assert operands == ["legion"]
         state_file.unlink()
+        shutil.rmtree(Path(os.environ["UV_TOOL_DIR"]) / "legion")
         bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
         (bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")).unlink(missing_ok=True)
     elif verb == "update-shell":
@@ -62,13 +65,20 @@ def install(state_file: Path, operands: list[str]) -> None:
     if os.environ.get("FAKE_OVERSEER_REQUEST"):
         assert not list((Path(os.environ["LEGION_HOME"]) / ".legion/run").glob("*.pid"))
     spec, flag, constraints, reinstall = operands
-    assert spec.endswith("[mcp]")
+    source, _, extras = spec.rpartition("[")
+    assert extras in ("mcp]", "mcp,teams]")
     assert (flag, reinstall) == ("--constraints", "--reinstall")
-    assert "fake-dependency==1.0.0" in Path(constraints).read_text(encoding="utf-8")
-    root = Path(spec.removesuffix("[mcp]"))
+    pins = Path(constraints).read_text(encoding="utf-8")
+    assert "fake-dependency==1.0.0" in pins
+    assert ("keyring==25.7.0" in pins) == (extras == "mcp,teams]")
+    root = Path(source)
     version = json.loads((root / "plugin.json").read_text(encoding="utf-8"))["version"]
     if os.environ.get("FAKE_OVERSEER_BARE_PYTHON"):
         shutil.rmtree(Path(os.environ["UV_TOOL_DIR"]) / "legion")
+    tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
+    tool.mkdir(parents=True, exist_ok=True)
+    requirement = ", ".join(('name = "legion"', f"extras = {json.dumps(extras[:-1].split(','))}", f"directory = {json.dumps(str(root), ensure_ascii=False)}"))
+    (tool / "uv-receipt.toml").write_text(f"[tool]\nrequirements = [{{ {requirement} }}]\n", encoding="utf-8")
     state_file.write_text(json.dumps({"version": version, "source": str(root)}), encoding="utf-8")
     bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
     if os.environ.get("FAKE_UV_MISSING_ENTRY"):

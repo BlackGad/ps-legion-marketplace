@@ -45,7 +45,7 @@ from legion.core._run import RunResult
 from legion.core._settings_models import Agent, Channel
 from legion.services.dispatch import _contained, _journal
 from legion.services.channels import _overseer
-from legion.services.installation import _constraints, _uv_tool
+from legion.services.installation import _constraints, _handover, _uv_tool
 from legion.services.lifecycle import (
     _catalog,
     _lifecycle,
@@ -223,7 +223,7 @@ def lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lifecycle:
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(bin_dir))
     monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
     source = tmp_path.resolve() / "checkout with spaces"
-    for relative in (".claude-plugin/marketplace.json", "plugins/legion/tools.json", "plugins/legion/plugin.json"):
+    for relative in (".claude-plugin/marketplace.json", "plugins/legion/tools.json", "plugins/legion/plugin.json", "plugins/legion/pyproject.toml"):
         target = source / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO / relative, target)
@@ -531,6 +531,95 @@ def test_install_previews_uv_and_changes_nothing(lifecycle: Lifecycle) -> None:
     assert not lifecycle.uv.exists()
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_base_install_and_setup_without_teams_imports(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "keyring", None)
+    monkeypatch.setitem(sys.modules, "microsoft_teams", None)
+    lifecycle.install()
+    lifecycle.invoke("setup", "--yes")
+    (install,) = [command for command in calls(lifecycle.uv.with_suffix(".log")) if command[:2] == ["tool", "install"]]
+    assert install[2].endswith("[mcp]")
+
+
+@pytest.mark.parametrize("mode", ["fresh", "same-version", "packaged"])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_setup_teams_previews_applies_and_skips_on_repeat(lifecycle: Lifecycle, mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    already_installed = mode != "fresh"
+    if already_installed:
+        lifecycle.install()
+    if mode == "packaged":
+        bundle = lifecycle.home.parent / "wheel-data"
+        bundle.mkdir()
+        shutil.copyfile(lifecycle.source / "plugins/legion/plugin.json", bundle / "plugin.json")
+        monkeypatch.setattr(_lifecycle, "PLUGIN_ROOT", bundle)
+    log = lifecycle.uv.with_suffix(".log")
+    before = lifecycle.uv.read_bytes() if already_installed else None
+
+    def installs() -> list[list[str]]:
+        return [command for command in calls(log) if command[:2] == ["tool", "install"]]
+
+    preview = lifecycle.invoke("setup", "--teams").output
+    assert "Teams" in preview
+    assert not lifecycle.settings.exists()
+    assert (lifecycle.uv.read_bytes() if lifecycle.uv.exists() else None) == before
+    assert len(installs()) == int(already_installed)
+
+    lifecycle.invoke("setup", "--teams", "--yes")
+    assert len(installs()) == int(already_installed) + 1
+    assert installs()[-1][2].endswith("[mcp,teams]")
+    if mode == "packaged":
+        assert installs()[-1][2] == f"{lifecycle.source / 'plugins/legion'}[mcp,teams]"
+    assert ["export", "--frozen", "--no-default-groups", "--extra", "mcp", "--extra", "teams", "--no-emit-project", "--no-hashes"] in calls(log)
+
+    result = lifecycle.invoke("setup", "--teams", "--yes")
+    assert "already done" in result.output
+    assert len(installs()) == int(already_installed) + 1
+
+
+@pytest.mark.parametrize("replacement_supports_teams", [True, False])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_preserves_installed_teams_or_refuses_source(lifecycle: Lifecycle, replacement_supports_teams: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.install()
+    lifecycle.invoke("setup", "--teams", "--yes")
+    monkeypatch.setitem(sys.modules, "keyring", None)
+    monkeypatch.setitem(sys.modules, "microsoft_teams", None)
+    lifecycle.publish_update()
+    if not replacement_supports_teams:
+        project = lifecycle.source / "plugins/legion/pyproject.toml"
+        project.write_text(project.read_text(encoding="utf-8").split("\nteams =")[0] + "\n", encoding="utf-8")
+    output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes", code=int(not replacement_supports_teams)).output
+    installs = [command for command in calls(lifecycle.uv.with_suffix(".log")) if command[:2] == ["tool", "install"]]
+    assert len(installs) == (3 if replacement_supports_teams else 2)
+    assert installs[-1][2].endswith("[mcp,teams]")
+    if replacement_supports_teams:
+        assert read_json(lifecycle.uv)["version"] == UPDATED
+    else:
+        assert "does not provide the Teams extra" in output
+        assert read_json(lifecycle.uv)["version"] == lifecycle.version
+        assert not (lifecycle.home / ".legion/run/stop").exists()
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_detached_replacement_passes_installed_teams_to_uv(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.install()
+    lifecycle.invoke("setup", "--teams", "--yes")
+    lifecycle.publish_update()
+    tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
+    monkeypatch.setattr(_uv_tool, "sys", SimpleNamespace(platform="win32", prefix=str(tool)))
+    start = Mock()
+    monkeypatch.setattr(_handover, "start", start)
+
+    output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes").output
+
+    assert "replacement scheduled" in output
+    command, cleanup = start.call_args.args
+    assert command[1:4] == ["tool", "install", f"{lifecycle.source / 'plugins/legion'}[mcp,teams]"]
+    pins = Path(command[5])
+    assert "keyring==25.7.0" in pins.read_text(encoding="utf-8")
+    assert pins.parent in cleanup
+    assert read_json(lifecycle.uv)["version"] == lifecycle.version
+
+
 def test_invalid_marketplace_source_is_redacted(lifecycle: Lifecycle) -> None:
     source = "https://example.invalid/repo?access_token=synthetic-unique-marker"
     result = lifecycle.invoke("install", "--dry-run", "--source", source, code=1)
@@ -559,13 +648,12 @@ def test_install_refuses_a_linked_legion_folder(lifecycle: Lifecycle) -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows schedules replacement from the installed uv environment")
 @pytest.mark.integration
-def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycle) -> None:
     lifecycle.install()
+    lifecycle.invoke("setup", "--teams", "--yes")
     lifecycle.publish_update()
-    tools = lifecycle.home / "uv tools"
-    monkeypatch.setenv("UV_TOOL_DIR", str(tools))
-    installed = tools / "legion"
-    shutil.copytree(sys.prefix, installed)
+    installed = Path(os.environ["UV_TOOL_DIR"]) / "legion"
+    shutil.copytree(sys.prefix, installed, dirs_exist_ok=True)
     python = installed / Path(sys.executable).relative_to(sys.prefix)
     args = ["--home", str(lifecycle.home), "update", "--source", str(lifecycle.source), "--yes"]
     child = subprocess.run([str(python), __file__, json.dumps(args), ""], capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
@@ -579,6 +667,8 @@ def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycl
         assert time.monotonic() < deadline, (lifecycle.home / ".legion/temp/uv-tool.log").read_text(encoding="utf-8")
         time.sleep(0.05)
     assert read_json(lifecycle.uv)["version"] == UPDATED
+    commands = calls(lifecycle.uv.with_suffix(".log"))
+    assert [command for command in commands if command[:2] == ["tool", "install"]][-1][2].endswith("[mcp,teams]")
 
 
 @pytest.mark.integration
@@ -2437,6 +2527,7 @@ def request_codex_self_update(lifecycle: Lifecycle, repo: Path, displaced: subpr
 def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, failure: str | None) -> None:
     lifecycle.enable(tool_id)
     lifecycle.install()
+    lifecycle.invoke("setup", "--teams", "--yes")
     lifecycle.add(tool_id)
     scenario = failure
     repo = configure_failure(self_update_repo, monkeypatch, scenario)
@@ -2449,7 +2540,8 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
     tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
-    tool.mkdir()
+    uv_receipt = tool / "uv-receipt.toml"
+    old_requirements = uv_receipt.read_bytes()
     original = tool / "installed"
     original.write_text("old installed environment", encoding="utf-8")
     entry = lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")
@@ -2522,8 +2614,11 @@ def test_self_update_stops_and_resumes_the_saved_launch(lifecycle: Lifecycle, se
         if failure:
             assert entry.read_bytes() == old_entry
             assert original.read_text(encoding="utf-8") == "old installed environment"
+            assert uv_receipt.read_bytes() == old_requirements
+        install_commands = [command for command in calls(lifecycle.uv.with_suffix(".log")) if command[:2] == ["tool", "install"]]
+        assert install_commands[-1][2].endswith("[mcp,teams]")
         if failure == "target":
-            assert sum(line[:2] == ["tool", "install"] for line in calls(lifecycle.uv.with_suffix(".log"))) == 1
+            assert len(install_commands) == 2
             assert f"plugin uninstall {PLUGIN}" in resumed[-1]
             assert f"plugin uninstall {PLUGIN}" in line
             assert "exit code 1" in line
@@ -2640,7 +2735,7 @@ def test_bare_installed_self_update_uses_its_own_runtime(lifecycle: Lifecycle, s
     lifecycle.add("claude")
     lifecycle.publish_update()
     tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
-    shutil.copytree(sys.prefix, tool, symlinks=sys.platform != "win32")
+    shutil.copytree(sys.prefix, tool, symlinks=sys.platform != "win32", dirs_exist_ok=True)
     python = tool / Path(sys.executable).relative_to(sys.prefix)
     monkeypatch.setenv("FAKE_OVERSEER_REQUEST", str(lifecycle.source))
     monkeypatch.setenv("FAKE_OVERSEER_BARE_PYTHON", str(python))
@@ -2693,7 +2788,8 @@ def test_bare_installed_self_update_uses_its_own_runtime(lifecycle: Lifecycle, s
             history = read_json(lifecycle.home / ".legion/state/overseer-launches.json")
             (saved,) = history.values()
             assert replacement["launchId"] == saved["launch_id"]
-            assert not tool.exists()
+            assert not python.exists()
+            assert (tool / "uv-receipt.toml").is_file()
             first, second = calls(repo / "overseer.jsonl")
             assert second[:2] == ["--resume", saved["session"]] == ["--resume", first[1]]
             assert second[-1].startswith("Legion update applied. Continue as the overseer.")

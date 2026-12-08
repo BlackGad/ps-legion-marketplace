@@ -179,6 +179,8 @@ For every Claude account, setup adds the permission rule `Bash(LEGION_ROLE=membe
 
 Setup also installs the `legion` command as a uv tool (`uv tool install`, from the plugin copy, pinned to the plugin's `uv.lock`). Inside the same yes, setup and the installer run `uv tool update-shell`, which edits your shell profile or, on Windows, your user PATH so the tool folder is on PATH; the plan shows that line before consent and a dry run lists it. If the tool is already installed and its folder is missing from PATH, `legion status` reports it and setup offers to run just `uv tool update-shell` for the command. On Windows this checks the saved user and machine PATH. On macOS and Linux it checks the shell's current PATH. Without a yes nothing is installed or edited. Legion records only what it adds itself: a permission rule you already had stays yours. Open a new terminal if needed.
 
+The standard command installation includes MCP. To add the optional Teams dependencies, preview `legion setup --teams` and apply with `legion setup --teams --yes` after approval. Setup can add Teams to the current Legion version, and a repeat skips the command replacement once Teams is installed. Plain update and self-update carry the installed Teams choice forward, including a replacement deferred until the current command exits. Legion refuses to replace the command with a source that lacks the enabled extra.
+
 An outlander is your default `~/.claude`, `~/.codex` or `~/.copilot` folder when that tool's stock command is on PATH. Install puts Legion there for first setup and your own work; `legion status` lists outlanders separately from accounts. The optional llm-wiki plugin goes into Legion accounts only.
 
 Most work starts by talking to your AI tool. Things to say:
@@ -214,6 +216,7 @@ These are the main commands; `legion help` lists all of them:
 | Command | What it does |
 | --- | --- |
 | `legion setup [--yes]` | Finish Legion setup |
+| `legion setup --teams [--yes]` | Preview or approve adding the optional Teams dependencies to the Legion command. |
 | `legion setup --knowledge/--no-knowledge` | Turn llm-wiki on or decline it. A hub that needs no changes and accounts with the pinned plugin already enabled appear as `already done` in the setup results. Turning knowledge off after an opt-in removes the wiki plugin and marketplace from every account and keeps the hub and its pointer. If knowledge was never enabled, a decline leaves manual installs in place. The choice is part of the setup plan. Use `--yes` to apply it without a prompt. |
 | `legion add <tool> [--id <id>] [--worker local\|container\|<ssh-name>] [--yes]` | Prepare a subscription account on its selected worker and print the sign-in command. |
 | `legion worker setup <worker> [--yes]` | Check the SSH connection and enroll the worker with approval. |

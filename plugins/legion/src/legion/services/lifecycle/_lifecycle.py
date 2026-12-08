@@ -145,6 +145,7 @@ def plan(
     ref: str = "release",
     dry_run: bool = False,
     knowledge: bool | None = None,
+    teams: bool = False,
     self_update: bool = False,
     finishing: bool = False,
 ) -> Plan:
@@ -168,9 +169,14 @@ def plan(
         _knowledge_steps(changes, home, catalog.tools, agents, catalog.wiki, enabled, only_changes=finishing)
         uv = _uv_tool.find_uv()
         existing = _uv_tool.installed_version(uv) if uv else None
-        expected = _newest(roots)[0] if roots else _uv_tool.plugin_version(PLUGIN_ROOT)
-        if pending_plugin or existing != expected or (uv and _uv_tool.path_missing(uv)):
-            changes.steps.append(_command_step(home, roots, changes, fallback=not agents))
+        requirement = _uv_tool.installed_requirement(uv) if teams and uv and existing is not None else None
+        teams_needed = teams and (requirement is None or not requirement.teams)
+        # A wheel bundles runtime assets only. With no account copy, setup can reuse the local source uv installed from.
+        checkout_root = requirement.source if teams_needed and requirement and not agents and not (PLUGIN_ROOT / "pyproject.toml").is_file() else None
+        expected = _newest(roots)[0] if roots else _uv_tool.plugin_version(checkout_root or PLUGIN_ROOT)
+        command_needed = pending_plugin or existing != expected or teams_needed or bool(uv and _uv_tool.path_missing(uv))
+        if command_needed or teams:
+            changes.steps.append(_command_step(home, roots, changes, fallback=not agents, checkout_root=checkout_root, needed=command_needed, teams=teams))
         return changes
 
     if intent == "update" and not self_update:
@@ -244,7 +250,11 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
     checkout_root = source.checkout / "plugins/legion" if source.checkout else None
     expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
     receipt = f"{checkout_root}\n{source.digest}" if checkout_root else None
-    command_needed = uv is None or _uv_tool.replacement_needed(uv, expected_root, home, receipt) or (not updating and _uv_tool.path_repair_needed(uv))
+    command_needed = (
+        uv is None
+        or _uv_tool.replacement_needed(uv, expected_root, home, receipt, check_source=checkout_root is not None or not plugins_may_change)
+        or (not updating and _uv_tool.path_repair_needed(uv))
+    )
     if updating and not rollback and uv is not None and (command_needed or plugins_may_change):
         changes.notices.extend(_uv_tool.dispatch_stop_warnings(home))
     changes.steps.append(_command_step(home, roots, changes, fallback=fallback, checkout_root=checkout_root, receipt=receipt, needed=command_needed, updating=updating, rollback=rollback))
@@ -391,9 +401,22 @@ def _newest(roots: list[Copy]) -> Copy:
 
 
 def _command_step(
-    home: Path, roots: list[Copy], changes: Plan, *, fallback: bool, checkout_root: Path | None = None, receipt: str | None = None, needed: bool = True, updating: bool = False, rollback: bool = False
+    home: Path,
+    roots: list[Copy],
+    changes: Plan,
+    *,
+    fallback: bool,
+    checkout_root: Path | None = None,
+    receipt: str | None = None,
+    needed: bool = True,
+    updating: bool = False,
+    rollback: bool = False,
+    teams: bool = False,
 ) -> Step:
-    line = "Refresh the legion command with uv (running Legion sessions end before replacement)"
+    line = "Refresh the legion command with uv"
+    if teams:
+        line += " with the Teams extra"
+    line += " (running Legion sessions end before replacement)"
     if not updating:
         line += " and put uv's tool folder on your PATH if needed"
     if _uv_tool.find_uv() is None:
@@ -404,7 +427,7 @@ def _command_step(
             return "skipped (no successful plugin copy)"
         root = checkout_root or (_newest(roots)[1] if roots else PLUGIN_ROOT)
         version = _uv_tool.plugin_version(root)
-        outcome = _uv_tool.install(root, home, dry_run=changes.dry_run, update_shell=not updating, updating=updating, progress=say, receipt=receipt, rollback=rollback)
+        outcome = _uv_tool.install(root, home, dry_run=changes.dry_run, update_shell=not updating, updating=updating, progress=say, receipt=receipt, rollback=rollback, teams=teams)
         if outcome.state in ("previewed", "already done"):
             for line in outcome.lines:
                 say(line)

@@ -246,6 +246,7 @@ def _run_lifecycle(
     ref: str = "release",
     dry_run: bool = False,
     knowledge: bool | None = None,
+    teams: bool = False,
 ) -> None:
     from legion.core._run import CommandTimeoutError
     from legion.services.lifecycle import _lifecycle
@@ -263,7 +264,7 @@ def _run_lifecycle(
                 context.exit(_lifecycle.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
             run_folder = _home.run_folder(home)
             setup_without_run_folder = intent == "setup" and not run_folder.is_dir()
-            if intent == "setup":
+            if intent == "setup" and (not teams or yes):
                 _lifecycle.first_run(home)
             changes = _lifecycle.plan(
                 home,
@@ -273,6 +274,7 @@ def _run_lifecycle(
                 ref=ref,
                 dry_run=dry_run,
                 knowledge=knowledge,
+                teams=teams,
             )
             applying_update = intent == "update" and not dry_run
             code = apply(changes, yes=yes, errors=_lifecycle.ERRORS).exit_code
@@ -801,9 +803,10 @@ def account_models(context: click.Context, account_id: str, deployments: tuple[s
 @main.command("setup", help="Finish Legion setup")
 @click.option("--yes", is_flag=True, help="Confirm the Legion setup plan.")
 @click.option("--knowledge/--no-knowledge", default=None, help="Include the llm-wiki choice in the setup plan.")
+@click.option("--teams", is_flag=True, help="Include the optional Teams dependencies in the setup plan.")
 @click.pass_context
-def setup(context: click.Context, yes: bool, knowledge: Optional[bool]) -> None:
-    _run_lifecycle(context, "setup", yes, knowledge=knowledge)
+def setup(context: click.Context, yes: bool, knowledge: Optional[bool], teams: bool) -> None:
+    _run_lifecycle(context, "setup", yes, knowledge=knowledge, teams=teams)
 
 
 @main.group(help="Set up and manage SSH workers")
