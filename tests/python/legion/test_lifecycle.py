@@ -1145,8 +1145,8 @@ def test_add_finishes_partial_account_with_knowledge_work_scoped_to_its_folder(l
 
 
 @pytest.mark.parametrize("answer", [None, "n\n", "y\n"])
-@pytest.mark.parametrize("name", [None, "analysis"])
-def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, answer: str | None, name: str | None) -> None:
+@pytest.mark.parametrize("name", ["default", "analysis"])
+def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, answer: str | None, name: str) -> None:
     folder = lifecycle.account("codex")
     actions: list[str] = []
     steps = [_container.Prerequisite(tool="devcontainer", hint="Install the Dev Container CLI: npm install -g @devcontainers/cli", command=["npm", "install", "-g", "@devcontainers/cli"])]
@@ -1160,15 +1160,15 @@ def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: L
     monkeypatch.chdir(lifecycle.home.anchor)
     monkeypatch.setattr(_container, "container_prerequisites", lambda: steps)
     monkeypatch.setattr(_container, "apply_prerequisites", install)
-    flags = ["--container", *([name] if name else [])]
+    flags = ["--container", name]
     result = lifecycle.invoke("account", "add", "codex", *flags, answer=answer)
-    where = f"in container environment {name}" if name else "in a local container"
+    where = f"in container environment {name}" if name != "default" else "in a local container"
     ordered(result.output, f"Add Codex account codex1 {where}.", steps[0].hint, str(folder), QUESTION)
     assert not lifecycle.uv.exists()
     if answer == "y\n":
         assert actions == ["install"]
         assert (folder / "config.toml").read_text(encoding="utf-8") == 'cli_auth_credentials_store = "file"\n'
-        assert read_json(lifecycle.settings)["agents"][0]["worker"] == (f"container:{name}" if name else "container")
+        assert read_json(lifecycle.settings)["agents"][0]["worker"] == (f"container:{name}" if name != "default" else "container")
         assert result.output.splitlines()[-1].endswith("account signin codex1")
     else:
         assert not actions
@@ -1176,9 +1176,24 @@ def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: L
         assert not folder.exists()
 
 
+@pytest.mark.parametrize("name", ["default", "analysis"])
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_container_option_keeps_the_tool_and_id_at_each_position(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, name: str, position: int) -> None:
+    monkeypatch.chdir(lifecycle.home.anchor)
+    monkeypatch.setattr(_container, "container_prerequisites", list)
+    monkeypatch.setattr(_container, "apply_prerequisites", lambda _steps: None)
+    words = ["codex", "codex-a"]
+    words[position:position] = ["--container", name]
+
+    lifecycle.invoke("account", "add", *words, "--yes")
+
+    [agent] = read_json(lifecycle.settings)["agents"]
+    assert (agent["tool"], agent["id"], agent["worker"]) == ("codex", "codex-a", "container" if name == "default" else "container:analysis")
+
+
 @pytest.mark.parametrize("explicit_home", [False, True])
-@pytest.mark.parametrize("name", [None, "analysis"])
-def test_container_add_retries_an_occupied_folder_with_one_fresh_id(lifecycle: Lifecycle, tmp_path: Path, explicit_home: bool, name: str | None) -> None:
+@pytest.mark.parametrize("name", ["default", "analysis"])
+def test_container_add_retries_an_occupied_folder_without_picking_an_id(lifecycle: Lifecycle, tmp_path: Path, explicit_home: bool, name: str) -> None:
     home = tmp_path / "alternate home" if explicit_home else lifecycle.home
     occupied = home / ".legion/agents/codex1"
     occupied.mkdir(parents=True)
@@ -1186,13 +1201,13 @@ def test_container_add_retries_an_occupied_folder_with_one_fresh_id(lifecycle: L
     keep.write_text("preserve this profile", encoding="utf-8")
     home_args = ["--home", str(home)] if explicit_home else []
 
-    placement = ["--container", *([name] if name else [])]
+    placement = ["--container", name]
     result = CliRunner().invoke(main, [*home_args, "account", "add", "codex", "codex1", *placement, "--yes"])
 
     assert result.exit_code == 1, result.output
     assert "is occupied" in result.output
     prefix = f"legion --home '{home}'" if explicit_home else "legion"
-    assert result.output.splitlines()[-1] == f"Retry: {prefix} account add codex codex2 {' '.join(placement)}"
+    assert result.output.splitlines()[-1] == f"Retry: {prefix} account add codex {' '.join(placement)}"
     assert result.output.count(" add codex ") == 1
     assert list(occupied.iterdir()) == [keep]
     assert keep.read_text(encoding="utf-8") == "preserve this profile"
@@ -1206,13 +1221,13 @@ def test_container_add_leaves_owner_prerequisites_as_instructions(lifecycle: Lif
     monkeypatch.setattr(_container, "container_prerequisites", lambda: [docker, cli])
     monkeypatch.setattr(_container, "apply_prerequisites", install)
 
-    result = lifecycle.invoke("account", "add", "codex", "--container", answer="y\n", code=1)
+    result = lifecycle.invoke("account", "add", "codex", "--container", "default", answer="y\n", code=1)
 
     ordered(result.output, docker.hint, cli.hint, QUESTION)
     install.assert_not_called()
     assert not lifecycle.account("codex").exists()
     assert not lifecycle.settings.exists()
-    assert result.output.splitlines()[-1].endswith("account add codex codex1 --container")
+    assert result.output.splitlines()[-1].endswith("account add codex --container default")
 
 
 def test_container_add_rechecks_prerequisites_when_none_were_listed(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1223,9 +1238,9 @@ def test_container_add_rechecks_prerequisites_when_none_were_listed(lifecycle: L
         raise ValueError("Start the local Docker engine.")
 
     monkeypatch.setattr(_container, "apply_prerequisites", refuse)
-    result = lifecycle.invoke("account", "add", "codex", "--container", "--yes", code=1)
+    result = lifecycle.invoke("account", "add", "codex", "--container", "default", "--yes", code=1)
     assert "Start the local Docker engine." in result.output
-    assert result.output.splitlines()[-1].endswith("account add codex codex1 --container")
+    assert result.output.splitlines()[-1].endswith("account add codex --container default")
     assert not lifecycle.settings.exists()
 
 
@@ -1240,7 +1255,7 @@ def test_container_add_refuses_a_native_linux_login_with_the_wrong_uid(lifecycle
     monkeypatch.setattr(_container, "container_prerequisites", list)
     monkeypatch.setattr(_container, "apply_prerequisites", lambda _steps: None)
 
-    result = lifecycle.invoke("account", "add", "codex", "--container", "--yes", code=1)
+    result = lifecycle.invoke("account", "add", "codex", "--container", "default", "--yes", code=1)
 
     assert "Use a Linux login with UID 1000" in result.output
     assert not lifecycle.settings.exists()
@@ -1252,7 +1267,7 @@ def test_container_add_retries_the_same_id_after_a_write_failure(lifecycle: Life
     monkeypatch.chdir(lifecycle.home.anchor)
     monkeypatch.setattr(_container, "container_prerequisites", list)
     monkeypatch.setattr(_container, "apply_prerequisites", lambda _steps: None)
-    args = ["account", "add", "codex", "codex1", "--container", "--yes"]
+    args = ["account", "add", "codex", "codex1", "--container", "default", "--yes"]
     folder = lifecycle.account("codex")
     target_file = lifecycle.settings if failed_file == "settings" else folder / "config.toml"
     replace = Path.replace
@@ -1265,7 +1280,7 @@ def test_container_add_retries_the_same_id_after_a_write_failure(lifecycle: Life
     with monkeypatch.context() as patch:
         patch.setattr(Path, "replace", fail_replace)
         failure = lifecycle.invoke(*args, code=1)
-    assert failure.output.splitlines()[-1].endswith("account add codex codex1 --container")
+    assert failure.output.splitlines()[-1].endswith("account add codex codex1 --container default")
     assert not target_file.exists()
     assert lifecycle.settings.exists() == (failed_file == "config")
     assert folder.exists() == (failed_file == "config")

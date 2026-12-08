@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 | Track | `-Ref <release-or-main>` | `--main` selects main |
 | Home folder | `-HomeRoot <home>` | Uses shell `HOME` |
 
-The release track uses `stable`. For an installed CLI, put `--home <home>` before the verb. Use `legion account add <tool> [<id>] [--remote <alias>] [--container [<name>]] [--yes]` to prepare the selected account, then have the owner sign in using the printed login command. Use `legion setup [--knowledge/--no-knowledge] [--yes]` to finish setup and optionally set the knowledge choice. When setup refreshes the command and creates the run directory, it records the home version in that run. [Installer options](docs/reference.md)
+The release track uses `stable`. For an installed CLI, put `--home <home>` before the verb. Use `legion account add <tool> [<id>] [--remote <alias>] [--container <name>] [--yes]` to prepare the selected account, then have the owner sign in using the printed login command. Use `legion setup [--knowledge/--no-knowledge] [--yes]` to finish setup and optionally set the knowledge choice. When setup refreshes the command and creates the run directory, it records the home version in that run. [Installer options](docs/reference.md)
 
 The lifecycle plan prints `Apply? [y/N]` when approval is needed. Success, a no-work plan, a successful preview and a declined plan exit 0. A failed lifecycle step exits 1. A plan with no work reports `Nothing to do.` or a more specific line beginning with that text. A completed preview reports `Nothing changed (dry run).` Skipped work can print `skip: <what> (already done)`.
 
@@ -66,9 +66,9 @@ A limit snapshot has `state` (`current` or `unknown`), `observed_at` (check time
 | `legion remote setup <alias> [--yes]` | Validates the SSH endpoint and protocol and enrolls its identity with approval. |
 | `legion remote remove <alias>` | Removes the local enrollment once its accounts are removed. |
 | `legion account signin <id>` | Opens interactive sign-in using the saved placement. |
-| `legion container lock <name> [--build-secret <name>]... [--runtime-secret <name>]...` | Reserved for approving a named environment. Currently unavailable. |
-| `legion container info [<name>]` | Reserved for inspecting a container environment. Currently unavailable. |
-| `legion account add <tool> [<id>] [--remote <alias>] [--container [<name>]] [--yes]` | Previews and applies account-scoped setup. First-use SSH enrollment and missing container prerequisites appear in the same plan. An occupied container folder yields a single retry command with a fresh ID and the selected home. |
+| `legion container lock <name> [--build-secret <name>]... [--runtime-secret <name>]...` | Reserved for approving a named environment. Currently unavailable. The name `default` is reserved for Legion's own container. |
+| `legion container info [<name>]` | Reserved for inspecting a container environment. Currently unavailable. Omit the name or pass `default` to select Legion's own container. |
+| `legion account add <tool> [<id>] [--remote <alias>] [--container <name>] [--yes]` | Previews and applies account-scoped setup. First-use SSH enrollment and missing container prerequisites appear in the same plan. An occupied container folder yields a single retry command with the selected home and environment and no ID. |
 | `legion collect <id> [--abandon]` | Requires the dispatch repository's lease. Exit 0 settled or abandoned, 1 refused, 4 placement unreachable or Docker stop unconfirmed, 5 still active. Codex CLI uses `CODEX_THREAD_ID`. Ask the owner before abandoning. Recorded abandonment releases the reservations and forgoes later results, even if placement cleanup is unconfirmed. |
 | `legion progress <id>` | Reads the available tail of a dispatched member's output. |
 | `legion lock-toolchain` | Owner command from the host repository root. Records the reviewed Contained recipe or the stock selection. Exits 0 on lock or skip and 1 on refusal. [Owner workflow](docs/reference.md#contained-toolchain) |

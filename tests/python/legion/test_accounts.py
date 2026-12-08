@@ -1,5 +1,4 @@
 import json
-import shlex
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,11 +9,8 @@ import pytest
 from cli_runner import run
 from filelock import FileLock
 from launcher_fakes import (
-    WINDOWS,
     fake_cli,
-    login,
     only_on_path,
-    tool,
 )
 
 from legion.services.accounts import _accounts
@@ -70,8 +66,7 @@ def account(world: World, *words: str) -> int:
 
 def add(world: World, account_id: str = "codex-a", tool_id: str = "codex") -> int:
     try:
-        for line in _accounts.add_subscription(world.home, account_id, tool_id):
-            print(line)
+        _accounts.add_subscription(world.home, account_id, tool_id)
     except (_accounts.AccountError, LauncherError, _settings_io.SettingsError, OSError) as error:
         print(str(error), file=sys.stderr)
         return 1
@@ -83,17 +78,16 @@ def says(capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
     return captured.out, captured.err
 
 
-def test_account_add_writes_the_settings_and_the_folder(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+def test_subscription_creation_writes_the_settings_and_the_folder(world: World) -> None:
     assert add(world) == 0
-    assert says(capsys) == (f"Log in once: {login('CODEX_HOME', world.folder('codex-a'), 'codex')}\n", "")
     assert world.agents() == [{"id": "codex-a", "tool": "codex", "configDir": str(world.folder("codex-a"))}]
     assert world.folder("codex-a").is_dir()
     before = world.settings_bytes()
     settings = json.loads(before)
     assert settings["schemaVersion"] == 1
     assert settings["channels"] == []
-    assert add(world) == 0
-    assert says(capsys) == ("skip: account codex-a (already done)\n", "")
+    with pytest.raises(_accounts.AccountError, match="already exists"):
+        _accounts.add_subscription(world.home, "codex-a", "codex")
     assert world.settings_bytes() == before
 
 
@@ -148,22 +142,6 @@ def test_ids_that_cannot_name_an_account_are_refused(world: World, capsys: pytes
     assert world.settings_bytes() == before
 
 
-@pytest.mark.parametrize("custom", [False, True])
-def test_repeat_recreates_a_missing_managed_config_folder(world: World, capsys: pytest.CaptureFixture[str], custom: bool) -> None:
-    assert add(world) == 0
-    if custom:
-        data = json.loads(world.settings_bytes())
-        data["agents"][0]["command"] = str(world.custom)
-        write_settings(world.home, data)
-    before = world.settings_bytes()
-    world.folder("codex-a").rmdir()
-    capsys.readouterr()
-    assert add(world) == 0
-    assert world.folder("codex-a").is_dir()
-    assert says(capsys) == (f"created: config folder {world.folder('codex-a')}\n", "")
-    assert world.settings_bytes() == before
-
-
 def test_repeat_recovers_after_config_folder_creation_failed(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     mkdir = Path.mkdir
 
@@ -176,9 +154,9 @@ def test_repeat_recovers_after_config_folder_creation_failed(world: World, monke
         patch.setattr(Path, "mkdir", fail_config)
         assert add(world) == 1
     assert says(capsys)[1] == "fixture config creation failed\n"
-    assert add(world) == 0
+    [agent] = _settings_io.load(world.home).agents
+    _accounts.finish_worker_subscription(world.home, agent)
     assert world.folder("codex-a").is_dir()
-    assert "already done" not in says(capsys)[0]
 
 
 @pytest.mark.parametrize("verb", ["rename", "remove"])
@@ -326,20 +304,3 @@ def test_a_busy_settings_lock_is_one_line_and_changes_nothing(world: World, caps
         assert add(world, "codex-b") == 1
     assert says(capsys) == ("", "legion settings are busy; another legion command is still running\n")
     assert world.settings_bytes() == before
-
-
-# The login command quotes the folder and the account's own program for the system's shell, a quote in a name included.
-def test_the_login_command_quotes_for_the_shell(tmp_path: Path) -> None:
-    folder = tmp_path / "o'brien a"
-    program = tmp_path / "my claude.exe"
-    line = _accounts.login_command(tool("claude"), folder, str(program), tmp_path)
-    if WINDOWS:
-        quoted = str(folder).replace("'", "''")
-        assert line == f"$env:CLAUDE_CONFIG_DIR='{quoted}'; & '{program}'"
-    else:
-        assert line == f"CLAUDE_CONFIG_DIR={shlex.quote(str(folder))} {shlex.quote(str(program))}"
-
-
-# Without its own program the account starts the tool by its plain name.
-def test_the_login_command_names_the_tool_without_a_program(tmp_path: Path) -> None:
-    assert _accounts.login_command(tool("codex"), tmp_path / "a", None, tmp_path) == login("CODEX_HOME", tmp_path / "a", "codex")

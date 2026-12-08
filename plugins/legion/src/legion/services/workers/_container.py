@@ -210,9 +210,8 @@ def _binding(home: Path, account_id: str) -> Agent:
 def _login_folder(home: Path, agent: Agent) -> Path:
     folder = _profile_folder(home, agent, _settings_io.load(home))
     if not folder.is_dir():
-        name = container_name(agent.worker)
-        flag = f"--container {name}" if name is not None else "--container"
-        raise SecurityError(f"The account folder is missing; run legion account add {agent.tool} {agent.id} {flag}")
+        name = container_name(agent.worker) or "default"
+        raise SecurityError(f"The account folder is missing; run legion account add {agent.tool} {agent.id} --container {name}")
     if _home.is_reparse(folder / _security.LOGIN_FILES[agent.tool]):
         raise SecurityError("The login file is linked; move the link out of the account folder")
     if agent.tool == "codex":

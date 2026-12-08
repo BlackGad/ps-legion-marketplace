@@ -372,7 +372,7 @@ def test_status_explains_removed_guest_without_echoing_account_values(tmp_path: 
     assert run(["--home", str(home), "status"]) == 0
     output = capsys.readouterr()
     assert "Remove guest from local account records in personalisation.json." in output.out
-    assert "re-add it with --container" in output.out
+    assert "re-add it with --container default" in output.out
     assert "sentinel" not in output.out + output.err
     assert "legion setup" not in output.out
 

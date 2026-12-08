@@ -44,7 +44,15 @@ def test_unknown_command_exit_2(capsys: pytest.CaptureFixture[str]) -> None:
     assert "unknown" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("words", [["container", "info"], ["container", "info", "analysis"], ["container", "lock", "analysis", "--build-secret", "PACKAGE_TOKEN", "--runtime-secret", "SERVICE_TOKEN"]])
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["container", "info"],
+        ["container", "info", "default"],
+        ["container", "info", "analysis"],
+        ["container", "lock", "analysis", "--build-secret", "PACKAGE_TOKEN", "--runtime-secret", "SERVICE_TOKEN"],
+    ],
+)
 def test_container_command_contract(words: list[str], capsys: pytest.CaptureFixture[str]) -> None:
     assert run(words) == 1
     captured = capsys.readouterr()
@@ -74,9 +82,44 @@ def test_removed_or_incomplete_command_is_rejected(words: list[str], tmp_path: P
 
 
 def test_add_refuses_both_placements_before_creating_settings(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(["--home", str(tmp_path), "account", "add", "codex", "--container", "--remote", "remote-a", "--yes"]) != 0
+    assert run(["--home", str(tmp_path), "account", "add", "codex", "--container", "default", "--remote", "remote-a", "--yes"]) != 0
     assert "Choose either --remote or --container." in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("words", "message"),
+    [
+        (["codex", "--container", "BadName"], "Use a lowercase container name starting with a letter."),
+        (["copilot", "--container", "BadName"], "Use a lowercase container name starting with a letter."),
+        (["codex", "--container", ""], "Use a lowercase container name starting with a letter."),
+        (["codex", "--remote", "ssh:build-box"], "Use a lowercase SSH alias starting with a letter."),
+        (["codex", "--remote", "Bad_Name"], "Use a lowercase SSH alias starting with a letter."),
+        (["copilot", "--container", "default"], "Copilot runs on this machine only for now."),
+    ],
+)
+def test_add_rejects_invalid_placement_before_reading_settings(words: list[str], message: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text("intentionally unreadable settings", encoding="utf-8")
+    before = set(tmp_path.rglob("*"))
+
+    assert run(["--home", str(tmp_path), "account", "add", *words, "--yes"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == message + "\n"
+    assert set(tmp_path.rglob("*")) == before
+
+
+def test_container_option_requires_a_value(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["--home", str(tmp_path), "account", "add", "codex", "--container"]) == 2
+    assert "requires an argument" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_lock_refuses_the_reserved_default_container(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["container", "lock", "default"]) == 1
+    assert capsys.readouterr().err == "default is Legion's own container; choose another name.\n"
 
 
 def test_inbox_send_read_roundtrip_via_click(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

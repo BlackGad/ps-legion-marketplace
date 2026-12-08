@@ -461,12 +461,14 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
         return value if re.fullmatch(NAME_PATTERN, value) else _generated.owner_shell_literal(value)
 
     destination, alias = parse_worker(worker)
+    if destination != "local" and tool_id not in REMOTE_TOOLS:
+        click.echo(f"{' '.join(tool_id.split()).capitalize()} runs on this machine only for now.", err=True)
+        return 1
     placement_flag = ""
     if alias is not None:
         placement_flag = f" --remote {operand(alias)}"
     elif destination == "container":
-        name = container_name(worker)
-        placement_flag = " --container" if name is None else f" --container {operand(name)}"
+        placement_flag = f" --container {container_name(worker) or 'default'}"
 
     def add_command(account_id: str | None) -> str:
         selected_id = f" {operand(account_id)}" if account_id is not None else ""
@@ -479,25 +481,21 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
         with saved_path():
             tool = _accounts.get_tool(tool_id)
             settings = _settings_io.load_or_empty(home)
-            if destination != "local" and tool_id not in REMOTE_TOOLS:
-                raise LifecycleError(f"{tool_id.capitalize()} runs on this machine only for now.")
             if alias is not None:
                 click.echo(f"Checking SSH worker {alias}...")
                 account = _accounts.remote_add_plan(home, settings, tool, account, alias, changes, binding)
-                retry = add_command(account)
             else:
                 account = account or _accounts.next_id(home, settings, tool_id)
-                retry = add_command(account)
                 agent = _accounts.profile_request(home, settings, tool_id, account, worker if destination == "container" else None)
                 binding.append(agent.model_dump_json())
                 _profile_add_steps(changes, home, settings, tool, agent, source)
             if changes.summary and changes.summary.startswith("Sign in: legion "):
                 changes.summary = changes.summary.replace("Sign in: legion ", f"Sign in: {legion} ", 1)
             _notes_step(changes, home)
-            code = _apply_account_plan(changes, retry, binding, yes=yes, approval=approval, errors=errors)
+            code = _apply_account_plan(changes, add_command(account), binding, yes=yes, approval=approval, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
         click.echo(str(error), err=True)
-        retry = add_command(error.fresh_id)
+        retry = add_command(None)
         code = 1
     except errors as error:
         click.echo(" ".join(str(error).split()), err=True)
@@ -507,11 +505,11 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
     return code
 
 
-def _apply_account_plan(changes: Plan, retry: str, binding: list[str], *, yes: bool, approval: str | None, errors: tuple[type[Exception], ...]) -> int:
+def _apply_account_plan(changes: Plan, apply_command: str, binding: list[str], *, yes: bool, approval: str | None, errors: tuple[type[Exception], ...]) -> int:
     lines = [step.line for step in changes.steps]
-    fingerprint = hashlib.sha256(json.dumps([retry, *binding, *changes.notices, *lines]).encode()).hexdigest()
+    fingerprint = hashlib.sha256(json.dumps([apply_command, *binding, *changes.notices, *lines]).encode()).hexdigest()
     if changes.steps:
-        changes.notices.append(f"Apply with: {retry} --approval {fingerprint} --yes")
+        changes.notices.append(f"Apply with: {apply_command} --approval {fingerprint} --yes")
     if approval is not None and approval != fingerprint:
         click.echo("The add plan changed. Review the current plan before applying.", err=True)
         for line in [*changes.notices, *lines]:

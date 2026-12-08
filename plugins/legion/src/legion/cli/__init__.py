@@ -1,6 +1,7 @@
 import io
 import math
 import os
+import re
 import sys
 import tempfile
 from collections.abc import Callable
@@ -805,20 +806,34 @@ def container() -> None:
     pass
 
 
+def _check_container_name(context: click.Context, name: str) -> None:
+    from legion.core._settings_models import NAME_PATTERN
+
+    if not re.fullmatch(NAME_PATTERN, name):
+        click.echo("Use a lowercase container name starting with a letter.", err=True)
+        context.exit(1)
+
+
 @container.command("lock", help="Approve a named container environment")
-@click.argument("name", expose_value=False)
+@click.argument("name")
 @click.option("--build-secret", multiple=True, expose_value=False)
 @click.option("--runtime-secret", multiple=True, expose_value=False)
 @click.pass_context
-def container_lock(context: click.Context) -> None:
+def container_lock(context: click.Context, name: str) -> None:
+    _check_container_name(context, name)
+    if name == "default":
+        click.echo("default is Legion's own container; choose another name.", err=True)
+        context.exit(1)
     click.echo("Container lock is not available yet.", err=True)
     context.exit(1)
 
 
-@container.command("info", help="Show a container environment")
-@click.argument("name", required=False, expose_value=False)
+@container.command("info", help="Show a container environment. Omit NAME or use default to select Legion's own container.")
+@click.argument("name", required=False)
 @click.pass_context
-def container_info(context: click.Context) -> None:
+def container_info(context: click.Context, name: str | None) -> None:
+    if name is not None:
+        _check_container_name(context, name)
     click.echo("Container info is not available yet.", err=True)
     context.exit(1)
 
@@ -835,7 +850,7 @@ def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> N
 @click.option("--yes", is_flag=True, help="Apply without asking.")
 @click.argument("account_id", required=False, metavar="[ID]")
 @click.option("--remote", metavar="ALIAS", help="Use this SSH alias.")
-@click.option("--container", "container_name", is_flag=False, flag_value="", metavar="[NAME]", help="Use a named container environment or the default.")
+@click.option("--container", "container_name", metavar="NAME", help="Use a named container environment. Pass default to use Legion's own container.")
 @click.option("--source", hidden=True, help="where the plugin installer takes legion from")
 @click.option("--approval", hidden=True, help="Apply a specific preview.")
 @click.option("--provider", type=click.Choice(["foundry"]))
@@ -863,14 +878,20 @@ def account_add(
     standard: bool,
     list_only: bool,
 ) -> None:
+    from legion.core._settings_models import NAME_PATTERN
+
     if remote is not None and container_name is not None:
         click.echo("Choose either --remote or --container.", err=True)
         context.exit(1)
     worker_id = "local"
     if remote is not None:
+        if not re.fullmatch(NAME_PATTERN, remote):
+            click.echo("Use a lowercase SSH alias starting with a letter.", err=True)
+            context.exit(1)
         worker_id = f"ssh:{remote}"
     elif container_name is not None:
-        worker_id = f"container:{container_name}" if container_name else "container"
+        _check_container_name(context, container_name)
+        worker_id = "container" if container_name == "default" else f"container:{container_name}"
     if standard and (aliases or default_model):
         raise click.UsageError("--standard cannot be combined with --alias or --default")
     if worker_id != "local" and (provider is not None or endpoint or deployments or default_model or aliases or standard or list_only or source is not None):

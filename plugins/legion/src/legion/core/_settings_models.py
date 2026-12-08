@@ -142,7 +142,9 @@ _CONTAINER_PATTERN = rf"^container(:{NAME_PATTERN})?$"
 
 def container_name(selector: object) -> str | None:
     if isinstance(selector, str) and selector.startswith("container:"):
-        return selector.removeprefix("container:")
+        name = selector.removeprefix("container:")
+        if re.fullmatch(NAME_PATTERN, name):
+            return name
     return None
 
 
@@ -203,7 +205,9 @@ class Agent(SettingsModel):
             if "guest" in data:
                 message = f"Remove guest from local account {account}."
                 if data["guest"] is not False or parse_worker(worker)[0] != "local":
-                    message = f"Account {account} uses the removed guest setting. Remove the old account record and re-add it with legion account add {tool} {account} --container. Keep its folder."
+                    message = (
+                        f"Account {account} uses the removed guest setting. Remove the old account record and re-add it with legion account add {tool} {account} --container default. Keep its folder."
+                    )
                 raise PydanticCustomError("removed_setting", "{message}", {"message": message})
             missing = parse_worker(worker)[0] != "ssh" and "configDir" not in data
         try:

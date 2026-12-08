@@ -1791,7 +1791,7 @@ def test_explicit_setup_refuses_a_guest_account(lifecycle: Lifecycle) -> None:
     lifecycle.settings.write_text(settings, encoding="utf-8")
     result = lifecycle.invoke("account", "add", "claude", "claude-g", "--source", str(lifecycle.source), "--yes", code=1)
     assert "Account claude-g uses the removed guest setting." in result.output
-    assert "legion account add claude claude-g --container. Keep its folder." in result.output
+    assert "legion account add claude claude-g --container default. Keep its folder." in result.output
     assert lifecycle.settings.read_text(encoding="utf-8") == settings
     assert not folder.exists()
 

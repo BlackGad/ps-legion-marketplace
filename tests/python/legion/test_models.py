@@ -266,6 +266,12 @@ def test_container_selector_is_preserved_without_an_ssh_alias(selector: str, nam
     assert container_name(resolved.selector) == name
 
 
+@pytest.mark.parametrize("selector", ["container:", "container:Bad_Name", "container:-analysis", "ssh:container"])
+def test_container_name_requires_a_valid_container_suffix(selector: str) -> None:
+    assert container_name(selector) is None
+    assert parse_worker(selector)[0] == "ssh"
+
+
 @pytest.mark.parametrize("alias", ["container", "local"])
 def test_old_reserved_alias_binding_requires_qualification(alias: str) -> None:
     data = personalisation([REMOTE_ACCOUNT | {"worker": alias}], [{"id": alias, "identity": IDENTITY}])
@@ -284,7 +290,7 @@ def test_guest_is_rejected_by_presence_with_account_specific_guidance(value: boo
     expected = (
         "Remove guest from local account claude-a."
         if value is False
-        else "Account claude-a uses the removed guest setting. Remove the old account record and re-add it with legion account add claude claude-a --container. Keep its folder."
+        else "Account claude-a uses the removed guest setting. Remove the old account record and re-add it with legion account add claude claude-a --container default. Keep its folder."
     )
     assert issues == [expected]
     assert schema_problems(data) > 0
