@@ -2022,13 +2022,15 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
 
 @pytest.mark.usefixtures("teams_folder")
 def test_claude_launch_explains_teams_is_unavailable_and_starts_console_only(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    scripted_input(monkeypatch, "")
+    terminal_calls = capture_terminal(monkeypatch)
     calls = fake_account(monkeypatch, code=0)
     patch_probe(monkeypatch, lambda *_args, **_kwargs: pytest.fail("Claude launch probed the Teams vault"))
-    assert _overseer.run(repo, home, account="claude-a") == 0
-    assert len(calls) == 1
-    assert calls[0][5] == {}
-    assert "Teams channel main needs a local Codex account" in capsys.readouterr().err
+    assert _overseer.run(repo, home, tool="claude") == 0
+    assert not terminal_calls
+    [(account, _arguments, _home_folder, _cwd, _environment, channels)] = calls
+    assert account == "claude-a"
+    assert channels == {}
+    assert capsys.readouterr().err.splitlines() == ["Teams channel main needs a local Codex account; starting console only"]
 
 
 @pytest.fixture
