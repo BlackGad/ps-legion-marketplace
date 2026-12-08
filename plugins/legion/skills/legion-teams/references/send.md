@@ -2,7 +2,7 @@
 
 Read Teams messages with `legion inbox read --repo <root>`. A message headed `from: teams` came from the verified personal chat.
 
-From the active Codex Guardian in that repository, run `legion teams send --channel <id>` with the connected ID from the hook. Pass the plain UTF-8 message on standard input. In a POSIX shell, use a text pipe.
+From the active Codex Guardian in that repository, run `legion teams send --channel <id>` with the connected ID from the hook. Pipe the plain UTF-8 message on standard input. The command gives a usage error if standard input is a terminal.
 
 ```sh
 printf '%s\n' 'Hello from Codex.' | legion teams send --channel my-teams

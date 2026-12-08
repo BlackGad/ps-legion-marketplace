@@ -616,6 +616,8 @@ def teams_send(context: click.Context, channel: str, target: str | None, guardia
     # Conduct supplies the approved binding and owner for its bounded send.
     if (target is None) != (guardian is None) or target == "" or guardian == "":
         raise click.UsageError("A Teams notice requires both its approved target and Guardian")
+    if sys.stdin.isatty():
+        raise click.UsageError("Pipe the message text to legion teams send on standard input.")
     launch = None
     if guardian is None:
         launch_id = os.environ.get(LAUNCH_ID, "")

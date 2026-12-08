@@ -2415,7 +2415,7 @@ def await_update_result(path: Path, expected: str, deadline: float, *, worker_er
     pytest.fail(message)
 
 
-def fake_update_teams(lifecycle: Lifecycle, repo: Path, fail: bool) -> Path:
+def fake_update_teams(lifecycle: Lifecycle, repo: Path, fail: bool, *, blocker: int | None = None) -> Path:
     message = repo / "teams.json"
     injection = lifecycle.home / "transport/sitecustomize.py"
     with injection.open("a", encoding="utf-8") as stream:
@@ -2453,10 +2453,14 @@ if "legion.cli" in sys.orig_argv or "legion.services.lifecycle._self_update" in 
     _teams.new_app = lambda *_: FakeTeamsApp()
 """
         )
+        if blocker is not None:
+            # Register another live session after the request preflight, when the worker starts.
+            registration = lifecycle.home / f".legion/run/{blocker}.pid"
+            stream.write(f"\nif 'legion.services.lifecycle._self_update' in sys.orig_argv:\n    Path({str(registration)!r}).write_text({str(blocker)!r}, encoding='ascii')\n")
     return message
 
 
-@pytest.mark.parametrize("scenario", ["timeout", "telegram-fails", "missing-command", "invalid-settings", "teams", "teams-fails"])
+@pytest.mark.parametrize("scenario", ["timeout", "telegram-fails", "missing-command", "invalid-settings", "teams", "teams-fails", "teams-running"])
 @pytest.mark.integration
 def test_self_update_reports_relaunch_failure(lifecycle: Lifecycle, self_update_repo: Path, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
     is_teams = scenario.startswith("teams")
@@ -2469,9 +2473,10 @@ def test_self_update_reports_relaunch_failure(lifecycle: Lifecycle, self_update_
     settings["channels"] = [row.model_dump(exclude_none=True)]
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
     fake_update_http(lifecycle, monkeypatch)
+    teams_running = scenario == "teams-running"
     if is_teams:
         write_teams_binding(lifecycle.home, row)
-        message = fake_update_teams(lifecycle, self_update_repo, scenario == "teams-fails")
+        message = fake_update_teams(lifecycle, self_update_repo, scenario == "teams-fails", blocker=os.getpid() if teams_running else None)
     else:
         bot = lifecycle.home / ".legion/channels/telegram/main/.env"
         bot.parent.mkdir(parents=True)
@@ -2499,6 +2504,8 @@ if Path(sys.argv[0]).name == "fake_uv.py" and sys.argv[1:4] == ["uv", "tool", "i
     monkeypatch.setenv("FAKE_RELAUNCH_PROMPT", "1")
     monkeypatch.setenv("LEGION_SELF_UPDATE_TIMEOUT", "10")
     lifecycle.publish_update()
+    result = self_update_repo / ".legion/temp/self-update.log"
+    launch_id = ""
     with subprocess.Popen([sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home)], cwd=self_update_repo, stdin=subprocess.DEVNULL) as launcher:
         try:
             if is_teams:
@@ -2514,11 +2521,23 @@ if Path(sys.argv[0]).name == "fake_uv.py" and sys.argv[1:4] == ["uv", "tool", "i
                     check=False,
                 )
                 assert request.returncode == 0, request.stderr
+            if teams_running:
+                line = await_update_result(result, "Teams fallback skipped because the overseer may still be running.", time.monotonic() + 45)
+                assert "other Legion sessions are running" in line
+                assert launcher.poll() is None
+                assert not message.exists()
+                return
             assert launcher.wait(timeout=45) == 0
         finally:
             if launcher.poll() is None:
-                launcher.terminate()
-    result = self_update_repo / ".legion/temp/self-update.log"
+                if teams_running and launch_id:
+                    _stop_event.stop_marker(lifecycle.home, launch_id).touch()
+                    try:
+                        launcher.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        launcher.terminate()
+                else:
+                    launcher.terminate()
     deadline = time.monotonic() + 55
     outcome = {
         "teams": "Teams fallback sent",
