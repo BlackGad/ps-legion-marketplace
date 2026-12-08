@@ -8,6 +8,7 @@ import pytest
 from cli_runner import run
 
 from legion.core import _plugin
+from legion.core._home import settings_path
 from legion.services import status as status_service
 from legion.services.status import StatusReport, status
 
@@ -100,6 +101,28 @@ def test_cli_reports_the_home_when_run_settings_are_missing(tmp_path: Path) -> N
     assert result.returncode == 1
     assert result.stdout == ""
     assert result.stderr == f'No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.\n'
+
+
+@pytest.mark.integration
+def test_validate_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: Path) -> None:
+    home = tmp_path / "owner"
+    file = settings_path(home)
+    file.parent.mkdir(parents=True)
+    account = {"id": "member-a", "tool": "codex", "configDir": str(home / "profile")}
+    data = {"schemaVersion": 1, "agents": [account], "channels": []}
+    args = [sys.executable, "-m", "legion.cli", "--home", str(home), "validate"]
+
+    file.write_text(json.dumps(data), encoding="utf-8")
+    valid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert valid.returncode == 0, valid.stdout + valid.stderr
+
+    account.pop("configDir")
+    account["worker"] = "ssh:missing"
+    file.write_text(json.dumps(data), encoding="utf-8")
+    invalid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert invalid.returncode == 1
+    assert invalid.stdout.splitlines() == ["agents: account 'member-a' names unknown worker 'missing'"]
+    assert invalid.stderr == ""
 
 
 @pytest.mark.integration

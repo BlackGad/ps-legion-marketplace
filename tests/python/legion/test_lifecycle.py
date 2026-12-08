@@ -41,7 +41,9 @@ from legion.core import _process, _stop_event
 from legion.core._apply import apply
 from legion.core._home import create_guardian
 from legion.core._run import RunResult
-from legion.core._settings_models import Agent
+from settings_fakes import settings_for
+
+from legion.core._settings_models import Agent, Worker
 from legion.services.dispatch import _contained, _journal
 from legion.services.installation import (
     _constraints,
@@ -401,7 +403,9 @@ def test_lifecycle_targets_keep_stock_and_host_accounts_and_skip_guests(lifecycl
         Agent.model_validate({"id": "remote", "tool": tool, "worker": "build-box"}),
     ]
 
-    assert _targets.folders(lifecycle.home, entry, agents) == [(outlander, tool), (managed, tool)]
+    settings = settings_for(*agents)
+    settings.workers = [Worker(id="build-box", identity="a" * 32)]
+    assert _targets.folders(lifecycle.home, entry, settings) == [(outlander, tool), (managed, tool)]
 
 
 @pytest.mark.integration

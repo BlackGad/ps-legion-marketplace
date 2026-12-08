@@ -15,7 +15,8 @@ from legion.core._settings_models import (
     PersonalisationSettings,
     ProjectSettings,
     ToolDescriptor,
-    ssh_alias,
+    UnknownWorkerError,
+    resolve_worker,
 )
 from legion.core._text import decode_text
 
@@ -67,11 +68,13 @@ def _reference_issues(settings: PersonalisationSettings, tools: list[ToolDescrip
             issues.append(f"agents: duplicate id '{agent.id}'")
         if agent.tool not in tool_ids:
             issues.append(f"agents: unknown tool '{agent.tool}'")
-        if (alias := ssh_alias(agent)) is not None:
-            if alias not in worker_ids:
-                issues.append(f"agents: account '{agent.id}' names unknown worker '{alias}'")
-            if agent.tool not in REMOTE_TOOLS:
-                issues.append(f"agents: account '{agent.id}' cannot run on a worker; tool '{agent.tool}' runs on this machine only")
+        try:
+            destination = resolve_worker(settings, agent.worker).kind
+        except UnknownWorkerError as error:
+            issues.append(f"agents: account '{agent.id}' names {error}")
+            destination = "ssh"
+        if destination == "ssh" and agent.tool not in REMOTE_TOOLS:
+            issues.append(f"agents: account '{agent.id}' cannot run on a worker; tool '{agent.tool}' runs on this machine only")
         ids.append(agent.id)
     channel_ids: list[str] = []
     owners: dict[tuple[str, str], str] = {}

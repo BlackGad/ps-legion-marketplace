@@ -45,7 +45,8 @@ from legion.core._settings_models import (
     ToolDescriptor,
     ToolsCatalog,
     REMOTE_TOOLS,
-    placement,
+    UnknownWorkerError,
+    resolve_worker,
 )
 from legion.core._validate import read_text
 from legion.services.accounts import _accounts, _launchers
@@ -144,13 +145,13 @@ def plan(
         changes.source_label = label
     roots: list[Copy] = []
     if intent == "setup":
-        agents = [agent for agent in settings.agents if _targets.is_host_account(agent)]
+        agents = [agent for agent in settings.agents if _targets.is_host_account(settings, agent)]
         pending_plugin = _setup_steps(changes, home, catalog.tools, agents, origin, roots)
         if knowledge is not None:
             line = f"Turn knowledge {'on' if knowledge else 'off'}"
             changes.steps.append(Step(line, "knowledge", file.parent, partial(_set_knowledge, home, catalog, knowledge)))
         enabled = knowledge if knowledge is not None else settings.knowledge_enabled
-        _knowledge_steps(changes, home, catalog.tools, agents, catalog.wiki, enabled, only_changes=finishing)
+        _knowledge_steps(changes, home, catalog.tools, settings, agents, catalog.wiki, enabled, only_changes=finishing)
         uv = _uv_tool.find_uv()
         existing = _uv_tool.installed_version(uv) if uv else None
         expected = _newest(roots)[0] if roots else _uv_tool.plugin_version(PLUGIN_ROOT)
@@ -184,9 +185,9 @@ def _source_label(source: _plugins.Source) -> str:
     return f"{source.location} ({'main' if source.ref == 'main' else 'stable'})"
 
 
-def _update_target(home: Path, entry: CatalogTool, folder: Path, agents: list[Agent]) -> _plugins.UpdateTarget:
+def _update_target(home: Path, entry: CatalogTool, folder: Path, settings: PersonalisationSettings) -> _plugins.UpdateTarget:
     account = next(
-        (agent.id for agent in agents if agent.tool == entry.id and _targets.is_host_account(agent) and same_path(_targets.account_folder(home, agent), folder)),
+        (agent.id for agent in settings.agents if agent.tool == entry.id and _targets.is_host_account(settings, agent) and same_path(_targets.account_folder(home, agent), folder)),
         None,
     )
     name = f"{account} ({folder})" if account else str(folder)
@@ -205,11 +206,11 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
     copies: list[Copy] = []
     plugins_may_change = False
     for entry in catalog.tools:
-        folders = _targets.folders(home, entry, settings.agents)
+        folders = _targets.folders(home, entry, settings)
         if not updating and not any(command for _, command in folders):
             changes.notices.extend((f"skip: {entry.id} (not installed)", entry.install_hint))
         for folder, command in folders:
-            target = _update_target(home, entry, folder, settings.agents) if updating else None
+            target = _update_target(home, entry, folder, settings) if updating else None
             version = (_targets.installed_version(folder, entry) or "not installed") if not updating else None
             line = f"Install legion for {entry.id} in {folder} ({version})" if version is not None else ""
             try:
@@ -248,7 +249,7 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
             else:
                 changes.source_label = (changes.source_label or str(source.location)) + " (no available CLI for this marketplace; the command uses the bundled copy)"
     if updating:
-        _knowledge_steps(changes, home, catalog.tools, settings.agents, catalog.wiki, settings.knowledge_enabled)
+        _knowledge_steps(changes, home, catalog.tools, settings, settings.agents, catalog.wiki, settings.knowledge_enabled)
     _plan_command(changes, home, source, roots, copies, fallback=fallback, plugins_may_change=plugins_may_change)
 
 
@@ -284,9 +285,11 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
 
 
 def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
-    wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if _targets.is_host_account(agent)} if settings.knowledge_enabled else set()
+    wiki_folders = set()
+    if settings.knowledge_enabled:
+        wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if _targets.is_host_account(settings, agent)}
     for entry in catalog.tools:
-        for folder, command in _targets.folders(home, entry, settings.agents):
+        for folder, command in _targets.folders(home, entry, settings):
             with_wiki = (entry.id, _targets.folder_key(folder)) in wiki_folders and not _targets.is_default_folder(home, entry, folder)
             yield entry, folder, command, catalog.wiki if with_wiki else None
 
@@ -458,18 +461,24 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
         with saved_path():
             tool = _accounts.get_tool(tool_id)
             settings = _settings_io.load_or_empty(home)
-            if worker != "local" and tool_id not in REMOTE_TOOLS:
+            try:
+                selected = resolve_worker(settings, worker)
+                destination, alias = selected.kind, selected.alias
+            except UnknownWorkerError as error:
+                # Add can enroll an SSH worker as part of its approved plan.
+                destination, alias = "ssh", error.alias
+            if destination != "local" and tool_id not in REMOTE_TOOLS:
                 raise LifecycleError(f"{tool_id.capitalize()} runs on this machine only for now.")
-            if worker not in ("local", "container"):
+            if alias is not None:
                 click.echo(f"Checking SSH worker {worker}...")
-                account = _accounts.remote_add_plan(home, tool, account, worker, changes, binding)
+                account = _accounts.remote_add_plan(home, settings, tool, account, alias, changes, binding)
             else:
                 account = account or _accounts.next_id(home, settings, tool_id)
                 retry = f"{legion} add {tool_id} --id {account} --worker {worker}{options}"
-                agent = _accounts.profile_request(home, settings, tool_id, account, "container" if worker == "container" else None)
+                agent = _accounts.profile_request(home, settings, tool_id, account, "container" if destination == "container" else None)
                 binding.append(agent.model_dump_json())
                 _profile_add_steps(changes, home, settings, tool, agent, source)
-            if worker not in ("local", "container"):
+            if alias is not None:
                 retry = f"{legion} add {tool_id} --id {account} --worker {worker}"
             if changes.summary and changes.summary.startswith("Sign in: legion "):
                 changes.summary = changes.summary.replace("Sign in: legion ", f"Sign in: {legion} ", 1)
@@ -514,7 +523,7 @@ def _provision_container(prerequisites: list[_container.Prerequisite], _say: Say
 def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:
     account = agent.id
     existing = next((row for row in settings.agents if row.id == account), None)
-    is_container = placement(agent) == "container"
+    is_container = resolve_worker(settings, agent.worker).kind == "container"
     folder = _targets.account_folder(home, agent)
     where = "in a local container" if is_container else "on this machine"
     changes.notices.append(f"Add {tool.id.capitalize()} account {account} {where}.")
@@ -526,7 +535,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         return "created" if existing is None else "ready"
 
     if is_container:
-        container_folder(home, agent, settings.agents)
+        container_folder(home, agent, settings)
         prerequisites = _container.container_prerequisites()
         _container.check_profile_access(folder)
         changes.summary = f"Sign in: legion worker signin container --account {account}"
@@ -558,7 +567,8 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         entry = catalog_tool(catalog, tool.id)
         changes.summary = f"Sign in: {_accounts.login_command(tool, folder, agent.command, home)}"
         if _targets.is_default_folder(home, entry, folder) or any(
-            other.id != account and placement(other) != "ssh" and same_path(resolve_directory(folder), resolve_directory(_targets.account_folder(home, other))) for other in settings.agents
+            other.id != account and resolve_worker(settings, other.worker).kind != "ssh" and same_path(resolve_directory(folder), resolve_directory(_targets.account_folder(home, other)))
+            for other in settings.agents
         ):
             raise LifecycleError(f"account {account} shares {folder}; choose an account with a dedicated folder.")
         prepare = None
@@ -571,7 +581,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
             action = f"Create account folder {folder}" + (f" and {record}" if existing is None else "") + "."
             prepare = Step(action, account, folder, partial(record_account, prepare_local))
         changes.steps.extend(_profile_steps(home, agent, entry, origin, [], offer_install=True, needs_plugin=_profile_plugin_copy(home, agent, entry) is None, prepare=prepare))
-        _knowledge_steps(changes, home, catalog.tools, [agent], catalog.wiki, settings.knowledge_enabled, only_changes=True, include_hub=False)
+        _knowledge_steps(changes, home, catalog.tools, settings, [agent], catalog.wiki, settings.knowledge_enabled, only_changes=True, include_hub=False)
 
     if not changes.steps:
         changes.notices.append(f"skip: account {account} (already done)")
@@ -836,7 +846,16 @@ def _initialize_hub(home: Path, updating: bool, say: Say) -> str:
 
 
 def _knowledge_steps(
-    changes: Plan, home: Path, entries: list[CatalogTool], agents: list[Agent], pin: PluginPin | None, enabled: bool | None, *, only_changes: bool = False, include_hub: bool = True
+    changes: Plan,
+    home: Path,
+    entries: list[CatalogTool],
+    settings: PersonalisationSettings,
+    agents: list[Agent],
+    pin: PluginPin | None,
+    enabled: bool | None,
+    *,
+    only_changes: bool = False,
+    include_hub: bool = True,
 ) -> None:
     if not enabled or pin is None:
         return
@@ -855,7 +874,7 @@ def _knowledge_steps(
 
     by_tool = {entry.id: entry for entry in entries}
     seen: set[tuple[str, str]] = set()
-    for agent in (agent for agent in agents if _targets.is_host_account(agent)):
+    for agent in (agent for agent in agents if _targets.is_host_account(settings, agent)):
         entry = by_tool.get(agent.tool)
         if entry is None:
             if updating:
@@ -868,7 +887,7 @@ def _knowledge_steps(
         key = agent.tool, _targets.folder_key(folder)
         if key not in seen and not _targets.is_default_folder(home, entry, folder):
             seen.add(key)
-            update_target = _plugins.UpdateTarget(_update_target(home, entry, folder, agents).tool, f"{agent.id} knowledge in {folder}", click.echo) if updating else None
+            update_target = _plugins.UpdateTarget(_update_target(home, entry, folder, settings).tool, f"{agent.id} knowledge in {folder}", click.echo) if updating else None
             prepared = None
             if update_target:
                 prepared = _plan_wiki_update(changes, home, agent, entry, folder, pin, update_target)

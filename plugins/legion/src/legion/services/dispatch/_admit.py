@@ -43,8 +43,8 @@ from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
     Placement,
-    placement,
-    ssh_alias,
+    ResolvedWorker,
+    resolve_worker,
     ssh_selector,
 )
 from legion.services import workers
@@ -148,16 +148,21 @@ def selected_account(home: Path, id: str) -> Agent | None:
     return next((agent for agent in _settings_io.load(home).agents if agent.id == id), None)
 
 
+def account_and_worker(home: Path, id: str) -> tuple[Agent, ResolvedWorker] | None:
+    settings = _settings_io.load(home)
+    agent = next((agent for agent in settings.agents if agent.id == id), None)
+    return (agent, resolve_worker(settings, agent.worker)) if agent is not None else None
+
+
 def _account_folder(home: Path, agent: Agent) -> Path:
     return _home.resolve_directory(_home.home_path(agent.config_dir, home))
 
 
-def fingerprint(home: Path, agent: Agent) -> list[str | None]:
-    if placement(agent) == "ssh":
-        try:
-            return [agent.tool, None, workers.binding(home, agent)]
-        except StopIteration:
-            raise _RefusalError("the account changed during admission; dispatch again") from None
+def fingerprint(home: Path, agent: Agent, worker: ResolvedWorker | None = None) -> list[str | None]:
+    if worker is None:
+        worker = resolve_worker(_settings_io.load_unchecked(home), agent.worker)
+    if worker.identity is not None:
+        return [agent.tool, None, workers.binding(worker.identity, agent)]
     folder = _account_folder(home, agent)
     provider = hashlib.sha256(agent.provider.model_dump_json().encode("utf-8")).hexdigest() if agent.provider else None
     return [agent.tool, provider, os.path.normcase(str(folder))]
@@ -330,15 +335,15 @@ def recorded_placement(launch: Mapping[str, object]) -> Placement:
     return "container" if launch.get("security") == "contained" else "local"
 
 
-def matches_launch_account(launch: Mapping[str, object], agent: Agent, bound_account: list[str | None]) -> bool:
-    return recorded_placement(launch) == placement(agent) and launch.get("worker") == ssh_alias(agent) and launch.get("fingerprint") == bound_account
+def matches_launch_account(launch: Mapping[str, object], worker: ResolvedWorker, bound_account: list[str | None]) -> bool:
+    return recorded_placement(launch) == worker.kind and launch.get("worker") == worker.alias and launch.get("fingerprint") == bound_account
 
 
 def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
     previous = json.loads(row["request"])
     launch = json.loads(row["launch"])
-    agent = selected_account(home, request.account)
-    if agent is None or not matches_launch_account(launch, agent, fingerprint(home, agent)) or launch.get("attachment_identity") != _attachments.identity(request.attachments):
+    selected = account_and_worker(home, request.account)
+    if selected is None or not matches_launch_account(launch, selected[1], fingerprint(home, *selected)) or launch.get("attachment_identity") != _attachments.identity(request.attachments):
         raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     previous["commit"] = launch.get("requested_commit", launch.get("commit"))
     previous["resume"] = launch.get("resume")
@@ -404,10 +409,10 @@ def _spawn(home: Path, request: Request, *, stdout: Path | None, log: Path) -> i
 def guest_account(home: Path, agent: Agent, repo: Path, worktree: Path) -> Path:
     _, common, _ = _git_dirs(repo)
     _, worktree_common, git_dir = _git_dirs(worktree)
-    return _security.guest_folder(home, agent, _settings_io.load(home).agents, (repo, worktree, common, worktree_common, git_dir))
+    return _security.guest_folder(home, agent, _settings_io.load(home), (repo, worktree, common, worktree_common, git_dir))
 
 
-def _check_resume(home: Path, request: Request, session: str | None, agent: Agent, bound_account: list[str | None]) -> None:
+def _check_resume(home: Path, request: Request, session: str | None, worker: ResolvedWorker, bound_account: list[str | None]) -> None:
     if not request.resume:
         return
     prior = _journal.get(home, request.resume)
@@ -418,7 +423,7 @@ def _check_resume(home: Path, request: Request, session: str | None, agent: Agen
         or not valid_session_id(session)
         or prior["session_id"] != session
         or prior["worktree_key"] != os.path.normcase(str(request.worktree))
-        or not matches_launch_account(previous, agent, bound_account)
+        or not matches_launch_account(previous, worker, bound_account)
         or json.loads(prior["request"])["account"] != request.account
     ):
         raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account, worker and worktree")
@@ -428,6 +433,7 @@ def _reserve_and_spawn(
     home: Path,
     request: Request,
     agent: Agent,
+    worker: ResolvedWorker,
     plan: _Plan,
     session: str | None,
     launch_id: str,
@@ -440,7 +446,7 @@ def _reserve_and_spawn(
 ) -> Receipt:
     key = os.path.normcase(str(request.worktree))
     commit = _check_worktree(home, request, key, contained=container is not None)
-    destination = placement(agent)
+    destination = worker.kind
     folder = None
     if container is not None:
         folder = guest_account(home, agent, request.repo, request.worktree)
@@ -454,7 +460,7 @@ def _reserve_and_spawn(
             raise _RefusalError(_home.link_refusal(directory))
         if directory.exists():
             raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
-    _check_resume(home, request, session, agent, bound_account)
+    _check_resume(home, request, session, worker, bound_account)
     report, stdout, log, fallback, streams = _outputs(home, request, plan, layout, destination)
     captured = _target_git.capture(request.worktree, review_commit=commit)
     commit = captured.commit
@@ -498,9 +504,7 @@ def _reserve_and_spawn(
     launch.update(snapshot.metadata)
     # Bind the final decision and reservation against concurrent settings writes.
     with _settings_io.writer(home):
-        if selected_account(home, request.account) != agent or fingerprint(home, agent) != bound_account:
-            raise _RefusalError("the account changed during admission; dispatch again")
-        if remote is not None and workers.worker_identity(home, agent) != remote.identity:
+        if account_and_worker(home, request.account) != (agent, worker) or fingerprint(home, agent, worker) != bound_account:
             raise _RefusalError("the account changed during admission; dispatch again")
         if container is not None and (folder is None or not _home.same_path(guest_account(home, agent, request.repo, request.worktree), folder)):
             raise _RefusalError("the account folder changed during admission; dispatch again")
@@ -622,13 +626,7 @@ def _remote_reply(worker: str, verb: str, *operands: str, deadline: float) -> di
     return data
 
 
-def _preflight_remote(home: Path, agent: Agent, token: str) -> _RemoteRun:
-    worker = ssh_alias(agent)
-    assert worker is not None
-    try:
-        identity = workers.worker_identity(home, agent)
-    except StopIteration:
-        raise _RefusalError("the account changed during admission; dispatch again") from None
+def _preflight_remote(agent: Agent, worker: str, identity: str, token: str) -> _RemoteRun:
     deadline = time.monotonic() + REMOTE_ADMISSION_SECONDS
     hello = _remote_reply(worker, "hello", deadline=deadline)
     if hello.get("identity") != identity:
@@ -665,7 +663,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         request = _normalize(request)
         preflight_error: Exception | None = None
         plan, agent, session = None, None, None
-        bound_account = None
+        bound_account = worker = None
         container = None
         # A repeat checks the project and recorded account binding without contacting a worker.
         _security.project_settings(request.repo)
@@ -677,14 +675,15 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
         with ExitStack() as staged:
             try:
-                agent = selected_account(home, request.account)
-                if agent is None:
+                selected = account_and_worker(home, request.account)
+                if selected is None:
                     raise _RefusalError(f"unknown account '{request.account}'")
-                bound_account = fingerprint(home, agent)
+                agent, worker = selected
+                bound_account = fingerprint(home, agent, worker)
                 if request.resume and (prior := _journal.get(home, request.resume)):
                     session = prior["session_id"]
-                destination = placement(agent)
-                _check_resume(home, request, session, agent, bound_account)
+                destination = worker.kind
+                _check_resume(home, request, session, worker, bound_account)
                 if destination == "container":
                     layout = GuestPaths(token).layout
                 else:
@@ -692,10 +691,12 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                     _require_active_dispatch(home, request.repo, codex_thread)
                     _check_worktree_identity(request)
                     if destination == "ssh":
-                        remote = _preflight_remote(home, agent, token)
+                        assert worker.alias is not None
+                        assert worker.identity is not None
+                        remote = _preflight_remote(agent, worker.alias, worker.identity, token)
                         layout = remote.layout
                     else:
-                        target(agent, get_tool(agent.tool), home)
+                        target(agent, get_tool(agent.tool), home, worker=worker)
                         layout = run_layout(_exchange.local_run_base(home), token)
                 plan = _plan(agent, request, session, layout)
                 if destination == "container":
@@ -724,19 +725,21 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                     raise preflight_error
                 assert plan is not None
                 assert agent is not None
+                assert worker is not None
                 assert bound_account is not None
                 assert snapshot is not None
                 assert layout is not None
                 _require_repository(request.repo)
                 with _lease.guard(request.repo):
                     _require_active_dispatch(home, request.repo, codex_thread)
-                    if placement(agent) == "local":
-                        target(agent, get_tool(agent.tool), home)
+                    if worker.kind == "local":
+                        target(agent, get_tool(agent.tool), home, worker=worker)
                     launch = read_guardian_launch(home, launch_id)
                     return request, _reserve_and_spawn(
                         home,
                         request,
                         agent,
+                        worker,
                         plan,
                         session,
                         launch_id,

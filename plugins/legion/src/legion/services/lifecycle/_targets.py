@@ -16,10 +16,12 @@ from legion.core._home import (
 from legion.core._settings_models import (
     Agent,
     CatalogTool,
+    PersonalisationSettings,
     PluginManifest,
     PluginPin,
     ToolDescriptor,
-    placement,
+    UnknownWorkerError,
+    resolve_worker,
 )
 from legion.core._validate import read_text
 from legion.services.accounts._launchers import registered_command
@@ -30,8 +32,12 @@ LEGION_PLUGIN = f"legion@{LEGION_MARKETPLACE}"
 
 
 # Host setup and update maintain local accounts.
-def is_host_account(agent: Agent) -> bool:
-    return placement(agent) == "local"
+def is_host_account(settings: PersonalisationSettings, agent: Agent) -> bool:
+    try:
+        return resolve_worker(settings, agent.worker).kind == "local"
+    except UnknownWorkerError:
+        # Lifecycle can inspect settings that still contain an unenrolled SSH account.
+        return False
 
 
 def account_folder(home: Path, agent: Agent) -> Path:
@@ -59,8 +65,8 @@ def outlander(home: Path, tool: CatalogTool | ToolDescriptor) -> tuple[Path, str
     return (folder, tool.command) if folder is not None and shutil.which(tool.command) else None
 
 
-def folders(home: Path, tool: CatalogTool, agents: list[Agent]) -> list[tuple[Path, str | None]]:
-    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in agents if agent.tool == tool.id and is_host_account(agent)]
+def folders(home: Path, tool: CatalogTool, settings: PersonalisationSettings) -> list[tuple[Path, str | None]]:
+    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in settings.agents if agent.tool == tool.id and is_host_account(settings, agent)]
     targets: dict[str, tuple[Path, str | None]] = {}
     stock = outlander(home, tool)
     for folder, command in ([stock] if stock else []) + accounts:

@@ -13,8 +13,9 @@ from legion.core._run import display_command
 from legion.core._settings_models import (
     PersonalisationSettings,
     Worker,
-    placement,
-    ssh_alias,
+    UnknownWorkerError,
+    parse_worker,
+    resolve_worker,
     ssh_selector,
 )
 from legion.services.workers import (
@@ -92,15 +93,11 @@ def ask_json(worker: str, verb: str, *operands: str) -> dict[str, object]:
     return answer
 
 
-def recorded(settings: PersonalisationSettings, worker: str) -> Worker | None:
-    return next((entry for entry in settings.workers or [] if entry.id == worker), None)
-
-
-def require_recorded(settings: PersonalisationSettings, worker: str) -> Worker:
-    entry = recorded(settings, worker)
-    if entry is None:
-        raise WorkerError(f"unknown worker '{worker}'; run legion worker setup {ssh_selector(worker)} first.")
-    return entry
+def enrolled_identity(settings: PersonalisationSettings, alias: str) -> str | None:
+    try:
+        return resolve_worker(settings, ssh_selector(alias)).identity
+    except UnknownWorkerError:
+        return None
 
 
 def enroll(worker: str, expected: str | None) -> str:
@@ -124,8 +121,8 @@ def check_identity(settings: PersonalisationSettings, worker: str) -> str | None
     if hello.get("os") not in SYSTEMS:
         raise WorkerError(_REFUSALS["this worker operating system is not supported"].format(w=worker))
     identity = hello.get("identity")
-    entry = recorded(settings, worker)
-    if entry is not None and entry.identity != identity:
+    expected = enrolled_identity(settings, worker)
+    if expected is not None and expected != identity:
         raise WorkerError(DIFFERENT_MACHINE.format(w=worker, selector=ssh_selector(worker)))
     if identity is None:
         return None
@@ -135,35 +132,37 @@ def check_identity(settings: PersonalisationSettings, worker: str) -> str | None
 
 
 def setup(home: Path, worker: str, yes: bool) -> list[str]:
-    worker = worker.removeprefix("ssh:")
+    _, alias = parse_worker(worker)
+    worker = alias if alias is not None else worker
     settings = _settings_io.load_or_empty(home)
     identity = check_identity(settings, worker)
-    if recorded(settings, worker) is not None:
+    if enrolled_identity(settings, worker) is not None:
         return [f"skip: worker {worker} (already done)"]
     if not yes:
         return [f"enroll worker {worker}", f"record worker {worker}", "Nothing changed. Run again with --yes to apply."]
     identity = enroll(worker, identity)
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
-        entry = recorded(settings, worker)
+        entry = enrolled_identity(settings, worker)
         if entry is None:
             settings.workers = [*(settings.workers or []), Worker(id=worker, identity=identity)]
             _settings_io.save_locked(home, settings)
-        elif entry.identity != identity:
+        elif entry != identity:
             raise WorkerError(DIFFERENT_MACHINE.format(w=worker, selector=ssh_selector(worker)))
     return [f"enrolled: worker {worker}", f"wrote: worker {worker} in the settings"]
 
 
 def remove(home: Path, worker: str) -> list[str]:
-    worker = worker.removeprefix("ssh:")
+    _, alias = parse_worker(worker)
+    worker = alias if alias is not None else worker
     # Nothing changes on the worker. Its accounts go first, so no run is left without its record.
     if not _home.settings_path(home).is_file():
         return [f"skip: worker {worker} (already done)"]
     with _settings_io.writer(home):
         settings = _settings_io.load(home)
-        if recorded(settings, worker) is None:
+        if enrolled_identity(settings, worker) is None:
             return [f"skip: worker {worker} (already done)"]
-        holding = [agent.id for agent in settings.agents if ssh_alias(agent) == worker]
+        holding = [agent.id for agent in settings.agents if resolve_worker(settings, agent.worker).alias == worker]
         if holding:
             raise WorkerError(f"worker {worker} still has accounts: {', '.join(holding)}; remove them first.")
         settings.workers = [entry for entry in settings.workers or [] if entry.id != worker] or None
@@ -183,20 +182,20 @@ def signin(home: Path, worker: str, account: str) -> int:
     agent = next((candidate for candidate in settings.agents if candidate.id == account), None)
     if agent is None:
         raise WorkerError(f"unknown account '{account}'")
-    if placement(agent) == "local":
+    binding = resolve_worker(settings, agent.worker)
+    if binding.kind == "local":
         raise WorkerError(f"account {account} runs on this machine; sign in with the tool's own login.")
-    alias = ssh_alias(agent)
-    if alias is None:
+    alias, identity = binding.alias, binding.identity
+    if alias is None or identity is None:
         raise WorkerError(f"account {account} runs in a local container.")
-    requested = worker.removeprefix("ssh:")
-    if requested != alias or worker not in (ssh_selector(alias), f"ssh:{alias}"):
+    _, requested = parse_worker(worker)
+    if requested != alias:
         raise WorkerError(f"account {account} runs on worker {agent.worker}, not {worker}.")
-    entry = require_recorded(settings, requested)
     # The identity is checked here and again by the worker's own verb, before the account's program opens.
-    state = ask_json(alias, "account", entry.identity, account)
+    state = ask_json(alias, "account", identity, account)
     if state.get("state") != "ok" or state.get("tool") != agent.tool:
         raise WorkerError(f"account {account} on {worker} is not ready; run legion add {agent.tool} --id {account} --worker {worker}.")
-    call = connect(alias, "signin", PROTOCOL, entry.identity, account, interactive=True)
+    call = connect(alias, "signin", PROTOCOL, identity, account, interactive=True)
     code = subprocess.run(call.command, env=call.environment, check=False).returncode
     if code:
         print(f"Retry: {signin_command(home, ssh_selector(alias), account)}")

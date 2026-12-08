@@ -19,7 +19,7 @@ from legion.core import _home, _plugin
 from legion.core._plugin import DEFAULT_SOURCE
 
 if TYPE_CHECKING:
-    from legion.core._settings_models import Agent
+    from legion.core._settings_models import Agent, ResolvedWorker
     from legion.services.limits.limit_probes import Measurement
 
 
@@ -388,12 +388,12 @@ def limits(context: click.Context, accounts: tuple[str, ...], as_json: bool) -> 
         click.echo(line)
 
 
-def _probe_worker_account(identity: str, agent: "Agent", deadline: float) -> "Measurement":
+def _probe_worker_account(worker: "ResolvedWorker", agent: "Agent", deadline: float) -> "Measurement":
     from legion.services.dispatch._remote_run import probe_account
 
-    assert agent.worker is not None
+    assert worker.identity is not None
     with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
-        return probe_account(agent.worker, identity, agent, Path(folder), deadline)
+        return probe_account(worker.selector, worker.identity, agent, Path(folder), deadline)
 
 
 def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], as_json: bool) -> None:
