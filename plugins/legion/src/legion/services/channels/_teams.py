@@ -9,8 +9,10 @@ import re
 import stat
 import subprocess
 import sys
+import threading
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
+from concurrent.futures import Future
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -45,6 +47,7 @@ from legion.services.channels import _bridge
 VAULT_CHECK_TIMEOUT = 10
 SEND_TIMEOUT = 10
 MISSING_EXTRA = "Teams dependencies are missing; run legion setup --teams"
+_VAULT_TIMEOUT = "Teams vault check for client secret timed out; check the OS vault and try again"
 _BINDING_FILE = "binding.json"
 _VAULT_ACCOUNT = "client-secret"
 _HEALTH_FILE = "health.json"
@@ -219,6 +222,23 @@ def read_secret(home: Path, channel_id: str) -> str:
     return secret
 
 
+def _read_send_secret(home: Path, channel_id: str) -> str:
+    result: Future[str] = Future()
+
+    def read() -> None:
+        try:
+            result.set_result(read_secret(home, channel_id))
+        except Exception as error:
+            result.set_exception(error)
+
+    # An OS vault call can block. The sender and interpreter can exit while the vault is busy.
+    threading.Thread(target=read, daemon=True).start()
+    try:
+        return result.result(timeout=VAULT_CHECK_TIMEOUT)
+    except TimeoutError:
+        raise TeamsError(_VAULT_TIMEOUT, CheckCode.UNAVAILABLE_VAULT) from None
+
+
 def delete_secret(home: Path, channel_id: str) -> None:
     service = _service(home, channel_id)
     with _vault("delete") as vault:
@@ -269,7 +289,7 @@ def vault_ready(home: Path, channel: Channel) -> None:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        raise TeamsError("Teams vault check for client secret timed out; check the OS vault and try again", CheckCode.UNAVAILABLE_VAULT) from None
+        raise TeamsError(_VAULT_TIMEOUT, CheckCode.UNAVAILABLE_VAULT) from None
     except OSError:
         raise TeamsError("Teams vault check for client secret could not start; run legion setup --teams", CheckCode.UNAVAILABLE_VAULT) from None
     if result.returncode != CheckCode.READY:
@@ -304,21 +324,12 @@ def health(home: Path, channel_id: str, launch_id: str) -> HealthState:
         claims = [pid for path in _receiver_pid_files(home, channel_id).values() if (pid := _bridge.live_pid_file(path, home)) is not None]
         if not claims:
             return "stopped"
-        path = folder(home, channel_id) / _HEALTH_FILE
-        if not _home.owner_path_safe(path, home):
-            return "stale"
-        if not stat.S_ISREG(path.stat().st_mode):
-            return "stale"
-        with path.open("rb") as stream:
-            data = stream.read(1025)
-        if len(data) > 1024:
-            return "stale"
-        record = json.loads(data)
+        record = _read_health(folder(home, channel_id) / _HEALTH_FILE, home)
     except FileNotFoundError:
         return "starting"
     except (_bridge.ClaimError, TeamsError, OSError, ValueError):
         return "stale"
-    if len(claims) != 1 or not isinstance(record, dict) or record.get("pid") != claims[0] or record.get("launch") != launch_id:
+    if len(claims) != 1 or record is None or record.get("pid") != claims[0] or record.get("launch") != launch_id:
         return "stale"
     state = record.get("state")
     if state == "ready":
@@ -326,6 +337,25 @@ def health(home: Path, channel_id: str, launch_id: str) -> HealthState:
     if state == "disconnected":
         return "disconnected"
     return "stale"
+
+
+def _read_health(path: Path, home: Path) -> dict[str, object] | None:
+    if not _home.owner_path_safe(path, home) or not stat.S_ISREG(path.stat().st_mode):
+        raise OSError
+    with path.open("rb") as stream:
+        data = stream.read(1025)
+    if len(data) > 1024:
+        raise ValueError
+    record = json.loads(data)
+    return record if isinstance(record, dict) else None
+
+
+def _remove_health(path: Path, home: Path, launch_id: str) -> None:
+    # The caller still holds the PID claim lock.
+    with suppress(OSError, ValueError):
+        record = _read_health(path, home)
+        if record is not None and record.get("pid") == os.getpid() and record.get("launch") == launch_id:
+            path.unlink()
 
 
 def _write_health(path: Path, home: Path, launch_id: str, state: Literal["ready", "disconnected"]) -> None:
@@ -425,17 +455,20 @@ def _quiet_sdk() -> Iterator[None]:
     prefixes = tuple(f"{name}." for name in names)
     children = [name for name in list(logging.Logger.manager.loggerDict) if name.startswith(prefixes)]
     loggers = [logging.getLogger(name) for name in (*names, *children)]
-    levels = [logger.level for logger in loggers]
+    previous = [(logger.level, logger.disabled) for logger in loggers]
     try:
         for logger in loggers:
+            # The SDK's HTTP client resets httpx2's level when it constructs a client.
+            logger.disabled = True
             logger.setLevel(logging.CRITICAL + 1)
         yield
     finally:
-        for logger, level in zip(loggers, levels, strict=True):
+        for logger, (level, disabled) in zip(loggers, previous, strict=True):
             logger.setLevel(level)
+            logger.disabled = disabled
 
 
-def _new_app(binding: TeamsBinding, secret: str) -> tuple[Any, Any]:
+def _new_app(binding: TeamsBinding, secret: str) -> Any:
     previous = os.environ.get("PYTHON_DOTENV_DISABLED")
     os.environ["PYTHON_DOTENV_DISABLED"] = "1"
     try:
@@ -448,17 +481,13 @@ def _new_app(binding: TeamsBinding, secret: str) -> tuple[Any, Any]:
             os.environ.pop("PYTHON_DOTENV_DISABLED", None)
         else:
             os.environ["PYTHON_DOTENV_DISABLED"] = previous
-    options = sdk.SocketModeOptions()
-    return (
-        sdk.App(
-            client_id=binding.client_id,
-            client_secret=secret,
-            tenant_id=binding.tenant_id,
-            cloud=cloud.PUBLIC,
-            service_url=_SERVICE_URL,
-            socket_mode=options,
-        ),
-        options,
+    return sdk.App(
+        client_id=binding.client_id,
+        client_secret=secret,
+        tenant_id=binding.tenant_id,
+        cloud=cloud.PUBLIC,
+        service_url=_SERVICE_URL,
+        socket_mode=sdk.SocketModeOptions(),
     )
 
 
@@ -473,52 +502,60 @@ async def _send_confirmed(app: Any, binding: TeamsBinding, text: Any) -> None:
 
 
 def _track_health(
-    events: Any,
-    geos: set[str],
+    socket_mode: Any,
     require_claim: Callable[[], None],
     write_health: Callable[[Literal["ready", "disconnected"]], None],
 ) -> None:
-    online: set[str] = set()
     state: Literal["ready", "disconnected"] | None = None
 
-    def change_health(event: Any, *, connected: bool) -> None:
+    def change_health(_event: Any) -> None:
         nonlocal state
-        if event.geo not in geos:
+        try:
+            require_claim()
+        except TeamsError:
             return
-        if connected:
-            online.add(event.geo)
-        else:
-            online.discard(event.geo)
-        if connected and online != geos:
-            return
-        current = "ready" if connected else "disconnected"
-        if state != current:
+        current = socket_mode.status
+        if current in ("ready", "disconnected") and state != current:
             try:
-                require_claim()
                 write_health(current)
-            except TeamsError:
-                return
             except OSError:
                 print("Teams receiver health could not write status", file=sys.stderr)
             else:
                 state = current
 
-    events.on("ready", lambda event: change_health(event, connected=True))
-    events.on("disconnected", lambda event: change_health(event, connected=False))
-    events.on("reconnected", lambda event: change_health(event, connected=True))
+    for name in ("ready", "disconnected", "reconnected"):
+        socket_mode.events.on(name, change_health)
 
 
-async def _receive(app: Any, binding: TeamsBinding, on_text: OnText, require_claim: Callable[[], None]) -> None:
+async def _receive(
+    app: Any,
+    binding: TeamsBinding,
+    on_text: OnText,
+    require_claim: Callable[[], None],
+    write_health: Callable[[Literal["ready", "disconnected"]], None],
+) -> None:
     recent: set[str] = set()
     order: deque[str] = deque()
+    refusal: TeamsError | None = None
 
-    async def on_message(context: Any) -> None:
-        message = personal_message(context.activity, binding.tenant_id, sender_id=binding.sender_id, conversation_id=binding.conversation_id)
-        if message is None or message.activity_id in recent:
-            return
+    def require_active() -> None:
+        nonlocal refusal
+        if refusal is not None:
+            raise refusal
         try:
             require_claim()
+        except TeamsError as error:
+            refusal = error
+            start.cancel()
+            raise
+
+    async def on_message(context: Any) -> None:
+        try:
+            require_active()
         except TeamsError:
+            return
+        message = personal_message(context.activity, binding.tenant_id, sender_id=binding.sender_id, conversation_id=binding.conversation_id)
+        if message is None or message.activity_id in recent:
             return
         if len(order) == _RECENT_ACTIVITIES:
             recent.remove(order.popleft())
@@ -526,7 +563,7 @@ async def _receive(app: Any, binding: TeamsBinding, on_text: OnText, require_cla
         recent.add(message.activity_id)
 
         async def reply(text: str) -> None:
-            require_claim()
+            require_active()
             if not text.strip():
                 raise TeamsError("Teams reply requires message text")
             # Quote the accepted activity without letting its URL or thread metadata route the reply.
@@ -541,13 +578,20 @@ async def _receive(app: Any, binding: TeamsBinding, on_text: OnText, require_cla
         if result is not None:
             await result
 
+    _track_health(app.socket_mode, require_active, write_health)
     app.on_message(on_message)
+    # Socket Mode dials out and ignores the port. Supplying it bypasses the SDK's PORT fallback.
+    start = asyncio.create_task(app.start(port=3978))
     try:
-        # Socket Mode dials out and ignores the port. Supplying it bypasses the SDK's PORT fallback.
-        await app.start(port=3978)
+        await start
+    except asyncio.CancelledError:
+        if refusal is None:
+            raise
     finally:
         with suppress(Exception):
             await app.stop()
+    if refusal is not None:
+        raise refusal
 
 
 # Run a socket only for the live owner of the channel.
@@ -590,13 +634,12 @@ async def run(channel: str, repo: Path, launch_id: str, on_text: OnText, *, tool
         stage, failed = "socket delivery", 1
         with _quiet_sdk():
             try:
-                app, options = _new_app(binding, secret)
+                app = _new_app(binding, secret)
             finally:
                 del secret
             require_claim()
             path = pid_file.parent / _HEALTH_FILE
-            _track_health(app.socket_mode.events, set(options.geos), require_claim, lambda state: _write_health(path, root, launch_id, state))
-            await _receive(app, binding, on_text, require_claim)
+            await _receive(app, binding, on_text, require_claim, lambda state: _write_health(path, root, launch_id, state))
         return _bridge.STOPPED
     except TeamsError as error:
         print(error, file=sys.stderr)
@@ -606,15 +649,16 @@ async def run(channel: str, repo: Path, launch_id: str, on_text: OnText, *, tool
         return failed
     finally:
         if pid_file is not None:
-            _bridge.release_pid_file(pid_file, os.getpid(), root)
+            path = pid_file.parent / _HEALTH_FILE
+            _bridge.release_pid_file(pid_file, os.getpid(), root, before_release=lambda: _remove_health(path, root, launch_id))
 
 
 async def _send(home: Path, channel: str, target: str, text: str, guardian: str | None) -> None:
     row, binding = _registered_binding(home, channel, target=target, guardian=guardian)
-    secret = read_secret(home, channel)
+    secret = _read_send_secret(home, channel)
     with _quiet_sdk():
         try:
-            app, _ = _new_app(binding, secret)
+            app = _new_app(binding, secret)
         finally:
             del secret
         async with asyncio.timeout(SEND_TIMEOUT):

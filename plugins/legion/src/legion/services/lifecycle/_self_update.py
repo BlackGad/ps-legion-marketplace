@@ -274,7 +274,7 @@ def _report_failure(home: Path, repo: Path, channels: list[str], guardian: str, 
         for channel in failure_recipients(settings.channels, channels, guardian):
             if channel.kind == "teams":
                 label = "Teams"
-                sent = _teams.send(channel.id, channel.target, line, home=home, guardian=guardian, quiet=True) == 0
+                sent = _teams.send(channel.id, channel.target, line, home=home, guardian=guardian) == 0
             else:
                 label = "Telegram"
                 try:
