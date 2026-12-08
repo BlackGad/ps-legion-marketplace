@@ -58,6 +58,17 @@ def check_toolchain_lock_location(home: Path, *roots: Path) -> None:
             raise SecurityError(f"The toolchain lock directory overlaps container account '{agent.id}'; use separate folders.")
 
 
+def check_container_lock_location(home: Path, *roots: Path) -> None:
+    store = _home.resolve_directory(_home.container_locks(home))
+    refusal = "The container approval folder must be private and outside exposed folders."
+    if any(_overlap(store, _home.resolve_directory(root)) for root in roots):
+        raise SecurityError(refusal)
+    settings = _settings_io.load_or_empty(home)
+    profiles = (_folder(home, agent) for agent in settings.agents if resolve_worker(settings, agent.worker).kind == "container")
+    if any(_overlap(store, profile) for profile in profiles):
+        raise SecurityError(refusal)
+
+
 def _owner_homes(home: Path) -> list[Path]:
     return [_home.resolve_directory(root) for root in dict.fromkeys((home, Path.home()))]
 
