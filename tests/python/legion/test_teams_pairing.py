@@ -17,7 +17,12 @@ from test_pairing import (
     prepared,
 )
 from test_teams import windows_vault
-from teams_fakes import FakeApp, activity, patch_probe, patch_sdk
+from teams_fakes import (
+    FakeApp,
+    activity,
+    patch_probe,
+    patch_sdk,
+)
 
 from legion.core import (
     _home,

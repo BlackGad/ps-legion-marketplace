@@ -20,7 +20,12 @@ import teams_fakes
 from click.testing import CliRunner
 from lease_fakes import write_lease
 from settings_fakes import save_settings
-from teams_fakes import LAUNCH, VAULT_VALUE, FakeApp, activity
+from teams_fakes import (
+    LAUNCH,
+    VAULT_VALUE,
+    FakeApp,
+    activity,
+)
 
 from legion.cli import main
 from legion.core import _home, _settings_io, _stop_event

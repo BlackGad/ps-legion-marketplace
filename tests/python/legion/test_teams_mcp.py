@@ -18,7 +18,12 @@ from typing import IO, Any, TextIO
 import pytest
 import teams_fakes
 from click.testing import CliRunner
-from teams_fakes import LAUNCH, FakeApp, activity, bind_launch
+from teams_fakes import (
+    LAUNCH,
+    FakeApp,
+    activity,
+    bind_launch,
+)
 
 from legion.cli import main
 from legion.core import (
