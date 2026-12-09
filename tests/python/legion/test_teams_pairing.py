@@ -491,7 +491,7 @@ def test_receiver_only_accepts_the_sender_verified_by_pairing(pairing: Pairing) 
     pairing.app.serve = serve
     received = []
 
-    def deliver(text: str, _reply: _teams.Reply) -> None:
+    def deliver(text: str) -> None:
         received.append(text)
 
     with _stop_event.registered(pairing.home, account=("codex", "codex-a"), launch_id=launch, guardian=row.guardian, repo=str(pairing.repo)):

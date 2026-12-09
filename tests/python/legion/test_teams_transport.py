@@ -122,17 +122,14 @@ def activity(**overrides: Any) -> SimpleNamespace:
     )
 
 
-def run_receiver(home: Path, row: Channel, callback: _teams.OnText) -> int:
+def run_receiver(home: Path, row: Channel, callback: _teams.OnText, *, publish_reply: Callable[[_teams.Reply | None], None] | None = None) -> int:
     with _stop_event.registered(home, account=("codex", "codex-a"), launch_id=LAUNCH, guardian=row.guardian, repo=str(home)):
-        return asyncio.run(_teams.run(row.id, home, LAUNCH, callback, home=home))
+        return asyncio.run(_teams.run(row.id, home, LAUNCH, callback, home=home, publish_reply=publish_reply))
 
 
 def test_teams_socket_delivers_once_and_keeps_replies_in_the_bound_chat(tmp_path: Path, channel: Channel, sdk: FakeApp) -> None:
-    received = []
-
-    async def deliver(text: str, reply: _teams.Reply) -> None:
-        received.append(text)
-        await reply("reply")
+    received: list[str] = []
+    published: list[_teams.Reply | None] = []
 
     async def serve(app: FakeApp) -> None:
         app.socket_mode.status = "ready"
@@ -140,11 +137,14 @@ def test_teams_socket_delivers_once_and_keeps_replies_in_the_bound_chat(tmp_path
             app.handlers["ready"](SimpleNamespace(geo=geo))
         await app.message(activity())
         await app.message(activity())
+        reply = published[-1]
+        assert reply is not None
+        await reply("reply")
 
     sdk.serve = serve
-    assert run_receiver(tmp_path, channel, deliver) == 0
+    assert run_receiver(tmp_path, channel, received.append, publish_reply=published.append) == 0
     assert received == ["hello\nthere"]
-    assert sdk.calls[1] == ("send", "fixture-conversation", "reply")
+    assert [call for call in sdk.calls if call[0] == "send"] == [("send", "fixture-conversation", "> hello\n> there\n\nreply")]
 
 
 def test_teams_bridge_delivers_verified_text_and_nudges_codex(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -214,7 +214,7 @@ def test_teams_socket_refuses_unbound_activities(tmp_path: Path, channel: Channe
     async def serve(app: FakeApp) -> None:
         await app.message(activity(**case))
 
-    async def unexpected(_text: str, _reply: _teams.Reply) -> None:
+    async def unexpected(_text: str) -> None:
         pytest.fail("unbound activity reached the delivery callback")
 
     sdk.serve = serve
@@ -246,7 +246,7 @@ def test_teams_socket_tracks_health_and_releases_claim_on_cancel(tmp_path: Path,
         assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "ready")
         raise asyncio.CancelledError
 
-    async def unexpected(_text: str, _reply: _teams.Reply) -> None:
+    async def unexpected(_text: str) -> None:
         pytest.fail("unexpected activity")
 
     sdk.serve = serve
@@ -267,7 +267,7 @@ def test_teams_socket_checks_claim_before_vault_and_again_before_delivery(tmp_pa
 
     monkeypatch.setattr(_teams, "read_secret", secret)
 
-    async def unexpected(_text: str, _reply: _teams.Reply) -> None:
+    async def unexpected(_text: str) -> None:
         pytest.fail("claim was lost before delivery")
 
     pid_file.write_text(str(os.getpid()), encoding="ascii")
@@ -288,7 +288,7 @@ def test_teams_socket_sanitizes_start_failure_and_releases_claim(tmp_path: Path,
     async def serve(_app: FakeApp) -> None:
         raise ValueError(VAULT_VALUE)
 
-    def callback(_text: str, _reply: _teams.Reply) -> None:
+    def callback(_text: str) -> None:
         pytest.fail("failed socket delivered a message")
 
     sdk.serve = serve
@@ -297,7 +297,8 @@ def test_teams_socket_sanitizes_start_failure_and_releases_claim(tmp_path: Path,
     assert capsys.readouterr().err == "Teams receiver failed during socket delivery\n"
 
 
-def test_teams_socket_refuses_a_terminal_disconnect(tmp_path: Path, channel: Channel, sdk: FakeApp, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("publish_reply", [False, True])
+def test_teams_socket_refuses_a_terminal_disconnect(tmp_path: Path, channel: Channel, sdk: FakeApp, capsys: pytest.CaptureFixture[str], publish_reply: bool) -> None:
     cancelled = False
 
     async def serve(app: FakeApp) -> None:
@@ -320,9 +321,11 @@ def test_teams_socket_refuses_a_terminal_disconnect(tmp_path: Path, channel: Cha
             raise
 
     sdk.serve = serve
-    assert run_receiver(tmp_path, channel, lambda *_: pytest.fail("unexpected activity")) == _bridge.REFUSED
+    hook = (lambda _: None) if publish_reply else None
+    assert run_receiver(tmp_path, channel, lambda *_: pytest.fail("unexpected activity"), publish_reply=hook) == _bridge.REFUSED
     assert cancelled
-    assert sdk.calls == [("start", 3978), ("stop",)]
+    initialization = [("initialize",)] if publish_reply else []
+    assert sdk.calls == [*initialization, ("start", 3978), ("stop",)]
     folder = _teams.folder(tmp_path, channel.id)
     assert not (folder / "bridge.pid").exists()
     assert not (folder / "health.json").exists()
@@ -341,7 +344,7 @@ def test_teams_socket_checks_the_launch_before_opening_the_vault(tmp_path: Path,
         channel={"console-only": "", "wrong-channel": "other"}.get(change, channel.id),
     )
 
-    def callback(_text: str, _reply: _teams.Reply) -> None:
+    def callback(_text: str) -> None:
         pytest.fail("refused launch delivered a message")
 
     if change == "missing":
@@ -361,54 +364,56 @@ def test_teams_socket_matches_registration_repository_alias(tmp_path: Path, chan
     child = tmp_path / "child"
     child.mkdir()
     with _stop_event.registered(tmp_path, account=("codex", "codex-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(child / "..")):
-        assert asyncio.run(_teams.run(channel.id, tmp_path, LAUNCH, lambda text, _reply: received.append(text), home=tmp_path)) == _bridge.STOPPED
+        assert asyncio.run(_teams.run(channel.id, tmp_path, LAUNCH, received.append, home=tmp_path)) == _bridge.STOPPED
     assert received == ["hello\nthere"]
 
 
-def test_teams_socket_rechecks_ownership_for_delayed_delivery_and_reply(tmp_path: Path, channel: Channel, sdk: FakeApp) -> None:
-    received = []
-
-    async def deliver(text: str, reply: _teams.Reply) -> None:
-        received.append(text)
-        publish_launch(launch_path(tmp_path, LAUNCH), "codex", "codex-a", guardian=channel.guardian, repo=tmp_path, channel="")
-        with pytest.raises(_teams.TeamsError, match="active launch"):
-            await reply("reply")
+def test_teams_socket_rechecks_ownership_for_delayed_delivery_and_reply(tmp_path: Path, channel: Channel, sdk: FakeApp, capsys: pytest.CaptureFixture[str]) -> None:
+    received: list[str] = []
+    published: list[_teams.Reply | None] = []
 
     async def serve(app: FakeApp) -> None:
         await app.message(activity())
+        publish_launch(launch_path(tmp_path, LAUNCH), "codex", "codex-a", guardian=channel.guardian, repo=tmp_path, channel="")
+        reply = published[-1]
+        assert reply is not None
+        with pytest.raises(_teams.TeamsError, match=r"^Teams receiver is unavailable$"):
+            await reply("reply")
         await app.message(activity(id="next"))
 
     sdk.serve = serve
-    assert run_receiver(tmp_path, channel, deliver) == _bridge.REFUSED
+    assert run_receiver(tmp_path, channel, received.append, publish_reply=published.append) == _bridge.REFUSED
     assert received == ["hello\nthere"]
     assert all(call[0] != "send" for call in sdk.calls)
+    assert capsys.readouterr().err == "Teams authorization failed for the active launch: receipt\n"
 
 
 @pytest.mark.parametrize("path", ["event", "message", "reply"])
 def test_teams_socket_stops_serving_when_ownership_is_lost(tmp_path: Path, channel: Channel, sdk: FakeApp, path: str) -> None:
+    published: list[_teams.Reply | None] = []
+
     def lose_ownership() -> None:
         publish_launch(launch_path(tmp_path, LAUNCH), "codex", "codex-a", guardian=channel.guardian, repo=tmp_path, channel="")
 
-    async def deliver(_text: str, reply: _teams.Reply) -> None:
-        assert path == "reply"
-        lose_ownership()
-        with pytest.raises(_teams.TeamsError, match="active launch"):
-            await reply("no longer authorized")
-
     async def serve(app: FakeApp) -> None:
-        if path != "reply":
-            lose_ownership()
+        lose_ownership()
         if path == "event":
             app.socket_mode.status = "ready"
             for geo in app.options["socket_mode"].geos:
                 app.handlers["ready"](SimpleNamespace(geo=geo))
-        else:
+        elif path == "message":
             await app.message(activity())
+        else:
+            reply = published[-1]
+            assert reply is not None
+            with pytest.raises(_teams.TeamsError, match=r"^Teams receiver is unavailable$"):
+                await reply("no longer authorized")
         async with asyncio.timeout(0.2):
             await asyncio.Event().wait()
 
     sdk.serve = serve
-    assert run_receiver(tmp_path, channel, deliver) == _bridge.REFUSED
+    hook = published.append if path == "reply" else None
+    assert run_receiver(tmp_path, channel, lambda _: pytest.fail("ownership was lost"), publish_reply=hook) == _bridge.REFUSED
     assert sdk.calls[-1] == ("stop",)
     assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (False, "stopped")
 
@@ -426,7 +431,7 @@ def test_teams_socket_restart_starts_without_the_previous_health_record(tmp_path
         assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "starting")
         assert not record.exists()
 
-    def unexpected(_text: str, _reply: _teams.Reply) -> None:
+    def unexpected(_text: str) -> None:
         pytest.fail("unexpected activity")
 
     sdk.serve = first_run
@@ -472,7 +477,7 @@ def test_teams_socket_health_uses_the_sdk_aggregate_status(tmp_path: Path, chann
         app.handlers["reconnected"](event)
         assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (True, "disconnected")
 
-    def unexpected(_text: str, _reply: _teams.Reply) -> None:
+    def unexpected(_text: str) -> None:
         pytest.fail("unexpected activity")
 
     sdk.serve = serve
@@ -588,7 +593,8 @@ def test_teams_sdk_socket_contract(tmp_path: Path, channel: Channel, monkeypatch
     monkeypatch.setenv("SERVICE_URL", "https://wrong.invalid")
     monkeypatch.setenv("CLOUD", "wrong")
     monkeypatch.setattr(_teams, "read_secret", lambda *_: VAULT_VALUE)
-    received = []
+    received: list[str] = []
+    published: list[_teams.Reply | None] = []
     status = sdk.SocketModeStatus.CONNECTING
 
     async def start(adapter: Any, _port: int) -> None:
@@ -637,9 +643,8 @@ def test_teams_sdk_socket_contract(tmp_path: Path, channel: Channel, monkeypatch
             }
         )
         await handlers[0](SimpleNamespace(activity=message))
-
-    async def deliver(text: str, reply: _teams.Reply) -> None:
-        received.append(text)
+        reply = published[-1]
+        assert reply is not None
         await reply("reply")
 
     original_start = sdk.App.start
@@ -649,5 +654,5 @@ def test_teams_sdk_socket_contract(tmp_path: Path, channel: Channel, monkeypatch
     monkeypatch.setattr(sdk.App, "send", example_send)
     monkeypatch.setattr(sdk.SocketModeAdapter, "start", start)
     monkeypatch.setattr(sdk.SocketModeAdapter, "status", property(lambda _: status))
-    assert run_receiver(tmp_path, channel, deliver) == 0
+    assert run_receiver(tmp_path, channel, received.append, publish_reply=published.append) == 0
     assert received == ["hello"]

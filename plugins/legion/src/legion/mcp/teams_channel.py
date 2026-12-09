@@ -88,7 +88,7 @@ async def _serve(home: Path, candidate: GuardianLaunch | None, protocol: TextIO)
             nonlocal sender
             sender = reply
 
-        async def notify(text: str, _reply: _teams.Reply) -> None:
+        async def notify(text: str) -> None:
             frame = types.JSONRPCNotification(jsonrpc="2.0", method="notifications/claude/channel", params={"content": text})
             await outgoing.send(SessionMessage(types.JSONRPCMessage(frame)))
 

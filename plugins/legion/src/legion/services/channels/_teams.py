@@ -53,7 +53,7 @@ _RECENT_ACTIVITIES = 1024
 _LAUNCH_REFUSAL = "Teams authorization failed for the active launch"
 
 type Reply = Callable[[str], Awaitable[None]]
-type OnText = Callable[[str, Reply], Awaitable[None] | None]
+type OnText = Callable[[str], Awaitable[None] | None]
 type OnClaim = Callable[[Callable[[], None]], Awaitable[None]]
 type HealthState = Literal["starting", "ready", "disconnected", "stale", "stopped"]
 
@@ -548,29 +548,6 @@ def _track_health(
     socket_mode.events.on("reconnected", change_health)
 
 
-async def _reply_to_chat(app: Any, binding: TeamsBinding, text: str, message: PersonalMessage | None, require_active: Callable[[], None], *, plain_quote: bool) -> None:
-    if not text.strip():
-        raise TeamsError("Teams reply requires message text")
-    try:
-        require_active()
-    except TeamsError:
-        if plain_quote:
-            raise TeamsError("Teams receiver is unavailable") from None
-        raise
-
-    # Quote the accepted activity without letting its URL or thread metadata route the reply.
-    payload = text
-    if message is not None:
-        if message.activity_id.isascii() and message.activity_id.isdecimal():
-            api = import_module("microsoft_teams.api")
-            payload = api.MessageActivityInput(text=text).prepend_quote(message.activity_id)
-        elif plain_quote:
-            quote = "\n".join(f"> {line}" for line in message.text.split("\n"))
-            payload = f"{quote}\n\n{text}"
-    async with asyncio.timeout(SEND_TIMEOUT):
-        await _send_confirmed(app, binding, payload)
-
-
 async def _stop_socket(app: Any) -> None:
     # A client can close stdio while the receiver is already stopping.
     stop = asyncio.create_task(app.stop())
@@ -581,6 +558,15 @@ async def _stop_socket(app: Any) -> None:
         with suppress(Exception):
             await stop
         raise
+
+
+def _quoted_reply(message: PersonalMessage, text: str) -> Any:
+    # Quote the accepted activity without letting its URL or thread metadata route the reply.
+    if message.activity_id.isascii() and message.activity_id.isdecimal():
+        api = import_module("microsoft_teams.api")
+        return api.MessageActivityInput(text=text).prepend_quote(message.activity_id)
+    quote = "\n".join(f"> {line}" for line in message.text.split("\n"))
+    return f"{quote}\n\n{text}"
 
 
 def _message_handler(binding: TeamsBinding, require_active: Callable[[], None], deliver: Callable[[PersonalMessage], Awaitable[None]]) -> Callable[[Any], Awaitable[None]]:
@@ -620,14 +606,11 @@ async def _receive(
 
     def require_active(terminal_disconnect: bool = False) -> None:
         nonlocal refusal
-        if not available:
-            raise TeamsError("Teams receiver is unavailable")
-        if refusal is not None:
-            raise refusal
+        if refusal is not None or not available:
+            raise refusal or TeamsError("Teams receiver is unavailable")
         try:
             if terminal_disconnect:
-                repair = f". Repair the channel with legion --pair {channel} --kind teams" if publish_reply is None else ""
-                raise TeamsError(f"Teams receiver lost socket authorization{repair}")
+                raise TeamsError(f"Teams receiver lost socket authorization. Repair the channel with legion --pair {channel} --kind teams")
             require_claim()
         except TeamsError as error:
             refusal = error
@@ -635,14 +618,22 @@ async def _receive(
             raise
 
     async def reply(text: str) -> None:
-        await _reply_to_chat(app, binding, text, latest, require_active, plain_quote=publish_reply is not None)
-        if publish_reply is not None and (refusal is not None or not available):
+        message = latest
+        try:
+            require_active()
+        except TeamsError:
+            raise TeamsError("Teams receiver is unavailable") from None
+
+        payload = _quoted_reply(message, text) if message is not None else text
+        async with asyncio.timeout(SEND_TIMEOUT):
+            await _send_confirmed(app, binding, payload)
+        if refusal is not None or not available:
             raise TeamsError("Teams receiver is unavailable")
 
     async def deliver(message: PersonalMessage) -> None:
         nonlocal latest
         latest = message
-        result = on_text(message.text, reply)
+        result = on_text(message.text)
         if result is not None:
             await result
 
@@ -748,7 +739,7 @@ def bridge(channel: str, repo: Path, launch_id: str, *, home: Path | None = None
     root = _home.legion_home(home)
     repo = _home.resolve_directory(repo)
 
-    def deliver(text: str, _reply: Reply) -> None:
+    def deliver(text: str) -> None:
         _inbox.send(repo, "teams", text, home=root)
 
     try:
