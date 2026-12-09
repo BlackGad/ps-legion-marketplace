@@ -36,7 +36,7 @@ RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges", "--r
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 TOOLS = {"claude": "Claude", "codex": "Codex"}
 _LABEL = "io.legion.container."
-_BUILD_CONTRACT = "legion-container-v1"
+_BUILD_CONTRACT = "legion-container-v2"
 # A build must not see the owner's proxy settings, which can carry credentials.
 PROXY_ARGS = [f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")]
 
@@ -429,7 +429,7 @@ def _prepare(
     # Keep the base handle. Removing the only tag of a locked, untagged base can remove the base itself.
     base_tag, _ = _bind(engine, owner, base_id, base_failure)
     install_failure = f"Could not install {tool} {version} in the image." if version else f"Could not install the latest {tool} in the image."
-    # Override inherited base labels so the intermediate cannot be selected as the shared base.
+    # The shipped recipes override this label before any intermediate step.
     options = ["--build-arg", f"BASE_IMAGE={base_tag}", "--build-arg", f"TOOL_VERSION={version or ''}", *_label_options({"kind": "tool"})]
     if version is None:
         options.append("--no-cache")

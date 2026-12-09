@@ -58,3 +58,28 @@ uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n 0 --n
 ```
 
 This qualification uses real Docker and a fixture coding tool. It dispatches two builds through the Dev Container CLI, times each run, and checks that each has a distinct container with one start, one stop and one removal. Both runs deliver their commits and reports. The account marker survives, and each run starts with fresh checkout, input, output, home and temp paths.
+
+## Named and default image qualification without sign-in
+
+Use an authorized Linux engine and an owner terminal. Capture the initial image and container IDs with `docker image ls -aq --no-trunc` and `docker ps -aq --no-trunc`. Record `docker version`, `docker buildx version`, `docker buildx inspect` and `devcontainer --version`. Use fresh directories for the scratch homes and repos. Keep existing engine resources and Docker's mode in place. Use only synthetic grant values and omit them from the report.
+
+Set `LEGION_QA_HOME_ROOT` and `LEGION_QA_REPO_ROOT` to the two scratch roots before running the following command. The stock test builds both real tool images and runs only version probes. The named test launches a credential-free fixture in a detached member, checks the marker while the container is running and checks the sole profile mount and run artifacts.
+
+```text
+uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n 0 --no-cov -s -o "pythonpath=tests/python/legion tests/python" tests/playground/contained_runs.py -k "default_tool_isolation or named_runtime_grant"
+```
+
+Run the owner command checks in an empty scratch checkout initialized with `git init`. Use `legion --home <scratch-home>` for every CLI call, or invoke the checkout's `legion.cli` module with the project Python. For scripted CLI checks, supply the terminal predicate at the command boundary and keep Docker calls real.
+
+1. Run `container info fresh`, `container lock fresh` and `container info fresh`. Compare the displayed and copied Dockerfile with `containment/Dockerfile.base`. Run `command -v` for Python, Python 3, Node and npm inside the recorded base using `--pull=never --network=none` and confirm all are absent. Save the lock bytes. Append `RUN rm /usr/bin/git` to the scratch Dockerfile. Lock again, check the Git prerequisite error and compare the lock bytes. Restore the Dockerfile and confirm the next lock skips.
+2. For a second named Dockerfile, call the first stage `sources` and append the lines below. Write a small `companion` file beside it. Set the synthetic build variable to a nonempty value and lock with `--build-secret QA_BUILD_MARKER --runtime-secret QA_RUNTIME_MARKER`. Check the copied file in the approved image. Edit only the companion and check that info reports `changed` and preflight requests relock before any Docker call. Restore its bytes. For a separate digest environment, put a platform-specific digest for a base satisfying the same prerequisites in `image`. On Linux amd64 one fixture is `docker.io/library/buildpack-deps@sha256:7286017ac31692014459a94b55d8e4278b5dc9a0960ee961a11a44574d82deb8`. Run lock and info, then compare the registry digest and the separately recorded local base ID.
+
+   ```dockerfile
+   COPY companion /opt/companion
+   RUN --mount=type=secret,id=QA_BUILD_MARKER,required=true test -s /run/secrets/QA_BUILD_MARKER
+   FROM sources AS final
+   ```
+
+3. Exercise first and repeat preparation with `legion.services.dispatch._contained.preflight`. Pass the scratch owner home, selected tool, and named checkout and selector where applicable. Record full base and final IDs from the labels and count Docker commands by wrapping `_contained.run` while forwarding calls. Record calls by subcommand and avoid recording argv or environments with credentials. Compare the same command before and after an isolated copy of the fixed definition receives a harmless comment in `check.sh`. Check the new derivative, unchanged approval bytes, surviving base and non-forced collection of the superseded final. Remove only the verified scratch-owned final with `docker image rm --no-prune <id>` and compare that rebuild with source drift. Confirm the original engine image and container IDs still exist.
+4. For retag and base loss, lock a separate disposable Dockerfile with a unique qualification label. Check its label and full ID before tagging it. Confirm the lock still verifies after adding the scratch tag. Remove only that tag with `docker image rm --no-prune`. If the image has no remaining references, confirm admission requests relock with zero builds and pulls. Use a separate checkout to check the missing-selector refusal. Retain owner bases, foreign resources and images referenced by containers. Never use force or prune during this qualification.
+5. Run the process test `tests/python/legion/test_container_setup.py -k update_with_a_container_account_makes_no_docker_calls -m integration` via the project pytest environment. It applies an update from a disposable local source with a Docker command trap. Record the result beside the real-engine checks. Record cold and warm times with their cache state and note any checks that require a different engine or an owner sign-in.

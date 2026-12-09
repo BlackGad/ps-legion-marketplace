@@ -20,6 +20,7 @@ RUN set -eu; \
     printf '%s\n' claude > /tool/name
 
 FROM base
+LABEL io.legion.container.kind=tool
 USER root
 WORKDIR /
 SHELL ["/bin/sh", "-ec"]

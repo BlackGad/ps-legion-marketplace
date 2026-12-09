@@ -14,7 +14,7 @@ from container_fakes import SAFE_IMAGE, Containers
 from legion.core import _plugin
 from legion.core import _settings_io
 from legion.core._settings_models import PersonalisationSettings
-from legion.services.dispatch._container_base import BaseEngine
+from legion.services.dispatch._container_base import BaseEngine, docker_client_environment
 from legion.services.dispatch.container_environments import (
     ContainerEnvironmentError,
     LockRecord,
@@ -38,6 +38,17 @@ RELOCK = "Review analysis and run legion container lock analysis again."
 UNSAFE = "Cannot safely read the build context for analysis; check its files and links."
 PRIVATE = "The container approval folder must be private and outside exposed folders."
 OwnerLock = tuple[Path, Path, Containers, Callable[..., tuple[int, str, str]]]
+
+
+def test_docker_environment_keeps_windows_buildx_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    program_files = "C:/Program Files"
+    monkeypatch.setenv("PROGRAMFILES", program_files)
+    monkeypatch.setenv("UNRELATED_TOKEN", "synthetic")
+
+    environment = docker_client_environment()
+
+    assert environment["PROGRAMFILES"] == program_files
+    assert "UNRELATED_TOKEN" not in environment
 
 
 def source_folder(repo: Path) -> Path:

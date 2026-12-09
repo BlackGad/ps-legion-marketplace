@@ -392,6 +392,13 @@ def test_packaged_base_digest_is_not_a_placeholder() -> None:
     assert "sha256:" + "0" * 64 not in (_contained.DEFINITION / "Dockerfile.base").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_tool_recipe_overrides_the_base_label_before_creating_intermediate_images(tool: str) -> None:
+    recipe = _contained.tool_dockerfile(tool).read_text(encoding="utf-8")
+    first_instruction = recipe.split("\nFROM base\n", 1)[1].splitlines()[0]
+    assert first_instruction == "LABEL io.legion.container.kind=tool"
+
+
 def test_image_carries_the_hooks_and_the_code_they_import() -> None:
     dockerfile = (_contained.DEFINITION / "Dockerfile").read_text(encoding="utf-8")
     for destination in ("/opt/legion/plugin/hooks", "/opt/legion/plugin/plugin.json", "/opt/legion/plugin/src/legion"):
