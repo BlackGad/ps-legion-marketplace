@@ -179,8 +179,9 @@ def test_pairing_strips_surrounding_whitespace_from_the_secret(pairing: Pairing)
 def test_pairing_displays_the_code_to_send_in_teams(pairing: Pairing, caplog: pytest.LogCaptureFixture) -> None:
     assert pairing.command() == 0
     assert "Teams pairing code:" in pairing.output
-    valid_code = bool(re.fullmatch(r"[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{10}", pairing.code))
-    assert valid_code, "Expected ten characters from the Teams pairing alphabet"
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    valid_code = bool(re.fullmatch(rf"[{alphabet}]{{5}}-[{alphabet}]{{5}}", pairing.code))
+    assert valid_code, "Expected two groups of five characters from the Teams pairing alphabet"
     assert len(pairing.prompts) == 3
     assert pairing.code not in caplog.text
     assert pairing.code not in (_teams.folder(pairing.home, pairing.row.id) / "binding.json").read_text(encoding="utf-8")
@@ -217,8 +218,8 @@ def test_pairing_validates_each_hidden_field(pairing: Pairing, inputs: tuple[str
 
 
 def test_only_a_matching_personal_chat_can_bind_and_the_code_is_single_use(pairing: Pairing) -> None:
-    first_code = "ABCD234567"
-    characters = iter(first_code + "JKMN89PQRS")
+    first_code = "ABCD2-34567"
+    characters = iter(first_code.replace("-", "") + "JKMN89PQRS")
     pairing.monkeypatch.setattr("secrets.choice", lambda _alphabet: next(characters))
 
     async def serve(app: FakeApp) -> None:
@@ -230,6 +231,7 @@ def test_only_a_matching_personal_chat_can_bind_and_the_code_is_single_use(pairi
         await pairing.message(app, chat=None)
         await pairing.message(app, text="unmatched")
         await pairing.message(app, sender="extra-space", text=f" {pairing.code} ")
+        await pairing.message(app, sender="ungrouped", text=pairing.code.replace("-", ""))
         await pairing.message(app, sender="verified", chat="personal")
         await pairing.message(app, sender="second", chat="other")
 
