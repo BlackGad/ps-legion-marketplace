@@ -4,7 +4,6 @@ import signal
 import subprocess
 import sys
 import time
-from collections import defaultdict, deque
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from ctypes import wintypes
@@ -78,57 +77,30 @@ class OwnedProcess:
         return self.process.poll()
 
     def _observe_macos(self) -> None:
-        pending: deque[psutil.Process] = deque()
+        created: dict[psutil.Process, float] = {}
         for parent in self._seen.copy():
             try:
+                created[parent] = parent.create_time()
+            except psutil.NoSuchProcess:
+                self._seen.discard(parent)
+            except psutil.Error:
+                self._observation_failed = True
+
+        found: set[psutil.Process] = set()
+        # An older ancestor can cover the tracked processes below it in one scan.
+        for parent in sorted(created, key=created.__getitem__):
+            if parent in found:
+                continue
+            try:
                 if parent.is_running():
-                    pending.append(parent)
+                    found.update(parent.children(recursive=True))
                 else:
                     self._seen.discard(parent)
             except psutil.NoSuchProcess:
                 self._seen.discard(parent)
             except psutil.Error:
                 self._observation_failed = True
-        if not self._seen:
-            return
-
-        by_parent: dict[int, list[psutil.Process]] = defaultdict(list)
-        # A recycled PID may still have a cached Process from a previous snapshot.
-        psutil.process_iter.cache_clear()
-        for process in psutil.process_iter():
-            try:
-                by_parent[process.ppid()].append(process)
-            except psutil.NoSuchProcess:
-                continue
-            except psutil.AccessDenied:
-                if process in self._seen:
-                    self._observation_failed = True
-
-        while pending:
-            parent = pending.popleft()
-            children = by_parent.pop(parent.pid, [])
-            if not children:
-                continue
-            parent_created = self._macos_creation_time(parent)
-            if parent_created is None:
-                continue
-            for child in children:
-                child_created = self._macos_creation_time(child)
-                # The parent PID in the snapshot may have been reused.
-                if child_created is None or child_created < parent_created:
-                    continue
-                self._seen.add(child)
-                pending.append(child)
-
-    def _macos_creation_time(self, process: psutil.Process) -> float | None:
-        try:
-            return process.create_time()
-        except psutil.NoSuchProcess:
-            return None
-        except psutil.AccessDenied:
-            if process in self._seen:
-                self._observation_failed = True
-            return None
+        self._seen.update(found)
 
 
 # Use in a dedicated supervisor. On Linux it owns and reaps every child of that process.

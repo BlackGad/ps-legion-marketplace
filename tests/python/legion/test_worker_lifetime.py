@@ -5,6 +5,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, suppress
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call
@@ -98,12 +99,11 @@ def exercise(root: Path, mode: str) -> None:
         mark(root, "confirmed", confirmed)
 
 
-def macos_process(pid: int, ppid: int, *, created: float = 1.0) -> Mock:
+def macos_process(pid: int, *, created: float = 1.0) -> Mock:
     process = Mock(pid=pid)
-    process.ppid.return_value = ppid
     process.create_time.return_value = created
     process.is_running.return_value = True
-    process.children.return_value = []
+    process.children.side_effect = partial(psutil.Process.children, process)
 
     def exit_process() -> None:
         process.is_running.return_value = False
@@ -112,9 +112,10 @@ def macos_process(pid: int, ppid: int, *, created: float = 1.0) -> Mock:
     return process
 
 
-def simulate_macos(monkeypatch: pytest.MonkeyPatch, parent: Mock, process_iter: Mock, clock: Mock) -> Mock:
+def simulate_macos(monkeypatch: pytest.MonkeyPatch, ppid_map: Mock, clock: Mock, parent: Mock, *descendants: Mock) -> Mock:
     popen = Mock(pid=parent.pid, stdin=None, stdout=None, stderr=None)
     popen.poll.return_value = None
+    processes = {process.pid: process for process in (parent, *descendants)}
 
     def advance(seconds: float) -> None:
         clock.monotonic.return_value += seconds
@@ -124,40 +125,41 @@ def simulate_macos(monkeypatch: pytest.MonkeyPatch, parent: Mock, process_iter: 
     monkeypatch.setattr(_lifetime, "signal", SimpleNamespace(SIGKILL=9))
     monkeypatch.setattr(_lifetime, "time", clock)
     monkeypatch.setattr(subprocess, "Popen", Mock(return_value=popen))
-    monkeypatch.setattr(psutil, "Process", Mock(return_value=parent))
-    monkeypatch.setattr(psutil, "process_iter", process_iter)
+    monkeypatch.setattr(psutil, "Process", Mock(side_effect=processes.__getitem__))
+    monkeypatch.setattr(psutil, "_ppid_map", ppid_map)
     monkeypatch.setattr(os, "killpg", Mock(side_effect=ProcessLookupError), raising=False)
     return popen
 
 
-def test_macos_observes_descendants_with_one_process_table_scan(monkeypatch: pytest.MonkeyPatch) -> None:
-    parent = macos_process(100, 1)
-    child = macos_process(101, 100)
-    sibling = macos_process(102, 100)
-    grandchild = macos_process(103, 101)
-    late_child = macos_process(104, 103)
-    unrelated = macos_process(200, 1)
-    unrelated.ppid.side_effect = psutil.AccessDenied(200)
+def test_macos_scans_once_per_disconnected_subtree(monkeypatch: pytest.MonkeyPatch) -> None:
+    parent = macos_process(100, created=1)
+    child = macos_process(101, created=2)
+    sibling = macos_process(102, created=3)
+    grandchild = macos_process(103, created=4)
+    late_child = macos_process(104, created=5)
+    unrelated = macos_process(200)
+    unrelated.create_time.side_effect = psutil.AccessDenied(200)
     clock = Mock()
     clock.monotonic.return_value = 0.0
-    process_iter = Mock(return_value=[grandchild, child, sibling, parent, unrelated])
-    simulate_macos(monkeypatch, parent, process_iter, clock)
+    ppid_map = Mock(return_value={103: 101, 101: 100, 102: 100, 100: 1, 200: 1})
+    simulate_macos(monkeypatch, ppid_map, clock, parent, child, sibling, grandchild, late_child, unrelated)
 
     with _lifetime.own(["worker"]) as owned:
         owned.poll()
-        assert process_iter.call_count == 1
+        assert ppid_map.call_count == 1
 
-        parent.is_running.return_value = False
-        child.ppid.return_value = sibling.ppid.return_value = grandchild.ppid.return_value = 1
-        process_iter.return_value = [late_child, grandchild, child, sibling, unrelated]
         clock.monotonic.return_value = 0.25
         owned.poll()
-        assert process_iter.call_count == 2
+        assert ppid_map.call_count == 2
 
-        late_child.ppid.return_value = 1
+        ppid_map.return_value.update({101: 1, 104: 103})
+        clock.monotonic.return_value = 0.5
+        owned.poll()
+        assert ppid_map.call_count == 4
+
         assert _lifetime.end_and_confirm(owned)
 
-    parent.kill.assert_not_called()
+    parent.kill.assert_called()
     child.kill.assert_called()
     sibling.kill.assert_called()
     grandchild.kill.assert_called()
@@ -166,87 +168,94 @@ def test_macos_observes_descendants_with_one_process_table_scan(monkeypatch: pyt
 
 
 def test_macos_throttles_observation_until_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
-    parent = macos_process(100, 1)
-    child = macos_process(101, 100)
+    parent = macos_process(100)
+    child = macos_process(101)
     clock = Mock()
     clock.monotonic.return_value = 0.0
-    process_iter = Mock(return_value=[parent])
-    popen = simulate_macos(monkeypatch, parent, process_iter, clock)
+    ppid_map = Mock(return_value={100: 1})
+    popen = simulate_macos(monkeypatch, ppid_map, clock, parent, child)
     calls = Mock()
-    calls.attach_mock(process_iter, "process_iter")
+    calls.attach_mock(ppid_map, "ppid_map")
     calls.attach_mock(popen.poll, "poll")
 
     with _lifetime.own(["worker"]) as owned:
         owned.poll()
-        assert calls.mock_calls[-2:] == [call.process_iter(), call.poll()]
-        process_iter.return_value = [parent, child]
+        assert calls.mock_calls[-2:] == [call.ppid_map(), call.poll()]
+        ppid_map.return_value[101] = 100
         clock.monotonic.return_value = 0.24
         owned.poll()
         owned.poll()
-        assert process_iter.call_count == 1
+        assert ppid_map.call_count == 1
         assert popen.poll.call_count == 3
 
         assert _lifetime.end_and_confirm(owned)
-        assert process_iter.call_count == 2
+        assert ppid_map.call_count == 2
 
     child.kill.assert_called()
 
 
 def test_macos_observes_processes_on_each_shutdown_iteration(monkeypatch: pytest.MonkeyPatch) -> None:
-    parent = macos_process(100, 1)
-    child = macos_process(101, 100)
+    parent = macos_process(100)
+    child = macos_process(101)
     clock = Mock()
     clock.monotonic.return_value = 0.0
-    process_iter = Mock(side_effect=[[parent], [parent, child]])
+    ppid_map = Mock(side_effect=[{100: 1}, {100: 1, 101: 100}])
 
     def exit_after_second_kill() -> None:
         if parent.kill.call_count == 2:
             parent.is_running.return_value = False
 
     parent.kill.side_effect = exit_after_second_kill
-    simulate_macos(monkeypatch, parent, process_iter, clock)
+    simulate_macos(monkeypatch, ppid_map, clock, parent, child)
 
     with _lifetime.own(["worker"]) as owned:
         assert _lifetime.end_and_confirm(owned)
 
-    assert process_iter.call_count == 2
+    assert ppid_map.call_count == 2
     assert clock.sleep.call_count == 2
     child.kill.assert_called_once()
 
 
 @pytest.mark.parametrize("creation_error", [pytest.param(None, id="older"), psutil.NoSuchProcess, psutil.AccessDenied])
 def test_macos_skips_children_without_a_valid_creation_time(monkeypatch: pytest.MonkeyPatch, creation_error: type[psutil.Error] | None) -> None:
-    parent = macos_process(100, 1, created=10)
-    child = macos_process(101, 100, created=30)
-    invalid_child = macos_process(102, 101, created=20)
-    invalid_descendant = macos_process(103, 102, created=40)
+    parent = macos_process(100, created=10)
+    child = macos_process(101, created=30)
+    invalid_child = macos_process(102, created=5)
+    invalid_descendant = macos_process(103, created=40)
     if creation_error is not None:
         invalid_child.create_time.side_effect = creation_error(102)
     clock = Mock()
     clock.monotonic.return_value = 0.0
-    process_iter = Mock(return_value=[invalid_descendant, invalid_child, child, parent])
-    simulate_macos(monkeypatch, parent, process_iter, clock)
+    ppid_map = Mock(return_value={100: 1, 101: 100})
+    simulate_macos(monkeypatch, ppid_map, clock, parent, child, invalid_child, invalid_descendant)
 
     with _lifetime.own(["worker"]) as owned:
-        assert _lifetime.end_and_confirm(owned)
+        owned.poll()
+        ppid_map.return_value.update({102: 101, 103: 102})
+        assert _lifetime.end_and_confirm(owned) is (creation_error is not psutil.AccessDenied)
 
     invalid_child.kill.assert_not_called()
     invalid_descendant.kill.assert_not_called()
     child.kill.assert_called()
 
 
-@pytest.mark.parametrize("scan_method", ["ppid", "create_time"])
+@pytest.mark.parametrize("scan_method", ["children", "create_time", "is_running"])
 def test_macos_cannot_confirm_shutdown_after_access_denied_for_tracked_process(monkeypatch: pytest.MonkeyPatch, scan_method: str) -> None:
-    parent = macos_process(100, 1)
-    child = macos_process(101, 100)
+    parent = macos_process(100)
+    child = macos_process(101)
     clock = Mock()
     clock.monotonic.return_value = 0.0
-    process_iter = Mock(return_value=[parent, child])
-    simulate_macos(monkeypatch, parent, process_iter, clock)
+    ppid_map = Mock(return_value={100: 1, 101: 100})
+    simulate_macos(monkeypatch, ppid_map, clock, parent, child)
 
     with _lifetime.own(["worker"]) as owned:
         owned.poll()
-        getattr(child, scan_method).side_effect = psutil.AccessDenied(child.pid)
+        ppid_map.return_value[101] = 1
+        method = getattr(child, scan_method)
+        original = method.side_effect
+        method.side_effect = psutil.AccessDenied(child.pid)
+        owned.poll(force=True)
+        method.side_effect = original
         assert not _lifetime.end_and_confirm(owned)
 
     child.kill.assert_called()
