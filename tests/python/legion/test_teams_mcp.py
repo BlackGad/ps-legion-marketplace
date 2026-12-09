@@ -272,54 +272,29 @@ def notification(text: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "method": "notifications/claude/channel", "params": {"content": text}}
 
 
-def test_reply_before_first_dm_and_after_latest_verified_dm(session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, sdk: FakeApp) -> None:
+def test_reply_validates_arguments_and_can_send_before_a_dm(session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, sdk: FakeApp) -> None:
     home, repo = session
-    row = bind_launch(home, repo, tool="claude")
-    folder = _teams.folder(home, row.id)
-    live = LiveSocket(sdk)
+    bind_launch(home, repo, tool="claude")
     with registration(home, repo):
+        live = LiveSocket(sdk)
         with local_peer(monkeypatch) as peer:
-            initialized = peer.initialize()
-            assert initialized["capabilities"] == CHANNEL_CAPABILITIES
-            assert initialized["instructions"] == INSTRUCTIONS
-            assert (folder / "bot.pid").read_text(encoding="ascii") == str(os.getpid())
-            assert not sdk.calls
+            peer.initialize()
             peer.initialized()
             live.started.result(TIMEOUT)
-            tools = peer.request("tools/list")["result"]["tools"]
-            [reply] = tools
-            assert reply["name"] == "reply"
-            assert reply["inputSchema"] == REPLY_SCHEMA
             assert_tool_error(peer.reply(" \t"), "Teams reply requires message text")
-            assert peer.reply("hello", destination="other-chat")["isError"] is True
+            assert_tool_error(peer.reply("hello", destination="other-chat"), "Teams reply accepts only a text string")
             assert_confirmation(peer.reply("before any DM"))
-            live.message(id="123", text="  first ☃  ", service_url="https://wrong.invalid", reply_to_id="another-thread")
-            assert peer.receive() == notification("first ☃")
-            assert_confirmation(peer.reply("native"))
-            live.message(id='unsafe"/>', text=" latest\r\nmessage ")
-            assert peer.receive() == notification("latest\nmessage")
-            live.message(id="123", text="duplicate")
-            live.message(id="456", from_=SimpleNamespace(aad_object_id="wrong-sender"), text="unverified")
-            assert_confirmation(peer.reply("plain"))
-        peer.expect_eof()
-        assert live.stopped.is_set()
-        assert not (folder / "bot.pid").exists()
-        assert not (folder / "health.json").exists()
-        assert not _inbox.has_pending(repo, home)
-        sends = [call for call in sdk.calls if call[0] == "send"]
-        assert [(destination, payload if isinstance(payload, str) else payload.text) for _, destination, payload in sends] == [
-            ("fixture-conversation", "before any DM"),
-            ("fixture-conversation", '<quoted messageId="123"/> native'),
-            ("fixture-conversation", "> latest\n> message\n\nplain"),
-        ]
-        assert sdk.options["service_url"] == "https://smba.trafficmanager.net/teams"
+            live.message(text="first session DM")
         restarted = LiveSocket(sdk)
         with local_peer(monkeypatch) as peer:
             peer.initialize()
             peer.initialized()
             restarted.started.result(TIMEOUT)
             assert_confirmation(peer.reply("after restart"))
-        assert [call for call in sdk.calls if call[0] == "send"][-1] == ("send", "fixture-conversation", "after restart")
+    assert [call for call in sdk.calls if call[0] == "send"] == [
+        ("send", "fixture-conversation", "before any DM"),
+        ("send", "fixture-conversation", "after restart"),
+    ]
 
 
 def test_reply_snapshots_quote_and_requires_confirmation(session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, sdk: FakeApp) -> None:

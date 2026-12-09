@@ -10,7 +10,7 @@ import pytest
 import teams_fakes
 from click.testing import CliRunner
 from settings_fakes import save_settings
-from teams_fakes import LAUNCH, FakeApp, activity, bind_launch
+from teams_fakes import LAUNCH, FakeApp, bind_launch
 
 from legion.cli import main
 from legion.core import _settings_io, _stop_event, _validate
@@ -23,7 +23,6 @@ from legion.core._settings_models import (
 )
 from legion.services.channels import _teams
 
-channel = teams_fakes.channel
 sdk = teams_fakes.sdk
 
 
@@ -36,30 +35,6 @@ def remove_claude_support(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(descriptor), encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
-
-
-def test_teams_dm_and_codex_reply_round_trip(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def serve(app: FakeApp) -> None:
-        await app.message(activity())
-        await app.message(activity())
-
-    sdk.serve = serve
-    (tmp_path / ".legion/state").mkdir()
-    monkeypatch.chdir(tmp_path)
-    runner = CliRunner()
-    prefix = ["--home", str(tmp_path)]
-    with _stop_event.registered(tmp_path, account=("codex", "codex-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(tmp_path)):
-        received = runner.invoke(main, [*prefix, "teams", "bridge", "--channel", channel.id, "--repo", str(tmp_path), "--launch", LAUNCH])
-        assert received.exit_code == 0, received.output
-        inbox = runner.invoke(main, [*prefix, "inbox", "read"])
-        assert inbox.exit_code == 0
-        assert inbox.output.count("from: teams") == 1
-        assert "    hello\n    there\n" in inbox.output
-        reply = runner.invoke(main, ["teams", "send", "--channel", channel.id], input="Codex reply 🌱\n", env={"LEGION_LAUNCH_ID": LAUNCH, "LEGION_HOME": str(tmp_path)})
-
-    assert reply.exit_code == 0, reply.output
-    assert reply.stdout == "Teams confirmed delivery.\n"
-    assert [call for call in sdk.calls if call[0] == "send"] == [("send", "fixture-conversation", "Codex reply 🌱\n")]
 
 
 @pytest.fixture

@@ -490,7 +490,7 @@ def test_fast_start_skips_pairing_for_a_guardian_with_teams(session: tuple[Path,
     assert run(["--home", str(home), "--account", "claude-a"]) == 0
     output = capsys.readouterr()
     assert "Pair a Telegram channel" not in output.out
-    assert output.err == ""
+    assert output.err.splitlines() == ["Teams on Claude: look for 'Channel notifications registered' in Claude's MCP log for the Legion Teams server before sending a DM"]
     child = json.loads(record.read_bytes())
     assert child["receipt"]["channel"] == "chat"
     assert (home / HISTORY).exists()

@@ -1943,47 +1943,44 @@ def test_claude_vault_fallback_builds_argv_from_final_admission(home: Path, repo
     assert saved_launch(repo, home).channels == ["main"]
 
 
-def test_teams_bridge_waits_for_a_slow_claim(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    launch = _overseer.Launch(account="codex-a", home=str(home), arguments=[], guardian="keeper", channels={"teams": "main"})
-    health = iter([(False, "stopped"), (False, "stopped"), (False, "stopped"), (True, "starting"), (True, "ready"), (False, "stopped")])
-    polls = iter([None, None, None, None, None, None, _bridge.REFUSED])
-    process = cast(subprocess.Popen[bytes], SimpleNamespace(pid=123, poll=lambda: next(polls)))
-    monkeypatch.setattr(_teams, "receiver_status", lambda *_args, **_kwargs: next(health))
-
-    assert _overseer._wait_for_bridge(process, launch, home, lambda: False, lambda _seconds: False) == _bridge.REFUSED
-    assert capsys.readouterr().err.splitlines() == [
-        "Teams receiver for channel main: process running, socket starting",
-        "Teams receiver for channel main: process running, socket ready",
-        "Teams receiver for channel main: process running, socket stopped",
-        (
-            "Teams receiver for channel main: process stopped after refusing this launch. See bridge.err in the channel folder. "
-            "If Teams rejected the bot credentials, close the Guardian session and repair the channel with legion --pair main --kind teams"
-        ),
-    ]
-
-
 @pytest.mark.integration
-def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("ending", ["session-close", "refusal"])
+def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], ending: str) -> None:
     patch_probe(monkeypatch, lambda *_args, **_kwargs: SimpleNamespace(returncode=0))
     script = teams_folder / "fake_bridge.py"
     script.write_text(
         "import json, os, sys, time\nfrom pathlib import Path\n"
         "from legion.core._atomic_write import atomic_write_bytes\n"
-        "from legion.services.channels._teams import claim_receiver\n"
-        "home, launch = sys.argv[1:]\n"
-        "pid_file = claim_receiver(Path(home), 'main', 'codex')\n"
+        "from legion.services.channels._bridge import REFUSED\n"
+        "from legion.services.channels._teams import claim_receiver, release_receiver\n"
+        "home, launch, ending = sys.argv[1:]\n"
+        "home = Path(home)\n"
+        "def wait_for(marker):\n"
+        "    while not Path(__file__).with_name(marker).exists():\n"
+        "        time.sleep(0.02)\n"
+        "wait_for('claim')\n"
+        "pid_file = claim_receiver(home, 'main', 'codex')\n"
         "assert pid_file is not None\n"
-        "while not pid_file.with_name('connect').exists():\n"
-        "    time.sleep(0.02)\n"
+        "wait_for('connect')\n"
         "record = dict(launch=launch, pid=os.getpid(), state='ready', since='2026-01-01T00:00:00+00:00')\n"
         "atomic_write_bytes(pid_file.with_name('health.json'), json.dumps(record).encode())\n"
+        "if ending == 'refusal':\n"
+        "    wait_for('release')\n"
+        "    release_receiver(pid_file, os.getpid(), home, launch)\n"
+        "    wait_for('exit')\n"
+        "    sys.exit(REFUSED)\n"
         "time.sleep(60)\n",
         encoding="utf-8",
     )
     start_process = subprocess.Popen
     children = []
-    socket_starting = threading.Event()
-    socket_ready = threading.Event()
+    prefix = "Teams receiver for channel main: process "
+    refusal = (
+        prefix + "stopped after refusing this launch. See bridge.err in the channel folder. "
+        "If Teams rejected the bot credentials, close the Guardian session and repair the channel with legion --pair main --kind teams"
+    )
+    starting, ready, stopped = (prefix + f"running, socket {state}" for state in ("starting", "ready", "stopped"))
+    notices = {message: threading.Event() for message in (starting, ready, stopped, refusal)}
     echo = _overseer.click.echo
 
     def spawn(words: list[str], **options: Any) -> Any:
@@ -1995,22 +1992,24 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
         receipt = _launch_record.read_guardian_launch(home, launch_id)
         assert receipt is not None
         assert receipt.channel == "main"
-        child = start_process([words[0], str(script), str(home), launch_id], **options)
+        child = start_process([words[0], str(script), str(home), launch_id, ending], **options)
         children.append(child)
         return child
 
     def console(message: object = None, **options: Any) -> None:
         echo(message, **options)
-        if message == "Teams receiver for channel main: process running, socket starting":
-            socket_starting.set()
-        if message == "Teams receiver for channel main: process running, socket ready":
-            socket_ready.set()
+        if isinstance(message, str) and message in notices:
+            notices[message].set()
 
     def account(*_args: object, before_start: Any, launch_id: str, **_kwargs: Any) -> int:
         before_start(dict(os.environ))
         assert len(children) == 1
         child = children[0]
         pid_path = teams_folder / "bridge.pid"
+        assert notices[starting].wait(5)
+        assert child.poll() is None
+        assert not pid_path.exists()
+        (teams_folder / "claim").touch()
         deadline = time.monotonic() + 5
         while not pid_path.exists() and child.poll() is None and time.monotonic() < deadline:
             time.sleep(0.02)
@@ -2019,10 +2018,14 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
             pytest.fail(f"Teams bridge did not claim the receiver (exit code {child.poll()}). bridge.err:\n{diagnostics}")
         assert _bridge.live_pid_file(pid_path, home) == child.pid
         assert _teams.receiver_status(home, "main", launch_id) == (True, "starting")
-        assert socket_starting.wait(5)
         (teams_folder / "connect").touch()
-        assert socket_ready.wait(5)
+        assert notices[ready].wait(5)
         assert _teams.receiver_status(home, "main", launch_id) == (True, "ready")
+        if ending == "refusal":
+            (teams_folder / "release").touch()
+            assert notices[stopped].wait(5)
+            (teams_folder / "exit").touch()
+            assert notices[refusal].wait(5)
         return 0
 
     monkeypatch.setattr(subprocess, "Popen", spawn)
@@ -2037,10 +2040,11 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
         assert not (teams_folder / "bridge.pid").exists()
         assert not (teams_folder / "health.json").exists()
         assert list(_stop_event.awake_launches(home)) == []
-        assert capsys.readouterr().err.splitlines() == [
-            "Teams receiver for channel main: process running, socket starting",
-            "Teams receiver for channel main: process running, socket ready",
-        ]
+        expected = [starting, ready]
+        if ending == "refusal":
+            assert children[0].returncode == _bridge.REFUSED
+            expected += [stopped, refusal]
+        assert capsys.readouterr().err.splitlines() == expected
     finally:
         for child in children:
             if child.poll() is None:

@@ -24,10 +24,11 @@ def serve(fixture: Path) -> None:
             (fixture / "ready").touch()
             while not (fixture / "dm").is_file():
                 await asyncio.sleep(0.01)
-            await self.message(activity(id="123", text="Hello from Teams", service_url="https://wrong.invalid"))
+            await self.message(activity(id="123", text="Hello from Teams", service_url="https://wrong.invalid", reply_to_id="another-thread"))
             await asyncio.Event().wait()
 
         async def send(self, conversation_id: str, text: Any) -> object:
+            assert self.options["service_url"] == "https://smba.trafficmanager.net/teams"
             sent = fixture / "sent.json"
             if sent.is_file():
                 logging.getLogger("microsoft_teams.apps").error("sensitive fixture SDK log")
