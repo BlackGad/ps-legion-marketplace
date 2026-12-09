@@ -440,6 +440,35 @@ def test_reply_snapshots_quote_and_requires_confirmation(session: tuple[Path, Pa
 
 
 @pytest.mark.usefixtures("descriptor")
+def test_reply_confirms_delivery_if_receiver_stops_during_send(session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, sdk: FakeApp) -> None:
+    home, repo = session
+    setup_owner(home, repo)
+    live = LiveSocket(sdk)
+    sending = threading.Event()
+    release = asyncio.Event()
+    send = sdk.send
+
+    async def delayed(conversation_id: str, text: Any) -> object:
+        confirmation = await send(conversation_id, text)
+        sending.set()
+        await release.wait()
+        return confirmation
+
+    sdk.send = delayed
+    with registration(home, repo), local_peer(monkeypatch) as peer:
+        peer.initialize()
+        peer.initialized()
+        loop = live.started.result(TIMEOUT)
+        peer.send("tools/call", {"name": "reply", "arguments": {"text": "one attempt"}})
+        assert sending.wait(TIMEOUT)
+        loop.call_soon_threadsafe(sdk.handlers["disconnected"], SimpleNamespace(terminal=True))
+        assert live.stopped.wait(TIMEOUT)
+        loop.call_soon_threadsafe(release.set)
+        assert_confirmation(peer.receive()["result"])
+    assert [call for call in sdk.calls if call[0] == "send"] == [("send", "fixture-conversation", "one attempt")]
+
+
+@pytest.mark.usefixtures("descriptor")
 @pytest.mark.parametrize("loss", ["claim", "registration", "stop", "terminal"])
 def test_idle_worker_losing_claim_or_registration_disables_reply(loss: str, session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, sdk: FakeApp) -> None:
     home, repo = session

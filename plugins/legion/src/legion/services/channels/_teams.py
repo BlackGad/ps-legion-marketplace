@@ -627,8 +627,6 @@ async def _receive(
         payload = _quoted_reply(message, text) if message is not None else text
         async with asyncio.timeout(SEND_TIMEOUT):
             await _send_confirmed(app, binding, payload)
-        if refusal is not None or not available:
-            raise TeamsError("Teams receiver is unavailable")
 
     async def deliver(message: PersonalMessage) -> None:
         nonlocal latest
