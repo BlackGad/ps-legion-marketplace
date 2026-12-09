@@ -207,6 +207,8 @@ assigned Guardian: none
 
 `legion setup` finishes setup for recorded accounts. Setup and the first-run check look for both the marketplace registration and an enabled Legion plugin in each account. Successful setup records the home version in the same run when the command refresh creates the runtime directory. A completed plan prints `Nothing to do.` The plan shows prerequisite repairs, such as a Node.js that is on PATH but does not run, on its `cli` line, so apply does nothing the plan did not show. With `legion --home <home> setup`, the commands setup writes carry that home, so `legion` reads that home and not the real one. Adding the same tool again without an explicit id creates another account. When the plan needs the remote installer, it names the download.
 
+Setup reports an unknown tool if the selected marketplace catalog has no entry for a local account's tool. If the automatic first-run check encounters that error, it reports it and continues with the launch.
+
 ### Legion commands
 
 These are the main commands; `legion help` lists all of them:

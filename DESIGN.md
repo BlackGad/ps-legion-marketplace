@@ -86,6 +86,8 @@ Each account has its own profile under `~/.legion/agents/<id>` on the host or on
 
 When command maintenance creates the run directory during setup, successful setup writes the home version stamp before returning. The completed plan supplies the setup work for that invocation.
 
+Setup resolves each local account's tool against the selected catalog. If a tool is missing, the catalog error stops the setup plan. An automatic first-run check reports the error, leaves the version stamp pending, and returns control to the launch.
+
 The account launcher (`legion run --account <id>`) starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. Member work reaches it through the `dispatch` tool, whose detached runner uses the same launcher with the arguments from the tool skill's plan script; overseers do not build these commands.
 
 The account launcher checks the global stop before starting receivers and before spawning the client. Its process-tree shutdown path also handles a global stop during the session.
