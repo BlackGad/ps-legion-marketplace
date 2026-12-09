@@ -4,11 +4,8 @@ import logging
 import os
 import re
 import shutil
-import sys
-from importlib.machinery import ModuleSpec
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
-from typing import Any
+from types import SimpleNamespace
 
 import pytest
 from cli_runner import run
@@ -20,8 +17,7 @@ from test_pairing import (
     prepared,
 )
 from test_teams import windows_vault
-from test_teams_transport import FakeApp, activity
-from teams_fakes import patch_probe
+from teams_fakes import FakeApp, activity, patch_probe, patch_sdk
 
 from legion.core import (
     _home,
@@ -54,14 +50,7 @@ class Pairing:
         self.interrupt_vault_write = False
         self.app.serve = self.match
 
-        sdk = ModuleType("microsoft_teams.apps")
-        monkeypatch.setattr(sdk, "App", self.app_factory, raising=False)
-        monkeypatch.setattr(sdk, "SocketModeOptions", object, raising=False)
-        sdk.__spec__ = ModuleSpec(sdk.__name__, None)
-        monkeypatch.setitem(sys.modules, sdk.__name__, sdk)
-        cloud = ModuleType("microsoft_teams.api.auth.cloud_environment")
-        monkeypatch.setattr(cloud, "PUBLIC", "public", raising=False)
-        monkeypatch.setitem(sys.modules, cloud.__name__, cloud)
+        patch_sdk(monkeypatch, self.app.configure)
         monkeypatch.setattr(_repository, "git", self.git)
         monkeypatch.setattr(self.vault, "set_password", self.store, raising=False)
         for guardian in ("keeper", "other"):
@@ -76,10 +65,6 @@ class Pairing:
             return str(self.repo) + "\n"
         assert arguments == ("ls-files", "--", ".legion/guardian"), failure
         return ""
-
-    def app_factory(self, **options: Any) -> FakeApp:
-        self.app.options = options
-        return self.app
 
     def store(self, service: str, user: str, secret: str) -> None:
         with FileLock(_home.guardians_lock(self.home), timeout=0):

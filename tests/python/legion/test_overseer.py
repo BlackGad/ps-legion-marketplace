@@ -1922,22 +1922,8 @@ def teams_folder(home: Path) -> Path:
     return write_teams_binding(home, row)
 
 
-@pytest.fixture
-def claude_teams_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    plugin = tmp_path / "plugin"
-    shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills")
-    path = plugin / "skills/legion-teams/channel.json"
-    descriptor = json.loads(path.read_bytes())
-    plugin_id = "plugin:legion@ps-legion-marketplace"
-    descriptor["launch"]["claude"] = ["--channels", plugin_id]
-    descriptor["state"]["claude"] = descriptor["state"]["codex"]
-    descriptor["receiverPidFiles"]["claude"] = "bot.pid"
-    path.write_text(json.dumps(descriptor), encoding="utf-8")
-    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
-
-
 @pytest.mark.integration
-@pytest.mark.usefixtures("teams_folder", "claude_teams_descriptor")
+@pytest.mark.usefixtures("teams_folder")
 def test_claude_vault_fallback_builds_argv_from_final_admission(home: Path, repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     plugin_id = "plugin:legion@ps-legion-marketplace"
     literals = ("--channels", plugin_id, "--", "literal prompt")
@@ -2146,7 +2132,6 @@ def test_automatic_teams_selection_falls_back_on_foundry_and_copilot(home: Path,
         _overseer.run(repo, home, account=account, channels=("main",))
 
 
-@pytest.mark.usefixtures("claude_teams_descriptor")
 @pytest.mark.parametrize("ending", ["claim-lost", "pid-reused", "exited", "stop", "missing"])
 def test_claude_teams_watcher_reports_each_transition_once(home: Path, repo: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], ending: str) -> None:
     bot_pid, bridge_pid = 10101, 10102

@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -17,22 +16,20 @@ from types import SimpleNamespace
 from typing import IO, Any, TextIO
 
 import pytest
+import teams_fakes
 from click.testing import CliRunner
-from settings_fakes import save_settings
-from teams_fakes import patch_socket_app, write_teams_binding
-from test_teams_transport import FakeApp, activity
+from teams_fakes import LAUNCH, FakeApp, activity, bind_launch
 
 from legion.cli import main
 from legion.core import (
     _home,
     _stop_event,
-    _validate,
 )
-from legion.core._launch_record import launch_path, publish_launch
-from legion.core._settings_models import Channel, PersonalisationSettings
+from legion.core._launch_record import launch_path
 from legion.services.channels import _bridge, _inbox, _teams
 
-LAUNCH = "a" * 32
+sdk = teams_fakes.sdk
+
 OTHER_LAUNCH = "b" * 32
 TIMEOUT = 5
 CHANNEL_CAPABILITIES = {"experimental": {"claude/channel": {}}, "tools": {"listChanged": False}}
@@ -126,19 +123,6 @@ def local_peer(monkeypatch: pytest.MonkeyPatch, args: list[str] | None = None) -
 
 
 @pytest.fixture
-def descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    plugin = tmp_path / "plugin"
-    shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills")
-    path = plugin / "skills/legion-teams/channel.json"
-    data = json.loads(path.read_bytes())
-    data["launch"]["claude"] = ["--channels", "plugin:legion@ps-legion-marketplace"]
-    data["state"]["claude"] = data["state"]["codex"]
-    data["receiverPidFiles"]["claude"] = "bot.pid"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
-
-
-@pytest.fixture
 def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     home, repo, cwd = (tmp_path / name for name in ("legion-home", "project", "unrelated"))
     for folder in (home, repo, cwd):
@@ -149,32 +133,8 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
     return home, repo
 
 
-@pytest.fixture
-def sdk(monkeypatch: pytest.MonkeyPatch) -> FakeApp:
-    app = FakeApp()
-
-    def configure(**options: Any) -> FakeApp:
-        app.options = options
-        return app
-
-    patch_socket_app(monkeypatch, configure, lambda *_: "fake-vault-secret")
-    return app
-
-
-def setup_owner(home: Path, repo: Path, *, tool: str = "claude", kind: str = "teams", channel: str = "chat") -> Path:
-    profile = _home.guardian_profile(home, "keeper")
-    profile.parent.mkdir(parents=True)
-    profile.write_text("Fixture", encoding="utf-8")
-    row = Channel(id="chat", kind=kind, target="fixture-key", guardian="keeper")
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [{"id": "account-a", "tool": tool, "configDir": str(home / tool)}], "channels": [row]})
-    save_settings(home, settings)
-    folder = write_teams_binding(home, row)
-    publish_launch(launch_path(home, LAUNCH), tool, "account-a", guardian="keeper", repo=repo, channel=channel)
-    return folder
-
-
-def registration(home: Path, repo: Path, *, tool: str = "claude", guardian: str = "keeper") -> AbstractContextManager[None]:
-    return _stop_event.registered(home, account=(tool, "account-a"), launch_id=LAUNCH, guardian=guardian, repo=str(repo))
+def registration(home: Path, repo: Path) -> AbstractContextManager[None]:
+    return _stop_event.registered(home, account=("claude", "claude-a"), launch_id=LAUNCH, guardian="keeper", repo=str(repo))
 
 
 def assert_empty(peer: Peer, initialized: dict[str, Any]) -> None:
@@ -185,11 +145,10 @@ def assert_empty(peer: Peer, initialized: dict[str, Any]) -> None:
     assert peer.request("tools/list")["error"]["code"] == -32601
 
 
-@pytest.mark.usefixtures("descriptor")
 @pytest.mark.parametrize("case", ["direct", "malformed", "member-role", "member-task", "unsafe-receipt", "receipt-only"])
 def test_ineligible_worker_initializes_empty_without_teams_access(case: str, session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
     home, repo = session
-    setup_owner(home, repo)
+    bind_launch(home, repo, tool="claude")
     if case == "direct":
         monkeypatch.delenv("LEGION_LAUNCH_ID")
     elif case == "unsafe-receipt":
@@ -249,11 +208,11 @@ def test_ineligible_worker_initializes_empty_without_teams_access(case: str, ses
         request.node.user_properties.append(("legion_mcp_seconds", baseline))
 
 
-@pytest.mark.usefixtures("descriptor")
 @pytest.mark.parametrize("winner", ["maintenance", "codex", "claude"])
 def test_competing_worker_initializes_empty_and_preserves_winner(winner: str, session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
     home, repo = session
-    folder = setup_owner(home, repo)
+    row = bind_launch(home, repo, tool="claude")
+    folder = _teams.folder(home, row.id)
     tool = "claude" if winner == "claude" else "codex"
     claim = _teams.claim_receiver(home, "chat", tool)
     assert claim is not None
@@ -313,10 +272,10 @@ def notification(text: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "method": "notifications/claude/channel", "params": {"content": text}}
 
 
-@pytest.mark.usefixtures("descriptor")
 def test_reply_before_first_dm_and_after_latest_verified_dm(session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, sdk: FakeApp) -> None:
     home, repo = session
-    folder = setup_owner(home, repo)
+    row = bind_launch(home, repo, tool="claude")
+    folder = _teams.folder(home, row.id)
     live = LiveSocket(sdk)
     with registration(home, repo):
         with local_peer(monkeypatch) as peer:
@@ -363,10 +322,9 @@ def test_reply_before_first_dm_and_after_latest_verified_dm(session: tuple[Path,
         assert [call for call in sdk.calls if call[0] == "send"][-1] == ("send", "fixture-conversation", "after restart")
 
 
-@pytest.mark.usefixtures("descriptor")
 def test_reply_snapshots_quote_and_requires_confirmation(session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, sdk: FakeApp) -> None:
     home, repo = session
-    setup_owner(home, repo)
+    bind_launch(home, repo, tool="claude")
     live = LiveSocket(sdk)
     sending = threading.Event()
     release = asyncio.Event()
@@ -395,10 +353,9 @@ def test_reply_snapshots_quote_and_requires_confirmation(session: tuple[Path, Pa
         assert [call for call in sdk.calls if call[0] == "send"] == [("send", "fixture-conversation", "> first DM\n\none attempt")]
 
 
-@pytest.mark.usefixtures("descriptor")
 def test_reply_confirms_delivery_if_receiver_stops_during_send(session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, sdk: FakeApp) -> None:
     home, repo = session
-    setup_owner(home, repo)
+    bind_launch(home, repo, tool="claude")
     live = LiveSocket(sdk)
     sending = threading.Event()
     release = asyncio.Event()
@@ -424,11 +381,11 @@ def test_reply_confirms_delivery_if_receiver_stops_during_send(session: tuple[Pa
     assert [call for call in sdk.calls if call[0] == "send"] == [("send", "fixture-conversation", "one attempt")]
 
 
-@pytest.mark.usefixtures("descriptor")
 @pytest.mark.parametrize("loss", ["claim", "registration", "stop", "terminal"])
 def test_idle_worker_losing_claim_or_registration_disables_reply(loss: str, session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, sdk: FakeApp) -> None:
     home, repo = session
-    folder = setup_owner(home, repo)
+    row = bind_launch(home, repo, tool="claude")
+    folder = _teams.folder(home, row.id)
     live = LiveSocket(sdk)
     clock = asyncio.Event()
     waiting = threading.Event()
@@ -477,7 +434,8 @@ def test_idle_worker_losing_claim_or_registration_disables_reply(loss: str, sess
 @pytest.mark.integration
 def test_claude_teams_stdio_round_trip(session: tuple[Path, Path], tmp_path: Path, request: pytest.FixtureRequest) -> None:
     home, repo = session
-    folder = setup_owner(home, repo)
+    row = bind_launch(home, repo, tool="claude")
+    folder = _teams.folder(home, row.id)
     fixture = tmp_path / "sdk"
     fixture.mkdir()
     child = Path(__file__).with_name("teams_mcp_child.py").resolve()

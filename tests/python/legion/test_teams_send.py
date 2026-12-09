@@ -1,17 +1,16 @@
 import asyncio
 import io
 import json
-import shutil
 import sys
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import test_teams_transport as transport
+import teams_fakes
 from click.testing import CliRunner
 from settings_fakes import save_settings
-from test_teams_transport import LAUNCH, FakeApp, activity
+from teams_fakes import LAUNCH, FakeApp, activity, bind_launch
 
 from legion.cli import main
 from legion.core import _settings_io, _stop_event, _validate
@@ -24,22 +23,19 @@ from legion.core._settings_models import (
 )
 from legion.services.channels import _teams
 
-channel = transport.channel
-sdk = transport.sdk
+channel = teams_fakes.channel
+sdk = teams_fakes.sdk
 
 
-@pytest.fixture
-def claude_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def remove_claude_support(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     plugin = tmp_path / "plugin"
-    shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills")
-    path = plugin / "skills/legion-teams/channel.json"
-    descriptor = json.loads(path.read_text(encoding="utf-8"))
-    descriptor["launch"]["claude"] = ["--channels", "plugin:legion@ps-legion-marketplace"]
-    descriptor["state"]["claude"] = descriptor["state"]["codex"]
-    descriptor["receiverPidFiles"]["claude"] = "bot.pid"
+    relative = Path("skills/legion-teams/channel.json")
+    descriptor = json.loads((_validate.PLUGIN_ROOT / relative).read_bytes())
+    del descriptor["launch"]["claude"]
+    path = plugin / relative
+    path.parent.mkdir(parents=True)
     path.write_text(json.dumps(descriptor), encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
-    return path
 
 
 def test_teams_dm_and_codex_reply_round_trip(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -67,20 +63,20 @@ def test_teams_dm_and_codex_reply_round_trip(tmp_path: Path, channel: Channel, s
 
 
 @pytest.fixture
-def claude_send(tmp_path: Path, channel: Channel, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    settings = _settings_io.load(tmp_path)
-    settings.agents = [Agent.model_validate({"id": "claude-a", "tool": "claude", "configDir": str(tmp_path / "client")})]
-    save_settings(tmp_path, settings)
-    publish_launch(launch_path(tmp_path, LAUNCH), "claude", "claude-a", guardian=channel.guardian, repo=tmp_path, channel=channel.id)
+def claude_channel(tmp_path: Path) -> Channel:
+    return bind_launch(tmp_path, tmp_path, tool="claude")
+
+
+@pytest.fixture
+def claude_send(tmp_path: Path, claude_channel: Channel, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     (tmp_path / ".legion/state").mkdir()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH)
-    return ["--home", str(tmp_path), "teams", "send", "--channel", channel.id]
+    return ["--home", str(tmp_path), "teams", "send", "--channel", claude_channel.id]
 
 
-@pytest.mark.usefixtures("claude_descriptor")
 @pytest.mark.parametrize("case", ["timeout", "unconfirmed", "ready", "alias"])
-def test_teams_reply_checks_launch_owner_and_binding_before_sending(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, claude_send: list[str], case: str) -> None:
+def test_teams_reply_checks_launch_owner_and_binding_before_sending(tmp_path: Path, claude_channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, claude_send: list[str], case: str) -> None:
     if case == "unconfirmed":
         sdk.response = SimpleNamespace(id="")
     if case == "timeout":
@@ -100,7 +96,7 @@ def test_teams_reply_checks_launch_owner_and_binding_before_sending(tmp_path: Pa
         repo = child / ".."
 
     message = "Proactive reply 🌱\r\nsecond line\r\n\n"
-    with _stop_event.registered(tmp_path, account=("claude", "claude-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(repo)):
+    with _stop_event.registered(tmp_path, account=("claude", "claude-a"), launch_id=LAUNCH, guardian=claude_channel.guardian, repo=str(repo)):
         result = CliRunner().invoke(main, claude_send, input=message.encode("utf-8"))
 
     confirmed = case in {"ready", "alias"}
@@ -115,8 +111,8 @@ def test_teams_reply_checks_launch_owner_and_binding_before_sending(tmp_path: Pa
     assert sdk.calls == [("initialize",), *sends]
     if confirmed:
         assert sdk.options["service_url"] == "https://smba.trafficmanager.net/teams"
-        assert _teams.receiver_status(tmp_path, channel.id, LAUNCH) == (False, "stopped")
-        assert not list(_teams.folder(tmp_path, channel.id).glob("*.pid"))
+        assert _teams.receiver_status(tmp_path, claude_channel.id, LAUNCH) == (False, "stopped")
+        assert not list(_teams.folder(tmp_path, claude_channel.id).glob("*.pid"))
     if case == "ready":
         help_text = CliRunner().invoke(main, [*claude_send, "--help"]).stdout
         assert "from its active Claude or Codex Guardian" in " ".join(help_text.split())
@@ -173,14 +169,10 @@ def change_send_settings(home: Path, case: str) -> None:
         ("binding-changed", "changed during send"),
     ],
 )
-def test_teams_send_reports_authorization_stage(
-    tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, claude_send: list[str], claude_descriptor: Path, case: str, stage: str
-) -> None:
+def test_teams_send_reports_authorization_stage(tmp_path: Path, claude_channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, claude_send: list[str], case: str, stage: str) -> None:
     change_send_settings(tmp_path, case)
     if case == "unsupported":
-        descriptor = json.loads(claude_descriptor.read_text(encoding="utf-8"))
-        del descriptor["launch"]["claude"]
-        claude_descriptor.write_text(json.dumps(descriptor), encoding="utf-8")
+        remove_claude_support(tmp_path, monkeypatch)
     if case == "wrong-repo":
         child = tmp_path / "child"
         (child / ".git").mkdir(parents=True)
@@ -195,23 +187,23 @@ def test_teams_send_reports_authorization_stage(
             receipt,
             "claude",
             "other" if case == "wrong-account" else "claude-a",
-            guardian="" if case == "non-guardian" else channel.guardian,
+            guardian="" if case == "non-guardian" else claude_channel.guardian,
             repo=tmp_path,
-            channel="" if case == "console-only" else channel.id,
+            channel="" if case == "console-only" else claude_channel.id,
         )
     if case == "missing-binding":
-        (_teams.folder(tmp_path, channel.id) / "binding.json").unlink()
+        (_teams.folder(tmp_path, claude_channel.id) / "binding.json").unlink()
     if case == "dead":
         dead = (1 << 31) - 1
-        (receipt.parent / f"{dead}.pid").write_text(f"{dead}\nclaude\nclaude-a\n{LAUNCH}\n{channel.guardian}\n{tmp_path}", encoding="utf-8")
+        (receipt.parent / f"{dead}.pid").write_text(f"{dead}\nclaude\nclaude-a\n{LAUNCH}\n{claude_channel.guardian}\n{tmp_path}", encoding="utf-8")
 
     async def change_authorization() -> None:
         sdk.calls.append(("initialize",))
         if case == "launch-changed":
-            publish_launch(launch_path(tmp_path, LAUNCH), "claude", "claude-a", guardian="other", repo=tmp_path, channel=channel.id)
+            publish_launch(launch_path(tmp_path, LAUNCH), "claude", "claude-a", guardian="other", repo=tmp_path, channel=claude_channel.id)
         else:
-            binding = _teams.read_binding(tmp_path, channel).model_copy(update={"conversation_id": "replacement-conversation"})
-            _teams.write_binding(tmp_path, channel.id, binding)
+            binding = _teams.read_binding(tmp_path, claude_channel).model_copy(update={"conversation_id": "replacement-conversation"})
+            _teams.write_binding(tmp_path, claude_channel.id, binding)
 
     if stage == "changed during send":
         sdk.initialize = change_authorization
@@ -221,7 +213,7 @@ def test_teams_send_reports_authorization_stage(
         tmp_path,
         account=("claude", "claude-a"),
         launch_id=LAUNCH,
-        guardian="other" if case == "wrong-guardian" else channel.guardian,
+        guardian="other" if case == "wrong-guardian" else claude_channel.guardian,
         repo=str(tmp_path / "other" if case == "wrong-registered-repo" else tmp_path),
     )
     with nullcontext() if case in {"inactive", "dead"} else registration:
@@ -236,8 +228,7 @@ def test_teams_send_reports_authorization_stage(
     assert sdk.calls == ([("initialize",)] if stage == "changed during send" else [])
 
 
-@pytest.mark.usefixtures("claude_descriptor")
-def test_teams_send_refuses_linked_receipt_before_vault(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, claude_send: list[str]) -> None:
+def test_teams_send_refuses_linked_receipt_before_vault(tmp_path: Path, claude_channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, claude_send: list[str]) -> None:
     receipt = launch_path(tmp_path, LAUNCH)
     alternate = receipt.rename(receipt.with_suffix(".alternate"))
     try:
@@ -248,7 +239,7 @@ def test_teams_send_refuses_linked_receipt_before_vault(tmp_path: Path, channel:
         raise
 
     monkeypatch.setattr(_teams, "read_secret", lambda *_: pytest.fail("linked receipt authorized vault access"))
-    with _stop_event.registered(tmp_path, account=("claude", "claude-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(tmp_path)):
+    with _stop_event.registered(tmp_path, account=("claude", "claude-a"), launch_id=LAUNCH, guardian=claude_channel.guardian, repo=str(tmp_path)):
         result = CliRunner().invoke(main, claude_send, input="Proactive reply")
 
     assert result.exit_code == 1, result.output
@@ -257,10 +248,9 @@ def test_teams_send_refuses_linked_receipt_before_vault(tmp_path: Path, channel:
     assert not sdk.calls
 
 
-@pytest.mark.usefixtures("claude_descriptor")
 @pytest.mark.parametrize("environment", [{"LEGION_LAUNCH_ID": None}, {"LEGION_ROLE": "member"}, {"LEGION_TASK": "fixture-task"}])
-def test_teams_send_requires_active_non_member(tmp_path: Path, channel: Channel, sdk: FakeApp, claude_send: list[str], environment: dict[str, str | None]) -> None:
-    with _stop_event.registered(tmp_path, account=("claude", "claude-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(tmp_path)):
+def test_teams_send_requires_active_non_member(tmp_path: Path, claude_channel: Channel, sdk: FakeApp, claude_send: list[str], environment: dict[str, str | None]) -> None:
+    with _stop_event.registered(tmp_path, account=("claude", "claude-a"), launch_id=LAUNCH, guardian=claude_channel.guardian, repo=str(tmp_path)):
         result = CliRunner().invoke(main, claude_send, input="Proactive reply", env=environment)
 
     assert result.exit_code == 1, result.output

@@ -8,8 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from teams_fakes import patch_socket_app
-from test_teams_transport import FakeApp, activity
+from teams_fakes import FakeApp, activity, patch_socket_app
 
 from legion.cli import main
 

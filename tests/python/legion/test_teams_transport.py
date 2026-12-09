@@ -12,114 +12,25 @@ from collections.abc import Awaitable, Callable
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import teams_fakes
 from click.testing import CliRunner
 from lease_fakes import write_lease
 from settings_fakes import save_settings
-from teams_fakes import write_teams_binding
+from teams_fakes import LAUNCH, VAULT_VALUE, FakeApp, activity
 
 from legion.cli import main
 from legion.core import _home, _settings_io, _stop_event
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._run import RunResult
-from legion.core._settings_models import Channel, PersonalisationSettings
+from legion.core._settings_models import Channel
 from legion.services.channels import _bridge, _inbox, _teams
 
-LAUNCH = "a" * 32
-VAULT_VALUE = "fixture-secret"
-
-
-@pytest.fixture
-def channel(tmp_path: Path) -> Channel:
-    _home.guardian_profile(tmp_path, "keeper").parent.mkdir(parents=True)
-    _home.guardian_profile(tmp_path, "keeper").write_text("Fixture", encoding="utf-8")
-    settings = PersonalisationSettings.model_validate(
-        {
-            "schemaVersion": 1,
-            "agents": [{"id": "codex-a", "tool": "codex", "configDir": "~/codex"}],
-            "channels": [{"id": "chat", "kind": "teams", "target": "fixture-key", "guardian": "keeper"}],
-        }
-    )
-    with _settings_io.writer(tmp_path, require_existing=False):
-        _settings_io.save_locked(tmp_path, settings)
-    row = settings.channels[0]
-    write_teams_binding(tmp_path, row)
-    publish_launch(launch_path(tmp_path, LAUNCH), "codex", "codex-a", guardian=row.guardian, repo=tmp_path, channel=row.id)
-    return row
-
-
-class FakeApp:
-    def __init__(self, **options: Any) -> None:
-        self.options = options
-        self.handlers: dict[str, Callable[[Any], None]] = {}
-        self.socket_mode = SimpleNamespace(status="idle", events=SimpleNamespace(on=self.handlers.__setitem__))
-        self.message: Callable[[Any], Awaitable[None]]
-        self.calls: list[tuple[Any, ...]] = []
-        self.serve: Callable[[FakeApp], Awaitable[None]] | None = None
-        self.response: object = SimpleNamespace(id="confirmation")
-        self.send_error = False
-
-    def on_message(self, callback: Callable[[Any], Awaitable[None]]) -> None:
-        self.message = callback
-
-    async def start(self, *, port: int) -> None:
-        self.calls.append(("start", port))
-        assert self.serve is not None
-        await self.serve(self)
-
-    async def initialize(self) -> None:
-        self.calls.append(("initialize",))
-
-    async def send(self, conversation_id: str, text: Any) -> object:
-        self.calls.append(("send", conversation_id, text))
-        if self.send_error:
-            logging.getLogger("microsoft_teams.apps").error("fixture data %s", VAULT_VALUE)
-            raise RuntimeError(VAULT_VALUE)
-        return self.response
-
-    async def stop(self) -> None:
-        self.calls.append(("stop",))
-
-
-@pytest.fixture
-def sdk(monkeypatch: pytest.MonkeyPatch) -> FakeApp:
-    app = FakeApp()
-    module = ModuleType("microsoft_teams.apps")
-    monkeypatch.setattr(module, "App", lambda **options: _configure(app, options), raising=False)
-    monkeypatch.setattr(module, "SocketModeOptions", lambda: SimpleNamespace(geos=("amer", "emea", "apac")), raising=False)
-    monkeypatch.setitem(sys.modules, module.__name__, module)
-    cloud = ModuleType("microsoft_teams.api.auth.cloud_environment")
-    monkeypatch.setattr(cloud, "PUBLIC", "public", raising=False)
-    monkeypatch.setitem(sys.modules, cloud.__name__, cloud)
-    monkeypatch.setattr(_teams, "read_secret", lambda _home, _channel: VAULT_VALUE)
-    return app
-
-
-def _configure(app: FakeApp, options: dict[str, Any]) -> FakeApp:
-    app.options = options
-    return app
-
-
-def activity(**overrides: Any) -> SimpleNamespace:
-    return SimpleNamespace(
-        activity=SimpleNamespace(
-            **(
-                {
-                    "type": "message",
-                    "id": "activity-id",
-                    "channel_id": "msteams",
-                    "conversation": SimpleNamespace(id="fixture-conversation", tenant_id="fixture-tenant", conversation_type="personal", is_group=False),
-                    "from_": SimpleNamespace(aad_object_id="fixture-sender"),
-                    "channel_data": None,
-                    "text": "  hello\r\nthere  ",
-                }
-                | overrides
-            )
-        )
-    )
+channel = teams_fakes.channel
+sdk = teams_fakes.sdk
 
 
 def run_receiver(home: Path, row: Channel, callback: _teams.OnText, *, publish_reply: Callable[[_teams.Reply | None], None] | None = None) -> int:
