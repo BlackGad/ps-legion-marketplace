@@ -21,7 +21,7 @@ The install plan names the marketplace source. See [plan approval and results](#
 
 Install and setup can add the Legion command to PATH with the same approval. If Legion is unavailable in the current terminal, open a new terminal first. Add the uv tool folder named in the result only if the command is still unavailable. Update leaves PATH alone and says `Nothing to do. Legion is already up to date.` when there are no changes.
 
-By default, the script installs Legion for each coding CLI you already have, using the targets below. If it finds none, it prints an install hint for each CLI. Choose the tool you want to use and run `legion account add <tool>` to install it. You can rerun the script. It skips completed steps and preserves hook approval.
+By default, the script installs Legion for each coding CLI you already have, using the targets below. If it finds none, it prints an install hint for each CLI. To set up a local account, choose a tool and run `legion account add <tool>`. Legion installs the CLI as part of adding the account. You can rerun the script. It skips completed steps and preserves hook approval.
 
 ### Install and update targets
 
@@ -430,7 +430,7 @@ Each build and review starts in a fresh container. Each run receives the admitte
 
 Each input transfer can be stopped. It fails after 30 seconds without read progress. After the last byte, the guest has 900 seconds to finish staging. For a run with attachments, `LEGION_INBOX` points to the read-only copies beside the checkout. The account folder is the sole host mount.
 
-The Dev Container startup command has 60 seconds to finish. Once Legion settles the result, it removes the stopped container. The account folder mounted at `/member/account` persists for the next run. If Docker cannot confirm removal, bring the same engine online and retry cleanup with `legion collect <id>`. Pending container cleanup must finish before you update or uninstall. Repeating a dispatch ID with the same inputs returns its receipt.
+The Dev Container startup command has 60 seconds to finish. Once Legion settles the result, it removes the stopped container. The account folder mounted at `/member/account` persists for the next run. If Docker cannot confirm removal, the dispatch still needs cleanup. Bring the same engine online and retry with `legion collect <id>`. Finish pending container cleanup before you update or uninstall. Repeating a dispatch ID with the same inputs returns its receipt.
 
 When the runner is interrupted or Docker cannot confirm a stop, the target and output paths stay reserved. Run `legion collect <id>` as the repository lease holder. Bring the recorded engine online if it is unreachable. Collection uses the saved spool if the transfer already finished. With the owner's approval, `legion collect <id> --abandon` gives up an indeterminate result. A later seal cannot revive an abandoned dispatch.
 
@@ -452,7 +452,7 @@ Before dispatch, set each approved runtime variable in the dispatcher's environm
 
 Progress goes to stderr. The result is `Locked <name>: source sha256:<hash>, base sha256:<id>.` with complete digests. An unchanged, locally verified approval gives `skip: lock <name> (already done)`. If the approved base is missing locally, rerun the lock command to rebuild or resolve it.
 
-To inspect an environment without changing it, run `legion container info <name>` in the checkout. It shows the paths for the source, the tool's Dockerfile and Legion's fixed Dockerfile, along with the current and recorded source hashes, approved base ID and matching accounts. For the packaged environment, use `legion container info` or `legion container info default`. Look at the last line for `locked`, `changed`, or `not locked`. In the image listing, `not built` means there is no current image and `unavailable` means Legion could not read the Docker evidence.
+To inspect an environment without changing it, run `legion container info <name>` in the checkout. It shows the paths for the source, the tool's Dockerfile and Legion's fixed Dockerfile, along with the current and recorded source hashes, approved base ID and matching accounts. For the packaged environment, use `legion container info` or `legion container info default`. Look at the last line for `locked`, `changed`, or `not locked`. `not built` means Legion has no current image to show. An entry says `unavailable` when Legion cannot read the current source hash or check the image in Docker.
 
 When you dispatch to a named environment, the review commit or lane worktree supplies the code to run. Legion reads the environment definition from the host repository, hashes its source and verifies the approved base by ID on the selected engine before preparing the image. If the environment is missing from the host checkout, you'll see `This repository has no container environment <name>.` If the source has changed, approval is missing or Legion cannot verify the base on that engine, Legion prints `Review <name> and run legion container lock <name> again.` Changes to the packaged tool or Legion can trigger a new tool image from the same approved base.
 
