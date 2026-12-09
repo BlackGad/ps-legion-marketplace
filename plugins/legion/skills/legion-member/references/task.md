@@ -14,7 +14,7 @@ For a build, commit on `legion-result`. Legion packages that branch after a succ
 
 A review starts at the requested commit. Write its findings or evidence into the report, which Legion collects with any report fallback.
 
-Each run starts in a fresh container and Legion removes it after settling the result. The container mounts the dedicated account at `/member/account`. Other runs on that account may share the folder. Leave its login files and session history alone. An assigned build can propose a change to the root `Dockerfile.legion` on `legion-result`. Your run uses the image admitted from the owner's host checkout. Report any missing project tools through the normal task report.
+Each run starts in a fresh container and Legion removes it after settling the result. The container mounts the dedicated account at `/member/account`. Other runs on that account may share the folder. Leave its login files and session history alone. Your run uses the admitted image for the selected account's tool. The owner approves any named environment from the host checkout. Report any missing project tools through the normal task report.
 
 ## Machine and folder safeguards
 

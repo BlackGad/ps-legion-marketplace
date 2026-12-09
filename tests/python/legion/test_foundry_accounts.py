@@ -72,7 +72,7 @@ def test_list_prints_the_matching_deployments_changes_nothing_and_needs_no_ready
 
 @pytest.mark.integration
 def test_foundry_add_asks_before_creating_an_account(bench: Bench) -> None:
-    args = ["--home", str(bench.home), "add", "claude", "--id", "claude-dev", "--provider", "foundry", "--endpoint", ENDPOINT]
+    args = ["--home", str(bench.home), "account", "add", "claude", "claude-dev", "--provider", "foundry", "--endpoint", ENDPOINT]
     runner = CliRunner()
     original = settings_path(bench.home).read_bytes()
     listed = runner.invoke(main, [*args, "--list"])

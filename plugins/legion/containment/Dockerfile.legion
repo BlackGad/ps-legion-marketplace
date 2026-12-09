@@ -1,6 +1,0 @@
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
-# The stock toolchain, in the same format as a repository's Dockerfile.legion.
-# The base is pinned by the manifest digest of its tag (docker buildx imagetools inspect python:3.12-slim-bookworm).
-apt-get update
-apt-get install --no-install-recommends --yes ca-certificates git nodejs npm
-rm -rf /var/lib/apt/lists/*

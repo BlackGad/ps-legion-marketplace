@@ -19,6 +19,8 @@ from filelock import Timeout
 from legion.core import _stop_event
 from legion.core._atomic_write import atomic_write, atomic_write_bytes
 from legion.core._detach import DetachError, spawn_detached
+from legion.core._runtime_grants import RUNTIME_GRANT_REFUSAL, START_GRANTS_REFUSED
+from legion.core._settings_models import container_name
 from legion.core._settings_models import Agent
 from legion.services.dispatch import (
     _contained,
@@ -43,6 +45,7 @@ from legion.services.dispatch._contained_engine import (
 )
 from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch._security import SecurityError
+from legion.services.dispatch.container_environments import ContainerEnvironmentError, runtime_grant_payload
 from legion.services.limits.limit_probes import (
     CLEANUP_SECONDS,
     Measurement,
@@ -54,6 +57,11 @@ from legion.services.runs._named_run import RESULT
 GUEST_HELPER = "/opt/legion/guest.py"
 GUEST_PYTHON = "/opt/legion/uv/bin/python"
 UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
+
+
+class RuntimeGrantStartError(CollectError):
+    def __init__(self) -> None:
+        super().__init__(RUNTIME_GRANT_REFUSAL)
 
 
 @dataclass
@@ -159,27 +167,40 @@ class ContainedRun:
         with tempfile.TemporaryFile(dir=self._scratch) as empty:
             _exchange.send_archive(home, command, empty, environment=owner.environment(), label="the Contained checkout plan", finish_seconds=deadline - time.monotonic())
 
-    def _call(self, action: str, *args: str, timeout: float = 30) -> bytes:
+    def _call(self, action: str, *args: str, timeout: float = 30, stdin: bytes | None = None) -> bytes:
         launch, owner, container = self._destination()
         reply = BytesIO()
-        command = self._helper(owner, container, action, launch["run_token"], *args)
-        self._receive(owner, command, reply, limit=_exchange.PROGRESS_WIRE_LIMIT if action == "progress" else 512, timeout=timeout)
+        command = self._helper(owner, container, action, launch["run_token"], *args, interactive=stdin is not None)
+        self._receive(owner, command, reply, limit=_exchange.PROGRESS_WIRE_LIMIT if action == "progress" else 512, timeout=timeout, stdin=stdin)
         return reply.getvalue()
 
-    def _receive(self, owner: Owner, command: list[str], output: IO[bytes], *, limit: int, timeout: float) -> None:
+    def _receive(self, owner: Owner, command: list[str], output: IO[bytes], *, limit: int, timeout: float, stdin: bytes | None = None) -> None:
         try:
-            code, detail = _exchange.receive_bytes(command, owner.environment(), output, limit=limit, timeout=timeout, label="the Contained reply")
+            code, detail = _exchange.receive_bytes(command, owner.environment(), output, limit=limit, timeout=timeout, label="the Contained reply", stdin=stdin)
         except (OSError, subprocess.TimeoutExpired):
             raise CollectError("the Contained exchange did not finish; try again later", exit_code=4) from None
         if code:
-            if detail:
+            if detail and stdin is None:
                 print(" ".join(detail.decode("utf-8", "replace").split())[-300:], file=sys.stderr, flush=True)
             raise CollectError("the Contained exchange failed")
 
     def start(self, account: str) -> None:
         row = _journal.get(self.home, self.dispatch_id)
         assert row is not None
-        self._call("start", json.loads(row["request"])["tool"])
+        launch: RecordedLaunch = json.loads(row["launch"])
+        try:
+            names = launch.get("runtime_secrets", [])
+            if not isinstance(names, list):
+                raise RuntimeGrantStartError()
+            payload = runtime_grant_payload(container_name(launch.get("worker")) or "the container", names, os.environ)
+        except ContainerEnvironmentError:
+            raise RuntimeGrantStartError() from None
+        reply = self._call("start", json.loads(row["request"])["tool"], stdin=payload)
+        if payload is not None:
+            if reply == START_GRANTS_REFUSED:
+                raise RuntimeGrantStartError()
+            if reply != b"started\n":
+                raise CollectError("the Contained start reply was unavailable", exit_code=4)
 
     def state(self, *, deadline: float | None = None) -> str:
         scratch = self._scratch
@@ -301,6 +322,7 @@ def _render(root: Path, image: str, mount: AccountMount) -> None:
     if issues := _contained.definition_profile_issues(config):
         raise SecurityError("; ".join(issues))
     config.update(image=image, workspaceFolder="/work", workspaceMount=mount.argument())
+    config["runArgs"].append("--pull=never")
     (root / "devcontainer.json").write_text(json.dumps(config), encoding="utf-8")
 
 
@@ -333,8 +355,8 @@ def _start(home: Path, id: str, root: Path) -> str:
 
 
 def _check_tool(owner: Owner, container_id: str, tool: str) -> None:
-    # Check the actual uid and the image's stock tool without running the tool.
-    check = 'test "$(id -u)" = 1000 || exit 1; for tool in "$@"; do test -x "$tool" || exit 1; done'
-    command = owner.docker_command("exec", "--user", GUEST_USER, container_id, "/bin/sh", "-c", check, "sh", *GUEST_TOOLS.values())
+    # Verify the UID and selected executable before running the member tool.
+    check = 'test "$(id -u)" = 1000 && test -x "$1"'
+    command = owner.docker_command("exec", "--user", GUEST_USER, container_id, "/bin/sh", "-c", check, "sh", GUEST_TOOLS[tool])
     if _contained.run(command, env=owner.environment()).exit_code:
         raise SecurityError(f"the Contained image cannot run {tool} as its non-root member")

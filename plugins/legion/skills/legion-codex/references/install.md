@@ -13,3 +13,7 @@ On Windows, Node is not required. The default/`--method winget` uses `OpenAI.Cod
 The official script verifies payload SHA-256 using release metadata asset `digest` and package checksums.
 
 On macOS and Linux, the recipe needs Node.js and runs `npm install -g @openai/codex`. Show the prerequisite hint and ask before installing it; a failed prerequisite stops the approved install.
+
+For a container account, the tool Dockerfile installs Codex from the official Linux musl release bundle for x86-64 or ARM64. It places `codex` and its code-mode host in `/usr/local/bin` alongside the exec server when the bundle declares one. An HTTP 404 for the bundle selects the standalone binary. Other download or archive errors stop the build.
+
+The Dockerfile uses the `rust-v<version>` release tag when given the detected host version in `TOOL_VERSION` and checks it against the `codex-cli <version>` output line. If the host command is absent and no verified image matches, it uses GitHub's latest release. [Codex release assets](https://github.com/openai/codex/releases/latest)

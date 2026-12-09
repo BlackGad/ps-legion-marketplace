@@ -103,14 +103,17 @@ def test_remote_worktree_and_close_wait_for_cleanup(tmp_path: Path) -> None:
     assert _journal.close_dispatch(tmp_path, "task-1") == "closed: dispatch task-1"
 
 
-@pytest.mark.parametrize(("worker", "holds_folder"), [("local", True), ("container", True), ("build-box", False), ("ssh:local", False)])
-def test_account_folder_hold_uses_the_recorded_worker(tmp_path: Path, worker: str, holds_folder: bool) -> None:
+@pytest.mark.parametrize(
+    ("worker", "holds_folder", "contained"),
+    [("local", True, False), ("container", True, True), ("container:analysis", True, True), ("build-box", False, False), ("ssh:local", False, False)],
+)
+def test_account_folder_hold_uses_the_recorded_worker(tmp_path: Path, worker: str, holds_folder: bool, contained: bool) -> None:
     folder = tmp_path / "profile"
     launch = {"worker": worker, "fingerprint": ["claude", None, str(folder)], "remote": "pending"}
     assert reserve(tmp_path, launch=launch)
     assert _journal.account_dispatch(tmp_path, "claude-a", folder) == ("task-1" if holds_folder else None)
     assert _journal.account_dispatch(tmp_path, "renamed", folder / "nested") == ("task-1" if holds_folder else None)
-    assert _journal.account_dispatch(tmp_path, "claude-a", folder, contained_only=True) == ("task-1" if worker == "container" else None)
+    assert _journal.account_dispatch(tmp_path, "claude-a", folder, contained_only=True) == ("task-1" if contained else None)
     assert _journal.worktree_conflict(tmp_path, "wt") == ("task-1", "pending")
 
 
