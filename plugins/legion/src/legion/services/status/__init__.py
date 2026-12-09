@@ -279,7 +279,7 @@ def _guardian_status(home: Path, guardians: list[str]) -> tuple[list[GuardianSta
         channel = None
         if receipt is not None and receipt.guardian == guardian and location and same_path(receipt.repo, Path(location)):
             channel = receipt.channel
-            if channel and receipt.lease.tool in ("claude", "codex"):
+            if channel:
                 active_channels[guardian, channel] = launch_id
         rows.append(GuardianStatus(id=guardian, awake_in=location, channel=channel))
     return rows, active_channels
