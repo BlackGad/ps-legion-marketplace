@@ -416,5 +416,4 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
     if claude is not None and claude.session_id and valid_session_id(claude.session_id):
         session = claude.session_id
     reset = (hit.reset_at.isoformat() if hit.reset_at else "unknown") if hit else None
-    eligible = launch.mode == "build" and code == 0 and not stopped and hit is None
-    _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if eligible else None)
+    _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" else None)

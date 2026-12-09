@@ -142,7 +142,7 @@ def test_remote_outputs_stay_reserved_until_the_phase_clears(tmp_path: Path) -> 
         str(temp_file(tmp_path, "report.md.log.member-stderr")): "stderr.tail",
     }
     assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"}, streams=streams)
-    outputs = {temp_file(tmp_path, name) for name in ("report.md", "report.md.stdout.md", "report.md.log", "report.md.last.md")}
+    outputs = {temp_file(tmp_path, name) for name in ("report.md", "report.md.stdout.md", "report.md.log", "report.md.last.md", "report.md.unimported.bundle")}
     outputs.update(Path(path) for path in streams)
     assert _journal.claim(tmp_path, "task-1", os.getpid(), 1)
     assert not _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0)
