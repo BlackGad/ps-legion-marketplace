@@ -2023,13 +2023,15 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
     def account(*_args: object, before_start: Any, launch_id: str, **_kwargs: Any) -> int:
         before_start({})
         assert len(children) == 1
+        child = children[0]
         pid_path = teams_folder / "bridge.pid"
         deadline = time.monotonic() + 5
-        while not pid_path.exists():
-            assert time.monotonic() < deadline
-            assert children[0].poll() is None
+        while not pid_path.exists() and child.poll() is None and time.monotonic() < deadline:
             time.sleep(0.02)
-        assert _bridge.live_pid_file(pid_path, home) == children[0].pid
+        if not pid_path.exists():
+            diagnostics = (teams_folder / "bridge.err").read_text(encoding="utf-8", errors="replace")
+            pytest.fail(f"Teams bridge did not claim the receiver (exit code {child.poll()}). bridge.err:\n{diagnostics}")
+        assert _bridge.live_pid_file(pid_path, home) == child.pid
         assert _teams.receiver_status(home, "main", launch_id) == (True, "starting")
         assert socket_starting.wait(5)
         (teams_folder / "connect").touch()

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,8 @@ from legion.cli import main
 
 
 def serve(fixture: Path) -> None:
+    (fixture / "worker.pid").write_text(str(os.getpid()), encoding="ascii")
+
     class App(FakeApp):
         async def start(self, *, port: int) -> None:
             print("sensitive fixture SDK print")

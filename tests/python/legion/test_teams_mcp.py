@@ -31,7 +31,7 @@ from legion.core import (
 )
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._settings_models import Channel, PersonalisationSettings
-from legion.services.channels import _inbox, _teams
+from legion.services.channels import _bridge, _inbox, _teams
 
 LAUNCH = "a" * 32
 OTHER_LAUNCH = "b" * 32
@@ -514,7 +514,9 @@ def test_claude_teams_stdio_round_trip(session: tuple[Path, Path], tmp_path: Pat
             assert result["instructions"] == INSTRUCTIONS
             assert not (fixture / "ready").exists()
             assert not (fixture / "vault").exists()
-            assert (folder / "bot.pid").read_text(encoding="ascii") == str(process.pid)
+            # Windows virtual environments can run the worker through a launcher with its own PID.
+            worker_pid = int((fixture / "worker.pid").read_text(encoding="ascii"))
+            assert _bridge.live_pid_file(folder / "bot.pid", home) == worker_pid
             peer.initialized()
             expected_tools = peer.request("tools/list")["result"]["tools"]
             [reply] = expected_tools
@@ -534,6 +536,7 @@ def test_claude_teams_stdio_round_trip(session: tuple[Path, Path], tmp_path: Pat
             peer.expect_eof()
         finally:
             if process.poll() is None:
+                peer.close()
                 process.kill()
                 process.wait(timeout=TIMEOUT)
             peer.reader.join(TIMEOUT)
