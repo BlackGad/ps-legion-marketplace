@@ -29,17 +29,15 @@ from legion.core import (
     _home,
     _run,
     _settings_io,
-    _stop_event,
 )
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._launch_record import launch_path, read_guardian_launch
+from legion.core._launch_record import GuardianLaunch
 from legion.core._settings_models import (
     NAME_PATTERN,
     Channel,
     ChannelDescriptor,
     SchemaVersion,
     SettingsModel,
-    resolve_worker,
 )
 from legion.core._validate import load_descriptors
 from legion.services.channels import _bridge, _inbox
@@ -444,40 +442,15 @@ def personal_message(activity: Any, tenant_id: str, *, sender_id: str | None = N
     return PersonalMessage(activity_id, sender, chat, text) if text else None
 
 
-def _registered_binding(home: Path, channel_id: str, *, target: str | None = None, guardian: str | None = None) -> tuple[Channel, TeamsBinding]:
+def _launch_binding(home: Path, channel_id: str, repo: Path, launch_id: str, tool: str | None = None) -> tuple[psutil.Process, GuardianLaunch, TeamsBinding]:
     try:
-        settings = _settings_io.load(home)
-    except (_settings_io.SettingsError, OSError, ValueError):
-        raise TeamsError("Teams authorization failed for channel settings") from None
-    row = next((row for row in settings.channels if row.id == channel_id and row.kind == "teams"), None)
-    if row is None or (target is not None and row.target != target) or (guardian is not None and row.guardian != guardian):
-        raise TeamsError("Teams authorization failed for channel target")
-    try:
-        binding = read_binding(home, row)
-    except TeamsError:
-        raise TeamsError("Teams authorization failed for channel binding") from None
-    return row, binding
-
-
-def _launch_owner(home: Path, channel_id: str, repo: Path, launch_id: str, tool: str) -> tuple[psutil.Process, str]:
-    if not re.fullmatch(r"[a-f0-9]{32}", launch_id) or _stop_event.stop_raised(home, pid=os.getpid()):
-        raise TeamsError(_LAUNCH_REFUSAL)
-    if not _home.owner_path_safe(launch_path(home, launch_id), home):
-        raise TeamsError(_LAUNCH_REFUSAL)
-    receipt = read_guardian_launch(home, launch_id)
-    if receipt is None or receipt.channel != channel_id:
-        raise TeamsError(_LAUNCH_REFUSAL)
-    account = receipt.lease.account
-    registration = _stop_event.guardian_registration(home, launch_id, account=account)
-    if registration is None:
-        raise TeamsError(_LAUNCH_REFUSAL)
-    process, registered_tool, guardian, registered_repo = registration
-    if registered_tool != tool or receipt.lease.tool != tool or receipt.guardian != guardian or not _home.same_path(receipt.repo, repo) or not _home.same_path(Path(registered_repo), repo):
-        raise TeamsError(_LAUNCH_REFUSAL)
-    settings = _settings_io.load(home)
-    if not any(agent.id == account and agent.tool == tool and agent.provider is None and resolve_worker(settings, agent.worker).kind == "local" for agent in settings.agents):
-        raise TeamsError(_LAUNCH_REFUSAL)
-    return process, guardian
+        process, receipt, settings = _bridge.launch_owner(home, launch_id, repo, channel_id, _LAUNCH_REFUSAL, tool=tool)
+        row = next((row for row in settings.channels if row.id == channel_id and row.kind == "teams" and row.guardian == receipt.guardian), None)
+        if row is None:
+            raise TeamsError(_LAUNCH_REFUSAL)
+        return process, receipt, read_binding(home, row)
+    except (_bridge.ClaimError, _settings_io.SettingsError, OSError, ValueError):
+        raise TeamsError(_LAUNCH_REFUSAL) from None
 
 
 @contextmanager
@@ -642,18 +615,12 @@ async def run(channel: str, repo: Path, launch_id: str, on_text: OnText, *, tool
     stage, failed = "launch or PID claim", _bridge.REFUSED
 
     try:
-        owner = _launch_owner(root, channel, repo, launch_id, tool)
-        row, binding = _registered_binding(root, channel, guardian=owner[1])
+        owner = _launch_binding(root, channel, repo, launch_id, tool)
+        binding = owner[2]
 
         def require_owner() -> None:
-            try:
-                if _launch_owner(root, channel, repo, launch_id, tool) == owner:
-                    _, current = _registered_binding(root, channel, target=row.target, guardian=row.guardian)
-                    if current == binding:
-                        return
-            except (_settings_io.SettingsError, TeamsError, OSError, ValueError):
-                pass
-            raise TeamsError(_LAUNCH_REFUSAL)
+            if _launch_binding(root, channel, repo, launch_id, tool) != owner:
+                raise TeamsError(_LAUNCH_REFUSAL)
 
         pid_file = claim_receiver(root, channel, tool, require_owner)
         if pid_file is None:
@@ -707,8 +674,11 @@ def bridge(channel: str, repo: Path, launch_id: str, *, home: Path | None = None
 
 
 async def _send(home: Path, channel: str, text: str, launch: tuple[Path, str]) -> None:
-    owner = _launch_owner(home, channel, *launch, "codex")
-    row, binding = _registered_binding(home, channel, guardian=owner[1])
+    owner = _launch_binding(home, channel, *launch)
+    _, receipt, binding = owner
+    tool = receipt.lease.tool
+    if not any(item.id == "teams" and tool in item.launch for item in load_descriptors(ChannelDescriptor, "channel.json")):
+        raise TeamsError(_LAUNCH_REFUSAL)
     secret = _read_send_secret(home, channel)
     with quiet_sdk():
         try:
@@ -717,11 +687,8 @@ async def _send(home: Path, channel: str, text: str, launch: tuple[Path, str]) -
             del secret
         async with asyncio.timeout(SEND_TIMEOUT):
             await app.initialize()
-            if _launch_owner(home, channel, *launch, "codex") != owner:
-                raise TeamsError("Teams send authorization changed for the active launch")
-            _, current = _registered_binding(home, channel, target=row.target, guardian=row.guardian)
-            if current != binding:
-                raise TeamsError("Teams send authorization changed for channel binding")
+            if _launch_binding(home, channel, *launch, tool) != owner:
+                raise TeamsError(_LAUNCH_REFUSAL)
             await _send_confirmed(app, binding, text)
 
 

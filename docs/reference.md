@@ -300,7 +300,7 @@ The owner command also accepts these account, channel and repository verbs:
 | `legion channel check --kind <kind> --account <account>` | Check channel prerequisites for the named account |
 | `legion channel remove --id <id>` | Remove a channel binding while its Guardian is stopped |
 | `legion telegram menu --channel <id>` | Set the selected channel bot's command menu |
-| `legion teams send --channel <id>` | Send UTF-8 text from standard input to the active Codex Guardian's verified Teams chat |
+| `legion teams send --channel <id>` | Send UTF-8 text from standard input to the active Claude or Codex Guardian's verified Teams chat |
 | `legion repository setup --repo <path> [--mode shared] [--gate <command>] [--rules-file <file>]` | Set up repository orchestration |
 | `legion dismiss [--yes]` | Release this repository from the legion and report the results |
 
@@ -360,7 +360,7 @@ The Teams receiver opens outbound sockets and delivers text from the verified se
 
 The Teams receiver stops with the Codex session. Losing authorization or the receiver claim also stops it. If vault access fails between admission and receiver startup, or the SDK reports a terminal authorization failure, the receiver refuses and Legion stops retrying. For receiver diagnostics, check `bridge.err` in `~/.legion/channels/teams/<id>/`. If Teams rejects the bot credentials, close the Guardian's session, repair the channel with `legion --pair <id> --kind teams`, then reopen the session. For a vault access failure, restore access before reopening the session.
 
-From the active Codex Guardian, pipe UTF-8 text to `legion teams send --channel <id>` using the connected channel ID from the hook. Interactive terminal input produces a usage error. The command uses the verified personal chat and exits 0 only when Teams returns an activity ID. The repository inbox reserves `--from teams` and `--from telegram` for its bridges. [Teams sending guide](../plugins/legion/skills/legion-teams/references/send.md)
+From the active Claude or Codex Guardian's repository, pipe UTF-8 text to `legion teams send --channel <id>` using the connected channel ID from the hook. You can send to the verified personal chat before receiving a DM. The command preserves line endings and exits 0 only when Teams returns an activity ID. Interactive terminal input produces a usage error. The repository inbox reserves `--from teams` and `--from telegram` for its bridges. [Teams sending guide](../plugins/legion/skills/legion-teams/references/send.md)
 
 Teams uses macOS Keychain, Windows Credential Locker or an unlocked Linux Secret Service. Legion stores the client secret in the OS vault and the verified routing identifiers in an owner-only binding file. Windows and Linux vaults have unit-test coverage. Live vault verification covers macOS. Removing a Teams channel with `legion channel remove` or purging Legion with `legion uninstall --purge` also deletes its saved credentials. If the vault dependency is missing or the platform has no supported vault, removal continues and names the service and entry to delete in the OS vault. If the vault is temporarily unavailable, restore access and retry the command.
 

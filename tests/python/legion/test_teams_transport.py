@@ -351,6 +351,20 @@ def test_teams_socket_checks_the_launch_before_opening_the_vault(tmp_path: Path,
     assert not sdk.calls
 
 
+def test_teams_socket_matches_registration_repository_alias(tmp_path: Path, channel: Channel, sdk: FakeApp) -> None:
+    received: list[str] = []
+
+    async def serve(app: FakeApp) -> None:
+        await app.message(activity())
+
+    sdk.serve = serve
+    child = tmp_path / "child"
+    child.mkdir()
+    with _stop_event.registered(tmp_path, account=("codex", "codex-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(child / "..")):
+        assert asyncio.run(_teams.run(channel.id, tmp_path, LAUNCH, lambda text, _reply: received.append(text), home=tmp_path)) == _bridge.STOPPED
+    assert received == ["hello\nthere"]
+
+
 def test_teams_socket_rechecks_ownership_for_delayed_delivery_and_reply(tmp_path: Path, channel: Channel, sdk: FakeApp) -> None:
     received = []
 
