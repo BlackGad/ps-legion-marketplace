@@ -159,7 +159,7 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
             raise OverseerError(f"channel '{channel.id}' does not support tool '{tool}'")
         eligible = [agent for agent in eligible if agent.tool in supported and agent.provider is None]
     if not settings.agents:
-        raise OverseerError("No accounts yet. Add one: legion add claude")
+        raise OverseerError("No accounts yet. Add one: legion account add claude")
     if not eligible:
         raise OverseerError("no account fits; run legion setup first")
     if len(eligible) == 1:
@@ -881,7 +881,7 @@ def run(
     if pair is not None and pairing_kind == "teams":
         return _pair_teams(repo, home, pair, guardian, launch_options=any((account, tool, arguments)))
     if not _home.settings_path(home).is_file():
-        raise OverseerError("No accounts yet. Add one: legion add claude")
+        raise OverseerError("No accounts yet. Add one: legion account add claude")
     settings = _settings_io.load(home)
     pairing_agents = [agent for agent in settings.agents if agent.tool == "claude" and agent.provider is None and resolve_worker(settings, agent.worker).kind == "local"]
     if pair is not None:

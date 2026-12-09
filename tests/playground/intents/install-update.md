@@ -9,7 +9,7 @@ You play: a new owner on a fresh machine. The three coding CLIs are installed, n
 
 Do, in this order, with your own judgement about what to try in between:
 1. Install legion from the checkout (`sh /work/legion/install.sh --source /work/legion` on Linux or `install.ps1 -Source <checkout folder>` on Windows, answer the question like an owner would). Then run `legion status`.
-2. Add an account (`legion add claude` or another tool). Look at what it says about logging in.
+2. Add an account (`legion account add claude` or another tool). Look at what it says about logging in.
 3. Update (`legion update`, then `legion update --source <checkout folder>`). Run the same install and update again.
 
 Watch for:

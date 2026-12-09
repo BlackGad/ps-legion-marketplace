@@ -14,6 +14,7 @@ from typing import IO, Literal, Protocol
 
 import psutil
 
+from legion.core._settings_models import parse_worker
 from legion.core import _home, _stop_event
 from legion.core._detach import DetachError
 from legion.core._settings_io import SettingsError
@@ -79,7 +80,7 @@ def _placement(home: Path, id: str, launch: Mapping[str, str], *, recover: bool 
         if not recover or launch.get("identity") or not (launch.get("remote") or launch.get("remote_outcome")):
             return None
         selector = "container" if "engine" in launch else "local"
-    if selector == "container":
+    if parse_worker(selector)[0] == "container":
         return _contained_run.ContainedRun(home, id)
     return _local_run.LocalRun(home, token) if selector == "local" else None
 
@@ -159,19 +160,21 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
             return non_start("failed", limit_reached_line(account, reset))
         if stopped():
             return non_start("stopped", UPDATE_STOP)
-        if error := _stage(home, request, launch, placement, stopped):
+        if error := _stage(home, request, launch, placement, stopped, current_account):
             return refused(error, f"{placement.location}: the member did not start", staged=True)
         return _wait_exchange(home, id, pid, account, placement, stop, monotonic)
 
 
 # A stop that arrives while staging ends the run as stopped, with the staged inputs owed cleanup.
-def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, placement: Placement, stopped: Callable[[], bool]) -> Exception | None:
+def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, placement: Placement, stopped: Callable[[], bool], current_account: Callable[[], Agent]) -> Exception | None:
     try:
         with _exchange.input_archive(home, request, launch) as archive:
             placement.stage(home, launch["commit"], archive)
         if stopped():
             return _exchange.AttachmentTransferStoppedError()
-    except (_exchange.AttachmentTransferStoppedError, DispatchError, SecurityError, _attachments.AttachmentError, OSError, ValueError) as error:
+        if isinstance(placement, _contained_run.ContainedRun):
+            current_account()
+    except (_exchange.AttachmentTransferStoppedError, DispatchError, SettingsError, StopIteration, SecurityError, _attachments.AttachmentError, OSError, ValueError) as error:
         return error
     return None
 
@@ -209,8 +212,15 @@ def _wait_exchange(home: Path, id: str, pid: int, account: str, placement: Place
     if not stop_requested():
         print(f"Starting member on {placement.location}...", file=sys.stderr, flush=True)
         # An interrupted reply cannot tell us whether the worker started. Only state is safe to retry.
-        with suppress(CollectError):
+        try:
             placement.start(account)
+        except _contained_run.RuntimeGrantStartError as error:
+            state, reason = ("stopped", UPDATE_STOP) if stop_requested() else ("failed", str(error))
+            code = _finish_exchange(home, id, pid, state, reason, settlement_cleanup=True)
+            _collect_exchange(home, id, pid, placement, stop_requested)
+            return code
+        except CollectError:
+            pass
     counter = 0
     while not stop_requested():
         reply = None

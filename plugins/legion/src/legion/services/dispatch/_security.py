@@ -47,15 +47,15 @@ def _folder(home: Path, agent: Agent) -> Path:
     return _home.resolve_directory(_home.home_path(agent.config_dir, home))
 
 
-# Each root is a resolved repository checkout: the host repository and, at admission, the target worktree.
-def check_toolchain_lock_location(home: Path, *roots: Path) -> None:
-    store = _home.resolve_directory(_home.toolchain_locks(home))
-    if any(_overlap(store, root) for root in roots):
-        raise SecurityError("The toolchain lock directory overlaps the repository; use a Legion home outside it.")
+def check_container_lock_location(home: Path, *roots: Path) -> None:
+    store = _home.resolve_directory(_home.container_locks(home))
+    refusal = "The container approval folder must be private and outside exposed folders."
+    if any(_overlap(store, _home.resolve_directory(root)) for root in roots):
+        raise SecurityError(refusal)
     settings = _settings_io.load_or_empty(home)
-    for agent in settings.agents:
-        if resolve_worker(settings, agent.worker).kind == "container" and _overlap(store, _folder(home, agent)):
-            raise SecurityError(f"The toolchain lock directory overlaps container account '{agent.id}'; use separate folders.")
+    profiles = (_folder(home, agent) for agent in settings.agents if resolve_worker(settings, agent.worker).kind == "container")
+    if any(_overlap(store, profile) for profile in profiles):
+        raise SecurityError(refusal)
 
 
 def _owner_homes(home: Path) -> list[Path]:
@@ -66,8 +66,6 @@ def _refuse_owner_data(folder: Path, home: Path) -> None:
     for owner in _owner_homes(home):
         if _home.same_path(folder, owner) or _home.is_under(owner, folder):
             raise SecurityError(f"{folder} holds the owner's home; use a folder made for the container")
-        if _overlap(folder, _home.toolchain_locks(owner)):
-            raise SecurityError(f"{folder} overlaps the owner's toolchain lock directory; use a folder made for the container")
         legion = owner / ".legion"
         if _home.is_under(folder, legion, allow_equal=True) and not _home.is_under(folder, legion / "agents"):
             raise SecurityError(f"{folder} is in the owner's Legion state; use a folder under {legion / 'agents'} or elsewhere")

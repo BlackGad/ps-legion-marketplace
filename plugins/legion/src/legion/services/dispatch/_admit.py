@@ -12,7 +12,6 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
-from functools import partial
 from pathlib import (
     Path,
     PurePosixPath,
@@ -44,8 +43,8 @@ from legion.core._settings_models import (
     Agent,
     Placement,
     ResolvedWorker,
+    container_name,
     resolve_worker,
-    ssh_selector,
 )
 from legion.services import workers
 from legion.core._session_id import valid_session_id
@@ -58,12 +57,13 @@ from legion.services.dispatch import (
     _exchange,
     _journal,
     _security,
+    container_environments,
 )
+from legion.services.dispatch._container_base import BaseEngine
 from legion.services.dispatch._attention import attention
 from legion.services.dispatch._contained_engine import guest_layout, placement_directories
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
-from legion.services.dispatch.toolchains import approved_toolchain
 from legion.services.repository import _lease
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
 
@@ -493,13 +493,13 @@ def _reserve_and_spawn(
                 raise _RefusalError(f"cannot resume {request.resume}; the Contained placement changed")
         launch.update(
             image=container.image,
-            tag=container.tag,
             container_owner=uuid4().hex,
             placement_directories=directories,
             docker=str(container.docker),
             devcontainer=str(container.devcontainer),
             endpoint=container.endpoint,
             engine=container.engine,
+            runtime_secrets=list(container.runtime_secrets),
         )
     if remote is not None:
         launch.update(identity=remote.identity, root=remote.root)
@@ -583,16 +583,29 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
         return _journal.close_dispatch(home, id)
 
 
-def _preflight_contained(home: Path, request: Request, agent: Agent) -> _contained.Container:
-    recipe = approved_toolchain(request.repo, home, request.worktree)
+def _preflight_contained(home: Path, request: Request, agent: Agent, selector: str, previous: Mapping[str, object] | None) -> _contained.Container:
     guest_account(home, agent, request.repo, request.worktree)
-    return _contained.preflight(recipe=recipe, previous=partial(_journal.verified_image, home))
+    name = container_name(selector)
+
+    def open_engine(record: container_environments.LockRecord | None) -> BaseEngine:
+        if record is not None:
+            assert name is not None
+            container_environments.runtime_grant_payload(name, record.runtime_secrets, member_environment(request.brief))
+        if previous is None:
+            return BaseEngine()
+        endpoint = previous.get("endpoint")
+        if not isinstance(endpoint, str) or not _contained.local_endpoint(endpoint):
+            raise _RefusalError(f"cannot resume {request.resume}; the Contained placement changed")
+        engine = BaseEngine(endpoint=endpoint)
+        if engine.id != previous.get("engine"):
+            raise _RefusalError(f"cannot resume {request.resume}; the Contained placement changed")
+        return engine
+
+    return _contained.preflight(home=home, tool=agent.tool, name=name, repo=request.repo, worktree=request.worktree, open_engine=open_engine)
 
 
 def _worker_changed(worker: str) -> _RefusalError:
-    return _RefusalError(
-        f"worker {worker} now reaches a different machine or login; settle its runs, then legion worker remove {ssh_selector(worker)} and set it up again. Dispatch again when it is fixed."
-    )
+    return _RefusalError(f"worker {worker} now reaches a different machine or login; settle its runs, then legion remote remove {worker} and set it up again. Dispatch again when it is fixed.")
 
 
 def _remote_reply(worker: str, verb: str, *operands: str, deadline: float) -> dict[str, object]:
@@ -645,7 +658,7 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, token: str) -> _
         raise _RefusalError(f"worker {worker}: invalid hello reply. Dispatch again when it is fixed.")
     account = _remote_reply(worker, "account", identity, agent.id, deadline=deadline)
     if account.get("state") != "ok" or account.get("tool") != agent.tool:
-        raise _RefusalError(f"account {agent.id} on {worker} is not ready; run legion add {agent.tool} --id {agent.id} --worker {ssh_selector(worker)}.")
+        raise _RefusalError(f"account {agent.id} on {worker} is not ready; run legion account add {agent.tool} {agent.id} --remote {worker}.")
     return _RemoteRun(run_layout(path, token), identity, root)
 
 
@@ -679,8 +692,10 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
         with ExitStack() as staged:
             try:
+                previous = None
                 if request.resume and (prior := _journal.get(home, request.resume)):
-                    _require_recorded_worker(json.loads(prior["launch"]), request.resume)
+                    previous = json.loads(prior["launch"])
+                    _require_recorded_worker(previous, request.resume)
                     session = prior["session_id"]
                 selected = account_and_worker(home, request.account)
                 if selected is None:
@@ -707,7 +722,8 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 plan = _plan(agent, request, session, layout)
                 if destination == "container":
                     _require_active_dispatch(home, request.repo, codex_thread)
-                    container = _preflight_contained(home, request, agent)
+                    selector = previous["worker"] if previous is not None else worker.selector
+                    container = _preflight_contained(home, request, agent, selector, previous)
                 snapshot = staged.enter_context(_attachments.stage(home, request.repo, request.worktree, request.attachments, progress=copy_progress))
             except (
                 DispatchError,

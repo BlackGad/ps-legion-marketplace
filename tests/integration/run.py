@@ -895,7 +895,7 @@ asyncio.run(main())
             require(not self.listing(tool, folder, "marketplace"), f"{tool} marketplace remains")
 
     def setup_accounts(self) -> str:
-        return "\n".join(self.legion("add", tool, "--id", SETUP_ACCOUNTS[tool], "--source", self.targets[tool][0], "--yes") for tool in self.active())
+        return "\n".join(self.legion("account", "add", tool, SETUP_ACCOUNTS[tool], "--source", self.targets[tool][0], "--yes") for tool in self.active())
 
     def check_accounts(self, agents: list[dict[str, Any]]) -> None:
         expected = json.loads((self.checkout / "plugins/legion/plugin.json").read_text(encoding="utf-8"))["version"]
@@ -911,13 +911,12 @@ asyncio.run(main())
         for tool in self.active():
             account = SETUP_ACCOUNTS[tool]
             require(account in [agent["id"] for agent in agents], f"{account} missing")
-            folder = self.resolve_folder(next(agent["configDir"] for agent in agents if agent["id"] == account))
-            variable = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}[tool]
-            start = f"$env:{variable}='{folder}'; {tool}" if sys.platform == "win32" else f"{variable}='{folder}' {tool}"
+            home = str(self.home).replace("'", "''" if WINDOWS else "'\"'\"'")
+            start = f"legion --home '{home}' account signin {account}"
             require(f"Sign in: {start}" in output.splitlines(), f"Missing sign-in command for {account}")
         self.check_accounts(agents)
         help_text = self.legion("--help", owner=True)
-        for verb in ("inbox", "telegram", "validate", "setup", "status"):
+        for verb in ("inbox", "telegram", "validate", "setup", "status", "account", "remote", "container"):
             contains(help_text, f"  {verb} ")
         self.state["snapshot"] = self.home_snapshot()
         return output + "\n" + help_text
@@ -930,7 +929,7 @@ asyncio.run(main())
 
     def add(self, repeat: bool) -> str:
         tool = self.active()[0]
-        output = self.legion("add", tool, "--id", "ci-extra", "--source", self.targets[tool][0], "--yes")
+        output = self.legion("account", "add", tool, "ci-extra", "--source", self.targets[tool][0], "--yes")
         agents = self.settings()["agents"]
         if repeat:
             contains(output, "skip: account ci-extra (already done)")
@@ -945,7 +944,7 @@ asyncio.run(main())
 
     def remove(self, repeat: bool) -> str:
         folder = self.resolve_folder(next(agent["configDir"] for agent in self.settings()["agents"] if agent["id"] == "ci-extra")) if not repeat else None
-        output = self.legion("remove", "--id", "ci-extra", owner=True)
+        output = self.legion("account", "remove", "ci-extra", owner=True)
         if repeat:
             contains(output, "skip: account remove ci-extra (already done)")
         else:
@@ -1050,14 +1049,14 @@ asyncio.run(main())
     def foundry(self, repeat: bool) -> str:
         if "copilot" in self.not_tested:
             return "not tested: Copilot was not tested from checkout"
-        args = ("add", "copilot", "--id", "ci-foundry", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a", "--yes")
+        args = ("account", "add", "copilot", "ci-foundry", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a", "--yes")
         with self.fake_az():
             output = self.legion(*args, owner=True)
             if repeat:
                 contains(output, "skip: account ci-foundry (already done)")
             output += "\n" + self.foundry_launch()
             if repeat:
-                output += "\n" + self.legion("remove", "--id", "ci-foundry", owner=True)
+                output += "\n" + self.legion("account", "remove", "ci-foundry", owner=True)
         return output
 
     @contextmanager
@@ -1112,7 +1111,7 @@ asyncio.run(main())
                     lines.append(again)
                 lines += [self.legion("channel", "check", "--kind", "telegram", "--account", account, owner=True), self.legion("channel", "remove", "--id", "ci-no-pwsh", owner=True)]
             tool = self.active()[0]
-            add_account = ("add", tool, "--id", "ci-no-pwsh", "--source", self.targets[tool][0], "--yes")
+            add_account = ("account", "add", tool, "ci-no-pwsh", "--source", self.targets[tool][0], "--yes")
             lines.append(self.legion(*add_account, owner=True))
             if repeat:
                 again = self.legion(*add_account, owner=True)
@@ -1120,17 +1119,17 @@ asyncio.run(main())
                 lines.append(again)
             lines.append(self.account_run("ci-no-pwsh", "--version"))
             if repeat:
-                lines.append(self.legion("remove", "--id", "ci-no-pwsh", owner=True))
+                lines.append(self.legion("account", "remove", "ci-no-pwsh", owner=True))
             if "copilot" not in self.not_tested:
                 with self.fake_az():
                     lines.append(
                         self.legion(
-                            "add", "copilot", "--id", "ci-foundry-no-pwsh", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a", "--yes", owner=True
+                            "account", "add", "copilot", "ci-foundry-no-pwsh", "--provider", "foundry", "--endpoint", ENDPOINT, "--deployment", "model-a", "--default", "model-a", "--yes", owner=True
                         )
                     )
                     lines.append(self.foundry_launch("ci-foundry-no-pwsh"))
                     if repeat:
-                        lines.append(self.legion("remove", "--id", "ci-foundry-no-pwsh", owner=True))
+                        lines.append(self.legion("account", "remove", "ci-foundry-no-pwsh", owner=True))
             return "\n".join(lines)
 
     def targets_for_uninstall(self, all_tools: bool = False) -> list[tuple[str, Path]]:
@@ -1212,7 +1211,7 @@ asyncio.run(main())
 
         wiki = self.nested(self.checkout, self.work / "knowledge" / "home")
         for tool in TOOLS:
-            output = wiki.legion("add", tool, "--id", f"wiki-{tool}", "--source", str(self.checkout), "--yes")
+            output = wiki.legion("account", "add", tool, f"wiki-{tool}", "--source", str(self.checkout), "--yes")
             require("uv is missing" not in output, f"uv is missing while adding wiki-{tool} in the knowledge home")
         require({agent["tool"] for agent in wiki.settings()["agents"]} == set(TOOLS), "knowledge must test every CLI")
         rewrite = f"url.{source.resolve().as_uri()}.insteadOf"

@@ -41,10 +41,12 @@ Bring every subscription you have, from any supported tool: today Claude Code, C
 When you add an account, you also choose where its member runs. The overseer works with all of them in the same way:
 
 - **On your machine:** quick to set up, with your own access.
-- **In a container:** say "add a safe Codex worker" and Legion prepares a local container, given Docker on your machine. Each task starts in a fresh container that is removed when the task ends, so the member works on the task's checkout with its own login, away from the rest of your files.
+- **In a container:** once Docker and your worker account are set up, you can get started in Legion's ready-to-use environment. Each task runs as an unprivileged user in a fresh container with its own checkout. The worker's dedicated account folder stays available across tasks, and the container can reach the network.
 - **On another machine:** a Windows, Linux or macOS box you reach over SSH, which keeps the work off your desk and spreads it across hardware.
 
 Containers and other machines work with Claude Code and Codex members today.
+
+If your project needs its own tools, you can approve a base environment for its container workers to share. Legion checks that the project's definition still matches your approval and that the approved base is available in Docker before starting a task. You approve changes to the base, and Legion can still update the coding tool it adds. [Container environments](docs/reference.md#named-container-base)
 
 ### The overseer remembers
 
@@ -105,7 +107,6 @@ Legion grows with the way I work. Next on the road:
 - **More channels:** Zoom Team Chat and Slack next to Telegram, with one way of talking across all of them.
 - **A dashboard:** running members, pull requests, checks and limits at a glance.
 - **Work around the clock:** tasks queued for the moment a subscription's limit resets.
-- **Your own containers:** a container with the tools and settings a project needs, locked so it changes only when you approve it.
 - **A safer default:** members confined to the folders, tools and sites you approve.
 - **One subscription is enough:** the full flow on a single account.
 - **Beyond GitHub:** GitLab and Azure DevOps.

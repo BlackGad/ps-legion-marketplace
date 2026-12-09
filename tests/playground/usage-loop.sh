@@ -120,15 +120,26 @@ MD
     test -z "$(git remote)"
 
     step='add the playground accounts'
-    legion add "$overseer" --id overseer-a --source "$source" --yes
-    legion add codex --id member-a --source "$source" --yes
+    legion account add "$overseer" overseer-a --source "$source" --yes
+    legion account add codex member-a --source "$source" --yes
     step='install the dedicated credentials and configure the wrappers'
     install -m 600 /run/secrets/codex-auth "$HOME/.legion/agents/member-a/auth.json"
     if [ "$overseer" = codex ]; then
         install -m 600 /run/secrets/codex-auth "$HOME/.legion/agents/overseer-a/auth.json"
     fi
-    legion account add --id overseer-a --tool "$overseer" --command "/opt/usage/$overseer_shim"
-    legion account add --id member-a --tool codex --command /opt/usage/codex-auth
+    python3 - "$HOME/.legion/configuration/personalisation.json" "$overseer_shim" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+settings = json.loads(path.read_text(encoding="utf-8"))
+wrappers = {"overseer-a": f"/opt/usage/{sys.argv[2]}", "member-a": "/opt/usage/codex-auth"}
+for account in settings["agents"]:
+    if account["id"] in wrappers:
+        account["command"] = wrappers[account["id"]]
+path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+PY
     cat >>"$HOME/.legion/configuration/notes.md" <<NOTES
 
 The owner approves the usage-loop requests, local commits, and running legion
