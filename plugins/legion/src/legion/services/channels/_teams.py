@@ -443,15 +443,26 @@ def personal_message(activity: Any, tenant_id: str, *, sender_id: str | None = N
     return PersonalMessage(activity_id, sender, chat, text) if text else None
 
 
+def _launch_refusal(stage: str) -> TeamsError:
+    return TeamsError(f"{_LAUNCH_REFUSAL}: {stage}")
+
+
 def _launch_binding(home: Path, channel_id: str, repo: Path, launch_id: str, tool: str | None = None) -> tuple[psutil.Process, GuardianLaunch, TeamsBinding]:
     try:
         process, receipt, settings = _bridge.launch_owner(home, launch_id, repo, channel_id, _LAUNCH_REFUSAL, tool=tool)
-        row = next((row for row in settings.channels if row.id == channel_id and row.kind == "teams" and row.guardian == receipt.guardian), None)
-        if row is None:
-            raise TeamsError(_LAUNCH_REFUSAL)
+    except _bridge.ClaimError as error:
+        raise _launch_refusal(error.stage or "receipt") from None
+    except _settings_io.SettingsError:
+        raise _launch_refusal("account") from None
+    except (OSError, ValueError):
+        raise _launch_refusal("repository") from None
+    row = next((row for row in settings.channels if row.id == channel_id and row.kind == "teams" and row.guardian == receipt.guardian), None)
+    if row is None:
+        raise _launch_refusal("channel row")
+    try:
         return process, receipt, read_binding(home, row)
-    except (_bridge.ClaimError, _settings_io.SettingsError, OSError, ValueError):
-        raise TeamsError(_LAUNCH_REFUSAL) from None
+    except (OSError, ValueError):
+        raise _launch_refusal("binding") from None
 
 
 @contextmanager
@@ -681,8 +692,9 @@ async def run(
         binding = owner[2]
 
         def require_owner() -> None:
-            if _launch_binding(root, channel, repo, launch_id, tool) != owner:
-                raise TeamsError(_LAUNCH_REFUSAL)
+            current = _launch_binding(root, channel, repo, launch_id, tool)
+            if current != owner:
+                raise _launch_refusal("registration" if current[:2] != owner[:2] else "binding")
 
         pid_file = claim_receiver(root, channel, tool, require_owner)
         if pid_file is None:
@@ -750,7 +762,7 @@ async def _send(home: Path, channel: str, text: str, launch: tuple[Path, str]) -
     _, receipt, binding = owner
     tool = receipt.lease.tool
     if not any(item.id == "teams" and tool in item.launch for item in load_descriptors(ChannelDescriptor, "channel.json")):
-        raise TeamsError(_LAUNCH_REFUSAL)
+        raise _launch_refusal("account")
     secret = _read_send_secret(home, channel)
     with quiet_sdk():
         try:
@@ -759,8 +771,12 @@ async def _send(home: Path, channel: str, text: str, launch: tuple[Path, str]) -
             del secret
         async with asyncio.timeout(SEND_TIMEOUT):
             await app.initialize()
-            if _launch_binding(home, channel, *launch, tool) != owner:
-                raise TeamsError(_LAUNCH_REFUSAL)
+            try:
+                current = _launch_binding(home, channel, *launch, tool)
+            except TeamsError:
+                current = None
+            if current != owner:
+                raise _launch_refusal("changed during send")
             await _send_confirmed(app, binding, text)
 
 

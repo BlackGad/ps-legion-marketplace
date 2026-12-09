@@ -43,7 +43,9 @@ REFUSED = 5
 
 
 class ClaimError(Exception):
-    pass
+    def __init__(self, message: str, *, stage: str | None = None) -> None:
+        super().__init__(message)
+        self.stage = stage
 
 
 def process_alive(pid: int) -> bool:
@@ -91,25 +93,27 @@ def _require_real_file(path: Path, home: Path) -> None:
 
 
 def launch_owner(home: Path, launch_id: str, repo: Path, channel: str, refusal: str, *, tool: str | None = None) -> tuple[psutil.Process, GuardianLaunch, PersonalisationSettings]:
-    if not re.fullmatch(r"[a-f0-9]{32}", launch_id) or _stop_event.stop_raised(home, pid=os.getpid()):
-        raise ClaimError(refusal)
+    if not re.fullmatch(r"[a-f0-9]{32}", launch_id):
+        raise ClaimError(refusal, stage="launch ID")
+    if _stop_event.stop_raised(home, pid=os.getpid()):
+        raise ClaimError(refusal, stage="registration")
     if not owner_path_safe(launch_path(home, launch_id), home):
-        raise ClaimError(refusal)
+        raise ClaimError(refusal, stage="receipt")
     receipt = read_guardian_launch(home, launch_id)
     if receipt is None or receipt.channel != channel or (tool is not None and receipt.lease.tool != tool):
-        raise ClaimError(refusal)
+        raise ClaimError(refusal, stage="receipt")
     registration = _stop_event.guardian_registration(home, launch_id, account=receipt.lease.account)
     if registration is None:
-        raise ClaimError(refusal)
+        raise ClaimError(refusal, stage="registration")
     process, registered_tool, guardian, registered_repo = registration
     registered_path = Path(registered_repo)
     if registered_tool != receipt.lease.tool or guardian != receipt.guardian or _stop_event.stop_raised(home, pid=process.pid):
-        raise ClaimError(refusal)
+        raise ClaimError(refusal, stage="registration")
     if not registered_path.is_absolute() or not same_path(resolve_directory(registered_path), receipt.repo) or not same_path(resolve_directory(repo), receipt.repo):
-        raise ClaimError(refusal)
+        raise ClaimError(refusal, stage="repository")
     settings = _settings_io.load(home)
     if not any(agent.id == receipt.lease.account and agent.tool == registered_tool and agent.provider is None and placement(agent) == "local" for agent in settings.agents):
-        raise ClaimError(refusal)
+        raise ClaimError(refusal, stage="account")
     return process, receipt, settings
 
 

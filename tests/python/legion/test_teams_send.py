@@ -79,25 +79,10 @@ def claude_send(tmp_path: Path, channel: Channel, monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.usefixtures("claude_descriptor")
-@pytest.mark.parametrize("case", ["launch-changed", "binding-changed", "timeout", "unconfirmed", "ready", "alias"])
+@pytest.mark.parametrize("case", ["timeout", "unconfirmed", "ready", "alias"])
 def test_teams_reply_checks_launch_owner_and_binding_before_sending(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, claude_send: list[str], case: str) -> None:
     if case == "unconfirmed":
         sdk.response = SimpleNamespace(id="")
-    if case == "launch-changed":
-
-        async def change_launch_owner() -> None:
-            sdk.calls.append(("initialize",))
-            publish_launch(launch_path(tmp_path, LAUNCH), "claude", "claude-a", guardian="other", repo=tmp_path, channel=channel.id)
-
-        sdk.initialize = change_launch_owner
-    if case == "binding-changed":
-
-        async def change_binding() -> None:
-            sdk.calls.append(("initialize",))
-            binding = _teams.read_binding(tmp_path, channel).model_copy(update={"conversation_id": "replacement-conversation"})
-            _teams.write_binding(tmp_path, channel.id, binding)
-
-        sdk.initialize = change_binding
     if case == "timeout":
 
         async def wait_for_confirmation(conversation_id: str, text: str) -> object:
@@ -124,8 +109,6 @@ def test_teams_reply_checks_launch_owner_and_binding_before_sending(tmp_path: Pa
     failure = {
         "timeout": "Teams send failed during message setup or delivery\n",
         "unconfirmed": "Teams send did not confirm message delivery\n",
-        "launch-changed": "Teams authorization failed for the active launch\n",
-        "binding-changed": "Teams authorization failed for the active launch\n",
     }.get(case, "")
     assert result.stderr == "Sending to the verified Teams chat...\n" + failure
     sends = [("send", "fixture-conversation", message)] if case in {"timeout", "unconfirmed", "ready", "alias"} else []
@@ -140,10 +123,27 @@ def test_teams_reply_checks_launch_owner_and_binding_before_sending(tmp_path: Pa
 
 
 @pytest.mark.parametrize(
-    "case", ["inactive", "wrong-owner", "wrong-channel", "wrong-repo", "wrong-kind", "wrong-binding-key", "account-removed", "account-changed", "foundry", "ssh", "unsupported", "stopped"]
+    ("case", "stage"),
+    [
+        ("malformed", "launch ID"),
+        ("wrong-channel", "receipt"),
+        ("inactive", "registration"),
+        ("stopped", "registration"),
+        ("wrong-repo", "repository"),
+        ("account-removed", "account"),
+        ("account-changed", "account"),
+        ("foundry", "account"),
+        ("ssh", "account"),
+        ("unsupported", "account"),
+        ("wrong-owner", "channel row"),
+        ("wrong-kind", "channel row"),
+        ("wrong-binding-key", "binding"),
+        ("launch-changed", "changed during send"),
+        ("binding-changed", "changed during send"),
+    ],
 )
-def test_teams_send_refuses_invalid_launch_before_vault(
-    tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, claude_send: list[str], claude_descriptor: Path, case: str
+def test_teams_send_reports_authorization_stage(
+    tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, claude_send: list[str], claude_descriptor: Path, case: str, stage: str
 ) -> None:
     settings = _settings_io.load(tmp_path)
     agent = settings.agents[0]
@@ -174,17 +174,29 @@ def test_teams_send_refuses_invalid_launch_before_vault(
     if case == "wrong-channel":
         claude_send[-1] = "other"
 
-    monkeypatch.setattr(_teams, "read_secret", lambda *_: pytest.fail("refused send tried opening the vault"))
+    async def change_authorization() -> None:
+        sdk.calls.append(("initialize",))
+        if case == "launch-changed":
+            publish_launch(launch_path(tmp_path, LAUNCH), "claude", "claude-a", guardian="other", repo=tmp_path, channel=channel.id)
+        else:
+            binding = _teams.read_binding(tmp_path, channel).model_copy(update={"conversation_id": "replacement-conversation"})
+            _teams.write_binding(tmp_path, channel.id, binding)
+
+    if stage == "changed during send":
+        sdk.initialize = change_authorization
+    else:
+        monkeypatch.setattr(_teams, "read_secret", lambda *_: pytest.fail("refused send tried opening the vault"))
     registration = _stop_event.registered(tmp_path, account=("claude", "claude-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(tmp_path))
     with nullcontext() if case == "inactive" else registration:
         if case == "stopped":
             _stop_event.raise_stop(tmp_path)
-        result = CliRunner().invoke(main, claude_send, input="Proactive reply")
+        launch_id = "fixture-invalid" if case == "malformed" else LAUNCH
+        result = CliRunner().invoke(main, claude_send, input="Proactive reply", env={"LEGION_LAUNCH_ID": launch_id})
 
     assert result.exit_code == 1, result.output
     assert result.stdout == ""
-    assert result.stderr == "Sending to the verified Teams chat...\nTeams authorization failed for the active launch\n"
-    assert not sdk.calls
+    assert result.stderr == f"Sending to the verified Teams chat...\nTeams authorization failed for the active launch: {stage}\n"
+    assert sdk.calls == ([("initialize",)] if stage == "changed during send" else [])
 
 
 @pytest.mark.usefixtures("claude_descriptor")
@@ -204,7 +216,7 @@ def test_teams_send_refuses_linked_receipt_before_vault(tmp_path: Path, channel:
 
     assert result.exit_code == 1, result.output
     assert result.stdout == ""
-    assert result.stderr == "Sending to the verified Teams chat...\nTeams authorization failed for the active launch\n"
+    assert result.stderr == "Sending to the verified Teams chat...\nTeams authorization failed for the active launch: receipt\n"
     assert not sdk.calls
 
 
