@@ -962,7 +962,8 @@ def test_contained_dispatch_checks_the_container_before_running_the_guest(dispat
     assert report == "guest report\n"
     assert "guest fallback" in (dispatch.temp / "boxed.md.stdout.md").read_text(encoding="utf-8")
     assert f"session: {SESSION}" in result.stdout
-    assert member["stdin"] == member["brief"] == BRIEF_TEXT
+    assert member["stdin"] == member["brief"]
+    assert member["brief"].endswith(BRIEF_TEXT)
     assert str(dispatch.worktree) not in " ".join(member["argv"])
     assert dispatch.start("boxed", account="claude-g")["skip"]
     assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 1
@@ -1616,7 +1617,8 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     assert member["inbox_files"] == {"review.txt": b"next turn".hex()}
     assert member["container"] != container
     container = member["container"]
-    assert member["stdin"] == member["brief"] == second_brief.read_text(encoding="utf-8")
+    assert member["stdin"] == member["brief"]
+    assert member["brief"].endswith(second_brief.read_text(encoding="utf-8"))
     monkeypatch.setenv("LEGION_INBOX", member["inbox"])
     third_brief = dispatch.temp / "third-brief.md"
     third_brief.write_bytes(b"This turn uses the checkout only.")

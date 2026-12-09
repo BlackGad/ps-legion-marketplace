@@ -533,7 +533,7 @@ sequenceDiagram
 
 Local results come from files on the host. For Contained, Legion confirms the container stopped, then copies the sealed result to a private spool. SSH downloads the size-limited archive sealed by the worker after confirmed shutdown.
 
-- **Evidence.** The runner validates the sealed result and publishes available reports and stream tails. Reviews return evidence, including whether the reviewed checkout changed.
+- **Evidence.** The staged brief directs the member to write `../out/report.md` from the private checkout root. The runner validates the sealed result and publishes that report to the host path supplied as `request.report`. It also publishes available fallback and stream output. Reviews return evidence, including whether the reviewed checkout changed.
 - **Builds.** Only a successful build with a result bundle can advance the clean admitted worktree on its original branch and commit. Legion verifies that the proposed tip descends from the admitted commit and checks changed paths. A retry can reuse a clean target already at the verified tip. A stop observed before the checkout write or a terminal limit hit prevents import. Dirty targets are refused with the dirty paths listed.
 - **Settlement.** Worktree and output reservations last until settlement or owner-approved abandonment. Normal collection retains a valid tool session ID when available. Late collection leaves the session unavailable for resume. Retry pending container or worker cleanup with `collect`.
 

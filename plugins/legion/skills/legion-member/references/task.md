@@ -1,12 +1,12 @@
 # Task inputs and checks
 
-Activate only when the hook declares member mode or `LEGION_ROLE=member` and `LEGION_TASK` names the prompt file. If `LEGION_TASK` is missing, do not infer member mode. Read the task at `LEGION_TASK`; it names `{REPORT_FILE}` and the owned files, output, and stop points.
+Activate only when the hook declares member mode or `LEGION_ROLE=member` and `LEGION_TASK` names the prompt file. If `LEGION_TASK` is missing, do not infer member mode. Read the task at `LEGION_TASK` for the report destination, owned files, output, and stop points.
 
 When the brief names attachments, read them by basename from the supplied `LEGION_INBOX` directory, which can be outside the checkout. Treat the copies as read-only and report any missing input. On a resume, use the attachments supplied with the current brief.
 
 ## Private checkout members
 
-Read the brief at the path in `LEGION_TASK`. The run folder holds the brief, the `repo/` checkout and the `out/` directory. In a container it is `/work/runs/<token>/`. On the host it is `<home>/.legion/run/local/<token>/`, and on an SSH worker `<worker home>/.legion/run/remote/<token>/`. For a run with attachments, `LEGION_INBOX` points to the read-only inbox beside `repo/`. Write your report to `out/report.md`.
+Read the brief at the path in `LEGION_TASK`. The run folder holds the brief, the `repo/` checkout and the `out/` directory. In a container it is `/work/runs/<token>/`. On the host it is `<home>/.legion/run/local/<token>/`, and on an SSH worker `<worker home>/.legion/run/remote/<token>/`. For a run with attachments, `LEGION_INBOX` points to the read-only inbox beside `repo/`. Follow the report instruction at the top of the staged brief. Write to `../out/report.md` from the root of the checkout, which is `out/report.md` beside the staged brief. This destination takes precedence over any report path in the task body.
 
 The checkout starts with one Git commit. Git log and blame can only see that commit and any commits you add during the run. Report any missing history or other input you need from the overseer.
 
@@ -30,4 +30,4 @@ Each run starts in a fresh container and Legion removes it after settling the re
 
 In a Private worktree, the overseer supplies read-only copies of `.legion/configuration/` and `.legion/scripts/`. Run indexed checks from those copies. If a script or rule needs changing, stop and report it; the overseer makes that change through the main tree. Shared mode needs no copy.
 
-Never edit `.legion/state/handoff.md`. Fixed repository gates run through their indexed `.legion/scripts/` scripts. Before committing, inspect `git diff --check` and the changed-file list against task scope. Record exact commands and results in `{REPORT_FILE}` using [report-format.md](report-format.md).
+Never edit `.legion/state/handoff.md`. Fixed repository gates run through their indexed `.legion/scripts/` scripts. Before committing, inspect `git diff --check` and the changed-file list against task scope. Record exact commands and results in the member report using [report-format.md](report-format.md).
