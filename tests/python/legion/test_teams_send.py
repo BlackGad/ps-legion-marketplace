@@ -122,30 +122,8 @@ def test_teams_reply_checks_launch_owner_and_binding_before_sending(tmp_path: Pa
         assert "from its active Claude or Codex Guardian" in " ".join(help_text.split())
 
 
-@pytest.mark.parametrize(
-    ("case", "stage"),
-    [
-        ("malformed", "launch ID"),
-        ("wrong-channel", "receipt"),
-        ("inactive", "registration"),
-        ("stopped", "registration"),
-        ("wrong-repo", "repository"),
-        ("account-removed", "account"),
-        ("account-changed", "account"),
-        ("foundry", "account"),
-        ("ssh", "account"),
-        ("unsupported", "account"),
-        ("wrong-owner", "channel row"),
-        ("wrong-kind", "channel row"),
-        ("wrong-binding-key", "binding"),
-        ("launch-changed", "changed during send"),
-        ("binding-changed", "changed during send"),
-    ],
-)
-def test_teams_send_reports_authorization_stage(
-    tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, claude_send: list[str], claude_descriptor: Path, case: str, stage: str
-) -> None:
-    settings = _settings_io.load(tmp_path)
+def change_send_settings(home: Path, case: str) -> None:
+    settings = _settings_io.load(home)
     agent = settings.agents[0]
     if case == "account-removed":
         settings.agents.clear()
@@ -162,7 +140,43 @@ def test_teams_send_reports_authorization_stage(
         settings.channels[0].kind = "telegram"
     elif case == "wrong-binding-key":
         settings.channels[0].target = "other-key"
-    save_settings(tmp_path, settings)
+    else:
+        return
+    save_settings(home, settings)
+
+
+@pytest.mark.parametrize(
+    ("case", "stage"),
+    [
+        ("malformed", "launch ID"),
+        ("missing-receipt", "receipt"),
+        ("non-guardian", "receipt"),
+        ("console-only", "receipt"),
+        ("wrong-channel", "receipt"),
+        ("inactive", "registration"),
+        ("dead", "registration"),
+        ("stopped", "registration"),
+        ("wrong-guardian", "registration"),
+        ("wrong-account", "registration"),
+        ("wrong-repo", "repository"),
+        ("wrong-registered-repo", "repository"),
+        ("account-removed", "account"),
+        ("account-changed", "account"),
+        ("foundry", "account"),
+        ("ssh", "account"),
+        ("unsupported", "account"),
+        ("wrong-owner", "channel row"),
+        ("wrong-kind", "channel row"),
+        ("wrong-binding-key", "binding"),
+        ("missing-binding", "binding"),
+        ("launch-changed", "changed during send"),
+        ("binding-changed", "changed during send"),
+    ],
+)
+def test_teams_send_reports_authorization_stage(
+    tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, claude_send: list[str], claude_descriptor: Path, case: str, stage: str
+) -> None:
+    change_send_settings(tmp_path, case)
     if case == "unsupported":
         descriptor = json.loads(claude_descriptor.read_text(encoding="utf-8"))
         del descriptor["launch"]["claude"]
@@ -173,6 +187,23 @@ def test_teams_send_reports_authorization_stage(
         monkeypatch.chdir(child)
     if case == "wrong-channel":
         claude_send[-1] = "other"
+    receipt = launch_path(tmp_path, LAUNCH)
+    if case == "missing-receipt":
+        receipt.unlink()
+    elif case in {"non-guardian", "console-only", "wrong-account"}:
+        publish_launch(
+            receipt,
+            "claude",
+            "other" if case == "wrong-account" else "claude-a",
+            guardian="" if case == "non-guardian" else channel.guardian,
+            repo=tmp_path,
+            channel="" if case == "console-only" else channel.id,
+        )
+    if case == "missing-binding":
+        (_teams.folder(tmp_path, channel.id) / "binding.json").unlink()
+    if case == "dead":
+        dead = (1 << 31) - 1
+        (receipt.parent / f"{dead}.pid").write_text(f"{dead}\nclaude\nclaude-a\n{LAUNCH}\n{channel.guardian}\n{tmp_path}", encoding="utf-8")
 
     async def change_authorization() -> None:
         sdk.calls.append(("initialize",))
@@ -186,8 +217,14 @@ def test_teams_send_reports_authorization_stage(
         sdk.initialize = change_authorization
     else:
         monkeypatch.setattr(_teams, "read_secret", lambda *_: pytest.fail("refused send tried opening the vault"))
-    registration = _stop_event.registered(tmp_path, account=("claude", "claude-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(tmp_path))
-    with nullcontext() if case == "inactive" else registration:
+    registration = _stop_event.registered(
+        tmp_path,
+        account=("claude", "claude-a"),
+        launch_id=LAUNCH,
+        guardian="other" if case == "wrong-guardian" else channel.guardian,
+        repo=str(tmp_path / "other" if case == "wrong-registered-repo" else tmp_path),
+    )
+    with nullcontext() if case in {"inactive", "dead"} else registration:
         if case == "stopped":
             _stop_event.raise_stop(tmp_path)
         launch_id = "fixture-invalid" if case == "malformed" else LAUNCH

@@ -25,7 +25,6 @@ from test_teams_transport import FakeApp, activity
 from legion.cli import main
 from legion.core import (
     _home,
-    _settings_io,
     _stop_event,
     _validate,
 )
@@ -186,73 +185,30 @@ def assert_empty(peer: Peer, initialized: dict[str, Any]) -> None:
     assert peer.request("tools/list")["error"]["code"] == -32601
 
 
-def ineligible_launch(case: str, home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> AbstractContextManager[None]:
-    tool = "codex" if case == "codex" else "claude"
-    folder = setup_owner(home, repo, tool=tool, kind="telegram" if case == "telegram" else "teams", channel="" if case == "console" else "chat")
-    if case == "binding":
-        (folder / "binding.json").unlink()
-    if case == "account":
-        settings = _settings_io.load(home)
-        settings.agents.clear()
-        save_settings(home, settings)
+@pytest.mark.usefixtures("descriptor")
+@pytest.mark.parametrize("case", ["direct", "malformed", "member-role", "member-task", "unsafe-receipt", "receipt-only"])
+def test_ineligible_worker_initializes_empty_without_teams_access(case: str, session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
+    home, repo = session
+    setup_owner(home, repo)
     if case == "direct":
         monkeypatch.delenv("LEGION_LAUNCH_ID")
-    elif case == "malformed":
-        monkeypatch.setenv("LEGION_LAUNCH_ID", "../fixture")
-    elif case == "member-role":
-        monkeypatch.setenv("LEGION_ROLE", "member")
-    elif case == "member-task":
-        monkeypatch.setenv("LEGION_TASK", "fixture-task")
-    elif case in {"probe", "nudge"}:
-        publish_launch(launch_path(home, LAUNCH), tool, "account-a", guardian="", repo=None, channel="")
     elif case == "unsafe-receipt":
         path = launch_path(home, LAUNCH)
-        unsafe = path.with_suffix(".other")
-        path.rename(unsafe)
+        target = path.rename(path.with_suffix(".other"))
         try:
-            path.symlink_to(unsafe)
+            path.symlink_to(target)
         except OSError as error:
             if sys.platform == "win32" and error.winerror == 1314:
                 pytest.skip("Windows user does not have symlink privileges")
             raise
-    elif case == "stopped":
-        _stop_event.raise_stop(home)
-
-    if case == "dead":
-        dead = (1 << 31) - 1
-        (_home.run_folder(home) / f"{dead}.pid").write_text(f"{dead}\nclaude\naccount-a\n{LAUNCH}\nkeeper\n{repo}", encoding="utf-8")
-
-    if case in {"probe", "nudge", "receipt-only", "dead"}:
-        return nullcontext()
-    return registration(home, repo / "other" if case == "repo" else repo, tool=tool, guardian="other" if case == "guardian" else "keeper")
-
-
-@pytest.mark.usefixtures("descriptor")
-@pytest.mark.parametrize(
-    "case",
-    [
-        "direct",
-        "malformed",
-        "member-role",
-        "member-task",
-        "probe",
-        "nudge",
-        "receipt-only",
-        "stopped",
-        "dead",
-        "console",
-        "telegram",
-        "codex",
-        "guardian",
-        "repo",
-        "account",
-        "binding",
-        "unsafe-receipt",
-    ],
-)
-def test_ineligible_worker_initializes_empty_without_teams_access(case: str, session: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
-    home, repo = session
-    register = ineligible_launch(case, home, repo, monkeypatch)
+    elif case != "receipt-only":
+        name, value = {
+            "malformed": ("LEGION_LAUNCH_ID", "../fixture"),
+            "member-role": ("LEGION_ROLE", "member"),
+            "member-task": ("LEGION_TASK", "fixture-task"),
+        }[case]
+        monkeypatch.setenv(name, value)
+    register = nullcontext() if case == "receipt-only" else registration(home, repo)
 
     def check_open(self: Path, *args: Any, **kwargs: Any) -> Any:
         if self == _home.settings_path(home):

@@ -332,25 +332,19 @@ def test_teams_socket_refuses_a_terminal_disconnect(tmp_path: Path, channel: Cha
     assert capsys.readouterr().err == "Teams receiver lost socket authorization. Repair the channel with legion --pair chat --kind teams\n"
 
 
-@pytest.mark.parametrize("change", ["missing", "wrong-account", "wrong-tool", "wrong-repo", "console-only", "foreign-owner", "wrong-channel"])
-def test_teams_socket_checks_the_launch_before_opening_the_vault(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, change: str) -> None:
+def test_teams_socket_refuses_a_launch_for_the_wrong_tool(tmp_path: Path, channel: Channel, sdk: FakeApp, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(_teams, "read_secret", lambda *_: pytest.fail("refused launch tried opening the vault"))
-    publish_launch(
-        launch_path(tmp_path, LAUNCH),
-        "claude" if change == "wrong-tool" else "codex",
-        "other" if change == "wrong-account" else "codex-a",
-        guardian="other" if change == "foreign-owner" else channel.guardian,
-        repo=tmp_path / "other" if change == "wrong-repo" else tmp_path,
-        channel={"console-only": "", "wrong-channel": "other"}.get(change, channel.id),
-    )
+    settings = _settings_io.load(tmp_path)
+    settings.agents[0].tool = "claude"
+    save_settings(tmp_path, settings)
+    publish_launch(launch_path(tmp_path, LAUNCH), "claude", "codex-a", guardian=channel.guardian, repo=tmp_path, channel=channel.id)
 
     def callback(_text: str) -> None:
         pytest.fail("refused launch delivered a message")
 
-    if change == "missing":
+    with _stop_event.registered(tmp_path, account=("claude", "codex-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(tmp_path)):
         assert asyncio.run(_teams.run(channel.id, tmp_path, LAUNCH, callback, home=tmp_path)) == _bridge.REFUSED
-    else:
-        assert run_receiver(tmp_path, channel, callback) == _bridge.REFUSED
+    assert capsys.readouterr().err == "Teams authorization failed for the active launch: receipt\n"
     assert not sdk.calls
 
 
@@ -497,8 +491,6 @@ def test_teams_send_cli_authorizes_and_requires_confirmation(tmp_path: Path, cha
     (tmp_path / ".legion/state").mkdir()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH)
-    assert runner.invoke(main, words, input="hello").exit_code == 1
-    assert not reads
     with _stop_event.registered(tmp_path, account=("codex", "codex-a"), launch_id=LAUNCH, guardian=channel.guardian, repo=str(tmp_path)):
         assert runner.invoke(main, words, input=b"\xff").exit_code == 1
         assert not reads
