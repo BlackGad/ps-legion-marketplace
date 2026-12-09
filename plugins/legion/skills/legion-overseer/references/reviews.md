@@ -27,5 +27,6 @@ Keep review volume low, in this order: batched reviews at stop points first (one
 **Documentation**
 
 - So readers can trust a change, check that each doc describing the changed behavior was updated in the same change (Documentation Stratification).
+- So the diff stays small and every doc stays exact, read the word-level doc diff against the base before any push or pull request. Send a trim round when a new fact appears in more than one home, unrelated text was reworded, or a meaning changed without being asked (Documentation Stratification).
 
 Merge confirmed findings by underlying rule and owner type. Rank agreement between independent reviewers first, then severity; report at most one screen to the owner. Ask for the fix round before dispatching [prompts/fix.md](prompts/fix.md). A review never edits the frozen checkout. If [default routing](task-loop.md#default-routing) or the owner's requested diversity cannot be met with configured accounts, record the limitation and ask the owner how to proceed.

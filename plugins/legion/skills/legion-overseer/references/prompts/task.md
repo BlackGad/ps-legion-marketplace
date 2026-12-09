@@ -4,4 +4,6 @@ You are one legion member for the task in {TASK_FILE}. The overseer launched thi
 
 **Docs in scope** {DOCS} ([task loop, step 1](../task-loop.md))
 
+Edit docs minimally: change only sentences the change made false, state each new fact once in its home doc and point to it from others, and leave unrelated wording unchanged.
+
 Follow the task's owned files, tests, checks, commit message, and stop points. Use the installed test-driven-development skill when present. Run only the checks your change affects; the repository's full gate runs where its own workflow puts it, not in every round. A fixed repo check is an indexed `.legion/scripts/` script. Report scope/API questions instead of deciding them. Justify any hand-built code in the report, and test at the boundary: replace only external tools, check what the owner sees. Commit with the repository's normal identity and no attribution trailer. The overseer alone edits the handoff. Commit locally; the overseer reviews the result before delivery.
