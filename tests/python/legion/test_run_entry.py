@@ -5,6 +5,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import SimpleNamespace
+from typing import IO
 
 import pytest
 
@@ -19,6 +21,7 @@ from legion.services.runs._entry import (
     run_layout,
     supervise,
 )
+from legion.services.runs import _named_run
 from legion.services.runs._named_run import Launch, MemberCommand
 
 if sys.platform == "win32":
@@ -153,3 +156,61 @@ def test_supervisor_seals_lookup_refusal_unless_stop_is_pending(context: RunCont
         assert not (result / "stderr.tail").exists()
     else:
         assert (result / "stderr.tail").read_bytes() == b"account missing is not set up\n"
+
+
+@pytest.mark.parametrize(
+    ("stop_at", "exit_at", "expected_polls"),
+    [(None, 6, [0, 4, 8]), (5, None, [0, 4, 5]), (5, 5, [0, 4, 5])],
+    ids=["exit", "stop-between-polls", "exit-with-stop"],
+)
+def test_macos_supervisor_paces_polls_during_continuous_output(context: RunContext, monkeypatch: pytest.MonkeyPatch, stop_at: int | None, exit_at: int | None, expected_polls: list[int]) -> None:
+    layout = run_layout(context.base, TOKEN)
+    root = Path(layout.directory)
+    Path(layout.repo).mkdir(parents=True)
+    Path(layout.brief).write_bytes(b"task")
+    (root / "launch.json").write_text(LAUNCH.model_dump_json(), encoding="utf-8")
+    (root / "staged").write_text(COMMIT, encoding="ascii")
+    progress = root / "progress.log"
+    stdout_chunk = b"o" * (exchange.PROGRESS_BYTES - 1) + b"\n"
+    stderr_chunk = b"e" * (exchange.PROGRESS_BYTES - 1) + b"\n"
+    batch = stdout_chunk + stderr_chunk
+    batches = 10
+    tick = _named_run.POLL_SECONDS / 4
+    polls: list[float] = []
+    live_output: list[bytes] = []
+
+    def monotonic() -> float:
+        # Advance once per pair of chunks copied, regardless of clock reads.
+        copied = progress.stat().st_size // len(batch)
+        if copied == stop_at:
+            (root / "stop").touch()
+        return copied * tick
+
+    def poll() -> int | None:
+        now = monotonic()
+        polls.append(now)
+        return 3 if exit_at is not None and now >= exit_at * tick else None
+
+    @contextmanager
+    def own(_command: list[str], *, stdout: IO[bytes], stderr: IO[bytes], **_kwargs: object) -> Iterator[SimpleNamespace]:
+        stdout.write(stdout_chunk * batches)
+        stderr.write(stderr_chunk * batches)
+        yield SimpleNamespace(poll=poll)
+
+    def confirm(_owned: SimpleNamespace) -> bool:
+        live_output.append(progress.read_bytes())
+        return True
+
+    monkeypatch.setattr(_named_run, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(_named_run, "time", SimpleNamespace(monotonic=monotonic, sleep=lambda _seconds: pytest.fail("output was still available")))
+    monkeypatch.setattr(_lifetime, "own", own)
+    monkeypatch.setattr(_lifetime, "end_and_confirm", confirm)
+
+    supervise(context, TOKEN, "codex")
+
+    assert polls == [count * tick for count in expected_polls]
+    copied = expected_polls[-1]
+    assert live_output == [batch * copied]
+    assert progress.read_bytes() == batch * copied + stdout_chunk * (batches - copied) + stderr_chunk * (batches - copied)
+    result = json.loads((root / "result/result.json").read_text(encoding="utf-8"))
+    assert (result["exit"], result["stopped"]) == (3 if exit_at is not None else None, stop_at is not None)

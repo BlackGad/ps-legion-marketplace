@@ -337,9 +337,21 @@ def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str |
 
 def _watch(root: Path, owned: _lifetime.OwnedProcess, out: _Stream, err: _Stream, progress: IO[bytes]) -> tuple[int | None, bool]:
     next_beat = time.monotonic()
+    next_poll = next_beat
     counter = 0
-    while (code := owned.poll()) is None and not (root / STOP).exists():
+    code = None
+    while True:
+        poll_due = sys.platform != "darwin" or time.monotonic() >= next_poll
+        if poll_due and (code := owned.poll()) is not None:
+            break
+        if (root / STOP).exists():
+            # Capture an exit that coincides with a stop between scheduled polls.
+            if not poll_due:
+                code = owned.poll()
+            break
         now = time.monotonic()
+        if poll_due:
+            next_poll = now + POLL_SECONDS
         if now >= next_beat:
             try:
                 atomic_write_bytes(root / HEARTBEAT, f"{counter + 1}\n".encode("ascii"))
