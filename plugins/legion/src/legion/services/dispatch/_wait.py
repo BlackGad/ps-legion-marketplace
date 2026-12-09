@@ -83,12 +83,12 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
         lines = [f"{label}: {id} {activity}" + (f" (expected {minutes})" if minutes else "")]
         if reason:
             lines.append(reason)
+    lines.append(f"report: {_presence(request['report'])}")
+    lines.append(f"fallback: {_presence(request['fallback'])}")
     if state in ("failed", "stopped") and row["mode"] == "build" and launch.get("remote_outcome") == "collected":
         bundle = _journal.unimported_bundle(Path(request["report"]))
         if bundle.is_file():
-            lines[0] += f". Commits available in {bundle}"
-    lines.append(f"report: {_presence(request['report'])}")
-    lines.append(f"fallback: {_presence(request['fallback'])}")
+            lines.append(f"bundle: {bundle}")
     lines.append(f"log: {request['log']}")
     if row["session_id"]:
         lines.append(f"session: {row['session_id']}")

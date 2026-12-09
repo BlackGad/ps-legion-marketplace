@@ -321,7 +321,8 @@ def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str |
                 errors.write(b"could not package the result commits\n")
             error_tail = _tail(stderr, exchange.RESULT_LIMITS[exchange.RESULT_STDERR])[1]
             stderr.write_bytes(error_tail)
-            code = 1
+            if code == 0 and not stopped:
+                code = 1
     artifacts = {}
     for name in exchange.RESULT_LIMITS:
         if name == exchange.RESULT_MANIFEST:

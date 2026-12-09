@@ -279,7 +279,8 @@ def test_a_failed_build_returns_evidence_and_keeps_its_commit_for_review(placeme
 
     bundle = placement.report.with_name(placement.report.name + ".unimported.bundle")
     assert bundle.is_file()
-    assert str(bundle) in waited.text.splitlines()[0]
+    assert str(bundle) not in waited.text.splitlines()[0]
+    assert f"bundle: {bundle}" in waited.text.splitlines()
     git(placement.worktree, "fetch", "--no-tags", str(bundle), "refs/heads/legion-result")
     assert git(placement.worktree, "rev-parse", "FETCH_HEAD^") == admitted
     placement.assert_released()
@@ -385,7 +386,8 @@ def test_a_stop_racing_a_successful_seal_wins(placement: Placement) -> None:
     assert f"report: {placement.report} (present)" in waited.text
     bundle = placement.report.with_name(placement.report.name + ".unimported.bundle")
     assert bundle.is_file()
-    assert str(bundle) in waited.text.splitlines()[0]
+    assert str(bundle) not in waited.text.splitlines()[0]
+    assert f"bundle: {bundle}" in waited.text.splitlines()
     assert not placement.imported()
     placement.assert_released()
 
