@@ -16,6 +16,7 @@ import psutil
 from legion.core import _run
 
 _POLL_SECONDS = 0.02
+_MACOS_OBSERVE_SECONDS = 0.25
 _END_SECONDS = 5
 _JOB_BASIC_ACCOUNTING = 1
 _TOKEN_QUERY = 0x0008
@@ -64,21 +65,42 @@ class OwnedProcess:
     _seen: set[psutil.Process] = field(default_factory=set)
     _observation_failed: bool = False
     _confirmed: bool | None = None
+    _last_observed: float | None = None
 
-    def poll(self) -> int | None:
+    def poll(self, *, force: bool = False) -> int | None:
         # Observe before poll can reap the original parent.
         if sys.platform == "darwin":
-            for parent in self._seen.copy():
-                try:
-                    if parent.is_running():
-                        self._seen.update(parent.children(recursive=True))
-                    else:
-                        self._seen.discard(parent)
-                except psutil.NoSuchProcess:
-                    self._seen.discard(parent)
-                except psutil.Error:
-                    self._observation_failed = True
+            now = time.monotonic()
+            if force or self._last_observed is None or now - self._last_observed >= _MACOS_OBSERVE_SECONDS:
+                self._last_observed = now
+                self._observe_macos()
         return self.process.poll()
+
+    def _observe_macos(self) -> None:
+        created: dict[psutil.Process, float] = {}
+        for parent in self._seen.copy():
+            try:
+                created[parent] = parent.create_time()
+            except psutil.NoSuchProcess:
+                self._seen.discard(parent)
+            except psutil.Error:
+                self._observation_failed = True
+
+        found: set[psutil.Process] = set()
+        # An older ancestor can cover the tracked processes below it in one scan.
+        for parent in sorted(created, key=created.__getitem__):
+            if parent in found:
+                continue
+            try:
+                if parent.is_running():
+                    found.update(parent.children(recursive=True))
+                else:
+                    self._seen.discard(parent)
+            except psutil.NoSuchProcess:
+                self._seen.discard(parent)
+            except psutil.Error:
+                self._observation_failed = True
+        self._seen.update(found)
 
 
 # Use in a dedicated supervisor. On Linux it owns and reaps every child of that process.
@@ -189,8 +211,8 @@ def _end_linux(process: subprocess.Popen[bytes], deadline: float) -> bool:
 def _end_macos(owned: OwnedProcess, deadline: float) -> bool:
     assert sys.platform != "win32"
     group = owned.process.pid
+    owned.poll(force=True)
     while True:
-        owned.poll()
         try:
             os.killpg(group, signal.SIGKILL)
             group_empty = False
@@ -208,6 +230,7 @@ def _end_macos(owned: OwnedProcess, deadline: float) -> bool:
         if time.monotonic() >= deadline:
             return False
         time.sleep(_POLL_SECONDS)
+        owned.poll(force=True)
 
 
 class _Accounting(ctypes.Structure):
