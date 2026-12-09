@@ -12,12 +12,7 @@ Use the same channel ID and Guardian for repair or secret rotation. If pairing f
 
 Run `legion channel check --kind teams --account <account>` to check the dependencies, verified binding and vault. From the repository terminal, start `legion --account <account> --channel <id>` with a local Claude or Codex subscription account. To switch clients, close the session and reopen with the other account and the same channel ID. Passive `legion status` shows binding, dependencies, receiver and socket state while leaving the vault unchecked.
 
-For Claude, follow `Legion plugin not found; run legion setup` if the explicit check reports it. Look for `Channel notifications registered` in Claude's MCP log for the Legion Teams server. A line beginning `Channel notifications skipped` can identify the policy blocking delivery.
-
-- `Channel notifications skipped: channels not enabled by org policy` means the organization needs to enable channels.
-- `Channel notifications skipped: plugin legion@ps-legion-marketplace is not on the approved channels allowlist`, or the variant `not on your org's approved channels list`, means the effective allowlist needs a Legion entry.
-
-While policy blocks delivery, replies still send, but incoming DMs are lost even if the socket shows ready. After the organization updates its managed channel settings, restart Claude and check the new session's MCP log. [Managed channel settings example](install.md)
+For Claude, follow `Legion plugin not found; run legion setup` if the explicit check reports it. Look for `Channel notifications registered` in Claude's MCP log for the Legion Teams server. `Channel notifications skipped: channels not enabled by org policy` means the organization needs to enable channels. `Channel notifications skipped: plugin legion@ps-legion-marketplace is not on the approved channels allowlist`, or the variant `not on your org's approved channels list`, means the effective allowlist needs a Legion entry. While policy blocks delivery, replies still send, but incoming DMs are lost even if the socket shows ready. After the organization updates its managed channel settings, restart Claude and check the new session's MCP log. [Managed channel settings example](install.md)
 
 If registration still fails, compare the negotiated MCP revision with `2025-11-25`, the revision covered by Legion's stdio test. Claude's v2 MCP runtime skips channel registration at `2026-07-28`. After reopening, send a fresh personal DM while Claude is idle. A reply verifies delivery through Claude. If the worker stops, the console asks you to close and reopen the session. [Claude's MCP channel guidance](https://code.claude.com/docs/en/mcp#push-messages-with-channels)
 
