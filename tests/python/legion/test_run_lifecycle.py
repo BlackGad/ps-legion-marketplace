@@ -268,13 +268,20 @@ def test_a_successful_build_returns_its_report_and_commit(placement: Placement) 
     placement.assert_released()
 
 
-def test_a_failed_build_returns_evidence_and_no_commit(placement: Placement) -> None:
+def test_a_failed_build_returns_evidence_and_keeps_its_commit_for_review(placement: Placement) -> None:
+    admitted = git(placement.worktree, "rev-parse", "HEAD")
     placement.admit("build", fail=True)
     waited = placement.wait()
     assert (waited.code, placement.row()["state"]) == (1, "failed")
     assert f"report: {placement.report} (present)" in waited.text
     assert "legion collect" not in waited.text
-    assert not placement.imported()
+    assert git(placement.worktree, "rev-parse", "HEAD") == admitted
+
+    bundle = placement.report.with_name(placement.report.name + ".unimported.bundle")
+    assert bundle.is_file()
+    assert str(bundle) in waited.text.splitlines()[0]
+    git(placement.worktree, "fetch", "--no-tags", str(bundle), "refs/heads/legion-result")
+    assert git(placement.worktree, "rev-parse", "FETCH_HEAD^") == admitted
     placement.assert_released()
 
 
@@ -376,6 +383,9 @@ def test_a_stop_racing_a_successful_seal_wins(placement: Placement) -> None:
         _stop_event.clear_stop(placement.home)
     assert (waited.code, placement.row()["state"], placement.row()["exit_code"]) == (3, "stopped", 0)
     assert f"report: {placement.report} (present)" in waited.text
+    bundle = placement.report.with_name(placement.report.name + ".unimported.bundle")
+    assert bundle.is_file()
+    assert str(bundle) in waited.text.splitlines()[0]
     assert not placement.imported()
     placement.assert_released()
 

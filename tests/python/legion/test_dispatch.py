@@ -278,7 +278,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "member result"], check=True)\n'
         'if (temp / "report").exists():\n'
         '    (Path(os.environ["LEGION_TASK"]).parent / "out" / "report.md").write_text("member report", encoding="utf-8")\n'
-        'raise SystemExit(3 if (temp / "fail").exists() else 0)\n',
+        'raise SystemExit(1 if (temp / "fail").exists() else 0)\n',
         encoding="utf-8",
     )
     agents = []
@@ -1140,7 +1140,7 @@ def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench) -> 
     dispatch.start("resume", resume="first")
     result = dispatch.wait("resume")
     assert result.returncode == 1
-    assert "exit 3" in result.stdout
+    assert "exit 1" in result.stdout
     first, resumed = [json.loads(line) for line in (dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()]
     assert "--resume" not in first["args"]
     assert resumed["args"][-2:] == ["--resume", SESSION]
