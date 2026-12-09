@@ -2099,6 +2099,8 @@ def test_claude_launch_uses_the_managed_teams_channel_and_resumes(
     environment = fresh["environment"]
     assert environment["TELEGRAM_STATE_DIR"] == str(home / ".legion/channels/telegram/.none")
     assert not (home / ".legion/channels/teams/.none").exists()
+    notice = "Teams on Claude: look for 'Channel notifications registered' in Claude's MCP log for the Legion Teams server before sending a DM"
+    assert capsys.readouterr().err.splitlines() == [notice]
     project = home / "claude/projects/fixture"
     project.mkdir(parents=True)
     (project / f"{session}.jsonl").touch()
@@ -2107,6 +2109,7 @@ def test_claude_launch_uses_the_managed_teams_channel_and_resumes(
     resumed = json.loads(recording_account.read_bytes())
     assert resumed["argv"] == ["--resume", session, "--model", "fixture model", *suffix]
     assert resumed["receipt"]["channel"] == "main"
+    assert capsys.readouterr().err.splitlines() == [notice]
     assert _overseer.run(repo, home, no_channel=True) == 0
     console = json.loads(recording_account.read_bytes())
     assert console["argv"] == ["--resume", session, "--model", "fixture model", "continue as the overseer"]
@@ -2239,10 +2242,11 @@ def test_claude_teams_watcher_reports_each_transition_once(home: Path, repo: Pat
 
     monkeypatch.setattr(_overseer, "run_account", child)
     assert _overseer.run(repo, home, tool="claude") == 0
-    messages = capsys.readouterr().err.splitlines()
+    notice, *messages = capsys.readouterr().err.splitlines()
+    assert notice == "Teams on Claude: look for 'Channel notifications registered' in Claude's MCP log for the Legion Teams server before sending a DM"
     if ending == "missing":
         assert now == 60
-        assert messages == ["Teams channel main did not start; check the Claude startup notice for channel policy and run legion channel check --kind teams --account claude-a"]
+        assert messages == ["Teams channel main did not start. Check Claude's MCP log for the Legion Teams server and run legion channel check --kind teams --account claude-a"]
     else:
         assert now == pytest.approx(15 * _receivers.POLL_INTERVAL + _receivers.RECEIVER_EXIT_GRACE)
         expected = [f"Teams receiver for channel main: process running, socket {state}" for state in ("starting", "ready", "disconnected", "ready", "stale", "ready")]

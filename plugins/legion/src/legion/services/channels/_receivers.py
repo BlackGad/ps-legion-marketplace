@@ -130,4 +130,4 @@ def watch_teams_receiver(
         if seen:
             click.echo(f"Teams receiver for channel {channel} stopped; close and reopen this session", err=True)
         else:
-            click.echo(f"Teams channel {channel} did not start; check the Claude startup notice for channel policy and run legion channel check --kind teams --account {account}", err=True)
+            click.echo(f"Teams channel {channel} did not start. Check Claude's MCP log for the Legion Teams server and run legion channel check --kind teams --account {account}", err=True)

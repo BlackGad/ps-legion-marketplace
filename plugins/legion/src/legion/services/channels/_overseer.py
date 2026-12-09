@@ -459,6 +459,8 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, settings: Personali
             return
         pid_file = folder / filename
         telegram_target = _owned_channel(settings, channel, launch.guardian).target if kind == "telegram" else None
+        if kind == "teams":
+            click.echo("Teams on Claude: look for 'Channel notifications registered' in Claude's MCP log for the Legion Teams server before sending a DM", err=True)
 
         def stopping() -> bool:
             return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())

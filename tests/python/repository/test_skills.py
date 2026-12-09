@@ -43,6 +43,8 @@ def test_teams_skill_guides_private_setup_and_confirmed_replies() -> None:
         "allowedChannelPlugins",
         '"marketplace":"ps-legion-marketplace","plugin":"legion"',
         "replaces the default",
+        '"marketplace": "claude-plugins-official"',
+        "Restart the Claude session after changing the policy.",
     ):
         assert phrase in install
     connect = read("legion-teams/references/connect.md")
@@ -51,7 +53,12 @@ def test_teams_skill_guides_private_setup_and_confirmed_replies() -> None:
         "hidden **Teams client secret** prompt",
         "re-pair while the Guardian is stopped",
         "legion channel check --kind teams --account <account>",
-        "Claude startup notice",
+        "Claude's MCP log for the Legion Teams server",
+        "Channel notifications registered",
+        "channels not enabled by org policy",
+        "is not on the approved channels allowlist",
+        "not on your org's approved channels list",
+        "replies still send, but incoming DMs are lost",
         "2025-11-25",
         "idle",
     ):
