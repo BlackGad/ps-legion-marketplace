@@ -160,19 +160,21 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
             return non_start("failed", limit_reached_line(account, reset))
         if stopped():
             return non_start("stopped", UPDATE_STOP)
-        if error := _stage(home, request, launch, placement, stopped):
+        if error := _stage(home, request, launch, placement, stopped, current_account):
             return refused(error, f"{placement.location}: the member did not start", staged=True)
         return _wait_exchange(home, id, pid, account, placement, stop, monotonic)
 
 
 # A stop that arrives while staging ends the run as stopped, with the staged inputs owed cleanup.
-def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, placement: Placement, stopped: Callable[[], bool]) -> Exception | None:
+def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, placement: Placement, stopped: Callable[[], bool], current_account: Callable[[], Agent]) -> Exception | None:
     try:
         with _exchange.input_archive(home, request, launch) as archive:
             placement.stage(home, launch["commit"], archive)
         if stopped():
             return _exchange.AttachmentTransferStoppedError()
-    except (_exchange.AttachmentTransferStoppedError, DispatchError, SecurityError, _attachments.AttachmentError, OSError, ValueError) as error:
+        if isinstance(placement, _contained_run.ContainedRun):
+            current_account()
+    except (_exchange.AttachmentTransferStoppedError, DispatchError, SettingsError, StopIteration, SecurityError, _attachments.AttachmentError, OSError, ValueError) as error:
         return error
     return None
 

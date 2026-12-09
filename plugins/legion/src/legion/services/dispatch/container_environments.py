@@ -347,17 +347,29 @@ def _inspect_base(engine: BaseEngine, record: LockRecord) -> dict[str, object] |
     return image if image is not None and image["Id"] == record.base_image_id else None
 
 
-def verify_lock(home: Path, repo: Path, name: str, engine: BaseEngine, *, worktree: Path | None = None) -> LockRecord:
+def verify_lock(
+    home: Path,
+    repo: Path,
+    name: str,
+    engine: BaseEngine | None = None,
+    *,
+    worktree: Path | None = None,
+    open_engine: Callable[[LockRecord], BaseEngine] | None = None,
+) -> LockRecord:
     _validate_name(name)
     try:
         source = capture_source(repo, name, capture=False)
         record = load_lock(home, repo, name, worktree=worktree)
-        image = _inspect_base(engine, record) if record is not None and _same_source(source, record) and _same_engine(engine, record) else None
     except MissingSourceError:
         raise
     except (ContainerEnvironmentError, _security.SecurityError):
         raise _relock(name) from None
-    if record is None or image is None:
+    if record is None or not _same_source(source, record):
+        raise _relock(name)
+    if engine is None:
+        engine = open_engine(record) if open_engine is not None else BaseEngine()
+    image = _inspect_base(engine, record) if _same_engine(engine, record) else None
+    if image is None:
         raise _relock(name)
     check_final_env(image, record, lambda _: None)
     return record

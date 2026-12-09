@@ -30,10 +30,10 @@ def docker_client_environment() -> dict[str, str]:
 
 
 class BaseEngine:
-    def __init__(self) -> None:
+    def __init__(self, *, endpoint: str | None = None) -> None:
         self.docker = _contained._required("docker")
         env = docker_client_environment()
-        self.endpoint = _contained.selected_local_endpoint(self.docker, env=env)
+        self.endpoint = _contained.selected_local_endpoint(self.docker, env=env) if endpoint is None else endpoint
         if not self.endpoint.isprintable():
             raise SecurityError(_ENGINE_UNAVAILABLE)
         env.pop("DOCKER_CONTEXT", None)

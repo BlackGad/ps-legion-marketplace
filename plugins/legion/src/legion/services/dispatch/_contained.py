@@ -85,6 +85,7 @@ class Container:
     image: str
     endpoint: str
     engine: str
+    runtime_secrets: tuple[str, ...] = ()
 
 
 def profile_issues(config: object, rendered: frozenset[str] = frozenset()) -> list[str]:
@@ -523,9 +524,10 @@ def preflight(
     home: Path,
     tool: str,
     recipe: ToolchainRecipe | None = None,
-    name: str = "default",
+    name: str | None = None,
     repo: Path | None = None,
     worktree: Path | None = None,
+    open_engine: Callable[[container_environments.LockRecord | None], _container_base.BaseEngine] | None = None,
     signin: bool = False,
     progress: Callable[[str], None] = _progress,
 ) -> Container:
@@ -534,11 +536,21 @@ def preflight(
     if issues := definition_issues(definition):
         raise SecurityError("; ".join(issues))
     devcontainer = _required("devcontainer")
-    engine = _container_base.BaseEngine()
-    record: container_environments.LockRecord | None = None
-    if name != "default":
+
+    def select_engine(record: container_environments.LockRecord | None) -> _container_base.BaseEngine:
+        nonlocal engine
+        engine = open_engine(record) if open_engine is not None else _container_base.BaseEngine()
+        return engine
+
+    engine = None
+    record = None
+    if name is not None:
         assert repo is not None
-        record = container_environments.verify_lock(home, repo, name, engine, worktree=worktree)
+        record = container_environments.verify_lock(home, repo, name, worktree=worktree, open_engine=select_engine)
+    else:
+        select_engine(None)
+    assert engine is not None
+    runtime_secrets = record.runtime_secrets if record else ()
     base_id = record.base_image_id if record else None
     base_files = {} if record else _base_files(definition, recipe)
     base = base_id or _inputs_digest(base_files)
@@ -556,16 +568,16 @@ def preflight(
                 image = _current_image(engine, selected)
                 if image is None:
                     check_devcontainer(devcontainer)
-                    image = _prepare(engine, selected, base_files, base, installer, fixed, name, signin, progress)
+                    image = _prepare(engine, selected, base_files, base, installer, fixed, name or "default", signin, progress)
                     container_environments.check_final_env(image, record, progress)
                     engine.require_same_engine()
                     _collect(engine, selected, str(image["Id"]), progress)
                     progress(f"Prepared {tool} {_labels(image)['version']} ({image['Id']}).")
-                    return Container(engine.docker, devcontainer, _selection_tag(selected), str(image["Id"]), engine.endpoint, engine.id)
+                    return Container(engine.docker, devcontainer, _selection_tag(selected), str(image["Id"]), engine.endpoint, engine.id, runtime_secrets)
         except Timeout:
             raise SecurityError("Container image preparation is busy; try again.") from None
     container_environments.check_final_env(image, record, progress)
-    return Container(engine.docker, devcontainer, _selection_tag(selected), str(image["Id"]), engine.endpoint, engine.id)
+    return Container(engine.docker, devcontainer, _selection_tag(selected), str(image["Id"]), engine.endpoint, engine.id, runtime_secrets)
 
 
 def _selection_tag(selected: _Selection) -> str:

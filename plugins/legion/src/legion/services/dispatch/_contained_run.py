@@ -20,6 +20,7 @@ from legion.core import _stop_event
 from legion.core._atomic_write import atomic_write, atomic_write_bytes
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._runtime_grants import RUNTIME_GRANT_REFUSAL, START_GRANTS_REFUSED
+from legion.core._settings_models import container_name
 from legion.core._settings_models import Agent
 from legion.services.dispatch import (
     _contained,
@@ -191,7 +192,7 @@ class ContainedRun:
             names = launch.get("runtime_secrets", [])
             if not isinstance(names, list):
                 raise RuntimeGrantStartError()
-            payload = runtime_grant_payload("the container", names, os.environ)
+            payload = runtime_grant_payload(container_name(launch.get("worker")) or "the container", names, os.environ)
         except ContainerEnvironmentError:
             raise RuntimeGrantStartError() from None
         reply = self._call("start", json.loads(row["request"])["tool"], stdin=payload)
@@ -321,6 +322,7 @@ def _render(root: Path, image: str, mount: AccountMount) -> None:
     if issues := _contained.definition_profile_issues(config):
         raise SecurityError("; ".join(issues))
     config.update(image=image, workspaceFolder="/work", workspaceMount=mount.argument())
+    config["runArgs"].append("--pull=never")
     (root / "devcontainer.json").write_text(json.dumps(config), encoding="utf-8")
 
 

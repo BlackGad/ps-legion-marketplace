@@ -63,6 +63,7 @@ def up() -> None:
         (state / f"{id}.container").write_text(json.dumps({"Id": id, "Config": {"Labels": {label: token}}, "State": {"Running": True}}), encoding="utf-8")
         time.sleep(5)
     config = json.loads(Path(value("--config")).read_text(encoding="utf-8"))
+    assert "--pull=never" in config["runArgs"]
     labels = dict(args[index + 1].split("=", 1) for index, word in enumerate(args) if word == "--id-label")
     record = {
         "Id": id,
@@ -85,9 +86,10 @@ def up() -> None:
         "NetworkSettings": {"Ports": {}, "Networks": {"bridge": {}}},
         "Mounts": [mount(item) for item in [config["workspaceMount"], *config.get("mounts", [])]],
     }
-    assert image_path(record["Image"]).is_file()
     (state / "up-entered").touch()
     wait_for_release("hold-before-create")
+    if not image_path(record["Image"]).is_file():
+        raise SystemExit(1)
     (state / f"{id}.container").write_text(json.dumps(record), encoding="utf-8")
     (state / "up-created").touch()
     wait_for_release("hold-after-create")

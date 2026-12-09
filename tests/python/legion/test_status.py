@@ -108,7 +108,8 @@ def test_status_shows_remote_accounts_with_their_worker(parity_home: tuple[Path,
 
 
 @pytest.mark.parametrize("ready", [False, True])
-def test_status_reports_container_login_without_inspecting_host_plugins_or_channel_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ready: bool) -> None:
+@pytest.mark.parametrize("selector", ["container", "container:analysis"])
+def test_status_reports_container_login_without_inspecting_host_plugins_or_channel_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ready: bool, selector: str) -> None:
     home = tmp_path / "home"
     folder = home / ".legion/agents/claude-box"
     folder.mkdir(parents=True)
@@ -120,7 +121,7 @@ def test_status_reports_container_login_without_inspecting_host_plugins_or_chann
     write(folder / state.folder / state.token_file, "fixture")
     write(
         home / ".legion/configuration/personalisation.json",
-        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(folder)}], "channels": []}),
+        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-box", "tool": "claude", "worker": selector, "configDir": str(folder)}], "channels": []}),
     )
     monkeypatch.setenv("PATH", str(tmp_path))
     report = status(tmp_path, home)
