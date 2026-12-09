@@ -426,6 +426,22 @@ def test_repair_verifies_a_changed_identity_or_missing_chat(pairing: Pairing, ch
     assert list(pairing.vault.values.values()) == ["new-credential"]
 
 
+def test_interrupted_first_vault_write_leaves_a_binding_that_channel_remove_can_clear(pairing: Pairing) -> None:
+    with pairing.monkeypatch.context() as interrupt:
+        interrupt.setattr(pairing, "interrupt_vault_write", True)
+        assert pairing.command() == 1
+        assert "vault write for client secret failed" in pairing.output
+
+    assert not _settings_io.load(pairing.home).channels
+    binding = _teams.binding_at(pairing.home, "chat")
+    assert binding is not None
+    assert binding.conversation_id == "fixture-chat"
+    assert run(["--home", str(pairing.home), "channel", "remove", "--id", "chat"]) == 0
+    assert _teams.binding_at(pairing.home, "chat") is None
+    assert not pairing.vault.values
+    assert pairing.command("new-chat") == 0, pairing.output
+
+
 def test_interrupted_vault_write_can_be_repaired_by_pairing_again(pairing: Pairing) -> None:
     assert pairing.command() == 0
     original = pairing.row
