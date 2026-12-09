@@ -38,7 +38,7 @@ Install targets the stock CLI folders (`~/.claude`, `~/.codex`, `~/.copilot`) fo
 ### Running sessions and the stop event
 
 1. Save your work, close Legion, and run `legion update` from a separate terminal. Windows refuses updates from a registered session. Uninstall and purge first reconcile dispatches and refuse while any are active.
-2. Review the plan for each active dispatch, account and start time. Update shows progress before planning, slow checks and changes. A dry run shows checks and the plan. Tool commands default to three minutes. If a step times out or update ends incomplete, earlier steps can have succeeded. Retry `legion update`.
+2. Review the plan for each active dispatch, account and start time. Update shows progress before planning, slow checks and changes. A dry run shows checks and the plan. Tool commands default to three minutes. If a step times out, the result names what could not finish. Earlier steps may have succeeded. Retry `legion update`.
 3. On Windows, check the reported replacement or removal log at `<home>/.legion/temp/uv-tool.log` before restarting. `legion status` also reports failed command operations. Close any remaining sessions holding files and retry.
 4. Run `legion` in the repository to load updated skills. Resume or rerun stopped work from the handoff. Bootstrap commands for update and removal are under [installer parameters](#installer-parameters).
 
@@ -326,7 +326,7 @@ The [launcher guide](../plugins/legion/skills/legion-personalisation/references/
 ##### Submit or recover a request
 
 1. Hold the repository lease and call MCP `dispatch` with one `request` naming the account, repository, worktree, instruction and report paths, and a dispatch ID. Codex supplies its thread ID in the MCP metadata.
-2. Read the receipt for the runner PID (when available), evidence paths, runs needing a wait and finished runs needing collection. A failed attention check reports its error. A refused dispatch returns the reason.
+2. Read the receipt for the runner PID (when available), evidence paths and repository runs that need a wait or collection. A failed attention check reports its error. A refused dispatch returns the reason.
 3. The runner continues after MCP stdin closes. After cancellation or disconnection, repeat the same ID and inputs to recover the receipt. If the earlier record has no worker, settle any outstanding result with `legion collect <id>` and use a fresh dispatch ID for a repeat or resume.
 
 ##### Supply private inputs
@@ -504,21 +504,21 @@ sequenceDiagram
     participant H as Legion host
     participant M as Member environment
     O->>H: Dispatch under lease
-    H->>H: Admit target, reserve paths and spawn runner
-    H->>M: Check capacity after runner claims run
-    H->>M: Stage inputs, then start member once
-    M-->>H: Execute task, report heartbeat and finish
+    H->>H: Reserve target and start runner
+    H->>M: Check account capacity
+    H->>M: Stage inputs and start member
+    M-->>H: Report progress and finish
     alt Container
-        H->>M: Stop and confirm before copying sealed result
-        M-->>H: Copy to private spool
+        H->>M: Stop and confirm shutdown
+        M-->>H: Copy sealed result to spool
     else SSH
-        M-->>H: Download sealed result after confirmed shutdown
+        M-->>H: Download result sealed after shutdown
     else Local
         M-->>H: Read sealed result from local files
     end
     H->>H: Validate result and publish evidence
-    opt Successful build, no stop or limit hit
-        H->>H: Verify commits and import into clean admitted target
+    opt Successful build without a stop or terminal limit hit
+        H->>H: Verify commits and update clean target
     end
     O->>H: Read outcome, settle if needed, then close
 ```
@@ -527,7 +527,7 @@ sequenceDiagram
 
 1. Supply a clean, attached linked worktree for a build or a clean, detached one for a review. Legion captures the target and reserves the worktree and outputs. Local admission refuses a leftover run folder or a link in its path below the Legion home.
 2. Legion starts a detached runner and returns a receipt. The live account check runs after the runner claims the reservation. For Contained, the runner starts and inspects the fresh container before using it to probe the account or stage inputs. A failed inspection prevents member execution.
-3. After the capacity check, stage the admitted commit, brief and inbox in a fresh checkout. Builds use the admitted target's Git author name and email. The checkout path derives from the host worktree so folder-based sessions can reopen there. The runner attempts member start once and monitors the heartbeat.
+3. After the capacity check, the runner stages the admitted commit, brief and inbox in a fresh checkout. Builds use the admitted target's Git author name and email. The checkout path derives from the host worktree so folder-based sessions can reopen there. The runner attempts member start once and monitors the heartbeat.
 
 #### Collection and import
 
@@ -561,10 +561,10 @@ flowchart TD
 
 #### Prepare a container account
 
-1. Put `docker` and `devcontainer` on PATH. Select a local engine via `DOCKER_HOST` or the Docker context, using a Unix socket or named pipe on this machine. Legion uses that endpoint for every call and supplies its own Dev Container definition.
+1. Put `docker` and `devcontainer` on PATH. Select a local engine via `DOCKER_HOST` or the Docker context, using a Unix socket or named pipe on this machine. Legion uses that endpoint for every call. It supplies its own Dev Container definition and ignores the repository's configuration.
 2. If the Dev Container CLI is missing, the account-add plan can install it with npm after approval. If npm is also missing, install Node.js and put npm on PATH, then retry. Complete any Docker steps shown in the plan. Native Linux requires a UID 1000 login owning its writable dedicated folder and an engine without user namespace remapping.
 3. Use a dedicated Claude Code or Codex subscription. For the packaged image run `legion account add <tool> --container default`. Run the printed `legion account signin <id>` yourself from any directory. Sign-in always uses the default image and saves the file-backed login (`.credentials.json` or `auth.json`) in the dedicated folder mounted at `/member/account`. Retry sign-in directly if it fails.
-4. For Codex, sign-in writes `cli_auth_credentials_store = "file"` in a missing or empty `config.toml`. In a nonempty profile, set that exact top-level value above the first table header in the file Legion names, then retry. Approve any named environment in each dispatch repository. [Container accounts and environments](#member-placement)
+4. For Codex, sign-in writes `cli_auth_credentials_store = "file"` in a missing or empty `config.toml`. If Legion reports that an existing profile lacks that exact top-level value, set it above the first table header in the file Legion names, then retry. Approve any named environment in each dispatch repository. [Named container base](#named-container-base)
 
 Legion checks the login file exists without opening it. It refuses links along the profile path and overlaps with the host checkout, worktree, Git directories, protected home data or other accounts. The account folder is the sole host mount. Concurrent runs on separate targets use separate containers but share that folder and can reach the public network.
 
@@ -595,7 +595,7 @@ To give a repository its own base, choose a name such as `analysis`. Start with 
 ##### Review and lock the base
 
 1. Use Docker in Linux container mode (switch Docker Desktop if needed). From the host repository, run `legion container lock <name>` in an interactive owner terminal. Running it approves the base. If `.legion/containers/<name>/` is absent, Legion shows the packaged base and copies it there as `Dockerfile`.
-2. For a custom base, prepare the directory with a standard `Dockerfile` and build context, or put a pinned reference such as `registry.example/team/base@sha256:<64 lowercase hex digits>` in an `image` file. Review the context or verify the publisher and digest before locking. Build instructions and inherited `ONBUILD` actions can execute code and reach services available to the builder.
+2. For a custom base, prepare the directory with a standard `Dockerfile` and build context, or put a pinned reference such as `registry.example/team/base@sha256:<64 lowercase hex digits>` in an `image` file. Review the context or verify the publisher and digest before locking. Build instructions and inherited `ONBUILD` actions can execute code, consume resources and reach services available to the builder.
 3. Choose glibc Linux with Git, CA certificates, a POSIX shell, GNU timeout, useradd and UID 1000 available. Legion checks in a disposable container. A failed check names the missing prerequisite and keeps the previous approval. To change the base, edit the files and lock again.
 
 Progress goes to stderr. The result is `Locked <name>: source sha256:<hash>, base sha256:<id>.` with complete digests. An unchanged, locally verified approval gives `skip: lock <name> (already done)`. If the approved base is missing locally, rerun the lock command to rebuild or resolve it.
@@ -626,7 +626,7 @@ Each dispatch uses the full image ID recorded at admission. If that image disapp
 - **Account and network.** Use separate dedicated guest accounts for each repository and for reviews. Use their printed sign-in commands and revocable logins. Guest files can affect later runs, and links inside the folder are uninspected. Treat logs as sensitive. The guest can print or send credentials. Depending on host networking, the bridge can reach private services, the LAN, host gateway and metadata endpoints.
 - **Builder and host.** Legion trusts host Git and Docker executables found by name. Host helpers inherit the runner's environment. Runtime software from the approved base can read the account login. The local daemon and host processes with your permissions can alter approvals or remove images.
 - **Repeatability.** The lock records the source hash and full base ID on the selected engine. Relocking may resolve different downloads or packages. Pin dependencies when repeatability matters. A run already admitted stays bound to its full image ID.
-- **Resource use.** Expanded bundles, logs and the output tar stream can exhaust host resources. Legion sets no container memory or process limits.
+- **Resource use.** Containers use Docker's standard `runc` runtime. Legion sets no container memory or process limits. Expanded bundles, logs and the output tar stream can exhaust host resources.
 - **Returned code.** Review the imported diff before executing it on the host. Run member reviews in Contained. A refused import can leave unreferenced Git objects until Git prunes them. After settling a lost build, inspect the worktree before reuse because a runner can die mid-update.
 
 ## Remote workers
