@@ -1,6 +1,8 @@
 import json
 import os
 import subprocess
+import sys
+import types
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,3 +37,10 @@ def store_secret(home: Path, channel_id: str, values: dict[tuple[str, str], str]
 
 def patch_probe(monkeypatch: pytest.MonkeyPatch, run: Callable[..., object]) -> None:
     monkeypatch.setattr(_teams, "subprocess", SimpleNamespace(run=run, DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired))
+
+
+def patch_socket_app(monkeypatch: pytest.MonkeyPatch, app: Callable[..., object], vault: Callable[[Path, str], str]) -> None:
+    module = types.ModuleType("microsoft_teams.apps")
+    module.__dict__.update(App=app, SocketModeOptions=SimpleNamespace)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(_teams, "read_secret", vault)
