@@ -1,7 +1,10 @@
+import io
+import json
 import os
 import re
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -38,6 +41,115 @@ def test_packaged_image_definitions() -> None:
     assert "UV_PYTHON_INSTALL_DIR=/opt/legion/python" in fixed
     assert "--uid 1000 member" in fixed
     assert fixed.index("USER member") < fixed.index('"verify-tool"')
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("arch", "version", "bundle_status", "bundle_exit", "archive_kind", "expected"),
+    [
+        ("x86_64", "0.172.0", "200", 0, "package", "package"),
+        ("aarch64", "", "200", 0, "package", "package"),
+        ("x86_64", "0.160.0", "200", 0, "older package", "older package"),
+        ("x86_64", "0.172.0", "404", 22, "package", "standalone"),
+        ("x86_64", "0.172.0", "503", 22, "package", "failure"),
+        ("x86_64", "0.172.0", "404", 18, "package", "failure"),
+        ("x86_64", "0.172.0", "200", 0, "corrupt", "failure"),
+        ("x86_64", "0.172.0", "200", 0, "missing helper", "failure"),
+        ("x86_64", "0.171.0", "200", 0, "package", "failure"),
+    ],
+)
+def test_codex_image_installs_release_executables(tmp_path: Path, arch: str, version: str, bundle_status: str, bundle_exit: int, archive_kind: str, expected: str) -> None:
+    target = f"{arch}-unknown-linux-musl"
+    executables = ("codex", "codex-code-mode-host", "codex-exec-server")
+    bundle = f"codex-package-{target}.tar.gz"
+    standalone = f"codex-{target}.tar.gz"
+    installed_version = "0.160.0" if archive_kind == "older package" else "0.172.0"
+    cli = f"#!/bin/sh\necho 'codex-cli {installed_version}'\n".encode()
+    helper = b"#!/bin/sh\nexit 0\n"
+    package = {"bin/codex": cli, "bin/codex-code-mode-host": helper, "bin/unrelated": helper}
+    manifest = {"entrypoint": "bin/codex"}
+    if archive_kind != "older package":
+        manifest["execServer"] = "bin/codex-exec-server"
+        if archive_kind != "missing helper":
+            package["bin/codex-exec-server"] = helper
+    package["codex-package.json"] = json.dumps(manifest).encode()
+    for asset, entries in (
+        (bundle, package),
+        (standalone, {f"codex-{target}": cli}),
+    ):
+        with tarfile.open(tmp_path / asset, "w:gz") as archive:
+            for name, contents in entries.items():
+                entry = tarfile.TarInfo(name)
+                entry.size = len(contents)
+                archive.addfile(entry, io.BytesIO(contents))
+    if archive_kind == "corrupt":
+        (tmp_path / bundle).write_bytes(b"invalid gzip data")
+
+    tools = tmp_path / "fake"
+    tools.mkdir()
+    commands = {
+        "apt-get": "exit 0",
+        "uname": 'echo "$TEST_ARCH"',
+        "curl": r"""
+write_out=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o) shift; output="$1" ;;
+        -w) shift; write_out="$1" ;;
+        https://*) url="$1" ;;
+    esac
+    shift
+done
+printf '%s\n' "$url" >> downloads
+case "$url" in
+    */codex-package-*)
+        [ "$write_out" != '%{http_code}' ] || printf '%s' "$BUNDLE_STATUS"
+        [ "$BUNDLE_EXIT" = 0 ] || exit "$BUNDLE_EXIT"
+        ;;
+esac
+cp "${url##*/}" "$output"
+""",
+    }
+    for name, command in commands.items():
+        path = tools / name
+        path.write_text(f"#!/bin/sh\n{command}\n", encoding="utf-8", newline="\n")
+        path.chmod(0o755)
+
+    dockerfile = (PLUGIN_ROOT / "skills/legion-codex/Dockerfile").read_text(encoding="utf-8")
+    installer = dockerfile.split("\nRUN ", 1)[1].split("\n\nFROM base", 1)[0]
+    installer = installer.replace("/tool", "./tool").replace("python3 -c", '"$TEST_PYTHON" -c')
+    shell = posix_shells()["sh"]
+    env = dict(
+        os.environ,
+        HOME=".",
+        CODEX_HOME="./codex-home",
+        PATH="./fake:/usr/bin:/bin",
+        TOOL_VERSION=version,
+        TEST_ARCH=arch,
+        BUNDLE_STATUS=bundle_status,
+        BUNDLE_EXIT=str(bundle_exit),
+        TEST_PYTHON=Path(sys.executable).as_posix(),
+    )
+    result = subprocess.run([str(shell), "-c", installer], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15, check=False)
+    release = f"download/rust-v{version}" if version else "latest/download"
+    prefix = f"https://github.com/openai/codex/releases/{release}"
+    assets = (tmp_path / "downloads").read_text(encoding="utf-8").splitlines()
+    if expected == "failure":
+        assert result.returncode != 0
+        assert assets == [f"{prefix}/{bundle}"]
+        return
+    assert result.returncode == 0, result.stderr
+    assert assets == [f"{prefix}/{bundle}"] + ([f"{prefix}/{standalone}"] if expected == "standalone" else [])
+    assert "COPY --from=installer /tool/bin/ /usr/local/bin/" in dockerfile
+    installed = tmp_path / "tool/bin"
+    counts = {"package": 3, "older package": 2, "standalone": 1}
+    names = executables[: counts[expected]]
+    assert sorted(path.name for path in installed.iterdir()) == sorted(names)
+    executable_check = " && ".join(f"test -x ./tool/bin/{name}" for name in names)
+    checked = subprocess.run([str(shell), "-c", executable_check], cwd=tmp_path, env=env, timeout=15, check=False)
+    assert checked.returncode == 0
+    assert (tmp_path / "tool/version").read_text(encoding="utf-8") == f"{installed_version}\n"
+    assert (tmp_path / "tool/name").read_text(encoding="utf-8") == "codex\n"
 
 
 @pytest.mark.integration
