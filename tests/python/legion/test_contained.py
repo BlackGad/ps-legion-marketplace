@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -518,12 +519,12 @@ def test_named_base_is_shared_and_survives_collection(tmp_path: Path, containers
 # --- Admission --------------------------------------------------------------------------------------------------
 
 
-def configure_guest(bench: DispatchBench, *, tool: str = "claude") -> Agent:
+def configure_guest(bench: DispatchBench, *, tool: str = "claude", worker: str = "container") -> Agent:
     git(bench.repo, "config", "user.name", "Fixture")
     git(bench.repo, "config", "user.email", "fixture@example.invalid")
     settings = _home.settings_path(bench.home)
     data = json.loads(settings.read_text(encoding="utf-8"))
-    agent = guest(bench.home, f"{tool}-g", tool)
+    agent = guest(bench.home, f"{tool}-g", tool, worker=worker)
     data["agents"].append(agent.model_dump(by_alias=True, exclude_none=True))
     settings.write_text(json.dumps(data), encoding="utf-8")
     return agent
@@ -532,6 +533,137 @@ def configure_guest(bench: DispatchBench, *, tool: str = "claude") -> Agent:
 def journal_rows(bench: DispatchBench) -> list[tuple[str, dict[str, object]]]:
     with sqlite3.connect(_home.dispatch_journal(bench.home)) as db:
         return [(id, json.loads(launch)) for id, launch in db.execute("SELECT id, launch FROM dispatches ORDER BY requested_at")]
+
+
+def lock_analysis(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, *runtime_secrets: str, repo: Path | None = None) -> None:
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    repo = dispatch.repo if repo is None else repo
+    source = container_environments.source_directory(repo, "analysis")
+    source.mkdir(parents=True, exist_ok=True)
+    (source / "Dockerfile").write_bytes((_contained.DEFINITION / "Dockerfile.base").read_bytes() + b"\nCOPY input.txt /opt/input.txt\n")
+    (source / "input.txt").write_bytes(b"approved contents")
+    container_environments.lock_environment(dispatch.home, repo, "analysis", build_secrets=(), runtime_secrets=runtime_secrets, progress=lambda _: None)
+
+
+def change_guest_selector(dispatch: DispatchBench, account: str, selector: str) -> None:
+    path = _home.settings_path(dispatch.home)
+    settings = json.loads(path.read_bytes())
+    next(agent for agent in settings["agents"] if agent["id"] == account)["worker"] = selector
+    path.write_text(json.dumps(settings), encoding="utf-8")
+
+
+@pytest.mark.parametrize("problem", ["absent", "unlocked", "copy", "engine", "base", "grant", "size"])
+def test_named_admission_refuses_without_build_or_reservation(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch, problem: str) -> None:
+    account = configure_guest(dispatch, worker="container:analysis")
+    relock = "Review analysis and run legion container lock analysis again."
+    message = relock
+    if problem == "absent":
+        another = dispatch.repo.parent / "another"
+        git(dispatch.repo.parent, "init", "-q", str(another))
+        lock_analysis(dispatch, monkeypatch, repo=another)
+        message = "This repository has no container environment analysis."
+    else:
+        names = ("TASK_TOKEN",) if problem in {"grant", "size"} else ()
+        lock_analysis(dispatch, monkeypatch, *names)
+        if problem == "unlocked":
+            container_environments.lock_path(dispatch.home, dispatch.repo, "analysis").unlink()
+        elif problem == "copy":
+            (container_environments.source_directory(dispatch.repo, "analysis") / "input.txt").write_bytes(b"changed")
+        elif problem == "engine":
+            (containers.state / "engine-replaced").touch()
+        elif problem == "base":
+            record = container_environments.load_lock(dispatch.home, dispatch.repo, "analysis")
+            assert record is not None
+            fake_image_path(containers, record.base_image_id).unlink()
+        elif problem == "grant":
+            monkeypatch.delenv("TASK_TOKEN", raising=False)
+            message = "Set runtime secret TASK_TOKEN before running analysis."
+        elif problem == "size":
+            monkeypatch.setenv("TASK_TOKEN", "\u0800" * 22_000)
+            message = "Runtime secrets exceed the 64 KiB start limit."
+    calls, builds = containers.calls(), containers.builds()
+    with pytest.raises(DispatchError) as error:
+        dispatch.admit("named", account=account.id)
+    assert str(error.value) == message
+    assert containers.builds() == builds
+    assert not _home.dispatch_journal(dispatch.home).exists()
+    if problem in {"absent", "unlocked", "copy", "grant", "size"}:
+        assert containers.calls() == calls
+
+
+@pytest.mark.parametrize("problem", ["account changed", "image lost", "retagged"])
+def test_named_runner_keeps_its_admitted_binding(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch, problem: str) -> None:
+    account = configure_guest(dispatch, worker="container:analysis")
+    lock_analysis(dispatch, monkeypatch)
+    dispatch.start("boxed", server=dispatch.fake_server("spawner", f"started {os.getpid()}"), account=account.id)
+    recorded = dict(journal_rows(dispatch))["boxed"]
+    assert recorded["worker"] == "container:analysis"
+    remove = CliRunner().invoke(main, ["--home", str(dispatch.home), "account", "remove", account.id])
+    assert remove.exit_code == 1
+    assert f"account {account.id} has container runs to settle: boxed." in remove.output
+    if problem == "account changed":
+        change_guest_selector(dispatch, account.id, "container:replacement")
+        reason = f"account {account.id} changed since dispatch; dispatch again"
+    elif problem == "image lost":
+        fake_image_path(containers, str(recorded["image"])).unlink()
+        reason = "The admitted container image is unavailable. Start a fresh dispatch."
+    else:
+        lock = container_environments.load_lock(dispatch.home, dispatch.repo, "analysis")
+        assert lock is not None
+        tag = _contained.docker_command(Path(str(recorded["docker"])), str(recorded["endpoint"]), "image", "tag", lock.base_image_id, str(recorded["tag"]))
+        assert _contained.run(tag).exit_code == 0
+        reason = None
+    subprocess.run(dispatch.cli("_dispatch-run", "boxed"), capture_output=True, check=False, timeout=120)
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
+    assert len(containers.builds()) == 3
+    assert not list(containers.state.glob("*.container"))
+    if reason is None:
+        assert result.returncode == 0, result.stdout
+        assert (dispatch.temp / "boxed.md").is_file()
+    else:
+        assert result.returncode == 1, result.stdout
+        assert reason in result.stdout
+        assert not any("up" in call or "pull" in call or "exec" in call for call in containers.calls())
+
+
+def test_named_runner_rechecks_selector_after_staging(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
+    account = configure_guest(dispatch, worker="container:analysis")
+    grant = "FIXTURE_GRANT_TASK"
+    lock_analysis(dispatch, monkeypatch, grant)
+    monkeypatch.setenv(grant, "fixture")
+    hold = containers.state / "hold-stage"
+    hold.touch()
+    try:
+        dispatch.admit("boxed", account=account.id)
+        wait_for_guest_file(containers.state / "stage-entered")
+        change_guest_selector(dispatch, account.id, "container:replacement")
+    finally:
+        hold.unlink(missing_ok=True)
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
+    assert result.returncode == 1, result.stdout
+    assert f"account {account.id} changed since dispatch; dispatch again" in result.stdout
+    assert not (containers.state / "member.json").exists()
+    assert not list(containers.state.glob("*.container"))
+
+
+def test_named_startup_cannot_replace_an_image_lost_after_inspection(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
+    account = configure_guest(dispatch, worker="container:analysis")
+    lock_analysis(dispatch, monkeypatch)
+    hold = containers.state / "hold-before-create"
+    hold.touch()
+    try:
+        dispatch.admit("boxed", account=account.id)
+        wait_for_guest_file(containers.state / "up-entered")
+        admitted = dict(journal_rows(dispatch))["boxed"]["image"]
+        fake_image_path(containers, str(admitted)).unlink()
+    finally:
+        hold.unlink(missing_ok=True)
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
+    assert result.returncode == 1, result.stdout
+    assert "did not return a successful startup" in result.stdout
+    assert len(containers.builds()) == 3
+    assert not any("exec" in call or "pull" in call for call in containers.calls())
+    assert not list(containers.state.glob("*.container"))
 
 
 def test_dispatch_reuses_signin_image_across_processes(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -546,6 +678,7 @@ def test_dispatch_reuses_signin_image_across_processes(dispatch: DispatchBench, 
         assert _container.container_signin(dispatch.home, first.id) == 0
     (signin,) = [call for call in containers.calls() if "--tty" in call]
     image = next(word for word in signin if word.startswith("sha256:"))
+    (dispatch.repo / "Dockerfile.legion").write_text("unapproved", encoding="utf-8")
     (containers.state / "fail-build").touch()
     dispatch.start("boxed", account=second.id)
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
@@ -663,8 +796,9 @@ def test_contained_checks_the_verified_guest_before_its_member_command(dispatch:
     assert sum("probe" in call for call in containers.calls()) == probes + 1
 
 
-def test_explicit_guest_limits_are_unavailable_with_or_without_a_container_run(dispatch: DispatchBench, containers: Containers) -> None:
-    agent = configure_guest(dispatch, tool="codex")
+def test_explicit_guest_limits_are_unavailable_with_or_without_a_container_run(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent = configure_guest(dispatch, tool="codex", worker="container:analysis")
+    lock_analysis(dispatch, monkeypatch)
     assert_guest_check_unavailable(dispatch, containers, agent.id)
     hold = containers.state / "hold-member"
     hold.touch()
@@ -1312,7 +1446,13 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    configure_guest(dispatch, tool="codex")
+    configure_guest(dispatch, tool="codex", worker="container:analysis")
+    grant = "FIXTURE_GRANT_TASK"
+    lock_analysis(dispatch, monkeypatch, grant)
+    monkeypatch.setenv(grant, "first\nvalue")
+    (containers.state / "measure-grants").touch()
+    lock = container_environments.lock_path(dispatch.home, dispatch.repo, "analysis")
+    approved = lock.read_bytes()
     git(dispatch.worktree, "switch", "--detach")
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
     options = {"mode": "review", "commit": commit, "account": "codex-g"}
@@ -1325,6 +1465,16 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     assert "checkout: unchanged" in result.stdout
     assert (dispatch.temp / "review.md.last.md").read_text(encoding="utf-8") == "guest fallback\n"
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
+    assert member["grants"] == {grant: hashlib.sha256(b"first\nvalue").hexdigest()}
+    recorded = dict(journal_rows(dispatch))["review"]
+    assert recorded["worker"] == "container:analysis"
+    assert recorded["engine"] == "fixture-engine"
+    assert recorded["runtime_secrets"] == [grant]
+    assert "first\\nvalue" not in json.dumps(recorded)
+    calls = containers.calls()
+    monkeypatch.delenv(grant)
+    assert dispatch.admit("review", attachments=[source, prior_only], **options).skip
+    assert containers.calls() == calls
     root = member["workdir"].removesuffix("/repo")
     assert member["argv"][-6:] == ["--dangerously-bypass-approvals-and-sandbox", "-C", f"{root}/repo", "-o", f"{root}/out/report.md.last.md", "-"]
     assert member["inbox"] == f"{root}/inbox"
@@ -1335,10 +1485,20 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     source.write_bytes(b"next turn")
     second_brief = dispatch.temp / "second-brief.md"
     second_brief.write_bytes(b"Read review.txt in LEGION_INBOX.")
+    monkeypatch.setenv(grant, "rotated")
+    revised = copy_definition(tmp_path)
+    (revised / "guest.py").write_text("# revised guest\n", encoding="utf-8")
+    monkeypatch.setattr(_contained, "DEFINITION", revised)
+    # A fresh resume keeps the selected placement and proves today's host lock.
+    monkeypatch.setenv("DOCKER_HOST", "tcp://unrelated.example.invalid:2375")
     dispatch.admit("again", brief=second_brief, resume="review", attachments=[source], **options)
     result = dispatch.wait("again", CONTAINED_WAIT)
     assert result.returncode == 0, result.stdout
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
+    assert member["grants"] == {grant: hashlib.sha256(b"rotated").hexdigest()}
+    assert dict(journal_rows(dispatch))["again"]["image"] != recorded["image"]
+    assert lock.read_bytes() == approved
+    assert len(containers.builds()) == 5
     resumed_root = member["workdir"].removesuffix("/repo")
     assert resumed_root == root
     assert member["argv"][-7:] == ["exec", "resume", "--dangerously-bypass-approvals-and-sandbox", "-o", f"{resumed_root}/out/report.md.last.md", SESSION, "-"]
@@ -1361,6 +1521,12 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     assert [entry["name"] for entry in entries] == ["brief.md", INPUT_PACK, INPUT_LAUNCH]
     assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 3
     assert git(dispatch.worktree, "rev-parse", "HEAD") == commit
+    calls = containers.calls()
+    change_guest_selector(dispatch, "codex-g", "container:replacement")
+    with pytest.raises(DispatchError) as refused:
+        dispatch.admit("changed", resume="empty", **options)
+    assert str(refused.value) == "cannot resume empty; use a dispatch with a session on the same account, worker and worktree"
+    assert containers.calls() == calls
     for id in ("review", "again", "empty"):
         close_run(dispatch.home, id, codex_thread=SESSION)
     assert not dispatch.snapshots()
@@ -1469,8 +1635,10 @@ def test_contained_stop_failure_prevents_host_collection(dispatch: DispatchBench
 
 
 @pytest.mark.parametrize("pause", ["result", "stop", "after-stop", "absent"])
-def test_contained_collect_recovers_after_host_runner_dies(dispatch: DispatchBench, containers: Containers, pause: str) -> None:
-    configure_guest(dispatch)
+def test_contained_collect_recovers_after_host_runner_dies(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch, pause: str) -> None:
+    account = configure_guest(dispatch, worker="container:analysis" if pause == "result" else "container")
+    if pause == "result":
+        lock_analysis(dispatch, monkeypatch)
     copying = pause in {"result", "absent"}
     hold = containers.state / ("hold-result" if copying else f"hold-{pause}")
     hold.touch()
@@ -1488,6 +1656,9 @@ def test_contained_collect_recovers_after_host_runner_dies(dispatch: DispatchBen
         runner = psutil.Process(row["runner_pid"])
         runner.kill()
         runner.wait(10)
+        if pause == "result":
+            change_guest_selector(dispatch, account.id, "container:replacement")
+            container_environments.lock_path(dispatch.home, dispatch.repo, "analysis").unlink()
         assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 4
         assert "still has a result to settle" in dispatch.close_dispatch("boxed")["content"][0]["text"]
         (container,) = containers.state.glob("*.container")
@@ -1651,6 +1822,7 @@ def test_contained_startup_times_out_and_releases_its_cleanup_lock(tmp_path: Pat
         "devcontainer": str(checked.devcontainer),
         "endpoint": checked.endpoint,
         "engine": checked.engine,
+        "image": checked.image,
         "launch_id": "",
     }
     assert reserve(home, "boxed", launch=launch)

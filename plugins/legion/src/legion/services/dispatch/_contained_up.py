@@ -30,15 +30,18 @@ def up(home: Path, id: str) -> None:
         result = {"error": "the Contained launch stopped before startup"}
         with owner.lock(home):
             if not _stop_event.stop_raised(home) and _journal.record_container(home, id):
-                result = _start(root, launch["devcontainer"], owner)
+                result = _start(root, launch["devcontainer"], owner, launch["image"])
     except (OSError, SecurityError, Timeout, ValueError) as error:
         result = {"error": str(error)}
     atomic_write_bytes(root / UP_RESULT, json.dumps(result).encode("utf-8"))
 
 
-def _start(root: Path, devcontainer: str, owner: Owner) -> dict[str, str]:
+def _start(root: Path, devcontainer: str, owner: Owner, image_id: str) -> dict[str, str]:
     owner.require_engine()
     env = owner.environment()
+    image = _contained._inspect(owner.docker, owner.endpoint, image_id, env) if _contained.IMAGE_ID.fullmatch(image_id) else None
+    if image is None or image.get("Id") != image_id:
+        raise SecurityError("The admitted container image is unavailable. Start a fresh dispatch.")
     env["DOCKER_CONFIG"] = str(root / "docker-config")
     command = [
         devcontainer,

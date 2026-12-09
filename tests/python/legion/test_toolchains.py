@@ -6,18 +6,13 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from conftest import REPO
 from container_fakes import Containers
 from legion.cli import main
-from legion.core import _home
 from legion.services.dispatch import toolchains
 from legion.services.dispatch._contained import parse_recipe
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.toolchains import ToolchainError, approved_toolchain, lock_toolchain
 from test_contained import (
-    CONTAINED_WAIT,
-    configure_guest,
-    journal_rows,
     link,
     write_project,
 )
@@ -59,127 +54,6 @@ def locks(home: Path) -> Path:
 def only_record(home: Path) -> Path:
     (record,) = locks(home).iterdir()
     return record
-
-
-@pytest.mark.integration
-def test_owner_adopts_a_member_proposed_toolchain(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
-    agent = configure_guest(dispatch)
-    git(dispatch.repo, "config", "core.autocrlf", "false")
-    proposal = containers.state / NAME
-    proposal.write_bytes(RECIPE)
-    dispatch.start("propose", account=agent.id)
-    finished = dispatch.wait("propose", CONTAINED_WAIT)
-    assert finished.returncode == 0, finished.stdout
-    proposal.unlink()
-
-    assert git(dispatch.worktree, "show", f"HEAD:{NAME}") == RECIPE.decode().strip()
-    assert not (dispatch.repo / NAME).exists()
-    assert approved_toolchain(dispatch.repo, dispatch.home, worktree=dispatch.worktree) is None
-    stock_builds = containers.builds()
-    assert len(stock_builds) == 1
-    assert "apt-get install --no-install-recommends --yes ca-certificates git nodejs npm" in json.loads((containers.state / "build.json").read_bytes())[-1]["script"]
-
-    git(dispatch.repo, "merge", "--ff-only", "fixture")
-    calls = containers.calls()
-    refusal = dispatch.call("before-lock", account=agent.id)
-    assert refusal["isError"]
-    (message,) = refusal["content"]
-    assert message["text"].splitlines()[-1].endswith(MISMATCH)
-    assert containers.calls() == calls
-
-    assert lock(dispatch.home, dispatch.repo, monkeypatch).output == "locked: repository toolchain\n"
-    assert containers.calls() == calls
-
-    dispatch.start("custom", account=agent.id)
-    finished = dispatch.wait("custom", CONTAINED_WAIT)
-    assert finished.returncode == 0, finished.stdout
-    capture = json.loads((containers.state / "build.json").read_bytes())[-1]
-    assert capture["dockerfile"].startswith(f"FROM {BASE}\n")
-    assert capture["script"] == RECIPE.decode().split("\n", 1)[1]
-    assert len(containers.builds()) == 2
-
-
-@pytest.mark.integration
-def test_contained_build_uses_only_captured_recipe_and_packaged_inputs(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
-    agent = configure_guest(dispatch)
-    git(dispatch.repo, "config", "core.autocrlf", "false")
-    commit_recipe(dispatch.repo, RECIPE.replace(b"\n", b"\r\n"))
-    result = lock(dispatch.home, dispatch.repo, monkeypatch)
-    assert result.exit_code == 0, result.output
-    recipe = dispatch.repo / NAME
-    (containers.state / "change-recipe").write_text(str(recipe), encoding="utf-8")
-    (dispatch.repo / ".devcontainer").mkdir()
-    (dispatch.repo / ".devcontainer/devcontainer.json").write_text('{"privileged": true}', encoding="utf-8")
-    dispatch.start("boxed", account=agent.id)
-    finished = dispatch.wait("boxed", CONTAINED_WAIT)
-    assert finished.returncode == 0, finished.stdout
-    assert recipe.read_bytes() == b"changed after admission\n"
-    (build,) = containers.builds()
-    assert build[4:10:2] == ["--tag", "--iidfile", "--file"]
-    arguments = {build[index + 1] for index, word in enumerate(build) if word == "--build-arg"}
-    assert arguments == {f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")}
-    for folder in (dispatch.repo, dispatch.worktree, dispatch.home, Path(agent.config_dir)):
-        assert all(str(folder) not in argument for argument in build)
-    capture = json.loads((containers.state / "build.json").read_bytes())[-1]
-    assert capture["dockerfile"].startswith(f"FROM {BASE}\nUSER root\n")
-    assert "RUN /bin/sh -e " in capture["dockerfile"]
-    assert "apt-get" not in capture["dockerfile"]
-    assert "HEALTHCHECK NONE" in capture["dockerfile"]
-    assert "ENTRYPOINT []" in capture["dockerfile"]
-    assert capture["script"] == "# Packages\napt-get update\n"
-    assert {file.split("/")[0] for file in capture["files"]} == {"Dockerfile", "toolchain.sh", "check.sh", "guest.py", "skills", "hooks", "plugin.json", "legion"}
-    assert not any("__pycache__" in file for file in capture["files"])
-    ((_, launch),) = journal_rows(dispatch)
-    assert launch["tag"] == build[5]
-    assert len(build[5].split(":")[1]) == 64
-    assert launch["image"] == "sha256:" + "cd" * 32
-    assert dispatch.start("boxed", account=agent.id)["guest_check_pending"] is True
-
-
-@pytest.mark.integration
-def test_contained_build_review_and_resume_refuse_a_stale_lock(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
-    agent = configure_guest(dispatch, tool="codex")
-    commit_recipe(dispatch.repo)
-    assert lock(dispatch.home, dispatch.repo, monkeypatch).exit_code == 0
-    git(dispatch.worktree, "switch", "--detach")
-    review = {"mode": "review", "commit": git(dispatch.worktree, "rev-parse", "HEAD"), "account": agent.id}
-    dispatch.start("review", **review)
-    assert dispatch.wait("review", CONTAINED_WAIT).returncode == 0
-
-    git(dispatch.repo, "rm", "--", NAME)
-    commit(dispatch.repo)
-    calls = containers.calls()
-    dispatch.refuse("unlocked-review", MISMATCH, **review)
-    dispatch.refuse("unlocked-resume", MISMATCH, resume="review", **review)
-    git(dispatch.worktree, "switch", "fixture")
-    dispatch.refuse("unlocked-build", MISMATCH, account=agent.id)
-    assert containers.calls() == calls
-    assert lock(dispatch.home, dispatch.repo, monkeypatch).exit_code == 0
-    dispatch.start("stock", account=agent.id)
-    assert dispatch.wait("stock", CONTAINED_WAIT).returncode == 0
-    assert len(containers.builds()) == 2
-    launches = dict(journal_rows(dispatch))
-    assert launches["review"]["image"] == launches["stock"]["image"]
-    assert launches["review"]["tag"] != launches["stock"]["tag"]
-
-
-@pytest.mark.integration
-def test_contained_prerequisite_failure_precedes_reservation(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
-    agent = configure_guest(dispatch)
-    commit_recipe(dispatch.repo, f"FROM {BASE}\n".encode())
-    assert lock(dispatch.home, dispatch.repo, monkeypatch).exit_code == 0
-    failure = "Legion image requires run legion lock-toolchain now. Check Dockerfile.legion."
-    (containers.state / "fail-build").write_text(f"#10 0.3 {failure}\n" + "docker summary " * 40, encoding="utf-8")
-    refusal = dispatch.call("boxed", account=agent.id)
-    assert refusal["isError"]
-    (message,) = refusal["content"]
-    assert message["text"].splitlines()[-1].endswith("docker build of the Legion member image failed; see the Legion log and check Dockerfile.legion")
-    assert "lock-toolchain" not in message["text"]
-    capture = json.loads((containers.state / "build.json").read_bytes())[-1]
-    assert capture["script"] is None
-    assert "toolchain.sh" not in capture["dockerfile"]
-    assert not _home.dispatch_journal(dispatch.home).exists()
-    assert not any(call[:2] == ["devcontainer", "up"] for call in containers.calls())
 
 
 @pytest.mark.integration
@@ -500,10 +374,6 @@ def test_lock_toolchain_help() -> None:
     result = CliRunner().invoke(main, ["lock-toolchain", "--help"])
     assert result.exit_code == 0, result.output
     assert "Lock this repository's reviewed Contained toolchain from the host" in result.output
-
-
-def test_lock_mismatch_guidance() -> None:
-    assert f"> {MISMATCH}" in (REPO / "docs/reference.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.integration

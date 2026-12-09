@@ -24,6 +24,7 @@ CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
 
 
 class RecordedLaunch(TypedDict):
+    worker: NotRequired[str]
     container_owner: str
     docker: str
     devcontainer: str
