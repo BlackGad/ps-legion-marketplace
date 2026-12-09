@@ -1101,7 +1101,7 @@ def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo:
 
         def child(*_args: object, before_start: Any, **_kwargs: object) -> int:
             (folder / "bot.pid").write_text(str(receiver.pid), encoding="utf-8")
-            before_start({})
+            before_start(dict(os.environ))
             assert seen.wait(5)
             receiver.kill()
             receiver.wait(timeout=5)
@@ -1707,7 +1707,7 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
     monkeypatch.setattr(subprocess, "Popen", start)
 
     def child(*_args: object, before_start: Any, **_kwargs: object) -> int:
-        before_start({})
+        before_start(dict(os.environ))
         events.append("session")
         if fails:
             raise OSError("fixture failed")
@@ -2021,7 +2021,7 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
             socket_ready.set()
 
     def account(*_args: object, before_start: Any, launch_id: str, **_kwargs: Any) -> int:
-        before_start({})
+        before_start(dict(os.environ))
         assert len(children) == 1
         child = children[0]
         pid_path = teams_folder / "bridge.pid"
@@ -2234,7 +2234,7 @@ def test_claude_teams_watcher_reports_each_transition_once(home: Path, repo: Pat
         assert receipt.channel == "main"
         other_claim.write_text(str(bridge_pid), encoding="ascii")
         record("ready", pid=bridge_pid, launch=launch_id)
-        before_start({})
+        before_start(dict(os.environ))
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", child)
