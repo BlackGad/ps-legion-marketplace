@@ -108,8 +108,8 @@ def test_real_linux_fresh_containers(qualification_dispatch: DispatchBench, monk
             events = docker("events", "--since", since, "--until", until, "--filter", f"container={container}", "--format", "{{.Action}}")
             assert [action for action in events.splitlines() if action in {"start", "stop", "destroy"}] == ["start", "stop", "destroy"]
     finally:
-        # The runner settles its own containers. The owner tears down the
-        # disposable engine after capturing the qualification evidence.
+        # The runner settles its own containers. Record the evidence before
+        # cleaning up the engine resources created for the qualification.
         for phase in ("first", "second"):
             if _journal.get(dispatch.home, phase) is not None:
                 wait(dispatch.home, phase, timeout=180)
@@ -120,7 +120,7 @@ def qualification_home() -> Path:
     locations = os.environ.get("LEGION_QA_HOME_ROOT"), os.environ.get("LEGION_QA_REPO_ROOT")
     expected_engine = os.environ.get("LEGION_QA_ENGINE_ID")
     if not all(locations) or not expected_engine:
-        pytest.skip("requires scratch roots and an explicitly selected disposable Docker engine ID")
+        pytest.skip("requires scratch roots and an explicitly selected Docker engine ID")
     if shutil.which("docker") is None or docker_mode() != "linux" or shutil.which("devcontainer") is None:
         pytest.skip("requires a reachable Linux Docker engine and the Dev Container CLI")
     assert docker("info", "--format", "{{.ID}}") == expected_engine, "selected Docker engine differs from the qualification engine"
