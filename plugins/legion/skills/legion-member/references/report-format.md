@@ -1,6 +1,6 @@
 # Legion report
 
-Write this report to the destination in the brief, even when stopping for a question. For a private checkout, use the [destination at the top of the staged brief](task.md#private-checkout-members). Keep a heading even when its answer is "None". Give evidence for each result.
+Write this report to the report destination in the staged brief, even when stopping for a question. Keep a heading even when its answer is "None". Give evidence, not only a PASS label.
 
 ```markdown
 ## Summary
