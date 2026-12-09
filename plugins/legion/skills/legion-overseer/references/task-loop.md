@@ -28,7 +28,7 @@ This is the first item of every dispatch, resume and review round. The question 
 
 A clear quota error from the account establishes exhaustion for that run. If a member is still running, follow the usual wait flow and read its final result. Collect the journal result, report or fallback, and any available partial work first. Tell the owner what finished and when the account resets, if known. Then route only the remaining brief to another account the owner allows, as a fresh run, or wait in the background when supported. After reset, check again and resume only where the same-account and worktree rules allow it. An unknown reset gives no time to schedule a retry. Follow the notes when choosing what to do next.
 
-For a large merge, give one member a single group of conflicts, its focused checks and a report path. If that account hits its limit, collect the report and inspect the worktree for resolved and unfinished conflicts. Give an allowed account only the remaining conflicts and checks, or wait for the reset and check again before continuing on the same account.
+For a large merge, give one member a single group of conflicts and its focused checks in the task prompt. Set the host report destination in `request.report`. Legion supplies the member's report destination in the staged brief. If that account hits its limit, collect the report and inspect the worktree for resolved and unfinished conflicts. Give an allowed account only the remaining conflicts and checks, or wait for the reset and check again before continuing on the same account.
 
 ## Model tiers
 

@@ -35,6 +35,7 @@ from legion.core._exchange_archive import (
     RESULT_KEYS,
     RESULT_LIMITS,
     RESULT_MANIFEST,
+    RESULT_REPORTS,
     RESULT_STDERR,
     RESULT_STDOUT,
 )
@@ -221,12 +222,15 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Ite
     with tempfile.TemporaryDirectory(dir=root, prefix="input-") as scratch:
         directory = Path(scratch)
         staged_brief = directory / INPUT_BRIEF
+        report_path = f"out/{RESULT_REPORTS[0]}"
         with brief.open("rb") as original, staged_brief.open("xb") as staged:
             staged.write(
-                b"## Member report\n\n"
-                b"Write the report to `../out/report.md` from the root of the private checkout. "
-                b"This is the `out/report.md` file beside the staged brief named by `LEGION_TASK`. "
-                b"This destination takes precedence over any report path in the task below.\n\n---\n\n"
+                (
+                    "## Member report\n\n"
+                    f"Write the report to `../{report_path}` from the root of the private checkout. "
+                    f"This is the `{report_path}` file beside the staged brief named by `LEGION_TASK`. "
+                    "This destination takes precedence over any report path in the task below.\n\n---\n\n"
+                ).encode()
             )
             shutil.copyfileobj(original, staged)
         spec = directory / "launch.json"
