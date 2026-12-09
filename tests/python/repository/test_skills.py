@@ -37,13 +37,35 @@ def test_teams_skill_guides_private_setup_and_confirmed_replies() -> None:
         "Permissions needed. Ask your IT admin",
         "Teams on the web",
         "awaiting live verification",
+        "legion add claude",
+        "Organization settings → Claude Code → Channels",
+        "channelsEnabled: true",
+        "allowedChannelPlugins",
+        '"marketplace":"ps-legion-marketplace","plugin":"legion"',
+        "replaces the default",
     ):
         assert phrase in install
     connect = read("legion-teams/references/connect.md")
-    for phrase in ("Never paste the secret into the ID prompts", "hidden **Teams client secret** prompt", "re-pair while the Guardian is stopped"):
+    for phrase in (
+        "Never paste the secret into the ID prompts",
+        "hidden **Teams client secret** prompt",
+        "re-pair while the Guardian is stopped",
+        "legion channel check --kind teams --account <account>",
+        "Claude startup notice",
+        "2025-11-25",
+        "idle",
+    ):
         assert phrase in connect
     send = read("legion-teams/references/send.md")
-    for phrase in ("legion teams send --channel <id>", "standard input", "after Teams confirms", "active Codex Guardian"):
+    for phrase in (
+        "legion teams send --channel <id>",
+        "standard input",
+        "after Teams confirms",
+        "active Claude or Codex Guardian",
+        "`reply` tool",
+        "inbox",
+        "before the first DM",
+    ):
         assert phrase in send
     assert "--target" not in send
 

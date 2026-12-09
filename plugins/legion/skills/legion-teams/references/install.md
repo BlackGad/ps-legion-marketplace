@@ -1,6 +1,12 @@
-# Install Teams for Codex
+# Install Teams for Claude or Codex
 
 Preview the optional dependencies with `legion setup --teams`. After the owner approves, answer `y` at the prompt or run `legion setup --teams --yes`. Windows Credential Locker and Linux Secret Service have unit-test coverage and are awaiting live verification. Live vault verification covers macOS Keychain.
+
+Reuse your existing personal Teams app and socket-mode bot for either client. If you already paired the chat, keep the same binding when switching clients.
+
+For Claude, use `legion add claude` to create a separate local account for your Team or Enterprise seat. Follow the add plan to install Legion for that account with the owner's approval, then have the owner run the printed sign-in command.
+
+An org Owner enables **Organization settings → Claude Code → Channels** so the effective setting is `channelsEnabled: true`. In managed `allowedChannelPlugins`, include `{"marketplace":"ps-legion-marketplace","plugin":"legion"}` and every other desired entry. The list replaces the default. [Claude's channel policy guide](https://code.claude.com/docs/en/channels#enterprise-controls)
 
 ## Create the bot and set up its identity
 

@@ -2,6 +2,8 @@
 
 Create an account with `legion add claude` using the [add guide](../../legion-personalisation/references/create.md). The printed local sign-in command starts `claude` with `CLAUDE_CONFIG_DIR` set to the account folder. For a container or SSH account, use the printed worker sign-in command. Local setup adds the member launch permission and sets attribution defaults while preserving values the owner has set. The owner runs the command to log in and handles credential files.
 
+For a separate local Team or Enterprise account that uses Teams, follow the [Teams installation guide](../../legion-teams/references/install.md).
+
 ## Foundry agent
 
 Use this flow for a Foundry endpoint instead of the subscription login flow above. One agent uses one endpoint. Use `legion --home <home>` for an alternate user folder.
