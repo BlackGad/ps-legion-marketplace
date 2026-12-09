@@ -666,9 +666,9 @@ The worker starts from the admitted commit and tree on a fresh shallow `legion-r
 
 - **Windows.** The job object must report zero active processes. An SSH job preventing breakaway causes a failed start.
 - **Linux.** The supervisor adopts and reaps descendants.
-- **macOS.** The supervisor checks the process group and descendants sampled while visible. A child leaving the group through a parent that exits between samples can escape detection.
+- **macOS.** The supervisor checks the process group and looks for descendants on every shutdown step while it still tracks processes. A child leaving the group through a parent that exits between samples can escape detection.
 
-The worker seals output only after its supervisor confirms shutdown. Otherwise the result stays unsettled.
+The worker seals output only after its supervisor confirms shutdown. If the supervisor cannot confirm shutdown, including when a permission error prevents observing a tracked process, the result remains unsettled.
 
 ### Collect a remote result
 
