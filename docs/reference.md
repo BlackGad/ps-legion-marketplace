@@ -525,7 +525,7 @@ sequenceDiagram
 
 #### Admission and execution
 
-1. Supply a clean, attached linked worktree for a build or a clean, detached one for a review. Legion captures the target and reserves the worktree and outputs. Local admission refuses a leftover run folder or a link in its path below the Legion home.
+1. Supply a clean, attached linked worktree for a build or a clean, detached one for a review. Legion captures the target and reserves the worktree and outputs, including `<report>.unimported.bundle` for builds. Local admission refuses a leftover run folder or a link in its path below the Legion home.
 2. Legion starts a detached runner and returns a receipt. The live account check runs after the runner claims the reservation. For Contained, the runner starts and inspects the fresh container before using it to probe the account or stage inputs. A failed inspection prevents member execution.
 3. After the capacity check, the runner stages the admitted commit, brief and inbox in a fresh checkout. Builds use the admitted target's Git author name and email. The checkout path derives from the host worktree so folder-based sessions can reopen there. The runner attempts member start once and monitors the heartbeat.
 
@@ -535,6 +535,7 @@ Local results come from files on the host. For Contained, Legion confirms the co
 
 - **Evidence.** The runner validates the sealed result and publishes available reports and stream tails. Reviews return evidence, including whether the reviewed checkout changed.
 - **Builds.** Only a successful build with a result bundle can advance the clean admitted worktree on its original branch and commit. Legion verifies that the proposed tip descends from the admitted commit and checks changed paths. A retry can reuse a clean target already at the verified tip. A stop observed before the checkout write or a terminal limit hit prevents import. Dirty targets are refused with the dirty paths listed.
+- **Failed or stopped builds.** When the build sealed commits, collection saves them beside the report as `<report>.unimported.bundle` and leaves the target branch at its existing commit. `legion wait` names the bundle on the run's state line. To review the commits, run `git fetch --no-tags "<bundle-path>" refs/heads/legion-result` in a repository containing the admitted commit, then inspect `git log <admitted-commit>..FETCH_HEAD`.
 - **Settlement.** Worktree and output reservations last until settlement or owner-approved abandonment. Normal collection retains a valid tool session ID when available. Late collection leaves the session unavailable for resume. Retry pending container or worker cleanup with `collect`.
 
 Use `progress`, `wait`, `collect` and `dispatch_close` across all placements. The exit codes for `wait` are 0 done, 1 failed, 2 unknown ID or usage error, 3 stopped, 4 lost and 5 pending or overdue.
@@ -684,7 +685,7 @@ The runner normally collects automatically. For an unsettled run, the repository
 #### Settle the result and resume
 
 - A lost run recovered later can become `done` or `failed` with `collected later`. A stopped run keeps its state and reason. Late collection of either outcome leaves the session unavailable for resume.
-- A stop observed before checkout write publishes available sealed diagnostics and preserves the branch, even for a successful sealed build. A normally collected session can resume on the same account, tool, worker identity and worker checkout path.
+- A stop observed before checkout write publishes available sealed diagnostics and any sealed build bundle for review. A normally collected session can resume on the same account, tool, worker identity and worker checkout path.
 - SSH admission checks and reserves all output paths, including `<log>.member-stdout` and `<log>.member-stderr`. The reservations last through settlement. For Claude, collection also publishes the member stdout tail to the fallback path shown by `legion wait`.
 
 #### Retry failed publication or import
