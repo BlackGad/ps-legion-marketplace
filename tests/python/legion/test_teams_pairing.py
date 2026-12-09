@@ -1,7 +1,9 @@
 import asyncio
+import json
 import logging
 import os
 import re
+import shutil
 import sys
 from importlib.machinery import ModuleSpec
 from pathlib import Path
@@ -21,7 +23,7 @@ from test_teams import windows_vault
 from test_teams_transport import FakeApp, activity
 from teams_fakes import patch_probe
 
-from legion.core import _home, _settings_io, _stop_event
+from legion.core import _home, _settings_io, _stop_event, _validate
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._settings_models import Agent, Channel, PersonalisationSettings
 from legion.services.channels import _teams, _teams_pairing
@@ -155,6 +157,13 @@ def pairing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Capt
 
 
 def test_pair_teams_without_a_coding_account_or_settings(pairing: Pairing) -> None:
+    plugin = pairing.home.parent / "plugin"
+    shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills")
+    path = plugin / "skills/legion-teams/channel.json"
+    descriptor = json.loads(path.read_bytes())
+    del descriptor["state"]
+    path.write_text(json.dumps(descriptor), encoding="utf-8")
+    pairing.monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     _home.settings_path(pairing.home).unlink()
     assert pairing.command() == 0, pairing.output
     [row] = _settings_io.load(pairing.home).channels
@@ -286,14 +295,14 @@ def test_pairing_cancellation_and_expiry_leave_no_binding(pairing: Pairing, abor
     assert not (_teams.folder(pairing.home, "chat") / "bridge.pid").exists()
 
 
-@pytest.mark.parametrize("problem", ["awake", "receiver", "second-channel", "other-owner", "direct-add"])
+@pytest.mark.parametrize("problem", ["awake", "codex", "claude", "second-channel", "other-owner", "direct-add"])
 def test_pairing_refuses_conflicting_admission(pairing: Pairing, problem: str) -> None:
     if problem == "awake":
         with _stop_event.registered(pairing.home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="keeper", repo=str(pairing.repo)):
             assert pairing.command() == 1
         assert "keeper is awake" in pairing.output
-    elif problem == "receiver":
-        pid = _teams.claim_receiver(pairing.home, "chat", "codex")
+    elif problem in ("codex", "claude"):
+        pid = _teams.claim_receiver(pairing.home, "chat", problem)
         assert pid is not None
         assert pairing.command() == 1
         assert "Teams receiver for channel chat is still running" in pairing.output

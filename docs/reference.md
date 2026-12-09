@@ -352,9 +352,9 @@ Enter the bot client ID, tenant ID and client secret at the hidden prompts. Legi
 
 ### Teams channel admission
 
-A Teams binding uses a local Codex account and the optional dependencies from `legion setup --teams`. Run `legion channel check --kind teams --account <account>` to check its binding and OS vault. Passive `legion status` shows the binding, installed dependencies, receiver liveness and socket readiness. It leaves the vault unchecked.
+A Teams binding works with a local Claude or Codex subscription account and the optional dependencies from `legion setup --teams`. Run `legion channel check --kind teams --account <account>` to check the dependencies, binding and OS vault. For Claude, the check also looks for the Legion plugin in the selected account. Verify channel policy and registration in Claude's startup notice. Managed delivery requires a Team or Enterprise organization that allows the Legion channel plugin. Passive `legion status` shows the binding, installed dependencies, receiver liveness and socket readiness while leaving the vault unchecked.
 
-The launcher starts console-only with an explanation if Teams is unavailable or the selected account is Claude. The next eligible launch retries the current binding. A Windows Terminal tab rechecks readiness and the binding before starting the client.
+The launcher starts console-only with an explanation if Teams is unavailable or the selected account cannot use Teams. The next eligible launch retries the current binding. A Windows Terminal tab rechecks readiness and the binding before starting the client. Claude starts the managed Teams receiver through the Legion plugin. The terminal shows socket transitions and reports a receiver that fails to start or stops during the session. If it stops, close and reopen the session.
 
 The Teams receiver opens outbound sockets and delivers text from the verified sender in the bound personal chat to the repository inbox. It nudges the Codex thread holding the repository lease. The terminal shows starting while the child process claims the channel and opens the socket. During a temporary socket drop, the receiver reports disconnected while the SDK reconnects, then reports ready again. Status shows starting for a live claim without a readiness record and stale when a record cannot be matched to the active launch and receiver process.
 
