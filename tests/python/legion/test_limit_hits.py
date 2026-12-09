@@ -12,10 +12,11 @@ import pytest
 from container_fakes import Containers
 from test_contained import CONTAINED_WAIT, configure_guest
 from test_contained import containers as containers_fixture
-from test_dispatch import DispatchBench, git
+from test_dispatch import SESSION, DispatchBench, git
 from test_dispatch import dispatch as dispatch_fixture
 
 from legion.core._limit_hit import ClaudeStream, Hit, stderr_hit
+from legion.services.dispatch import collect as collect_run
 
 dispatch = dispatch_fixture
 containers = containers_fixture
@@ -98,8 +99,10 @@ def test_contained_guest_hit_is_read_in_the_guest_zone_and_blocks_the_import(dis
     assert result.returncode == 1, result.stdout
     assert line in result.stdout
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
+    collect_run(dispatch.home, "boxed", codex_thread=SESSION)
     operations = [call[3] for call in containers.calls() if call[:2] == ["docker", "--host"]]
     assert operations.count("stop") == operations.count("rm") == 1
+    assert operations.index("stop") < operations.index("rm")
     assert not list(containers.state.glob("*.container"))
 
 

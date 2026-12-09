@@ -1,6 +1,6 @@
 # Claude Code accounts
 
-Create an account with `legion add claude` using the [add guide](../../legion-personalisation/references/create.md). The printed local sign-in command starts `claude` with `CLAUDE_CONFIG_DIR` set to the account folder. For a container or SSH account, use the printed worker sign-in command. Local setup adds the member launch permission and sets attribution defaults while preserving values the owner has set. The owner runs the command to log in and handles credential files.
+Create an account with `legion account add claude` using the [add guide](../../legion-personalisation/references/create.md). For local accounts, `legion account signin <id>` starts `claude` with `CLAUDE_CONFIG_DIR` set to the account folder. For container and SSH accounts, the same command opens sign-in where the account runs. Local setup adds the member launch permission and sets attribution defaults while preserving values the owner has set. The owner runs the command to log in and handles credential files.
 
 For a separate local Team or Enterprise account that uses Teams, follow the [Teams installation guide](../../legion-teams/references/install.md).
 
@@ -11,7 +11,7 @@ Use this flow for a Foundry endpoint instead of the subscription login flow abov
 Use these commands for a Foundry provider configuration request. Ask the model question and discover deployments as [Foundry model mapping](../../legion-personalisation/references/foundry-models.md) says. These examples show explicit choices:
 
 ```powershell
-legion add claude --id <id> --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment claude-opus-x --deployment claude-sonnet-x --default claude-opus-x --alias claude-opus-x=opus --alias claude-sonnet-x=sonnet
+legion account add claude <id> --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment claude-opus-x --deployment claude-sonnet-x --default claude-opus-x --alias claude-opus-x=opus --alias claude-sonnet-x=sonnet
 ```
 
 Aliases are optional: `opus`, `sonnet`, `haiku`, or `fable`, each used once. The default must be a selected deployment name. Add writes the provider entry, and `modelPicker` in the account's `settings.json`. Other settings remain. Invalid JSON stops with `settings.json is not valid JSON; fix or remove it`. Repeating the same id, tool, provider, and endpoint prints `skip: account <id> (already done)`.

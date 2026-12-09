@@ -17,8 +17,8 @@ def settings_path(home: Path) -> Path:
     return home / ".legion" / "configuration" / "personalisation.json"
 
 
-def toolchain_locks(home: Path) -> Path:
-    return settings_path(home).parent / "toolchains"
+def container_locks(home: Path) -> Path:
+    return settings_path(home).parent / "containers"
 
 
 def footprint_index(home: Path) -> Path:
@@ -50,6 +50,10 @@ def is_reparse(path: Path) -> bool:
         return False
     except OSError:
         return True
+    return is_reparse_stat(info)
+
+
+def is_reparse_stat(info: os.stat_result) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
 
 

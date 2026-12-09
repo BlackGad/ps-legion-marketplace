@@ -121,7 +121,7 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
         print(json.dumps({"state": "absent" if state == "incomplete" else state, "tool": agent.tool if agent else None}))
         return 0
     if verb == "account-add" and requested_tool is not None and state == "absent":
-        _accounts.add_subscription(home, account, requested_tool, expect_new=True)
+        _accounts.add_subscription(home, account, requested_tool)
         print("added")
         return 0
     if verb == "account-remove" and state == "absent":

@@ -37,7 +37,7 @@ def test_teams_skill_guides_private_setup_and_confirmed_replies() -> None:
         "Permissions needed. Ask your IT admin",
         "Teams on the web",
         "awaiting live verification",
-        "legion add claude",
+        "legion account add claude",
         "Organization settings → Claude Code → Channels",
         "channelsEnabled: true",
         "allowedChannelPlugins",

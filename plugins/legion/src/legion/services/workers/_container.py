@@ -6,7 +6,6 @@ import stat
 import subprocess
 import sys
 import tomllib
-from functools import partial
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -20,8 +19,10 @@ from legion.services.dispatch import _contained, _journal, _security
 from legion.services.dispatch._admit import _git_dirs
 from legion.services.dispatch._contained_engine import AccountMount, GUEST_ACCOUNT, GUEST_TOOLS
 from legion.services.dispatch._security import SecurityError
+from legion.services.dispatch.container_environments import ContainerEnvironmentError
 from legion.services.installation._tool_install import current_platform
 from legion.services.workers._setup import signin_command
+from legion.core._settings_models import container_name
 
 _INSTALL_SECONDS = 600
 _MEMBER_UID = 1000  # Fixed by containment/check.sh.
@@ -202,14 +203,15 @@ def _binding(home: Path, account_id: str) -> Agent:
     settings = _settings_io.load_or_empty(home)
     agent = next((row for row in settings.agents if row.id == account_id), None)
     if agent is None:
-        raise SecurityError(f"No account named '{account_id}'; add the account on worker container first")
+        raise SecurityError(f"No account named '{account_id}'; add a container account first")
     return agent
 
 
 def _login_folder(home: Path, agent: Agent) -> Path:
     folder = _profile_folder(home, agent, _settings_io.load(home))
     if not folder.is_dir():
-        raise SecurityError(f"The account folder is missing; run legion add {agent.tool} --id {agent.id} --worker container")
+        name = container_name(agent.worker) or "default"
+        raise SecurityError(f"The account folder is missing; run legion account add {agent.tool} {agent.id} --container {name}")
     if _home.is_reparse(folder / _security.LOGIN_FILES[agent.tool]):
         raise SecurityError("The login file is linked; move the link out of the account folder")
     if agent.tool == "codex":
@@ -261,7 +263,7 @@ def container_signin(home: Path, account_id: str) -> int:
     try:
         agent = _binding(home, account_id)
         folder = _login_folder(home, agent)
-        container = _contained.preflight(previous=partial(_journal.verified_image, home), report_build_output=False)
+        container = _contained.preflight(home=home, tool=agent.tool, signin=True)
         if _binding(home, account_id) != agent or not _home.same_path(_login_folder(home, agent), folder):
             raise SecurityError("The container account changed while preparing sign-in")
         _run_signin(container, agent, folder)
@@ -269,14 +271,14 @@ def container_signin(home: Path, account_id: str) -> int:
             raise SecurityError("The tool exited without leaving a regular, non-linked login file in the account folder")
     except KeyboardInterrupt:
         return _signin_failed(home, account_id, "Sign-in interrupted")
+    except (SecurityError, _journal.DispatchError, ContainerEnvironmentError) as error:
+        return _signin_failed(home, account_id, str(error))
     except (_settings_io.SettingsError, OSError, ValueError):
         return _signin_failed(home, account_id, "Could not read Legion settings, open the profile or start Docker")
-    except (SecurityError, _journal.DispatchError) as error:
-        return _signin_failed(home, account_id, str(error))
     print(f"Login file present for {account_id}.")
     return 0
 
 
 def _signin_failed(home: Path, account_id: str, detail: str) -> int:
-    print(f"{detail}. Retry with {signin_command(home, 'container', account_id)}", file=sys.stderr)
+    print(f"{detail}. Retry with {signin_command(home, account_id)}", file=sys.stderr)
     return 1

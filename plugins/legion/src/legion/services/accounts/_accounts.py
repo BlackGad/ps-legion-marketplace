@@ -2,8 +2,6 @@
 
 import os
 import re
-import shutil
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
@@ -11,14 +9,11 @@ from typing import Optional
 from legion.core import _settings_io
 from legion.core._apply import Plan, Say, Step
 from legion.services.accounts import _launchers
-from legion.core._generated import owner_shell_literal, shell_literal
 from legion.core._home import (
     full_path,
-    home_path,
     owner_path_safe,
     settings_path,
 )
-from legion.core._run import display_command
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -32,17 +27,14 @@ from legion.core._validate import load_descriptors, settings_issues
 from legion.services.foundry import RECIPES, _discovery, recipe
 from legion.services.workers import UNENROLLED, WorkerError, _setup
 
-POSIX = os.name != "nt"
-
 
 class AccountError(Exception):
     pass
 
 
 class OccupiedContainerFolderError(Exception):
-    def __init__(self, folder: Path, fresh_id: str) -> None:
+    def __init__(self, folder: Path) -> None:
         super().__init__(f"Account folder {folder} is occupied. Choose a fresh ID.")
-        self.fresh_id = fresh_id
 
 
 def get_tool(tool_id: str) -> ToolDescriptor:
@@ -72,21 +64,6 @@ def check_new_id(settings: PersonalisationSettings, account: str) -> None:
         raise AccountError(f"'{account}' is already a command")
 
 
-# The owner names a file, or a command on PATH.
-def _resolve_command(text: str, account: str, home: Path) -> Path:
-    expanded = home_path(text, home)
-    if full_path(expanded).is_file():
-        command = full_path(expanded)
-    else:
-        found = shutil.which(str(expanded))
-        if found is None:
-            raise AccountError(f"target needed: {account}; ask the owner for an existing executable")
-        command = full_path(Path(found))
-    if POSIX and command.suffix.lower() != ".ps1" and not os.access(command, os.X_OK):
-        raise AccountError(f"target is not executable: {command}")
-    return command
-
-
 def next_id(home: Path, settings: PersonalisationSettings, tool: str, *, unavailable: Callable[[str], bool] | None = None) -> str:
     number = 1
     while True:
@@ -104,63 +81,20 @@ def new_folder(home: Path, account: str) -> Path:
     return folder
 
 
-# The command is stored only when it is not the tool's stock command, which a launch finds on its own.
-def _stored_command(command: Optional[Path], tool: ToolDescriptor) -> Optional[str]:
-    if command is None or _launchers.is_stock(command, tool):
-        return None
-    return str(command)
-
-
-# The command the owner runs once to log in: the account's tool started on its own folder, without legion.
-def login_command(tool: ToolDescriptor, folder: Path, command: Optional[str], home: Path) -> str:
-    program = str(full_path(home_path(command, home))) if command is not None else tool.command
-    if sys.platform == "win32":
-        start = f"& {owner_shell_literal(program)}" if command is not None else program
-        return f"$env:{tool.config_env}={owner_shell_literal(str(folder))}; {start}"
-    return f"{tool.config_env}={shell_literal(str(folder))} {display_command([program])}"
-
-
-def _ensure_config_folder(folder: Path) -> list[str]:
-    if folder.is_dir():
-        return []
-    folder.mkdir(parents=True, exist_ok=True)
-    return [f"created: config folder {folder}"]
-
-
-# An account made earlier: a given command replaces the stored one, and a missing config folder is made again.
-def _repair(settings: PersonalisationSettings, existing: Agent, tool: ToolDescriptor, command: Optional[Path], folder: Path, home: Path) -> list[str]:
-    settings_changed = False
-    if command is not None:
-        wanted = _stored_command(command, tool)
-        settings_changed = existing.command != wanted
-        existing.command = wanted
-    _launchers.target(existing, tool, home)
-    if settings_changed:
-        _settings_io.save_locked(home, settings)
-    lines = _ensure_config_folder(folder)
-    if settings_changed:
-        lines.append(f"wrote: command of account {existing.id}")
-    return lines or [f"skip: account {existing.id} (already done)"]
-
-
-def add_subscription(home: Path, account: str, tool_id: str, *, expect_new: bool = False) -> list[str]:
+def add_subscription(home: Path, account: str, tool_id: str) -> None:
     _check_id(account)
     tool = get_tool(tool_id)
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
-        existing = _find(settings, account)
-        if not expect_new and existing is not None and existing.provider is None and resolve_worker(settings, existing.worker).kind == "local" and existing.tool == tool_id:
-            return _repair(settings, existing, tool, None, full_path(home_path(existing.config_dir, home)), home)
         check_new_id(settings, account)
         folder = new_folder(home, account)
-        if expect_new and os.path.lexists(folder):
+        if os.path.lexists(folder):
             raise AccountError(f"Account folder {folder} is occupied.")
         agent = Agent.model_construct(id=account, tool=tool_id, config_dir=str(folder))
         _launchers.target(agent, tool, home)
         settings.agents.append(agent)
         _settings_io.save_locked(home, settings)
-        _ensure_config_folder(folder)
-    return [f"Log in once: {login_command(tool, folder, None, home)}"]
+        folder.mkdir(parents=True, exist_ok=True)
 
 
 def finish_worker_subscription(home: Path, agent: Agent) -> None:
@@ -169,21 +103,22 @@ def finish_worker_subscription(home: Path, agent: Agent) -> None:
         if _find(settings, agent.id) != agent:
             raise AccountError(f"Account {agent.id} changed.")
         folder = new_folder(home, agent.id)
-        _repair(settings, agent, get_tool(agent.tool), None, folder, home)
+        _launchers.target(agent, get_tool(agent.tool), home)
+        folder.mkdir(parents=True, exist_ok=True)
 
 
 def profile_request(home: Path, settings: PersonalisationSettings, tool: str, account: str, worker: str | None) -> Agent:
     _check_id(account)
-    wanted = resolve_worker(settings, worker).kind
+    wanted = resolve_worker(settings, worker)
     existing = _find(settings, account)
     if existing is not None:
-        if existing.tool != tool or resolve_worker(settings, existing.worker).kind != wanted or existing.provider is not None:
+        if existing.tool != tool or resolve_worker(settings, existing.worker) != wanted or existing.provider is not None:
             raise AccountError(f"account '{account}' already exists with other values")
         return existing
     check_new_id(settings, account)
     folder = home / ".legion" / "agents" / account
-    if wanted == "container" and os.path.lexists(folder):
-        raise OccupiedContainerFolderError(folder, next_id(home, settings, tool))
+    if wanted.kind == "container" and os.path.lexists(folder):
+        raise OccupiedContainerFolderError(folder)
     data = {"id": account, "tool": tool, "configDir": str(new_folder(home, account))}
     if worker is not None:
         data["worker"] = worker
@@ -275,7 +210,7 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     mismatch = f"account {name} on {alias} is not a stock {tool.id} account in its own folder; choose another id."
     if before == "mismatch":
         raise AccountError(mismatch)
-    changes.summary = f"Sign in: legion worker signin {selector} --account {name}"
+    changes.summary = f"Sign in: legion account signin {name}"
     if existing is not None and not needs_folder:
         changes.notices.append(f"skip: account {name} (already done)")
         return name
@@ -330,21 +265,6 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
         action += f" Record {name} on this machine."
     changes.steps.append(Step(action, name, file.parent, provision))
     return name
-
-
-def configure_subscription(home: Path, account: str, tool_id: str, command: str | None) -> list[str]:
-    tool = get_tool(tool_id)
-    if not settings_path(home).is_file():
-        raise AccountError(f"Unknown account '{account}'. Create it with legion add {tool_id}.")
-    with _settings_io.writer(home):
-        settings = _settings_io.load(home)
-        existing = _find(settings, account)
-        if existing is None:
-            raise AccountError(f"Unknown account '{account}'. Create it with legion add {tool_id}.")
-        if existing.tool != tool_id or existing.provider is not None or resolve_worker(settings, existing.worker).kind != "local":
-            raise AccountError(f"account '{account}' already exists with other values")
-        real = _resolve_command(command, account, home) if command is not None else None
-        return _repair(settings, existing, tool, real, full_path(home_path(existing.config_dir, home)), home)
 
 
 def add_foundry(home: Path, account: str, tool_id: str, endpoint: str, names: list[str], default: Optional[str], aliases: Optional[list[str]], use_standard: bool, list_only: bool) -> list[str]:
