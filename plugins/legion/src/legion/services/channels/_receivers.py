@@ -3,10 +3,11 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
+import click
 import psutil
 
 from legion.core import _home, _stop_event
-from legion.services.channels import _bridge
+from legion.services.channels import _bridge, _teams
 
 RESTART_DELAY = 5
 RESTART_WINDOW = 600
@@ -23,6 +24,7 @@ def supervise_bridge(
     registration_live: Callable[[], bool],
     stop: Callable[[], bool],
     *,
+    kind: str,
     wait: Callable[[float], bool],
     clock: Callable[[], float],
 ) -> None:
@@ -36,7 +38,7 @@ def supervise_bridge(
         if not registration_live() or stop():
             return
         if len(restarts) == MAX_RESTARTS:
-            print(f"telegram: the bridge stopped {len(restarts) + 1} times in 10 minutes; close and reopen this session", file=sys.stderr)
+            print(f"{kind}: the bridge stopped {len(restarts) + 1} times in 10 minutes; close and reopen this session", file=sys.stderr)
             return
         restarts.append(now)
 
@@ -63,7 +65,8 @@ def _read_receiver(pid_file: Path, home: Path) -> tuple[int, float] | None:
     return _receiver_identity(pid)
 
 
-# The caller supplies the channel name and prints its warning if the receiver fails.
+# An observer of the claim needs the same file and process identity on every poll.
+# Telegram watches the original process even when its PID file disappears.
 def watch_receiver(
     pid_file: Path,
     stop: Callable[[], bool],
@@ -71,6 +74,7 @@ def watch_receiver(
     wait: Callable[[float], bool],
     clock: Callable[[], float],
     home: Path,
+    observe_claim: Callable[[int], None] | None = None,
 ) -> bool:
     deadline = clock() + RECEIVER_START_TIMEOUT
     while not stop():
@@ -84,9 +88,46 @@ def watch_receiver(
     else:
         return False
 
+    current = identity if observe_claim is not None else _receiver_identity(identity[0])
     while not stop():
-        if _receiver_identity(identity[0]) != identity:
+        if current != identity:
             return not wait(RECEIVER_EXIT_GRACE) and not stop()
+        if observe_claim is not None:
+            observe_claim(identity[0])
         if wait(POLL_INTERVAL):
             break
+        current = _read_receiver(pid_file, home) if observe_claim is not None else _receiver_identity(identity[0])
     return False
+
+
+def report_teams_socket(channel: str, state: _teams.HealthState) -> None:
+    click.echo(f"Teams receiver for channel {channel}: process running, socket {state}", err=True)
+
+
+def watch_teams_receiver(
+    pid_file: Path,
+    channel: str,
+    launch_id: str,
+    account: str,
+    stop: Callable[[], bool],
+    *,
+    wait: Callable[[float], bool],
+    clock: Callable[[], float],
+    home: Path,
+) -> None:
+    seen = False
+    socket: _teams.HealthState | None = None
+
+    def observe(pid: int) -> None:
+        nonlocal seen, socket
+        seen = True
+        _, state = _teams.receiver_status(home, channel, launch_id, pid=pid)
+        if state != "stopped" and state != socket:
+            report_teams_socket(channel, state)
+            socket = state
+
+    if watch_receiver(pid_file, stop, wait=wait, clock=clock, home=home, observe_claim=observe) and not stop():
+        if seen:
+            click.echo(f"Teams receiver for channel {channel} stopped; close and reopen this session", err=True)
+        else:
+            click.echo(f"Teams channel {channel} did not start. Check Claude's MCP log for the Legion Teams server and run legion channel check --kind teams --account {account}", err=True)

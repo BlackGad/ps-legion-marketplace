@@ -23,6 +23,60 @@ def test_reference_lists_bundled_skills() -> None:
     assert listed == {path.parent.name for path in SKILLS.glob("*/SKILL.md")}
 
 
+def test_teams_skill_guides_private_setup_and_confirmed_replies() -> None:
+    skill = read("legion-teams/SKILL.md")
+    for reference in ("install", "connect", "send"):
+        assert f"(references/{reference}.md)" in skill
+    install = read("legion-teams/references/install.md")
+    for phrase in (
+        "owner approves",
+        "Teams-managed bots",
+        "public preview",
+        "admin consent",
+        "App validation",
+        "Permissions needed. Ask your IT admin",
+        "Teams on the web",
+        "awaiting live verification",
+        "legion account add claude",
+        "Organization settings → Claude Code → Channels",
+        "channelsEnabled: true",
+        "allowedChannelPlugins",
+        '"marketplace":"ps-legion-marketplace","plugin":"legion"',
+        "replaces the default",
+        '"marketplace": "claude-plugins-official"',
+        "Restart the Claude session after changing the policy.",
+        "channels not enabled by org policy",
+        "is not on the approved channels allowlist",
+        "not on your org's approved channels list",
+    ):
+        assert phrase in install
+    connect = read("legion-teams/references/connect.md")
+    for phrase in (
+        "Never paste the secret into the ID prompts",
+        "hidden **Teams client secret** prompt",
+        "re-pair while the Guardian is stopped",
+        "legion channel check --kind teams --account <account>",
+        "Claude's MCP log for the Legion Teams server",
+        "Channel notifications registered",
+        "replies still send, but incoming DMs are lost",
+        "2025-11-25",
+        "idle",
+    ):
+        assert phrase in connect
+    send = read("legion-teams/references/send.md")
+    for phrase in (
+        "legion teams send --channel <id>",
+        "standard input",
+        "after Teams confirms",
+        "active Claude or Codex Guardian",
+        "`reply` tool",
+        "inbox",
+        "before the first DM",
+    ):
+        assert phrase in send
+    assert "--target" not in send
+
+
 def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
     git = shutil.which("git")
     assert git is not None
