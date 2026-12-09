@@ -56,6 +56,7 @@ from legion.services.dispatch import (
     progress as read_progress,
 )
 from legion.services.dispatch._security import SecurityError
+from legion.services.dispatch._container_base import BaseEngine
 from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch import container_environments
 from legion.services.installation import _uv_tool
@@ -444,6 +445,81 @@ def fake_image_path(docker: Containers, image: str) -> Path:
     return docker.state / "images" / image.replace(":", "-")
 
 
+def build_fake_descendant(engine: BaseEngine, tmp_path: Path, parent: str, *, tag: str | None = None) -> str:
+    dockerfile = tmp_path / "descendant.Dockerfile"
+    dockerfile.write_text(f"FROM {parent}\nRUN touch /descendant-marker\n", encoding="utf-8")
+    iidfile = tmp_path / "descendant-id"
+    options = ["--tag", tag] if tag else []
+    result = engine._run(
+        "build",
+        "--pull=false",
+        "--platform",
+        engine.platform,
+        "--iidfile",
+        str(iidfile),
+        "--file",
+        str(dockerfile),
+        *options,
+        str(tmp_path),
+        env={**engine.env, "DOCKER_BUILDKIT": "0"},
+    )
+    assert result.exit_code == 0, result.error
+    return iidfile.read_text(encoding="ascii")
+
+
+@pytest.mark.parametrize("warm", [True, False], ids=["warm-lookup", "collection"])
+def test_unbound_descendants_of_managed_final_are_ignored(tmp_path: Path, containers: Containers, warm: bool) -> None:
+    home = tmp_path / "home"
+    old = _contained.preflight(home=home, tool="codex")
+    engine = BaseEngine()
+    if warm:
+        build_fake_descendant(engine, tmp_path, old.image, tag="foreign:descendant")
+        assert _contained.preflight(home=home, tool="codex").image == old.image
+        return
+    dangling = build_fake_descendant(engine, tmp_path, old.image)
+    definition = copy_definition(tmp_path)
+    (definition / "guest.py").write_text("# revised guest\n", encoding="utf-8")
+    assert _contained.preflight(definition, home=home, tool="codex").image != old.image
+    assert fake_image_path(containers, dangling).is_file()
+    assert not any(call[3:5] == ["image", "rm"] and call[-1] == dangling for call in containers.calls())
+
+
+def test_default_base_lookup_skips_descendants_with_inherited_labels(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    final = _contained.preflight(home=home, tool="codex")
+    metadata = json.loads(fake_image_path(containers, final.image).read_bytes())
+    base = metadata["Config"]["Labels"]["io.legion.container.base-id"]
+    build_fake_descendant(BaseEngine(), tmp_path, base, tag="foreign:derived-base")
+
+    another_tool = _contained.preflight(home=home, tool="claude")
+
+    metadata = json.loads(fake_image_path(containers, another_tool.image).read_bytes())
+    assert metadata["Config"]["Labels"]["io.legion.container.base-id"] == base
+    assert len(containers.builds()) == 6
+
+
+def test_default_base_rebuilds_a_binding_from_before_verified_selection(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    final = _contained.preflight(home=home, tool="codex")
+    metadata = json.loads(fake_image_path(containers, final.image).read_bytes())
+    base = metadata["Config"]["Labels"]["io.legion.container.base-id"]
+    base_path = fake_image_path(containers, base)
+    old_base = json.loads(base_path.read_bytes())
+    old_definition = hashlib.sha256()
+    for field in (b"legion-container-v2", b"Dockerfile", (_contained.DEFINITION / "Dockerfile.base").read_bytes()):
+        old_definition.update(len(field).to_bytes(8, "big"))
+        old_definition.update(field)
+    old_base["Config"]["Labels"]["io.legion.container.definition"] = f"sha256:{old_definition.hexdigest()}"
+    base_path.write_text(json.dumps(old_base), encoding="utf-8")
+
+    another_tool = _contained.preflight(home=home, tool="claude")
+
+    metadata = json.loads(fake_image_path(containers, another_tool.image).read_bytes())
+    assert metadata["Config"]["Labels"]["io.legion.container.base-id"] != base
+    assert base_path.is_file()
+    assert len(containers.builds()) == 6
+
+
 def test_version_updates_collect_only_eligible_older_images(tmp_path: Path, containers: Containers) -> None:
     home = tmp_path / "home"
     version_file = containers.state / "host-version"
@@ -458,14 +534,27 @@ def test_version_updates_collect_only_eligible_older_images(tmp_path: Path, cont
     old_path = fake_image_path(containers, old.image)
     old_metadata = json.loads(old_path.read_bytes())
     base = old_metadata["Config"]["Labels"]["io.legion.container.base-id"]
+    owner = old_metadata["Config"]["Labels"]["io.legion.container.owner"]
+    tag_prefix = f"localhost/legion-{owner.removeprefix('sha256:')}:"
+    old_tag = tag_prefix + old.image.removeprefix("sha256:")
+    assert old_metadata["RepoTags"] == [old_tag]
+    engine = BaseEngine()
     protected = []
     for number, running in enumerate((True, False), start=1):
         id = f"sha256:{number:064x}"
         protected.append(id)
-        fake_image_path(containers, id).write_text(json.dumps(old_metadata | {"Id": id}), encoding="utf-8")
+        fake_image_path(containers, id).write_text(json.dumps(old_metadata | {"Id": id, "RepoTags": []}), encoding="utf-8")
+        assert engine._run("image", "tag", id, tag_prefix + id.removeprefix("sha256:")).exit_code == 0
         (containers.state / f"existing-{number}.container").write_text(json.dumps({"Image": id, "State": {"Running": running}}), encoding="utf-8")
-    foreign_tag = "sha256:" + "a" * 64
-    fake_image_path(containers, foreign_tag).write_text(json.dumps(old_metadata | {"Id": foreign_tag, "RepoTags": ["foreign:keep"]}), encoding="utf-8")
+    skipped = []
+    for number in (3, 4, 5):
+        id = f"sha256:{number:064x}"
+        skipped.append(id)
+        tags = [tag_prefix + id.removeprefix("sha256:")] if number in (3, 4) else []
+        if number == 3:
+            tags.append("foreign:keep")
+        digests = ["foreign@" + id] if number == 4 else []
+        fake_image_path(containers, id).write_text(json.dumps(old_metadata | {"Id": id, "RepoTags": tags, "RepoDigests": digests}), encoding="utf-8")
     version_file.write_text("2.3.4", encoding="utf-8")
     mismatch = containers.state / "version-mismatch"
     mismatch.write_text("2.3.3", encoding="utf-8")
@@ -477,7 +566,9 @@ def test_version_updates_collect_only_eligible_older_images(tmp_path: Path, cont
     current = _contained.preflight(home=home, tool="codex", progress=progress.append)
     assert current.image != old.image
     assert not old_path.exists()
-    assert all(fake_image_path(containers, id).is_file() for id in [base, claude.image, foreign_tag, *protected])
+    assert engine.inspect(old_tag) is None
+    assert all(fake_image_path(containers, id).is_file() for id in (base, claude.image, *protected, *skipped))
+    assert all(engine.inspect(tag_prefix + id.removeprefix("sha256:")) for id in protected)
     removals = [call for call in containers.calls() if call[3:5] == ["image", "rm"] and call[-1].startswith("sha256:")]
     assert {call[-1] for call in removals} == {old.image, *protected}
     assert all(call[5:-1] == ["--no-prune"] for call in removals)

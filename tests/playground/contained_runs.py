@@ -71,15 +71,12 @@ def fixture_installer(path: Path, member: str = MEMBER) -> Path:
     return path
 
 
-def test_real_linux_fresh_containers(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    if shutil.which("docker") is None or docker_mode() != "linux":
-        pytest.skip("requires a reachable Linux Docker engine")
-    if shutil.which("devcontainer") is None:
-        pytest.skip("requires the installed Dev Container CLI")
+def test_real_linux_fresh_containers(qualification_dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    dispatch = qualification_dispatch
     agent = configure_guest(dispatch, tool="codex")
-    attachment = tmp_path / "input.txt"
+    attachment = dispatch.home / "input.txt"
     attachment.write_text("read-only input\n", encoding="utf-8")
-    installer = fixture_installer(tmp_path / "Dockerfile")
+    installer = fixture_installer(dispatch.home / "fixture.Dockerfile")
     monkeypatch.setattr(_contained, "tool_dockerfile", lambda _tool: installer)
     monkeypatch.setattr(_contained, "host_tool_version", lambda _tool: None)
     image = _contained.preflight(home=dispatch.home, tool=agent.tool).image
@@ -111,8 +108,8 @@ def test_real_linux_fresh_containers(dispatch: DispatchBench, tmp_path: Path, mo
             events = docker("events", "--since", since, "--until", until, "--filter", f"container={container}", "--format", "{{.Action}}")
             assert [action for action in events.splitlines() if action in {"start", "stop", "destroy"}] == ["start", "stop", "destroy"]
     finally:
-        # The dispatch runner settles its own containers. Leave images for
-        # subsequent qualification and inspect any unsettled run by its label.
+        # The runner settles its own containers. The owner tears down the
+        # disposable engine after capturing the qualification evidence.
         for phase in ("first", "second"):
             if _journal.get(dispatch.home, phase) is not None:
                 wait(dispatch.home, phase, timeout=180)
@@ -121,12 +118,18 @@ def test_real_linux_fresh_containers(dispatch: DispatchBench, tmp_path: Path, mo
 @pytest.fixture
 def qualification_home() -> Path:
     locations = os.environ.get("LEGION_QA_HOME_ROOT"), os.environ.get("LEGION_QA_REPO_ROOT")
-    if not all(locations) or docker_mode() != "linux" or shutil.which("devcontainer") is None:
-        pytest.skip("requires explicit scratch roots, Linux Docker and the Dev Container CLI")
+    expected_engine = os.environ.get("LEGION_QA_ENGINE_ID")
+    if not all(locations) or not expected_engine:
+        pytest.skip("requires scratch roots and an explicitly selected disposable Docker engine ID")
+    if shutil.which("docker") is None or docker_mode() != "linux" or shutil.which("devcontainer") is None:
+        pytest.skip("requires a reachable Linux Docker engine and the Dev Container CLI")
+    assert docker("info", "--format", "{{.ID}}") == expected_engine, "selected Docker engine differs from the qualification engine"
     return Path(tempfile.mkdtemp(prefix="member-", dir=locations[0]))
 
 
 def test_real_linux_default_tool_isolation(qualification_home: Path) -> None:
+    if any(shutil.which(tool) is None for tool in ("codex", "claude")):
+        pytest.skip("requires both stock host CLIs")
     engine = BaseEngine()
     bases = set()
     for tool, other in (("codex", "claude"), ("claude", "codex")):

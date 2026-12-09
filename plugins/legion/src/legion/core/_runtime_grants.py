@@ -15,6 +15,7 @@ _RESERVED = frozenset(
         "LOGNAME",
         "PATH",
         "PATHEXT",
+        "PROGRAMFILES",
         "SHELL",
         "PWD",
         "OLDPWD",

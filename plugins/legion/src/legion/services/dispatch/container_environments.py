@@ -420,7 +420,7 @@ def environment_info(home: Path, folder: Path, name: str) -> list[str]:
         source_hash = _contained.base_definition_hash(definition)
         if engine is not None:
             try:
-                base_id = _contained.known_default_base(home, engine, source_hash)
+                base_id = _contained.known_default_base(repository_key(home), engine, source_hash)
             except _security.SecurityError:
                 engine = None
     else:

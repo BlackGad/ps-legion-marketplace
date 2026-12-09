@@ -3,7 +3,6 @@
 import hashlib
 import io
 import json
-import os
 import re
 import sys
 import tarfile
@@ -36,7 +35,7 @@ RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges", "--r
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 TOOLS = {"claude": "Claude", "codex": "Codex"}
 _LABEL = "io.legion.container."
-_BUILD_CONTRACT = "legion-container-v2"
+_BUILD_CONTRACT = "legion-container-v3"
 # A build must not see the owner's proxy settings, which can carry credentials.
 PROXY_ARGS = [f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")]
 
@@ -102,9 +101,9 @@ def run(command: list[str], timeout: int = CHECK_SECONDS, *, env: dict[str, str]
 
 
 def selected_local_endpoint(docker: Path, *, env: dict[str, str] | None = None) -> str:
-    settings = os.environ if env is None else env
-    endpoint = settings.get("DOCKER_HOST")
-    if endpoint and settings.get("DOCKER_CONTEXT"):
+    env = _container_base.docker_client_environment() if env is None else env
+    endpoint = env.get("DOCKER_HOST")
+    if endpoint and env.get("DOCKER_CONTEXT"):
         raise SecurityError("DOCKER_HOST and DOCKER_CONTEXT are both set; keep one so the Docker engine is unambiguous")
     if not endpoint:
         result = run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], env=env)
@@ -121,10 +120,8 @@ def local_endpoint(endpoint: str) -> bool:
 
 
 def docker_environment(endpoint: str) -> dict[str, str]:
-    env = os.environ.copy()
+    env = _container_base.docker_client_environment()
     env.pop("DOCKER_CONTEXT", None)
-    env.pop("BUILDX_BUILDER", None)
-    env.pop("BUILDKIT_HOST", None)
     env["DOCKER_HOST"] = endpoint
     return env
 
@@ -245,16 +242,27 @@ def _image_ids(engine: _container_base.BaseEngine, labels: dict[str, str]) -> li
     return list(dict.fromkeys(ids))
 
 
-def _images(engine: _container_base.BaseEngine, labels: dict[str, str]) -> list[dict[str, object]]:
-    return [image for id in _image_ids(engine, labels) if (image := engine.inspect(id)) is not None and image["Id"] == id and labels.items() <= _labels(image).items()]
+def _image_handle(owner: str, image_id: str) -> str:
+    return f"localhost/legion-{owner.removeprefix('sha256:')}:{image_id.removeprefix('sha256:')}"
+
+
+def _bound_images(engine: _container_base.BaseEngine, labels: dict[str, str]) -> list[dict[str, object]]:
+    images = []
+    for id in _image_ids(engine, labels):
+        image = engine.inspect(id)
+        if image is not None and image["Id"] == id and labels.items() <= _labels(image).items():
+            tags = image.get("RepoTags")
+            if isinstance(tags, list) and _image_handle(labels["owner"], id) in tags:
+                images.append(image)
+    return images
 
 
 def _base_labels(owner: str, engine: _container_base.BaseEngine, digest: str) -> dict[str, str]:
     return {"kind": "base", "owner": owner, "platform": engine.platform, "definition": digest}
 
 
-def known_default_base(home: Path, engine: _container_base.BaseEngine, digest: str) -> str | None:
-    images = _images(engine, _base_labels(container_environments.repository_key(home), engine, digest))
+def known_default_base(owner: str, engine: _container_base.BaseEngine, digest: str) -> str | None:
+    images = _bound_images(engine, _base_labels(owner, engine, digest))
     return str(images[0]["Id"]) if images else None
 
 
@@ -292,7 +300,7 @@ def _valid_final(labels: dict[str, str]) -> bool:
 
 
 def _current_image(engine: _container_base.BaseEngine, selected: _Selection) -> dict[str, object] | None:
-    for image in _images(engine, selected.filters):
+    for image in _bound_images(engine, selected.filters):
         labels = _labels(image)
         if (
             _valid_final(labels)
@@ -359,7 +367,7 @@ def _label_options(labels: dict[str, str]) -> list[str]:
 
 
 def _bind(engine: _container_base.BaseEngine, owner: str, image_id: str, failure: str) -> tuple[str, bool]:
-    tag = f"localhost/legion-{owner.removeprefix('sha256:')}:{image_id.removeprefix('sha256:')}"
+    tag = _image_handle(owner, image_id)
     image = engine.inspect(image_id)
     if image is None or image["Id"] != image_id:
         raise SecurityError(failure)
@@ -395,10 +403,10 @@ def _collect(engine: _container_base.BaseEngine, selected: _Selection, current: 
             continue
         try:
             image = engine.inspect(id)
-            if image is None or image["Id"] != id or image.get("RepoTags") or image.get("RepoDigests"):
+            if image is None or image["Id"] != id or image.get("RepoTags") != [_image_handle(labels["owner"], id)] or image.get("RepoDigests"):
                 continue
             evidence = _labels(image)
-            if not labels.items() <= evidence.items() or not _valid_final(evidence):
+            if not labels.items() <= evidence.items() or not _valid_final(evidence) or _image_issues(image):
                 continue
             if engine._run("image", "rm", "--no-prune", id).exit_code:
                 raise SecurityError("Docker refused to remove the image")
@@ -424,8 +432,7 @@ def _prepare(
     base_failure = f"Review {name} and run legion container lock {name} again." if base_id else "Could not build the default Legion base; check Docker and its network access."
     if base_id is None:
         labels = _base_labels(owner, engine, base_digest)
-        bases = _images(engine, labels)
-        base_id = str(bases[0]["Id"]) if bases else _build(engine, base_files, _label_options(labels), base_failure)
+        base_id = known_default_base(owner, engine, base_digest) or _build(engine, base_files, _label_options(labels), base_failure)
     # Keep the base handle. Removing the only tag of a locked, untagged base can remove the base itself.
     base_tag, _ = _bind(engine, owner, base_id, base_failure)
     install_failure = f"Could not install {tool} {version} in the image." if version else f"Could not install the latest {tool} in the image."
@@ -529,7 +536,9 @@ def preflight(
                     image = _prepare(engine, selected, base_files, base, installer, fixed, name or "default", signin, progress)
                     container_environments.check_final_env(image, record, progress)
                     engine.require_same_engine()
-                    _collect(engine, selected, str(image["Id"]), progress)
+                    image_id = str(image["Id"])
+                    _bind(engine, owner, image_id, "Could not bind the verified Legion member image on this engine.")
+                    _collect(engine, selected, image_id, progress)
                     progress(f"Prepared {tool} {_labels(image)['version']} ({image['Id']}).")
                     return Container(engine.docker, devcontainer, _selection_tag(selected), str(image["Id"]), engine.endpoint, engine.id, runtime_secrets)
         except Timeout:

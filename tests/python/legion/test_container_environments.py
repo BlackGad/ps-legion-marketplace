@@ -14,6 +14,7 @@ from container_fakes import SAFE_IMAGE, Containers
 from legion.core import _plugin
 from legion.core import _settings_io
 from legion.core._settings_models import PersonalisationSettings
+from legion.services.dispatch import _contained
 from legion.services.dispatch._container_base import BaseEngine, docker_client_environment
 from legion.services.dispatch.container_environments import (
     ContainerEnvironmentError,
@@ -40,14 +41,20 @@ PRIVATE = "The container approval folder must be private and outside exposed fol
 OwnerLock = tuple[Path, Path, Containers, Callable[..., tuple[int, str, str]]]
 
 
-def test_docker_environment_keeps_windows_buildx_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("platform", "forwarded"), [("win32", True), ("linux", False), ("darwin", False)])
+def test_docker_environment_limits_buildx_discovery_to_windows(monkeypatch: pytest.MonkeyPatch, platform: str, forwarded: bool) -> None:
     program_files = "C:/Program Files"
     monkeypatch.setenv("PROGRAMFILES", program_files)
     monkeypatch.setenv("UNRELATED_TOKEN", "synthetic")
 
-    environment = docker_client_environment()
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "platform", platform)
+        environment = docker_client_environment()
+        endpoint_environment = _contained.docker_environment(ENDPOINT)
 
-    assert environment["PROGRAMFILES"] == program_files
+    expected = program_files if forwarded else None
+    assert environment.get("PROGRAMFILES") == expected
+    assert endpoint_environment.get("PROGRAMFILES") == expected
     assert "UNRELATED_TOKEN" not in environment
 
 
@@ -73,6 +80,18 @@ def owner_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
         return status, result.out, result.err
 
     return checkout, home, docker, lock
+
+
+@pytest.mark.parametrize("phase", ["--build-secret", "--runtime-secret"])
+@pytest.mark.parametrize("name", ["PROGRAMFILES", "ProgramFiles"])
+def test_lock_refuses_programfiles_grants_before_contacting_docker(owner_lock: OwnerLock, phase: str, name: str) -> None:
+    _, home, docker, lock = owner_lock
+    status, _, error = lock(phase, name)
+
+    assert status != 0
+    assert f"Secret name {name} is reserved for launch controls" in error
+    assert not docker.calls()
+    assert not home.exists()
 
 
 @pytest.mark.parametrize(

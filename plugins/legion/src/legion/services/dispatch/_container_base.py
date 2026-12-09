@@ -3,6 +3,7 @@
 import io
 import os
 import re
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -16,8 +17,7 @@ if TYPE_CHECKING:
     from legion.services.dispatch.container_environments import SourceSnapshot
 
 _HOST_KEYS = frozenset({"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "XDG_RUNTIME_DIR"})
-# Docker Desktop uses ProgramFiles to locate its bundled Buildx plugin on Windows.
-_DOCKER_KEYS = frozenset({"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_API_VERSION", "PROGRAMFILES"})
+_DOCKER_KEYS = frozenset({"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_API_VERSION"})
 _ENGINE_UNAVAILABLE = "the Contained Docker engine is unavailable; start Docker and make sure this login can access its socket"
 _MISSING = frozenset({"glibc Linux", "Git", "CA certificates", "POSIX shell", "GNU timeout", "useradd", "free UID 1000"})
 
@@ -27,7 +27,11 @@ def host_environment() -> dict[str, str]:
 
 
 def docker_client_environment() -> dict[str, str]:
-    return {**host_environment(), **{key: os.environ[key] for key in _DOCKER_KEYS if key in os.environ}}
+    env = {**host_environment(), **{key: os.environ[key] for key in _DOCKER_KEYS if key in os.environ}}
+    # Docker Desktop uses ProgramFiles to locate its bundled Buildx plugin on Windows.
+    if sys.platform == "win32" and "PROGRAMFILES" in os.environ:
+        env["PROGRAMFILES"] = os.environ["PROGRAMFILES"]
+    return env
 
 
 class BaseEngine:

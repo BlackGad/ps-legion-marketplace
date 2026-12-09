@@ -159,8 +159,8 @@ elif args[:2] == ["image", "inspect"]:
     print(json.dumps(images))
 elif args[:2] == ["image", "ls"]:
     filters = dict(args[index + 1].removeprefix("label=").split("=", 1) for index, word in enumerate(args) if word == "--filter")
-    for path in sorted((state / "images").iterdir()):
-        candidate = json.loads(path.read_text(encoding="utf-8"))
+    candidates = [json.loads(path.read_bytes()) for path in sorted((state / "images").iterdir())]
+    for candidate in sorted(candidates, key=lambda image: image.get("BuildOrder", 0), reverse=True):
         if filters.items() <= (candidate["Config"].get("Labels") or {}).items():
             print(candidate["Id"])
 elif args[:2] == ["image", "tag"]:
@@ -185,6 +185,13 @@ elif args[:2] == ["image", "rm"]:
     elif any(json.loads(path.read_text(encoding="utf-8")).get("Image") == reference for path in state.glob("*.container")):
         raise SystemExit(1)
     else:
+        # A classic-store ID removal accepts one tag, unless a child or container uses the image.
+        if len(candidate.get("RepoTags", [])) > 1 or candidate.get("RepoDigests"):
+            raise SystemExit(1)
+        if any(json.loads(path.read_bytes()).get("Parent") == reference for path in (state / "images").iterdir()):
+            raise SystemExit(1)
+        for tag in candidate.get("RepoTags", []):
+            image_alias(tag).unlink()
         image_path(reference).unlink()
 elif args[:1] == ["build"]:
     if args[-1] == "-":
@@ -221,12 +228,19 @@ elif args[:1] == ["build"]:
             inherited = parent["Config"].get("Labels") or {}
             if "TOOL_VERSION" in build_args:
                 assert inherited.get("io.legion.container.kind") != "tool"
+        elif capture["dockerfile"].startswith("FROM sha256:"):
+            parent = find_image(capture["dockerfile"].split()[1])
+            assert parent is not None
+            image["Parent"] = parent["Id"]
+            image["Config"] = parent["Config"]
+            image["RootFS"] = {"Layers": ["sha256:" + hashlib.sha256(capture["dockerfile"].encode()).hexdigest()]}
         if "TOOL_VERSION" in build_args:
             latest = state / "latest-version"
             image["Version"] = build_args["TOOL_VERSION"] or (latest.read_text(encoding="utf-8") if latest.is_file() else "1.2.3")
         image["Config"]["Labels"] = {**inherited, **(image["Config"].get("Labels") or {}), **labels}
         image["Architecture"] = value("--platform").split("/")[1]
         image["Id"] = "sha256:" + hashlib.sha256(json.dumps([len(builds), image]).encode()).hexdigest()
+        image["BuildOrder"] = len(builds)
     Path(value("--iidfile")).write_text(image["Id"], encoding="utf-8")
     record_image(image)
     if "--tag" in args:
