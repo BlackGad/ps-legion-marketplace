@@ -16,7 +16,12 @@ from test_teams_transport import LAUNCH, FakeApp, activity
 from legion.cli import main
 from legion.core import _settings_io, _stop_event, _validate
 from legion.core._launch_record import launch_path, publish_launch
-from legion.core._settings_models import Agent, Channel, Provider, Worker
+from legion.core._settings_models import (
+    Agent,
+    Channel,
+    Provider,
+    Worker,
+)
 from legion.services.channels import _teams
 
 channel = transport.channel

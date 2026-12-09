@@ -23,7 +23,12 @@ from teams_fakes import patch_socket_app, write_teams_binding
 from test_teams_transport import FakeApp, activity
 
 from legion.cli import main
-from legion.core import _home, _settings_io, _stop_event, _validate
+from legion.core import (
+    _home,
+    _settings_io,
+    _stop_event,
+    _validate,
+)
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._settings_models import Channel, PersonalisationSettings
 from legion.services.channels import _inbox, _teams
@@ -262,6 +267,7 @@ def test_ineligible_worker_initializes_empty_without_teams_access(case: str, ses
     for name in list(sys.modules):
         if name.split(".")[0] in optional_modules:
             monkeypatch.delitem(sys.modules, name)
+    loaded_modules = set(sys.modules)
     with register:
         before = set(home.rglob("*"))
         if case == "direct":
@@ -275,6 +281,7 @@ def test_ineligible_worker_initializes_empty_without_teams_access(case: str, ses
         peer.expect_eof()
         assert set(home.rglob("*")) == before
     assert not any(name.split(".")[0] in optional_modules for name in sys.modules)
+    assert "legion.mcp.server" not in sys.modules.keys() - loaded_modules
     if case in {"direct", "malformed", "member-role", "member-task"}:
         assert settings_reads == []
     if case == "direct":

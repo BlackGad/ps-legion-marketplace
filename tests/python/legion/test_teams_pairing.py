@@ -23,7 +23,12 @@ from test_teams import windows_vault
 from test_teams_transport import FakeApp, activity
 from teams_fakes import patch_probe
 
-from legion.core import _home, _settings_io, _stop_event, _validate
+from legion.core import (
+    _home,
+    _settings_io,
+    _stop_event,
+    _validate,
+)
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._settings_models import Agent, Channel, PersonalisationSettings
 from legion.services.channels import _teams, _teams_pairing

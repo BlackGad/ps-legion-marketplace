@@ -596,9 +596,9 @@ def teams_bridge(context: click.Context, channel: str, repo: Path, launch_id: st
 @teams.command("channel", help="Internal Claude channel for verified Teams messages")
 @click.pass_context
 def teams_channel(context: click.Context) -> None:
-    from legion.services.channels import _teams_mcp
+    from legion.mcp.teams_channel import main as serve
 
-    context.exit(_teams_mcp.main(context.meta["session_home"]))
+    context.exit(serve(context.meta["session_home"]))
 
 
 @teams.command("send", help="Send a message to the verified Teams chat from its active Claude or Codex Guardian. Reads UTF-8 text from standard input.")

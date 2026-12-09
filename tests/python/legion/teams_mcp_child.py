@@ -20,7 +20,7 @@ def serve(fixture: Path) -> None:
             self.socket_mode.status = "ready"
             self.handlers["ready"](SimpleNamespace())
             (fixture / "ready").touch()
-            while not (fixture / "dm").is_file():  # noqa: ASYNC110 - This barrier crosses process boundaries.
+            while not (fixture / "dm").is_file():
                 await asyncio.sleep(0.01)
             await self.message(activity(id="123", text="Hello from Teams", service_url="https://wrong.invalid"))
             await asyncio.Event().wait()
@@ -42,7 +42,9 @@ def serve(fixture: Path) -> None:
 
     with pytest.MonkeyPatch.context() as patch:
         patch_socket_app(patch, App, fake_vault)
-        main(["teams", "channel"])
+        exit_code = main.main(["teams", "channel"], standalone_mode=False)
+        assert "legion.mcp.server" not in sys.modules
+        raise SystemExit(exit_code)
 
 
 if __name__ == "__main__":

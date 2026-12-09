@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from legion.core import _home, _run
-from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, launch_path, read_guardian_launch
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    GuardianLaunch,
+    launch_path,
+    read_guardian_launch,
+)
 from legion.services.channels import _teams
 
 _OWNERSHIP_INTERVAL = 1
@@ -40,7 +45,7 @@ async def _watch_claim(require_claim: Callable[[], None], receiver: asyncio.Task
             return
 
 
-async def _reply(sender: _teams.Reply | None, name: str, arguments: dict[str, Any]) -> None:
+async def _reply(sender: _teams.Reply | None, name: str, arguments: dict[str, object]) -> None:
     if name != "reply":
         raise ValueError("Unknown Teams tool")
     text = arguments.get("text")
@@ -63,11 +68,11 @@ async def _reply(sender: _teams.Reply | None, name: str, arguments: dict[str, An
 async def _serve(home: Path, candidate: GuardianLaunch | None, protocol: TextIO) -> None:
     # Decide the receipt path before loading the optional MCP extra. Its stdio
     # transport handles UTF-8 JSON-RPC and the pinned server negotiates revisions.
-    from anyio import wrap_file  # noqa: PLC0415
-    from mcp import types  # noqa: PLC0415
-    from mcp.server.lowlevel import Server  # noqa: PLC0415
-    from mcp.server.stdio import stdio_server  # noqa: PLC0415
-    from mcp.shared.message import SessionMessage  # noqa: PLC0415
+    from anyio import wrap_file
+    from mcp import types
+    from mcp.server.lowlevel import Server
+    from mcp.server.stdio import stdio_server
+    from mcp.shared.message import SessionMessage
 
     async with stdio_server(stdout=wrap_file(protocol)) as (incoming, outgoing):
         initialized = asyncio.Event()
@@ -137,7 +142,7 @@ async def _serve(home: Path, candidate: GuardianLaunch | None, protocol: TextIO)
 
                     # The SDK's default validation includes user input in errors.
                     @server.call_tool(validate_input=False)
-                    async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.TextContent]:
+                    async def call_tool(name: str, arguments: dict[str, object]) -> list[types.TextContent]:
                         await _reply(sender, name, arguments)
                         return [types.TextContent(type="text", text="Teams confirmed delivery.")]
 
