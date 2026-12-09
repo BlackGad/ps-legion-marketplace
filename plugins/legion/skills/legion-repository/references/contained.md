@@ -8,4 +8,4 @@ The account selector chooses the named environment from the host checkout. A bui
 
 ## Qualify a custom image
 
-After the owner locks the base, use an authorized test bed with a released Legion build, a local Docker engine and a dedicated revocable container account. Run a Contained build that checks the project tools and runs the project gate as the member. Run a second build with the same account and source to check image reuse and reopen a collected session in a fresh container. Exercise concurrent runs on separate targets if the account will be shared.
+After the owner locks the base, run `legion container info <name>` in the host checkout to confirm the approval and matching accounts. Use a test bed with a released Legion build, a local Docker engine and a dedicated revocable account created with `legion account add <tool> --container <name>`. Dispatch a build that checks the project tools and runs the project gate as the member. Run a second build with the same account and source to check image reuse, then reopen a collected session in a fresh container. Exercise concurrent runs on separate targets if the account will be shared.

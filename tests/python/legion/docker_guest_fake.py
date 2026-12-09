@@ -126,10 +126,6 @@ def member(id: str, token: str, tool: str, *words: str) -> None:
         reading = {"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": 12, "window_minutes": 300}}}}
         (sessions / f"rollout-0-{session}.jsonl").write_text(json.dumps(metadata) + "\n" + json.dumps(reading) + "\n", encoding="utf-8")
     if not (state / "no-commit").exists():
-        proposal = state / "Dockerfile.legion"
-        if proposal.is_file():
-            (repo / proposal.name).write_bytes(proposal.read_bytes())
-            git(repo, "add", "--", proposal.name)
         if (state / "review-writes").exists():
             (repo / "review-commit.txt").touch()
             git(repo, "add", "review-commit.txt")

@@ -355,8 +355,8 @@ def _start(home: Path, id: str, root: Path) -> str:
 
 
 def _check_tool(owner: Owner, container_id: str, tool: str) -> None:
-    # Check the actual uid and the image's stock tool without running the tool.
-    check = 'test "$(id -u)" = 1000 || exit 1; for tool in "$@"; do test -x "$tool" || exit 1; done'
-    command = owner.docker_command("exec", "--user", GUEST_USER, container_id, "/bin/sh", "-c", check, "sh", *GUEST_TOOLS.values())
+    # Verify the UID and selected executable before running the member tool.
+    check = 'test "$(id -u)" = 1000 && test -x "$1"'
+    command = owner.docker_command("exec", "--user", GUEST_USER, container_id, "/bin/sh", "-c", check, "sh", GUEST_TOOLS[tool])
     if _contained.run(command, env=owner.environment()).exit_code:
         raise SecurityError(f"the Contained image cannot run {tool} as its non-root member")

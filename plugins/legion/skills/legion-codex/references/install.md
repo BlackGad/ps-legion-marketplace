@@ -14,4 +14,6 @@ The official script verifies payload SHA-256 using release metadata asset `diges
 
 On macOS and Linux, the recipe needs Node.js and runs `npm install -g @openai/codex`. Show the prerequisite hint and ask before installing it; a failed prerequisite stops the approved install.
 
+For a container account, the tool Dockerfile installs the Codex Linux release binary for the engine's architecture. It uses the detected host Codex version, or resolves the latest release when the host command is absent and no verified image matches.
+
 The packaged tool Dockerfile selects the Linux musl release asset for x86-64 or ARM64. It uses the `rust-v<version>` release tag when given `TOOL_VERSION` and GitHub's latest release when the argument is omitted. The version probe reads the version from the `codex-cli <version>` output line. [Codex release assets](https://github.com/openai/codex/releases/latest)

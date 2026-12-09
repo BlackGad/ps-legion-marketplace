@@ -51,7 +51,7 @@ The offline pytest gate never starts a container.
 
 ## Fresh Contained runs on Linux Docker
 
-Use a reachable Linux Docker engine, the installed Dev Container CLI, and a local stock Legion member image built from the current checkout. Set `LEGION_PLAY_MEMBER_IMAGE` to that image's tag. On native Linux use UID 1000 so the disposable account bind is writable by the member.
+Use a reachable Linux Docker engine and the installed Dev Container CLI. The test builds from Legion's default base and fixed layer with a fixture tool installer. On native Linux use UID 1000 so the disposable account bind is writable by the member.
 
 ```text
 uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n 0 --no-cov -s -o "pythonpath=tests/python/legion tests/python" tests/playground/contained_runs.py

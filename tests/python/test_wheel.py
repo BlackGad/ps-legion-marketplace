@@ -79,8 +79,6 @@ assert NOTES_TEMPLATE.read_text(encoding="utf-8").strip()
 assert (PLUGIN_ROOT / "skills/legion-overseer/references/takeover.md").is_file()
 assert (PLUGIN_ROOT / "containment/Dockerfile").is_file()
 assert (PLUGIN_ROOT / "containment/Dockerfile.base").is_file()
-assert not (PLUGIN_ROOT / "containment/Dockerfile.stock").exists()
-assert not (PLUGIN_ROOT / "containment/Dockerfile.legion").exists()
 assert b"\\r\\n" not in (PLUGIN_ROOT / "containment/check.sh").read_bytes()
 for tool in ("claude", "codex"):
     assert (PLUGIN_ROOT / f"skills/legion-{tool}/Dockerfile").is_file()

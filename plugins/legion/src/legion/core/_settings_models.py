@@ -192,7 +192,9 @@ class Agent(SettingsModel):
     command: Annotated[Optional[Text], Field(description="The account's own CLI program, only when it is not the tool's stock command. Subscription accounts only.")] = None
     provider: Optional[Provider] = None
     worker: Optional[str] = Field(
-        None, pattern=rf"^(ssh:|container:)?{NAME_PATTERN}$", description="Omit for local, use container or container:<name>, or name an enrolled SSH worker. Qualify reserved SSH aliases with ssh:."
+        None,
+        pattern=rf"^(ssh:|container:)?{NAME_PATTERN}$",
+        description="Omit for local. Use container for the default, container:<name> for a repository environment, or an enrolled SSH alias. Qualify reserved SSH aliases with ssh:.",
     )
 
     # An account on this machine needs its folder. This reports it next to any other problem of the same account.
