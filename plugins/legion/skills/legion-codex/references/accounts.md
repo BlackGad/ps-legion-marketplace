@@ -1,6 +1,6 @@
 # Codex CLI accounts
 
-Create an account with `legion add codex` using the [add guide](../../legion-personalisation/references/create.md). The printed local sign-in command starts `codex` with `CODEX_HOME` set to the account folder. For a container or SSH account, use the printed worker sign-in command. The owner runs the command to log in and handles credential files.
+Create an account with `legion account add codex` using the [add guide](../../legion-personalisation/references/create.md). For local accounts, `legion account signin <id>` starts `codex` with `CODEX_HOME` set to the account folder. For container and SSH accounts, the same command opens sign-in where the account runs. The owner runs the command to log in and handles credential files.
 
 If container sign-in asks for a file-store setting, have the owner set `cli_auth_credentials_store = "file"` above the first table header in the named `config.toml` and repeat the printed sign-in command.
 
@@ -11,7 +11,7 @@ Codex is **not yet proven against Foundry**. Use this flow when GPT access exist
 Use these commands for a Foundry provider configuration request. Ask the model question and discover deployments as [Foundry model mapping](../../legion-personalisation/references/foundry-models.md) says. These examples show explicit choices:
 
 ```powershell
-legion add codex --id <id> --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment gpt-x --default gpt-x
+legion account add codex <id> --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment gpt-x --default gpt-x
 ```
 
 Add writes the provider entry and the account's `config.toml`. It sets `model`, `model_provider = "legion-foundry"`, `/openai/v1` as the endpoint path, and `wire_api = "responses"`. The auth command uses the full `az` path and the cognitive-services token resource, with `refresh_interval_ms = 1800000`. Other config keys remain. Repeating the same id, tool, provider, and endpoint prints `skip: account <id> (already done)`.

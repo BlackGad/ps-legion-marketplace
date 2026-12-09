@@ -6,12 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from legion.core import _settings_io
-from legion.core._home import (
-    full_path,
-    home_path,
-    resolve_directory,
-    same_path,
-)
+from legion.core._home import full_path, home_path
 from legion.core._settings_models import (
     Agent,
     ResolvedWorker,
@@ -51,11 +46,6 @@ def find_command(name: str) -> Optional[Path]:
 
 def stock_command(tool: ToolDescriptor) -> Optional[Path]:
     return find_command(tool.command)
-
-
-def is_stock(command: Path, tool: ToolDescriptor) -> bool:
-    stock = stock_command(tool)
-    return stock is not None and same_path(resolve_directory(command), resolve_directory(stock))
 
 
 def registered_command(path: str, home: Path) -> Optional[Path]:

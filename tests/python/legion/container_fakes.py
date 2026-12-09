@@ -13,6 +13,8 @@ from launcher_fakes import only_on_path
 FAKE_DOCKER = Path(__file__).with_name("docker_fake.py")
 SAFE_IMAGE = {
     "Id": "sha256:" + "cd" * 32,
+    "Os": "linux",
+    "Architecture": "amd64",
     "Config": {"User": "member", "WorkingDir": "/work", "Volumes": None, "Healthcheck": {"Test": ["NONE"]}, "Labels": {"devcontainer.metadata": json.dumps([{"remoteUser": "member"}])}},
 }
 
@@ -32,6 +34,7 @@ class Containers:
     def __init__(self, folder: Path) -> None:
         self.state = folder / "state"
         self.state.mkdir(parents=True)
+        (self.state / "images").mkdir()
         self.bin = folder / "bin"
         self.bin.mkdir()
         (self.state / "image.json").write_text(json.dumps(SAFE_IMAGE), encoding="utf-8")
@@ -47,7 +50,11 @@ class Containers:
 
     def set_image(self, **config: object) -> None:
         image = {**SAFE_IMAGE, "Config": {**SAFE_IMAGE["Config"], **config}}
-        (self.state / "image.json").write_text(json.dumps(image), encoding="utf-8")
+        data = json.dumps(image)
+        (self.state / "image.json").write_text(data, encoding="utf-8")
+        built = self.state / "images" / str(image["Id"]).replace(":", "-")
+        if built.is_file():
+            built.write_text(data, encoding="utf-8")
 
     def set_endpoint(self, endpoint: str) -> None:
         (self.state / "endpoint").write_text(endpoint, encoding="utf-8")

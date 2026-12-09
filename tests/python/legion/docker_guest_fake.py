@@ -15,6 +15,13 @@ from uuid import UUID
 
 from legion.core._exchange_archive import INPUT_LAUNCH, INPUT_PACK, unpack_input
 from legion.core._run import hidden_creation_flags
+from legion.core._runtime_grants import (
+    RUNTIME_GRANT_LIMIT,
+    START_GRANTS_REFUSED,
+    SUPERVISOR_GRANTS,
+    ContainerEnvironmentError,
+    decode_runtime_grants,
+)
 from legion.services.runs._named_run import (
     Launch,
     MemberCommand,
@@ -90,6 +97,9 @@ def member(id: str, token: str, tool: str, *words: str) -> None:
         "inbox_exists": inbox.is_dir(),
         "inbox_files": {file.name: file.read_bytes().hex() for file in inbox.iterdir()} if inbox_env else {},
     }
+    if (state / "measure-grants").exists():
+        assert SUPERVISOR_GRANTS not in os.environ
+        details["grants"] = {name: hashlib.sha256(value.encode("utf-8")).hexdigest() for name, value in os.environ.items() if name.startswith("FIXTURE_GRANT_")}
     (state / f"{id}.member.json").write_text(json.dumps(details), encoding="utf-8")
     (state / "member.json").write_text(json.dumps(details), encoding="utf-8")
     invalid = state / "invalid-session"
@@ -116,10 +126,6 @@ def member(id: str, token: str, tool: str, *words: str) -> None:
         reading = {"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": 12, "window_minutes": 300}}}}
         (sessions / f"rollout-0-{session}.jsonl").write_text(json.dumps(metadata) + "\n" + json.dumps(reading) + "\n", encoding="utf-8")
     if not (state / "no-commit").exists():
-        proposal = state / "Dockerfile.legion"
-        if proposal.is_file():
-            (repo / proposal.name).write_bytes(proposal.read_bytes())
-            git(repo, "add", "--", proposal.name)
         if (state / "review-writes").exists():
             (repo / "review-commit.txt").touch()
             git(repo, "add", "review-commit.txt")
@@ -192,6 +198,7 @@ def helper() -> None:
     record = json.loads((state / f"{id}.container").read_text(encoding="utf-8"))
     assert record["State"]["Running"]
     user = value("--user")
+    assert not any(name.startswith("FIXTURE_GRANT_") for name in os.environ)
     if action == "stage-inputs":
         assert user == "root"
         assert not options
@@ -210,7 +217,20 @@ def helper() -> None:
         if (state / "forge-seal").is_file():
             forge(root, id)
             return
-        run.start(lambda: ([sys.executable, __file__, "supervise", id, token, *options], os.environ.copy()))
+        env = os.environ.copy()
+        payload = sys.stdin.buffer.read(RUNTIME_GRANT_LIMIT + 1) if "--interactive" in args else None
+        if payload is not None:
+            try:
+                decode_runtime_grants(payload)
+            except ContainerEnvironmentError:
+                sys.stdout.buffer.write(START_GRANTS_REFUSED)
+                return
+            env[SUPERVISOR_GRANTS] = payload.decode("utf-8")
+        run.start(lambda: ([sys.executable, __file__, "supervise", id, token, *options], env))
+        if payload is not None and (state / "lose-start-reply").exists():
+            sys.stderr.buffer.write(payload)
+            raise SystemExit(1)
+        sys.stdout.buffer.write(b"started\n")
     elif action == "state":
         print(run.state())
     elif action == "stop":
@@ -222,8 +242,11 @@ def helper() -> None:
 
 
 def supervise(id: str, token: str, tool: str) -> None:
+    payload = os.environ.pop(SUPERVISOR_GRANTS, None)
+    grants = decode_runtime_grants(payload.encode("utf-8")) if payload is not None else {}
+
     def prepare(launch: Launch) -> MemberCommand:
-        return MemberCommand(tool, [sys.executable, __file__, "member", id, token, tool, *launch.args], os.environ.copy())
+        return MemberCommand(tool, [sys.executable, __file__, "member", id, token, tool, *launch.args], os.environ.copy() | grants)
 
     named(id, token).supervise(prepare)
 

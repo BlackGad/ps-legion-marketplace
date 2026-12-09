@@ -108,7 +108,8 @@ def test_status_shows_remote_accounts_with_their_worker(parity_home: tuple[Path,
 
 
 @pytest.mark.parametrize("ready", [False, True])
-def test_status_reports_container_login_without_inspecting_host_plugins_or_channel_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ready: bool) -> None:
+@pytest.mark.parametrize("selector", ["container", "container:analysis"])
+def test_status_reports_container_login_without_inspecting_host_plugins_or_channel_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ready: bool, selector: str) -> None:
     home = tmp_path / "home"
     folder = home / ".legion/agents/claude-box"
     folder.mkdir(parents=True)
@@ -120,7 +121,7 @@ def test_status_reports_container_login_without_inspecting_host_plugins_or_chann
     write(folder / state.folder / state.token_file, "fixture")
     write(
         home / ".legion/configuration/personalisation.json",
-        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(folder)}], "channels": []}),
+        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-box", "tool": "claude", "worker": selector, "configDir": str(folder)}], "channels": []}),
     )
     monkeypatch.setenv("PATH", str(tmp_path))
     report = status(tmp_path, home)
@@ -331,7 +332,7 @@ def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkey
     home = tmp_path / "home"
     assert run(["--home", str(home), "status"]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        f'No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion add <tool> to add an account.',
+        f'No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion account add <tool> to add an account.',
         "guardians: none",
         "knowledge: off (not asked)",
         "repo none",
@@ -372,7 +373,7 @@ def test_status_explains_removed_guest_without_echoing_account_values(tmp_path: 
     assert run(["--home", str(home), "status"]) == 0
     output = capsys.readouterr()
     assert "Remove guest from local account records in personalisation.json." in output.out
-    assert "re-add it with --worker container" in output.out
+    assert "re-add it with --container default" in output.out
     assert "sentinel" not in output.out + output.err
     assert "legion setup" not in output.out
 

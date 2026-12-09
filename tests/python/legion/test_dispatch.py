@@ -1483,7 +1483,7 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         ("identity", "now reaches a different machine or login"),
         ("identity-after-hello", "now reaches a different machine or login"),
         ("root", "invalid hello reply"),
-        ("absent", "account codex-one on build-box is not ready; run legion add codex --id codex-one --worker build-box."),
+        ("absent", "account codex-one on build-box is not ready; run legion account add codex codex-one --remote build-box."),
         ("mismatch", "account codex-one on build-box is not ready"),
         ("wrong-tool", "account codex-one on build-box is not ready"),
         ("dirty", "needs a clean Git worktree"),

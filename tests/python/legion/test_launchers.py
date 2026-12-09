@@ -55,8 +55,6 @@ def test_target_needs_the_owner_when_the_command_is_not_a_file(home: Path, tmp_p
 
 def test_target_is_the_stock_command_without_a_command(home: Path, stock: Path) -> None:
     assert _launchers.target(agent("codex-a", home / "a"), codex(), home) == stock
-    assert _launchers.is_stock(stock, codex())
-    assert not _launchers.is_stock(stock.parent / "other", codex())
 
 
 # shutil.which spells the extension as PATHEXT does (codex.CMD); the file is codex.cmd.
