@@ -678,18 +678,24 @@ def test_dispatch_reuses_signin_image_across_processes(dispatch: DispatchBench, 
         assert _container.container_signin(dispatch.home, first.id) == 0
     (signin,) = [call for call in containers.calls() if "--tty" in call]
     image = next(word for word in signin if word.startswith("sha256:"))
-    (dispatch.repo / "Dockerfile.legion").write_text("unapproved", encoding="utf-8")
+    retired_source = dispatch.repo / "Dockerfile.legion"
+    retired_source.write_text("unapproved", encoding="utf-8")
+    retired_lock = settings.parent / "toolchains" / "old.json"
+    retired_lock.parent.mkdir()
+    retired_lock.write_text("unreadable as JSON", encoding="utf-8")
     (containers.state / "fail-build").touch()
     dispatch.start("boxed", account=second.id)
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
     assert dict(journal_rows(dispatch))["boxed"]["image"] == image
+    assert retired_source.read_text(encoding="utf-8") == "unapproved"
+    assert list(retired_lock.parent.iterdir()) == [retired_lock]
+    assert retired_lock.read_text(encoding="utf-8") == "unreadable as JSON"
     assert len(containers.builds()) == 3
     assert sum(call[-1:] == ["--version"] and "run" in call for call in containers.calls()) == 1
 
 
 def test_standard_dispatch_makes_no_docker_call_and_records_standard(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
     containers.on_path(monkeypatch)
-    (dispatch.repo / "Dockerfile.legion").write_text("unapproved", encoding="utf-8")
     dispatch.start("plain")
     assert dispatch.wait("plain").returncode == 0
     assert containers.calls() == []
@@ -1560,14 +1566,18 @@ def test_contained_inspection_mismatch_removes_the_owned_container_without_exec(
     assert list(containers.state.glob("*.container")) == []
 
 
-def test_contained_checks_the_guest_tool_without_running_it(dispatch: DispatchBench, containers: Containers) -> None:
+@pytest.mark.parametrize("missing_tool", ["claude", "codex"])
+def test_contained_checks_only_the_selected_guest_tool(dispatch: DispatchBench, containers: Containers, missing_tool: str) -> None:
     configure_guest(dispatch)
-    (containers.state / "missing-guest-tool").touch()
+    (containers.state / "missing-guest-tool").write_text(f"/usr/local/bin/{missing_tool}", encoding="utf-8")
     dispatch.start("boxed", account="claude-g")
     result = dispatch.wait("boxed", CONTAINED_WAIT)
-    assert result.returncode == 1, result.stdout
-    assert "cannot run claude" in result.stdout
-    assert not (containers.state / "member-entered").exists()
+    if missing_tool == "claude":
+        assert result.returncode == 1, result.stdout
+        assert "cannot run claude" in result.stdout
+        assert not (containers.state / "member-entered").exists()
+    else:
+        assert result.returncode == 0, result.stdout
     assert list(containers.state.glob("*.container")) == []
 
 

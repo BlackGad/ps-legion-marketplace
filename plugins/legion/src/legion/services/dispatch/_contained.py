@@ -39,41 +39,6 @@ _LABEL = "io.legion.container."
 _BUILD_CONTRACT = "legion-container-v1"
 # A build must not see the owner's proxy settings, which can carry credentials.
 PROXY_ARGS = [f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")]
-# A recipe is a digest-pinned FROM line and an optional POSIX shell script, for the stock toolchain and a repository alike.
-RECIPE = "Dockerfile.legion"
-_NAME = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
-_REGISTRY = r"(?:[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?"
-_TAG = r":[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"
-_FROM = re.compile(rf"FROM ((?:{_REGISTRY}/)?(?:{_NAME}/)*{_NAME}(?:{_TAG})?@sha256:[0-9a-f]{{64}})")
-# Control characters other than tab, CR and LF, and the characters that reorder text, can hide recipe lines.
-_HIDING = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
-
-
-@dataclass(frozen=True)
-class ToolchainRecipe:
-    blob: bytes
-    base_image: str
-    script: str
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(self.blob).hexdigest()
-
-
-def parse_recipe(blob: bytes) -> ToolchainRecipe:
-    try:
-        text = blob.decode("utf-8").replace("\r\n", "\n")
-    except UnicodeDecodeError:
-        raise SecurityError(f"Save {RECIPE} as UTF-8.") from None
-    if "\r" in text:
-        raise SecurityError(f"Use LF or CRLF text in {RECIPE}.")
-    if _HIDING.search(text):
-        raise SecurityError(f"Remove control and text direction characters from {RECIPE}.")
-    first, _, script = text.partition("\n")
-    match = _FROM.fullmatch(first)
-    if match is None:
-        raise SecurityError(f"Start {RECIPE} with FROM <image>@sha256:<64 lowercase hex digits>.")
-    return ToolchainRecipe(blob, match[1], script)
 
 
 @dataclass(frozen=True)
@@ -121,7 +86,7 @@ def definition_issues(folder: Path) -> list[str]:
         return [f"the Legion container definition cannot be read: {error}"]
     issues = definition_profile_issues(config)
     first = next((line for line in base.splitlines() if line and not line.startswith("#")), "")
-    if not _FROM.fullmatch(first):
+    if not first.startswith("FROM ") or not container_environments._IMAGE_REFERENCE.fullmatch(first.removeprefix("FROM ")):
         issues.append("the packaged base must start from a digest-pinned image")
     return issues
 
@@ -257,18 +222,12 @@ def _inputs_digest(files: dict[str, bytes]) -> str:
     return _fingerprint(_BUILD_CONTRACT, *(field for name, data in sorted(files.items()) for field in (name, data)))
 
 
-def _base_files(definition: Path, recipe: ToolchainRecipe | None = None) -> dict[str, bytes]:
-    if recipe is None:
-        return {"Dockerfile": (definition / "Dockerfile.base").read_bytes()}
-    dockerfile = f'FROM {recipe.base_image}\nUSER root\nWORKDIR /\nSHELL ["/bin/sh", "-c"]\n'
-    if not recipe.script:
-        return {"Dockerfile": dockerfile.encode("utf-8")}
-    dockerfile += "COPY toolchain.sh /tmp/toolchain.sh\nRUN /bin/sh -e /tmp/toolchain.sh && rm /tmp/toolchain.sh\n"
-    return {"Dockerfile": dockerfile.encode("utf-8"), "toolchain.sh": recipe.script.encode("utf-8")}
+def _default_base_files(definition: Path) -> dict[str, bytes]:
+    return {"Dockerfile": (definition / "Dockerfile.base").read_bytes()}
 
 
 def base_definition_hash(definition: Path) -> str:
-    return _inputs_digest(_base_files(definition))
+    return _inputs_digest(_default_base_files(definition))
 
 
 def _labels(image: dict[str, object]) -> dict[str, str]:
@@ -317,11 +276,11 @@ class _Selection:
         }
 
 
-def _selection(owner: str, engine: _container_base.BaseEngine, tool: str, fixed: dict[str, bytes], installer: bytes, definition: Path, base: str, base_id: str | None, lineage: str) -> _Selection:
+def _selection(owner: str, engine: _container_base.BaseEngine, tool: str, fixed: dict[str, bytes], installer: bytes, definition: Path, base: str, base_id: str | None) -> _Selection:
     version = host_tool_version(tool)
     packaged = _inputs_digest({**fixed, "tool/Dockerfile": installer, "devcontainer.json": (definition / "devcontainer.json").read_bytes()})
     selection = _fingerprint(engine.platform, tool, packaged, base, version or "")
-    family = _fingerprint(engine.platform, tool, lineage)
+    family = _fingerprint(engine.platform, tool, base_id or "default")
     return _Selection(tool, version, base_id, {"owner": owner, "kind": "final", "tool": tool, "platform": engine.platform, "selection": selection}, family)
 
 
@@ -347,7 +306,7 @@ def _current_image(engine: _container_base.BaseEngine, selected: _Selection) -> 
 
 
 def current_image_id(home: Path, engine: _container_base.BaseEngine, tool: str, base: str, *, base_id: str | None, record: container_environments.LockRecord | None) -> str | None:
-    selected = _selection(container_environments.repository_key(home), engine, tool, _fixed_files(DEFINITION), tool_dockerfile(tool).read_bytes(), DEFINITION, base, base_id, base_id or "default")
+    selected = _selection(container_environments.repository_key(home), engine, tool, _fixed_files(DEFINITION), tool_dockerfile(tool).read_bytes(), DEFINITION, base, base_id)
     image = _current_image(engine, selected)
     if image is None:
         return None
@@ -523,7 +482,6 @@ def preflight(
     *,
     home: Path,
     tool: str,
-    recipe: ToolchainRecipe | None = None,
     name: str | None = None,
     repo: Path | None = None,
     worktree: Path | None = None,
@@ -552,12 +510,12 @@ def preflight(
     assert engine is not None
     runtime_secrets = record.runtime_secrets if record else ()
     base_id = record.base_image_id if record else None
-    base_files = {} if record else _base_files(definition, recipe)
+    base_files = {} if record else _default_base_files(definition)
     base = base_id or _inputs_digest(base_files)
     installer = tool_dockerfile(tool).read_bytes()
     fixed = _fixed_files(definition)
     owner = container_environments.repository_key(home)
-    selected = _selection(owner, engine, tool, fixed, installer, definition, base, base_id, base_id or (recipe.digest if recipe else "default"))
+    selected = _selection(owner, engine, tool, fixed, installer, definition, base, base_id)
     image = _current_image(engine, selected)
     if image is None:
         guard = _home.run_folder(home) / f"container-build-{_fingerprint(engine.id).removeprefix('sha256:')}.lock"

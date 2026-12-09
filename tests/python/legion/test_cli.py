@@ -184,6 +184,7 @@ def test_container_info_projects_current_images_without_writing(tmp_path: Path, 
         ["account", "remove", "--id", "codex-a"],
         ["account", "rename", "--id", "codex-a", "--new-id", "codex-b"],
         ["remote", "update", "remote-a"],
+        ["lock-toolchain", "--help"],
         ["container", "lock"],
     ],
 )

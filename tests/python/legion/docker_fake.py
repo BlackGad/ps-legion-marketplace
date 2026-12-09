@@ -197,15 +197,12 @@ elif args[:1] == ["build"]:
             "dockerfile": files[value("--file")].decode("utf-8"),
             "files": sorted(files),
             "secret_names": sorted(name for name in os.environ if name.endswith("_TOKEN")),
-            "script": files["toolchain.sh"].decode("utf-8") if "toolchain.sh" in files else None,
         }
     else:
         context_path = Path(args[-1])
-        script = context_path / "toolchain.sh"
         capture = {
             "dockerfile": Path(value("--file")).read_text(encoding="utf-8"),
             "files": sorted(path.relative_to(context_path).as_posix() for path in context_path.rglob("*") if path.is_file()),
-            "script": script.read_bytes().decode("utf-8") if script.is_file() else None,
         }
     builds_file = state / "build.json"
     builds = json.loads(builds_file.read_text(encoding="utf-8")) if builds_file.exists() else []
@@ -305,7 +302,8 @@ elif args[:1] == ["rm"]:
     if (state / args[-1][:8]).is_dir():
         shutil.rmtree(state / args[-1][:8], onexc=remove_readonly)
 elif args[:1] == ["exec"] and "/bin/sh" in args:
-    raise SystemExit(1 if (state / "missing-guest-tool").exists() else 0)
+    missing = state / "missing-guest-tool"
+    raise SystemExit(1 if missing.is_file() and missing.read_text(encoding="utf-8") in args else 0)
 elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args and "probe" in args:
     from limits_fake_cli import metadata
 

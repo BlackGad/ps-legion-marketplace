@@ -501,21 +501,6 @@ def cancel_container_start(home: Path, id: str) -> None:
         connection.execute("UPDATE dispatches SET launch = json_set(launch, '$.container_abort', 1) WHERE id = ?", (id,))
 
 
-def verified_image(home: Path, tag: str, endpoint: str, engine: str) -> str | None:
-    # Admission records the inspected image before the runner starts. Container cleanup leaves that evidence intact.
-    with _transaction(home, create=False) as connection:
-        if connection is None:
-            return None
-        row = connection.execute(
-            "SELECT json_extract(launch, '$.image') AS image FROM dispatches"
-            " WHERE json_extract(launch, '$.tag') = ?"
-            " AND json_extract(launch, '$.endpoint') = ? AND json_extract(launch, '$.engine') = ?"
-            " ORDER BY requested_at DESC LIMIT 1",
-            (tag, endpoint, engine),
-        ).fetchone()
-    return row["image"] if row is not None and isinstance(row["image"], str) else None
-
-
 def _remove_container(home: Path, id: str, owner: Owner) -> None:
     with owner.lock(home):
         remove_owned_container(home, id, owner)

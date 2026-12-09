@@ -1,26 +1,26 @@
 # Opt-in Linux Docker qualification. See the playground README.
 import json
-import os
+import shlex
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
-from uuid import uuid4
 
 import pytest
-from dispatch_fakes import reserve
 from play import docker, docker_mode
 from test_contained import configure_guest
-from test_dispatch import SESSION, DispatchBench, git
-from test_toolchains import commit_recipe
+from test_dispatch import DispatchBench, git
 
-from legion.services.dispatch import Request, _contained, _journal, start, wait
-from legion.services.dispatch.toolchains import approved_toolchain, lock_toolchain
+from legion.services.dispatch import _contained, _journal, wait
 
 pytest_plugins = ("test_dispatch",)
 
 MEMBER = """#!/bin/sh
 set -eu
+if [ "${1:-}" = --version ]; then
+    printf 'codex-cli %s\n' "$(cat /opt/legion-tool/version)"
+    exit 0
+fi
 if [ "${1:-}" = app-server ]; then exit 1; fi
 test "$(id -u)" = 1000
 test "$(stat -c %a "$HOME" "$TMPDIR")" = "$(printf '700\n700')"
@@ -48,58 +48,39 @@ sleep 10 </dev/null >/dev/null 2>&1 &
 """
 
 
-def fixture_image(context: Path, base: str, tag: str) -> str:
-    docker("image", "inspect", base)
-    context.mkdir()
-    (context / "member").write_bytes(MEMBER.encode())
-    (context / "Dockerfile").write_text(
-        "ARG BASE\nFROM ${BASE}\nUSER root\n"
-        "COPY --chmod=755 member /opt/legion/fixture-member\n"
-        "RUN ln -sf /opt/legion/fixture-member /usr/local/bin/codex\n"
-        f"LABEL org.legion.playground.fixture={tag}\nUSER member\n",
+def fixture_installer(path: Path) -> Path:
+    # The installer context contains only its Dockerfile. Embed the fake tool in a RUN instruction.
+    install = (
+        "mkdir -p /opt/legion-tool && printf '%s\\n' codex > /opt/legion-tool/name "
+        "&& printf '%s\\n' 1.0.0 > /opt/legion-tool/version "
+        f"&& printf '%s' {shlex.quote(MEMBER)} > /usr/local/bin/codex && chmod 755 /usr/local/bin/codex"
+    )
+    path.write_text(
+        "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nUSER root\n" + f"RUN {json.dumps(['/bin/sh', '-ec', install])}\n",
         encoding="utf-8",
     )
-    docker("build", "--network=none", "--build-arg", f"BASE={base}", "--tag", tag, str(context))
-    return docker("image", "inspect", "--format", "{{.Id}}", tag)
+    return path
 
 
-def test_real_linux_fresh_containers(dispatch: DispatchBench, tmp_path: Path) -> None:
+def test_real_linux_fresh_containers(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     if shutil.which("docker") is None or docker_mode() != "linux":
         pytest.skip("requires a reachable Linux Docker engine")
     if shutil.which("devcontainer") is None:
         pytest.skip("requires the installed Dev Container CLI")
-    if not (base := os.environ.get("LEGION_PLAY_MEMBER_IMAGE")):
-        pytest.skip("set LEGION_PLAY_MEMBER_IMAGE to the local stock member image built from this checkout")
     agent = configure_guest(dispatch, tool="codex")
     attachment = tmp_path / "input.txt"
     attachment.write_text("read-only input\n", encoding="utf-8")
-    nonce = uuid4().hex
-    tag = f"legion-playground:contained-{nonce}"
-    # The disposable repo's unique recipe gives the fixture an admission tag
-    # without replacing the stock tag that other dispatches may be using.
-    stock = (_contained.DEFINITION / _contained.RECIPE).read_bytes()
-    commit_recipe(dispatch.repo, stock + f"\n# Playground fixture {nonce}\n".encode())
-    lock_toolchain(dispatch.repo, dispatch.home)
-    recipe = approved_toolchain(dispatch.repo, dispatch.home, dispatch.worktree)
-    assert recipe is not None
-    image = fixture_image(tmp_path / "image", base, tag)
-    tags = [tag]
-
-    def record_fixture(expected_tag: str, endpoint: str, engine: str) -> str:
-        docker("--host", endpoint, "image", "tag", image, expected_tag)
-        tags.append(expected_tag)
-        assert reserve(dispatch.home, "fixture-image", claim_seconds=0, launch={"tag": expected_tag, "endpoint": endpoint, "engine": engine, "image": image})
-        return image
+    installer = fixture_installer(tmp_path / "Dockerfile")
+    monkeypatch.setattr(_contained, "tool_dockerfile", lambda _tool: installer)
+    monkeypatch.setattr(_contained, "host_tool_version", lambda _tool: None)
+    image = _contained.preflight(home=dispatch.home, tool=agent.tool).image
 
     try:
-        selected = _contained.preflight(recipe=recipe, previous=record_fixture)
-        assert selected.image == image
         containers = []
         since = datetime.now(UTC).isoformat()
         for phase in ("first", "second"):
-            args = dispatch.arguments(phase, account=agent.id, attachments=[attachment] if phase == "first" else [])
             started = monotonic()
-            start(dispatch.home, Request.model_validate(args), codex_thread=SESSION)
+            dispatch.admit(phase, account=agent.id, attachments=[attachment] if phase == "first" else [])
             result = wait(dispatch.home, phase, timeout=180)
             elapsed = monotonic() - started
             assert result.code == 0, result.lines
@@ -123,4 +104,4 @@ def test_real_linux_fresh_containers(dispatch: DispatchBench, tmp_path: Path) ->
     finally:
         for owned in docker("ps", "--all", "--quiet", "--filter", f"ancestor={image}").splitlines():
             docker("rm", "--force", owned)
-        docker("image", "rm", *tags)
+        docker("image", "rm", image)

@@ -17,10 +17,6 @@ def settings_path(home: Path) -> Path:
     return home / ".legion" / "configuration" / "personalisation.json"
 
 
-def toolchain_locks(home: Path) -> Path:
-    return settings_path(home).parent / "toolchains"
-
-
 def container_locks(home: Path) -> Path:
     return settings_path(home).parent / "containers"
 

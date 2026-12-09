@@ -323,6 +323,7 @@ def test_import_requires_a_bounded_regular_bundle(tmp_path: Path, kind: str) -> 
     ("path", "mode", "refusal"),
     [
         (".legion/configuration/example.txt", "100644", "result changes a Legion path"),
+        (".legion/containers/analysis/Dockerfile", "100644", "result changes a Legion path"),
         (".LEGION ./settings.json", "000000", "result changes a Legion path"),
         ("LEGION~1/configuration/example.txt", "100644", "result changes a path with a short name"),
         ("nested/SHORT~2.txt", "100644", "result changes a path with a short name"),

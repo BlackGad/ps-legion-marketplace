@@ -74,7 +74,7 @@
           "$ref": "#/$defs/Provider"
         },
         "worker": {
-          "description": "Omit for local, use container or container:<name>, or name an enrolled SSH worker. Qualify reserved SSH aliases with ssh:.",
+          "description": "Omit for local. Use container for the default, container:<name> for a repository environment, or an enrolled SSH alias. Qualify reserved SSH aliases with ssh:.",
           "pattern": "^(ssh:|container:)?[a-z][a-z0-9-]*$",
           "type": "string"
         }
