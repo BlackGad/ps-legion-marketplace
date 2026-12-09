@@ -493,7 +493,6 @@ def _reserve_and_spawn(
                 raise _RefusalError(f"cannot resume {request.resume}; the Contained placement changed")
         launch.update(
             image=container.image,
-            tag=container.tag,
             container_owner=uuid4().hex,
             placement_directories=directories,
             docker=str(container.docker),

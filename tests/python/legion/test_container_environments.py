@@ -229,6 +229,36 @@ def test_failed_relock_preserves_approval(owner_lock: OwnerLock, monkeypatch: py
     assert path.read_bytes() == previous
 
 
+@pytest.mark.parametrize("unreadable", [False, True], ids=["malformed", "read-error"])
+def test_relock_only_replaces_malformed_approval(owner_lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, unreadable: bool) -> None:
+    checkout, home, docker, lock = owner_lock
+    assert lock()[0] == 0
+    path = lock_path(home, checkout, NAME)
+    calls = docker.calls()
+    if unreadable:
+        previous = path.read_bytes()
+        read_bytes = Path.read_bytes
+
+        def read_with_failure(candidate: Path) -> bytes:
+            if candidate == path:
+                raise PermissionError
+            return read_bytes(candidate)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "read_bytes", read_with_failure)
+            status, out, err = lock()
+        assert (status, out, err.splitlines()[-1]) == (1, "", "Could not read the lock for analysis.")
+        assert docker.calls() == calls
+        assert path.read_bytes() == previous
+    else:
+        path.write_bytes(b"{")
+        status, out, err = lock()
+        assert status == 0, err
+        assert out.startswith("Locked analysis:")
+        assert load_lock(home, checkout, NAME) is not None
+        assert len(docker.builds()) == 2
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     path = tmp_path / "repo"

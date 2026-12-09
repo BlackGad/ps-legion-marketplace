@@ -520,12 +520,14 @@ def lock_environment(home: Path, folder: Path, name: str, *, build_secrets: Iter
         raise ContainerEnvironmentError(f"Run legion container lock {name} in an interactive owner terminal.")
 
     repo = _host_checkout(folder, name)
-    lock_path(home, repo, name)
+    path = lock_path(home, repo, name)
     try:
-        previous = load_lock(home, repo, name)
-    except ContainerEnvironmentError:
+        previous = _read_lock(path)
+    except (ValueError, RecursionError):
         # A fresh approval may replace a corrupt record at a safe location.
         previous = None
+    except OSError:
+        raise ContainerEnvironmentError(f"Could not read the lock for {name}.") from None
     canonical = canonical_grants(build_secrets, runtime_secrets, source_kind="dockerfile")
     progress(f"Checking Docker for {name}…")
     engine = BaseEngine()

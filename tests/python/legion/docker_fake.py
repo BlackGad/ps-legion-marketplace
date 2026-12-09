@@ -135,10 +135,6 @@ elif (state / "offline").exists():
 elif args[:2] == ["context", "inspect"]:
     print((state / "endpoint").read_text(encoding="utf-8") if (state / "endpoint").exists() else "unix:///var/run/docker.sock")
 elif args[:1] == ["info"]:
-    change = state / "change-recipe"
-    if change.is_file():
-        Path(change.read_text(encoding="utf-8")).write_bytes(b"changed after admission\n")
-        change.unlink()
     engine = "replacement-engine" if (state / "engine-replaced").exists() else "fixture-engine"
     if ".OSType" in value("--format"):
         mode = state / "engine-os"

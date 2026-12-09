@@ -239,7 +239,6 @@ def test_preflight_builds_and_reports_the_built_image_id_and_endpoint(containers
     home = tmp_path / "home"
     first = _contained.preflight(home=home, tool="codex")
     assert first.image.startswith("sha256:")
-    assert first.tag.startswith("legion-member:")
     assert first.endpoint == "unix:///var/run/docker.sock"
     assert len(containers.builds()) == 3
     assert all("--iidfile" in build for build in containers.builds())
@@ -433,12 +432,12 @@ def test_tampered_definition_stops_preflight_before_any_docker_call(tmp_path: Pa
 
 
 @pytest.mark.usefixtures("containers")
-def test_changed_definition_builds_a_new_tag(tmp_path: Path) -> None:
+def test_changed_definition_builds_a_new_image(tmp_path: Path) -> None:
     first = _contained.preflight(home=tmp_path / "home", tool="codex")
     folder = copy_definition(tmp_path)
     dockerfile = folder / "Dockerfile"
     dockerfile.write_text(dockerfile.read_text(encoding="utf-8") + "\nENV EXTRA=1\n", encoding="utf-8")
-    assert _contained.preflight(folder, home=tmp_path / "home", tool="codex").tag != first.tag
+    assert _contained.preflight(folder, home=tmp_path / "home", tool="codex").image != first.image
 
 
 def fake_image_path(docker: Containers, image: str) -> Path:
@@ -689,13 +688,14 @@ def test_named_admission_refuses_without_build_or_reservation(dispatch: Dispatch
         assert containers.calls() == calls
 
 
-@pytest.mark.parametrize("problem", ["account changed", "image lost", "retagged"])
+@pytest.mark.parametrize("problem", ["account changed", "image lost", "retagged", "retagged legacy row"])
 def test_named_runner_keeps_its_admitted_binding(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch, problem: str) -> None:
     account = configure_guest(dispatch, worker="container:analysis")
     lock_analysis(dispatch, monkeypatch)
     dispatch.start("boxed", server=dispatch.fake_server("spawner", f"started {os.getpid()}"), account=account.id)
     recorded = dict(journal_rows(dispatch))["boxed"]
     assert recorded["worker"] == "container:analysis"
+    assert "tag" not in recorded
     remove = CliRunner().invoke(main, ["--home", str(dispatch.home), "account", "remove", account.id])
     assert remove.exit_code == 1
     assert f"account {account.id} has container runs to settle: boxed." in remove.output
@@ -708,8 +708,15 @@ def test_named_runner_keeps_its_admitted_binding(dispatch: DispatchBench, contai
     else:
         lock = container_environments.load_lock(dispatch.home, dispatch.repo, "analysis")
         assert lock is not None
-        tag = _contained.docker_command(Path(str(recorded["docker"])), str(recorded["endpoint"]), "image", "tag", lock.base_image_id, str(recorded["tag"]))
-        assert _contained.run(tag).exit_code == 0
+        image = fake_image_path(containers, str(recorded["image"]))
+        (handle,) = json.loads(image.read_bytes())["RepoTags"]
+        command = _contained.docker_command(Path(str(recorded["docker"])), str(recorded["endpoint"]), "image", "tag", lock.base_image_id, handle)
+        assert _contained.run(command).exit_code == 0
+        assert handle not in json.loads(image.read_bytes())["RepoTags"]
+        assert handle in json.loads(fake_image_path(containers, lock.base_image_id).read_bytes())["RepoTags"]
+        if problem == "retagged legacy row":
+            with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
+                db.execute("UPDATE dispatches SET launch = json_set(launch, '$.tag', ?) WHERE id = ?", ("legion-member:legacy", "boxed"))
         reason = None
     subprocess.run(dispatch.cli("_dispatch-run", "boxed"), capture_output=True, check=False, timeout=120)
     result = dispatch.wait("boxed", CONTAINED_WAIT)
@@ -1498,7 +1505,6 @@ def test_contained_changed_legion_layer_rebuilds_the_image(dispatch: DispatchBen
     assert dispatch.wait("second", CONTAINED_WAIT).returncode == 0
     launches = dict(journal_rows(dispatch))
     assert launches["first"]["image"] != launches["second"]["image"]
-    assert launches["first"]["tag"] != launches["second"]["tag"]
     assert len(containers.builds()) == 5
 
 

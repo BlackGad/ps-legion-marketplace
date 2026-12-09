@@ -44,8 +44,7 @@ PROXY_ARGS = [f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for n
 class Container:
     docker: Path
     devcontainer: Path
-    tag: str
-    # The immutable ID of the image built and checked in this preflight; launch by this ID, not by the tag.
+    # The immutable ID checked in this preflight and used at launch.
     image: str
     endpoint: str
     engine: str
@@ -540,12 +539,8 @@ def preflight(
                     _bind(engine, owner, image_id, "Could not bind the verified Legion member image on this engine.")
                     _collect(engine, selected, image_id, progress)
                     progress(f"Prepared {tool} {_labels(image)['version']} ({image['Id']}).")
-                    return Container(engine.docker, devcontainer, _selection_tag(selected), str(image["Id"]), engine.endpoint, engine.id, runtime_secrets)
+                    return Container(engine.docker, devcontainer, image_id, engine.endpoint, engine.id, runtime_secrets)
         except Timeout:
             raise SecurityError("Container image preparation is busy; try again.") from None
     container_environments.check_final_env(image, record, progress)
-    return Container(engine.docker, devcontainer, _selection_tag(selected), str(image["Id"]), engine.endpoint, engine.id, runtime_secrets)
-
-
-def _selection_tag(selected: _Selection) -> str:
-    return f"legion-member:{selected.filters['selection'].removeprefix('sha256:')}"
+    return Container(engine.docker, devcontainer, str(image["Id"]), engine.endpoint, engine.id, runtime_secrets)
