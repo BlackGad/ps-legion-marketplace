@@ -11,6 +11,8 @@ The Windows and POSIX bootstraps select `legion install`, `legion update` or `le
 - On macOS and Linux: `sh`, `curl` and `tar`.
 - At least one of: Claude Code, Codex CLI, Copilot CLI.
 
+To run members in [local containers](#member-placement), the host also needs a working Docker engine and the Dev Container CLI.
+
 ## Install
 
 The install one-liners are in the [README](../README.md#quick-start). The bootstrap uses the release track by default. Use `-Ref main` or `--main` to follow main. Install can skip an older enabled plugin, so run an update to refresh it.
@@ -87,7 +89,7 @@ After a successful add, the last line tells you how to sign in. If the add fails
 
 For a local account, Legion installs the stock tool if it is missing and prepares the profile under `~/.legion/agents/<id>` with Legion and, if enabled, the knowledge plugin. Run the printed command once to sign in. You can then start the overseer with `legion --account <id>` or `legion pick`. Local accounts also support Foundry and registered custom programs. You can add an account while an overseer session is running. For repairs to the command, PATH or the whole home, run setup or update explicitly.
 
-To use a Claude Code or Codex subscription in Legion's packaged container, add the account with `--container default`. The plan shows which Docker, Dev Container CLI or Node.js prerequisites are missing and gives the applicable commands. If an install needs elevation, a permission change or a restart, complete the steps the plan asks of you and preview the add again. With your approval, Legion runs the remaining installers in the plan before preparing the account. On native Linux, use a UID 1000 login that owns its dedicated folder and can write to it, and a Docker engine without user namespace remapping.
+To use a Claude Code or Codex subscription in Legion's packaged container, add the account with `--container default`. Legion checks that the host can reach a local Docker engine and run the Dev Container CLI. If the CLI is missing, Legion can install it with npm after you approve the plan. If npm is also missing, install Node.js and put npm on PATH, then run the add command again. Follow any Docker setup steps in the plan before retrying. On native Linux, use a UID 1000 login that owns its dedicated folder and can write to it, and a Docker engine without user namespace remapping.
 
 Run the printed `legion account signin <id>` yourself from any directory. It opens the tool in its default image and saves the login in the dedicated account folder mounted at `/member/account`. If sign-in fails, rerun the sign-in command directly. If you chose a named environment, approve it in each repository where you want to dispatch members. [Container accounts and environments](#member-placement)
 
