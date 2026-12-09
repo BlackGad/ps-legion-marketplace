@@ -205,6 +205,7 @@ def test_add_refuses_both_placements_before_creating_settings(tmp_path: Path, ca
         (["codex", "--container", "BadName"], "Use a lowercase container name starting with a letter."),
         (["copilot", "--container", "BadName"], "Use a lowercase container name starting with a letter."),
         (["codex", "--container", ""], "Use a lowercase container name starting with a letter."),
+        (["codex", "review-a", "--container", "con"], "Use a lowercase container name starting with a letter."),
         (["codex", "--remote", "ssh:build-box"], "Use a lowercase SSH alias starting with a letter."),
         (["codex", "--remote", "Bad_Name"], "Use a lowercase SSH alias starting with a letter."),
         (["copilot", "--container", "default"], "Copilot runs on this machine only for now."),
@@ -232,6 +233,12 @@ def test_container_option_requires_a_value(tmp_path: Path, capsys: pytest.Captur
 def test_lock_refuses_the_reserved_default_container(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["container", "lock", "default"]) == 1
     assert capsys.readouterr().err == "default is Legion's own container; choose another name.\n"
+
+
+@pytest.mark.parametrize("verb", ["info", "lock"])
+def test_container_commands_refuse_windows_device_names(verb: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["--home", str(tmp_path), "container", verb, "con"]) == 1
+    assert capsys.readouterr().err == "Use a lowercase container name starting with a letter.\n"
 
 
 def test_inbox_send_read_roundtrip_via_click(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

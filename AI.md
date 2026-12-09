@@ -150,6 +150,8 @@ For a write-ahead retry, save the exact arguments in ignored local scratch and r
 
 For `container:<name>`, builds, reviews and fresh resumes resolve the source in the host repository supplied as `repo`. Legion checks the source, runtime grant availability and the locked base on the local engine before preparing the tool image or reserving the dispatch. Bare `container` uses the packaged default. A repeat with the same inputs reuses the receipt without checking or preparing images. A fresh resume requires the same account selector and uses its recorded Docker destination with the current lock and environment values. [Named container bases](docs/reference.md#named-container-base)
 
+Named selectors use lowercase letters, digits and hyphens, starting with a letter. Settings reject Windows device names on every host and require `container` for the packaged default.
+
 Container sign-in and dispatch share first-use image preparation. Sign-in selects the default base from any directory. The selected tool version follows the host install, or resolves to the latest version on a cold need when the host tool is absent. Reusing a default base or final image requires matching Docker labels and the Legion tag for that exact image ID. The runtime uses the full image ID. `legion update` leaves image preparation and image collection to first use.
 
 The Codex image installs the CLI and command helpers from the official Linux bundle into `/usr/local/bin`. It selects the standalone CLI only when the bundle request returns HTTP 404. [Codex image installation](plugins/legion/skills/legion-codex/references/install.md#platform-methods-and-integrity)

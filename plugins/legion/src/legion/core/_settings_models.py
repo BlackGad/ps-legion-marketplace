@@ -18,6 +18,7 @@ from pydantic import (
     ModelWrapValidatorHandler,
     RootModel,
     ValidationError,
+    field_validator,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
@@ -138,12 +139,20 @@ _CONTAINER_REFUSED = ["provider", "command"]
 REMOTE_TOOLS = ["claude", "codex"]
 Placement = Literal["local", "container", "ssh"]
 _CONTAINER_PATTERN = rf"^container(:{NAME_PATTERN})?$"
+# Windows device names that fit NAME_PATTERN. Reject them on every host.
+_WINDOWS_DEVICE_NAME = r"aux|con|nul|prn|com[1-9]|lpt[1-9]"
+INVALID_CONTAINER_NAME = "Use a lowercase container name starting with a letter."
+
+
+def valid_container_name(name: str) -> bool:
+    # The commands accept "default" as the name of the packaged environment.
+    return re.fullmatch(NAME_PATTERN, name) is not None and re.fullmatch(_WINDOWS_DEVICE_NAME, name) is None
 
 
 def container_name(selector: object) -> str | None:
     if isinstance(selector, str) and selector.startswith("container:"):
         name = selector.removeprefix("container:")
-        if re.fullmatch(NAME_PATTERN, name):
+        if name != "default" and valid_container_name(name):
             return name
     return None
 
@@ -194,8 +203,21 @@ class Agent(SettingsModel):
     worker: Optional[str] = Field(
         None,
         pattern=rf"^(ssh:|container:)?{NAME_PATTERN}$",
-        description="Omit for local. Use container for the default, container:<name> for a repository environment, or an enrolled SSH alias. Qualify reserved SSH aliases with ssh:.",
+        json_schema_extra={"not": {"pattern": rf"^container:(?:default|{_WINDOWS_DEVICE_NAME})$"}},
+        description=(
+            "Omit for local. Use container for the default, container:<name> for a repository environment, or an enrolled SSH alias. "
+            "Container names cannot be Windows device names. Qualify reserved SSH aliases with ssh:."
+        ),
     )
+
+    @field_validator("worker")
+    @classmethod
+    def _named_container_selector(cls, worker: str | None) -> str | None:
+        if worker == "container:default":
+            raise ValueError("Use container for Legion's default container.")
+        if worker is not None and worker.startswith("container:") and container_name(worker) is None:
+            raise ValueError(INVALID_CONTAINER_NAME)
+        return worker
 
     # An account on this machine needs its folder. This reports it next to any other problem of the same account.
     @model_validator(mode="wrap")

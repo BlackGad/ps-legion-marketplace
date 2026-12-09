@@ -34,7 +34,7 @@ from legion.core._runtime_grants import (
     canonical_grants,
     unique_object,
 )
-from legion.core._settings_models import NAME_PATTERN
+from legion.core._settings_models import INVALID_CONTAINER_NAME, valid_container_name
 from legion.services.dispatch import _contained, _security
 from legion.services.dispatch._container_base import BaseEngine, host_environment
 
@@ -60,8 +60,8 @@ def _relock(name: str) -> ContainerEnvironmentError:
 
 
 def _validate_name(name: str) -> None:
-    if not re.fullmatch(NAME_PATTERN, name) or PureWindowsPath(name).is_reserved():
-        raise ContainerEnvironmentError("Use a lowercase container name starting with a letter.")
+    if not valid_container_name(name):
+        raise ContainerEnvironmentError(INVALID_CONTAINER_NAME)
 
 
 def source_directory(repo: Path, name: str) -> Path:

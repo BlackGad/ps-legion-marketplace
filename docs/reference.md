@@ -426,6 +426,8 @@ If the recorded engine and its containers are permanently gone, confirm that fro
 
 #### Named container base
 
+Choose a name that starts with a lowercase letter and uses only lowercase letters, digits and hyphens. Windows device names such as `con` are reserved on every host. The name `default` selects Legion's packaged environment, which is stored as `container` in account settings.
+
 Run `legion container lock <name>` from the host repository in an interactive owner terminal with Docker running Linux containers. The command itself approves the base. When `.legion/containers/<name>/` is absent, Legion displays the packaged base and copies it there as `Dockerfile`. In an existing directory, provide either a standard `Dockerfile` with its context files or an `image` file containing one reference such as `registry.example/team/base@sha256:<64 lowercase hex digits>`. Edit the files directly and rerun the lock command to approve changes.
 
 The base needs glibc Linux, Git, CA certificates, a POSIX shell, GNU timeout, useradd and a free UID 1000. Legion checks these prerequisites in a disposable container. A failed check names the missing prerequisites and preserves the previous approval. If Docker is running Windows containers, switch Docker Desktop to Linux containers.

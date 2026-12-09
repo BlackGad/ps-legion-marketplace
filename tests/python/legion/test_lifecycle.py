@@ -1176,7 +1176,7 @@ def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: L
         assert not folder.exists()
 
 
-@pytest.mark.parametrize("name", ["default", "analysis"])
+@pytest.mark.parametrize("name", ["default", "analysis", "analysis-2"])
 @pytest.mark.parametrize("position", [0, 1, 2])
 def test_container_option_keeps_the_tool_and_id_at_each_position(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, name: str, position: int) -> None:
     monkeypatch.chdir(lifecycle.home.anchor)
@@ -1188,7 +1188,7 @@ def test_container_option_keeps_the_tool_and_id_at_each_position(lifecycle: Life
     lifecycle.invoke("account", "add", *words, "--yes")
 
     [agent] = read_json(lifecycle.settings)["agents"]
-    assert (agent["tool"], agent["id"], agent["worker"]) == ("codex", "codex-a", "container" if name == "default" else "container:analysis")
+    assert (agent["tool"], agent["id"], agent["worker"]) == ("codex", "codex-a", "container" if name == "default" else f"container:{name}")
 
 
 @pytest.mark.parametrize("explicit_home", [False, True])

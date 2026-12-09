@@ -257,13 +257,29 @@ def test_account_placement_records_match_the_schema(account: dict[str, JsonValue
     assert validate_text("personalisation", json.dumps(data)) == []
 
 
-@pytest.mark.parametrize(("selector", "name"), [("container", None), ("container:analysis", "analysis")])
+@pytest.mark.parametrize(("selector", "name"), [("container", None), ("container:analysis", "analysis"), ("container:analysis-2", "analysis-2"), ("container:com0", "com0")])
 def test_container_selector_is_preserved_without_an_ssh_alias(selector: str, name: str | None) -> None:
-    settings = PersonalisationSettings.model_validate(personalisation([LOCAL_ACCOUNT | {"worker": selector}]))
+    data = personalisation([LOCAL_ACCOUNT | {"worker": selector}])
+    settings = PersonalisationSettings.model_validate(data)
+    assert schema_problems(data) == 0
     assert parse_worker(selector) == ("container", None)
     resolved = resolve_worker(settings, settings.agents[0].worker)
     assert (resolved.kind, resolved.alias, resolved.identity, resolved.selector) == ("container", None, None, selector)
     assert container_name(resolved.selector) == name
+
+
+@pytest.mark.parametrize(
+    ("selector", "message"),
+    [
+        ("container:con", "Use a lowercase container name starting with a letter."),
+        ("container:lpt9", "Use a lowercase container name starting with a letter."),
+        ("container:default", "Use container for Legion's default container."),
+    ],
+)
+def test_settings_refuse_reserved_named_container_selectors(selector: str, message: str) -> None:
+    data = personalisation([LOCAL_ACCOUNT | {"worker": selector}])
+    assert validate_text("personalisation", json.dumps(data)) == [f"$: agents[0].worker: Value error, {message}; run legion setup to update your settings"]
+    assert schema_problems(data) == 1
 
 
 @pytest.mark.parametrize("selector", ["container:", "container:Bad_Name", "container:-analysis", "ssh:container"])

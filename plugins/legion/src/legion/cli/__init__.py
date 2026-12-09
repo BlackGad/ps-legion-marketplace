@@ -807,10 +807,10 @@ def container() -> None:
 
 
 def _check_container_name(context: click.Context, name: str) -> None:
-    from legion.core._settings_models import NAME_PATTERN
+    from legion.core._settings_models import INVALID_CONTAINER_NAME, valid_container_name
 
-    if not re.fullmatch(NAME_PATTERN, name):
-        click.echo("Use a lowercase container name starting with a letter.", err=True)
+    if not valid_container_name(name):
+        click.echo(INVALID_CONTAINER_NAME, err=True)
         context.exit(1)
 
 
