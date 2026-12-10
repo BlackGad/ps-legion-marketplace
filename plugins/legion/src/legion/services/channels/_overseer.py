@@ -375,7 +375,7 @@ def stop_bridge(process: subprocess.Popen[bytes], folder: Path, home: Path, *, k
 
 def _wait_for_bridge(process: subprocess.Popen[bytes], launch: Launch, home: Path, stopping: Callable[[], bool], wait: Callable[[float], bool]) -> int:
     channel = launch.channels.get("teams")
-    socket: _teams.HealthState | None = None
+    report = _receivers.teams_socket_reporter(channel, time.monotonic) if channel is not None else None
     claim_seen = False
     while not stopping():
         if (code := process.poll()) is not None:
@@ -386,14 +386,12 @@ def _wait_for_bridge(process: subprocess.Popen[bytes], launch: Launch, home: Pat
                     details += f" If Teams rejected the bot credentials, close the Guardian session and repair the channel with legion --pair {channel} --kind teams"
                 click.echo(f"Teams receiver for channel {channel}: process {reason}. {details}", err=True)
             return code
-        if channel is not None:
+        if channel is not None and report is not None:
             claimed, state = _teams.receiver_status(home, channel, launch.launch_id, pid=process.pid)
             claim_seen = claim_seen or claimed
             if state == "stopped" and not claim_seen:
                 state = "starting"
-            if state != socket:
-                _receivers.report_teams_socket(channel, state)
-                socket = state
+            report(state)
         wait(_receivers.POLL_INTERVAL)
     return _bridge.STOPPED
 

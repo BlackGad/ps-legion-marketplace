@@ -15,6 +15,8 @@ MAX_RESTARTS = 5
 RECEIVER_START_TIMEOUT = 60
 RECEIVER_EXIT_GRACE = 3
 POLL_INTERVAL = 0.2
+# A socket outage shorter than this is a routine reconnect and stays off the terminal.
+SOCKET_GRACE = 60
 FINISHED = {_bridge.STOPPED, _bridge.CONFLICT, _bridge.UNAUTHORIZED, _bridge.REFUSED}
 
 
@@ -100,8 +102,22 @@ def watch_receiver(
     return False
 
 
-def report_teams_socket(channel: str, state: _teams.HealthState) -> None:
-    click.echo(f"Teams receiver for channel {channel}: process running, socket {state}", err=True)
+def teams_socket_reporter(channel: str, clock: Callable[[], float]) -> Callable[[_teams.HealthState], None]:
+    # Print the first ready socket, then only outages that outlast the grace period and their recovery.
+    reported: _teams.HealthState | None = None
+    current: _teams.HealthState | None = None
+    since = clock()
+
+    def observe(state: _teams.HealthState) -> None:
+        nonlocal reported, current, since
+        if state != current:
+            current, since = state, clock()
+        if state == reported or (state != "ready" and (reported is None or clock() - since < SOCKET_GRACE)):
+            return
+        click.echo(f"Teams receiver for channel {channel}: process running, socket {state}", err=True)
+        reported = state
+
+    return observe
 
 
 def watch_teams_receiver(
@@ -116,15 +132,14 @@ def watch_teams_receiver(
     home: Path,
 ) -> None:
     seen = False
-    socket: _teams.HealthState | None = None
+    report = teams_socket_reporter(channel, clock)
 
     def observe(pid: int) -> None:
-        nonlocal seen, socket
+        nonlocal seen
         seen = True
         _, state = _teams.receiver_status(home, channel, launch_id, pid=pid)
-        if state != "stopped" and state != socket:
-            report_teams_socket(channel, state)
-            socket = state
+        if state != "stopped":
+            report(state)
 
     if watch_receiver(pid_file, stop, wait=wait, clock=clock, home=home, observe_claim=observe) and not stop():
         if seen:

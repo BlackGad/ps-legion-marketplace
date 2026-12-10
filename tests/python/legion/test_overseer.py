@@ -1979,8 +1979,8 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
         prefix + "stopped after refusing this launch. See bridge.err in the channel folder. "
         "If Teams rejected the bot credentials, close the Guardian session and repair the channel with legion --pair main --kind teams"
     )
-    starting, ready, stopped = (prefix + f"running, socket {state}" for state in ("starting", "ready", "stopped"))
-    notices = {message: threading.Event() for message in (starting, ready, stopped, refusal)}
+    ready = prefix + "running, socket ready"
+    notices = {message: threading.Event() for message in (ready, refusal)}
     echo = _overseer.click.echo
 
     def spawn(words: list[str], **options: Any) -> Any:
@@ -2003,10 +2003,12 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
 
     def account(*_args: object, before_start: Any, launch_id: str, **_kwargs: Any) -> int:
         before_start(dict(os.environ))
+        deadline = time.monotonic() + 5
+        while not children and time.monotonic() < deadline:
+            time.sleep(0.02)
         assert len(children) == 1
         child = children[0]
         pid_path = teams_folder / "bridge.pid"
-        assert notices[starting].wait(5)
         assert child.poll() is None
         assert not pid_path.exists()
         (teams_folder / "claim").touch()
@@ -2023,7 +2025,6 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
         assert _teams.receiver_status(home, "main", launch_id) == (True, "ready")
         if ending == "refusal":
             (teams_folder / "release").touch()
-            assert notices[stopped].wait(5)
             (teams_folder / "exit").touch()
             assert notices[refusal].wait(5)
         return 0
@@ -2040,10 +2041,10 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
         assert not (teams_folder / "bridge.pid").exists()
         assert not (teams_folder / "health.json").exists()
         assert list(_stop_event.awake_launches(home)) == []
-        expected = [starting, ready]
+        expected = [ready]
         if ending == "refusal":
             assert children[0].returncode == _bridge.REFUSED
-            expected += [stopped, refusal]
+            expected.append(refusal)
         assert capsys.readouterr().err.splitlines() == expected
     finally:
         for child in children:
@@ -2137,7 +2138,7 @@ def test_automatic_teams_selection_falls_back_on_foundry_and_copilot(home: Path,
 
 
 @pytest.mark.parametrize("ending", ["claim-lost", "pid-reused", "exited", "stop", "missing"])
-def test_claude_teams_watcher_reports_each_transition_once(home: Path, repo: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], ending: str) -> None:
+def test_claude_teams_watcher_is_quiet_on_reconnects(home: Path, repo: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], ending: str) -> None:
     bot_pid, bridge_pid = 10101, 10102
     alive = {bot_pid, bridge_pid}
     birth = 100.0
@@ -2238,7 +2239,7 @@ def test_claude_teams_watcher_reports_each_transition_once(home: Path, repo: Pat
         assert messages == ["Teams channel main did not start. Check Claude's MCP log for the Legion Teams server and run legion channel check --kind teams --account claude-a"]
     else:
         assert now == pytest.approx(15 * _receivers.POLL_INTERVAL + _receivers.RECEIVER_EXIT_GRACE)
-        expected = [f"Teams receiver for channel main: process running, socket {state}" for state in ("starting", "ready", "disconnected", "ready", "stale", "ready")]
+        expected = ["Teams receiver for channel main: process running, socket ready"]
         if ending != "stop":
             expected.append("Teams receiver for channel main stopped; close and reopen this session")
         assert messages == expected
