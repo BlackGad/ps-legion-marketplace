@@ -26,6 +26,7 @@ from legion.core._settings_models import WorkerSystem
 from legion.core._settings_models import Agent, PersonalisationSettings, ssh_selector
 from legion.services.accounts import _accounts, _remove
 from legion.services.dispatch import _admit
+from legion.services.installation._uv_tool import plugin_version
 from legion.services.workers import (
     Failure,
     Reply,
@@ -45,9 +46,10 @@ ADMIN = "Legion does not run as an administrator on a worker; use a dedicated lo
 FREE_LOGIN = "When no other host uses this login, delete ~/.legion/run/remote/identity on the worker."
 CLAUDE_MISSING = Reply(2, b"the claude program is not installed on this worker", None)
 INCOMPLETE = "preparation stopped before it finished; the worker may still be finishing. Wait a few minutes, then run the same command again."
+LEGION_VERSION = plugin_version(PLUGIN_ROOT)
 
 
-def hello(identity: str | None, os: str = "linux", protocol: object = 4, version: str = "0.39.0", claude: str = "2.1.38") -> Reply:
+def hello(identity: str | None, os: str = "linux", protocol: object = 4, version: str = LEGION_VERSION, claude: str = "2.1.38") -> Reply:
     programs = {"claude": True, "codex": False, "git": True}
     reply = {"protocol": protocol, "os": os, "root": "/run/remote", "identity": identity, "version": version, "programs": programs, "versions": {"claude": claude}}
     return Reply(0, json.dumps(reply).encode(), None)
@@ -288,7 +290,7 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
         transport.replies["account"] = [account("absent", None), account("ok")]
         reply = (
             f"{MARKER}\nlegion-step git ready\nlegion-step uv installed\nlegion-step python ready\n"
-            "legion-step git skip 2.43.0.windows.1\nlegion-step legion installed 0.39.0\n"
+            f"legion-step git skip 2.43.0.windows.1\nlegion-step legion installed {LEGION_VERSION}\n"
             "legion-step claude installed 2.1.38\nlegion-deploy done\n"
         ).encode()
         for line in reply.splitlines(keepends=True):
@@ -306,7 +308,7 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
         "build-box: uv installed",
         "build-box: Python ready",
         "build-box: skip: Git 2.43.0.windows.1 (already done)",
-        "build-box: Legion 0.39.0 installed",
+        f"build-box: Legion {LEGION_VERSION} installed",
         "build-box: Claude Code 2.1.38 installed",
         "enrolled: worker build-box",
     ]
@@ -326,8 +328,9 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
     ],
 )
 def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, reply: Reply, protocol: int, message: str) -> None:
+    older_version = "0.1.0"
     record(home, account_ids=["claude-remote"])
-    transport.reply(hello=hello(IDENTITY))
+    transport.reply(hello=hello(IDENTITY, version=older_version))
     calls = []
 
     def send(_worker: str, _system: str, _script: str, identity: str, intent: str, _tools: list[str], _ref: str, **_kwargs: object) -> Reply:
@@ -335,9 +338,9 @@ def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transpor
         calls.append(identity)
         assert intent == "verify"
         if len(calls) == 1:
-            transport.reply(hello=hello(IDENTITY, protocol=protocol))
+            transport.reply(hello=hello(IDENTITY, protocol=protocol, version=older_version))
             return reply
-        transport.reply(hello=hello(IDENTITY, version="0.40.0"))
+        transport.reply(hello=hello(IDENTITY))
         return Reply(0, b"legion-deploy done\n", None)
 
     monkeypatch.setattr(_ssh, "send_bootstrap", send)
@@ -345,16 +348,16 @@ def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transpor
     assert failed.exit_code == 1, failed.output
     assert failed.stderr.strip() == f"worker build-box: {message}"
     assert [entry.os for entry in stored(home).workers or []] == [None]
-    transport.reply(hello=hello(IDENTITY))
+    transport.reply(hello=hello(IDENTITY, version=older_version))
     retried = deploy(home, "--yes")
     assert retried.exit_code == 0, retried.output
-    assert retried.stdout.splitlines()[-1] == "worker build-box updated: Legion 0.39.0 → 0.40.0 (protocol 4)."
+    assert retried.stdout.splitlines()[-1] == f"worker build-box updated: Legion {older_version} → {LEGION_VERSION} (protocol 4)."
     assert "enrolled: worker" not in retried.stdout
     assert calls == [IDENTITY, IDENTITY]
     assert [entry.os for entry in stored(home).workers or []] == ["linux"]
     repeated = deploy(home, "--yes")
     assert repeated.exit_code == 0, repeated.output
-    assert repeated.stdout.splitlines()[-1] == "skip: worker build-box (already current: Legion 0.40.0, Claude Code 2.1.38)"
+    assert repeated.stdout.splitlines()[-1] == f"skip: worker build-box (already current: Legion {LEGION_VERSION}, Claude Code 2.1.38)"
 
 
 @pytest.mark.parametrize(
