@@ -134,7 +134,7 @@ class DispatchBench:
         # A caller that makes several calls passes one connection and skips a server start-up per call.
         if connection is not None:
             send_dispatch(connection, self.arguments(id, **options), 3, thread=thread)
-            return connection.receive(3, timeout=25)["result"]
+            return connection.receive(3)["result"]
         with self.connect(server) as opened:
             return self.call(id, thread=thread, connection=opened, **options)
 
@@ -516,7 +516,7 @@ def test_mcp_eof_leaves_the_runner_running(dispatch: DispatchBench) -> None:
     hold.touch()
     with dispatch.connect() as connection:
         send_dispatch(connection, dispatch.arguments("disconnected"), 3)
-        receipt = connection.receive(3, timeout=25)["result"]
+        receipt = connection.receive(3)["result"]
         assert not receipt["isError"], receipt["content"]
         dispatch.wait_for_start()
         connection.eof()
