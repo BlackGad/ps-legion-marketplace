@@ -310,23 +310,24 @@ class ToolInstaller:
             raise ToolInstallError(f"{tool} installation command exited {code}")
 
     # Returns the exit code: 0 done, 2 when the owner must choose a Windows method. Other failures raise ToolInstallError.
-    def install(self, tool: str, method: Optional[str] = None) -> int:
+    # An installed tool is skipped unless reinstall is set, which runs its official recipe again (Windows: the vendor download).
+    def install(self, tool: str, method: Optional[str] = None, *, reinstall: bool = False) -> int:
         recipe = find_recipe(tool)
         if method and self.platform != "windows":
             raise ToolInstallError("--method is Windows only")
         version = installed_version(recipe)
-        if version is not None:
+        if version is not None and not reinstall:
             self.say(f"skip: {tool} already installed ({version}) (already done)" if self.yes else f"{tool}: installed {version}")
             return 0
         if self.platform == "windows":
-            return self.install_on_windows(tool, recipe, method)
+            return self.install_on_windows(tool, recipe, method or ("zip" if reinstall else None), reinstall)
         return self.install_with_commands(tool, recipe)
 
-    def install_on_windows(self, tool: str, recipe: InstallRecipe, method: Optional[str]) -> int:
+    def install_on_windows(self, tool: str, recipe: InstallRecipe, method: Optional[str], reinstall: bool = False) -> int:
         windows = _windows(recipe)
         root = full_path(self.root(tool))
         portable = portable_command(recipe, root)
-        if portable is not None and portable.is_file():
+        if portable is not None and portable.is_file() and not reinstall:
             if self.yes:
                 self.install_zip(tool, recipe, None, portable.parent.relative_to(root).as_posix())
             self.say(f"skip: {tool} already installed (portable) (already done)")
