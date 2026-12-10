@@ -568,7 +568,7 @@ def settle(
                         tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested)
                         stopped = tip is None
                     if stopped or not outcome.succeeded:
-                        publish_file(bundle, _journal.unimported_bundle(Path(request["report"])), root=worktree, id=id)
+                        publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=worktree, id=id)
                 if not record(outcome, stopped):
                     raise DispatchError(f"dispatch {id} changed during collection")
         recorded = _journal.get(home, id)

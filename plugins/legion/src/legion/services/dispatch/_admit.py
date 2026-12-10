@@ -309,7 +309,7 @@ def _outputs(home: Path, request: Request, plan: _Plan, layout: RunLayout, desti
     streams = _exchange.stream_destinations(str(log), stdout_fallback=str(fallback) if fallback == stdout else None)
     outputs = (report, stdout, log, fallback, *(Path(path) for path in streams))
     if request.mode == "build":
-        outputs += (_journal.unimported_bundle(report),)
+        outputs += (_journal.unimported_bundle(report, request.id),)
     for path in dict.fromkeys((request.brief, *outputs)):
         if not _home.is_under(path, temp):
             raise _RefusalError(f"{path} must be inside {temp}")
