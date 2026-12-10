@@ -812,7 +812,7 @@ def test_one_repository_admits_local_container_and_qualified_ssh_accounts(dispat
     path = _home.settings_path(dispatch.home)
     data = json.loads(path.read_text(encoding="utf-8"))
     identity = "a" * 32
-    data["workers"] = [{"id": "container", "identity": identity}]
+    data["workers"] = [{"id": "container", "identity": identity, "os": "linux"}]
     data["agents"].append({"id": "codex-remote", "tool": "codex", "worker": "ssh:container"})
     path.write_text(json.dumps(data), encoding="utf-8")
     write_project(dispatch.repo, '{"schemaVersion": 1}')
@@ -838,7 +838,7 @@ def test_one_repository_admits_local_container_and_qualified_ssh_accounts(dispat
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
 
     workers = Workers(tmp_path)
-    hello = {"protocol": EXCHANGE_PROTOCOL, "os": "linux", "root": "/worker/run", "identity": identity}
+    hello = {"protocol": EXCHANGE_PROTOCOL, "os": "linux", "root": "/worker/run", "identity": identity, "version": "0.39.0", "programs": {"claude": False, "codex": True, "git": True}}
     account = {"state": "ok", "tool": "codex"}
     # Admission succeeds. Refuse the later stage so this case needs no second worker-process fixture.
     worker_script = f"""import json, sys

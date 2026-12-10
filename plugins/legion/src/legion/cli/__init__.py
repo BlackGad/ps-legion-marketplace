@@ -391,10 +391,17 @@ def limits(context: click.Context, accounts: tuple[str, ...], as_json: bool) -> 
 
 def _probe_worker_account(worker: "ResolvedWorker", agent: "Agent", deadline: float) -> "Measurement":
     from legion.services.dispatch._remote_run import probe_account
+    from legion.services.limits import LimitsError
+    from legion.services.workers._ssh import WorkerError, require_system
 
     assert worker.identity is not None
+    assert worker.alias is not None
+    try:
+        system = require_system(worker.alias, worker.system)
+    except WorkerError as error:
+        raise LimitsError(str(error)) from None
     with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
-        return probe_account(worker.selector, worker.identity, agent, Path(folder), deadline)
+        return probe_account(worker.selector, system, worker.identity, agent, Path(folder), deadline)
 
 
 def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], as_json: bool) -> None:

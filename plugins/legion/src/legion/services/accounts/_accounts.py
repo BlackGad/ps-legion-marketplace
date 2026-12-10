@@ -20,6 +20,7 @@ from legion.core._settings_models import (
     PersonalisationSettings,
     ToolDescriptor,
     Worker,
+    WorkerSystem,
     resolve_worker,
     ssh_selector,
 )
@@ -143,8 +144,8 @@ def record_profile(home: Path, agent: Agent, expected: Agent | None, before_reco
             after_record()
 
 
-def _remote_account_state(alias: str, identity: str | None, name: str, tool: str) -> str:
-    reply = _setup.ask_json(alias, "account", identity or UNENROLLED, name)
+def _remote_account_state(alias: str, system: WorkerSystem, identity: str | None, name: str, tool: str) -> str:
+    reply = _setup.ask_json(alias, system, "account", identity or UNENROLLED, name)
     state = reply.get("state")
     worker_tool = reply.get("tool")
     if state == "absent":
@@ -156,9 +157,9 @@ def _remote_account_state(alias: str, identity: str | None, name: str, tool: str
     raise WorkerError(f"worker {alias}: the worker gave an answer this Legion does not understand.")
 
 
-def _remote_id_is_occupied(alias: str, identity: str | None, name: str, tool: str) -> bool:
+def _remote_id_is_occupied(alias: str, system: WorkerSystem, identity: str | None, name: str, tool: str) -> bool:
     try:
-        return _remote_account_state(alias, identity, name, tool) != "absent"
+        return _remote_account_state(alias, system, identity, name, tool) != "absent"
     except _setup.WorkerProgramMissingError:
         return True  # Only a recorded account can require a program during this lookup.
 
@@ -173,20 +174,20 @@ def _ssh_add_target(settings: PersonalisationSettings, account: str | None, tool
     return existing
 
 
-def _check_ssh_binding(settings: PersonalisationSettings, name: str, existing: Agent | None, alias: str, enrollment: str | None) -> None:
-    if _find(settings, name) != existing or _setup.enrolled_identity(settings, alias) != enrollment:
+def _check_ssh_binding(settings: PersonalisationSettings, name: str, existing: Agent | None, alias: str, enrollment: Worker | None) -> None:
+    if _find(settings, name) != existing or _setup.enrolled_worker(settings, alias) != enrollment:
         raise AccountError(f"account {name} or worker {alias} changed; preview add again.")
     if existing is None:
         check_new_id(settings, name)
 
 
-def _check_remote_account(alias: str, identity: str | None, name: str, tool: str, expected: str) -> None:
-    if _remote_account_state(alias, identity, name, tool) != expected:
+def _check_remote_account(alias: str, system: WorkerSystem, identity: str | None, name: str, tool: str, expected: str) -> None:
+    if _remote_account_state(alias, system, identity, name, tool) != expected:
         raise AccountError(f"account {name} on {alias} changed; preview add again.")
 
 
-def _create_remote_account(alias: str, identity: str, name: str, tool: str) -> None:
-    result = _setup.ask(alias, "account-add", identity, name, tool)
+def _create_remote_account(alias: str, system: WorkerSystem, identity: str, name: str, tool: str) -> None:
+    result = _setup.ask(alias, system, "account-add", identity, name, tool)
     if result.strip() != b"added":
         raise AccountError(f"account {name} on {alias} changed; preview add again.")
 
@@ -194,16 +195,17 @@ def _create_remote_account(alias: str, identity: str, name: str, tool: str) -> N
 def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, account: str | None, alias: str, changes: Plan, binding: list[str]) -> str:
     selector = ssh_selector(alias)
     existing = _ssh_add_target(settings, account, tool.id, alias)
-    enrollment = _setup.enrolled_identity(settings, alias)
-    identity = _setup.check_identity(settings, alias)
-    binding.extend([identity or "", existing.model_dump_json() if existing else ""])
+    enrollment = _setup.enrolled_worker(settings, alias)
+    system = _setup.setup_system(alias, enrollment)
+    identity = _setup.check_identity(alias, system, enrollment)
+    binding.extend([identity or "", system, existing.model_dump_json() if existing else ""])
 
     if account is None:
-        name = next_id(home, settings, tool.id, unavailable=lambda candidate: _remote_id_is_occupied(alias, identity, candidate, tool.id))
+        name = next_id(home, settings, tool.id, unavailable=lambda candidate: _remote_id_is_occupied(alias, system, identity, candidate, tool.id))
         before = "absent"
     else:
         name = account
-        before = _remote_account_state(alias, identity, name, tool.id)
+        before = _remote_account_state(alias, system, identity, name, tool.id)
     changes.notices.append(f"Add {tool.id.capitalize()} account {name} on SSH worker {alias}.")
     binding.append(before)
     needs_folder = before in ("absent", "incomplete")
@@ -218,22 +220,22 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     def check_target() -> None:
         current = _settings_io.load_or_empty(home)
         _check_ssh_binding(current, name, existing, alias, enrollment)
-        if _setup.check_identity(current, alias) != identity:
+        if _setup.check_identity(alias, system, enrollment) != identity:
             raise AccountError(f"worker {alias} changed; preview add again.")
-        _check_remote_account(alias, identity, name, tool.id, before)
+        _check_remote_account(alias, system, identity, name, tool.id, before)
 
     def enroll(say: Say) -> str:
         nonlocal identity, enrollment
         check_target()
-        verified = _setup.enroll(alias, identity)
-        _check_remote_account(alias, verified, name, tool.id, before)
+        verified = _setup.enroll(alias, system, identity)
+        _check_remote_account(alias, system, verified.identity, name, tool.id, before)
         with _settings_io.writer(home, require_existing=False):
             current = _settings_io.load_or_empty(home)
             _check_ssh_binding(current, name, existing, alias, enrollment)
             enrollment = verified
-            current.workers = [*(current.workers or []), Worker(id=alias, identity=verified)]
+            current.workers = [*(current.workers or []), verified]
             _settings_io.save_locked(home, current)
-        identity = verified
+        identity = verified.identity
         say(f"enrolled: worker {alias}")
         return "enrolled"
 
@@ -241,12 +243,12 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
         check_target()
         assert identity is not None
         if needs_folder:
-            _create_remote_account(alias, identity, name, tool.id)
+            _create_remote_account(alias, system, identity, name, tool.id)
             say(f"created: account {name} on {alias}")
         with _settings_io.writer(home, require_existing=False):
             current = _settings_io.load_or_empty(home)
             _check_ssh_binding(current, name, existing, alias, enrollment)
-            if _remote_account_state(alias, identity, name, tool.id) != "ok":
+            if _remote_account_state(alias, system, identity, name, tool.id) != "ok":
                 raise AccountError(mismatch)
             if existing is None:
                 current.agents.append(Agent.model_validate({"id": name, "tool": tool.id, "worker": selector}))

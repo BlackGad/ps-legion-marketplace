@@ -12,10 +12,10 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 from launcher_fakes import only_on_path
-from ssh_fake import Workers, windows_executable
+from ssh_fake import SYSTEM, Workers, windows_executable
 
 from legion.cli import main
-from legion.core import _home
+from legion.core import _home, _plugin
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core import _lifetime
 from legion.services.runs._named_run import NamedRun, RunRefusalError
@@ -62,7 +62,8 @@ def identity(worker_home: Path) -> str:
     return result.stdout.strip()
 
 
-def test_hello_is_read_only_and_enrollment_keeps_its_identity(worker_home: Path) -> None:
+def test_hello_is_read_only_and_enrollment_keeps_its_identity(worker_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    only_on_path(monkeypatch, worker_home)
     hello = remote(worker_home, "hello")
     assert hello.exit_code == 0, hello.output
     assert json.loads(hello.stdout) == {
@@ -70,6 +71,8 @@ def test_hello_is_read_only_and_enrollment_keeps_its_identity(worker_home: Path)
         "identity": None,
         "os": {"win32": "windows", "darwin": "macos", "linux": "linux"}[sys.platform],
         "root": str(worker_home / ".legion/run/remote"),
+        "version": json.loads((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8"))["version"],
+        "programs": {"claude": False, "codex": False, "git": False},
     }
     assert not (worker_home / ".legion").exists()
     enrolled = remote(worker_home, "enroll")
@@ -295,13 +298,13 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
         executable.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, str(fake)])} "$@"\n', encoding="utf-8")
         executable.chmod(0o700)
     workers.on_path(monkeypatch)
-    enrolled = run("build-box", "enroll", PROTOCOL, timeout=25)
+    enrolled = run("build-box", SYSTEM, "enroll", PROTOCOL, timeout=25)
     assert enrolled.code == 0, enrolled
     identity = enrolled.out.decode().strip()
-    assert json.loads(run("build-box", "hello", PROTOCOL, timeout=25).out)["identity"] == identity
+    assert json.loads(run("build-box", SYSTEM, "hello", PROTOCOL, timeout=25).out)["identity"] == identity
 
     def call(verb: str, *operands: str, stdin: bytes = b"") -> bytes:
-        reply = run("build-box", verb, PROTOCOL, identity, ACCOUNT, *operands, stdin=stdin, timeout=25)
+        reply = run("build-box", SYSTEM, verb, PROTOCOL, identity, ACCOUNT, *operands, stdin=stdin, timeout=25)
         assert (reply.code, reply.failure) == (0, None), reply
         return reply.out
 
@@ -321,9 +324,9 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
     assert call("account-remove").startswith(b"skip: account remove ")
     assert folder.is_dir()
 
-    state = run("build-box", "state", PROTOCOL, identity, TOKEN, timeout=25)
+    state = run("build-box", SYSTEM, "state", PROTOCOL, identity, TOKEN, timeout=25)
     assert (state.code, state.failure, state.out) == (0, None, b"absent\n")
-    unsealed = run("build-box", "result", PROTOCOL, identity, TOKEN, timeout=25)
+    unsealed = run("build-box", SYSTEM, "result", PROTOCOL, identity, TOKEN, timeout=25)
     assert (unsealed.code, unsealed.failure, unsealed.out.strip()) == (2, None, b"result is not sealed")
 
     run_dir = home / ".legion/run/remote" / TOKEN
@@ -333,11 +336,11 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
     for name, content in files.items():
         (run_dir / "result" / name).write_bytes(content)
 
-    assert run("build-box", "state", PROTOCOL, identity, TOKEN, timeout=25).out == b"finished\n"
-    assert run("build-box", "stop", PROTOCOL, identity, TOKEN, timeout=25).out == b"sealed\n"
-    progress = run("build-box", "progress", PROTOCOL, identity, TOKEN, timeout=25)
+    assert run("build-box", SYSTEM, "state", PROTOCOL, identity, TOKEN, timeout=25).out == b"finished\n"
+    assert run("build-box", SYSTEM, "stop", PROTOCOL, identity, TOKEN, timeout=25).out == b"sealed\n"
+    progress = run("build-box", SYSTEM, "progress", PROTOCOL, identity, TOKEN, timeout=25)
     assert (progress.code, progress.failure, progress.out) == (0, None, b"skipped 0 bytes\n\xef\xbf\xbdline\r\n")
-    sealed = run("build-box", "result", PROTOCOL, identity, TOKEN, timeout=25)
+    sealed = run("build-box", SYSTEM, "result", PROTOCOL, identity, TOKEN, timeout=25)
     assert (sealed.code, sealed.failure) == (0, None)
     with tarfile.open(fileobj=io.BytesIO(sealed.out), mode="r|") as bundle:
         extracted = {}
@@ -346,8 +349,8 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
             assert member is not None
             extracted[item.name] = member.read()
     assert extracted == files
-    assert run("build-box", "discard", PROTOCOL, identity, TOKEN, timeout=25).out == b"discarded\n"
-    assert run("build-box", "discard", PROTOCOL, identity, TOKEN, timeout=25).out == b"skip: worker run (already done)\n"
+    assert run("build-box", SYSTEM, "discard", PROTOCOL, identity, TOKEN, timeout=25).out == b"discarded\n"
+    assert run("build-box", SYSTEM, "discard", PROTOCOL, identity, TOKEN, timeout=25).out == b"skip: worker run (already done)\n"
 
 
 @pytest.mark.parametrize("stopped", [False, True])

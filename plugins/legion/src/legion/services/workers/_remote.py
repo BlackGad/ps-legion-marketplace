@@ -19,11 +19,17 @@ from legion.core import (
     _exchange_archive,
     _home,
     _lifetime,
+    _plugin,
     _settings_io,
 )
 from legion.core._attachment_inbox import INBOX
 from legion.core._run import _native_command, launch_environment
-from legion.core._settings_models import NAME_PATTERN, Agent, placement
+from legion.core._settings_models import (
+    NAME_PATTERN,
+    Agent,
+    PluginManifest,
+    placement,
+)
 from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits.limit_probes import PROBE_SECONDS, probe_account_environment
@@ -237,7 +243,9 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
         context = _context(home)
         identity_file = _identity_file(context.base, home)
         if verb == "hello":
-            print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": _read_identity(identity_file)}))
+            version = PluginManifest.model_validate_json((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8")).version
+            programs = {name: _launchers.find_command(name) is not None for name in ("claude", "codex", "git")}
+            print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": _read_identity(identity_file), "version": version, "programs": programs}))
         elif verb == "enroll":
             print(_enroll(identity_file))
         else:

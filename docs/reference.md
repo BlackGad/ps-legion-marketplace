@@ -636,9 +636,9 @@ Use a dedicated, trusted, unelevated Windows, Linux or macOS login for Claude Co
 ### Set up a worker
 
 1. Configure an OpenSSH `Host <worker>` alias. Run `ssh <worker>` yourself and verify the host key fingerprint with a trusted source. Verify changed keys yourself before retrying. Legion uses strict checking and disables key updates.
-2. Install Legion, Git and the stock account tool as the dedicated login. Verify that non-interactive SSH finds `legion` on PATH. Both sides must support exchange protocol 3. Their Legion versions can differ.
+2. Install Legion, Git and the stock account tool as the dedicated login. In a non-interactive SSH session Legion runs from `~/.local/bin/legion` on Linux and macOS and `.local\bin\legion.exe` relative to the Windows login's profile. Setup records the worker's detected system. Both sides must support exchange protocol 4. Their Legion versions can differ.
 3. Run `legion account add <tool> [<id>] --remote <alias>` with the exact configured alias, even one named `local` or `container`. First use previews enrollment and creation or adoption of the stock account. Approve once and run the printed sign-in command. The account folder stays on the worker.
-4. For advance enrollment, or an older protocol-3 worker that needs enrollment before account preview, run `legion remote setup <alias>` first. Both setup and add require an unelevated login and verify recorded worker identity on reuse.
+4. For advance enrollment, run `legion remote setup <alias>` first. Both setup and add require an unelevated login and verify recorded worker identity on reuse.
 
 #### Resolve an SSH configuration refusal
 

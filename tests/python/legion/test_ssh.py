@@ -6,7 +6,14 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from ssh_fake import ECHO_LEGION, Workers, windows_executable
+from ssh_fake import (
+    ECHO_LEGION,
+    NATIVE_PROGRAM,
+    PROGRAMS,
+    SYSTEM,
+    Workers,
+    windows_executable,
+)
 
 from fake_cli import write_shim
 
@@ -90,7 +97,7 @@ def test_windows_fake_reports_its_own_failure(tmp_path: Path, monkeypatch: pytes
 def test_a_refused_config_setting_is_named_and_its_value_never_shown(workers: Workers, line: str, setting: str) -> None:
     workers.configure("build-box", line)
     with pytest.raises(WorkerError) as error:
-        run("build-box", "hello", "1", timeout=30)
+        run("build-box", SYSTEM, "hello", "1", timeout=30)
     assert str(error.value) == f"worker build-box: your SSH config sets {setting} for this host; remove it for Host build-box."
     assert MARKER not in str(error.value)
     assert workers.remote_calls() == []
@@ -121,19 +128,26 @@ def test_a_default_config_passes_the_check_with_the_fixed_options(workers: Worke
     assert {"ControlPath=none", "UpdateHostKeys=no", "ClearAllForwardings=yes"} <= set(argv)
 
 
-@pytest.mark.parametrize("operand", ["", "a b", "a;b", "$(id)", "`id`", "a|b", "-o", "../x", ".hidden", "a\nb", "ünï", "a'b", 'a"b', "a&b"])
+@pytest.mark.parametrize("operand", ["", "a b", "a;b", "$(id)", "`id`", "a|b", "-o", "../x", ".hidden", "a\nb", "ünï", "a'b", 'a"b', "a&b", *sorted(PROGRAMS)])
 def test_a_bad_operand_is_refused_before_ssh_runs(workers: Workers, operand: str) -> None:
     with pytest.raises(WorkerError):
-        run("build-box", "hello", operand, timeout=30)
+        run("build-box", SYSTEM, "hello", operand, timeout=30)
     with pytest.raises(WorkerError):
-        run("build-box", operand, timeout=30)
+        run("build-box", SYSTEM, operand, timeout=30)
     assert workers.calls() == []
 
 
 @pytest.mark.parametrize("worker", ["Build Box", "build;box", "-box", "", "build-box ; id"])
 def test_a_bad_worker_name_is_refused_before_ssh_runs(workers: Workers, worker: str) -> None:
     with pytest.raises(WorkerError):
-        run(worker, "hello", timeout=30)
+        run(worker, SYSTEM, "hello", timeout=30)
+    assert workers.calls() == []
+
+
+def test_a_worker_without_a_system_is_refused_before_ssh_runs(workers: Workers) -> None:
+    with pytest.raises(WorkerError) as error:
+        connect("build-box", None, "hello")
+    assert str(error.value) == "worker build-box was set up before deploy; run legion remote deploy build-box once."
     assert workers.calls() == []
 
 
@@ -141,24 +155,24 @@ def test_a_bad_worker_name_is_refused_before_ssh_runs(workers: Workers, worker: 
 def test_missing_ssh_client_is_one_plain_line(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(WorkerError, match="ssh is not installed"):
-        run("build-box", "hello", timeout=30)
+        run("build-box", SYSTEM, "hello", timeout=30)
 
 
 @pytest.mark.integration
 def test_the_line_is_fixed_options_a_separator_and_plain_words(workers: Workers) -> None:
-    reply = run("build-box", "stage", "1", "a" * 32, "b" * 40, stdin=b"data", timeout=30)
+    reply = run("build-box", SYSTEM, "stage", "1", "a" * 32, "b" * 40, stdin=b"data", timeout=30)
     assert (reply.code, reply.failure) == (0, None)
     assert json.loads(reply.out) == ["_remote", "stage", "1", "a" * 32, "b" * 40]
     [argv] = workers.remote_calls()
     assert argv[0] == "-T"
-    assert argv[argv.index("--") + 1 :][:3] == ["build-box", "legion", "_remote"]
+    assert argv[argv.index("--") + 1 :][:3] == ["build-box", NATIVE_PROGRAM, "_remote"]
     assert {"RequestTTY=no", "StrictHostKeyChecking=yes", "BatchMode=yes"} <= set(argv)
 
 
 @pytest.mark.integration
 @pytest.mark.usefixtures("workers")
 def test_the_interactive_call_is_the_same_line_with_a_terminal() -> None:
-    call = connect("build-box", "signin", "1", "claude-remote", interactive=True)
+    call = connect("build-box", SYSTEM, "signin", "1", "claude-remote", interactive=True)
     assert call.command[1] == "-t"
     assert "RequestTTY=force" in call.command
     assert "RequestTTY=no" not in call.command
@@ -172,7 +186,7 @@ def test_the_ssh_child_gets_no_secret_from_the_parent_or_the_config(workers: Wor
     monkeypatch.setenv("SYNTHETIC_TOKEN", MARKER)
     monkeypatch.setenv("AWS_MARKER_ACCESS_KEY", MARKER)
     workers.mark("stderr-build-box.txt", f"warning {MARKER}\n")
-    reply = run("build-box", "hello", "1", timeout=30)
+    reply = run("build-box", SYSTEM, "hello", "1", timeout=30)
     assert reply.failure is None
     calls = workers.calls()
     assert MARKER not in json.dumps(calls)
@@ -195,21 +209,21 @@ def test_the_local_environment_is_only_what_ssh_needs(monkeypatch: pytest.Monkey
 )
 def test_a_connection_failure_is_classified_and_its_text_dropped(workers: Workers, marker: str, failure: str) -> None:
     workers.mark(marker)
-    reply = run("build-box", "hello", "1", timeout=30)
+    reply = run("build-box", SYSTEM, "hello", "1", timeout=30)
     assert (reply.code, reply.out, reply.failure) == (255, b"", failure)
 
 
 @pytest.mark.integration
 def test_missing_legion_on_the_worker_is_classified(ssh_fake: Workers) -> None:
     ssh_fake.add("bare-box", legion=None)
-    reply = run("bare-box", "hello", "1", timeout=30)
+    reply = run("bare-box", SYSTEM, "hello", "1", timeout=30)
     assert reply.failure == "legion not found"
 
 
 @pytest.mark.integration
 def test_an_exit_code_from_the_worker_is_its_own_reply(ssh_fake: Workers) -> None:
     ssh_fake.add("build-box", legion=ECHO_LEGION + "sys.exit(3)\n")
-    reply = run("build-box", "hello", "1", timeout=30)
+    reply = run("build-box", SYSTEM, "hello", "1", timeout=30)
     assert (reply.code, reply.failure) == (3, None)
     assert json.loads(reply.out) == ["_remote", "hello", "1"]
 
@@ -218,7 +232,7 @@ def test_an_exit_code_from_the_worker_is_its_own_reply(ssh_fake: Workers) -> Non
 def test_a_dropped_reply_keeps_the_side_effect_on_the_worker(ssh_fake: Workers) -> None:
     home = ssh_fake.add("build-box", legion="import sys\nfrom pathlib import Path\nPath('marker').write_text('done')\nprint('reply')\n")
     ssh_fake.mark("drop-reply-start")
-    reply = run("build-box", "start", "1", timeout=30)
+    reply = run("build-box", SYSTEM, "start", "1", timeout=30)
     assert (reply.out, reply.failure) == (b"", "cannot connect")
     assert (home / "marker").read_text(encoding="utf-8") == "done"
 
@@ -246,13 +260,13 @@ def test_a_shared_ssh_deadline_bounds_the_next_call(tmp_path: Path, monkeypatch:
         write_shim(bin_dir, "ssh", script)
     monkeypatch.setenv("PATH", str(bin_dir))
     deadline = time.monotonic() + 8
-    assert run("build-box", "hello", timeout=15, deadline=deadline).code == 0
+    assert run("build-box", SYSTEM, "hello", timeout=15, deadline=deadline).code == 0
     with pytest.raises(WorkerError, match="worker build-box did not answer before the SSH deadline"):
-        run("build-box", "account", timeout=15, deadline=deadline)
+        run("build-box", SYSTEM, "account", timeout=15, deadline=deadline)
     assert log.read_text(encoding="utf-8").splitlines() == ["build-box", "hello", "build-box", "account"][:slow_call]
 
 
 def test_an_exhausted_ssh_deadline_refuses_before_reading_config(workers: Workers) -> None:
     with pytest.raises(WorkerError, match="worker build-box did not answer before the SSH deadline"):
-        run("build-box", "account", timeout=15, deadline=time.monotonic() - 1)
+        run("build-box", SYSTEM, "account", timeout=15, deadline=time.monotonic() - 1)
     assert workers.calls() == []
