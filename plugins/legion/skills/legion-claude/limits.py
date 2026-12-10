@@ -118,8 +118,8 @@ def _expired(login: dict[str, object]) -> bool:
 
 def _renew_login(config: str, deadline: float, command: str | Sequence[str]) -> dict[str, object]:
     remaining = deadline - time.monotonic()
-    if not command or remaining <= 0:
-        return {}
+    if remaining <= 0:
+        raise subprocess.TimeoutExpired(command, 0)
     try:
         result = subprocess.run(  # noqa: S603 - The caller selected the account program and fixed arguments.
             command,
@@ -132,28 +132,28 @@ def _renew_login(config: str, deadline: float, command: str | Sequence[str]) -> 
         )
         if result.returncode == 0:
             return _login(config, deadline)
-    except (OSError, RecursionError, ValueError, subprocess.TimeoutExpired):
+    except (OSError, RecursionError, ValueError):
         pass
     return {}
 
 
-def read_usage(config: str, deadline: float, renewal_command: str | Sequence[str] = ()) -> dict[str, object]:
+def read_usage(config: str, deadline: float, renewal_command: str | Sequence[str]) -> dict[str, object]:
     if not config:
         return {"error": "account identity unavailable"}
     try:
         login = _login(config, deadline)
+        token = _token(login)
+        if token is None:
+            return {"error": "account identity unavailable"}
+        if _expired(login):
+            login = _renew_login(config, deadline, renewal_command)
+            token = _token(login)
+            if token is None or _expired(login):
+                return {"error": "account login expired"}
     except subprocess.TimeoutExpired:
         return {"error": "check timed out"}
     except (OSError, RecursionError, ValueError):
         return {"error": "account identity unavailable"}
-    token = _token(login)
-    if token is None:
-        return {"error": "account identity unavailable"}
-    if _expired(login):
-        login = _renew_login(config, deadline, renewal_command)
-        token = _token(login)
-        if token is None or _expired(login):
-            return {"error": "account login expired"}
     scopes = login.get("scopes")
     if scopes is not None and (not isinstance(scopes, list) or "user:profile" not in scopes):
         return {"error": "check access denied"}
@@ -171,7 +171,10 @@ def probe_arguments(deadline: float, renewal_command: str | Sequence[str]) -> tu
 
 
 def probe_guest(program: str, seconds: float) -> None:
-    arguments = probe_arguments(time.monotonic() + seconds, [program, *RENEWAL_ARGUMENTS])
+    from legion.services.limits.limit_probes._stdio import CLEANUP_SECONDS  # noqa: PLC0415
+
+    # Leave time to emit the reply before timeout kills the reader.
+    arguments = probe_arguments(time.monotonic() + seconds - CLEANUP_SECONDS, [program, *RENEWAL_ARGUMENTS])
     os.execv("/usr/bin/timeout", ["timeout", "--signal=KILL", f"{seconds:.6f}s", sys.executable, *arguments])  # noqa: S606 - The guest runs this packaged script.
 
 

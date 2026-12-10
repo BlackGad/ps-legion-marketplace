@@ -32,7 +32,7 @@ def claude_account(folder: Path, token: str, **fields: object) -> AccountCommand
 
 def claude_read(command: AccountCommand) -> Measurement:
     reader = load_limits("claude")
-    return reader.measurement(reader.read_usage(command.set_env["CLAUDE_CONFIG_DIR"], time.monotonic() + 5))
+    return reader.measurement(reader.read_usage(command.set_env["CLAUDE_CONFIG_DIR"], time.monotonic() + 5, command.words(reader.RENEWAL_ARGUMENTS)))
 
 
 def test_claude_stdio_reports_missing_login(tmp_path: Path) -> None:
@@ -261,6 +261,36 @@ def test_claude_checks_the_selected_credential_before_connecting(tmp_path: Path,
     account = claude_account(tmp_path / "a", "fixture-a", **fields)
     with pytest.raises(ProbeError, match=f"^{reason}$"):
         claude_read(account)
+
+
+@pytest.mark.parametrize(("stage", "calls"), [("spent", ["keychain"]), ("renewal", ["keychain", "claude"]), ("reread", ["keychain", "claude", "keychain"])])
+def test_claude_renewal_timeout_reports_check_timed_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str, calls: list[str]) -> None:
+    command = [str(tmp_path / "fake-claude"), "-p", "/usage"]
+    seen: list[str] = []
+
+    def run(words: list[str], *, timeout: float, **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        assert 0 <= timeout < 0.1
+        if words == command:
+            seen.append("claude")
+            if stage == "renewal":
+                raise subprocess.TimeoutExpired(words, timeout)
+            return subprocess.CompletedProcess(words, 0)
+        assert words[0] == "/usr/bin/security"
+        if seen:
+            seen.append("keychain")
+            raise subprocess.TimeoutExpired(words, timeout)
+        seen.append("keychain")
+        return subprocess.CompletedProcess(words, 0, b'{"claudeAiOauth":{"accessToken":"stale-fixture","expiresAt":1}}')
+
+    reader = load_limits("claude")
+    with monkeypatch.context() as setup:
+        setup.setattr(sys, "platform", "darwin")
+        setup.setattr(time, "monotonic", lambda: 10.0)
+        setup.setattr(subprocess, "run", run)
+        setup.setattr(http.client, "HTTPSConnection", lambda *_args, **_kwargs: pytest.fail("unexpected usage request"))
+        deadline = 10.0 if stage == "spent" else 10.05
+        assert reader.read_usage(str(tmp_path), deadline, command) == {"error": "check timed out"}
+    assert seen == calls
 
 
 @pytest.mark.integration

@@ -2225,6 +2225,7 @@ def test_contained_guest_runs_its_packaged_reader(packaged_guest: Path, tmp_path
     (account / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"guest-fixture","expiresAt":1}}', encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(account))
     driver = """import json, os, runpy, sys, subprocess
+import time as clock
 from pathlib import Path
 from time import time
 
@@ -2250,6 +2251,7 @@ def exec_probe(program, words):
     assert 5 < float(words[2].removesuffix("s")) <= 8
     if words[3] == sys.executable:
         assert words[4] == "-I"
+        assert abs(float(words[6]) - (clock.monotonic() + float(words[2].removesuffix("s")) - 0.2)) < 0.00001
         sys.argv = words[5:]
         runpy.run_path(words[5], run_name="__main__")
     else:
@@ -2257,6 +2259,7 @@ def exec_probe(program, words):
 
 os.execv = exec_probe
 os.getuid = lambda: 1000
+clock.monotonic = lambda: 10.0
 
 sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + 8), "/usr/local/bin/" + sys.argv[2]]
 runpy.run_path(sys.argv[0], run_name="__main__")
