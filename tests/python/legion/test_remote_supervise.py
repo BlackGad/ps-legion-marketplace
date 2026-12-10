@@ -305,7 +305,16 @@ with unavailable:
 def test_worker_seals_windows_breakaway_refusal(worker: tuple[Path, str, Path]) -> None:
     home, identity, _ = worker
     stage(worker, "build", "pass")
-    script = "import os; from legion.cli import main; print(os.getpid(), flush=True); input(); main()"
+    script = """
+import os
+from legion.cli import main
+from legion.core import _lifetime
+
+_lifetime.administrator = lambda: False
+print(os.getpid(), flush=True)
+input()
+main()
+"""
     command = [sys.executable, "-I", "-c", script, "--home", str(home), "_remote", "start", PROTOCOL, identity, TOKEN, ACCOUNT]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as launcher:
         assert launcher.stdout is not None

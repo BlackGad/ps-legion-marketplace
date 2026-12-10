@@ -491,17 +491,24 @@ def test_windows_deploy_loader_checks_the_whole_frame(shell: str, home: Path, mo
         cut = _ssh.send_bootstrap("build-box", "windows", script, IDENTITY, "verify", ["codex"], "release")
         assert cut.code != 0
         assert cut.out == b""
-    known_home = run([executable, "-NoProfile", "-NonInteractive", "-Command", "[Console]::WriteLine($HOME)"], capture_output=True, check=True, timeout=30, env=env)
-    assert Path(os.fsdecode(known_home.stdout).strip()) == home
+    bootstrap = PLUGIN_ROOT / "bootstrap/install.ps1"
+    inspect_login = "[Console]::WriteLine($HOME); . $env:LEGION_TEST_BOOTSTRAP -NoRun; [Console]::WriteLine((Test-InstallAdministrator))"
+    login = run([executable, "-NoProfile", "-NonInteractive", "-Command", inspect_login], capture_output=True, check=True, timeout=30, env={**env, "LEGION_TEST_BOOTSTRAP": str(bootstrap)})
+    known_home, administrator = os.fsdecode(login.stdout).splitlines()
+    assert Path(known_home) == home
+    assert administrator in ("True", "False")
     identity = home / ".legion/run/remote/identity"
     identity.parent.mkdir(parents=True)
     identity.write_bytes(f"{OTHER}\n".encode("ascii"))
     before = list(home.rglob("*"))
-    package = (PLUGIN_ROOT / "bootstrap/install.ps1").read_text(encoding="utf-8")
+    identity_mtime = identity.stat().st_mtime_ns
+    package = bootstrap.read_text(encoding="utf-8")
     refused = _ssh.send_bootstrap("build-box", "windows", package, IDENTITY, "verify", ["codex"], "release")
     assert refused.code != 0
-    assert refused.out.strip() == b"legion-step identity refused"
+    expected = b"legion-step admin refused" if administrator == "True" else b"legion-step identity refused"
+    assert refused.out.strip() == expected
     assert list(home.rglob("*")) == before
+    assert identity.stat().st_mtime_ns == identity_mtime
     assert identity.read_bytes() == f"{OTHER}\n".encode("ascii")
     assert all(command == commands[0] for command in commands)
 

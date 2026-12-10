@@ -631,7 +631,7 @@ Each dispatch uses the full image ID recorded at admission. If that image disapp
 
 ## Remote workers
 
-Use a dedicated, trusted standard login for Claude Code or Codex. One Legion host and one SSH alias manage each worker login. Remote accounts run members, with access to the files and tools that login can reach.
+Use a dedicated, trusted standard login for Claude Code or Codex. One Legion host and one SSH alias manage each worker login. A remote member can reach the worker login's tools, files, keys, account folders and other runs. Send only code and attachments suitable for that login.
 
 ### Set up a worker
 
