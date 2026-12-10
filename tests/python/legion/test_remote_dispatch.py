@@ -59,7 +59,7 @@ class UsageEndpoint:
         assert host == 'api.anthropic.com'
         self.folder = Path(os.environ['CLAUDE_CONFIG_DIR'])
     def request(self, method, path, *, headers):
-        assert method == 'GET' and path == '/api/oauth/usage?skip_spend=1'
+        assert method == 'GET' and path == '/api/oauth/usage'
         assert headers['Authorization'] == 'Bearer worker-fixture'
     def getresponse(self):
         if (self.folder / 'offline').exists():
