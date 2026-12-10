@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from legion.core._run import hidden_creation_flags
-from legion.core._settings_models import NAME_PATTERN
+from legion.core._settings_models import NAME_PATTERN, WorkerSystem
 
 Failure = Literal["host key not trusted", "cannot connect", "legion not found", "ssh failed"]
 
@@ -67,6 +67,17 @@ _FIXED_OPTIONS = (
 _CONNECTION_FAILED = 255
 _MISSING_PROGRAM = ("not found", "not recognized")
 _DEADLINE = "worker {worker} did not answer before the SSH deadline."
+_PROGRAM: dict[WorkerSystem, str] = {"windows": r".local\bin\legion.exe", "linux": "~/.local/bin/legion", "macos": "~/.local/bin/legion"}
+_POSIX_PROBE = r"""printf 'legion-os %s\n' "$(uname -s)"; git --version"""
+_POSIX_MARKERS: dict[bytes, WorkerSystem] = {b"legion-os Linux": "linux", b"legion-os Darwin": "macos"}
+_WINDOWS_MARKER = re.compile(rb"Microsoft Windows \[Version [0-9]+(?:\.[0-9]+){2,3}\]")
+_GIT_MARKER = re.compile(rb"git version ([0-9][ -~]*)")
+FAILURES = {
+    "host key not trusted": "worker {w}: the host key is not trusted; check it yourself with ssh {w}, then run this again.",
+    "cannot connect": "worker {w}: cannot connect over ssh; check Host {w} in your SSH config.",
+    "legion not found": "worker {w}: Legion was not found at its worker path; run legion remote deploy {w}.",
+    "ssh failed": "worker {w}: ssh failed; check Host {w} in your SSH config.",
+}
 
 
 def _options(terminal: str) -> list[str]:
@@ -89,6 +100,18 @@ class Reply:
     out: bytes
     # Set when ssh or the worker's shell failed before a Legion verb answered; `out` is then not a verb reply.
     failure: Failure | None
+
+
+@dataclass(frozen=True)
+class SystemProbe:
+    system: WorkerSystem
+    git_version: str | None = None
+
+
+def require_system(worker: str, system: WorkerSystem | None) -> WorkerSystem:
+    if system is None:
+        raise WorkerError(f"worker {worker} was set up before deploy; run legion remote deploy {worker} once.")
+    return system
 
 
 def environment() -> dict[str, str]:
@@ -117,7 +140,7 @@ def classify(code: int, stderr: bytes) -> Failure | None:
     text = stderr.decode("utf-8", errors="replace").lower()
     if code == _CONNECTION_FAILED:
         return "host key not trusted" if "host key verification failed" in text or "identification has changed" in text else "cannot connect"
-    if code != 0 and "legion" in text and any(phrase in text for phrase in _MISSING_PROGRAM):
+    if code != 0 and (text.strip() == "the system cannot find the path specified." or ("legion" in text and any(phrase in text for phrase in _MISSING_PROGRAM))):
         return "legion not found"
     return None
 
@@ -165,22 +188,31 @@ def check_config(worker: str, *, deadline: float | None = None) -> None:
         raise WorkerError(f"worker {worker}: your SSH config sets {_NAMES[refused[0]]} for this host; remove it for Host {worker}.")
 
 
-def connect(worker: str, verb: str, *operands: str, interactive: bool = False, deadline: float | None = None) -> Call:
+def connect(worker: str, system: WorkerSystem | None, verb: str, *operands: str, interactive: bool = False, deadline: float | None = None) -> Call:
     # The check and the word pattern run before ssh starts; an interactive call is the same line with a terminal.
     _checked_worker(worker)
+    program = _PROGRAM[require_system(worker, system)]
     words = [verb, *operands]
     for word in words:
         if not WORD.fullmatch(word):
             raise WorkerError(f"worker {worker}: refused to send an operand that is not a plain word.")
     check_config(worker, deadline=deadline)
+    return _call(worker, program, "_remote", *words, interactive=interactive)
+
+
+def _call(worker: str, *words: str, interactive: bool = False) -> Call:
     env = environment()
     terminal = "force" if interactive else "no"
     options = ["-t" if interactive else "-T", *_options(terminal)]
-    return Call([_program(env), *options, "--", worker, "legion", "_remote", *words], env)
+    return Call([_program(env), *options, "--", worker, *words], env)
 
 
-def run(worker: str, verb: str, *operands: str, stdin: bytes = b"", timeout: float, deadline: float | None = None) -> Reply:
-    call = connect(worker, verb, *operands, deadline=deadline)
+def run(worker: str, system: WorkerSystem | None, verb: str, *operands: str, stdin: bytes = b"", timeout: float, deadline: float | None = None) -> Reply:
+    call = connect(worker, system, verb, *operands, deadline=deadline)
+    return _run(call, worker, stdin=stdin, timeout=timeout, deadline=deadline)
+
+
+def _run(call: Call, worker: str, *, stdin: bytes = b"", timeout: float, deadline: float | None = None) -> Reply:
     try:
         result = subprocess.run(
             call.command,
@@ -198,3 +230,21 @@ def run(worker: str, verb: str, *operands: str, stdin: bytes = b"", timeout: flo
     except OSError:
         return Reply(_CONNECTION_FAILED, b"", "ssh failed")
     return Reply(result.returncode, result.stdout, classify(result.returncode, result.stderr))
+
+
+def probe(worker: str) -> SystemProbe:
+    check_config(worker)
+    reply = _run(_call(worker, _POSIX_PROBE), worker, timeout=CONNECT_SECONDS)
+    if reply.code == _CONNECTION_FAILED:
+        raise WorkerError(FAILURES[reply.failure or "ssh failed"].format(w=worker))
+    lines = reply.out.splitlines()
+    for line in lines:
+        if (system := _POSIX_MARKERS.get(line)) is not None:
+            git = next((match[1].decode("ascii") for line in lines if (match := _GIT_MARKER.fullmatch(line))), None)
+            return SystemProbe(system, git)
+    reply = _run(_call(worker, "cmd", "/c", "ver"), worker, timeout=CONNECT_SECONDS)
+    if reply.code == _CONNECTION_FAILED:
+        raise WorkerError(FAILURES[reply.failure or "ssh failed"].format(w=worker))
+    if any(_WINDOWS_MARKER.fullmatch(line) for line in reply.out.splitlines()):
+        return SystemProbe("windows")
+    raise WorkerError(f"worker {worker}: Legion supports Windows, Linux and macOS workers with the default SSH shell; this one answered as neither.")

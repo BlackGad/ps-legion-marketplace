@@ -18,7 +18,7 @@ from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
 from lease_fakes import write_lease
 from mcp_protocol_fake import Connection
-from ssh_fake import Workers, windows_executable
+from ssh_fake import SYSTEM, Workers, windows_executable
 
 from legion.cli import main
 from legion.core import _home, _stop_event
@@ -183,7 +183,7 @@ class Bench:
 
     @property
     def remote(self) -> _remote_run.RemoteRun:
-        return _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN)
+        return _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN, SYSTEM)
 
     def row(self) -> _journal.Row:
         row = _journal.get(self.home, ID)
@@ -277,7 +277,7 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
         settings.parent.mkdir(parents=True, exist_ok=True)
         payload = {"schemaVersion": 1, "agents": [{"id": ACCOUNT, "tool": "claude", **placement}], "channels": []}
         if root == home:
-            payload["workers"] = [{"id": WORKER, "identity": IDENTITY}]
+            payload["workers"] = [{"id": WORKER, "identity": IDENTITY, "os": SYSTEM}]
         settings.write_text(json.dumps(payload), encoding="utf-8")
     binary = worker_home.parent / "bin"
     script = worker_home.parent / "member.py"
@@ -343,6 +343,17 @@ def test_worker_renews_expired_claude_login_before_reading_limits(bench: Bench) 
     assert (reading["state"], reading["rows"][0]["left"]) == ("current", "60%")
     assert "private diagnostic" not in result.output
     assert bench.verbs() == ["probe"]
+
+
+def test_cli_limits_refuses_an_old_worker_record_without_ssh(bench: Bench) -> None:
+    path = _home.settings_path(bench.home)
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    del settings["workers"][0]["os"]
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    result = bench.cli("limits", "--json", "--id", ACCOUNT)
+    assert result.exit_code == 1
+    assert result.stderr.strip() == f"worker {WORKER} was set up before deploy; run legion remote deploy {WORKER} once."
+    assert bench.workers.calls() == []
 
 
 @pytest.mark.integration
@@ -652,7 +663,7 @@ def test_state_deadline_applies_before_checking_config(tmp_path: Path, monkeypat
     workers = Workers(tmp_path)
     workers.add(WORKER)
     workers.on_path(monkeypatch)
-    remote = _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN)
+    remote = _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN, SYSTEM)
     with pytest.raises(_exchange.CollectError, match="SSH deadline"):
         remote.state(deadline=time.monotonic() - 1)
     assert workers.calls() == []
@@ -672,7 +683,7 @@ def test_progress_reply_is_bounded_and_framed(tmp_path: Path, monkeypatch: pytes
     workers = Workers(tmp_path)
     workers.add(WORKER, legion=f"import sys\nsys.stdout.buffer.write({payload})\n")
     workers.on_path(monkeypatch)
-    remote = _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN)
+    remote = _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN, SYSTEM)
     if error is None:
         assert remote.progress() == "skipped 2 bytes\n" + "\ufffd" * (64 * 1024)
     else:
