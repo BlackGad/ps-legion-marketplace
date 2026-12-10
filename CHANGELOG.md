@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.41.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.40.0...v0.41.0) (2026-12-10)
+
+
+### Features
+
+* **handoff:** keep the milestone stage through takeover and give the Judge one verdict line ([#228](https://github.com/BlackGad/ps-legion-marketplace/issues/228)) ([b238569](https://github.com/BlackGad/ps-legion-marketplace/commit/b238569d43c5bf0e6feaa896651ada58ce527f94))
+* **remote:** set up and update a remote worker with one command ([#225](https://github.com/BlackGad/ps-legion-marketplace/issues/225)) ([e3c112e](https://github.com/BlackGad/ps-legion-marketplace/commit/e3c112e15d7921124110a51a6b2a83da25450894))
+
+
+### Documentation
+
+* **overseer:** make simplicity and doc precision part of every task and review ([#221](https://github.com/BlackGad/ps-legion-marketplace/issues/221)) ([ffc7c7f](https://github.com/BlackGad/ps-legion-marketplace/commit/ffc7c7f0fab30c5cbaaf120800348bae40594e73))
+
+
+### Tests
+
+* **remote:** keep worker tests independent of Legion's version ([#231](https://github.com/BlackGad/ps-legion-marketplace/issues/231)) ([7ef424e](https://github.com/BlackGad/ps-legion-marketplace/commit/7ef424e279ddcb7d8cff532bcd4a5b3d17089fea))
+
 ## [0.40.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.39.0...v0.40.0) (2026-12-10)
 
 
