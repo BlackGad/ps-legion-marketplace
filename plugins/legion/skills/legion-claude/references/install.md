@@ -12,7 +12,7 @@ On Windows, Node is not required. The default and `--method winget` use `Anthrop
 
 Payload SHA-256 verification belongs to the vendor script, which checks `https://downloads.claude.ai/claude-code-releases/<v>/manifest.json`, `platforms.win32-x64.checksum`; see [integrity docs](https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing).
 
-On macOS and Linux the recipe runs `bash -c "curl -fsSL https://claude.ai/install.sh | bash"` after approval.
+On macOS and Linux, after approval the recipe runs the official installer from the [Claude Code setup guide](https://code.claude.com/docs/en/setup), `curl -fsSL https://claude.ai/install.sh | bash`, as one `bash -c` command with empty input and `pipefail`: a failed download fails the install and the caller's terminal input is never read.
 
 For a container account, the tool Dockerfile uses Claude Code's native Linux installer. It installs the detected host Claude Code version, or resolves the latest release when the host command is absent and no verified image matches.
 
