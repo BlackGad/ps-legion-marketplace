@@ -3,6 +3,7 @@ import runpy
 from conftest import REPO
 
 unsigned_commits = runpy.run_path(str(REPO / "tools/check_signoff.py"))["unsigned_commits"]
+check_commits = runpy.run_path(str(REPO / "tools/check_signoff.py"))["check_commits"]
 
 OWNER = "maintainer"
 
@@ -37,3 +38,11 @@ def test_merge_commit_is_skipped() -> None:
 
 def test_owner_commit_is_skipped() -> None:
     assert unsigned_commits([commit("a", "fix: x", login=OWNER)], OWNER) == []
+
+
+def test_250_commits_ask_to_split_or_squash() -> None:
+    commits = [commit("a", "fix: x\n\nSigned-off-by: Dev <dev@example.com>")] * 250
+    lines = check_commits(commits, OWNER)
+    assert len(lines) == 1
+    assert "Split it or squash" in lines[0]
+    assert check_commits(commits[:249], OWNER) == []

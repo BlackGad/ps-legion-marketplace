@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 
+MAX_COMMITS = 250  # the pull request commits API returns no more
 SIGNED_OFF = re.compile(r"^Signed-off-by: .*<([^<>\s]+)>\s*$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -28,6 +29,16 @@ def unsigned_commits(commits: list[dict], owner: str) -> list[str]:
     return missing
 
 
+def check_commits(commits: list[dict], owner: str) -> list[str]:
+    """Return the lines to print; no lines means the check passes."""
+    if len(commits) >= MAX_COMMITS:
+        return [f"The API lists at most {MAX_COMMITS} commits, so this pull request cannot be checked. Split it or squash the branch."]
+    lines = [f"missing Signed-off-by with the author's email: {sha}" for sha in unsigned_commits(commits, owner)]
+    if lines:
+        lines.append("See CONTRIBUTING.md: run `git commit -s` or add the sign-off to your branch.")
+    return lines
+
+
 def read_commits(repository: str, number: str) -> list[dict]:
     """List the pull request's commits; a failed `gh` call raises and fails the check."""
     command = ["gh", "api", "--paginate", f"repos/{repository}/pulls/{int(number)}/commits", "--jq", ".[]"]
@@ -37,11 +48,9 @@ def read_commits(repository: str, number: str) -> list[dict]:
 
 def main() -> int:
     repository, number, owner = (os.environ[name] for name in ("REPOSITORY", "PR_NUMBER", "OWNER"))
-    missing = unsigned_commits(read_commits(repository, number), owner)
-    for sha in missing:
-        print(f"missing Signed-off-by with the author's email: {sha}")
-    if missing:
-        print("See CONTRIBUTING.md: run `git commit -s` or add the sign-off to your branch.")
+    lines = check_commits(read_commits(repository, number), owner)
+    print("\n".join(lines))
+    if lines:
         return 1
     return 0
 

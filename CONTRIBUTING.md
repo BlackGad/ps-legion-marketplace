@@ -1,19 +1,25 @@
 # Contributing
 
-Thank you for helping. Contributions come under the project's [MIT license](LICENSE). You keep your copyright, and the maintainer decides what is merged.
+Thank you for helping. The maintainer decides what is merged.
 
 ## Sign your commits
 
-Every commit needs a `Signed-off-by: Your Name <you@example.com>` line, which `git commit -s` adds. It confirms the [Developer Certificate of Origin 1.1](https://developercertificate.org/): you wrote the code or otherwise have the right to submit it under the project's license, and you answer for it. That covers code owned by your employer (get their permission), code copied from elsewhere (its license must allow this) and code written with AI tools (you check it and stand behind it).
+Contributions come under the project's [MIT license](LICENSE); copyright stays with its existing holders. Every commit needs a `Signed-off-by: Your Name <you@example.com>` line, which `git commit -s` adds. By signing off you certify the [Developer Certificate of Origin 1.1](https://developercertificate.org/). Make sure you have the right to submit the work, including work owned by an employer, copied from elsewhere or made with AI tools.
 
-The email must match the commit's author email. Pull requests from forks are checked for this.
+The email must match the commit's author email. Pull requests from forks are checked for this; merge commits and the maintainer's own commits are not.
 
-Missing a sign-off? On your own branch:
+Missing a sign-off? On your own topic branch, in a fork `origin` is your fork and may be behind, so pick one:
 
 ```sh
-git commit --amend -s --no-edit                  # the last commit
-git rebase --signoff origin/main                 # every commit of the branch
-git push --force-with-lease                      # only if already pushed
+git commit --amend -s --no-edit                                                       # the last commit
+git fetch https://github.com/BlackGad/ps-legion-marketplace.git main
+git rebase --signoff FETCH_HEAD                                                       # every commit of the branch
+```
+
+Then push it:
+
+```sh
+git push --force-with-lease origin HEAD:<your-branch>
 ```
 
 Rewriting your own branch and force-pushing it is fine.

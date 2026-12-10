@@ -207,6 +207,31 @@ def test_reusable_tests_checkout_the_requested_commit_with_read_only_permissions
             assert job_name(job_id, body).lower() not in {"gate", "integration"}, f"job '{job_id}' must not display a reserved required check name"
 
 
+def asked_permissions(body: str) -> dict[str, str]:
+    block = re.search(r"(?m)^    permissions:[ \t]*\n((?:      [\w-]+: \w+[ \t]*\n)+)", body)
+    return dict(re.findall(r"([\w-]+): (\w+)", block[1])) if block else {}
+
+
+@pytest.mark.parametrize("file", sorted(WORKFLOWS.glob("*.yml")), ids=lambda path: path.name)
+def test_callers_grant_what_the_called_workflow_asks(file: Path) -> None:
+    levels = {"none": 0, "read": 1, "write": 2}
+    for job_id, body in job_blocks(file.read_text(encoding="utf-8")).items():
+        called = re.search(r"(?m)^    uses: \./\.github/workflows/([\w.-]+)[ \t]*$", body)
+        if not called:
+            continue
+        granted = asked_permissions(body)
+        for callee_id, callee_body in job_blocks((WORKFLOWS / called[1]).read_text(encoding="utf-8")).items():
+            for name, level in asked_permissions(callee_body).items():
+                assert levels[granted.get(name, "none")] >= levels[level], f"{file.name} job '{job_id}' must grant {name}: {level} for '{callee_id}' in {called[1]}"
+
+
+def test_gate_fails_when_sign_off_fails() -> None:
+    gate = job_blocks((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))["gate"]
+    assert "needs: [python, pr-title, sign-off]" in gate
+    assert "SIGN_OFF_RESULT: ${{ needs.sign-off.result }}" in gate
+    assert "$env:SIGN_OFF_RESULT -notin 'success', 'skipped'" in gate
+
+
 def test_release_checks_use_the_trusted_resolved_head() -> None:
     release = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
     jobs = job_blocks(release)
