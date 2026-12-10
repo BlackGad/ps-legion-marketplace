@@ -71,6 +71,8 @@ class Dispatch:
     mode: str
     state: str
     started: str | None
+    ended: str | None
+    closed: bool
     report: str
     runner_pid: int | None
     runner_started: float | None
@@ -87,7 +89,13 @@ def _journal_path(home: Path) -> Path:
         raise
 
 
-def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: bool = False, include_update_stopped: bool = False, busy_seconds: float = BUSY_SECONDS) -> list[Dispatch]:
+def _utc_timestamp(value: float | None) -> str | None:
+    return datetime.fromtimestamp(value, UTC).isoformat().replace("+00:00", "Z") if value is not None else None
+
+
+def read_dispatches(
+    home: Path, *, repo: Path | None = None, include_finished: bool = False, include_update_stopped: bool = False, include_recent_closed: bool = False, busy_seconds: float = BUSY_SECONDS
+) -> list[Dispatch]:
     path = _journal_path(home)
     if not path.exists():
         return []
@@ -102,11 +110,17 @@ def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: b
             query = "SELECT * FROM dispatches WHERE state IN ('starting', 'running')"
             if include_finished:
                 query += " OR closed_at IS NULL"
-            parameters = ()
+            parameters: list[str | float] = []
             if include_update_stopped:
                 query += " OR (state = 'stopped' AND reason LIKE ? || '%')"
-                parameters = (UPDATE_FORCE_STOP,)
-            rows = connection.execute(query + " ORDER BY requested_at, id", parameters).fetchall()
+                parameters.append(UPDATE_FORCE_STOP)
+            order = "requested_at, id"
+            if include_recent_closed:
+                now = time.time()
+                query += " OR (closed_at IS NOT NULL AND ended_at BETWEEN ? AND ?)"
+                parameters.extend((now - 24 * 60 * 60, now))
+                order = "CASE WHEN closed_at IS NOT NULL THEN ended_at END DESC, requested_at, id"
+            rows = connection.execute(f"{query} ORDER BY {order}", parameters).fetchall()
     except sqlite3.DatabaseError as error:
         # A read-only reader cannot recover a rollback journal left by a crashed writer.
         if getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY:
@@ -127,7 +141,6 @@ def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: b
             task, account, report = request.get("task"), request["account"], request["report"]
             if not isinstance(account, str) or not isinstance(report, str) or not (task is None or isinstance(task, str)):
                 raise DispatchError(UNREADABLE.format(path))
-            started = row["started_at"]
             dispatches.append(
                 Dispatch(
                     id=row["id"],
@@ -135,7 +148,9 @@ def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: b
                     account=account,
                     mode=row["mode"],
                     state=row["state"],
-                    started=datetime.fromtimestamp(started, UTC).isoformat().replace("+00:00", "Z") if started is not None else None,
+                    started=_utc_timestamp(row["started_at"]),
+                    ended=_utc_timestamp(row["ended_at"]),
+                    closed=row["closed_at"] is not None,
                     report=report,
                     runner_pid=row["runner_pid"],
                     runner_started=row["runner_started"],

@@ -128,6 +128,10 @@ class DispatchStatus(BaseModel):
     report: str
 
 
+class RecentDispatchStatus(DispatchStatus):
+    ended: str
+
+
 class StatusReport(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -140,6 +144,7 @@ class StatusReport(BaseModel):
     knowledge: KnowledgeStatus
     strategy: Optional[StrategySummary] = None
     dispatches: list[DispatchStatus]
+    recent_dispatches: list[RecentDispatchStatus]
     warnings: list[str]
 
 
@@ -176,13 +181,20 @@ def channel_token_warnings(home: Path, settings: PersonalisationSettings | None)
     return warnings
 
 
-def dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[DispatchStatus]:
+def _dispatch_lists(repo: Path, home: Path, warnings: list[str], *, include_recent: bool) -> tuple[list[DispatchStatus], list[RecentDispatchStatus]]:
     try:
-        rows = read_dispatches(home, repo=repo, include_finished=True)
+        rows = read_dispatches(home, repo=repo, include_finished=True, include_recent_closed=include_recent)
     except (OSError, ValueError, DispatchError) as error:
         warnings.append(str(error))
-        return []
-    return [DispatchStatus(id=row.id, task=row.task, account=row.account, mode=row.mode, state=row.state, started=row.started, report=row.report) for row in rows]
+        return [], []
+    open_runs = [DispatchStatus.model_validate(row, from_attributes=True) for row in rows if not row.closed]
+    recent = [row for row in rows if row.closed][:20]
+    return open_runs, [RecentDispatchStatus.model_validate(row, from_attributes=True) for row in recent]
+
+
+def dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[DispatchStatus]:
+    open_runs, _ = _dispatch_lists(repo, home, warnings, include_recent=False)
+    return open_runs
 
 
 def _has_removed_setting(error: ValidationError) -> bool:
@@ -305,6 +317,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         with suppress(OSError, RepositoryError):
             dispatch_repo = code_root(repo)
     warnings.extend(_project_warnings(dispatch_repo))
+    dispatches, recent_dispatches = _dispatch_lists(dispatch_repo, home, warnings, include_recent=True)
     return StatusReport(
         settings=settings_state,
         accounts=accounts,
@@ -319,6 +332,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
             missing_accounts=missing_wiki,
         ),
         strategy=summary(repo) if repository.mode != "none" else None,
-        dispatches=dispatch_status(dispatch_repo, home, warnings),
+        dispatches=dispatches,
+        recent_dispatches=recent_dispatches,
         warnings=warnings,
     )
