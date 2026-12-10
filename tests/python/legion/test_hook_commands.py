@@ -44,6 +44,14 @@ def posix_shells() -> dict[str, Path]:
     raise AssertionError("Git Bash not found")
 
 
+def posix_stderr(stderr: str) -> str:
+    if sys.platform != "win32":
+        return stderr
+    # Git shells share a /tmp mount whose folder can vanish when another test's fence cleans up.
+    warnings = {f"{shell}.exe: warning: could not find /tmp, please create!" for shell in ("bash", "sh")}
+    return "".join(line for line in stderr.splitlines(keepends=True) if line.rstrip("\n") not in warnings)
+
+
 def powershells() -> dict[str, Path]:
     shells = {"pwsh": shutil.which("pwsh"), "powershell 5.1": shutil.which("powershell")}
     return {name: Path(path) for name, path in shells.items() if path}
@@ -110,6 +118,7 @@ def test_posix_hook_command(plugin: Path, tmp_path: Path, shell: str, key: str, 
     root_name = "CLAUDE_PLUGIN_ROOT" if key == "command" else "COPILOT_PLUGIN_ROOT"
     for member in (True, False):
         result = run(posix_shells()[shell], "-c", COMMANDS[key], plugin.as_posix(), case, root_name=root_name, folder=tmp_path, member=member)
+        result.stderr = posix_stderr(result.stderr)
         check(result, case, copilot=key == "bash", member=member)
 
 

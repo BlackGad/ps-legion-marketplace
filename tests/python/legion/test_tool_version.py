@@ -8,7 +8,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
-from test_hook_commands import posix_shells
+from test_hook_commands import posix_shells, posix_stderr
 
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import (
@@ -174,12 +174,12 @@ def test_posix_base_check_accepts_seven_prerequisites_and_reports_missing_names(
     shell = posix_shells()["sh"]
     args = [str(shell), "-c", "PATH=./bin SSL_CERT_FILE=./certs.pem /bin/sh -e ./check.sh base"]
     success = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=15, check=False)
-    assert (success.returncode, success.stdout, success.stderr) == (0, "", "")
+    assert (success.returncode, success.stdout, posix_stderr(success.stderr)) == (0, "", "")
     for name in ("git", "useradd"):
         (tools / name).unlink()
     (tools / "getent").write_text("#!/bin/sh\necho private; exit 0\n", encoding="utf-8", newline="\n")
     failure = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=15, check=False)
-    assert (failure.returncode, failure.stdout.strip(), failure.stderr) == (1, "Git, useradd, free UID 1000", "")
+    assert (failure.returncode, failure.stdout.strip(), posix_stderr(failure.stderr)) == (1, "Git, useradd, free UID 1000", "")
 
 
 @pytest.mark.integration
