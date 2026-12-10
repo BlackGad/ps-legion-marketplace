@@ -36,7 +36,7 @@ POSIX_ONLY = pytest.mark.skipif(ON_WINDOWS, reason="install.sh runs on macOS and
 
 @pytest.fixture(autouse=True)
 def confine_powershell_cache(fence: Fence, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PSModuleAnalysisCachePath", str(fence.temp / "module-cache"))
+    monkeypatch.setenv("PSModuleAnalysisCachePath", str(fence.home / "module-cache"))
 
 
 @pytest.fixture(params=["pwsh", pytest.param("powershell", marks=WINDOWS_ONLY)])
@@ -152,7 +152,7 @@ class Result:
 @pytest.fixture
 def scratch(fence: Fence) -> Scratch:
     # The runner's linked temp path, so every OS exercises linked ancestors.
-    return Scratch(fence.temp / "bootstrap")
+    return Scratch(fence.home / "bootstrap")
 
 
 def uv_words(result: Result) -> list[str]:
@@ -661,7 +661,7 @@ class Shell:
 
 @pytest.fixture
 def shell(fence: Fence) -> Shell:
-    return Shell(fence.temp / "shell-bootstrap")
+    return Shell(fence.home / "shell-bootstrap")
 
 
 @pytest.mark.parametrize("contents", IDENTITY_STATES)
