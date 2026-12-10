@@ -15,7 +15,7 @@ from pathlib import Path
 import psutil
 import pytest
 from detach_job import kill_on_close_job
-from ssh_fake import windows_executable
+from ssh_fake import seed_worker_identity, windows_executable
 from test_remote_side import (
     ACCOUNT,
     PROTOCOL,
@@ -88,7 +88,7 @@ def worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Pa
         path.append(str(Path(os.environ["SYSTEMROOT"]) / "System32"))
         monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
     monkeypatch.setenv("PATH", os.pathsep.join(path))
-    identity = remote(tmp_path, "enroll").stdout.strip()
+    identity = seed_worker_identity(tmp_path)
     settings = tmp_path / ".legion/configuration/personalisation.json"
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"schemaVersion": 1, "agents": [{"id": ACCOUNT, "tool": "codex", "configDir": f"~/.legion/agents/{ACCOUNT}"}], "channels": []}), encoding="utf-8")

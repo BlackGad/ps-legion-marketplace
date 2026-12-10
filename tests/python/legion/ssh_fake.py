@@ -49,6 +49,17 @@ REJECTED = 2
 FAILURE_LOG = "failure.txt"
 
 
+def seed_worker_identity(home: Path) -> str:
+    identity = "1" * 32
+    path = home / ".legion/run/remote/identity"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with path.open("xb") as file:
+        file.write(f"{identity}\n".encode("ascii"))
+    if sys.platform != "win32":
+        path.chmod(0o600)
+    return identity
+
+
 def sshd_environment(home: Path, bin: Path) -> dict[str, str]:
     # The environment of a login shell on the worker: nothing from the caller.
     extra = bin.parent / "path.txt"

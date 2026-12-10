@@ -46,6 +46,7 @@ from legion.core._apply import apply
 from legion.core._home import create_guardian
 from legion.core._run import RunResult
 from settings_fakes import settings_for
+from ssh_fake import seed_worker_identity
 
 from legion.core._settings_models import Agent, Worker
 from legion.services.dispatch import _contained, _journal
@@ -248,7 +249,7 @@ def test_worker_apply_installs_then_skips_without_asking(lifecycle: Lifecycle, m
     monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
     lifecycle.enable("codex")
     protocol = str(EXCHANGE_PROTOCOL)
-    identity = lifecycle.invoke("_remote", "enroll", protocol).stdout.strip()
+    identity = seed_worker_identity(lifecycle.home)
     lifecycle.invoke("_remote", "account-add", protocol, identity, "codex1", "codex")
     registration = read_json(lifecycle.account("codex") / "fake-cli.json")["marketplaces"]["ps-legion-marketplace"]
     assert registration["ref"] == "main"
@@ -358,7 +359,7 @@ def test_worker_account_add_retries_plugin_install(lifecycle: Lifecycle, monkeyp
     monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
     lifecycle.enable(tool)
     protocol = str(EXCHANGE_PROTOCOL)
-    identity = lifecycle.invoke("_remote", "enroll", protocol).stdout.strip()
+    identity = seed_worker_identity(lifecycle.home)
     query = ["_remote", "account", protocol, identity, f"{tool}1"]
     add = ["_remote", "account-add", protocol, identity, f"{tool}1", tool]
     with monkeypatch.context() as failing:
@@ -377,7 +378,7 @@ def test_worker_codex_add_preserves_filled_config(lifecycle: Lifecycle, monkeypa
     monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
     lifecycle.enable("codex")
     protocol = str(EXCHANGE_PROTOCOL)
-    identity = lifecycle.invoke("_remote", "enroll", protocol).stdout.strip()
+    identity = seed_worker_identity(lifecycle.home)
     add = ["_remote", "account-add", protocol, identity, "codex1", "codex"]
     # Leave a profile that the worker has saved but whose plugin install did not finish.
     with monkeypatch.context() as failing:

@@ -12,7 +12,12 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 from launcher_fakes import only_on_path
-from ssh_fake import SYSTEM, Workers, windows_executable
+from ssh_fake import (
+    SYSTEM,
+    Workers,
+    seed_worker_identity,
+    windows_executable,
+)
 
 from legion.cli import main
 from legion.core import _home, _plugin
@@ -30,7 +35,6 @@ TOKEN = "a" * 32
 ACCOUNT = "worker-account"
 OPERANDS = {
     "hello": (),
-    "enroll": (),
     "account": (ACCOUNT,),
     "account-add": (ACCOUNT, "codex"),
     "account-remove": (ACCOUNT,),
@@ -60,12 +64,10 @@ def worker_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def identity(worker_home: Path) -> str:
-    result = remote(worker_home, "enroll")
-    assert result.exit_code == 0, result.output
-    return result.stdout.strip()
+    return seed_worker_identity(worker_home)
 
 
-def test_hello_is_read_only_and_enrollment_keeps_its_identity(worker_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_hello_is_read_only_and_reports_the_worker_identity(worker_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     only_on_path(monkeypatch, worker_home)
     hello = remote(worker_home, "hello")
     assert hello.exit_code == 0, hello.output
@@ -76,15 +78,18 @@ def test_hello_is_read_only_and_enrollment_keeps_its_identity(worker_home: Path,
         "root": str(worker_home / ".legion/run/remote"),
         "version": json.loads((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8"))["version"],
         "programs": {"claude": False, "codex": False, "git": False},
+        "versions": {},
     }
     assert not (worker_home / ".legion").exists()
-    enrolled = remote(worker_home, "enroll")
-    assert enrolled.exit_code == 0, enrolled.output
-    identity = enrolled.stdout.strip()
-    assert len(identity) == 32
-    assert int(identity, 16) >= 0
-    assert remote(worker_home, "enroll").stdout == enrolled.stdout
-    assert json.loads(remote(worker_home, "hello").stdout)["identity"] == identity
+    identity = seed_worker_identity(worker_home)
+    identity_file = worker_home / ".legion/run/remote/identity"
+    before = identity_file.stat()
+    for _ in range(2):
+        hello = remote(worker_home, "hello")
+        assert hello.exit_code == 0, hello.output
+        assert json.loads(hello.stdout)["identity"] == identity
+    assert identity_file.read_bytes() == f"{identity}\n".encode("ascii")
+    assert identity_file.stat().st_mtime_ns == before.st_mtime_ns
     assert "_remote" not in CliRunner().invoke(main, ["--help"]).output
 
 
@@ -107,7 +112,9 @@ def test_fresh_worker_hello_finds_tools_on_worker_path(worker_home: Path, monkey
             (binaries / name).touch(mode=0o700)
     result = remote(worker_home, "hello")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["programs"] == {"claude": True, "codex": True, "git": True}
+    hello = json.loads(result.stdout)
+    assert hello["programs"] == {"claude": True, "codex": True, "git": True}
+    assert hello["versions"] == {}
 
 
 @pytest.mark.parametrize("verb", OPERANDS)
@@ -311,6 +318,9 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
     fake = home.parent / "stock.py"
     fake.write_text(
         "import json, os, sys\n"
+        "if sys.argv[1:] == ['--version']:\n"
+        "    print('codex-cli 1.2.3')\n"
+        "    raise SystemExit(0)\n"
         "if sys.argv[1:2] == ['plugin']:\n"
         f"    sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
         "    from fake_cli import main\n"
@@ -329,10 +339,13 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
         executable.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, str(fake)])} "$@"\n', encoding="utf-8")
         executable.chmod(0o700)
     workers.on_path(monkeypatch)
-    enrolled = run("build-box", SYSTEM, "enroll", PROTOCOL, timeout=25)
-    assert enrolled.code == 0, enrolled
-    identity = enrolled.out.decode().strip()
-    assert json.loads(run("build-box", SYSTEM, "hello", PROTOCOL, timeout=25).out)["identity"] == identity
+    identity = seed_worker_identity(home)
+    hello = run("build-box", SYSTEM, "hello", PROTOCOL, timeout=25)
+    assert (hello.code, hello.failure) == (0, None), hello
+    reply = json.loads(hello.out)
+    assert reply["identity"] == identity
+    assert reply["programs"]["codex"] is True
+    assert reply["versions"] == {"codex": "1.2.3"}
 
     def call(verb: str, *operands: str, stdin: bytes = b"") -> bytes:
         reply = run("build-box", SYSTEM, verb, PROTOCOL, identity, ACCOUNT, *operands, stdin=stdin, timeout=25)
