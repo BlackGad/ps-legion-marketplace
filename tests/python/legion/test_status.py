@@ -207,6 +207,21 @@ def test_recent_dispatches_use_the_end_time_and_require_closure(tmp_path: Path, 
     assert snapshot(home) == before
 
 
+def test_status_keeps_open_dispatches_when_recent_history_is_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = tmp_path / "home", tmp_path / "repo"
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert reserve(home, "open", repo=repo)
+    assert reserve(home, "closed", repo=repo)
+    path = dispatch_journal(home)
+    now = time.time()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE dispatches SET state = 'done', ended_at = ?, closed_at = ?, request = '{}' WHERE id = 'closed'", (now, now))
+    report = status(repo, home)
+    assert [row.id for row in report.dispatches] == ["open"]
+    assert report.recent_dispatches == []
+    assert report.warnings == [f"{path} is not a readable journal; move it aside"]
+
+
 def test_recent_dispatches_keep_the_newest_twenty_for_this_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home, repo = tmp_path / "home", tmp_path / "repo"
     monkeypatch.setenv("PATH", str(tmp_path))

@@ -71,11 +71,14 @@ class Dispatch:
     mode: str
     state: str
     started: str | None
-    ended: str | None
-    closed: bool
     report: str
     runner_pid: int | None
     runner_started: float | None
+    ended_at: float | None = None
+
+    @property
+    def ended(self) -> str | None:
+        return _utc_timestamp(self.ended_at)
 
 
 # A regular file where the journal folder should be is unreadable, not a link; real links keep their refusal.
@@ -93,9 +96,24 @@ def _utc_timestamp(value: float | None) -> str | None:
     return datetime.fromtimestamp(value, UTC).isoformat().replace("+00:00", "Z") if value is not None else None
 
 
-def read_dispatches(
-    home: Path, *, repo: Path | None = None, include_finished: bool = False, include_update_stopped: bool = False, include_recent_closed: bool = False, busy_seconds: float = BUSY_SECONDS
-) -> list[Dispatch]:
+def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: bool = False, include_update_stopped: bool = False, busy_seconds: float = BUSY_SECONDS) -> list[Dispatch]:
+    query = "SELECT * FROM dispatches WHERE state IN ('starting', 'running')"
+    if include_finished:
+        query += " OR closed_at IS NULL"
+    parameters = ()
+    if include_update_stopped:
+        query += " OR (state = 'stopped' AND reason LIKE ? || '%')"
+        parameters = (UPDATE_FORCE_STOP,)
+    return _query_dispatches(home, repo, query + " ORDER BY requested_at, id", parameters, busy_seconds=busy_seconds)
+
+
+def read_recent_dispatches(home: Path, repo: Path) -> list[Dispatch]:
+    now = time.time()
+    query = "SELECT * FROM dispatches WHERE closed_at IS NOT NULL AND ended_at BETWEEN ? AND ? ORDER BY ended_at DESC, requested_at, id"
+    return _query_dispatches(home, repo, query, (now - 24 * 60 * 60, now), limit=20)
+
+
+def _query_dispatches(home: Path, repo: Path | None, query: str, parameters: tuple[str | float, ...], *, busy_seconds: float = BUSY_SECONDS, limit: int | None = None) -> list[Dispatch]:
     path = _journal_path(home)
     if not path.exists():
         return []
@@ -107,20 +125,8 @@ def read_dispatches(
                 return []
             if not _current_format(connection, version):
                 raise DispatchError(f"{path} has another format; move it aside")
-            query = "SELECT * FROM dispatches WHERE state IN ('starting', 'running')"
-            if include_finished:
-                query += " OR closed_at IS NULL"
-            parameters: list[str | float] = []
-            if include_update_stopped:
-                query += " OR (state = 'stopped' AND reason LIKE ? || '%')"
-                parameters.append(UPDATE_FORCE_STOP)
-            order = "requested_at, id"
-            if include_recent_closed:
-                now = time.time()
-                query += " OR (closed_at IS NOT NULL AND ended_at BETWEEN ? AND ?)"
-                parameters.extend((now - 24 * 60 * 60, now))
-                order = "CASE WHEN closed_at IS NOT NULL THEN ended_at END DESC, requested_at, id"
-            rows = connection.execute(f"{query} ORDER BY {order}", parameters).fetchall()
+            rows = connection.execute(query, parameters)
+            return _dispatches_for_repo(rows, repo, path, limit)
     except sqlite3.DatabaseError as error:
         # A read-only reader cannot recover a rollback journal left by a crashed writer.
         if getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY:
@@ -130,6 +136,9 @@ def read_dispatches(
         raise DispatchError(UNREADABLE.format(path)) from error
     except OSError as error:
         raise DispatchError(UNREADABLE.format(path)) from error
+
+
+def _dispatches_for_repo(rows: sqlite3.Cursor, repo: Path | None, path: Path, limit: int | None) -> list[Dispatch]:
     repository = _home.resolve_directory(repo) if repo is not None else None
     dispatches = []
     try:
@@ -149,13 +158,14 @@ def read_dispatches(
                     mode=row["mode"],
                     state=row["state"],
                     started=_utc_timestamp(row["started_at"]),
-                    ended=_utc_timestamp(row["ended_at"]),
-                    closed=row["closed_at"] is not None,
+                    ended_at=row["ended_at"],
                     report=report,
                     runner_pid=row["runner_pid"],
                     runner_started=row["runner_started"],
                 )
             )
+            if len(dispatches) == limit:
+                break
     except (KeyError, TypeError, ValueError, OverflowError) as error:
         raise DispatchError(UNREADABLE.format(path)) from error
     return dispatches
