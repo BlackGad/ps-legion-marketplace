@@ -9,11 +9,10 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import partial
 from pathlib import Path
 from typing import Literal
-from uuid import uuid4
 
 from legion.core import (
     _exchange_archive,
@@ -32,6 +31,8 @@ from legion.core._settings_models import (
 )
 from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
+from legion.services.dispatch._security import SecurityError
+from legion.services.dispatch._tool_version import host_tool_version
 from legion.services.limits.limit_probes import PROBE_SECONDS, probe_account_environment
 from legion.services.limits.limit_probes._shared import probe_words
 from legion.services.runs._entry import (
@@ -82,21 +83,6 @@ def _read_identity(path: Path) -> str | None:
     if not re.fullmatch(rb"[0-9a-f]{32}\n", value):
         raise RemoteRefusalError("worker identity file is invalid")
     return value[:32].decode("ascii")
-
-
-def _enroll(path: Path) -> str:
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    identity = uuid4().hex
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        existing = _read_identity(path)
-        if existing is None:
-            raise RemoteRefusalError("worker identity file is invalid") from None
-        return existing
-    with os.fdopen(descriptor, "w", encoding="ascii", newline="\n") as stream:
-        stream.write(f"{identity}\n")
-    return identity
 
 
 def worker_account(home: Path, account: str) -> tuple[Literal["absent", "incomplete", "ok", "mismatch"], Agent | None]:
@@ -243,11 +229,15 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
         context = _context(home)
         identity_file = _identity_file(context.base, home)
         if verb == "hello":
+            identity = _read_identity(identity_file)
             version = PluginManifest.model_validate_json((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8")).version
             programs = {name: _launchers.find_command(name) is not None for name in ("claude", "codex", "git")}
-            print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": _read_identity(identity_file), "version": version, "programs": programs}))
-        elif verb == "enroll":
-            print(_enroll(identity_file))
+            versions = {}
+            for tool in ("claude", "codex"):
+                if programs[tool]:
+                    with suppress(SecurityError):
+                        versions[tool] = host_tool_version(tool)
+            print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": identity, "version": version, "programs": programs, "versions": versions}))
         else:
             identity = _read_identity(identity_file)
             expected = UNENROLLED if verb == "account" and identity is None else identity

@@ -20,7 +20,6 @@ INPUT_LAUNCH = "launch.json"
 EXCHANGE_PROTOCOL = 4
 VERBS = (
     ("hello", ("protocol",)),
-    ("enroll", ("protocol",)),
     ("account", ("protocol", "identity", "account")),
     ("account-add", ("protocol", "identity", "account", "tool")),
     ("account-remove", ("protocol", "identity", "account")),

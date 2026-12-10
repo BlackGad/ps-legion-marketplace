@@ -183,7 +183,7 @@ def test_windows_worker_identity_and_handoff(runtime: str, scratch: Scratch, int
     identity = seed_identity(scratch.root, contents)
     result = scratch.run(runtime, f"worker-{intent}")
     if contents != f"{WORKER_ID}\n" and (contents is not None or intent == "verify"):
-        assert "legion-step guard refused" in result.lines, result.text
+        assert "legion-step identity refused" in result.lines, result.text
         assert result.exit_code != 0 or result.value("exit") != "0", result.text
         assert result.value("downloads") == ""
         assert not scratch.log.exists()
@@ -203,7 +203,7 @@ def test_windows_worker_identity_and_handoff(runtime: str, scratch: Scratch, int
 @pytest.mark.integration
 def test_windows_worker_reports_failed_stage(runtime: str, scratch: Scratch, monkeypatch: pytest.MonkeyPatch, fault: str) -> None:
     outcomes = {
-        "admin": "guard refused",
+        "admin": "admin refused",
         "runs": "runs refused",
         "intent": "guard refused",
         "uv": "uv failed",
@@ -673,7 +673,7 @@ def test_posix_worker_identity_and_handoff(shell: Shell, intent: str, contents: 
     shell.extra.update(UV_INSTALL_DIR=custom, UV_TOOL_BIN_DIR=custom, XDG_BIN_HOME=custom)
     code, output = shell.run("--worker", WORKER_ID, "--identity", intent, "--tool", "claude", "--tool", "codex", "--main", piped=True)
     if contents != f"{WORKER_ID}\n" and (contents is not None or intent == "verify"):
-        assert "legion-step guard refused" in output.splitlines(), output
+        assert "legion-step identity refused" in output.splitlines(), output
         assert code != 0
         assert not shell.log.exists()
         assert not shell.curl_log.exists()
@@ -701,7 +701,7 @@ def test_posix_worker_identity_and_handoff(shell: Shell, intent: str, contents: 
 def test_posix_worker_reports_failed_stage(shell: Shell, fault: str) -> None:
     intent = "enroll"
     outcomes = {
-        "root": "guard refused",
+        "root": "admin refused",
         "git": "git missing",
         "runs": "runs refused",
         "intent": "guard refused",

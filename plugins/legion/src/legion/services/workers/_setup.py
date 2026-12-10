@@ -3,9 +3,9 @@
 import json
 import re
 import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
-
-from pydantic import ValidationError
+from typing import cast
 
 from legion.core import _exchange_archive, _home, _settings_io
 from legion.core._generated import owner_shell_literal
@@ -17,7 +17,6 @@ from legion.core._settings_models import (
     resolve_worker,
 )
 from legion.services.workers import (
-    UNENROLLED,
     WorkerError,
     connect,
     run,
@@ -25,13 +24,14 @@ from legion.services.workers import (
 from legion.services.workers._ssh import (
     FAILURES,
     _checked_worker,
-    probe,
-    require_system,
 )
 
 PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
 STEP_SECONDS = 30
-DIFFERENT_MACHINE = "worker {w} now reaches a different machine or login; settle its runs, then legion remote remove {w} and set it up again."
+DIFFERENT_MACHINE = "worker {w} now reaches a different machine or login; settle its runs, then legion remote remove {w} and add it again."
+OTHER_HOST = "worker {w} is managed by another Legion host or alias; Legion manages a login from one host only."
+ADMIN = "worker {w}: the SSH login is an administrator; use a dedicated standard login (see Remote workers in the reference)."
+NO_GIT = "worker {w}: Git is missing; install it there as an administrator (Ubuntu: sudo apt install git; macOS: xcode-select --install), then run this again."
 _NOT_UNDERSTOOD = "worker {w}: the worker gave an answer this Legion does not understand."
 # The refusals the worker's entry prints, in the words it uses. Anything else is never shown, because it is the worker's text.
 _REFUSALS = {
@@ -39,7 +39,8 @@ _REFUSALS = {
     "this worker operating system is not supported": "worker {w}: Legion workers on this operating system are not supported yet.",
     "account is not a stock worker account in its own folder": "worker {w}: the account is not a stock worker account in its own folder.",
 }
-_PROTOCOL_REFUSAL = re.compile(r"exchange protocol [0-9]+ expected, worker speaks [0-9]+; update Legion on the side that is older\.")
+_PROTOCOL_REFUSAL = re.compile(r"exchange protocol [0-9]{1,9} expected, worker speaks ([0-9]{1,9}); update Legion on the side that is older\.")
+VERSION = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:-[a-zA-Z0-9.-]{1,40})?")
 _PROGRAM_MISSING = re.compile(r"the (claude|codex) program is not installed on this worker")
 
 
@@ -74,22 +75,23 @@ def ask(worker: str, system: WorkerSystem | None, verb: str, *operands: str, std
             raise WorkerError(message)
         raise WorkerConnectionError(message)
     if reply.code:
-        if verb == "account" and operands and operands[0] == UNENROLLED and reply.out.strip() == b"worker identity does not match":
-            raise WorkerError(f"worker {worker}: recheck the SSH connection and enroll with legion remote setup {worker}, then retry add.")
         raise _refusal(worker, reply.out)
     return reply.out
 
 
-def read_hello(output: bytes) -> dict[str, object] | None:
+def read_hello(output: bytes, *, legacy: bool = False) -> dict[str, object] | None:
     for line in output.splitlines():
         try:
             answer = json.loads(line)
         except ValueError:
             continue
-        if isinstance(answer, dict) and {"protocol", "os", "root", "identity", "version", "programs"} <= answer.keys():
-            programs = answer["programs"]
-            if isinstance(answer["version"], str) and isinstance(programs, dict) and programs.keys() == {"claude", "codex", "git"} and all(type(value) is bool for value in programs.values()):
-                return answer
+        if not isinstance(answer, dict) or not {"protocol", "os", "root", "identity"} <= answer.keys():
+            continue
+        programs = answer.get("programs")
+        if legacy or (
+            isinstance(answer.get("version"), str) and isinstance(programs, dict) and programs.keys() == {"claude", "codex", "git"} and all(type(value) is bool for value in programs.values())
+        ):
+            return answer
     return None
 
 
@@ -107,61 +109,71 @@ def enrolled_worker(settings: PersonalisationSettings, alias: str) -> Worker | N
     return next((entry for entry in settings.workers or () if entry.id == alias), None)
 
 
-def enroll(worker: str, system: WorkerSystem, expected: str | None) -> Worker:
-    identity = ask(worker, system, "enroll").decode("utf-8", errors="replace").strip()
-    try:
-        entry = Worker(id=worker, identity=identity, os=system)
-    except ValidationError:
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker)) from None
-    if identity == UNENROLLED or (expected is not None and expected != identity):
-        raise WorkerError(DIFFERENT_MACHINE.format(w=worker))
-    return entry
+@dataclass(frozen=True)
+class Hello:
+    protocol: int | None = None
+    version: str | None = None
+    identity: str | None = None
+    programs: dict[str, bool] = field(default_factory=dict)
+    versions: dict[str, str] = field(default_factory=dict)
 
 
-def check_identity(worker: str, system: WorkerSystem, enrolled: Worker | None) -> str | None:
-    hello = read_hello(ask(worker, system, "hello"))
+def deploy_hello(worker: str, system: WorkerSystem, *, recorded: bool) -> Hello:
+    reply = run(worker, system, "hello", PROTOCOL, stdin=b"", timeout=STEP_SECONDS)
+    if reply.failure == "legion not found":
+        return Hello()
+    if reply.failure is not None:
+        raise WorkerConnectionError(FAILURES[reply.failure].format(w=worker))
+    if reply.code:
+        text = reply.out.decode("utf-8", errors="replace")
+        for line in text.splitlines():
+            if match := _PROTOCOL_REFUSAL.fullmatch(line):
+                protocol = int(match[1])
+                if 0 < protocol < int(PROTOCOL):
+                    return _legacy_hello(worker, system, protocol, recorded=recorded)
+                if protocol > int(PROTOCOL):
+                    return Hello(protocol=protocol)
+            if line == "Legion does not run as an administrator on a worker; use a dedicated login.":
+                raise WorkerError(ADMIN.format(w=worker))
+            if line in ("worker identity file is invalid", "worker run path contains a link"):
+                raise WorkerError((DIFFERENT_MACHINE if recorded else OTHER_HOST).format(w=worker))
+        raise _refusal(worker, reply.out)
+    hello = read_hello(reply.out)
     if hello is None:
         raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
     protocol = hello.get("protocol")
-    if type(protocol) is not int:
+    version = hello.get("version")
+    if type(protocol) is not int or not 0 < protocol <= 999999999 or not isinstance(version, str) or not VERSION.fullmatch(version):
         raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
-    if protocol != _exchange_archive.EXCHANGE_PROTOCOL:
-        raise WorkerError(f"worker {worker}: exchange protocol {PROTOCOL} expected, worker speaks {protocol}; update Legion on the side that is older.")
-    if hello.get("os") not in ("windows", "linux", "macos"):
-        raise WorkerError(_REFUSALS["this worker operating system is not supported"].format(w=worker))
+    identity = _hello_identity(worker, system, hello, recorded=recorded)
+    versions = hello.get("versions")
+    clean = {name: value for name, value in versions.items() if name in ("claude", "codex", "git") and isinstance(value, str) and VERSION.fullmatch(value)} if isinstance(versions, dict) else {}
+    return Hello(protocol, version, identity, cast(dict[str, bool], hello["programs"]), clean)
+
+
+def _legacy_hello(worker: str, system: WorkerSystem, protocol: int, *, recorded: bool) -> Hello:
+    # Older hellos carry the identity, even before they advertise versions.
+    reply = run(worker, system, "hello", str(protocol), stdin=b"", timeout=STEP_SECONDS)
+    if reply.failure is not None:
+        raise WorkerConnectionError(FAILURES[reply.failure].format(w=worker))
+    if reply.code:
+        if reply.out.strip() == b"Legion does not run as an administrator on a worker; use a dedicated login.":
+            raise WorkerError(ADMIN.format(w=worker))
+        raise _refusal(worker, reply.out)
+    hello = read_hello(reply.out, legacy=True)
+    if hello is None or type(hello["protocol"]) is not int or hello["protocol"] != protocol:
+        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+    identity = _hello_identity(worker, system, hello, recorded=recorded)
+    return Hello(protocol=protocol, identity=identity)
+
+
+def _hello_identity(worker: str, system: WorkerSystem, hello: dict[str, object], *, recorded: bool) -> str | None:
     identity = hello.get("identity")
-    if hello.get("os") != system or (enrolled is not None and enrolled.identity != identity):
+    if hello.get("os") != system:
         raise WorkerError(DIFFERENT_MACHINE.format(w=worker))
-    if identity is None:
-        return None
-    if not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{32}", identity) or identity == UNENROLLED:
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+    if identity is not None and (not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{32}", identity) or identity == "0" * 32):
+        raise WorkerError((DIFFERENT_MACHINE if recorded else OTHER_HOST).format(w=worker))
     return identity
-
-
-def setup(home: Path, worker: str, yes: bool) -> list[str]:
-    settings = _settings_io.load_or_empty(home)
-    enrolled = enrolled_worker(settings, worker)
-    system = setup_system(worker, enrolled)
-    identity = check_identity(worker, system, enrolled)
-    if enrolled is not None:
-        return [f"skip: worker {worker} (already done)"]
-    if not yes:
-        return [f"enroll worker {worker}", f"record worker {worker}", "Nothing changed. Run again with --yes to apply."]
-    verified = enroll(worker, system, identity)
-    with _settings_io.writer(home, require_existing=False):
-        settings = _settings_io.load_or_empty(home)
-        entry = enrolled_worker(settings, worker)
-        if entry is None:
-            settings.workers = [*(settings.workers or []), verified]
-            _settings_io.save_locked(home, settings)
-        elif entry != verified:
-            raise WorkerError(DIFFERENT_MACHINE.format(w=worker))
-    return [f"enrolled: worker {worker}", f"wrote: worker {worker} in the settings"]
-
-
-def setup_system(worker: str, enrolled: Worker | None) -> WorkerSystem:
-    return probe(worker).system if enrolled is None else require_system(worker, enrolled.os)
 
 
 def remove(home: Path, worker: str) -> list[str]:

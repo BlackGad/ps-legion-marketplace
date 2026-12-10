@@ -63,7 +63,7 @@ A limit snapshot has `state` (`current` or `unknown`), `observed_at` (check time
 | `legion wait <id> [--timeout <seconds>]` | Reads the journaled result of a dispatch by ID, including after an overseer restart or closure. Reports its state, evidence paths, and session ID when known. Use `--timeout 0` to poll. Exit codes are 0 done, 1 failed, 2 unknown ID or bad usage, 3 stopped, 4 lost, and 5 pending or overdue. |
 | `legion account remove <id>` | Removes the account record and keeps the profile. |
 | `legion account rename <id> <new-id>` | Renames an eligible account and keeps the profile. |
-| `legion remote setup <alias> [--yes]` | Validates the SSH endpoint and protocol and enrolls its identity with approval. |
+| `legion remote deploy <alias> [--tool claude\|codex] [--ref main] [--yes]` | Prepares or updates an idle worker over SSH. Use the printed approval command to apply the preview. |
 | `legion remote remove <alias>` | Removes the local enrollment once its accounts are removed. |
 | `legion account signin <id>` | Opens interactive sign-in using the saved placement. |
 | `legion container lock <name> [--build-secret NAME]... [--runtime-secret NAME]...` | Owner-only approval of a named base from an interactive terminal in the host repository. The name `default` is reserved. |

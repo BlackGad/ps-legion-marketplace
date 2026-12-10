@@ -22,13 +22,14 @@ check_worker_identity() {
 
 prepare_worker() {
     case "$worker_id" in *[!0123456789abcdef]*) step guard refused; return 1 ;; esac
-    [ "${#worker_id}" -eq 32 ] && [ "$(id -u)" -gt 0 ] || { step guard refused; return 1; }
+    [ "${#worker_id}" -eq 32 ] || { step guard refused; return 1; }
+    [ "$(id -u)" -gt 0 ] || { step admin refused; return 1; }
     case "$identity_mode" in enroll|verify) ;; *) step guard refused; return 1 ;; esac
     git --version >/dev/null 2>&1 || { step git missing; return 1; }
     step git ready
     remote=$HOME/.legion/run/remote
     identity_file=$remote/identity
-    check_worker_identity || { step guard refused; return 1; }
+    check_worker_identity || { step identity refused; return 1; }
     if [ -d "$remote" ] && { [ ! -r "$remote" ] || [ ! -x "$remote" ]; }; then
         step runs refused
         return 1
@@ -44,7 +45,7 @@ prepare_worker() {
     command -v curl >/dev/null 2>&1 || { step uv failed; fail 'curl is required.'; }
     if [ "$identity_mode" = enroll ] && [ ! -e "$identity_file" ]; then
         if ! (umask 077; mkdir -p "$remote" && set -C && printf '%s\n' "$worker_id" > "$identity_file") 2>/dev/null; then
-            matching_identity || { step guard refused; return 1; }
+            matching_identity || { step identity refused; return 1; }
         fi
     fi
     step guard ready

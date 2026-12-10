@@ -273,7 +273,7 @@ Run `legion help` for the full list.
 
 | Command | What it does |
 | --- | --- |
-| `legion remote setup <alias> [--yes]` | Check the SSH connection and enroll the worker with approval. |
+| `legion remote deploy <alias> [--tool claude\|codex] [--ref main] [--yes]` | Preview and prepare or update an SSH worker. |
 | `legion remote remove <alias>` | Forget the enrollment after removing its accounts. |
 | `legion container lock <name> [--build-secret NAME]... [--runtime-secret NAME]...` | Approve a [named container base](#named-container-base) in an interactive owner terminal. |
 | `legion container info [<name>]` | Inspect sources, approval, local images per tool and matching accounts. |
@@ -635,10 +635,12 @@ Use a dedicated, trusted, unelevated Windows, Linux or macOS login for Claude Co
 
 ### Set up a worker
 
-1. Configure an OpenSSH `Host <worker>` alias. Run `ssh <worker>` yourself and verify the host key fingerprint with a trusted source. Verify changed keys yourself before retrying. Legion uses strict checking and disables key updates.
-2. Install Legion, Git and the stock account tool as the dedicated login. In a non-interactive SSH session Legion runs from `~/.local/bin/legion` on Linux and macOS and `.local\bin\legion.exe` relative to the Windows login's profile. Setup records the worker's detected system. Both sides must support exchange protocol 4. Their Legion versions can differ.
-3. Run `legion account add <tool> [<id>] --remote <alias>` with the exact configured alias, even one named `local` or `container`. First use previews enrollment and creation or adoption of the stock account. Approve once and run the printed sign-in command. The account folder stays on the worker.
-4. For advance enrollment, run `legion remote setup <alias>` first. Both setup and add require an unelevated login and verify recorded worker identity on reuse.
+1. On the worker, enable OpenSSH and authorize your SSH key for a dedicated standard login. On Ubuntu, install Git with `sudo apt install git`. On macOS, enable Remote Login and install Git with `xcode-select --install`. On Windows, Legion can install MinGit in the worker's user folder.
+2. Configure an OpenSSH `Host <worker>` alias on this machine. Run `ssh <worker>` yourself and verify the host key fingerprint with a trusted source. Keep shell startup files silent for non-interactive connections.
+3. Run `legion account add <tool> [<id>] --remote <alias>` with the exact configured alias, even one named `local` or `container`. One approval covers preparing the login, enrolling the worker, and creating or adopting the account and its plugin. Run the printed sign-in command. The account folder stays on the worker.
+4. Dispatch and collect a first task to check the new account from a fresh SSH session.
+
+Use `legion remote deploy <alias>` to prepare a worker ahead of time or update it. It uses the release track by default. Pass `--ref main` for the main track or `--tool claude` or `--tool codex` to include a tool beyond those used by this machine's accounts on that worker. Settle open and uncollected runs first. Deploy pauses new dispatch admission on this machine until the step ends. If preparation is interrupted, preview and apply the same command again.
 
 #### Resolve an SSH configuration refusal
 
@@ -652,7 +654,7 @@ Legion checks effective configuration with `ssh -G` after applying its fixed opt
 
 When you remove a remote account, settle its runs first, then run `legion account remove <id>`. Its folder stays on the worker. If the worker refuses removal, Legion keeps the host record. If the connection fails, Legion can remove the host record and ask you to remove the account on the worker yourself. To rename a remote account, remove it and add it with the desired ID.
 
-To replace a worker enrollment, remove its accounts, run `legion remote remove <alias>` to forget it in the host settings, then enroll it again. Legion refuses an alias that reaches a different enrolled identity. Remote accounts run members only. Host setup and update skip them.
+One Legion host and one alias manage a worker login. To replace an enrollment, remove its accounts, run `legion remote remove <alias>`, then add the worker again. Legion refuses an alias that reaches a different enrolled identity. Remote accounts run members only. Host setup and update skip them.
 
 ### Run and check progress
 

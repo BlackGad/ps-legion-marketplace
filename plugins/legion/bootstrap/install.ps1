@@ -56,8 +56,11 @@ function Initialize-InstallWorker {
     try {
         if ($Parameters.Worker -cnotmatch '\A[0-9a-f]{32}\z' -or $Parameters.Identity -cnotin @('enroll', 'verify') -or
                 $Parameters.DryRun -or $Parameters.Update -or $Parameters.Uninstall -or $Parameters.Purge -or
-                ($Parameters.Source -and $Parameters.Source -ne 'BlackGad/ps-legion-marketplace') -or
-                (Test-InstallAdministrator)) {
+                ($Parameters.Source -and $Parameters.Source -ne 'BlackGad/ps-legion-marketplace')) {
+            throw 'Worker setup was refused.'
+        }
+        if (Test-InstallAdministrator) {
+            $step = 'admin'
             throw 'Worker setup was refused.'
         }
         foreach ($name in $Parameters.Tool) {
@@ -66,6 +69,7 @@ function Initialize-InstallWorker {
         $remote = Get-InstallLegionPath 'run/remote'
         $identityFile = Join-Path $remote 'identity'
         $existing = Get-Item -LiteralPath $identityFile -Force -ErrorAction SilentlyContinue
+        $step = 'identity'
         if ($existing) {
             if (-not (Test-WorkerIdentity -File $existing -Worker $Parameters.Worker)) { throw 'Worker identity differs.' }
         } elseif ($Parameters.Identity -eq 'verify') {
@@ -77,7 +81,7 @@ function Initialize-InstallWorker {
                 if ($folder.Name -match '\A[0-9a-f]{32}\z') { throw 'Worker holds runs.' }
             }
         }
-        $step = 'guard'
+        $step = 'identity'
         if (-not $existing) {
             [IO.Directory]::CreateDirectory($remote) | Out-Null
             try {

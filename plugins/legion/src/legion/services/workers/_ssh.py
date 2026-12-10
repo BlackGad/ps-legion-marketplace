@@ -1,6 +1,7 @@
 # The one builder of every ssh call to a worker: fixed options, the effective config check, plain-word operands.
 
 import os
+import base64
 import re
 import shutil
 import subprocess
@@ -71,7 +72,35 @@ _PROGRAM: dict[WorkerSystem, str] = {"windows": r".local\bin\legion.exe", "linux
 _POSIX_PROBE = r"""printf 'legion-os %s\n' "$(uname -s)"; git --version"""
 _POSIX_MARKERS: dict[bytes, WorkerSystem] = {b"legion-os Linux": "linux", b"legion-os Darwin": "macos"}
 _WINDOWS_MARKER = re.compile(rb"Microsoft Windows \[Version [0-9]+(?:\.[0-9]+){2,3}\]")
-_GIT_MARKER = re.compile(rb"git version ([0-9][ -~]*)")
+_GIT_MARKER = re.compile(rb"git version ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?)(?: \(Apple Git-[0-9.]+\))?")
+_SYSTEM_MARKER = re.compile(rb"legion-os [A-Za-z0-9_-]{1,32}")
+_PROBE_NOISE = "worker {w}: this login prints text on every SSH connection, which breaks file transfer; silence its shell startup files for non-interactive sessions, then run this again."
+# The remote shell sees only this constant command. Read the whole frame before
+# creating a script block, so a broken SSH connection cannot run a prefix.
+_LOADER = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.Encoding]::UTF8
+$header = [Console]::ReadLine()
+if ($header -cnotmatch '\A([0-9a-f]{32}) (enroll|verify) (-|claude|codex|claude,codex) (release|main)\z') { exit 1 }
+$parameters = @{Worker=$Matches[1]; Identity=$Matches[2]; Ref=$Matches[4]}
+if ($Matches[3] -ne '-') { $parameters.Tool = $Matches[3].Split(',') }
+$script = [Text.StringBuilder]::new()
+while ($null -ne ($line = [Console]::ReadLine())) {
+    if ($line -ceq 'legion-payload end') {
+        if ($null -ne [Console]::ReadLine()) { exit 1 }
+        try {
+            & ([ScriptBlock]::Create($script.ToString())) @parameters
+            exit 0
+        } catch [System.Management.Automation.PSSecurityException] {
+            [Console]::WriteLine('legion-step policy refused')
+            exit 1
+        } catch { exit 1 }
+    }
+    [void]$script.Append($line + "`n")
+}
+exit 1
+"""
+_ENCODED_LOADER = base64.b64encode(_LOADER.encode("utf-16-le")).decode("ascii")
 FAILURES = {
     "host key not trusted": "worker {w}: the host key is not trusted; check it yourself with ssh {w}, then run this again.",
     "cannot connect": "worker {w}: cannot connect over ssh; check Host {w} in your SSH config.",
@@ -100,6 +129,7 @@ class Reply:
     out: bytes
     # Set when ssh or the worker's shell failed before a Legion verb answered; `out` is then not a verb reply.
     failure: Failure | None
+    policy_blocked: bool = False
 
 
 @dataclass(frozen=True)
@@ -229,7 +259,26 @@ def _run(call: Call, worker: str, *, stdin: bytes = b"", timeout: float, deadlin
         return Reply(_CONNECTION_FAILED, b"", "ssh failed")
     except OSError:
         return Reply(_CONNECTION_FAILED, b"", "ssh failed")
-    return Reply(result.returncode, result.stdout, classify(result.returncode, result.stderr))
+    policy_blocked = any(marker in result.stderr.lower() for marker in (b"pssecurityexception", b"blocked by group policy", b"methodinvocationnotsupportedinconstrainedlanguage"))
+    return Reply(result.returncode, result.stdout, classify(result.returncode, result.stderr), policy_blocked)
+
+
+def send_bootstrap(worker: str, system: WorkerSystem, script: str, identity: str, intent: str, tools: list[str], ref: str) -> Reply:
+    if not re.fullmatch(r"[0-9a-f]{32}", identity) or intent not in ("enroll", "verify") or ref not in ("release", "main") or set(tools) - {"claude", "codex"}:
+        raise WorkerError(f"worker {worker}: refused to send an operand that is not a plain word.")
+    check_config(worker)
+    tools = sorted(set(tools))
+    if system == "windows":
+        command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", _ENCODED_LOADER]
+        payload = f"{identity} {intent} {','.join(tools) or '-'} {ref}\n{script.rstrip(chr(10))}\nlegion-payload end\n"
+    else:
+        command = ["sh", "-s", "--", "--worker", identity, "--identity", intent]
+        for tool in tools:
+            command.extend(["--tool", tool])
+        if ref == "main":
+            command.append("--main")
+        payload = script
+    return _run(_call(worker, *command), worker, stdin=payload.encode("utf-8"), timeout=1800)
 
 
 def probe(worker: str) -> SystemProbe:
@@ -238,13 +287,20 @@ def probe(worker: str) -> SystemProbe:
     if reply.code == _CONNECTION_FAILED:
         raise WorkerError(FAILURES[reply.failure or "ssh failed"].format(w=worker))
     lines = reply.out.splitlines()
+    if any(not _SYSTEM_MARKER.fullmatch(line) and not _GIT_MARKER.fullmatch(line) for line in lines):
+        raise WorkerError(_PROBE_NOISE.format(w=worker))
+    git = next((match[1].decode("ascii") for line in lines if (match := _GIT_MARKER.fullmatch(line))), None)
     for line in lines:
         if (system := _POSIX_MARKERS.get(line)) is not None:
-            git = next((match[1].decode("ascii") for line in lines if (match := _GIT_MARKER.fullmatch(line))), None)
             return SystemProbe(system, git)
     reply = _run(_call(worker, "cmd", "/c", "ver"), worker, timeout=CONNECT_SECONDS)
     if reply.code == _CONNECTION_FAILED:
         raise WorkerError(FAILURES[reply.failure or "ssh failed"].format(w=worker))
-    if any(_WINDOWS_MARKER.fullmatch(line) for line in reply.out.splitlines()):
-        return SystemProbe("windows")
+    lines = reply.out.splitlines()
+    if any(_WINDOWS_MARKER.fullmatch(line) for line in lines):
+        if any(line and not _WINDOWS_MARKER.fullmatch(line) for line in lines):
+            raise WorkerError(_PROBE_NOISE.format(w=worker))
+        return SystemProbe("windows", git)
+    if any(lines):
+        raise WorkerError(_PROBE_NOISE.format(w=worker))
     raise WorkerError(f"worker {worker}: Legion supports Windows, Linux and macOS workers with the default SSH shell; this one answered as neither.")
