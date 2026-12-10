@@ -180,13 +180,30 @@ def classify(code: int, stderr: bytes, *, system: WorkerSystem | None = None) ->
     return None
 
 
-def _timeout(seconds: float, deadline: float | None, command: list[str]) -> float:
-    if deadline is None:
-        return seconds
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise subprocess.TimeoutExpired(command, 0)
-    return min(seconds, remaining)
+def _run_process(call: Call, worker: str, *, timeout: float, deadline: float | None, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    deadline_limits_wait = False
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise WorkerError(_DEADLINE.format(worker=worker))
+        if remaining <= timeout:
+            timeout = remaining
+            deadline_limits_wait = True
+    try:
+        return subprocess.run(
+            call.command,
+            stdin=subprocess.DEVNULL if stdin is None else None,
+            input=stdin,
+            capture_output=True,
+            env=call.environment,
+            timeout=timeout,
+            creationflags=hidden_creation_flags(),
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        if deadline_limits_wait:
+            raise WorkerError(_DEADLINE.format(worker=worker)) from None
+        raise
 
 
 def check_config(worker: str, *, deadline: float | None = None) -> None:
@@ -195,20 +212,8 @@ def check_config(worker: str, *, deadline: float | None = None) -> None:
     env = environment()
     try:
         command = [_program(env), "-G", "-T", *_options("no"), "--", worker]
-        result = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            env=env,
-            timeout=_timeout(CONFIG_SECONDS, deadline, command),
-            creationflags=hidden_creation_flags(),
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        if deadline is not None and time.monotonic() >= deadline:
-            raise WorkerError(_DEADLINE.format(worker=worker)) from None
-        raise WorkerError(f"worker {worker}: ssh failed to read your SSH config.") from None
-    except OSError:
+        result = _run_process(Call(command, env), worker, timeout=CONFIG_SECONDS, deadline=deadline)
+    except (OSError, subprocess.TimeoutExpired):
         raise WorkerError(f"worker {worker}: ssh failed to read your SSH config.") from None
     if result.returncode:
         raise WorkerError(f"worker {worker}: ssh failed to read your SSH config.")
@@ -249,20 +254,8 @@ def run(worker: str, system: WorkerSystem | None, verb: str, *operands: str, std
 
 def _run(call: Call, worker: str, *, stdin: bytes = b"", timeout: float, deadline: float | None = None, system: WorkerSystem | None = None) -> Reply:
     try:
-        result = subprocess.run(
-            call.command,
-            input=stdin,
-            capture_output=True,
-            env=call.environment,
-            timeout=_timeout(timeout, deadline, call.command),
-            creationflags=hidden_creation_flags(),
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        if deadline is not None and time.monotonic() >= deadline:
-            raise WorkerError(_DEADLINE.format(worker=worker)) from None
-        return Reply(_CONNECTION_FAILED, b"", "ssh failed")
-    except OSError:
+        result = _run_process(call, worker, timeout=timeout, deadline=deadline, stdin=stdin)
+    except (OSError, subprocess.TimeoutExpired):
         return Reply(_CONNECTION_FAILED, b"", "ssh failed")
     return _reply(result.returncode, result.stdout, result.stderr, system)
 
