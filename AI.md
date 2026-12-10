@@ -66,6 +66,7 @@ A limit snapshot has `state` (`current` or `unknown`), `observed_at` (check time
 | `legion remote deploy <alias> [--tool claude\|codex] [--ref main] [--yes]` | Previews and applies worker preparation or update. |
 | `legion remote remove <alias>` | Removes the local enrollment once its accounts are removed. |
 | `legion account signin <id>` | Opens interactive sign-in using the saved placement. |
+| `legion run --account <id> -- <tool arguments>` | Runs the account's tool with its folder in this terminal and returns its exit code. Without arguments it starts the tool interactively. Refuses SSH and container accounts. Owner command for changes inside one account, such as installing a plugin. |
 | `legion container lock <name> [--build-secret NAME]... [--runtime-secret NAME]...` | Owner-only approval of a named base from an interactive terminal in the host repository. The name `default` is reserved. |
 | `legion container info [<name>]` | Read source paths, approval evidence, current full image IDs by tool and matching accounts. Omit the name or pass `default` for the same packaged environment. |
 | `legion account add <tool> [<id>] [--remote <alias>] [--container <name>] [--yes]` | Previews and applies account-scoped setup. First-use SSH enrollment and missing container prerequisites appear in the same plan. An occupied container folder yields a single retry command with the selected home and environment and no ID. |

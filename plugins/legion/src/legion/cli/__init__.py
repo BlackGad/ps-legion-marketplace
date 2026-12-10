@@ -1053,7 +1053,7 @@ def forget_container_command(context: click.Context, dispatch_id: str) -> None:
 
 
 # Starts an account's program with its config folder: `legion run --account <id> -- <tool arguments>`.
-@main.command("run", hidden=True, context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False})
+@main.command("run", help="Run an account's tool with that account's folder", context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False})
 @click.option("--account", required=True)
 @click.argument("arguments", nargs=-1, type=click.UNPROCESSED)
 @click.pass_context
