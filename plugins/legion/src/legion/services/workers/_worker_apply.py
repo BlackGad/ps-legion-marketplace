@@ -130,7 +130,7 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
             target = _uv_tool.bin_directory(uv)
             if target is None or not _home.same_path(_home.resolve_directory(target), _home.resolve_directory(bin_folder)):
                 raise _uv_tool.UvToolError("worker uv tool folder is not pinned")
-            if before is not None and compare_versions(before, _uv_tool.plugin_version(PLUGIN_ROOT)) > 0:
+            if before is not None and compare_versions(before, _uv_tool.plugin_version(PLUGIN_ROOT)) > 0 and shutil.which("legion", path=str(bin_folder)):
                 after = before
                 ref = installed_track(home)
             else:
@@ -149,8 +149,9 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
                 if version is None and name in managed:
                     _vendor(installer, name, version)
                     del pending[name]
-            step = "plugin"
-            _plugins(home, ref, before is not None)
+            if managed:
+                step = "plugin"
+                _plugins(home, ref, before is not None)
             for name in pending:
                 step = name
                 with _lifecycle.saved_path():

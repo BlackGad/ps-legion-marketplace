@@ -236,13 +236,13 @@ def test_worker_apply_installs_then_skips_without_asking(lifecycle: Lifecycle, m
 
     initial = lifecycle.invoke("_worker-apply").stdout.splitlines()
     assert f"legion-step legion installed {lifecycle.version}" in initial
-    assert "legion-step plugin skip" in initial
+    assert not any(line.startswith("legion-step plugin ") for line in initial)
     assert "legion-step git skip 2.43.0" in initial
     assert QUESTION not in initial
 
     repeated = lifecycle.invoke("_worker-apply").stdout.splitlines()
     assert f"legion-step legion skip {lifecycle.version}" in repeated
-    assert "legion-step plugin skip" in repeated
+    assert not any(line.startswith("legion-step plugin ") for line in repeated)
     assert QUESTION not in repeated
 
     lifecycle.invoke("_worker-apply", "--ref", "main")
@@ -274,7 +274,8 @@ def test_worker_apply_installs_then_skips_without_asking(lifecycle: Lifecycle, m
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_worker_apply_keeps_a_newer_legion_launcher(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("missing", [False, True], ids=["present", "missing"])
+def test_worker_apply_keeps_a_newer_legion_only_with_its_launcher(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, missing: bool) -> None:
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)
     git = lifecycle.bin_dir / ("git.exe" if sys.platform == "win32" else "git")
     git.touch(mode=0o700)
@@ -285,7 +286,17 @@ def test_worker_apply_keeps_a_newer_legion_launcher(lifecycle: Lifecycle, monkey
     state["version"] = UPDATED
     lifecycle.uv.write_text(json.dumps(state), encoding="utf-8")
     receipt = lifecycle.home / _uv_tool.SOURCE_RECEIPT
+    launcher = shutil.which("legion", path=str(lifecycle.home / ".local/bin"))
+    assert launcher is not None
+    if missing:
+        Path(launcher).unlink()
     output = lifecycle.invoke("_worker-apply", "--ref", "main").stdout.splitlines()
+    assert Path(launcher).is_file()
+    if missing:
+        assert f"legion-step legion updated {lifecycle.version}" in output
+        assert read_json(lifecycle.uv)["version"] == lifecycle.version
+        assert receipt.read_text(encoding="utf-8") == "worker main\n"
+        return
     assert f"legion-step legion skip {UPDATED}" in output
     assert read_json(lifecycle.uv) == state
     assert receipt.read_text(encoding="utf-8") == "worker release\n"

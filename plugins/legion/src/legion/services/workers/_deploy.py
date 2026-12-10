@@ -124,7 +124,7 @@ class Target:
         say(f"Preparing {alias} (this can take several minutes)...")
         reply = _ssh.send_bootstrap(alias, system, script, pending.identity, "verify" if self.accounts else "enroll", self.tools, self.ref, progress=lambda line: _say_step(self, line, say))
         try:
-            installed = _read_reply(self, reply)
+            installed = _read_reply(home, self, reply)
         except GuardRefusalError:
             _record(home, self, pending, record)
             raise
@@ -169,12 +169,13 @@ def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: li
         raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
     if probe.system != "windows" and probe.git_version is None:
         raise WorkerError(_setup.NO_GIT.format(w=alias))
-    before = _setup.deploy_hello(alias, probe.system, recorded=record is not None)
+    workers = settings.workers or ()
+    before = _setup.deploy_hello(alias, probe.system, recorded=record is not None, unknown_identity_hint=_setup.free_login_hint(workers))
     if before.protocol is not None and before.protocol > int(_setup.PROTOCOL):
         raise WorkerError(f"worker {alias} speaks exchange protocol {before.protocol}; update Legion on this machine first, then run this again.")
     if before.protocol is not None:
         if record is None and before.identity is not None:
-            raise WorkerError(_setup.OTHER_HOST.format(w=alias))
+            raise WorkerError(_setup.OTHER_HOST.format(w=alias) + _setup.free_login_hint(workers, before.identity))
         if record is not None and before.identity != record.identity and (before.identity is not None or record.os is not None or accounts):
             raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
     target = Target(alias, probe, before, record, accounts, sorted(set(accounts.values()) | set(tools)), ref)
@@ -200,7 +201,7 @@ def _record(home: Path, target: Target, previous: Worker | None, entry: Worker |
             _settings_io.save_locked(home, settings)
 
 
-def _read_reply(target: Target, reply: _ssh.Reply) -> bool:
+def _read_reply(home: Path, target: Target, reply: _ssh.Reply) -> bool:
     alias = target.alias
     if len(reply.out) > _ssh.BOOTSTRAP_LIMIT or reply.failure is not None:
         raise WorkerError(_INCOMPLETE.format(w=alias))
@@ -213,7 +214,11 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> bool:
         ready |= part == "guard" and status == "ready"
         reason = refusals.get(part) if status == "refused" else {"git": _setup.NO_GIT, "curl": _NO_CURL}.get(part) if status == "missing" else None
         if reason is not None:
-            raise (WorkerError if ready else GuardRefusalError)(reason.format(w=alias))
+            hint = ""
+            if reason == _setup.OTHER_HOST:
+                settings = _settings_io.load_or_empty(home)
+                hint = _setup.free_login_hint(worker for worker in settings.workers or () if worker.id != alias)
+            raise (WorkerError if ready else GuardRefusalError)(reason.format(w=alias) + hint)
         if status == "failed" and part in _PART_NAMES:
             raise WorkerError(f"worker {alias}: preparing {_PART_NAMES[part]} failed; run this again, and check HTTPS access from there if it repeats.")
         installed |= part in ("uv", "git", "plugin") and status in ("installed", "updated")

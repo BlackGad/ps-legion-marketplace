@@ -235,7 +235,11 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     lines = [target.line() if prepare else target.summary()]
     if target.record is None:
         lines.append(f"Enroll {alias} with a new identity and record it on this machine.")
-    lines.append(f"Create account {name} on {alias}, install the Legion plugin into it, and record it on this machine.")
+    lines.append(
+        f"Finish account {name} already registered on {alias}, install the Legion plugin into it, and record it on this machine. Its sign-in may still be there."
+        if interrupted is not None or before in ("ok", "incomplete")
+        else f"Create account {name} on {alias}, install the Legion plugin into it, and record it on this machine."
+    )
     changes.summary = f"Sign in: legion account signin {name}"
 
     def record_account(after: _setup.Hello, say: Say) -> None:

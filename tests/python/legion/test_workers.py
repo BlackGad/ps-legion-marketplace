@@ -42,6 +42,7 @@ OTHER = "9c2d" * 8
 MARKER = "synthetic-secret-value"
 PROTOCOL_LINE = "exchange protocol 4 expected, worker speaks 2; update Legion on the side that is older."
 ADMIN = "Legion does not run as an administrator on a worker; use a dedicated login."
+FREE_LOGIN = "When no other host uses this login, delete ~/.legion/run/remote/identity on the worker."
 CLAUDE_MISSING = Reply(2, b"the claude program is not installed on this worker", None)
 INCOMPLETE = "preparation stopped before it finished; the worker may still be finishing. Wait a few minutes, then run the same command again."
 
@@ -66,7 +67,7 @@ class Transport:
 
     def run(self, worker: str, system: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
         assert worker == self.alias
-        if verb == "versions":
+        if verb == "versions" and verb not in self.replies:
             return Reply(0, json.dumps(self.versions).encode(), None)
         if verb == "accounts" and verb not in self.replies:
             return Reply(0, b'{"accounts":[]}', None)
@@ -144,7 +145,7 @@ def test_deploy_refuses_a_held_dispatch_lock(home: Path, transport: Transport, m
     ("hello_reply", "recorded", "message"),
     [
         (hello(OTHER), True, _setup.DIFFERENT_MACHINE),
-        (hello(OTHER), False, _setup.OTHER_HOST),
+        (hello(OTHER), False, f"{_setup.OTHER_HOST} {FREE_LOGIN}"),
         (Reply(2, ADMIN.encode(), None), False, _setup.ADMIN),
         (hello(IDENTITY, protocol=5), True, "worker {w} speaks exchange protocol 5; update Legion on this machine first, then run this again."),
     ],
@@ -163,16 +164,40 @@ def test_deploy_refuses_before_changing_the_record(home: Path, transport: Transp
         assert not (home / ".legion").exists()
 
 
-def test_deploy_refuses_duplicate_identity_before_ssh(home: Path, transport: Transport) -> None:
+@pytest.mark.parametrize("recorded", [False, True])
+def test_deploy_refuses_duplicate_identity_without_delete_hint(home: Path, transport: Transport, recorded: bool) -> None:
+    record(home, alias="other-box")
+    settings = stored(home)
+    [entry] = settings.workers or []
+    if recorded:
+        settings.workers = [entry, entry.model_copy(update={"id": "build-box"})]
+        save_settings(home, settings)
+    transport.reply(hello=hello(IDENTITY))
+    result = deploy(home, "--yes")
+    assert result.exit_code == 1
+    assert result.stderr.strip() == "worker build-box is managed by another Legion host or alias; Legion manages a login from one host only."
+    assert transport.verbs() == ([] if recorded else ["hello"])
+
+
+def test_remove_with_a_shared_identity_gives_no_delete_hint(home: Path) -> None:
     record(home)
     settings = stored(home)
     [entry] = settings.workers or []
     settings.workers = [entry, entry.model_copy(update={"id": "other-box"})]
     save_settings(home, settings)
-    result = deploy(home, "--yes")
+    assert _setup.remove(home, "build-box") == ["removed: worker build-box (nothing was changed on the worker)."]
+    assert [entry.id for entry in stored(home).workers or []] == ["other-box"]
+
+
+def test_deploy_refuses_a_current_protocol_worker_missing_versions(home: Path, transport: Transport) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(hello=hello(IDENTITY), versions=Reply(2, b"invalid worker verb or operands", None))
+    before = _home.settings_path(home).read_bytes()
+    result = deploy(home)
     assert result.exit_code == 1
-    assert result.stderr.strip() == _setup.OTHER_HOST.format(w="build-box")
-    assert not transport.calls
+    assert result.stderr.strip() == "worker build-box: the worker refused the request."
+    assert transport.calls == [("hello", _setup.PROTOCOL), ("versions", _setup.PROTOCOL, IDENTITY)]
+    assert _home.settings_path(home).read_bytes() == before
 
 
 def test_deploy_refuses_missing_posix_git_before_hello(home: Path, transport: Transport) -> None:
@@ -264,7 +289,7 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
         reply = (
             f"{MARKER}\nlegion-step git ready\nlegion-step uv installed\nlegion-step python ready\n"
             "legion-step git skip 2.43.0.windows.1\nlegion-step legion installed 0.39.0\n"
-            "legion-step plugin skip\nlegion-step claude installed 2.1.38\nlegion-deploy done\n"
+            "legion-step claude installed 2.1.38\nlegion-deploy done\n"
         ).encode()
         for line in reply.splitlines(keepends=True):
             progress(line)
@@ -282,7 +307,6 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
         "build-box: Python ready",
         "build-box: skip: Git 2.43.0.windows.1 (already done)",
         "build-box: Legion 0.39.0 installed",
-        "build-box: skip: Legion plugin (already done)",
         "build-box: Claude Code 2.1.38 installed",
         "enrolled: worker build-box",
     ]
@@ -337,7 +361,7 @@ def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transpor
     ("marker", "recorded", "message"),
     [
         ("admin refused", False, _setup.ADMIN),
-        ("identity refused", False, _setup.OTHER_HOST),
+        ("identity refused", False, f"{_setup.OTHER_HOST} {FREE_LOGIN}"),
         ("identity refused", True, _setup.DIFFERENT_MACHINE),
         (
             "runs refused",
@@ -558,6 +582,8 @@ def test_unnamed_add_offers_the_interrupted_workers_account(home: Path, transpor
     preview = runner.invoke(main, argv, input="n\n")
     assert preview.exit_code == 0, preview.output
     assert "Add Claude account interrupted on SSH worker build-box" in preview.stdout
+    assert "Finish account interrupted already registered on build-box" in preview.stdout
+    assert "Its sign-in may still be there." in preview.stdout
     assert [agent.id for agent in stored(home).agents] == ["in-use"]
     transport.reply(account_add=Reply(0, b"skip: account interrupted (already done)", None))
     result = runner.invoke(main, applied(preview))
@@ -753,15 +779,19 @@ def ssh_add(home: Path, name: str = "claude-remote", *flags: str, tool: str = "c
     return CliRunner().invoke(main, ["--home", str(home), "account", "add", tool, name, "--remote", worker, *flags])
 
 
-def test_add_remote_plans_adopts_and_repeats(home: Path, transport: Transport) -> None:
+@pytest.mark.parametrize("ready", [True, False], ids=["ready", "incomplete"])
+def test_add_remote_plans_adopts_and_repeats(home: Path, transport: Transport, ready: bool) -> None:
     record(home)
-    transport.reply(hello=hello(IDENTITY), account=account("ok"), account_add=Reply(0, b"skip: account claude-remote (already done)", None))
+    state = account("ok" if ready else "absent")
+    transport.reply(hello=hello(IDENTITY), account=state, account_add=Reply(0, b"skip: account claude-remote (already done)", None))
     preview = ssh_add(home)
     assert preview.exit_code == 0, preview.output
-    assert "Create account claude-remote on build-box" in preview.output
+    assert "Finish account claude-remote already registered on build-box" in preview.output
+    assert "Its sign-in may still be there." in preview.output
     assert "Nothing changed." in preview.output
     assert stored(home).agents == []
 
+    transport.replies["account"] = [state, state, state, account("ok")]
     result = ssh_add(home, "claude-remote", "--yes")
     assert result.exit_code == 0, result.output
     assert result.output.splitlines()[-1].endswith("account signin claude-remote")
