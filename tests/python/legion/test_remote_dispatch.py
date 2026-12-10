@@ -97,7 +97,8 @@ if sys.platform == 'darwin':
             return subprocess.CompletedProcess(words, 44)
         return run(words, **kwargs)
     subprocess.run = run_without_keychain
-runpy.run_path(sys.argv[1], run_name="__main__")
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
 """
 WORKER_CLI = """
 import sys
@@ -112,6 +113,15 @@ main()
 MEMBER = """
 import os, subprocess, sys, time
 from pathlib import Path
+
+if sys.argv[1:] == ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"]:
+    config = Path(os.environ["CLAUDE_CONFIG_DIR"])
+    assert sys.stdin.read() == ""
+    assert os.environ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+    if (config / "renew-login").exists():
+        (config / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"worker-fixture"}}', encoding="utf-8")
+    print("private diagnostic")
+    sys.exit(0)
 
 root = Path(os.environ['LEGION_TASK']).parent
 attachment = Path(os.environ['LEGION_INBOX'], 'attachment.txt')
@@ -320,6 +330,19 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_no_saved_evidence(bench: B
     assert offline["reason"] == "worker unreachable"
     assert (offline["state"], offline["observed_at"], offline["rows"][0]["left"]) == ("unknown", None, "unknown")
     assert bench.verbs() == ["probe", "probe", "probe"]
+
+
+@pytest.mark.integration
+def test_worker_renews_expired_claude_login_before_reading_limits(bench: Bench) -> None:
+    account = bench.worker_home / ".legion/agents" / ACCOUNT
+    (account / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"stale-fixture","expiresAt":1}}', encoding="utf-8")
+    (account / "renew-login").touch()
+    result = bench.cli("limits", "--json", "--id", ACCOUNT)
+    assert result.exit_code == 0, result.output
+    (reading,) = json.loads(result.stdout)
+    assert (reading["state"], reading["rows"][0]["left"]) == ("current", "60%")
+    assert "private diagnostic" not in result.output
+    assert bench.verbs() == ["probe"]
 
 
 @pytest.mark.integration
