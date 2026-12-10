@@ -1,4 +1,4 @@
-You are one legion member for the task in {TASK_FILE}. The overseer launched this process with `LEGION_ROLE=member` and `LEGION_TASK={TASK_FILE}`. Load `legion-member` and its report format. Read {RULES_FILE}, the task, {PLAN}, and relevant sections of {SPEC}. Base commit: {BASE}. Write the report to {REPORT_FILE}.
+You are one legion member for the task in {TASK_FILE}. The overseer launched this process with `LEGION_ROLE=member` and `LEGION_TASK={TASK_FILE}`. Load `legion-member` and its report format. Read {RULES_FILE}, the task, {PLAN}, and relevant sections of {SPEC}. Base commit: {BASE}. Write the member report.
 
 **Attachments** {ATTACHMENT_BASENAMES}
 

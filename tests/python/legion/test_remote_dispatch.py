@@ -64,7 +64,7 @@ class UsageEndpoint:
         assert host == 'api.anthropic.com'
         self.folder = Path(os.environ['CLAUDE_CONFIG_DIR'])
     def request(self, method, path, *, headers):
-        assert method == 'GET' and path == '/api/oauth/usage?skip_spend=1'
+        assert method == 'GET' and path == '/api/oauth/usage'
         assert headers['Authorization'] == 'Bearer worker-fixture'
     def getresponse(self):
         if (self.folder / 'offline').exists():
@@ -458,7 +458,9 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
     waited = bench.cli("wait", ID, "--timeout", "45")
     assert waited.exit_code == 0, waited.output
     assert waited.stdout.startswith(f"done: {ID}"), waited.output
-    assert (output / "report.md").read_text(encoding="utf-8") == "brief contents + attachment contents"
+    report = (output / "report.md").read_text(encoding="utf-8")
+    assert "Write the report to `../out/report.md`" in report
+    assert report.endswith("brief contents + attachment contents")
     assert (worktree / "result.txt").read_text(encoding="utf-8") == "attachment contents"
     git = shutil.which("git")
     assert git is not None
@@ -640,7 +642,7 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
     assert bench.row()["state"] == "done"
     assert _journal.unsettled(bench.home) == []
     assert (bench.home / "wt/result.txt").read_text(encoding="utf-8") == "attachment contents"
-    assert (bench.home / "wt/.legion/temp/report.md").read_text(encoding="utf-8") == "brief contents + attachment contents"
+    assert (temp / "report.md").read_text(encoding="utf-8").endswith("brief contents + attachment contents")
     assert _target_git.capture(bench.home / "wt").commit != json.loads(bench.row()["launch"])["commit"]
 
 

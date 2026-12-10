@@ -962,7 +962,8 @@ def test_contained_dispatch_checks_the_container_before_running_the_guest(dispat
     assert report == "guest report\n"
     assert "guest fallback" in (dispatch.temp / "boxed.md.stdout.md").read_text(encoding="utf-8")
     assert f"session: {SESSION}" in result.stdout
-    assert member["stdin"] == member["brief"] == BRIEF_TEXT
+    assert member["stdin"] == member["brief"]
+    assert member["brief"].endswith(BRIEF_TEXT)
     assert str(dispatch.worktree) not in " ".join(member["argv"])
     assert dispatch.start("boxed", account="claude-g")["skip"]
     assert sum(call[:2] == ["devcontainer", "up"] for call in containers.calls()) == 1
@@ -1616,7 +1617,8 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     assert member["inbox_files"] == {"review.txt": b"next turn".hex()}
     assert member["container"] != container
     container = member["container"]
-    assert member["stdin"] == member["brief"] == second_brief.read_text(encoding="utf-8")
+    assert member["stdin"] == member["brief"]
+    assert member["brief"].endswith(second_brief.read_text(encoding="utf-8"))
     monkeypatch.setenv("LEGION_INBOX", member["inbox"])
     third_brief = dispatch.temp / "third-brief.md"
     third_brief.write_bytes(b"This turn uses the checkout only.")
@@ -2235,7 +2237,8 @@ allowed_packages = {"legion", "psutil", "pydantic", "pydantic_core", "annotated_
 class GuestImports:
     def find_spec(self, fullname, path=None, target=None):
         package = fullname.partition(".")[0]
-        if package not in sys.stdlib_module_names and package not in allowed_packages:
+        # Python's platform build data is named per platform (for example _sysconfigdata__linux_x86_64-linux-gnu), so sys.stdlib_module_names omits it.
+        if package not in sys.stdlib_module_names and package not in allowed_packages and not package.startswith("_sysconfigdata_"):
             raise ModuleNotFoundError(f"No module named {fullname!r} in the Contained image", name=fullname)
 
 sys.meta_path.insert(0, GuestImports())
