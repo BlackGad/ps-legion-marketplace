@@ -378,7 +378,8 @@ def prepare(repo: Path, kind: str, status: str) -> tuple[str, dict[str, Any], di
     return ("backlog_write" if kind == "backlog" else "goals_write"), stored_item, ({} if kind == "backlog" else {"kind": kind})
 
 
-def test_milestone_stage_set_and_read(plain: Path) -> None:
+@pytest.mark.parametrize("stage", ["Plan dry-run", "Milestone gate", "Gate fixes", "Performance check"])
+def test_milestone_stage_set_and_read(plain: Path, stage: str) -> None:
     report = goals_show(plain, GOAL)
     assert report.problems == []
     assert report.goal
@@ -387,12 +388,12 @@ def test_milestone_stage_set_and_read(plain: Path) -> None:
     assert milestone.id == DOCS
     assert milestone.stage is None
 
-    updated = write(plain, "goals_write", action="set", item={**milestone.model_dump(by_alias=True), "stage": "Plan dry-run"}, target={"kind": "milestone"})["item"]
-    assert updated["stage"] == "Plan dry-run"
+    updated = write(plain, "goals_write", action="set", item={**milestone.model_dump(by_alias=True), "stage": stage}, target={"kind": "milestone"})["item"]
+    assert updated["stage"] == stage
     assert updated["revision"] == milestone.revision + 1
     milestones = goals_list(plain).goals[0].milestones
     assert milestones
-    assert milestones[0].stage == "Plan dry-run"
+    assert milestones[0].stage == stage
 
 
 @pytest.mark.parametrize(("status", "stage", "error"), [("active", "Reviewing reports", "stage: Input should be"), ("planned", "Research", "stage is only allowed")])

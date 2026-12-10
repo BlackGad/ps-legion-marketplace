@@ -34,7 +34,24 @@ Revision = Annotated[int, Field(ge=1)]
 Words = Annotated[str, Field(min_length=1)]
 
 WorkStatus = Literal["planned", "active", "waiting", "paused", "done", "dropped"]
-MilestoneStage = Literal["Research", "Design questions", "Spec", "Plan draft", "Plan dry-run", "Rulings", "Tasks", "Playground", "Rethink", "Simplify", "Judge", "Reflect", "Close-out"]
+MilestoneStage = Literal[
+    "Research",
+    "Design questions",
+    "Spec",
+    "Plan draft",
+    "Plan dry-run",
+    "Rulings",
+    "Tasks",
+    "Milestone gate",
+    "Gate fixes",
+    "Performance check",
+    "Playground",
+    "Rethink",
+    "Simplify",
+    "Judge",
+    "Reflect",
+    "Close-out",
+]
 TaskStatus = Literal["planned", "active", "waiting", "done", "dropped"]
 BacklogStatus = Literal["open", "planned"]
 

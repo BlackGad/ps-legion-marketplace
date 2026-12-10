@@ -14,7 +14,10 @@ Prepend these rules to each closing prompt (Rethink, Simplify and Judge). A stag
 | Plan draft | Owner approved the spec | Use the installed planning method when present and [prompts/plan-skeleton.md](prompts/plan-skeleton.md); include contracts, tests, commit messages, review focus. Use the plan path in `workflow.md` (local, never committed). Answer the method's execution choice with legion through [task-loop.md](task-loop.md), or offer the fallback below when no legion account is usable. Exit with the plan saved. |
 | Plan dry-run | Plan saved | One independent dry-run via the [frozen review route](reviews.md#frozen-review-route) with [prompts/dry-run.md](prompts/dry-run.md). Exit with a verified report. |
 | Rulings | Dry-run report exists | Decide bookkeeping; bring design changes to owner. Rewrite and review plan. Exit with the rulings written into the local plan. |
-| Tasks | Plan ready | Use the [strategy tools](read-tools.md#strategy) to create missing numbered tasks and order the complete plan, including tasks created by pick-up. Run [task-loop.md](task-loop.md) or the owner's chosen fallback below. Route in-flight cuts through the [milestone's scope record](roadmap.md#pick-up-and-extract-scope). Record all task results, reviews and required task gates, then complete the [milestone checks](#milestone-checks) before leaving Tasks. |
+| Tasks | Plan ready | Use the [strategy tools](read-tools.md#strategy) to create missing numbered tasks and order the complete plan, including tasks created by pick-up. Run [task-loop.md](task-loop.md) or the owner's chosen fallback below. Route in-flight cuts through the [milestone's scope record](roadmap.md#pick-up-and-extract-scope). Exit when all task results, reviews, and required task gates are recorded. |
+| Milestone gate | Tasks complete | Run indexed milestone scripts once from base. Exit with read results. |
+| Gate fixes | Gate fails | Scope a fix using installed debugging/TDD methods; rerun affected gates. Exit when clean. |
+| Performance check | Gate clean | Compare named paired runs for time and allocation when the repo has a budget; profile suspicious results. Exit within budget or with explained gap sent to owner. |
 | Playground | Gate clean | When the repository's scripts index lists a playground, run it at this stop point with [playground.md](playground.md). Otherwise skip. Exit with the faults found turned into deterministic tests. |
 | Rethink | Gate and playground clean | One run via the [frozen review route](reviews.md#frozen-review-route) with [prompts/rethink.md](prompts/rethink.md): Inquisition, then Synthesis. Decisions that change product scope or contracts go to the owner. Exit with decisions recorded. |
 | Simplify | Rethink decisions settled | One run with [prompts/simplify.md](prompts/simplify.md): apply the Synthesis decisions, then Purification. Exit with cheap checks green and any changes committed. |
@@ -23,16 +26,6 @@ Prepend these rules to each closing prompt (Rethink, Simplify and Judge). A stag
 | Close-out | Tasks, gates, the Judge and Reflect complete | Write milestone evidence in `state/history/`, including dropped task numbers and reasons and done task results. Move completed work to `done`. Close the `done` or `dropped` milestone with its history file and reason, then check its receipt and each dropped task's receipt. Clean temp after archiving needed reports. Settle all milestones before closing a `done` or `dropped` goal with its history file and reason. Keep **Side work** open. Run the [backlog sweep](roadmap.md#backlog-sweep) once per close-out; when the goal closes with its last milestone, one sweep serves both. |
 
 Rethink and Simplify only extract scope. For every proposed cut, record the milestone and reason. Bring scope changes to the owner, then announce each accepted cut and [park retained work](roadmap.md#pick-up-and-extract-scope). Intake resumes after those stages.
-
-## Milestone checks
-
-Keep the milestone at Tasks while running these checks. Record the current check in the handoff activity.
-
-| Activity | Enter when | Action and exit condition |
-| --- | --- | --- |
-| Milestone gate | Tasks complete | Run indexed milestone scripts once from base. Exit with read results. |
-| Gate fixes | Gate fails | Scope a fix using installed debugging/TDD methods; rerun affected gates. Exit when clean. |
-| Performance check | Gate clean | Compare named paired runs for time and allocation when the repo has a budget; profile suspicious results. Exit within budget or with explained gap sent to owner. |
 
 ## Correction trace
 
