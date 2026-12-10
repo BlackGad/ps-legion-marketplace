@@ -30,6 +30,7 @@ from ssh_fake import Workers
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
+from legion.core._plugin import PLUGIN_ROOT
 from legion.core._stop_event import stop_path
 from legion.services.dispatch import (
     DispatchError,
@@ -45,6 +46,7 @@ from legion.services.dispatch import (
     start,
 )
 from legion.services.dispatch._admit import fingerprint
+from legion.services.installation._uv_tool import plugin_version
 from legion.services.limits import (
     configured_accounts,
     limit_reached_line,
@@ -1455,7 +1457,7 @@ def remote_dispatch(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest
 @pytest.mark.parametrize(("os_name", "root", "sep"), [("windows", r"C:\worker folder\remote", "\\"), ("linux", "/worker folder/remote", "/"), ("macos", "/worker folder/remote", "/")])
 def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: DispatchBench, remote_dispatch: Workers, os_name: str, root: str, sep: str) -> None:
     write_workers(dispatch.home, "a" * 32, os_name)
-    hello = {"protocol": EXCHANGE_PROTOCOL, "os": os_name, "root": root, "identity": "a" * 32, "version": "0.39.0", "programs": {"claude": False, "codex": True, "git": True}}
+    hello = {"protocol": EXCHANGE_PROTOCOL, "os": os_name, "root": root, "identity": "a" * 32, "version": plugin_version(PLUGIN_ROOT), "programs": {"claude": False, "codex": True, "git": True}}
     account = {"state": "ok", "tool": "codex"}
     remote_dispatch.add("build-box", legion=f"import json, sys\nprint(json.dumps({hello!r} if sys.argv[2] == 'hello' else {account!r}))\n")
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
@@ -1530,7 +1532,14 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
     ],
 )
 def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench, remote_dispatch: Workers, case: str, reason: str) -> None:
-    hello = {"protocol": EXCHANGE_PROTOCOL, "os": "macos", "root": "/worker/remote", "identity": "a" * 32, "version": "0.39.0", "programs": {"claude": False, "codex": True, "git": True}}
+    hello = {
+        "protocol": EXCHANGE_PROTOCOL,
+        "os": "macos",
+        "root": "/worker/remote",
+        "identity": "a" * 32,
+        "version": plugin_version(PLUGIN_ROOT),
+        "programs": {"claude": False, "codex": True, "git": True},
+    }
     account = {"state": "ok", "tool": "codex"}
     refusal = {
         "admin": "Legion does not run as an administrator on a worker; use a dedicated login.",
