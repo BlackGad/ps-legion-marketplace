@@ -1,4 +1,5 @@
 import io
+import json
 import math
 import os
 import re
@@ -422,9 +423,14 @@ _JSON = click.option("--json", "as_json", is_flag=True, help="Print the typed re
 _ALL = click.option("--all", "all_items", is_flag=True, help="Also read closed items from history.")
 
 
-@main.group(help="Read and change goals, milestones and tasks")
-def goals() -> None:
-    pass
+@main.group(invoke_without_command=True, no_args_is_help=True, help="Read and change goals, milestones and tasks")
+@_JSON
+@click.pass_context
+def goals(context: click.Context, as_json: bool) -> None:
+    if as_json:
+        if context.invoked_subcommand:
+            raise click.UsageError("Use goals --json alone or pass --json after the read subcommand.")
+        context.invoke(goals_list, as_json=True)
 
 
 @goals.command("list", help="List goals in order; the current goal and milestone are expanded")
@@ -446,6 +452,25 @@ def goals_show(goal: str, as_json: bool, all_items: bool) -> None:
     from legion.services.strategy import _view
 
     _print_strategy(lambda: strategy.goals_show(Path.cwd(), goal, all_items), _view.goal_show_lines, as_json)
+
+
+@goals.command("set", help="Edit an item at its read revision and print the write receipt as JSON.")
+@click.option("--kind", required=True, type=click.Choice(["goal", "milestone", "task"]))
+@click.option("--item", required=True, help="Full item as a JSON object with the desired edit.")
+def goals_set(kind: Literal["goal", "milestone", "task"], item: str) -> None:
+    from pydantic import TypeAdapter, ValidationError
+
+    from legion.services import strategy
+
+    try:
+        fields = TypeAdapter(dict[str, object]).validate_json(item)
+    except ValidationError:
+        raise click.BadParameter("expected a JSON object", param_hint="--item") from None
+    try:
+        result = strategy.write(Path.cwd(), "goals", "set", fields, target=strategy.Target(kind=kind))
+    except strategy.StrategyError as error:
+        raise click.ClickException(str(error)) from None
+    click.echo(json.dumps(result, ensure_ascii=False))
 
 
 @main.group(help="Read and change parked requests and scope that was cut")

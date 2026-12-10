@@ -6,6 +6,7 @@ from typing import Any, Literal, cast
 
 import anyio
 import pytest
+from click.testing import CliRunner
 from lease_fakes import write_lease
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
@@ -24,6 +25,7 @@ from strategy_fixtures import (
     write_scaffold,
 )
 
+from legion.cli import main
 from legion.core._run import run_command
 from legion.mcp.server import build
 from legion.services.strategy import (
@@ -374,6 +376,65 @@ def prepare(repo: Path, kind: str, status: str) -> tuple[str, dict[str, Any], di
         write_json(state / "backlog" / "20261105-100200-e003.json", item("20261105-100200-e003", "Moves", status, origin="owner", reason="asked"))
         stored_item = item("20261105-100200-e003", "Moves", status, origin="owner", reason="asked")
     return ("backlog_write" if kind == "backlog" else "goals_write"), stored_item, ({} if kind == "backlog" else {"kind": kind})
+
+
+def test_milestone_stage_set_and_read(plain: Path) -> None:
+    report = goals_show(plain, GOAL)
+    assert report.problems == []
+    assert report.goal
+    assert report.goal.milestones
+    milestone = report.goal.milestones[0]
+    assert milestone.id == DOCS
+    assert milestone.stage is None
+
+    updated = write(plain, "goals_write", action="set", item={**milestone.model_dump(by_alias=True), "stage": "Plan dry-run"}, target={"kind": "milestone"})["item"]
+    assert updated["stage"] == "Plan dry-run"
+    assert updated["revision"] == milestone.revision + 1
+    milestones = goals_list(plain).goals[0].milestones
+    assert milestones
+    assert milestones[0].stage == "Plan dry-run"
+
+
+@pytest.mark.parametrize(("status", "stage", "error"), [("active", "Reviewing reports", "stage: Input should be"), ("planned", "Research", "stage is only allowed")])
+def test_milestone_stage_refuses_invalid_set(plain: Path, status: str, stage: str, error: str) -> None:
+    tool, current, target = prepare(plain, "milestone", status)
+    refuse(plain, tool, error, action="set", item={**current, "stage": stage}, target=target)
+
+
+@pytest.mark.parametrize("status", ["waiting", "paused", "done", "dropped"])
+def test_milestone_stage_on_move(plain: Path, status: str) -> None:
+    tool, current, target = prepare(plain, "milestone", "active")
+    staged = write(plain, tool, action="set", item={**current, "stage": "Spec"}, target=target)["item"]
+    moving = {**staged, "status": status}
+    if status == "waiting":
+        moving["waitingOn"] = "Owner approval"
+    receipt = write(plain, tool, action="move", item=moving, why="Scope settled", target=target)
+    report = goals_list(plain, all_items=True)
+    assert report.problems == []
+    resident = next((m for m in report.goals[0].milestones or [] if m.id == current["id"]), None)
+    if status == "dropped":
+        assert resident is None
+        assert any(row.id == current["id"] and row.outcome == "dropped" for row in report.closed)
+    elif status == "done":
+        assert resident
+        assert resident.stage is None
+        assert "stage" not in receipt["item"]
+    else:
+        assert resident
+        assert resident.stage == "Spec"
+
+
+@pytest.mark.integration
+def test_milestone_stage_cli(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(shared_repo)
+    runner = CliRunner()
+    current = item(DOCS, "Publish guide", "active", goalId=GOAL, stage="Design questions")
+    result = runner.invoke(main, ["goals", "set", "--kind", "milestone", "--item", json.dumps(current)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["item"]["stage"] == "Design questions"
+    result = runner.invoke(main, ["goals", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["goals"][0]["milestones"][0]["stage"] == "Design questions"
 
 
 @pytest.mark.parametrize(("kind", "source", "destination"), LEGAL)

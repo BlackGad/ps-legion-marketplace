@@ -37,12 +37,12 @@ def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
 
     handoff = (tmp_path / ".legion/state/handoff.md").read_text(encoding="utf-8")
     assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Branch", "State", "Legion running", "Next action", "Open decisions", "Recent evidence"]
-    assert "## State\nMilestone stage: none\nActivity: none\n" in handoff
-    assert "Milestone stage: <milestone-id> | <stage>" in handoff
+    assert "## State\nActivity: none\n" in handoff
+    assert "Milestone stage:" not in handoff
     assert "base commit" in handoff
     takeover = read("legion-overseer/references/takeover.md")
     assert "Activity: reviewing reports" in takeover
-    assert "preserve the milestone ID and stage" in takeover
+    assert "leave the milestone’s stored stage untouched" in takeover
     assert "handoff-template.md" in takeover
     assert "roadmap.md#report-status" in takeover
     roadmap = read("legion-overseer/references/roadmap.md")

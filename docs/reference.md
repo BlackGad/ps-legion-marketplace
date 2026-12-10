@@ -372,6 +372,8 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 | Command | What it does |
 | --- | --- |
 | `legion goals list` / `legion goals show <id-or-title-part>` | Show the current goal and milestone, or one goal with milestones and queue. |
+| `legion goals --json` | List goals and their milestones as JSON, including each milestone’s current stage. |
+| `legion goals set --kind <kind> --item <json-object>` | Edit a goal, milestone or task from its full item and read revision. Prints the JSON receipt. |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests or show one item. |
 | `legion remember TEXT [--scope repo\|global\|knowledge] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. The MCP equivalent is `remember`. |
 
@@ -396,6 +398,8 @@ When planning or closing a goal or milestone, a read-only member checks every op
 Strategy writes create, edit, move, reorder or close work. Picking up a parked request creates linked work and closes the original in one commit. If you see `changed since you read it; read it again`, refresh before retrying. [MCP action guide](../plugins/legion/skills/legion-overseer/references/read-tools.md#strategy)
 
 **Create.** Supply the owner's shaped words as `intent`. The item and its editable Markdown companion commit together. The companion quotes the intent, followed by `item.reason` for a backlog item or `why` for a goal or milestone when supplied. Tasks have no companion.
+
+**Milestone stage.** On entering a stage, use `goals_write` with action `set` or `legion goals set --kind milestone --item <json-object>`. Send the full milestone at its read revision with `stage` set to a name from the [milestone flow](../plugins/legion/skills/legion-overseer/references/milestone-flow.md). Waiting and paused milestones retain their stage. Planned, done and dropped milestones have none.
 
 **Move.** For `goals_write move`, keep the current parent in `item.goalId` and set the destination in `target.goalId`. Add a new goal first if extracting a milestone. The milestone leaves its old order and enters the destination unordered. It keeps its task order. Parent IDs and revisions update, while milestone and task IDs stay fixed.
 
@@ -749,7 +753,7 @@ Private keeps these files in the inner `.legion/.git`, with an outer ignore loca
 | Overseer handoff | `<repo>/.legion/state/handoff.md` |
 | Strategy and receipts | `<repo>/.legion/state/goals/`, `backlog/`, `history/` |
 
-Setup seeds the handoff with LF endings. It records branch and base, milestone stage, current activity, running workers, next action, decisions and evidence.
+Setup seeds the handoff with LF endings. It records branch and base, current activity, running workers, next action, decisions and evidence.
 
 Each strategy item is a JSON file. Goals, milestones and backlog items have editable Markdown companions. Sibling order is in `order.json`. Closed work leaves a receipt in strategy history (`history/goals-<year>.md`, `history/backlog-<year>.md`). See [strategy commands and tools](#strategy-commands-and-tools) to find it.
 

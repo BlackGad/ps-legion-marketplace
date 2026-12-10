@@ -64,6 +64,8 @@ Claude Code and Codex `Stop` and Copilot `agentStop` run the hidden `legion _tur
 
 Goals, milestones, tasks and the backlog live under `.legion/state/`. Code writes the structured JSON. When adding a goal, milestone or backlog item, the strategy service commits the owner's intent in an editable Markdown companion alongside the JSON. The MCP server and the `legion goals` and `legion backlog` commands share this service.
 
+The milestone JSON owns its optional stage. Entering a stage uses the ordinary revision-checked set action. Waiting and paused milestones retain the stage, and closing clears it. The handoff owns the current activity, including report review. In Shared mode, everyone reading these committed files must update Legion together before recording a stage because the strategy models reject unknown fields.
+
 Why: agents are good at prose and bad at keeping structured files consistent. Each write holds a short file lock, rereads the item, refuses a stale revision and commits only its own paths, so two writers cannot silently overwrite each other and Git always holds the last good state. Closing an item leaves a receipt in yearly history files.
 
 What must stay true: members can read goals and backlog. The strategy service refuses member writes, and the MCP server refuses member requests for account status and limits. The strategy service holds the repository's takeover guard through the write and commit. A free lease permits the write. An unreadable lease blocks the write because ownership cannot be established.

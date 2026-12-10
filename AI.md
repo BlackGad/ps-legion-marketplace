@@ -40,8 +40,9 @@ Run repository-scoped commands from the repository unless the command accepts `-
 | `legion takeover-brief --json [--repo <path>]` | Read-only context for the launch holding the repository's overseer lease. See the fields below. |
 | `legion remember TEXT [--scope repo\|global\|knowledge] [--repo <path>] --json` | Save one owner choice or lesson. Returns `status` (`saved` or `skipped`), `scope` and the destination `path`. |
 | `legion limits [--id <id>]... [--json]` | One metadata check per selected account, over SSH for remote accounts, and an array of snapshots with `account`, `tool` and `running`. JSON requires explicit IDs and preserves exact ISO reset timestamps. Bare text selects all configured accounts. The text table rounds resets to the nearest minute in UTC. Defined by the [limits model](plugins/legion/src/legion/services/limits/__init__.py). |
-| `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
+| `legion goals --json` / `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
 | `legion goals show <id-or-unique-title-part> [--all] [--json]` | [Goal detail](plugins/legion/schemas/goal-show.schema.json) |
+| `legion goals set --kind <kind> --item <json-object>` | Same full item and JSON receipt as `goals_write` with action `set` and `target.kind`. |
 | `legion backlog list [--all] [--json]` | [Backlog list](plugins/legion/schemas/backlog-list.schema.json) |
 | `legion backlog show <id> [--all] [--json]` | Same schema as backlog list. The response carries the match in `items` or `closed`. |
 
@@ -99,6 +100,8 @@ With knowledge enabled, update reports a planning failure for each host account 
 | `dispatch_close` | `id` of a finished dispatch | Reconciles the journal and records `closed_at`. Returns `closed: dispatch <id>` or `skip: dispatch <id> (already closed)`. Status omits the closed dispatch. Its evidence and result remain available through `wait`. |
 
 For status, takeover, memory and strategy tools, `repo` defaults to the server's working directory. Use `target.kind` (`goal`, `milestone`, `task`) for goal writes and backlog pick-up. Strategy item shapes are published in the [schema directory](plugins/legion/schemas).
+
+Goal reads include the optional `stage` on each milestone. Use `goals_write` with action `set`, `target.kind: milestone` and the full item at its read revision to record a stage. Waiting and paused milestones retain it. Planned, done and dropped milestones have no stage. [Stage names](plugins/legion/skills/legion-overseer/references/milestone-flow.md)
 
 Every placement checks the selected account live in the runner before staging inputs, including on resume. A spent account-wide window with a known future reset blocks every dispatch on that account. A spent model-specific window with a known future reset blocks only a dispatch whose model ID matches the window's scope exactly. Unknown capacity or an unknown reset permits ordinary admission. A live block fails the reserved run before staging. The `wait` result shows `limit reached on <account>, resets <time>`. Repeating the dispatch ID with the same inputs returns the pending flag from admission. A terminal limit hit is recorded only on the run that reported it. Each new run probes the account again.
 
