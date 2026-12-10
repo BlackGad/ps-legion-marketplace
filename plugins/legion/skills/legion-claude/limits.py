@@ -18,12 +18,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from legion.services.limits._models import LimitRow
     from legion.services.limits.limit_probes._shared import Measurement
     from legion.services.limits.limit_probes._stdio import Stdio
 
 CONFIG_ENV = "CLAUDE_CONFIG_DIR"
 ARGUMENTS = ("-I", __file__)
+RENEWAL_ARGUMENTS = ("-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config")
 FRAMED = False
 MAX_BODY = 64 * 1024
 
@@ -97,23 +100,60 @@ def _request(token: str, deadline: float) -> dict[str, object]:
     return {"error": "no limit readout"}
 
 
-def read_usage(config: str, deadline: float) -> dict[str, object]:
+def _login(config: str, deadline: float) -> dict[str, object]:
+    credentials = _credentials(config, deadline)
+    login = credentials.get("claudeAiOauth") if isinstance(credentials, dict) else None
+    return login if isinstance(login, dict) else {}
+
+
+def _token(login: dict[str, object]) -> str | None:
+    token = login.get("accessToken")
+    return token if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token) else None
+
+
+def _expired(login: dict[str, object]) -> bool:
+    expiry = login.get("expiresAt")
+    return isinstance(expiry, (int, float)) and not isinstance(expiry, bool) and expiry <= time.time() * 1000
+
+
+def _renew_login(config: str, deadline: float, command: str | Sequence[str]) -> dict[str, object]:
+    remaining = deadline - time.monotonic()
+    if not command or remaining <= 0:
+        return {}
+    try:
+        result = subprocess.run(  # noqa: S603 - The caller selected the account program and fixed arguments.
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=remaining,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+        if result.returncode == 0:
+            return _login(config, deadline)
+    except (OSError, RecursionError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return {}
+
+
+def read_usage(config: str, deadline: float, renewal_command: str | Sequence[str] = ()) -> dict[str, object]:
     if not config:
         return {"error": "account identity unavailable"}
     try:
-        credentials = _credentials(config, deadline)
+        login = _login(config, deadline)
     except subprocess.TimeoutExpired:
         return {"error": "check timed out"}
     except (OSError, RecursionError, ValueError):
         return {"error": "account identity unavailable"}
-    login = credentials.get("claudeAiOauth") if isinstance(credentials, dict) else None
-    token = login.get("accessToken") if isinstance(login, dict) else None
-    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token):
+    token = _token(login)
+    if token is None:
         return {"error": "account identity unavailable"}
-    assert isinstance(login, dict)
-    expiry = login.get("expiresAt")
-    if isinstance(expiry, (int, float)) and not isinstance(expiry, bool) and expiry <= time.time() * 1000:
-        return {"error": "account login expired"}
+    if _expired(login):
+        login = _renew_login(config, deadline, renewal_command)
+        token = _token(login)
+        if token is None or _expired(login):
+            return {"error": "account login expired"}
     scopes = login.get("scopes")
     if scopes is not None and (not isinstance(scopes, list) or "user:profile" not in scopes):
         return {"error": "check access denied"}
@@ -126,8 +166,13 @@ CLAUDE_GROUPS = {"account", "model", "organization", "session", "subscription", 
 CLAUDE_MODEL = re.compile(r"(?:claude-)?(?:opus|sonnet|haiku|fable)(?:-[0-9]{1,2}){0,2}(?:-[0-9]{8})?")
 
 
-def probe_guest(_program: str, seconds: float) -> None:
-    os.execv("/usr/bin/timeout", ["timeout", "--signal=KILL", f"{seconds:.6f}s", sys.executable, *ARGUMENTS])  # noqa: S606 - The guest runs this packaged script.
+def probe_arguments(deadline: float, renewal_command: str | Sequence[str]) -> tuple[str, ...]:
+    return (*ARGUMENTS, str(deadline), json.dumps(renewal_command))
+
+
+def probe_guest(program: str, seconds: float) -> None:
+    arguments = probe_arguments(time.monotonic() + seconds, [program, *RENEWAL_ARGUMENTS])
+    os.execv("/usr/bin/timeout", ["timeout", "--signal=KILL", f"{seconds:.6f}s", sys.executable, *arguments])  # noqa: S606 - The guest runs this packaged script.
 
 
 def _usage(data: dict[str, object]) -> dict[str, object]:
@@ -214,5 +259,6 @@ def read_pipe(pipe: Stdio) -> Measurement:
 
 
 if __name__ == "__main__":
-    outcome = read_usage(os.environ.get(CONFIG_ENV, ""), time.monotonic() + 5)
+    _, deadline, command = sys.argv
+    outcome = read_usage(os.environ.get(CONFIG_ENV, ""), float(deadline), json.loads(command))
     sys.stdout.buffer.write(json.dumps(outcome, ensure_ascii=False).encode("utf-8") + b"\n")

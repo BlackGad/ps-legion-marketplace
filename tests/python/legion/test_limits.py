@@ -29,6 +29,7 @@ from legion.core._home import (
 from legion.core._process import process_started_at
 from legion.core._settings_models import Agent
 from legion.services.channels import _overseer
+from legion.services import limits as limit_service
 from legion.services.accounts._account_command import account_command
 from legion.services.limits.limit_probes import (
     LimitsError,
@@ -197,7 +198,7 @@ def test_cli_limits_help_describes_metadata_read(capsys: pytest.CaptureFixture[s
     for text in (
         "quota",
         "without a model turn",
-        "five seconds per account",
+        "one check per account",
         "--id",
         "--json",
         "bare text call selects all accounts",
@@ -560,13 +561,51 @@ def test_explicit_provider_backoff_only_delays_the_next_check(bench: Bench, caps
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(("expiry", "exit_code", "reason"), [(1, 0, "account login expired"), (1, 1, "account login expired"), (4102444800000, 0, "check access denied")])
+def test_explicit_claude_runs_only_the_selected_client_and_only_on_expiry(bench: Bench, capsys: pytest.CaptureFixture[str], expiry: int, exit_code: int, reason: str) -> None:
+    selected = write_executable(bench.path, "claude-selected", {"LEGION_FAKE_NAME": "selected", "LEGION_FAKE_EXIT": str(exit_code)})
+    write_settings(bench.home, [{**ACCOUNTS[0], "command": str(selected)}])
+    folder = bench.config("claude-a")
+    folder.mkdir(parents=True)
+    credentials = {"claudeAiOauth": {"accessToken": "test-fixture", "expiresAt": expiry, "scopes": []}}
+    (folder / ".credentials.json").write_text(json.dumps(credentials), encoding="utf-8")
+    assert explicit_limits(bench, capsys, "claude-a")["reason"] == reason
+    assert not bench.calls("claude")
+    if expiry == 1:
+        [call] = bench.calls("selected")
+        assert call["arguments"] == ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"]
+        assert call["stdin"] == ""
+        assert same_path(Path(call["config"]["CLAUDE_CONFIG_DIR"]), folder)
+    else:
+        assert not bench.calls("selected")
+
+
+@pytest.mark.integration
+def test_copilot_answers_after_more_than_five_seconds_of_shared_budget(bench: Bench) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    quota = copilot_quota("weekly", budgetMetadata={"entitlement": 100, "remainingPercentage": 42})
+    bench.metadata("copilot", copilot_replies([quota]))
+    agent = Agent.model_validate(ACCOUNTS[2])
+    monotonic = time.monotonic
+
+    def cold_probe(deadline: float) -> Measurement:
+        # Simulate six seconds spent before the client can answer, while running the fake exchange at normal speed.
+        bench.monkeypatch.setattr(time, "monotonic", lambda: monotonic() + 6)
+        return probe(agent.tool, account_command(agent, bench.home), bench.home, deadline)
+
+    reading = check_account(bench.home, agent, guest_probe=cold_probe)
+    assert (reading.state, reading.rows[0].left) == ("current", "42%")
+
+
+@pytest.mark.integration
 def test_explicit_metadata_timeout_ends_process_tree(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    bench.monkeypatch.setattr(limit_service, "PROBE_SECONDS", 3)
     write_settings(bench.home, ACCOUNTS)
     bench.metadata("codex", codex_replies("hang"))
     start = time.monotonic()
     result = explicit_limits(bench, capsys, "codex-a")
     assert (result["reason"], result["state"], result["observed_at"]) == ("check timed out", "unknown", None)
-    assert 4.5 <= time.monotonic() - start < 6.5
+    assert 2.5 <= time.monotonic() - start < 4.5
     [call] = bench.calls("codex")
     assert process_started_at(call["pid"]) is None
     assert process_started_at(wait_for_fixture_pid(bench.logs / "grandchild.pid")) is None

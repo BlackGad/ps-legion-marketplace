@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 import pytest
+from launcher_fakes import write_executable
 
+from legion.core._run import _native_command
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits.limit_probes import (
@@ -259,6 +261,22 @@ def test_claude_checks_the_selected_credential_before_connecting(tmp_path: Path,
     account = claude_account(tmp_path / "a", "fixture-a", **fields)
     with pytest.raises(ProbeError, match=f"^{reason}$"):
         claude_read(account)
+
+
+@pytest.mark.integration
+def test_claude_rereads_the_renewed_login_before_the_usage_request(tmp_path: Path, endpoint: tuple[list[Response | OSError], list[tuple[str, str]]], monkeypatch: pytest.MonkeyPatch) -> None:
+    responses, requests = endpoint
+    responses.append(Response(200, {"five_hour": {"utilization": 27}}))
+    account = claude_account(tmp_path / "a", "stale-fixture", expiresAt=1)
+    program = write_executable(tmp_path, "claude-renew", {"LEGION_FAKE_RENEW": "1", "LEGION_FAKE_LOG": str(tmp_path)})
+    config = account.set_env["CLAUDE_CONFIG_DIR"]
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", config)
+    reader = load_limits("claude")
+    command = _native_command(str(program), ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"])
+    reading = reader.measurement(reader.read_usage(config, time.monotonic() + 5, command))
+    assert reading.rows[0].left == "73%"
+    assert requests == [("/api/oauth/usage?skip_spend=1", "Bearer renewed-fixture")]
+    assert len((tmp_path / "claude.jsonl").read_text(encoding="utf-8").splitlines()) == 1
 
 
 def test_claude_uses_the_selected_keychain_service(tmp_path: Path, endpoint: tuple[list[Response | OSError], list[tuple[str, str]]], monkeypatch: pytest.MonkeyPatch) -> None:

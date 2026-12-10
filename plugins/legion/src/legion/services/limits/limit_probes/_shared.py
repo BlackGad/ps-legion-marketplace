@@ -10,14 +10,19 @@ from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePath
 
+from legion.core._run import _native_command
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._account_command import AccountCommand
 from legion.core._limit_hit import epoch_reset
 from legion.services.limits._models import LimitRow
-from legion.services.limits.limit_probes._stdio import ProbeError, Stdio, open_stdio
+from legion.services.limits.limit_probes._stdio import (
+    CLEANUP_SECONDS,
+    ProbeError,
+    Stdio,
+    open_stdio,
+)
 
 
-PROBE_SECONDS = 5
 AUTH_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_", "CODEX_", "OPENAI_", "COPILOT_", "GH_", "GITHUB_", "AZURE_OPENAI_")
 AMBIENT_HOOKS = {"BASH_ENV", "ENV", "NODE_OPTIONS", "GIT_DIR", "GIT_WORK_TREE", "GIT_ASKPASS", "SSH_ASKPASS", "CLAUDE_ENV_FILE"}
 
@@ -140,8 +145,16 @@ def row_for(name: str, used: int | Decimal | None, reset: object, *, status: str
 def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Measurement:
     reader = load_limits(tool)
     environment = probe_account_environment(command, reader.CONFIG_ENV, cwd)
-    words = [sys.executable, *reader.ARGUMENTS] if tool == "claude" else command.words(reader.ARGUMENTS)
-    return probe_stdio(tool, words, environment, cwd, deadline)
+    return probe_stdio(tool, probe_words(tool, command, deadline), environment, cwd, deadline)
+
+
+def probe_words(tool: str, command: AccountCommand, deadline: float) -> list[str]:
+    reader = load_limits(tool)
+    if tool == "claude":
+        renewal = _native_command(str(command.program), [*command.prefix, *reader.RENEWAL_ARGUMENTS])
+        # The reader needs time to return its own failure reason before the outer exchange expires.
+        return [sys.executable, *reader.probe_arguments(deadline - 2 * CLEANUP_SECONDS, renewal)]
+    return command.words(reader.ARGUMENTS)
 
 
 def probe_account_environment(command: AccountCommand, config_variable: str, cwd: Path) -> dict[str, str]:

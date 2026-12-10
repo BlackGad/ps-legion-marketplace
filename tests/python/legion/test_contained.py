@@ -2225,6 +2225,7 @@ def test_contained_guest_runs_its_packaged_reader(packaged_guest: Path, tmp_path
     (account / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"guest-fixture","expiresAt":1}}', encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(account))
     driver = """import json, os, runpy, sys, subprocess
+from pathlib import Path
 from time import time
 
 def check_argv(event, args):
@@ -2232,18 +2233,24 @@ def check_argv(event, args):
         assert "guest-fixture" not in repr(args[1])
 
 sys.addaudithook(check_argv)
-if sys.platform == "darwin":
-    def keychain_miss(words, **kwargs):
-        assert "guest-fixture" not in repr(words)
+def run(words, **kwargs):
+    if words[0] == "/usr/bin/security":
         return subprocess.CompletedProcess(words, 44)
-    subprocess.run = keychain_miss
+    assert words == ["/usr/local/bin/claude", "-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"]
+    assert kwargs["stdin"] == kwargs["stdout"] == kwargs["stderr"] == subprocess.DEVNULL
+    assert kwargs["timeout"] > 5
+    (Path(os.environ["CLAUDE_CONFIG_DIR"]) / "renewal-attempted").touch()
+    return subprocess.CompletedProcess(words, 0)
+
+subprocess.run = run
 
 def exec_probe(program, words):
     assert program == "/usr/bin/timeout"
     assert words[:2] == ["timeout", "--signal=KILL"]
-    assert 0 < float(words[2].removesuffix("s")) <= 5
+    assert 5 < float(words[2].removesuffix("s")) <= 8
     if words[3] == sys.executable:
         assert words[4] == "-I"
+        sys.argv = words[5:]
         runpy.run_path(words[5], run_name="__main__")
     else:
         print(json.dumps(words[3:]))
@@ -2251,7 +2258,7 @@ def exec_probe(program, words):
 os.execv = exec_probe
 os.getuid = lambda: 1000
 
-sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + 5), "/usr/local/bin/" + sys.argv[2]]
+sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + 8), "/usr/local/bin/" + sys.argv[2]]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
     result = subprocess.run([sys.executable, "-I", "-B", "-c", driver, str(packaged_guest), tool], capture_output=True, timeout=10, creationflags=hidden_creation_flags(), check=False)
@@ -2259,6 +2266,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     reply = json.loads(result.stdout)
     if tool == "claude":
         assert reply == {"error": "account login expired"}
+        assert (account / "renewal-attempted").is_file()
     else:
         assert reply == ["/usr/local/bin/codex", "app-server", "--listen", "stdio://"]
     assert result.stderr == b""

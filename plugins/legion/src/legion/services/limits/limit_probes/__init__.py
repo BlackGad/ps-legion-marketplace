@@ -1,6 +1,6 @@
+from legion.core._skill_limits import PROBE_SECONDS
 from legion.services.limits._models import LimitRow
 from legion.services.limits.limit_probes._shared import (
-    PROBE_SECONDS,
     Measurement,
     ThrottledError,
     probe,
