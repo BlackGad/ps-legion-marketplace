@@ -1424,11 +1424,11 @@ def test_foundry_runner_fails_without_interactive_login(dispatch: DispatchBench,
     assert not (dispatch.temp / "copilot.jsonl").exists()
 
 
-def write_workers(home: Path, identity: str) -> None:
+def write_workers(home: Path, identity: str, system: str = "macos") -> None:
     accounts = [{"id": id, "tool": id.split("-")[0], "worker": "build-box"} for id in ("claude-one", "claude-two", "codex-one")]
     file = home / ".legion" / "configuration" / "personalisation.json"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(json.dumps({"schemaVersion": 1, "agents": accounts, "channels": [], "workers": [{"id": "build-box", "identity": identity}]}), encoding="utf-8")
+    file.write_text(json.dumps({"schemaVersion": 1, "agents": accounts, "channels": [], "workers": [{"id": "build-box", "identity": identity, "os": system}]}), encoding="utf-8")
 
 
 def test_a_remote_fingerprint_binds_the_worker_identity_the_account_and_the_tool(tmp_path: Path) -> None:
@@ -1452,9 +1452,10 @@ def remote_dispatch(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest
     return workers
 
 
-@pytest.mark.parametrize(("os_name", "root", "sep"), [("windows", r"C:\worker folder\remote", "\\"), ("linux", "/worker folder/remote", "/")])
+@pytest.mark.parametrize(("os_name", "root", "sep"), [("windows", r"C:\worker folder\remote", "\\"), ("linux", "/worker folder/remote", "/"), ("macos", "/worker folder/remote", "/")])
 def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: DispatchBench, remote_dispatch: Workers, os_name: str, root: str, sep: str) -> None:
-    hello = {"protocol": EXCHANGE_PROTOCOL, "os": os_name, "root": root, "identity": "a" * 32}
+    write_workers(dispatch.home, "a" * 32, os_name)
+    hello = {"protocol": EXCHANGE_PROTOCOL, "os": os_name, "root": root, "identity": "a" * 32, "version": "0.39.0", "programs": {"claude": False, "codex": True, "git": True}}
     account = {"state": "ok", "tool": "codex"}
     remote_dispatch.add("build-box", legion=f"import json, sys\nprint(json.dumps({hello!r} if sys.argv[2] == 'hello' else {account!r}))\n")
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
@@ -1465,7 +1466,7 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     row = _journal.get(dispatch.home, "remote")
     assert row is not None
     launch = json.loads(row["launch"])
-    assert (launch["worker"], launch["identity"], launch["root"], launch["remote"]) == ("build-box", "a" * 32, root, "pending")
+    assert (launch["worker"], launch["identity"], launch["root"], launch["remote"], launch["os"]) == ("build-box", "a" * 32, root, "pending", os_name)
     assert (launch["commit"], launch["ref"]) == (git(dispatch.worktree, "rev-parse", "HEAD"), "refs/heads/fixture")
     assert launch["stdin"] is True
     token = launch["run_token"]
@@ -1476,6 +1477,8 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     assert args[args.index("-o") + 1] == run_folder + sep.join(("out", "report.md.last.md"))
     calls = remote_dispatch.calls()
     assert len(calls) == 4
+    program = r".local\bin\legion.exe" if os_name == "windows" else "~/.local/bin/legion"
+    assert [argv[argv.index("--") + 2] for argv in remote_dispatch.remote_calls()] == [program, program]
     operands = [argv[argv.index("--") + 4 :] for argv in remote_dispatch.remote_calls()]
     assert operands == [["hello", str(EXCHANGE_PROTOCOL)], ["account", str(EXCHANGE_PROTOCOL), "a" * 32, "codex-one"]]
     remote_dispatch.mark("down-build-box")
@@ -1512,7 +1515,8 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         ("config", "your SSH config sets SetEnv"),
         ("untrusted", "the host key is not trusted; check it yourself with ssh build-box"),
         ("down", "cannot connect over ssh; check Host build-box in your SSH config"),
-        ("missing", "Legion is not on the PATH of SSH sessions there"),
+        ("missing", "run legion remote deploy build-box"),
+        ("missing-os", "worker build-box was set up before deploy; run legion remote deploy build-box once."),
         ("admin", "Legion does not run as an administrator on a worker; use a dedicated login."),
         ("protocol", f"exchange protocol {EXCHANGE_PROTOCOL} expected, worker speaks {EXCHANGE_PROTOCOL + 1}; update Legion on the side that is older."),
         ("unsupported", "the worker operating system is not supported"),
@@ -1526,7 +1530,7 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
     ],
 )
 def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench, remote_dispatch: Workers, case: str, reason: str) -> None:
-    hello = {"protocol": EXCHANGE_PROTOCOL, "os": "macos", "root": "/worker/remote", "identity": "a" * 32}
+    hello = {"protocol": EXCHANGE_PROTOCOL, "os": "macos", "root": "/worker/remote", "identity": "a" * 32, "version": "0.39.0", "programs": {"claude": False, "codex": True, "git": True}}
     account = {"state": "ok", "tool": "codex"}
     refusal = {
         "admin": "Legion does not run as an administrator on a worker; use a dedicated login.",
@@ -1549,6 +1553,11 @@ def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench,
     remote_dispatch.add("build-box", legion=None if case == "missing" else script)
     if case in ("untrusted", "down"):
         remote_dispatch.mark(f"{case}-build-box")
+    if case == "missing-os":
+        path = dispatch.home / ".legion/configuration/personalisation.json"
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        del settings["workers"][0]["os"]
+        path.write_text(json.dumps(settings), encoding="utf-8")
     if case == "config":
         remote_dispatch.configure("build-box", "setenv TOKEN=synthetic-secret")
     if case == "dirty":
@@ -1559,7 +1568,7 @@ def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench,
     assert reason in str(refused.value)
     assert "synthetic-secret" not in str(refused.value)
     assert _journal.get(dispatch.home, "remote") is None
-    if case == "config":
+    if case in ("config", "missing-os"):
         assert remote_dispatch.remote_calls() == []
 
 
