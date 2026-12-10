@@ -38,6 +38,10 @@ def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
     handoff = (tmp_path / ".legion/state/handoff.md").read_text(encoding="utf-8")
     assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Branch", "State", "Legion running", "Next action", "Open decisions", "Recent evidence"]
     assert "base commit" in handoff
+    assert "## State\nMilestone stage: none\nActivity: none\n" in handoff
+    assert "## Recent evidence\nnone\n" in handoff
+    assert "Milestone stage: <milestone-id> | <stage>" in handoff
+    assert "- <work reference> | <settled outcome> | commit <sha>" in handoff
     takeover = read("legion-overseer/references/takeover.md")
     assert "handoff-template.md" in takeover
     assert "roadmap.md#report-status" in takeover
@@ -46,6 +50,44 @@ def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
     assert "waitingOn" in roadmap
     for guidance in (takeover, roadmap, read("legion-repository/references/setup.md"), (REPO / "docs/reference.md").read_text(encoding="utf-8")):
         assert all(stale not in guidance for stale in ("Goal and milestone;", "Current task;", "Postponed", ".legion/state/roadmap/"))
+
+
+def test_takeover_preserves_stage_while_reviewing_reports() -> None:
+    takeover = read("legion-overseer/references/takeover.md")
+    collection = next(line for line in takeover.splitlines() if line.startswith("For every terminal result"))
+    assert "Activity: reviewing reports" in collection
+    assert "preserve the milestone ID and stage" in collection
+    assert "State: reviewing reports" not in takeover
+
+
+@pytest.mark.parametrize(
+    ("prompt", "outcomes"),
+    [
+        ("task", ("changed", "stopped", "check", "blocker")),
+        ("review", ("highest-severity", "consequence", "no defects")),
+        ("dry-run", ("risk", "recommended ruling", "owner")),
+        ("rethink", ("cut", "keep", "owner")),
+        ("simplify", ("approved change", "no change", "check")),
+        ("judge", ("decision", "evidence")),
+    ],
+)
+def test_published_report_prompts_require_summary(prompt: str, outcomes: tuple[str, ...]) -> None:
+    report = read("legion-member/references/report-format.md")
+    assert "```markdown\n## Summary\n" in report
+    assert "one or two factual lines" in report
+    assert "final-answer fallback" in report
+    lead = read(f"legion-overseer/references/prompts/{prompt}.md").splitlines()[0]
+    assert "report-format.md" in lead
+    assert "## Summary" in lead
+    assert all(outcome in lead.lower() for outcome in outcomes)
+
+
+def test_judge_summary_and_body_require_matching_verdict() -> None:
+    lead = read("legion-overseer/references/prompts/judge.md").splitlines()[0]
+    assert "`Decision: accepted` or `Decision: not accepted` on the first line" in lead
+    assert "decisive evidence on line two" in lead
+    assert "body" in lead
+    assert "finish with the same decision" in lead
 
 
 @pytest.mark.parametrize(
