@@ -35,18 +35,22 @@ def _window_name(minutes: int | None, fallback: str) -> str:
 
 def _paid_usage(bucket: object) -> LimitRow:
     from legion.services.limits._models import LimitRow  # noqa: PLC0415
-    from legion.services.limits.limit_probes._shared import object_fields, paid_row  # noqa: PLC0415
+    from legion.services.limits.limit_probes._shared import amount_text, object_fields, paid_row  # noqa: PLC0415
 
-    credits = object_fields(object_fields(bucket).get("credits"))
+    fields = object_fields(bucket)
+    if fields.get("spendControlReached") is True:
+        return paid_row(status="spend limit reached", used_percent=100)
+    credits = object_fields(fields.get("credits"))
     has_credits, unlimited, balance = credits.get("hasCredits"), credits.get("unlimited"), credits.get("balance")
     if unlimited is True:
         return LimitRow(window="paid", used="-", status="unlimited")
-    if balance is None and has_credits is False:
-        return LimitRow(window="paid", used="-", status="no credits")
+    amount = None
     if isinstance(balance, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", balance):
         amount = Decimal(balance)
-        if (has_credits is True and amount > 0) or (has_credits is False and amount == 0):
-            return LimitRow(window="paid", used="-", status="no cap", unit="credits", used_amount=str(amount))
+    if has_credits is False and (balance is None or amount == 0):
+        return LimitRow(window="paid", used="-", status="no credits")
+    if has_credits is True and amount is not None and amount > 0:
+        return LimitRow(window="paid", used="-", status="no cap", unit="credits", left_amount=amount_text(amount))
     return paid_row()
 
 

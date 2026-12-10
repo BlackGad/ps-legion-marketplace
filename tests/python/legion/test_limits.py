@@ -251,6 +251,7 @@ def test_json_row_has_used_and_left() -> None:
         "unit": None,
         "used_amount": None,
         "limit_amount": None,
+        "left_amount": None,
     }
 
 
@@ -403,18 +404,20 @@ def direct_probe(bench: Bench, account: int, seconds: float = 5) -> Measurement:
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("credits", "left", "status", "balance"),
+    ("credits", "spend_control", "left", "status", "balance"),
     [
-        ({"hasCredits": True, "balance": "17.25"}, "-", "no cap", "17.25"),
-        ({"hasCredits": False, "unlimited": False, "balance": None}, "-", "no credits", None),
-        ({"hasCredits": True, "balance": "NaN"}, "unknown", "paid usage unknown", None),
-        (None, "unknown", "paid usage unknown", None),
+        ({"hasCredits": True, "balance": "17.250"}, False, "-", "no cap", "17.25"),
+        ({"hasCredits": False, "unlimited": False, "balance": None}, False, "-", "no credits", None),
+        ({"hasCredits": False, "unlimited": False, "balance": "0"}, False, "-", "no credits", None),
+        ({"hasCredits": True, "balance": "17.25"}, True, "0%", "spend limit reached", None),
+        ({"hasCredits": True, "balance": "NaN"}, False, "unknown", "paid usage unknown", None),
+        (None, False, "unknown", "paid usage unknown", None),
     ],
 )
-def test_codex_paid_balance_never_supplies_a_percent(bench: Bench, credits: object, left: str, status: str, balance: str | None) -> None:
+def test_codex_paid_balance_and_spend_control(bench: Bench, credits: object, spend_control: bool, left: str, status: str, balance: str | None) -> None:
     write_settings(bench.home, ACCOUNTS)
     reset = int(time.time()) + 600
-    bucket = {"primary": {"usedPercent": 100, "resetsAt": reset}, "credits": credits, "spendControlReached": False}
+    bucket = {"primary": {"usedPercent": 100, "resetsAt": reset}, "credits": credits, "spendControlReached": spend_control}
     bench.metadata("codex", codex_replies({"result": {"rateLimitsByLimitId": {"codex": bucket}}}))
 
     [report] = limits(bench.home, ["codex-a"])
@@ -422,7 +425,26 @@ def test_codex_paid_balance_never_supplies_a_percent(bench: Bench, credits: obje
     window, paid = report.rows
     assert window.left == "0%"
     assert (paid.window, paid.left, paid.status) == ("paid", left, status)
-    assert (paid.unit, paid.used_amount, paid.limit_amount) == ("credits" if balance else None, balance, None)
+    assert (paid.unit, paid.used_amount, paid.limit_amount, paid.left_amount) == ("credits" if balance else None, None, None, balance)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("tool", ["codex", "copilot"])
+def test_paid_usage_cannot_make_unknown_windows_current(bench: Bench, tool: str) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    if tool == "codex":
+        bucket = {"primary": {"windowDurationMins": 300}, "credits": {"hasCredits": True, "balance": "17.25"}}
+        bench.metadata(tool, codex_replies({"result": {"rateLimits": bucket}}))
+        paid_left = "-"
+    else:
+        budget = {"entitlement": 240, "overage": 16, "overageLimit": 320, "overageAllowedWhenExhausted": True}
+        bench.metadata(tool, copilot_replies([copilot_quota("premium_interactions", budgetMetadata=budget)]))
+        paid_left = "95%"
+
+    [report] = limits(bench.home, [f"{tool}-a"])
+    window, paid = report.rows
+    assert (window.left, paid.window, paid.left) == ("unknown", "paid", paid_left)
+    assert report.state == "unknown"
 
 
 @pytest.mark.integration
@@ -536,16 +558,17 @@ def test_copilot_reads_fresh_quota_without_messages(
 @pytest.mark.parametrize(
     ("unit", "cap", "snapshot", "left", "paid_status", "paid_limit"),
     [
-        ("ai_credits", 320, False, "95%", "-", "320"),
-        ("requests", 320, True, "95%", "-", "320"),
+        ("ai_credits", 320.0, False, "95%", "-", "320"),
+        ("requests", 320.0, True, "95%", "-", "320"),
         ("ai_credits", 0, False, "unknown", "no budget set", None),
+        ("ai_credits", None, False, "unknown", "paid usage unknown", None),
         ("ai_credits", "320", False, "unknown", "paid usage unknown", None),
     ],
 )
 def test_copilot_paid_amounts_use_one_budget(
     bench: Bench,
     unit: str,
-    cap: int | str,
+    cap: float | str | None,
     snapshot: bool,
     left: str,
     paid_status: str,
@@ -557,9 +580,9 @@ def test_copilot_paid_amounts_use_one_budget(
             [copilot_quota("premium_interactions", unit=unit)],
             premium_interactions={
                 "entitlementRequests": 240,
-                "usedRequests": 240,
+                "usedRequests": 240.0,
                 "remainingPercentage": 0,
-                "overage": 16,
+                "overage": 16.0,
                 "overageEntitlement": cap,
                 "overageAllowedWithExhaustedQuota": True,
                 "resetDateEpochMs": reset_ms,
@@ -573,9 +596,9 @@ def test_copilot_paid_amounts_use_one_budget(
                     unit=unit,
                     budgetMetadata={
                         "entitlement": 240,
-                        "consumed": 240,
+                        "consumed": 240.0,
                         "remainingPercentage": 0,
-                        "overage": 16,
+                        "overage": 16.0,
                         "overageLimit": cap,
                         "overageAllowedWhenExhausted": True,
                         "resetAtEpochMs": reset_ms,
@@ -591,10 +614,22 @@ def test_copilot_paid_amounts_use_one_budget(
     included, paid = report.rows
     assert report.reset_at is None
     assert (included.window, included.left, included.status) == ("included", "0%", "overage enabled")
+    assert paid.reset_at is None
     assert (included.unit, included.used_amount, included.limit_amount) == (unit, "240", "240")
     assert (paid.window, paid.left, paid.status) == ("paid", left, paid_status)
     assert (paid.unit, paid.used_amount, paid.limit_amount) == (unit, "16", paid_limit)
-    assert paid.reset_at == included.reset_at == datetime.fromtimestamp(reset_ms / 1000, UTC)
+    assert included.reset_at == datetime.fromtimestamp(reset_ms / 1000, UTC)
+
+
+@pytest.mark.integration
+def test_copilot_amounts_keep_integer_precision_and_expand_exponents(bench: Bench) -> None:
+    write_settings(bench.home, ACCOUNTS)
+    budget = {"entitlement": 9007199254740993, "consumed": 0, "remainingPercentage": 100, "overage": 1e-9, "overageAllowedWhenExhausted": True}
+    bench.metadata("copilot", copilot_replies([copilot_quota("premium_interactions", budgetMetadata=budget)]))
+
+    [report] = limits(bench.home, ["copilot-a"])
+    included, paid = report.rows
+    assert (included.limit_amount, included.used_amount, paid.used_amount) == ("9007199254740993", "0", "0.000000001")
 
 
 @pytest.mark.integration

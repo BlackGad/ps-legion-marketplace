@@ -8,7 +8,21 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from legion.services.limits._models import LimitRow
-from legion.services.limits.limit_probes._shared import Measurement, identified, instant, keep_block, nonnegative_amount, number, object_fields, paid_row, percent, row_for, rpc
+from legion.services.limits.limit_probes._shared import (
+    Measurement,
+    amount_text,
+    budget_used_percent,
+    identified,
+    instant,
+    keep_block,
+    nonnegative_amount,
+    number,
+    object_fields,
+    paid_row,
+    percent,
+    row_for,
+    rpc,
+)
 from legion.services.limits.limit_probes._stdio import ProbeError, Stdio
 
 CONFIG_ENV = "COPILOT_HOME"
@@ -88,11 +102,11 @@ def _copilot_measurement(data: dict[str, object], requested_at: float, checked_a
                 update={
                     "window": "included",
                     "unit": unit,
-                    "used_amount": str(used) if used is not None else None,
-                    "limit_amount": str(cap) if cap and row.status != "unlimited" else None,
+                    "used_amount": amount_text(used),
+                    "limit_amount": amount_text(cap) if cap and row.status != "unlimited" else None,
                 }
             )
-            paid_budgets.append(_copilot_paid(unit, budget, snapshot, row.reset_at))
+            paid_budgets.append(_copilot_paid(unit, budget, snapshot))
         rows.append(row)
         if block:
             keep_block(blocks, None, row.reset_at)
@@ -103,20 +117,19 @@ def _copilot_measurement(data: dict[str, object], requested_at: float, checked_a
     return Measurement(rows, checked_at, blocks)
 
 
-def _copilot_paid(unit: str, budget: dict[str, object], snapshot: dict[str, object], reset_at: datetime | None) -> LimitRow:
+def _copilot_paid(unit: str, budget: dict[str, object], snapshot: dict[str, object]) -> LimitRow:
     allowed = budget.get("overageAllowedWhenExhausted") if budget else snapshot.get("overageAllowedWithExhaustedQuota")
     if allowed is False:
         return LimitRow(window="paid", used="-", status="paid usage off")
     used = nonnegative_amount((budget or snapshot).get("overage"))
-    raw_cap = budget.get("overageLimit") if budget else snapshot.get("overageEntitlement")
-    cap = nonnegative_amount(raw_cap)
+    cap = nonnegative_amount(budget.get("overageLimit") if budget else snapshot.get("overageEntitlement"))
+    used_percent = 100 if used is not None and cap and used >= cap else budget_used_percent(used, cap)
     status = "paid usage unknown"
-    if used is not None:
-        if cap:
-            status = "-"
-        elif allowed is True and (raw_cap is None or cap == 0):
-            status = "no budget set"
-    return paid_row(unit if used is not None or cap else None, used, cap, status=status, reset_at=reset_at)
+    if used_percent is not None:
+        status = "-"
+    elif allowed is True and cap == 0:
+        status = "no budget set"
+    return paid_row(unit if used is not None or cap else None, used, cap, status=status, used_percent=used_percent)
 
 
 def _copilot_budget(name: str, budget: dict[str, object], snapshot: dict[str, object]) -> tuple[LimitRow, bool]:

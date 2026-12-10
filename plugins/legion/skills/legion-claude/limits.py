@@ -213,7 +213,7 @@ def _money(value: object) -> tuple[str, Decimal] | None:
 
 def _paid_usage(usage: dict[str, object]) -> LimitRow:
     from legion.services.limits._models import LimitRow  # noqa: PLC0415
-    from legion.services.limits.limit_probes._shared import object_fields, paid_row  # noqa: PLC0415
+    from legion.services.limits.limit_probes._shared import budget_used_percent, object_fields, paid_row, percent  # noqa: PLC0415
 
     extra = object_fields(usage.get("extra_usage"))
     spend = object_fields(usage.get("spend"))
@@ -229,13 +229,21 @@ def _paid_usage(usage: dict[str, object]) -> LimitRow:
     if used is not None and cap is not None and used[0] != cap[0]:
         cap = None
     money = used or cap
+    used_amount = used[1] if used else None
+    cap_amount = cap[1] if cap else None
+    reported_percent = percent(spend.get("percent"))
+    used_percent = budget_used_percent(used_amount, cap_amount)
+    if reported_percent is None or used_percent is None or abs(used_percent - reported_percent) > 1:
+        used_percent = None
     if extra.get("spend_limit_reached") is True:
         status = "spend limit reached"
     elif used is None:
         status = "paid usage unknown"
+    elif not cap_amount:
+        status = "limit unknown"
     else:
-        status = "-" if cap and cap[1] > 0 else "limit unknown"
-    return paid_row(money[0] if money else None, used[1] if used else None, cap[1] if cap else None, status=status)
+        status = "-" if used_percent is not None else "paid usage unknown"
+    return paid_row(money[0] if money else None, used_amount, cap_amount, status=status, used_percent=used_percent)
 
 
 def measurement(data: dict[str, object]) -> Measurement:

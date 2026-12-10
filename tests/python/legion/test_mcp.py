@@ -212,7 +212,7 @@ def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.
             reports = result.structuredContent["result"]
             paid = reports[0]["rows"][-1]
             assert (paid["window"], paid["left"], paid["unit"], paid["used_amount"], paid["limit_amount"]) == ("paid", "85%", "requests", "9", "60")
-            assert all(reports[1]["rows"][0][field] is None for field in ("unit", "used_amount", "limit_amount"))
+            assert all(reports[1]["rows"][0][field] is None for field in ("unit", "used_amount", "limit_amount", "left_amount"))
             assert reports[0]["observed_at"] > expected[0]["observed_at"]
             assert reports == [expected[0] | {"observed_at": reports[0]["observed_at"]}, expected[1]]
 

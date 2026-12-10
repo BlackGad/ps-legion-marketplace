@@ -191,7 +191,7 @@ def check_account(
     if reset is not None and reset.timestamp() <= time.time():
         reset = None
     rows = measurement.rows or [LimitRow()]
-    has_reading = any(row.used != "unknown" or row.reset_at is not None or row.status not in ("-", "unknown") for row in rows)
+    has_reading = any(row.window != "paid" and (row.used != "unknown" or row.reset_at is not None or row.status == "unlimited") for row in rows)
     return LimitSnapshot(state="current" if has_reading else "unknown", observed_at=measurement.observed_at, rows=rows, reset_at=reset)
 
 

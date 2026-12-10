@@ -13,8 +13,10 @@ import pytest
 from launcher_fakes import write_executable
 
 from legion.core._run import _native_command
+from legion.core._settings_models import Agent
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._account_command import AccountCommand
+from legion.services.limits import check_account
 from legion.services.limits.limit_probes import (
     Measurement,
     ProbeError,
@@ -161,35 +163,39 @@ def test_claude_exhausted_account_limit_row_blocks_every_model(tmp_path: Path, e
 
 
 @pytest.mark.parametrize(
-    ("extra", "spend", "left", "status", "amounts"),
+    ("extra", "spend", "reported_percent", "left", "status", "amounts"),
     [
-        ({"is_enabled": False}, None, "-", "paid usage off", (None, None, None)),
-        ({"is_enabled": True}, None, "unknown", "paid usage unknown", (None, None, None)),
-        (None, "broken", "unknown", "paid usage unknown", (None, None, None)),
-        (None, None, "unknown", "paid usage unknown", (None, None, None)),
+        ({"is_enabled": False}, None, None, "-", "paid usage off", (None, None, None)),
+        ({"is_enabled": True}, None, None, "unknown", "paid usage unknown", (None, None, None)),
+        (None, "broken", None, "unknown", "paid usage unknown", (None, None, None)),
+        (None, None, None, "unknown", "paid usage unknown", (None, None, None)),
         (
             {"is_enabled": True},
             {"used": (1875, "USD", 2), "limit": (7500, "USD", 2)},
+            26,
             "75%",
             "-",
-            ("USD", "18.75", "75.00"),
+            ("USD", "18.75", "75"),
         ),
         (
             {"is_enabled": True, "spend_limit_reached": True},
             {"used": (7500, "USD", 2), "limit": (7500, "USD", 2)},
+            100,
             "0%",
             "spend limit reached",
-            ("USD", "75.00", "75.00"),
+            ("USD", "75", "75"),
         ),
         (
             {"is_enabled": True, "spend_limit_reached": True},
             {"used": (1875, "USD", 2)},
+            None,
             "unknown",
             "spend limit reached",
             ("USD", "18.75", None),
         ),
-        (None, {"used": (1875, "USD", 2), "limit": (7500, "EUR", 2)}, "unknown", "limit unknown", ("USD", "18.75", None)),
-        (None, {"used": (-1, "USD", 2), "limit": (7500, "USD", 2)}, "unknown", "paid usage unknown", ("USD", None, "75.00")),
+        (None, {"used": (1875, "USD", 2), "limit": (7500, "EUR", 2)}, 25, "unknown", "limit unknown", ("USD", "18.75", None)),
+        (None, {"used": (-1, "USD", 2), "limit": (7500, "USD", 2)}, 25, "unknown", "paid usage unknown", ("USD", None, "75")),
+        (None, {"used": (1, "USD", 9), "limit": (10, "USD", 9)}, 10, "90%", "-", ("USD", "0.000000001", "0.00000001")),
     ],
 )
 def test_claude_paid_spend_preserves_the_window_and_block(
@@ -197,6 +203,7 @@ def test_claude_paid_spend_preserves_the_window_and_block(
     endpoint: tuple[list[Response | OSError], list[tuple[str, str]]],
     extra: object,
     spend: object,
+    reported_percent: int | None,
     left: str,
     status: str,
     amounts: tuple[str | None, str | None, str | None],
@@ -205,7 +212,7 @@ def test_claude_paid_spend_preserves_the_window_and_block(
     account = claude_account(tmp_path / "a", "fixture-a")
     reset = datetime.now(UTC) + timedelta(hours=1)
     if isinstance(spend, dict):
-        spend = {"enabled": True, "percent": 13} | {name: {"amount_minor": amount, "currency": currency, "exponent": exponent} for name, (amount, currency, exponent) in spend.items()}
+        spend = {"enabled": True, "percent": reported_percent} | {name: {"amount_minor": amount, "currency": currency, "exponent": exponent} for name, (amount, currency, exponent) in spend.items()}
     responses.append(Response(200, {"five_hour": {"utilization": 100, "resets_at": reset.isoformat()}, "extra_usage": extra, "spend": spend}))
 
     reading = claude_read(account)
@@ -215,6 +222,42 @@ def test_claude_paid_spend_preserves_the_window_and_block(
     assert (paid.window, paid.left, paid.status) == ("paid", left, status)
     assert (paid.unit, paid.used_amount, paid.limit_amount) == amounts
     assert requests == [("/api/oauth/usage", "Bearer fixture-a")]
+
+
+@pytest.mark.parametrize("reported", [{}, {"percent": 26.01}, {"percent": 101}, {"percent": -0.1}, {"percent": "25"}])
+def test_claude_requires_a_corroborated_paid_percent(
+    tmp_path: Path,
+    endpoint: tuple[list[Response | OSError], list[tuple[str, str]]],
+    reported: dict[str, object],
+) -> None:
+    responses, _ = endpoint
+    account = claude_account(tmp_path / "a", "fixture-a")
+    spend = {
+        "enabled": True,
+        "used": {"amount_minor": 1875, "currency": "USD", "exponent": 2},
+        "limit": {"amount_minor": 7500, "currency": "USD", "exponent": 2},
+        **reported,
+    }
+    responses.append(Response(200, {"five_hour": {"utilization": 10}, "spend": spend}))
+
+    window, paid = claude_read(account).rows
+    assert window.left == "90%"
+    assert (paid.left, paid.status, paid.unit, paid.used_amount) == ("unknown", "paid usage unknown", "USD", "18.75")
+
+
+def test_claude_paid_usage_cannot_make_unknown_windows_current(
+    tmp_path: Path,
+    endpoint: tuple[list[Response | OSError], list[tuple[str, str]]],
+) -> None:
+    responses, _ = endpoint
+    account = claude_account(tmp_path / "a", "fixture-a")
+    responses.append(Response(200, {"five_hour": {"utilization": 101}, "spend": {"enabled": False}}))
+    agent = Agent.model_validate({"id": "claude-a", "tool": "claude", "configDir": str(account.set_env["CLAUDE_CONFIG_DIR"])})
+
+    report = check_account(tmp_path, agent, guest_probe=lambda _deadline: claude_read(account))
+    window, paid = report.rows
+    assert (window.left, paid.window, paid.left) == ("unknown", "paid", "-")
+    assert report.state == "unknown"
 
 
 def test_claude_omits_empty_windows_and_merges_account_aliases(tmp_path: Path, endpoint: tuple[list[Response | OSError], list[tuple[str, str]]]) -> None:

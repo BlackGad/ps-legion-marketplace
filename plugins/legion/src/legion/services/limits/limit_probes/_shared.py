@@ -15,7 +15,12 @@ from legion.core._skill_limits import CLEANUP_SECONDS, load_limits
 from legion.services.accounts._account_command import AccountCommand
 from legion.core._limit_hit import epoch_reset
 from legion.services.limits._models import LimitRow
-from legion.services.limits.limit_probes._stdio import ProbeError, Stdio, open_stdio
+from legion.services.limits.limit_probes._stdio import (
+    MAX_REPLY,
+    ProbeError,
+    Stdio,
+    open_stdio,
+)
 
 
 AUTH_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_", "CODEX_", "OPENAI_", "COPILOT_", "GH_", "GITHUB_", "AZURE_OPENAI_")
@@ -141,26 +146,42 @@ def nonnegative_amount(value: object) -> int | Decimal | None:
     return amount if amount is not None and amount >= 0 else None
 
 
+def amount_text(value: int | Decimal | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return str(value)
+    if value == 0:
+        return "0"
+    # A short wire exponent can expand past the entire reply size.
+    if abs(value.adjusted()) >= MAX_REPLY:
+        return None
+    plain = format(value, "f")
+    return plain.rstrip("0").rstrip(".") if "." in plain else plain
+
+
+def budget_used_percent(used: int | Decimal | None, cap: int | Decimal | None) -> Decimal | None:
+    if used is not None and cap:
+        with suppress(DecimalException):
+            return Decimal(used) / cap * 100
+    return None
+
+
 def paid_row(
     unit: str | None = None,
     used: int | Decimal | None = None,
     cap: int | Decimal | None = None,
     *,
     status: str = "paid usage unknown",
-    reset_at: datetime | None = None,
+    used_percent: int | Decimal | None = None,
 ) -> LimitRow:
-    used_percent = "unknown"
-    if used is not None and cap:
-        with suppress(DecimalException):
-            used_percent = "100%" if used >= cap else f"{round(Decimal(used) / cap * 100)}%"
     return LimitRow(
         window="paid",
-        used=used_percent,
-        reset_at=reset_at,
+        used="unknown" if used_percent is None else f"{round(min(100, used_percent))}%",
         status=status,
         unit=unit,
-        used_amount=str(used) if used is not None else None,
-        limit_amount=str(cap) if cap else None,
+        used_amount=amount_text(used),
+        limit_amount=amount_text(cap) if cap else None,
     )
 
 

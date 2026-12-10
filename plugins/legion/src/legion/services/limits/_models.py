@@ -48,6 +48,7 @@ class LimitRow(BaseModel):
     unit: str | None = None
     used_amount: str | None = None
     limit_amount: str | None = None
+    left_amount: str | None = None
 
     @computed_field
     @property
