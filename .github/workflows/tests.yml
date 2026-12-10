@@ -64,20 +64,21 @@ jobs:
           }
 
   sign-off:
-    if: github.event_name == 'pull_request'
+    # Only fork pull requests need it; a deleted fork has no head repository and still runs.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     steps:
-      # Checks out the base branch only: nothing from the pull request runs here.
+      # Checks out the default branch only: nothing from the pull request runs here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.repository.default_branch }}
       - run: python3 tools/check_signoff.py
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           OWNER: ${{ github.repository_owner }}

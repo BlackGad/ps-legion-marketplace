@@ -11,8 +11,9 @@ The email must match the commit's author email. Pull requests from forks are che
 Missing a sign-off? On your own branch:
 
 ```sh
-git commit --amend -s --no-edit                      # the last commit
-git rebase --signoff origin/main && git push --force-with-lease   # every commit of the branch
+git commit --amend -s --no-edit                  # the last commit
+git rebase --signoff origin/main                 # every commit of the branch
+git push --force-with-lease                      # only if already pushed
 ```
 
 Rewriting your own branch and force-pushing it is fine.

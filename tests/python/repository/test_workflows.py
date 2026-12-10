@@ -196,10 +196,11 @@ def test_reusable_tests_checkout_the_requested_commit_with_read_only_permissions
     pinned_refs = [line for line in tests.splitlines() if line.strip().lower() == PINNED_REF.lower()]
     assert re.search(r"(?m)^    inputs:\n      sha:\s*$", tests, re.IGNORECASE), "reusable tests accept a sha input"
     assert not re.search(r"inputs\.ref", tests, re.IGNORECASE), "reusable tests must not resolve a moving ref input"
-    base_refs = [line for line in tests.splitlines() if line.strip() == "ref: ${{ github.event.pull_request.base.sha }}"]
+    default_refs = [line for line in tests.splitlines() if line.strip() == "ref: ${{ github.event.repository.default_branch }}"]
     assert len(pinned_refs) == 1, "the unit tests check out the supplied sha or the triggering commit"
-    assert len(checkouts) == len(pinned_refs) + len(base_refs) == 2, "the sign-off check runs trusted base code, never the pull request's"
-    assert "ref: ${{ github.event.pull_request.base.sha }}" in jobs["sign-off"]
+    assert len(checkouts) == len(pinned_refs) + len(default_refs) == 2, "the sign-off check runs the default branch, never the pull request's code"
+    assert "ref: ${{ github.event.repository.default_branch }}" in jobs["sign-off"]
+    assert "github.event.pull_request.head.repo.full_name != github.repository" in jobs["sign-off"], "the sign-off check runs for forks only"
     assert job_name("gate", jobs["gate"]) == GATE_NAME, "gate displays exactly gate for ordinary PRs and a separate name for bot release PRs and reusable calls"
     for job_id, body in jobs.items():
         if job_id != "gate":
