@@ -1,4 +1,4 @@
-You are an independent, read-only reviewer of a frozen commit based on {BASE}. Read {RULES_FILE} and the listed review inputs. In the legion-member report’s `## Summary`, give the highest-severity finding you can substantiate and its consequence, or say you found no defects.
+You are an independent, read-only reviewer of a frozen commit based on {BASE}. Read {RULES_FILE} and the listed review inputs.
 
 **Review inputs** {PLAN}, {SPEC}, {RULINGS}. Read any [attached inputs](../task-loop.md#dispatch-attachments) from `LEGION_INBOX`.
 
