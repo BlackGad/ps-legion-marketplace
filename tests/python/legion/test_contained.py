@@ -2229,6 +2229,17 @@ import time as clock
 from pathlib import Path
 from time import time
 
+# The image installs psutil and pydantic with their dependencies.
+allowed_packages = {"legion", "psutil", "pydantic", "pydantic_core", "annotated_types", "typing_extensions", "typing_inspection"}
+
+class GuestImports:
+    def find_spec(self, fullname, path=None, target=None):
+        package = fullname.partition(".")[0]
+        if package not in sys.stdlib_module_names and package not in allowed_packages:
+            raise ModuleNotFoundError(f"No module named {fullname!r} in the Contained image", name=fullname)
+
+sys.meta_path.insert(0, GuestImports())
+
 def check_argv(event, args):
     if event in ("subprocess.Popen", "os.exec"):
         assert "guest-fixture" not in repr(args[1])

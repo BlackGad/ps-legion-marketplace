@@ -171,7 +171,7 @@ def probe_arguments(deadline: float, renewal_command: str | Sequence[str]) -> tu
 
 
 def probe_guest(program: str, seconds: float) -> None:
-    from legion.services.limits.limit_probes._stdio import CLEANUP_SECONDS  # noqa: PLC0415
+    from legion.core._skill_limits import CLEANUP_SECONDS  # noqa: PLC0415
 
     # Leave time to emit the reply before timeout kills the reader.
     arguments = probe_arguments(time.monotonic() + seconds - CLEANUP_SECONDS, [program, *RENEWAL_ARGUMENTS])

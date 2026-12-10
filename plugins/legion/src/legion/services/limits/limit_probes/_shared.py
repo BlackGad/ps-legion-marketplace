@@ -11,16 +11,11 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePath
 
 from legion.core._run import _native_command
-from legion.core._skill_limits import load_limits
+from legion.core._skill_limits import CLEANUP_SECONDS, load_limits
 from legion.services.accounts._account_command import AccountCommand
 from legion.core._limit_hit import epoch_reset
 from legion.services.limits._models import LimitRow
-from legion.services.limits.limit_probes._stdio import (
-    CLEANUP_SECONDS,
-    ProbeError,
-    Stdio,
-    open_stdio,
-)
+from legion.services.limits.limit_probes._stdio import ProbeError, Stdio, open_stdio
 
 
 AUTH_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_", "CODEX_", "OPENAI_", "COPILOT_", "GH_", "GITHUB_", "AZURE_OPENAI_")

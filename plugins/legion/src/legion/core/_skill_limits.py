@@ -8,6 +8,7 @@ from legion.core._plugin import PLUGIN_ROOT
 
 
 PROBE_SECONDS = 30
+CLEANUP_SECONDS = 0.2
 
 
 @cache
