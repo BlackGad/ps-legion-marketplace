@@ -397,6 +397,8 @@ Strategy writes create, edit, move, reorder or close work. Picking up a parked r
 
 **Create.** Supply the owner's shaped words as `intent`. The item and its editable Markdown companion commit together. The companion quotes the intent, followed by `item.reason` for a backlog item or `why` for a goal or milestone when supplied. Tasks have no companion.
 
+**Milestone stage.** Read the stage with `legion goals list --json` or `legion goals show <id-or-title-part> --json`. On entering a stage, use `goals_write` with action `set` and `target.kind` set to `milestone`. Send the full milestone at its read revision with `stage` set to a name from the [milestone flow](../plugins/legion/skills/legion-overseer/references/milestone-flow.md). Waiting and paused milestones retain their stage. Planned, done and dropped milestones have none.
+
 **Move.** For `goals_write move`, keep the current parent in `item.goalId` and set the destination in `target.goalId`. Add a new goal first if extracting a milestone. The milestone leaves its old order and enters the destination unordered. It keeps its task order. Parent IDs and revisions update, while milestone and task IDs stay fixed.
 
 **Close.** `goals_write close` archives a `done` or `dropped` item with its outcome and `why`, then removes its files and order entry in the same commit. For a goal or milestone supply the existing `target.historyFile`.
@@ -749,7 +751,7 @@ Private keeps these files in the inner `.legion/.git`, with an outer ignore loca
 | Overseer handoff | `<repo>/.legion/state/handoff.md` |
 | Strategy and receipts | `<repo>/.legion/state/goals/`, `backlog/`, `history/` |
 
-Setup seeds the handoff with LF endings. It records branch and base, milestone stage, current activity, running workers, next action, decisions and evidence.
+Setup seeds the handoff with LF endings. It records branch and base, current activity, running workers, next action, decisions and evidence.
 
 Each strategy item is a JSON file. Goals, milestones and backlog items have editable Markdown companions. Sibling order is in `order.json`. Closed work leaves a receipt in strategy history (`history/goals-<year>.md`, `history/backlog-<year>.md`). See [strategy commands and tools](#strategy-commands-and-tools) to find it.
 

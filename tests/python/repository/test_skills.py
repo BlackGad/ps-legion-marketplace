@@ -2,12 +2,14 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from click.testing import CliRunner
 from conftest import REPO
 
 from legion.cli import main
+from legion.core._strategy_models import MilestoneStage
 
 SKILLS = REPO / "plugins/legion/skills"
 
@@ -21,6 +23,13 @@ def test_reference_lists_bundled_skills() -> None:
     section = reference.split("## Skills\n", 1)[1].split("\n## ", 1)[0]
     listed = set(re.findall(r"`(legion-[a-z][a-z0-9-]*)`", section))
     assert listed == {path.parent.name for path in SKILLS.glob("*/SKILL.md")}
+
+
+def test_milestone_flow_matches_model_stages() -> None:
+    flow = read("legion-overseer/references/milestone-flow.md")
+    table = flow.split("\n| Stage |", 1)[1].split("\n\n", 1)[0]
+    stages = {row.split("|")[1].strip() for row in table.splitlines()[2:]}
+    assert stages == set(get_args(MilestoneStage))
 
 
 def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
@@ -37,12 +46,12 @@ def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
 
     handoff = (tmp_path / ".legion/state/handoff.md").read_text(encoding="utf-8")
     assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Branch", "State", "Legion running", "Next action", "Open decisions", "Recent evidence"]
-    assert "## State\nMilestone stage: none\nActivity: none\n" in handoff
-    assert "Milestone stage: <milestone-id> | <stage>" in handoff
+    assert "## State\nActivity: none\n" in handoff
+    assert "Milestone stage:" not in handoff
     assert "base commit" in handoff
     takeover = read("legion-overseer/references/takeover.md")
     assert "Activity: reviewing reports" in takeover
-    assert "preserve the milestone ID and stage" in takeover
+    assert "leave the milestone’s stored stage untouched" in takeover
     assert "handoff-template.md" in takeover
     assert "roadmap.md#report-status" in takeover
     roadmap = read("legion-overseer/references/roadmap.md")
