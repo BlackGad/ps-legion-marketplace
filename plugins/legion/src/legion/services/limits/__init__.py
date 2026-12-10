@@ -211,7 +211,7 @@ def _table_reset(reset_at: datetime) -> str:
 def row_display(reading: LimitSnapshot, row: LimitRow) -> tuple[str, str, str]:
     resets = _table_reset(row.reset_at) if row.reset_at is not None else row.resets
     status = row.status
-    if reading.reset_at is not None:
+    if reading.reset_at is not None and row.window != "paid":
         status = f"out until {_table_reset(reading.reset_at)}"
     if reading.reason:
         status = reading.reason if status == "-" else f"{status} · {reading.reason}"

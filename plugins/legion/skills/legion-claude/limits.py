@@ -72,7 +72,7 @@ def _request(token: str, deadline: float) -> dict[str, object]:
         with closing(http.client.HTTPSConnection("api.anthropic.com", timeout=remaining, context=context)) as connection:
             connection.request(
                 "GET",
-                "/api/oauth/usage?skip_spend=1",
+                "/api/oauth/usage",
                 headers={
                     "Authorization": f"Bearer {token}",
                     "Content-Type": "application/json",
@@ -199,6 +199,45 @@ def _usage(data: dict[str, object]) -> dict[str, object]:
         raise ProbeError("check failed") from None
 
 
+def _money(value: object) -> tuple[str, Decimal] | None:
+    from legion.services.limits.limit_probes._shared import object_fields  # noqa: PLC0415
+
+    money = object_fields(value)
+    currency, exponent, minor = money.get("currency"), money.get("exponent"), money.get("amount_minor")
+    if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+        return None
+    if type(exponent) is not int or not 0 <= exponent <= 9 or type(minor) is not int or minor < 0:
+        return None
+    return currency, Decimal(f"{minor}e-{exponent}")
+
+
+def _paid_usage(usage: dict[str, object]) -> LimitRow:
+    from legion.services.limits._models import LimitRow  # noqa: PLC0415
+    from legion.services.limits.limit_probes._shared import object_fields, paid_row  # noqa: PLC0415
+
+    extra = object_fields(usage.get("extra_usage"))
+    spend = object_fields(usage.get("spend"))
+    switches = (spend.get("enabled"), extra.get("is_enabled"))
+    if any(flag is False for flag in switches):
+        if any(flag is True for flag in switches):
+            return paid_row()
+        return LimitRow(window="paid", used="-", status="paid usage off")
+    if not any(flag is True for flag in switches):
+        return paid_row()
+    used = _money(spend.get("used"))
+    cap = _money(spend.get("limit"))
+    if used is not None and cap is not None and used[0] != cap[0]:
+        cap = None
+    money = used or cap
+    if extra.get("spend_limit_reached") is True:
+        status = "spend limit reached"
+    elif used is None:
+        status = "paid usage unknown"
+    else:
+        status = "-" if cap and cap[1] > 0 else "limit unknown"
+    return paid_row(money[0] if money else None, used[1] if used else None, cap[1] if cap else None, status=status)
+
+
 def measurement(data: dict[str, object]) -> Measurement:
     from legion.services.limits.limit_probes._shared import Measurement, keep_block, object_fields, percent, row_for  # noqa: PLC0415
     from legion.services.limits.limit_probes._stdio import ProbeError  # noqa: PLC0415
@@ -254,6 +293,7 @@ def measurement(data: dict[str, object]) -> Measurement:
         block_scope = None if account_wide else model or {"seven_day_sonnet": "sonnet", "seven_day_opus": "opus"}.get(name)
         if account_wide or block_scope is not None:
             keep_block(blocks, block_scope, row.reset_at)
+    rows.append(_paid_usage(usage))
     return Measurement(rows, checked_at, blocks)
 
 

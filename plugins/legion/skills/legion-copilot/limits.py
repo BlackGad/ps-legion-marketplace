@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from legion.services.limits._models import LimitRow
-from legion.services.limits.limit_probes._shared import Measurement, identified, instant, keep_block, number, object_fields, percent, row_for, rpc
+from legion.services.limits.limit_probes._shared import Measurement, identified, instant, keep_block, nonnegative_amount, number, object_fields, paid_row, percent, row_for, rpc
 from legion.services.limits.limit_probes._stdio import ProbeError, Stdio
 
 CONFIG_ENV = "COPILOT_HOME"
@@ -47,6 +47,7 @@ def read_pipe(pipe: Stdio) -> Measurement:
 
 def _copilot_measurement(data: dict[str, object], requested_at: float, checked_at: float) -> Measurement:
     rows = []
+    paid_budgets = []
     blocks: dict[str | None, datetime] = {}
     snapshots = object_fields(data.get("snapshots"))
     provider_quotas = data.get("providerQuotas")
@@ -65,24 +66,57 @@ def _copilot_measurement(data: dict[str, object], requested_at: float, checked_a
         if name in ("session", "weekly"):
             rolling_windows.setdefault(name)
         observed = instant(quota.get("observedAt"))
+        unit = quota.get("unit")
         if (
             quota.get("observationKind") != "account_snapshot"
             or quota.get("acquisitionStatus") != "succeeded"
             or observed is None
             or not refresh_start <= observed.timestamp() <= checked_at
             or quota.get("quantityKind") != "authoritative_budget"
-            or quota.get("unit") not in ("requests", "ai_credits", "tokens")
+            or not isinstance(unit, str)
+            or unit not in ("requests", "ai_credits", "tokens")
         ):
             continue
         snapshot = object_fields(snapshots.get(name)) if compatibility_key == name else {}
         label = name if name in COPILOT_BUDGETS else f"budget {index}"
-        row, block = _copilot_budget(label, object_fields(quota.get("budgetMetadata")), snapshot)
+        budget = object_fields(quota.get("budgetMetadata"))
+        row, block = _copilot_budget(label, budget, snapshot)
+        if name == "premium_interactions":
+            used = nonnegative_amount(budget.get("consumed") if budget else snapshot.get("usedRequests"))
+            cap = nonnegative_amount(budget.get("entitlement") if budget else snapshot.get("entitlementRequests"))
+            row = row.model_copy(
+                update={
+                    "window": "included",
+                    "unit": unit,
+                    "used_amount": str(used) if used is not None else None,
+                    "limit_amount": str(cap) if cap and row.status != "unlimited" else None,
+                }
+            )
+            paid_budgets.append(_copilot_paid(unit, budget, snapshot, row.reset_at))
         rows.append(row)
         if block:
             keep_block(blocks, None, row.reset_at)
     present = {row.window for row in rows}
     rows.extend(row_for(name, None, None) for name in rolling_windows if name not in present)
+    if rows:
+        rows.append(paid_budgets[0] if len(paid_budgets) == 1 else paid_row())
     return Measurement(rows, checked_at, blocks)
+
+
+def _copilot_paid(unit: str, budget: dict[str, object], snapshot: dict[str, object], reset_at: datetime | None) -> LimitRow:
+    allowed = budget.get("overageAllowedWhenExhausted") if budget else snapshot.get("overageAllowedWithExhaustedQuota")
+    if allowed is False:
+        return LimitRow(window="paid", used="-", status="paid usage off")
+    used = nonnegative_amount((budget or snapshot).get("overage"))
+    raw_cap = budget.get("overageLimit") if budget else snapshot.get("overageEntitlement")
+    cap = nonnegative_amount(raw_cap)
+    status = "paid usage unknown"
+    if used is not None:
+        if cap:
+            status = "-"
+        elif allowed is True and (raw_cap is None or cap == 0):
+            status = "no budget set"
+    return paid_row(unit if used is not None or cap else None, used, cap, status=status, reset_at=reset_at)
 
 
 def _copilot_budget(name: str, budget: dict[str, object], snapshot: dict[str, object]) -> tuple[LimitRow, bool]:

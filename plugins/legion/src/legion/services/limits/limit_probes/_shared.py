@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePath
 
@@ -134,6 +134,34 @@ def percent(value: object) -> int | Decimal | None:
 
 def row_for(name: str, used: int | Decimal | None, reset: object, *, status: str = "-") -> LimitRow:
     return LimitRow(window=name, used="unknown" if used is None else f"{round(used)}%", reset_at=instant(reset), status=status)
+
+
+def nonnegative_amount(value: object) -> int | Decimal | None:
+    amount = number(value)
+    return amount if amount is not None and amount >= 0 else None
+
+
+def paid_row(
+    unit: str | None = None,
+    used: int | Decimal | None = None,
+    cap: int | Decimal | None = None,
+    *,
+    status: str = "paid usage unknown",
+    reset_at: datetime | None = None,
+) -> LimitRow:
+    used_percent = "unknown"
+    if used is not None and cap:
+        with suppress(DecimalException):
+            used_percent = "100%" if used >= cap else f"{round(Decimal(used) / cap * 100)}%"
+    return LimitRow(
+        window="paid",
+        used=used_percent,
+        reset_at=reset_at,
+        status=status,
+        unit=unit,
+        used_amount=str(used) if used is not None else None,
+        limit_amount=str(cap) if cap else None,
+    )
 
 
 # Run one exchange with an already selected command and account environment.

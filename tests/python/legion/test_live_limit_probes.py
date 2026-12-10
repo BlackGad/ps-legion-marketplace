@@ -141,11 +141,12 @@ def test_claude_reads_each_selected_login_and_each_response(tmp_path: Path, endp
         ("five_hour", None, "11%", reset),
         ("seven_day_sonnet", None, "100%", reset),
         ("session", "model/claude-sonnet", "100%", reset),
+        ("paid", None, "unknown", None),
     ]
     assert initial.blocks == {"sonnet": reset, "claude-sonnet": reset}
     assert claude_read(first).rows[0].used == "22%"
     assert claude_read(second).rows[0].used == "33%"
-    assert requests == [("/api/oauth/usage?skip_spend=1", f"Bearer {token}") for token in ("fixture-a", "fixture-a", "fixture-b")]
+    assert requests == [("/api/oauth/usage", f"Bearer {token}") for token in ("fixture-a", "fixture-a", "fixture-b")]
     assert capsys.readouterr() == ("", "")
     assert sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*")) == ["a", "a/.credentials.json", "b", "b/.credentials.json"]
 
@@ -157,6 +158,63 @@ def test_claude_exhausted_account_limit_row_blocks_every_model(tmp_path: Path, e
     responses.append(Response(200, {"limits": [{"kind": "session", "group": "account", "percent": 100, "resets_at": reset.isoformat()}]}))
 
     assert claude_read(account).blocks == {None: reset}
+
+
+@pytest.mark.parametrize(
+    ("extra", "spend", "left", "status", "amounts"),
+    [
+        ({"is_enabled": False}, None, "-", "paid usage off", (None, None, None)),
+        ({"is_enabled": True}, None, "unknown", "paid usage unknown", (None, None, None)),
+        (None, "broken", "unknown", "paid usage unknown", (None, None, None)),
+        (None, None, "unknown", "paid usage unknown", (None, None, None)),
+        (
+            {"is_enabled": True},
+            {"used": (1875, "USD", 2), "limit": (7500, "USD", 2)},
+            "75%",
+            "-",
+            ("USD", "18.75", "75.00"),
+        ),
+        (
+            {"is_enabled": True, "spend_limit_reached": True},
+            {"used": (7500, "USD", 2), "limit": (7500, "USD", 2)},
+            "0%",
+            "spend limit reached",
+            ("USD", "75.00", "75.00"),
+        ),
+        (
+            {"is_enabled": True, "spend_limit_reached": True},
+            {"used": (1875, "USD", 2)},
+            "unknown",
+            "spend limit reached",
+            ("USD", "18.75", None),
+        ),
+        (None, {"used": (1875, "USD", 2), "limit": (7500, "EUR", 2)}, "unknown", "limit unknown", ("USD", "18.75", None)),
+        (None, {"used": (-1, "USD", 2), "limit": (7500, "USD", 2)}, "unknown", "paid usage unknown", ("USD", None, "75.00")),
+    ],
+)
+def test_claude_paid_spend_preserves_the_window_and_block(
+    tmp_path: Path,
+    endpoint: tuple[list[Response | OSError], list[tuple[str, str]]],
+    extra: object,
+    spend: object,
+    left: str,
+    status: str,
+    amounts: tuple[str | None, str | None, str | None],
+) -> None:
+    responses, requests = endpoint
+    account = claude_account(tmp_path / "a", "fixture-a")
+    reset = datetime.now(UTC) + timedelta(hours=1)
+    if isinstance(spend, dict):
+        spend = {"enabled": True, "percent": 13} | {name: {"amount_minor": amount, "currency": currency, "exponent": exponent} for name, (amount, currency, exponent) in spend.items()}
+    responses.append(Response(200, {"five_hour": {"utilization": 100, "resets_at": reset.isoformat()}, "extra_usage": extra, "spend": spend}))
+
+    reading = claude_read(account)
+    assert reading.blocks == {None: reset}
+    window, paid = reading.rows
+    assert (window.window, window.left) == ("five_hour", "0%")
+    assert (paid.window, paid.left, paid.status) == ("paid", left, status)
+    assert (paid.unit, paid.used_amount, paid.limit_amount) == amounts
+    assert requests == [("/api/oauth/usage", "Bearer fixture-a")]
 
 
 def test_claude_omits_empty_windows_and_merges_account_aliases(tmp_path: Path, endpoint: tuple[list[Response | OSError], list[tuple[str, str]]]) -> None:
@@ -189,6 +247,7 @@ def test_claude_omits_empty_windows_and_merges_account_aliases(tmp_path: Path, e
     assert [(row.window, row.used, row.reset_at) for row in claude_read(account).rows] == [
         ("five_hour", "11%", session_reset),
         ("seven_day", "22%", weekly_reset),
+        ("paid", "unknown", None),
     ]
 
 
@@ -220,6 +279,7 @@ def test_claude_keeps_named_windows_with_different_scopes_and_unreadable_values(
         ("weekly", "weekly/oauth-apps", "35%", None),
         ("extended_weekly", "workspace", "unknown", reset),
         ("daily_tools", None, "42%", None),
+        ("paid", None, "unknown", None),
     ]
 
 
@@ -305,7 +365,7 @@ def test_claude_rereads_the_renewed_login_before_the_usage_request(tmp_path: Pat
     command = _native_command(str(program), ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"])
     reading = reader.measurement(reader.read_usage(config, time.monotonic() + 5, command))
     assert reading.rows[0].left == "73%"
-    assert requests == [("/api/oauth/usage?skip_spend=1", "Bearer renewed-fixture")]
+    assert requests == [("/api/oauth/usage", "Bearer renewed-fixture")]
     assert len((tmp_path / "claude.jsonl").read_text(encoding="utf-8").splitlines()) == 1
 
 
@@ -328,7 +388,7 @@ def test_claude_uses_the_selected_keychain_service(tmp_path: Path, endpoint: tup
         setup.setattr(subprocess, "Popen", lambda *_args, **_kwargs: pytest.fail("unexpected process launch"))
         setup.setattr(subprocess, "run", security)
         assert claude_read(command).rows[0].used == "22%"
-    assert requests == [("/api/oauth/usage?skip_spend=1", "Bearer keychain-fixture")]
+    assert requests == [("/api/oauth/usage", "Bearer keychain-fixture")]
 
 
 @pytest.mark.parametrize("headers", [{}, {"Retry-After": "0"}])
