@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.40.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.39.0...v0.40.0) (2026-12-10)
+
+
+### Features
+
+* **limits:** show paid and included usage ([#223](https://github.com/BlackGad/ps-legion-marketplace/issues/223)) ([0e912bf](https://github.com/BlackGad/ps-legion-marketplace/commit/0e912bfea2bfdd72b84972ca3256a46db021473a))
+
+
+### Fixes
+
+* **dispatch:** keep the commits of a failed or stopped build ([#220](https://github.com/BlackGad/ps-legion-marketplace/issues/220)) ([685a45d](https://github.com/BlackGad/ps-legion-marketplace/commit/685a45d29eb3bd2f7f745251b2f4e24fd5bb1aa4))
+* **dispatch:** tell members where to write the collected report ([#219](https://github.com/BlackGad/ps-legion-marketplace/issues/219)) ([51d5898](https://github.com/BlackGad/ps-legion-marketplace/commit/51d589854743254a9d6e876b1c6a1b6e8f12ec82))
+* **limits:** renew an expired Claude access token and allow a cold client start ([#222](https://github.com/BlackGad/ps-legion-marketplace/issues/222)) ([8a7447d](https://github.com/BlackGad/ps-legion-marketplace/commit/8a7447d4a354e402a12f1600e736b552f0daa55f))
+* **remote:** report an expired SSH deadline reliably ([#227](https://github.com/BlackGad/ps-legion-marketplace/issues/227)) ([aa90da8](https://github.com/BlackGad/ps-legion-marketplace/commit/aa90da899b23aed4b52276f7263d032f476770bc))
+
+
+### Tests
+
+* use the system temp folder ([#226](https://github.com/BlackGad/ps-legion-marketplace/issues/226)) ([124cc6b](https://github.com/BlackGad/ps-legion-marketplace/commit/124cc6bfd421dc752aaca94fd33d5e1ef38a4cbb))
+
 ## [0.39.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.38.0...v0.39.0) (2026-12-09)
 
 
