@@ -2,7 +2,10 @@
 <branch or detached commit, and base commit>
 
 ## State
-<milestone-flow step, ad hoc work, or none>
+Milestone stage: none
+Activity: none
+
+<!-- With a current milestone, write `Milestone stage: <milestone-id> | <stage>`. Use the full strategy ID and the stage spelling in `milestone-flow.md`. Set `Activity:` to the current work or `none`. -->
 
 ## Legion running
 none

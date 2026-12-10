@@ -37,8 +37,12 @@ def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
 
     handoff = (tmp_path / ".legion/state/handoff.md").read_text(encoding="utf-8")
     assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Branch", "State", "Legion running", "Next action", "Open decisions", "Recent evidence"]
+    assert "## State\nMilestone stage: none\nActivity: none\n" in handoff
+    assert "Milestone stage: <milestone-id> | <stage>" in handoff
     assert "base commit" in handoff
     takeover = read("legion-overseer/references/takeover.md")
+    assert "Activity: reviewing reports" in takeover
+    assert "preserve the milestone ID and stage" in takeover
     assert "handoff-template.md" in takeover
     assert "roadmap.md#report-status" in takeover
     roadmap = read("legion-overseer/references/roadmap.md")
@@ -46,6 +50,22 @@ def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
     assert "waitingOn" in roadmap
     for guidance in (takeover, roadmap, read("legion-repository/references/setup.md"), (REPO / "docs/reference.md").read_text(encoding="utf-8")):
         assert all(stale not in guidance for stale in ("Goal and milestone;", "Current task;", "Postponed", ".legion/state/roadmap/"))
+
+
+def test_member_report_starts_with_factual_summary() -> None:
+    report = read("legion-member/references/report-format.md")
+    assert "```markdown\n## Summary\n" in report
+    assert "one or two factual lines" in report
+    prompts = SKILLS / "legion-overseer/references/prompts"
+    assert {p.name for p in prompts.glob("*.md") if "## Summary" in p.read_text(encoding="utf-8")} == {"judge.md"}
+
+
+def test_judge_summary_and_body_require_matching_verdict() -> None:
+    judge = read("legion-overseer/references/prompts/judge.md")
+    assert "write exactly `Decision: accepted` or `Decision: not accepted` on line one" in judge
+    assert "finish with the same decision" in judge
+    flow = read("legion-overseer/references/milestone-flow.md")
+    assert "If the Summary decision disagrees with the body's final verdict, treat the result as not accepted and run the Judge again." in flow
 
 
 @pytest.mark.parametrize(
