@@ -6,14 +6,13 @@ Check the mode using [layout.md](layout.md) first. A `.legion/.git` folder or fi
 
 One run does the whole fresh setup, `--mode shared` for the other choice (Private is the default):
 
-    legion repository setup --repo <repo> [--mode shared] [--gate '<command>'] [--rules-file <file>]
+```text
+legion repository setup --repo <repo> [--mode shared] [--gate '<command>'] [--rules-file <file>]
+```
 
-It creates `project.json`, `workflow.md` with the rules block (Private) or the rules file block (Shared), the script index, handoff, history and local docs, applies the ignore rules in [layout.md](layout.md), and commits only the setup files it wrote or left pending, plus `.gitignore` and the rules file (Private in the inner repository); the owner's other files stay out. `--gate` also writes `check-task.ps1` and its index row. Existing files stay byte-identical; a partial setup prints a `skip:` line for each one it keeps. A setup path that has both staged and unstaged changes stops setup with a one-line message; it never commits the unstaged part, and the owner's untracked files stay out. It stops before any change when a file it must edit has uncommitted edits, and asks for `--rules-file` when two rules files are ambiguous. It validates `project.json`; a repeat prints `skip: <Mode> orchestration (already done)`.
+It creates `project.json`, `workflow.md` with the rules block (Private) or the rules file block (Shared), the script index, handoff, history and local docs from the templates in this folder, applies the ignore rules in [layout.md](layout.md), and commits only the setup files it wrote or left pending, plus `.gitignore` and the rules file (Private in the inner repository); the owner's other files stay out. `--gate` also writes `check-task.ps1` and its index row. Existing files stay byte-identical; a partial setup prints a `skip:` line for each one it keeps. A setup path that has both staged and unstaged changes stops setup with a one-line message; it never commits the unstaged part, and the owner's untracked files stay out. It stops before any change when a file it must edit has uncommitted edits, and asks for `--rules-file` when two rules files are ambiguous. It validates `project.json`; a repeat prints `skip: <Mode> orchestration (already done)`.
 
-Setup seeds a new `handoff.md` with LF line endings from the legion-overseer handoff template. Plans and specs use the paths recorded in `workflow.md`. Add strategy items through the [overseer's work cycle]. New scratch output belongs in `.legion/temp/`. Follow [takeover.md] for later state commits.
-
-[overseer's work cycle]: ../../legion-overseer/references/roadmap.md
-[takeover.md]: ../../legion-overseer/references/takeover.md
+Setup seeds a new `handoff.md` with LF line endings from the legion-overseer handoff template. Plans and specs use the paths recorded in `workflow.md`. Add strategy items through the [overseer's work cycle](../../legion-overseer/references/roadmap.md). New scratch output belongs in `.legion/temp/`. Follow [takeover.md](../../legion-overseer/references/takeover.md) for later state commits.
 
 For container members that need custom repository tools, follow the [container environment setup and qualification guide](contained.md).
 
