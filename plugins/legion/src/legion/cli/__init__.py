@@ -1091,9 +1091,23 @@ main.add_command(_launch_command("pick"))
 @click.argument("words", nargs=-1, type=click.UNPROCESSED)
 @click.pass_context
 def remote_command(context: click.Context, words: tuple[str, ...]) -> None:
+    from legion.services.lifecycle._lifecycle import saved_path
     from legion.services.workers._remote import main as worker_main
 
-    context.exit(worker_main(words, home=context.meta["session_home"]))
+    home = _home.legion_home(context.meta["session_home"])
+    own_bin = Path(sys.argv[0]).absolute().parent
+    with saved_path(own_bin, home / ".local" / "bin"):
+        context.exit(worker_main(words, home=home))
+
+
+@main.command("_worker-apply", hidden=True)
+@click.argument("tools", nargs=-1, type=click.Choice(["claude", "codex"]))
+@click.option("--ref", type=click.Choice(["main"]), default=None)
+@click.pass_context
+def worker_apply_command(context: click.Context, tools: tuple[str, ...], ref: str | None) -> None:
+    from legion.services.workers._worker_apply import apply_worker
+
+    context.exit(apply_worker(_home.legion_home(context.meta["session_home"]), tools, ref or "release"))
 
 
 @main.command("_dispatch-run", hidden=True)

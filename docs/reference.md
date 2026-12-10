@@ -640,6 +640,8 @@ Use a dedicated, trusted, unelevated Windows, Linux or macOS login for Claude Co
 3. Run `legion account add <tool> [<id>] --remote <alias>` with the exact configured alias, even one named `local` or `container`. First use previews enrollment and creation or adoption of the stock account. Approve once and run the printed sign-in command. The account folder stays on the worker.
 4. For advance enrollment, run `legion remote setup <alias>` first. Both setup and add require an unelevated login and verify recorded worker identity on reuse.
 
+Adding an account installs the Legion plugin into its profile on the worker. If this is interrupted, repeat the add with the same account ID to finish. Codex uses device authorization and stores its login in the worker profile. Legion configures a missing or empty Codex configuration for file storage. If the configuration already has content, set `cli_auth_credentials_store = "file"` at the top level before adding the account or signing in.
+
 #### Resolve an SSH configuration refusal
 
 Legion checks effective configuration with `ssh -G` after applying its fixed options. Interactive sign-in uses the same checks. Remove settings named in a refusal.

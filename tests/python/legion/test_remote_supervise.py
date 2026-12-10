@@ -3,6 +3,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -24,9 +25,10 @@ from test_remote_side import (
 )
 
 from legion.core import _lifetime
+from legion.services.installation import _user_path
 
 MEMBER = """
-import json, os, subprocess, sys, time
+import json, os, shutil, subprocess, sys, time
 from pathlib import Path
 root = Path(os.environ['LEGION_TASK']).parent
 out = root / 'out'
@@ -37,6 +39,11 @@ assert os.environ['TZ'] == 'UTC'
 assert 'TEST_HOST_SECRET' not in os.environ
 assert Path(os.environ['CODEX_HOME']).name == 'worker-account'
 assert Path(os.environ['LEGION_INBOX'], 'file.txt').read_text() == 'attachment'
+own_bin = Path(os.environ['HOME']) / '.local/bin'
+assert Path(os.environ['PATH'].split(os.pathsep)[0]) == own_bin
+assert Path(shutil.which('legion')).parent == own_bin
+assert Path(shutil.which('claude')).parent == own_bin
+assert shutil.which('git')
 if sys.platform == 'win32':
     expected = json.loads((Path(os.environ['HOME']) / 'member-env.json').read_text())
     assert {name: os.environ.get(name) for name in expected} == expected
@@ -73,18 +80,34 @@ def eventually[T](check: Callable[[], T], *, timeout: float = 30) -> T:
 
 @pytest.fixture
 def worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Path, str, Path]]:
-    if _lifetime.administrator():
-        pytest.skip("worker success requires an unelevated login")
+    monkeypatch.setattr(_lifetime, "administrator", lambda: False)
+    git = shutil.which("git")
+    assert git is not None
+    path = [str(Path(git).parent)]
+    if sys.platform == "win32":
+        path.append(str(Path(os.environ["SYSTEMROOT"]) / "System32"))
+        monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
+    monkeypatch.setenv("PATH", os.pathsep.join(path))
     identity = remote(tmp_path, "enroll").stdout.strip()
     settings = tmp_path / ".legion/configuration/personalisation.json"
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"schemaVersion": 1, "agents": [{"id": ACCOUNT, "tool": "codex", "configDir": f"~/.legion/agents/{ACCOUNT}"}], "channels": []}), encoding="utf-8")
     (tmp_path / ".legion/agents" / ACCOUNT).mkdir(parents=True)
-    binary = tmp_path / "bin"
-    binary.mkdir()
+    own_bin = tmp_path / ".local/bin"
+    own_bin.mkdir(parents=True)
+    suffix = ".exe" if sys.platform == "win32" else ""
+    for name in ("legion", "claude"):
+        (own_bin / f"{name}{suffix}").touch(mode=0o700)
+    monkeypatch.setattr(sys, "argv", [str(own_bin / f"legion{suffix}")])
+    binary = own_bin
     script = tmp_path / "member.py"
     script.write_text(MEMBER, encoding="utf-8")
     if sys.platform == "win32":
+        binary = tmp_path / "vendor"
+        binary.mkdir()
+        path_file = tmp_path / "user-path"
+        path_file.write_text(str(binary), encoding="utf-8")
+        monkeypatch.setenv("LEGION_TEST_USER_PATH_FILE", str(path_file))
         windows_executable(binary / "codex.exe", [sys.executable, str(script)])
         expected = {name: str(tmp_path / name.lower()) for name in ("TEMP", "TMP", "APPDATA", "LOCALAPPDATA")}
         for path in expected.values():
@@ -97,7 +120,6 @@ def worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Pa
         executable = binary / "codex"
         executable.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, str(script)])} "$@"\n', encoding="utf-8")
         executable.chmod(0o700)
-    monkeypatch.setenv("PATH", str(binary) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("TEST_HOST_SECRET", "test-secret-marker")
     root = tmp_path / ".legion/run/remote" / TOKEN
     yield tmp_path, identity, root
@@ -266,7 +288,9 @@ else:
 with unavailable:
     runpy.run_module('legion.services.workers._remote', run_name='__main__')
 """
-    subprocess.run([sys.executable, "-I", "-c", script, str(home), TOKEN, ACCOUNT], check=True, timeout=30)
+    # This test enters the supervisor directly, so supply the PATH the SSH entry normally passes.
+    inherited = os.environ | {"PATH": os.pathsep.join([str(home / ".local/bin"), str(home / "vendor"), os.environ["PATH"]])}
+    subprocess.run([sys.executable, "-I", "-c", script, str(home), TOKEN, ACCOUNT], env=inherited, check=True, timeout=30)
     assert (root / "out/report.md").read_bytes() == b"brief"
     assert (root / "unknown").read_text(encoding="utf-8").strip() == "writer shutdown could not be confirmed"
     assert not (root / "result").exists()

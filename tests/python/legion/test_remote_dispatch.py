@@ -16,12 +16,17 @@ import psutil
 import pytest
 from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
+from fake_cli import (
+    MARKETPLACE,
+    PLUGIN,
+    plugin_root,
+)
 from lease_fakes import write_lease
 from mcp_protocol_fake import Connection
 from ssh_fake import SYSTEM, Workers, windows_executable
 
 from legion.cli import main
-from legion.core import _home, _stop_event
+from legion.core import _home, _plugin, _stop_event
 from legion.core._launch_record import LAUNCH_ID
 from legion.services.dispatch import (
     DispatchError,
@@ -101,9 +106,10 @@ sys.argv.pop(0)
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 WORKER_CLI = """
-import sys
+import os, sys
 from pathlib import Path
 sys.path.pop(0)
+os.environ['LEGION_TEST_USER_PATH_FILE'] = str(Path('empty-user-path').resolve())
 from legion.core._skill_limits import load_limits
 reader = load_limits("claude")
 reader.ARGUMENTS = ("-I", str(Path("reader.py").resolve()), reader.__file__)
@@ -271,6 +277,10 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
     (worker_root / "identity").write_bytes(f"{IDENTITY}\n".encode("ascii"))
     account = worker_home / ".legion/agents" / ACCOUNT
     account.mkdir(parents=True)
+    cache = plugin_root("claude", account)
+    cache.mkdir(parents=True)
+    shutil.copyfile(_plugin.PLUGIN_ROOT / "plugin.json", cache / "plugin.json")
+    (account / "fake-cli.json").write_text(json.dumps({"marketplaces": {MARKETPLACE: str(worker_home)}, "plugins": [PLUGIN]}), encoding="utf-8")
     (account / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"worker-fixture"}}', encoding="utf-8")
     for root, placement in [(home, {"worker": WORKER}), (worker_home, {"configDir": f"~/.legion/agents/{ACCOUNT}"})]:
         settings = _home.settings_path(root)
@@ -281,7 +291,14 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
         settings.write_text(json.dumps(payload), encoding="utf-8")
     binary = worker_home.parent / "bin"
     script = worker_home.parent / "member.py"
-    script.write_text(MEMBER, encoding="utf-8")
+    script.write_text(
+        "import sys\n"
+        "if sys.argv[1:2] == ['plugin']:\n"
+        f"    sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        "    from fake_cli import main\n"
+        "    raise SystemExit(main('claude', sys.argv[1:]))\n" + MEMBER,
+        encoding="utf-8",
+    )
     if sys.platform == "win32":
         windows_executable(binary / "claude.exe", [sys.executable, str(script)])
     else:

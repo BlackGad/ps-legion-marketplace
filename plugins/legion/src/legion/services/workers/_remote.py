@@ -23,7 +23,13 @@ from legion.core import (
     _settings_io,
 )
 from legion.core._attachment_inbox import INBOX
-from legion.core._run import _native_command, launch_environment
+from legion.core._plugin import DEFAULT_SOURCE
+from legion.core._run import (
+    CommandTimeoutError,
+    _native_command,
+    bound_commands,
+    launch_environment,
+)
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -32,6 +38,10 @@ from legion.core._settings_models import (
 )
 from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
+from legion.services.accounts._codex_config import ensure_file_store, file_store_ready
+from legion.services.dispatch._security import SecurityError
+from legion.services.lifecycle import _plugins, _targets
+from legion.services.lifecycle._catalog import catalog_tool, load_catalog
 from legion.services.limits.limit_probes import PROBE_SECONDS, probe_account_environment
 from legion.services.limits.limit_probes._shared import probe_words
 from legion.services.runs._entry import (
@@ -42,6 +52,7 @@ from legion.services.runs._entry import (
 )
 from legion.services.runs._named_run import Launch, MemberCommand
 from legion.services.workers import UNENROLLED
+from legion.services.workers._worker_apply import installed_track
 
 _OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
 _HEX_ID = r"[0-9a-f]{32}"
@@ -53,7 +64,7 @@ _PATTERNS = {
     "tool": r"claude|codex",
     "commit": r"[0-9a-f]{40}|[0-9a-f]{64}",
 }
-_ACCOUNT_VERBS = {"account", "account-add", "account-remove", "signin", "probe"}
+_ACCOUNT_VERBS = {"account", "account-remove", "signin", "probe"}
 _OPERANDS = dict(_exchange_archive.VERBS)
 
 
@@ -116,33 +127,50 @@ def worker_account(home: Path, account: str) -> tuple[Literal["absent", "incompl
     return ("mismatch" if os.path.lexists(wanted) else "incomplete"), agent
 
 
-def _account(home: Path, verb: str, account: str, requested_tool: str | None) -> int:
+def _add_account(home: Path, account: str, tool: str) -> int:
+    source = _plugins.Source(DEFAULT_SOURCE, installed_track(home))
     state, agent = worker_account(home, account)
+    if state == "absent":
+        _accounts.add_subscription(home, account, tool)
+    elif state == "mismatch" or agent is None or tool != agent.tool:
+        raise RemoteRefusalError("account is not a stock worker account in its own folder")
+    elif state == "incomplete":
+        _accounts.finish_worker_subscription(home, agent)
+    folder = home / ".legion" / "agents" / account
+    configured = tool == "codex" and ensure_file_store(folder)
+    entry = catalog_tool(load_catalog(DEFAULT_SOURCE, "release"), tool)
+    with bound_commands(180):
+        _, result = _plugins.install(entry, folder, source, False, lambda _line: None)
+    print(f"skip: account {account} (already done)" if state == "ok" and not configured and result == "already done" else "added")
+    return 0
+
+
+def _account_ready(folder: Path, tool: str) -> bool:
+    if tool == "codex" and not file_store_ready(folder):
+        return False
+    entry = catalog_tool(load_catalog(DEFAULT_SOURCE, "release"), tool)
+    with bound_commands(30):
+        return bool(_targets.installed_version(folder, entry) and _plugins.registered_copy(entry, folder))
+
+
+def _account(home: Path, verb: str, account: str) -> int:
+    state, agent = worker_account(home, account)
+    wanted = home / ".legion" / "agents" / account
     if verb == "account":
         if state == "absent":
-            wanted = home / ".legion" / "agents" / account
             if account == "legion" or _launchers.find_command(account) is not None or not _home.owner_path_safe(wanted, home) or os.path.lexists(wanted):
                 state = "mismatch"
         elif state in ("ok", "incomplete") and agent is not None:
             _launchers.target(agent, _accounts.get_tool(agent.tool), home)
+            if state == "ok" and not _account_ready(wanted, agent.tool):
+                state = "incomplete"
         print(json.dumps({"state": "absent" if state == "incomplete" else state, "tool": agent.tool if agent else None}))
-        return 0
-    if verb == "account-add" and requested_tool is not None and state == "absent":
-        _accounts.add_subscription(home, account, requested_tool)
-        print("added")
         return 0
     if verb == "account-remove" and state == "absent":
         print(f"skip: account remove {account} (already done)")
         return 0
-    if state == "mismatch" or agent is None or (requested_tool is not None and requested_tool != agent.tool):
+    if state == "mismatch" or agent is None:
         raise RemoteRefusalError("account is not a stock worker account in its own folder")
-    if verb == "account-add":
-        if state == "incomplete":
-            _accounts.finish_worker_subscription(home, agent)
-            print("added")
-        else:
-            print(f"skip: account {account} (already done)")
-        return 0
     if verb == "account-remove":
         _remove.remove(home, account)
         print("removed")
@@ -155,6 +183,11 @@ def _account(home: Path, verb: str, account: str, requested_tool: str | None) ->
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
         account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)})
         if verb == "signin":
+            if tool.id == "codex":
+                if _home.is_reparse(folder / "auth.json"):
+                    raise SecurityError("The login file is linked; move the link out of the account folder")
+                ensure_file_store(folder)
+                prefix = [*prefix, "login", "--device-auth"]
             return 0 if subprocess.run(_native_command(str(program), prefix), env=account_command.environment(), check=False).returncode == 0 else 1
         deadline = time.monotonic() + PROBE_SECONDS
         executable, *arguments = probe_words(tool.id, account_command, deadline)
@@ -253,16 +286,18 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
             expected = UNENROLLED if verb == "account" and identity is None else identity
             if operands["identity"] != expected:
                 raise RemoteRefusalError("worker identity does not match")
+            if verb == "account-add":
+                return _add_account(home, operands["account"], operands["tool"])
             if verb in _ACCOUNT_VERBS:
-                return _account(home, verb, operands["account"], operands.get("tool"))
+                return _account(home, verb, operands["account"])
             run_entry(context, verb, operands["token"], tuple(argv[4:]), sys.stdin.buffer, sys.stdout.buffer)
             sys.stdout.buffer.flush()
         return 0
-    except (RemoteRefusalError, RunRefusalError) as error:
+    except (RemoteRefusalError, RunRefusalError, SecurityError) as error:
         print(error)
     except _launchers.StockProgramMissingError as error:
         print(f"the {error.tool} program is not installed on this worker")
-    except (_accounts.AccountError, _launchers.LauncherError, _settings_io.SettingsError, OSError, ValueError):
+    except (CommandTimeoutError, _accounts.AccountError, _launchers.LauncherError, _plugins.PluginError, _settings_io.SettingsError, OSError, ValueError):
         print("could not complete the worker request")
     return 2
 
