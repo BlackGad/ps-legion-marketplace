@@ -33,7 +33,7 @@ If Legion reports an unreadable lease, run `legion lease take` and repeat the fa
 
 ## Reconcile running work
 
-At takeover, reconcile the union of the dispatch IDs from the brief and its continuations and the dispatch IDs in the handoff. After context compaction, retake the lease, refresh the dispatch list with the [status read](read-tools.md), and reread the handoff. Members run detached. The list omits closed dispatches, and an interrupted dispatch call may have left its ID only in the handoff. Poll each ID once with `legion wait <id> --timeout 0` and never dispatch a known ID again. Record the result in one table row per ID, then act on it.
+At takeover, reconcile the union of the dispatch IDs from the brief and its continuations and the dispatch IDs in the handoff. After context compaction, retake the lease, refresh the open `dispatches` list with the [status read](read-tools.md), and reread the handoff. Members run detached. The list omits closed dispatches, and an interrupted dispatch call may have left its ID only in the handoff. Poll each ID once with `legion wait <id> --timeout 0` and never dispatch a known ID again. Record the result in one table row per ID, then act on it.
 
 | `legion wait` result | Action |
 | --- | --- |
