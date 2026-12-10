@@ -121,6 +121,7 @@ class DispatchStatus(BaseModel):
 
     id: str
     task: str | None
+    intent: str | None
     account: str
     mode: str
     state: str
@@ -187,7 +188,7 @@ def dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[Dispatc
     except (OSError, ValueError, DispatchError) as error:
         warnings.append(str(error))
         return []
-    return [DispatchStatus(id=row.id, task=row.task, account=row.account, mode=row.mode, state=row.state, started=row.started, report=row.report) for row in rows]
+    return [DispatchStatus.model_validate(row, from_attributes=True) for row in rows]
 
 
 def _recent_dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[RecentDispatchStatus]:

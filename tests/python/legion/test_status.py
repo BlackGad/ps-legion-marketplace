@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from cli_runner import run
-from dispatch_fakes import reserve
+from dispatch_fakes import JOURNAL_INTENT, reserve
 from lease_fakes import register_launch
 from strategy_fixtures import GOAL, seed
 from legion.core._stop_event import registered
@@ -153,26 +153,40 @@ def test_status_reads_active_and_unclosed_dispatches_for_this_repository(parity_
     assert _journal.finish(home, "closed", 237, "done", exit_code=0)
     assert reserve(home, "elsewhere", repo=repo.with_name("other"))
     with closing(sqlite3.connect(dispatch_journal(home))) as db, db:
-        db.execute("UPDATE dispatches SET ended_at = ? WHERE id = 'old'", (now - 86_401,))
+        db.execute("UPDATE dispatches SET ended_at = ?, request = json_remove(request, '$.intent') WHERE id = 'old'", (now - 86_401,))
         db.execute("UPDATE dispatches SET closed_at = ? WHERE id = 'closed'", (now,))
     expected = []
     for id, state in (("active", "running"), ("recent", "done"), ("old", "done")):
         stored = _journal.get(home, id)
         assert stored is not None
         started = datetime.fromtimestamp(stored["started_at"], UTC).isoformat().replace("+00:00", "Z")
-        expected.append({"id": id, "task": "Task 4 · Journal", "account": "claude-a", "mode": "build", "state": state, "started": started, "report": str(home / "wt/.legion/temp/report.md")})
+        expected.append(
+            {
+                "id": id,
+                "task": "Task 4 · Journal",
+                "intent": None if id == "old" else JOURNAL_INTENT,
+                "account": "claude-a",
+                "mode": "build",
+                "state": state,
+                "started": started,
+                "report": str(home / "wt/.legion/temp/report.md"),
+            }
+        )
     before = snapshot(home)
     assert run([*args, "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert [row["id"] for row in report["recent_dispatches"]] == ["closed"]
+    [recent] = report["recent_dispatches"]
+    assert recent["id"] == "closed"
+    assert recent["intent"] == JOURNAL_INTENT
     rows = report["dispatches"]
     assert rows == expected
     assert run(args) == 0
     lines = capsys.readouterr().out.splitlines()
     assert "dispatches" in lines
+    assert JOURNAL_INTENT not in "\n".join(lines)
     assert not any(line.startswith("  closed  ") for line in lines)
     for row in rows:
-        assert any(all(value in line for value in row.values()) for line in lines)
+        assert any(all(value in line for key, value in row.items() if key != "intent") for line in lines)
     assert snapshot(home) == before
 
 
@@ -188,6 +202,7 @@ def test_recent_dispatches_use_the_end_time_and_require_closure(tmp_path: Path, 
             "UPDATE dispatches SET state = 'done', started_at = ?, ended_at = ?, closed_at = ? WHERE id = ?",
             [(now - 90_000, now - 86_400, now, "boundary"), (now - 90_000, now - 86_401, now, "expired"), (now - 60, now, None, "unclosed")],
         )
+        db.execute("UPDATE dispatches SET request = json_remove(request, '$.intent') WHERE id = 'boundary'")
     before = snapshot(home)
     report = status(repo, home).model_dump()
     assert [row["id"] for row in report["dispatches"]] == ["active", "unclosed"]
@@ -196,6 +211,7 @@ def test_recent_dispatches_use_the_end_time_and_require_closure(tmp_path: Path, 
         {
             "id": "boundary",
             "task": "Task 4 · Journal",
+            "intent": None,
             "account": "claude-a",
             "mode": "build",
             "state": "done",

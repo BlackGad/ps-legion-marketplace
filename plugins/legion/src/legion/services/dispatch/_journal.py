@@ -67,6 +67,7 @@ BUSY = "dispatch journal is busy; try again"
 class Dispatch:
     id: str
     task: str | None
+    intent: str | None
     account: str
     mode: str
     state: str
@@ -148,12 +149,16 @@ def _dispatches_for_repo(rows: sqlite3.Cursor, repo: Path | None, path: Path, li
             if repository is not None and not _home.same_path(repository, _home.resolve_directory(row_repo)):
                 continue
             task, account, report = request.get("task"), request["account"], request["report"]
+            intent = request.get("intent")
             if not isinstance(account, str) or not isinstance(report, str) or not (task is None or isinstance(task, str)):
+                raise DispatchError(UNREADABLE.format(path))
+            if intent is not None and not isinstance(intent, str):
                 raise DispatchError(UNREADABLE.format(path))
             dispatches.append(
                 Dispatch(
                     id=row["id"],
                     task=task,
+                    intent=intent,
                     account=account,
                     mode=row["mode"],
                     state=row["state"],
@@ -331,6 +336,7 @@ def reserve(
     worktree_key: str,
     brief: str,
     task: str | None,
+    intent: str,
     report: str,
     stdout: str,
     log: str,
@@ -353,6 +359,7 @@ def reserve(
         "worktree": worktree,
         "brief": brief,
         "task": task,
+        "intent": intent,
         "report": report,
         "stdout": stdout,
         "log": log,

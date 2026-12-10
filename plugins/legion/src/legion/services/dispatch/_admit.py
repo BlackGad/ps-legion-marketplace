@@ -75,6 +75,10 @@ DispatchId = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$", max_length=64)]
 AccountName = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
 ExpectedMinutes = Annotated[int, Field(gt=0)]
 TaskTitle = Annotated[str, Field(pattern=r"^[^\r\n]+$")]
+Intent = Annotated[
+    str,
+    Field(min_length=1, max_length=200, pattern="^[^\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+$", description="One or two plain sentences on why the run is needed and what it changes."),
+]
 REMOTE_ADMISSION_SECONDS = 30
 
 
@@ -86,6 +90,7 @@ class Request(BaseModel):
     report: Path
     repo: Path
     worktree: Path
+    intent: Intent
     model: str | None = None
     commit: str | None = None
     resume: DispatchId | None = None
@@ -526,6 +531,7 @@ def _reserve_and_spawn(
             worktree_key=key,
             brief=str(request.brief),
             task=request.task,
+            intent=request.intent,
             report=str(report),
             stdout=str(stdout),
             log=str(log),
