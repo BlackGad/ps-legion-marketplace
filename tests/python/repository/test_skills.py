@@ -36,7 +36,7 @@ def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     handoff = (tmp_path / ".legion/state/handoff.md").read_text(encoding="utf-8")
-    assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Branch", "State", "Legion running", "Next action", "Open decisions"]
+    assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Branch", "State", "Legion running", "Next action", "Open decisions", "Recent evidence"]
     assert "## State\nMilestone stage: none\nActivity: none\n" in handoff
     assert "Milestone stage: <milestone-id> | <stage>" in handoff
     assert "base commit" in handoff

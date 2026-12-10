@@ -16,4 +16,7 @@ none
 ## Open decisions
 none
 
+## Recent evidence
+none
+
 Last automatic limits check (<account> at <UTC time>, or none).
