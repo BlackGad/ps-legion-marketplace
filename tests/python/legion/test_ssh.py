@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import time
@@ -75,6 +76,19 @@ def ssh_fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Worker
 def workers(ssh_fake: Workers) -> Workers:
     ssh_fake.add("build-box")
     return ssh_fake
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows OpenSSH")
+def test_system_openssh_reads_empty_config_with_legion_environment(tmp_path: Path) -> None:
+    ssh = Path(os.environ["SYSTEMROOT"]) / "System32/OpenSSH/ssh.exe"
+    if not ssh.is_file():
+        pytest.skip("Windows OpenSSH is unavailable")
+    config = tmp_path / "ssh-config"
+    config.touch()
+    result = subprocess.run([str(ssh), "-G", "-F", str(config), "build-box.invalid"], env=environment(), capture_output=True, timeout=15, check=False)
+    assert result.returncode == 0, result.stderr
+    assert b"hostname build-box.invalid" in result.stdout.splitlines()
 
 
 @pytest.mark.integration
@@ -199,7 +213,7 @@ def test_the_local_environment_is_only_what_ssh_needs(monkeypatch: pytest.Monkey
     monkeypatch.setenv("SSH_AUTH_SOCK", "agent-socket")
     assert {"SYNTHETIC_TOKEN"}.isdisjoint(environment())
     assert environment()["SSH_AUTH_SOCK"] == "agent-socket"
-    assert set(environment()) <= {"PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "SSH_AUTH_SOCK"}
+    assert set(environment()) <= {"PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "PROGRAMDATA", "SSH_AUTH_SOCK"}
 
 
 @pytest.mark.integration

@@ -274,6 +274,24 @@ def test_worker_apply_installs_then_skips_without_asking(lifecycle: Lifecycle, m
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
+def test_worker_apply_keeps_a_newer_legion_launcher(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_lifetime, "administrator", lambda: False)
+    git = lifecycle.bin_dir / ("git.exe" if sys.platform == "win32" else "git")
+    git.touch(mode=0o700)
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(lifecycle.home / ".local/bin"))
+    monkeypatch.setattr(_tool_install, "run_command", lambda *_args, **_kwargs: RunResult(exit_code=0, output="git version 2.43.0\n", error="", timed_out=False))
+    lifecycle.invoke("_worker-apply")
+    state = read_json(lifecycle.uv)
+    state["version"] = UPDATED
+    lifecycle.uv.write_text(json.dumps(state), encoding="utf-8")
+    receipt = lifecycle.home / _uv_tool.SOURCE_RECEIPT
+    output = lifecycle.invoke("_worker-apply", "--ref", "main").stdout.splitlines()
+    assert f"legion-step legion skip {UPDATED}" in output
+    assert read_json(lifecycle.uv) == state
+    assert receipt.read_text(encoding="utf-8") == "worker release\n"
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
 def test_worker_apply_installs_missing_git_only_on_windows(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)
     monkeypatch.chdir(lifecycle.home)

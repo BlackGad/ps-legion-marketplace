@@ -21,6 +21,7 @@ EXCHANGE_PROTOCOL = 4
 VERBS = (
     ("hello", ("protocol",)),
     ("versions", ("protocol", "identity")),
+    ("accounts", ("protocol", "identity", "tool")),
     ("account", ("protocol", "identity", "account")),
     ("account-add", ("protocol", "identity", "account", "tool")),
     ("account-remove", ("protocol", "identity", "account")),

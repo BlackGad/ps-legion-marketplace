@@ -89,6 +89,19 @@ def _plugins(home: Path, ref: str, updating: bool) -> None:
         _step("plugin", "skip")
 
 
+def _install_legion(home: Path, uv: str, bin_folder: Path, receipt_file: Path, before: str | None, ref: str) -> str:
+    receipt = f"worker {ref}\n"
+    if not shutil.which("legion", path=str(bin_folder)):
+        # A stale receipt must not make the missing pinned launcher look current.
+        receipt_file.unlink(missing_ok=True)
+    result = _uv_tool.install(PLUGIN_ROOT, home, updating=before is not None, progress=lambda _line: None, receipt=receipt)
+    after = _uv_tool.installed_version(uv, updating=True)
+    if result.state == "scheduled" or after != _uv_tool.plugin_version(PLUGIN_ROOT):
+        raise _uv_tool.UvToolError("worker Legion command was not installed")
+    assert after is not None
+    return after
+
+
 def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
     step = "legion"
     try:
@@ -117,15 +130,13 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
             target = _uv_tool.bin_directory(uv)
             if target is None or not _home.same_path(_home.resolve_directory(target), _home.resolve_directory(bin_folder)):
                 raise _uv_tool.UvToolError("worker uv tool folder is not pinned")
-            receipt = f"worker {ref}\n"
+            if before is not None and compare_versions(before, _uv_tool.plugin_version(PLUGIN_ROOT)) > 0:
+                after = before
+                ref = installed_track(home)
+            else:
+                after = _install_legion(home, uv, bin_folder, receipt_file, before, ref)
             if not shutil.which("legion", path=str(bin_folder)):
-                # A stale receipt must not make the missing pinned launcher look current.
-                receipt_file.unlink(missing_ok=True)
-            result = _uv_tool.install(PLUGIN_ROOT, home, updating=before is not None, progress=lambda _line: None, receipt=receipt)
-            after = _uv_tool.installed_version(uv, updating=True)
-            if result.state == "scheduled" or after != _uv_tool.plugin_version(PLUGIN_ROOT) or not shutil.which("legion", path=str(bin_folder)):
                 raise _uv_tool.UvToolError("worker Legion command was not installed")
-            assert after is not None
             _version_step(step, before, after)
 
             # Recover a missing program needed by an existing account before refreshing its plugin.

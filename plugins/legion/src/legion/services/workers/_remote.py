@@ -95,21 +95,27 @@ def _read_identity(path: Path) -> str | None:
     return value[:32].decode("ascii")
 
 
-def worker_account(home: Path, account: str) -> tuple[Literal["absent", "incomplete", "ok", "mismatch"], Agent | None]:
+def _worker_agents(home: Path) -> list[Agent]:
     if not _home.owner_path_safe(_home.settings_path(home), home):
         raise RemoteRefusalError("worker settings path contains a link")
-    agent = next((entry for entry in _settings_io.load_or_empty(home).agents if entry.id == account), None)
-    if agent is None:
-        return "absent", None
+    return _settings_io.load_or_empty(home).agents
+
+
+def _worker_account_state(home: Path, agent: Agent) -> Literal["incomplete", "ok", "mismatch"]:
     if agent.tool not in ("claude", "codex") or placement(agent) != "local" or agent.provider or agent.command:
-        return "mismatch", agent
-    wanted = home / ".legion" / "agents" / account
+        return "mismatch"
+    wanted = home / ".legion" / "agents" / agent.id
     configured = _home.home_path(agent.config_dir, home)
     if not _home.owner_path_safe(wanted, home) or not _home.same_path(_home.resolve_directory(configured), _home.resolve_directory(wanted)):
-        return "mismatch", agent
+        return "mismatch"
     if wanted.is_dir():
-        return "ok", agent
-    return ("mismatch" if os.path.lexists(wanted) else "incomplete"), agent
+        return "ok"
+    return "mismatch" if os.path.lexists(wanted) else "incomplete"
+
+
+def worker_account(home: Path, account: str) -> tuple[Literal["absent", "incomplete", "ok", "mismatch"], Agent | None]:
+    agent = next((entry for entry in _worker_agents(home) if entry.id == account), None)
+    return (_worker_account_state(home, agent), agent) if agent is not None else ("absent", None)
 
 
 def _add_account(home: Path, account: str, tool: str) -> int:
@@ -249,6 +255,14 @@ def _tool_versions() -> dict[str, str]:
     return versions
 
 
+def _read_worker(verb: str, home: Path, operands: dict[str, str]) -> None:
+    if verb == "versions":
+        print(json.dumps(_tool_versions()))
+    else:
+        accounts = sorted(agent.id for agent in _worker_agents(home) if agent.tool == operands["tool"] and _worker_account_state(home, agent) != "mismatch")
+        print(json.dumps({"accounts": accounts}))
+
+
 def main(argv: Sequence[str], *, home: Path | None = None) -> int:
     try:
         if len(argv) < 2 or not re.fullmatch(_PROTOCOL, argv[1]):
@@ -275,11 +289,11 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
             print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": identity, "version": version, "programs": programs}))
         else:
             identity = _read_identity(identity_file)
-            expected = UNENROLLED if verb in ("account", "versions") and identity is None else identity
+            expected = UNENROLLED if verb in ("account", "accounts", "versions") and identity is None else identity
             if operands["identity"] != expected:
                 raise RemoteRefusalError("worker identity does not match")
-            if verb == "versions":
-                print(json.dumps(_tool_versions()))
+            if verb in ("accounts", "versions"):
+                _read_worker(verb, home, operands)
                 return 0
             if verb == "account-add":
                 return _add_account(home, operands["account"], operands["tool"])

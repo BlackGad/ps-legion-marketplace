@@ -68,6 +68,8 @@ class Transport:
         assert worker == self.alias
         if verb == "versions":
             return Reply(0, json.dumps(self.versions).encode(), None)
+        if verb == "accounts" and verb not in self.replies:
+            return Reply(0, b'{"accounts":[]}', None)
         self.calls.append((verb, *operands))
         answers = self.replies[verb]
         reply = answers.pop(0) if len(answers) > 1 else answers[0]
@@ -259,7 +261,11 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
         assert script.endswith('main "$@"\n}')
         transport.reply(hello=hello(identity), account_add=Reply(0, f"{MARKER}\nadded\n".encode(), None))
         transport.replies["account"] = [account("absent", None), account("ok")]
-        reply = f"{MARKER}\nlegion-step git skip 2.43.0.windows.1\nlegion-step claude installed 2.1.38\nlegion-deploy done\n".encode()
+        reply = (
+            f"{MARKER}\nlegion-step git ready\nlegion-step uv installed\nlegion-step python ready\n"
+            "legion-step git skip 2.43.0.windows.1\nlegion-step legion installed 0.39.0\n"
+            "legion-step plugin skip\nlegion-step claude installed 2.1.38\nlegion-deploy done\n"
+        ).encode()
         for line in reply.splitlines(keepends=True):
             progress(line)
         return Reply(0, reply, None)
@@ -270,6 +276,17 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
     assert "Apply?" not in result.output
     assert MARKER not in result.output
     assert "Git 2.43.0.windows.1" in result.output
+    assert result.output.count("skip: Git ") == 1
+    expected = [
+        "build-box: uv installed",
+        "build-box: Python ready",
+        "build-box: skip: Git 2.43.0.windows.1 (already done)",
+        "build-box: Legion 0.39.0 installed",
+        "build-box: skip: Legion plugin (already done)",
+        "build-box: Claude Code 2.1.38 installed",
+        "enrolled: worker build-box",
+    ]
+    assert [line for line in result.stdout.splitlines() if line in expected] == expected
     assert result.stdout.splitlines()[-1].endswith("account signin claude1")
     assert [agent.id for agent in stored(home).agents] == ["claude1"]
     assert [entry.os for entry in stored(home).workers or []] == ["linux"]
@@ -296,7 +313,7 @@ def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transpor
         if len(calls) == 1:
             transport.reply(hello=hello(IDENTITY, protocol=protocol))
             return reply
-        transport.reply(hello=hello(IDENTITY, version="0.40.0", claude="2.1.40"))
+        transport.reply(hello=hello(IDENTITY, version="0.40.0"))
         return Reply(0, b"legion-deploy done\n", None)
 
     monkeypatch.setattr(_ssh, "send_bootstrap", send)
@@ -307,12 +324,13 @@ def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transpor
     transport.reply(hello=hello(IDENTITY))
     retried = deploy(home, "--yes")
     assert retried.exit_code == 0, retried.output
-    assert retried.stdout.splitlines()[-1] == "worker build-box updated: Legion 0.39.0 → 0.40.0 (protocol 4), Claude Code 2.1.38 → 2.1.40."
+    assert retried.stdout.splitlines()[-1] == "worker build-box updated: Legion 0.39.0 → 0.40.0 (protocol 4)."
+    assert "enrolled: worker" not in retried.stdout
     assert calls == [IDENTITY, IDENTITY]
     assert [entry.os for entry in stored(home).workers or []] == ["linux"]
     repeated = deploy(home, "--yes")
     assert repeated.exit_code == 0, repeated.output
-    assert repeated.stdout.splitlines()[-1] == "skip: worker build-box (already current: Legion 0.40.0, Claude Code 2.1.40)"
+    assert repeated.stdout.splitlines()[-1] == "skip: worker build-box (already current: Legion 0.40.0, Claude Code 2.1.38)"
 
 
 @pytest.mark.parametrize(
@@ -336,13 +354,26 @@ def test_deploy_translates_worker_guards(home: Path, transport: Transport, monke
     transport.reply(hello=hello(IDENTITY) if recorded else Reply(127, b"", "legion not found"))
     if marker == "policy refused":
         monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe("windows"))
-    monkeypatch.setattr(_ssh, "send_bootstrap", lambda *_values, **_kwargs: Reply(2, f"{MARKER}\nlegion-step {marker}\n".encode(), None))
+
+    def send(*_values: object, progress: Callable[[bytes], None]) -> Reply:
+        ready = "legion-step git ready\n" if marker == "runs refused" else ""
+        out = f"{MARKER}\n{ready}legion-step {marker}\n".encode()
+        for line in out.splitlines(keepends=True):
+            progress(line)
+        return Reply(2, out, None)
+
+    monkeypatch.setattr(_ssh, "send_bootstrap", send)
     result = deploy(home, "--yes")
     assert result.exit_code == 1
     assert result.stderr.strip() == message.format(w="build-box")
     assert MARKER not in result.output
     assert transport.verbs() == ["hello", "hello"]
     assert [(entry.identity, entry.os) for entry in stored(home).workers or []] == ([(IDENTITY, "linux")] if recorded else [])
+    if marker == "runs refused":
+        assert result.stdout.splitlines() == ["Preparing build-box (this can take several minutes)..."]
+        transport.reply(account_remove=Reply(0, b"removed", None))
+        assert _remove.remove(home, "claude-remote") == ["Config folder kept on worker build-box."]
+        assert transport.calls[-1] == ("account-remove", _setup.PROTOCOL, IDENTITY, "claude-remote")
 
 
 @pytest.mark.parametrize(
@@ -491,6 +522,40 @@ def test_remote_remove_requires_the_alias_as_configured_in_ssh(home: Path) -> No
     result = CliRunner().invoke(main, ["--home", str(home), "remote", "remove", "ssh:build-box"])
     assert result.exit_code == 1
     assert _home.settings_path(home).read_bytes() == before
+
+
+def test_remove_and_existing_identity_refusal_explain_how_to_free_login(home: Path, transport: Transport) -> None:
+    record(home)
+    removed = _setup.remove(home, "build-box")
+    advice = "When no other host uses this login, delete ~/.legion/run/remote/identity on the worker."
+    assert removed == [f"removed: worker build-box (nothing was changed on the worker). {advice}"]
+    transport.reply(hello=hello(IDENTITY))
+    result = deploy(home, "--yes")
+    assert result.exit_code == 1
+    assert result.stderr.strip().endswith(advice)
+
+
+def test_unnamed_add_offers_the_interrupted_workers_account(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
+    only_on_path(monkeypatch, home / "bin")
+    record(home, account_ids=["in-use"])
+    transport.reply(hello=hello(IDENTITY), accounts=Reply(0, b'{"accounts":["in-use","interrupted"]}', None))
+
+    def run(worker: str, system: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
+        if verb == "account":
+            return account("ok") if operands[-1] == "interrupted" else account("absent", None)
+        return transport.run(worker, system, verb, *operands, stdin=stdin, timeout=timeout)
+
+    monkeypatch.setattr(_setup, "run", run)
+    argv = ["--home", str(home), "account", "add", "claude", "--remote", "build-box"]
+    runner = CliRunner()
+    preview = runner.invoke(main, argv, input="n\n")
+    assert preview.exit_code == 0, preview.output
+    assert "Add Claude account interrupted on SSH worker build-box" in preview.stdout
+    assert [agent.id for agent in stored(home).agents] == ["in-use"]
+    transport.reply(account_add=Reply(0, b"skip: account interrupted (already done)", None))
+    result = runner.invoke(main, applied(preview))
+    assert result.exit_code == 0, result.output
+    assert [agent.id for agent in stored(home).agents] == ["in-use", "interrupted"]
 
 
 @pytest.mark.parametrize("occupied", [account("ok", "codex"), account("absent", "codex"), CLAUDE_MISSING])
@@ -663,7 +728,7 @@ def test_setup_refuses_an_answer_it_cannot_read(home: Path, transport: Transport
 def test_remove_changes_the_record_only_and_repeats_as_a_skip(home: Path, transport: Transport) -> None:
     assert _setup.remove(home, "build-box") == ["skip: worker build-box (already done)"]
     record(home)
-    assert _setup.remove(home, "build-box") == ["removed: worker build-box (nothing was changed on the worker)"]
+    assert _setup.remove(home, "build-box")[0].startswith("removed: worker build-box (nothing was changed on the worker).")
     assert stored(home).workers is None
     assert _setup.remove(home, "build-box") == ["skip: worker build-box (already done)"]
     assert transport.calls == []
@@ -893,7 +958,7 @@ def test_removing_enrollment_distinguishes_container_from_qualified_ssh_alias(ho
         _setup.remove(home, "container")
     transport.reply(account_remove=Reply(0, b"removed", None))
     assert _remove.remove(home, "claude-remote") == ["Config folder kept on worker container."]
-    assert _setup.remove(home, "container") == ["removed: worker container (nothing was changed on the worker)"]
+    assert _setup.remove(home, "container")[0].startswith("removed: worker container (nothing was changed on the worker).")
     assert stored(home).agents == [box]
     assert transport.verbs() == ["account-remove"]
 

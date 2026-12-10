@@ -656,7 +656,7 @@ Legion checks effective configuration with `ssh -G` after applying its fixed opt
 
 When you remove a remote account, settle its runs first, then run `legion account remove <id>`. Its folder stays on the worker. If the worker refuses removal, Legion keeps the host record. If the connection fails, Legion can remove the host record and ask you to remove the account on the worker yourself. To rename a remote account, remove it and add it with the desired ID.
 
-One Legion host and one alias manage a worker login. To replace an enrollment, remove its accounts, run `legion remote remove <alias>`, then add the worker again. Legion refuses an alias that reaches a different enrolled identity. Remote accounts run members only. Host setup and update skip them.
+One Legion host and one alias manage a worker login. To replace an enrollment, remove its accounts and run `legion remote remove <alias>`. When no other host uses the login, delete `~/.legion/run/remote/identity` on the worker before adding it again. Legion refuses an alias that reaches a different enrolled identity. Remote accounts run members only. Host setup and update skip them.
 
 ### Run and check progress
 

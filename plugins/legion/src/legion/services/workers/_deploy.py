@@ -19,7 +19,7 @@ from legion.services.installation._update import compare_versions
 from legion.services.workers import WorkerError, _setup, _ssh
 
 TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex"}
-_PART_NAMES = {"uv": "uv", "python": "Python", "legion": "Legion", "git": "Git", "plugin": "Legion", **TOOL_NAMES}
+_PART_NAMES = {"uv": "uv", "python": "Python", "legion": "Legion", "git": "Git", "plugin": "Legion plugin", **TOOL_NAMES}
 _STEP = re.compile(
     rb"legion-step (guard|admin|identity|runs|policy|curl|uv|python|legion|git|plugin|claude|codex) "
     rb"(installed|updated|skip|ready|missing|refused|failed)(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?(?:-[a-zA-Z0-9.-]{1,40})?))?\r?\n"
@@ -79,8 +79,9 @@ class Target:
         if prepared is None or (versions_match and before.protocol == after.protocol and not prepared.installed_components):
             labels = [f"{_PART_NAMES[key]} {current.get(key) or 'version unavailable'}" for key in targets]
             return f"skip: worker {self.alias} (already current: {', '.join(labels)})"
-        legion = f"Legion {before.version or 'unavailable'} → {after.version} (protocol {after.protocol})"
-        tools = [f"{TOOL_NAMES[key]} {versions.get(key) or 'unavailable'} → {current.get(key) or 'unavailable'}" for key in self.tools]
+        prior = f"{before.version or 'unavailable'} → " if before.version != after.version else ""
+        legion = f"Legion {prior}{after.version} (protocol {after.protocol})"
+        tools = [f"{TOOL_NAMES[key]} {versions.get(key) or 'unavailable'} → {current.get(key) or 'unavailable'}" for key in self.tools if versions.get(key) != current.get(key)]
         return f"worker {self.alias} updated: {', '.join([legion, *tools])}."
 
     def line(self) -> str:
@@ -136,7 +137,7 @@ class Target:
         if after.protocol != int(_setup.PROTOCOL) or after.identity != pending.identity or after.version is None or not all(after.programs.get(tool) for tool in ["git", *self.tools]):
             raise WorkerError(_INCOMPLETE.format(w=alias))
         _record(home, self, pending, pending.model_copy(update={"os": system}))
-        if record is None or record.os is None:
+        if record is None:
             say(f"enrolled: worker {alias}")
         return Prepared(after, installed)
 
@@ -233,9 +234,9 @@ def _say_step(target: Target, line: bytes, say: Say) -> None:
         return
     alias = target.alias
     version = f" {match[3].decode()}" if match[3] is not None else ""
-    if part == "git" and status == "ready" and target.probe.git_version:
-        say(f"{alias}: skip: Git {target.probe.git_version} (already there)")
-    elif status == "skip":
+    if part == "git" and status == "ready":
+        return
+    if status == "skip":
         say(f"{alias}: skip: {name}{version} (already done)")
     elif status in ("installed", "updated", "ready"):
         say(f"{alias}: {name}{version} {status}")

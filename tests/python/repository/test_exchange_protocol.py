@@ -8,6 +8,7 @@ def test_exchange_shape_is_pinned_to_protocol_four() -> None:
     assert exchange.VERBS == (
         ("hello", ("protocol",)),
         ("versions", ("protocol", "identity")),
+        ("accounts", ("protocol", "identity", "tool")),
         ("account", ("protocol", "identity", "account")),
         ("account-add", ("protocol", "identity", "account", "tool")),
         ("account-remove", ("protocol", "identity", "account")),

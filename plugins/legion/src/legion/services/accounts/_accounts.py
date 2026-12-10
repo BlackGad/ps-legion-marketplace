@@ -190,6 +190,19 @@ def _create_remote_account(alias: str, system: WorkerSystem, identity: str, name
     return False
 
 
+def _interrupted_account(settings: PersonalisationSettings, alias: str, system: WorkerSystem, identity: str | None, tool: str) -> str | None:
+    reply = _setup.ask_json(alias, system, "accounts", identity or UNENROLLED, tool).get("accounts")
+    if not isinstance(reply, list) or not all(isinstance(name, str) and re.fullmatch(NAME_PATTERN, name) for name in reply):
+        raise WorkerError(f"worker {alias}: the worker gave an answer this Legion does not understand.")
+    for name in sorted(reply):
+        try:
+            check_new_id(settings, name)
+        except AccountError:
+            continue
+        return name
+    return None
+
+
 def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, account: str | None, existing: Agent | None, target: "Target", changes: Plan, binding: list[str]) -> str:
     alias = target.alias
     system, identity = target.probe.system, target.before.identity
@@ -204,8 +217,9 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
                 return "unknown"
             raise
 
-    name = account or next_id(home, settings, tool.id, unavailable=lambda candidate: can_lookup and lookup(candidate) != "absent")
-    before = lookup(name) if can_lookup and account is not None else "absent" if can_lookup else "unknown"
+    interrupted = _interrupted_account(settings, alias, system, identity, tool.id) if account is None and can_lookup else None
+    name = account or interrupted or next_id(home, settings, tool.id, unavailable=lambda candidate: can_lookup and lookup(candidate) != "absent")
+    before = "unknown" if not can_lookup else lookup(name) if account or interrupted else "absent"
     mismatch = f"account {name} on {alias} is not a stock {tool.id} account in its own folder; choose another id."
     if before == "mismatch":
         raise AccountError(mismatch)

@@ -29,7 +29,8 @@ from legion.services.workers._ssh import (
 PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
 STEP_SECONDS = 30
 DIFFERENT_MACHINE = "worker {w} now reaches a different machine or login; settle its runs, then legion remote remove {w} and add it again."
-OTHER_HOST = "worker {w} is managed by another Legion host or alias; Legion manages a login from one host only."
+_FREE_LOGIN = "When no other host uses this login, delete ~/.legion/run/remote/identity on the worker."
+OTHER_HOST = "worker {w} is managed by another Legion host or alias; Legion manages a login from one host only. " + _FREE_LOGIN
 ADMIN = "worker {w}: the SSH login is an administrator; use a dedicated standard login (see Remote workers in the reference)."
 NO_GIT = "worker {w}: Git is missing; install it there as an administrator (Ubuntu: sudo apt install git; macOS: xcode-select --install), then run this again."
 _NOT_UNDERSTOOD = "worker {w}: the worker gave an answer this Legion does not understand."
@@ -208,7 +209,7 @@ def remove(home: Path, worker: str) -> list[str]:
             raise WorkerError(f"worker {worker} still has accounts: {', '.join(holding)}; remove them first.")
         settings.workers = [entry for entry in settings.workers or [] if entry.id != worker] or None
         _settings_io.save_locked(home, settings)
-    return [f"removed: worker {worker} (nothing was changed on the worker)"]
+    return [f"removed: worker {worker} (nothing was changed on the worker). {_FREE_LOGIN}"]
 
 
 def signin_command(home: Path, account: str) -> str:

@@ -150,7 +150,7 @@ def require_system(worker: str, system: WorkerSystem | None) -> WorkerSystem:
 def environment() -> dict[str, str]:
     names = ["PATH", "HOME", "SSH_AUTH_SOCK"]
     if sys.platform == "win32":
-        names += ["USERPROFILE", "SYSTEMROOT"]
+        names += ["USERPROFILE", "SYSTEMROOT", "PROGRAMDATA"]
     return {name: os.environ[name] for name in names if name in os.environ}
 
 

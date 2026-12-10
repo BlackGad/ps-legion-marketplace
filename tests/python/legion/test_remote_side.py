@@ -36,6 +36,7 @@ ACCOUNT = "worker-account"
 OPERANDS = {
     "hello": (),
     "versions": (),
+    "accounts": ("claude",),
     "account": (ACCOUNT,),
     "account-add": (ACCOUNT, "codex"),
     "account-remove": (ACCOUNT,),
@@ -176,6 +177,10 @@ def test_account_returns_the_actual_tool_and_detects_nonstock_accounts(worker_ho
     settings.parent.mkdir(parents=True, exist_ok=True)
     agent = {"id": ACCOUNT, "tool": "claude", "configDir": f"~/.legion/agents/{ACCOUNT}", **overrides}
     settings.write_text(json.dumps({"schemaVersion": 1, "agents": [agent], "channels": []}), encoding="utf-8")
+    listed = remote(worker_home, "accounts", identity, "claude")
+    assert listed.exit_code == 0, listed.output
+    assert json.loads(listed.stdout) == {"accounts": [] if overrides else [ACCOUNT]}
+    assert json.loads(remote(worker_home, "accounts", identity, "codex").stdout) == {"accounts": []}
     if not overrides:
         missing = remote(worker_home, "account", identity, ACCOUNT)
         assert (missing.exit_code, missing.stdout.strip()) == (2, "the claude program is not installed on this worker")
