@@ -276,6 +276,12 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    Path("result.txt").write_text("member result", encoding="utf-8")\n'
         '    subprocess.run(["git", "add", "result.txt"], check=True)\n'
         '    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "member result"], check=True)\n'
+        'if (temp / "hold-after-commit").exists():\n'
+        '    (temp / "committed").touch()\n'
+        "    for _ in range(1500):\n"
+        '        if not (temp / "hold-after-commit").exists():\n'
+        "            break\n"
+        "        time.sleep(0.02)\n"
         'if (temp / "report").exists():\n'
         '    (Path(os.environ["LEGION_TASK"]).parent / "out" / "report.md").write_text("member report", encoding="utf-8")\n'
         'if (temp / "follow-brief").exists():\n'
