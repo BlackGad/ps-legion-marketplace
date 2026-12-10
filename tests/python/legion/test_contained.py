@@ -2235,7 +2235,8 @@ allowed_packages = {"legion", "psutil", "pydantic", "pydantic_core", "annotated_
 class GuestImports:
     def find_spec(self, fullname, path=None, target=None):
         package = fullname.partition(".")[0]
-        if package not in sys.stdlib_module_names and package not in allowed_packages:
+        # Python's platform build data is named per platform (for example _sysconfigdata__linux_x86_64-linux-gnu), so sys.stdlib_module_names omits it.
+        if package not in sys.stdlib_module_names and package not in allowed_packages and not package.startswith("_sysconfigdata_"):
             raise ModuleNotFoundError(f"No module named {fullname!r} in the Contained image", name=fullname)
 
 sys.meta_path.insert(0, GuestImports())
