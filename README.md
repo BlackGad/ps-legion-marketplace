@@ -120,5 +120,6 @@ Choose where each member account runs. A local member has your full user rights.
 - [Technical reference](docs/reference.md): commands, installer options and files.
 - [DESIGN.md](DESIGN.md): architecture, for contributors.
 - [AI.md](AI.md): contracts for AI agents that use Legion.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to send a pull request.
 
 License: [MIT](LICENSE).
