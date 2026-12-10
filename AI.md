@@ -40,9 +40,8 @@ Run repository-scoped commands from the repository unless the command accepts `-
 | `legion takeover-brief --json [--repo <path>]` | Read-only context for the launch holding the repository's overseer lease. See the fields below. |
 | `legion remember TEXT [--scope repo\|global\|knowledge] [--repo <path>] --json` | Save one owner choice or lesson. Returns `status` (`saved` or `skipped`), `scope` and the destination `path`. |
 | `legion limits [--id <id>]... [--json]` | One metadata check per selected account, over SSH for remote accounts, and an array of snapshots with `account`, `tool` and `running`. JSON requires explicit IDs and preserves exact ISO reset timestamps. Bare text selects all configured accounts. The text table rounds resets to the nearest minute in UTC. Defined by the [limits model](plugins/legion/src/legion/services/limits/__init__.py). |
-| `legion goals --json` / `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
+| `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
 | `legion goals show <id-or-unique-title-part> [--all] [--json]` | [Goal detail](plugins/legion/schemas/goal-show.schema.json) |
-| `legion goals set --kind <kind> --item <json-object>` | Same full item and JSON receipt as `goals_write` with action `set` and `target.kind`. |
 | `legion backlog list [--all] [--json]` | [Backlog list](plugins/legion/schemas/backlog-list.schema.json) |
 | `legion backlog show <id> [--all] [--json]` | Same schema as backlog list. The response carries the match in `items` or `closed`. |
 

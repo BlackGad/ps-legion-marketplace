@@ -372,8 +372,6 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 | Command | What it does |
 | --- | --- |
 | `legion goals list` / `legion goals show <id-or-title-part>` | Show the current goal and milestone, or one goal with milestones and queue. |
-| `legion goals --json` | List goals and their milestones as JSON, including each milestone’s current stage. |
-| `legion goals set --kind <kind> --item <json-object>` | Edit a goal, milestone or task from its full item and read revision. Prints the JSON receipt. |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests or show one item. |
 | `legion remember TEXT [--scope repo\|global\|knowledge] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. The MCP equivalent is `remember`. |
 
@@ -399,7 +397,7 @@ Strategy writes create, edit, move, reorder or close work. Picking up a parked r
 
 **Create.** Supply the owner's shaped words as `intent`. The item and its editable Markdown companion commit together. The companion quotes the intent, followed by `item.reason` for a backlog item or `why` for a goal or milestone when supplied. Tasks have no companion.
 
-**Milestone stage.** On entering a stage, use `goals_write` with action `set` or `legion goals set --kind milestone --item <json-object>`. Send the full milestone at its read revision with `stage` set to a name from the [milestone flow](../plugins/legion/skills/legion-overseer/references/milestone-flow.md). Waiting and paused milestones retain their stage. Planned, done and dropped milestones have none.
+**Milestone stage.** Read the stage with `legion goals list --json` or `legion goals show <id-or-title-part> --json`. On entering a stage, use `goals_write` with action `set` and `target.kind` set to `milestone`. Send the full milestone at its read revision with `stage` set to a name from the [milestone flow](../plugins/legion/skills/legion-overseer/references/milestone-flow.md). Waiting and paused milestones retain their stage. Planned, done and dropped milestones have none.
 
 **Move.** For `goals_write move`, keep the current parent in `item.goalId` and set the destination in `target.goalId`. Add a new goal first if extracting a milestone. The milestone leaves its old order and enters the destination unordered. It keeps its task order. Parent IDs and revisions update, while milestone and task IDs stay fixed.
 

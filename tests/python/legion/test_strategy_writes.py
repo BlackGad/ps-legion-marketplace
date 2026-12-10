@@ -6,7 +6,6 @@ from typing import Any, Literal, cast
 
 import anyio
 import pytest
-from click.testing import CliRunner
 from lease_fakes import write_lease
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
@@ -25,7 +24,6 @@ from strategy_fixtures import (
     write_scaffold,
 )
 
-from legion.cli import main
 from legion.core._run import run_command
 from legion.mcp.server import build
 from legion.services.strategy import (
@@ -423,19 +421,6 @@ def test_milestone_stage_on_move(plain: Path, status: str) -> None:
     else:
         assert resident
         assert resident.stage == "Spec"
-
-
-@pytest.mark.integration
-def test_milestone_stage_cli(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(shared_repo)
-    runner = CliRunner()
-    current = item(DOCS, "Publish guide", "active", goalId=GOAL, stage="Design questions")
-    result = runner.invoke(main, ["goals", "set", "--kind", "milestone", "--item", json.dumps(current)])
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["item"]["stage"] == "Design questions"
-    result = runner.invoke(main, ["goals", "--json"])
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["goals"][0]["milestones"][0]["stage"] == "Design questions"
 
 
 @pytest.mark.parametrize(("kind", "source", "destination"), LEGAL)
