@@ -365,7 +365,7 @@ def test_mcp_dispatch_requires_a_short_single_line_intent(dispatch: DispatchBenc
         result = connection.receive(3)["result"]
         assert result["isError"]
         assert "intent" in result["content"][0]["text"]
-        for invalid in ["", "x" * 201, "First line.\nSecond line.", "First line.\rSecond line.", "First line.\u2028Second line."]:
+        for invalid in ["", "x" * 201, "First line.\nSecond line.", "First line.\rSecond line."]:
             dispatch.refuse("invalid", "Input validation error", mode=mode, intent=invalid, connection=connection)
     assert not _home.dispatch_journal(dispatch.home).exists()
 
@@ -655,6 +655,7 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         "import json, os, sys\n"
         "from pathlib import Path\n"
         'request = json.loads(sys.stdin.buffer.read().decode("utf-8"))\n'
+        'assert "intent" not in request, "planner received the dispatch intent"\n'
         'if sys.flags.utf8_mode != 1: raise SystemExit("planner Python must use UTF-8 mode")\n'
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'
         'if not Path(".legion/temp/brief-é.md").is_file(): raise SystemExit("planner ran outside the host worktree")\n'

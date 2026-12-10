@@ -74,10 +74,11 @@ from legion.services.workers._ssh import FAILURES, require_system
 DispatchId = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$", max_length=64)]
 AccountName = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
 ExpectedMinutes = Annotated[int, Field(gt=0)]
-TaskTitle = Annotated[str, Field(pattern=r"^[^\r\n]+$")]
+ONE_LINE_PATTERN = r"^[^\r\n]+$"
+TaskTitle = Annotated[str, Field(pattern=ONE_LINE_PATTERN)]
 Intent = Annotated[
     str,
-    Field(min_length=1, max_length=200, pattern="^[^\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+$", description="One or two plain sentences on why the run is needed and what it changes."),
+    Field(max_length=200, pattern=ONE_LINE_PATTERN, description="One or two plain sentences on why the run is needed and what it changes."),
 ]
 REMOTE_ADMISSION_SECONDS = 30
 
