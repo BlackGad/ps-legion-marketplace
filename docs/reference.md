@@ -642,6 +642,8 @@ Use a dedicated, trusted, unelevated Windows, Linux or macOS login for Claude Co
 
 Use `legion remote deploy <alias>` to prepare a worker ahead of time or update it. It uses the release track by default. Pass `--ref main` for the main track or `--tool claude` or `--tool codex` to include a tool beyond those used by this machine's accounts on that worker. Settle open and uncollected runs first. Deploy pauses new dispatch admission on this machine until the step ends. If preparation is interrupted, preview and apply the same command again.
 
+Adding an account installs the Legion plugin into its profile on the worker. If this is interrupted, repeat the add with the same account ID to finish. Codex uses device authorization and stores its login in the worker profile. Legion configures a missing or empty Codex configuration for file storage. If the configuration already has content, set `cli_auth_credentials_store = "file"` at the top level before adding the account or signing in.
+
 #### Resolve an SSH configuration refusal
 
 Legion checks effective configuration with `ssh -G` after applying its fixed options. Interactive sign-in uses the same checks. Remove settings named in a refusal.

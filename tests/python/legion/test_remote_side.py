@@ -18,6 +18,7 @@ from legion.cli import main
 from legion.core import _home, _plugin
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core import _lifetime
+from legion.services.installation import _user_path
 from legion.services.runs._named_run import NamedRun, RunRefusalError
 from legion.services.workers import _remote, run
 
@@ -52,6 +53,8 @@ def remote(home: Path, verb: str, *operands: str, protocol: str = PROTOCOL, stdi
 @pytest.fixture
 def worker_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)
+    if sys.platform == "win32":
+        monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
     return tmp_path
 
 
@@ -83,6 +86,28 @@ def test_hello_is_read_only_and_enrollment_keeps_its_identity(worker_home: Path,
     assert remote(worker_home, "enroll").stdout == enrolled.stdout
     assert json.loads(remote(worker_home, "hello").stdout)["identity"] == identity
     assert "_remote" not in CliRunner().invoke(main, ["--help"]).output
+
+
+def test_fresh_worker_hello_finds_tools_on_worker_path(worker_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    binaries = worker_home / ".local/bin"
+    binaries.mkdir(parents=True)
+    vendor = worker_home / "vendor"
+    vendor.mkdir()
+    only_on_path(monkeypatch, worker_home)
+    if sys.platform == "win32":
+        monkeypatch.setattr(sys, "argv", [str(binaries / "legion.exe")])
+        (binaries / "claude.exe").touch()
+        for name in ("codex", "git"):
+            (vendor / f"{name}.exe").touch()
+        monkeypatch.setenv("LEGION_TEST_USER_PATH_FILE", str(worker_home / "user-path"))
+        (worker_home / "user-path").write_text(str(vendor), encoding="utf-8")
+    else:
+        monkeypatch.setattr(sys, "argv", [str(binaries / "legion")])
+        for name in ("claude", "codex", "git"):
+            (binaries / name).touch(mode=0o700)
+    result = remote(worker_home, "hello")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["programs"] == {"claude": True, "codex": True, "git": True}
 
 
 @pytest.mark.parametrize("verb", OPERANDS)
@@ -157,7 +182,7 @@ def test_account_returns_the_actual_tool_and_detects_nonstock_accounts(worker_ho
         folder.mkdir(parents=True)
     result = remote(worker_home, "account", identity, ACCOUNT)
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {"state": "mismatch" if overrides else "ok", "tool": "claude"}
+    assert json.loads(result.stdout) == {"state": "mismatch" if overrides else "absent", "tool": "claude"}
 
 
 def test_account_add_refuses_an_unrelated_empty_folder(worker_home: Path, identity: str) -> None:
@@ -278,14 +303,20 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
             "temp = os.path.abspath('login-temp')\n"
             "os.makedirs(temp, exist_ok=True)\n"
             "os.environ.update(TEMP=temp, TMP=temp, TMPDIR=temp, OPENAI_API_KEY='fixture-key', GIT_DIR='fixture-hook')\n"
+            f"os.environ['FAKE_CLI_MARKETPLACE_CHECKOUT'] = {str(_plugin.PLUGIN_ROOT.parents[1])!r}\n"
+            "os.environ['LEGION_TEST_USER_PATH_FILE'] = os.path.abspath('empty-user-path')\n"
             "main()\n"
         ),
     )
     fake = home.parent / "stock.py"
     fake.write_text(
         "import json, os, sys\n"
+        "if sys.argv[1:2] == ['plugin']:\n"
+        f"    sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        "    from fake_cli import main\n"
+        "    raise SystemExit(main('codex', sys.argv[1:]))\n"
         "reply = [os.environ['CODEX_HOME'], sys.argv[1:], sys.stdin.read()]\n"
-        "if sys.argv[1:]:\n"
+        "if sys.argv[1:2] == ['app-server']:\n"
         "    reply += [os.getcwd(), *(os.environ.get(name) for name in ('GH_CONFIG_DIR', 'TMPDIR', 'OPENAI_API_KEY', 'GIT_DIR'))]\n"
         "print(json.dumps(reply))\n",
         encoding="utf-8",
@@ -312,7 +343,7 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
     assert call("account-add", "codex").strip() == f"skip: account {ACCOUNT} (already done)".encode()
     folder = home / ".legion/agents" / ACCOUNT
     assert json.loads(call("account")) == {"state": "ok", "tool": "codex"}
-    assert json.loads(call("signin", stdin=b"sign in")) == [str(folder), [], "sign in"]
+    assert json.loads(call("signin", stdin=b"sign in")) == [str(folder), ["login", "--device-auth"], "sign in"]
     config, args, request, cwd, gh_config, login_temp, auth, hook = json.loads(call("probe", stdin=b"request"))
     assert (config, args, request) == (str(folder), ["app-server", "--listen", "stdio://"], "request")
     assert Path(cwd).parent.resolve() == (home / "login-temp").resolve()
