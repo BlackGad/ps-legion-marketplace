@@ -65,10 +65,10 @@ def outlander(home: Path, tool: CatalogTool | ToolDescriptor) -> tuple[Path, str
     return (folder, tool.command) if folder is not None and shutil.which(tool.command) else None
 
 
-def folders(home: Path, tool: CatalogTool, settings: PersonalisationSettings, *, include_default: bool = True) -> list[tuple[Path, str | None]]:
+def folders(home: Path, tool: CatalogTool, settings: PersonalisationSettings) -> list[tuple[Path, str | None]]:
     accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in settings.agents if agent.tool == tool.id and is_host_account(settings, agent)]
     targets: dict[str, tuple[Path, str | None]] = {}
-    stock = outlander(home, tool) if include_default else None
+    stock = outlander(home, tool)
     for folder, command in ([stock] if stock else []) + accounts:
         key = folder_key(folder)
         if key not in targets or targets[key][1] is None:

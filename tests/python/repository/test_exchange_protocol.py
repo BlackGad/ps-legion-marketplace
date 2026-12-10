@@ -7,6 +7,7 @@ def test_exchange_shape_is_pinned_to_protocol_four() -> None:
     assert set(Launch.model_fields) == {"args", "stdin", "mode", "author"}
     assert exchange.VERBS == (
         ("hello", ("protocol",)),
+        ("versions", ("protocol", "identity")),
         ("account", ("protocol", "identity", "account")),
         ("account-add", ("protocol", "identity", "account", "tool")),
         ("account-remove", ("protocol", "identity", "account")),

@@ -35,6 +35,7 @@ TOKEN = "a" * 32
 ACCOUNT = "worker-account"
 OPERANDS = {
     "hello": (),
+    "versions": (),
     "account": (ACCOUNT,),
     "account-add": (ACCOUNT, "codex"),
     "account-remove": (ACCOUNT,),
@@ -78,7 +79,6 @@ def test_hello_is_read_only_and_reports_the_worker_identity(worker_home: Path, m
         "root": str(worker_home / ".legion/run/remote"),
         "version": json.loads((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8"))["version"],
         "programs": {"claude": False, "codex": False, "git": False},
-        "versions": {},
     }
     assert not (worker_home / ".legion").exists()
     identity = seed_worker_identity(worker_home)
@@ -114,12 +114,12 @@ def test_fresh_worker_hello_finds_tools_on_worker_path(worker_home: Path, monkey
     assert result.exit_code == 0, result.output
     hello = json.loads(result.stdout)
     assert hello["programs"] == {"claude": True, "codex": True, "git": True}
-    assert hello["versions"] == {}
+    assert "versions" not in hello
 
 
 @pytest.mark.parametrize("verb", OPERANDS)
 def test_every_verb_checks_operands_and_protocol(worker_home: Path, identity: str, verb: str) -> None:
-    operands = (identity, *OPERANDS[verb]) if OPERANDS[verb] else ()
+    operands = (identity, *OPERANDS[verb]) if verb != "hello" else ()
     malformed = (*operands[:-1], "../bad") if operands else ("../bad",)
     result = remote(worker_home, verb, *malformed)
     assert (result.exit_code, result.stdout.strip()) == (2, "invalid worker verb or operands")
@@ -140,7 +140,7 @@ def test_new_protocol_takes_precedence_over_a_changed_operand_count(worker_home:
 @pytest.mark.parametrize("verb", OPERANDS)
 def test_every_verb_refuses_elevated_logins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verb: str) -> None:
     monkeypatch.setattr(_lifetime, "administrator", lambda: True)
-    operands = ("c" * 32, *OPERANDS[verb]) if OPERANDS[verb] else ()
+    operands = ("c" * 32, *OPERANDS[verb]) if verb != "hello" else ()
     result = remote(tmp_path, verb, *operands)
     assert (result.exit_code, result.stdout.strip()) == (2, "Legion does not run as an administrator on a worker; use a dedicated login.")
     assert not (tmp_path / ".legion").exists()
@@ -345,7 +345,10 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
     reply = json.loads(hello.out)
     assert reply["identity"] == identity
     assert reply["programs"]["codex"] is True
-    assert reply["versions"] == {"codex": "1.2.3"}
+    assert "versions" not in reply
+    versions = run("build-box", SYSTEM, "versions", PROTOCOL, identity, timeout=25)
+    assert (versions.code, versions.failure) == (0, None), versions
+    assert json.loads(versions.out) == {"codex": "1.2.3"}
 
     def call(verb: str, *operands: str, stdin: bytes = b"") -> bytes:
         reply = run("build-box", SYSTEM, verb, PROTOCOL, identity, ACCOUNT, *operands, stdin=stdin, timeout=25)

@@ -1,10 +1,15 @@
 import json
+import os
 import re
 import shutil
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable
+from contextlib import suppress
+from io import BytesIO
 from pathlib import Path
+from typing import IO
 
 import pytest
 from click.testing import CliRunner, Result
@@ -15,6 +20,9 @@ from settings_fakes import save_settings
 
 from legion.cli import main
 from legion.core import _home, _settings_io
+from legion.core._plugin import PLUGIN_ROOT
+from legion.core._run import TransferLimitError, receive_bytes
+from legion.core._settings_models import WorkerSystem
 from legion.core._settings_models import Agent, PersonalisationSettings, ssh_selector
 from legion.services.accounts import _accounts, _remove
 from legion.services.dispatch import _admit
@@ -35,6 +43,7 @@ MARKER = "synthetic-secret-value"
 PROTOCOL_LINE = "exchange protocol 4 expected, worker speaks 2; update Legion on the side that is older."
 ADMIN = "Legion does not run as an administrator on a worker; use a dedicated login."
 CLAUDE_MISSING = Reply(2, b"the claude program is not installed on this worker", None)
+INCOMPLETE = "preparation stopped before it finished; the worker may still be finishing. Wait a few minutes, then run the same command again."
 
 
 def hello(identity: str | None, os: str = "linux", protocol: object = 4, version: str = "0.39.0", claude: str = "2.1.38") -> Reply:
@@ -53,12 +62,19 @@ class Transport:
         self.git: str | None = "2.43.0"
         self.replies: dict[str, list[Reply]] = {}
         self.calls: list[tuple[str, ...]] = []
+        self.versions: dict[str, str] = {}
 
     def run(self, worker: str, system: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
         assert worker == self.alias
+        if verb == "versions":
+            return Reply(0, json.dumps(self.versions).encode(), None)
         self.calls.append((verb, *operands))
         answers = self.replies[verb]
-        return answers.pop(0) if len(answers) > 1 else answers[0]
+        reply = answers.pop(0) if len(answers) > 1 else answers[0]
+        if verb == "hello" and reply.code == 0:
+            with suppress(ValueError, AttributeError):
+                self.versions = json.loads(reply.out).get("versions", {})
+        return reply
 
     def reply(self, **replies: Reply) -> None:
         self.replies.update({verb.replace("_", "-"): [answer] for verb, answer in replies.items()})
@@ -181,9 +197,7 @@ def test_deploy_refuses_legacy_worker_with_a_changed_identity(home: Path, transp
 
 
 def test_posix_bootstrap_uses_fixed_command_and_plain_text(monkeypatch: pytest.MonkeyPatch) -> None:
-    def ssh(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        if "-G" in command:
-            return subprocess.CompletedProcess(command, 0, b"", b"")
+    def ssh(command: list[str], _environment: dict[str, str], output: IO[bytes], **kwargs: object) -> tuple[int, bytes]:
         assert command[command.index("--") + 1 :] == [
             "build-box",
             "sh",
@@ -199,11 +213,13 @@ def test_posix_bootstrap_uses_fixed_command_and_plain_text(monkeypatch: pytest.M
             "codex",
             "--main",
         ]
-        assert kwargs["input"] == b"printf 'fixture\\n'\n"
-        return subprocess.CompletedProcess(command, 0, b"legion-deploy done\n", b"")
+        assert kwargs["stdin"] == b"printf 'fixture\\n'\n"
+        output.write(b"legion-deploy done\n")
+        return 0, b""
 
     monkeypatch.setattr(_ssh.shutil, "which", lambda *_args, **_kwargs: "fake-ssh")
-    monkeypatch.setattr(_ssh.subprocess, "run", ssh)
+    monkeypatch.setattr(_ssh, "check_config", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(_ssh, "receive_bytes", ssh)
     result = _ssh.send_bootstrap("build-box", "linux", "printf 'fixture\\n'\n", IDENTITY, "verify", ["codex", "claude"], "main")
     assert result.out == b"legion-deploy done\n"
 
@@ -232,7 +248,7 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
     assert changed.stderr.strip() == "The add plan changed. Review the current plan before applying."
     assert not (home / ".legion").exists()
 
-    def send(worker: str, system: str, script: str, identity: str, intent: str, tools: list[str], ref: str) -> Reply:
+    def send(worker: str, system: str, script: str, identity: str, intent: str, tools: list[str], ref: str, *, progress: Callable[[bytes], None]) -> Reply:
         [pending] = stored(home).workers or []
         assert (worker, system, identity, intent, tools, ref) == ("build-box", "linux", pending.identity, "enroll", ["claude"], "release")
         assert pending.os is None
@@ -243,13 +259,17 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
         assert script.endswith('main "$@"\n}')
         transport.reply(hello=hello(identity), account_add=Reply(0, f"{MARKER}\nadded\n".encode(), None))
         transport.replies["account"] = [account("absent", None), account("ok")]
-        return Reply(0, f"{MARKER}\nlegion-step uv skip\nlegion-step claude installed 2.1.38\nlegion-deploy done\n".encode(), None)
+        reply = f"{MARKER}\nlegion-step git skip 2.43.0.windows.1\nlegion-step claude installed 2.1.38\nlegion-deploy done\n".encode()
+        for line in reply.splitlines(keepends=True):
+            progress(line)
+        return Reply(0, reply, None)
 
     monkeypatch.setattr(_ssh, "send_bootstrap", send)
     result = runner.invoke(main, command)
     assert result.exit_code == 0, result.output
     assert "Apply?" not in result.output
     assert MARKER not in result.output
+    assert "Git 2.43.0.windows.1" in result.output
     assert result.stdout.splitlines()[-1].endswith("account signin claude1")
     assert [agent.id for agent in stored(home).agents] == ["claude1"]
     assert [entry.os for entry in stored(home).workers or []] == ["linux"]
@@ -258,10 +278,10 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
 @pytest.mark.parametrize(
     ("reply", "protocol", "message"),
     [
-        (Reply(0, b"legion-step uv installed\n", None), 4, "preparation stopped before it finished; run the same command again."),
-        (Reply(0, b"legion-deploy done\n", None), 5, "preparation stopped before it finished; run the same command again."),
-        (Reply(0, b"x" * (1024**2) + b"\nlegion-deploy done\n", None), 4, "preparation stopped before it finished; run the same command again."),
-        (Reply(2, b"legion-step codex failed\n", None), 4, "a download failed (Codex); check HTTPS access from there, then run this again."),
+        (Reply(0, b"legion-step uv installed\n", None), 4, INCOMPLETE),
+        (Reply(0, b"legion-deploy done\n", None), 5, INCOMPLETE),
+        (Reply(0, b"x" * (1024**2) + b"\nlegion-deploy done\n", None), 4, INCOMPLETE),
+        (Reply(2, b"legion-step codex failed\n", None), 4, "preparing Codex failed; run this again, and check HTTPS access from there if it repeats."),
     ],
 )
 def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, reply: Reply, protocol: int, message: str) -> None:
@@ -269,7 +289,7 @@ def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transpor
     transport.reply(hello=hello(IDENTITY))
     calls = []
 
-    def send(_worker: str, _system: str, _script: str, identity: str, intent: str, _tools: list[str], _ref: str) -> Reply:
+    def send(_worker: str, _system: str, _script: str, identity: str, intent: str, _tools: list[str], _ref: str, **_kwargs: object) -> Reply:
         assert [entry.os for entry in stored(home).workers or []] == [None]
         calls.append(identity)
         assert intent == "verify"
@@ -298,54 +318,140 @@ def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transpor
 @pytest.mark.parametrize(
     ("marker", "recorded", "message"),
     [
-        ("admin", False, _setup.ADMIN),
-        ("identity", False, _setup.OTHER_HOST),
-        ("identity", True, _setup.DIFFERENT_MACHINE),
-        ("runs", True, "worker {w} still holds runs; collect them from the host that started them, then run this again."),
-        ("policy", False, "worker {w}: Windows blocked Legion's installer (execution policy or application control); ask its administrator to allow it for this login."),
+        ("admin refused", False, _setup.ADMIN),
+        ("identity refused", False, _setup.OTHER_HOST),
+        ("identity refused", True, _setup.DIFFERENT_MACHINE),
+        (
+            "runs refused",
+            True,
+            "worker {w} still holds runs; collect them from the host that started them. For an abandoned run, delete its folder under ~/.legion/run/remote on the worker once nothing runs there.",
+        ),
+        ("policy refused", False, "worker {w}: Windows blocked Legion's installer (execution policy or application control); ask its administrator to allow it for this login."),
+        ("curl missing", False, "worker {w}: curl is missing; install it on the worker, then run this again."),
     ],
 )
 def test_deploy_translates_worker_guards(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, marker: str, recorded: bool, message: str) -> None:
     if recorded:
         record(home, account_ids=["claude-remote"])
-    transport.reply(hello=Reply(127, b"", "legion not found"))
-    if marker == "policy":
+    transport.reply(hello=hello(IDENTITY) if recorded else Reply(127, b"", "legion not found"))
+    if marker == "policy refused":
         monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe("windows"))
-    monkeypatch.setattr(_ssh, "send_bootstrap", lambda *_values: Reply(2, f"{MARKER}\nlegion-step {marker} refused\n".encode(), None))
+    monkeypatch.setattr(_ssh, "send_bootstrap", lambda *_values, **_kwargs: Reply(2, f"{MARKER}\nlegion-step {marker}\n".encode(), None))
     result = deploy(home, "--yes")
     assert result.exit_code == 1
     assert result.stderr.strip() == message.format(w="build-box")
     assert MARKER not in result.output
     assert transport.verbs() == ["hello", "hello"]
+    assert [(entry.identity, entry.os) for entry in stored(home).workers or []] == ([(IDENTITY, "linux")] if recorded else [])
+
+
+@pytest.mark.parametrize(
+    ("code", "stderr", "system"),
+    [
+        (127, b"bash: line 1: /home/lw/.local/bin/legion: No such file or directory", "linux"),
+        (127, b"zsh:1: no such file or directory: /Users/lw/.local/bin/legion", "macos"),
+        (127, b"sh: 1: /home/lw/.local/bin/legion: not found", "linux"),
+        (127, b"", "linux"),
+        (1, b"'.local\\bin\\legion.exe' is not recognized as an internal or external command", "windows"),
+        (1, b"The term '.local\\bin\\legion.exe' is not recognized as the name of a cmdlet", "windows"),
+    ],
+)
+def test_missing_legion_shell_diagnostics(code: int, stderr: bytes, system: WorkerSystem) -> None:
+    assert _ssh.classify(code, stderr, system=system) == "legion not found"
+
+
+def test_add_current_worker_does_not_block_on_another_accounts_run(home: Path, transport: Transport) -> None:
+    record(home, account_ids=["claude-remote"])
+    assert reserve(home, "first", account="claude-remote", launch={"worker": "build-box", "remote": "pending"})
+    transport.reply(hello=hello(IDENTITY), account=account("absent", None))
+    result = ssh_add(home)
+    assert result.exit_code == 0, result.output
+    assert "already current" in result.output
+
+
+def test_remove_account_from_unprepared_worker(home: Path, transport: Transport) -> None:
+    record(home, account_ids=["claude-remote"])
+    settings = stored(home)
+    assert settings.workers
+    settings.workers = [settings.workers[0].model_copy(update={"os": None})]
+    save_settings(home, settings)
+    assert _remove.remove(home, "claude-remote") == ["account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."]
+    assert not transport.calls
+
+
+@pytest.mark.integration
+def test_bootstrap_progress_arrives_before_process_exit(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ack = home / "ack"
+    code = (
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "sys.stdin.buffer.read()\n"
+        "sys.stderr.buffer.write(b'x' * 131072)\n"
+        "sys.stderr.flush()\n"
+        "print('legion-step git skip 2.43.0.windows.1', flush=True)\n"
+        f"for _ in range(200):\n if Path({str(ack)!r}).is_file(): break\n time.sleep(.02)\n"
+        "else: raise SystemExit(9)\n"
+        "print('legion-deploy done', flush=True)\n"
+    )
+    monkeypatch.setattr(_ssh, "check_config", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(_ssh, "_call", lambda *_args: Call([sys.executable, "-c", code], dict(os.environ)))
+
+    def progress(line: bytes) -> None:
+        if line.rstrip(b"\r\n") == b"legion-step git skip 2.43.0.windows.1":
+            ack.touch()
+
+    reply = _ssh.send_bootstrap("build-box", "windows", "", IDENTITY, "verify", [], "release", progress=progress)
+    assert reply.code == 0
+    assert ack.is_file()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        ("print('x' * 1000, flush=True)", TransferLimitError),
+        ("import time; time.sleep(20)", subprocess.TimeoutExpired),
+    ],
+)
+def test_streamed_worker_reply_obeys_the_limit_and_deadline(body: str, error: type[Exception]) -> None:
+    lines: list[bytes] = []
+    out = BytesIO()
+    command = [sys.executable, "-c", f"print('ready', flush=True)\n{body}"]
+    with pytest.raises(error):
+        receive_bytes(command, os.environ, out, limit=20, timeout=2, label="fixture", progress=lines.append)
+    assert lines == [b"ready\r\n" if sys.platform == "win32" else b"ready\n"]
 
 
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform != "win32", reason="requires Windows PowerShell")
 @pytest.mark.parametrize("shell", ["powershell.exe", "pwsh.exe"], ids=["5.1", "7"])
-def test_windows_deploy_loader_checks_the_whole_frame(shell: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_windows_deploy_loader_checks_the_whole_frame(shell: str, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     executable = shutil.which(shell)
     assert executable is not None
     run = subprocess.run
     commands = []
 
-    def ssh(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        if "-G" in command:
-            return subprocess.CompletedProcess(command, 0, b"", b"")
+    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+
+    def ssh(command: list[str], _environment: dict[str, str], output: IO[bytes], **kwargs: object) -> tuple[int, bytes]:
         program, *arguments = command[command.index("--") + 2 :]
         assert program == "powershell.exe"
         commands.append(arguments)
-        frame = kwargs["input"]
+        frame = kwargs["stdin"]
         assert isinstance(frame, bytes)
         assert b"\r" not in frame
-        code = ["legion-payload end", "unterminated", "bad header"][len(commands) - 1]
+        code = ["legion-payload end", "unterminated", "bad header", "packaged bootstrap"][len(commands) - 1]
         if code == "unterminated":
             frame = frame.replace(b"legion-payload end\n", b"")
         elif code == "bad header":
             frame = frame.replace(b" verify ", b" injected; ")
-        return run([executable, *arguments], input=frame, capture_output=True, check=False, timeout=30)
+        result = run([executable, *arguments], input=frame, capture_output=True, check=False, timeout=30, env=env)
+        output.write(result.stdout)
+        return result.returncode, result.stderr
 
     monkeypatch.setattr(_ssh.shutil, "which", lambda *_args, **_kwargs: "fake-ssh.exe")
-    monkeypatch.setattr(_ssh.subprocess, "run", ssh)
+    monkeypatch.setattr(_ssh, "check_config", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(_ssh, "receive_bytes", ssh)
     script = 'param($Worker, $Identity, [string[]]$Tool, $Ref)\nWrite-Output "$Worker $Identity $($Tool -join ",") $Ref"\n'
     full = _ssh.send_bootstrap("build-box", "windows", script, IDENTITY, "verify", ["codex", "claude"], "main")
     assert full.code == 0
@@ -354,7 +460,19 @@ def test_windows_deploy_loader_checks_the_whole_frame(shell: str, monkeypatch: p
         cut = _ssh.send_bootstrap("build-box", "windows", script, IDENTITY, "verify", ["codex"], "release")
         assert cut.code != 0
         assert cut.out == b""
-    assert commands[0] == commands[1] == commands[2]
+    known_home = run([executable, "-NoProfile", "-NonInteractive", "-Command", "[Console]::WriteLine($HOME)"], capture_output=True, check=True, timeout=30, env=env)
+    assert Path(os.fsdecode(known_home.stdout).strip()) == home
+    identity = home / ".legion/run/remote/identity"
+    identity.parent.mkdir(parents=True)
+    identity.write_bytes(f"{OTHER}\n".encode("ascii"))
+    before = list(home.rglob("*"))
+    package = (PLUGIN_ROOT / "bootstrap/install.ps1").read_text(encoding="utf-8")
+    refused = _ssh.send_bootstrap("build-box", "windows", package, IDENTITY, "verify", ["codex"], "release")
+    assert refused.code != 0
+    assert refused.out.strip() == b"legion-step identity refused"
+    assert list(home.rglob("*")) == before
+    assert identity.read_bytes() == f"{OTHER}\n".encode("ascii")
+    assert all(command == commands[0] for command in commands)
 
 
 def record(home: Path, *, account_ids: list[str] | None = None, identity: str = IDENTITY, alias: str = "build-box") -> None:
@@ -415,6 +533,7 @@ def test_add_stops_automatic_naming_when_the_candidate_check_fails(home: Path, t
         (b"legion-os Darwin\n", b"", "macos", None),
         (b"", b"\r\nMicrosoft Windows [Version 10.0.22631.1234]\r\n", "windows", None),
         (b"git version 2.52.0.windows.1\n", b"Microsoft Windows [Version 10.0.22631]\r\n", "windows", "2.52.0.windows.1"),
+        (b"legion-os MINGW64_NT-10.0-26100\n", b"", None, None),
         (b"legion-os FreeBSD\n", b"", None, None),
     ],
 )
@@ -655,6 +774,8 @@ def test_add_remote_refuses_a_worker_replaced_during_verification(home: Path, mo
         assert system == "linux"
         if verb == "hello":
             return hello(IDENTITY)
+        if verb == "versions":
+            return Reply(0, b"{}", None)
         assert (worker, verb, operands) == ("build-box", "account", ("4", IDENTITY, "claude-remote"))
         assert stdin == b""
         assert timeout == _setup.STEP_SECONDS

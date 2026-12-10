@@ -67,7 +67,7 @@ from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.repository import _lease
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
-from legion.services.workers._setup import read_hello
+from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello
 from legion.services.workers._ssh import FAILURES, require_system
 
 
@@ -609,7 +609,7 @@ def _preflight_contained(home: Path, request: Request, agent: Agent, selector: s
 
 
 def _worker_changed(worker: str) -> _RefusalError:
-    return _RefusalError(f"worker {worker} now reaches a different machine or login; settle its runs, then legion remote remove {worker} and set it up again. Dispatch again when it is fixed.")
+    return _RefusalError(DIFFERENT_MACHINE.format(w=worker) + " Dispatch again when it is fixed.")
 
 
 def _remote_reply(worker: str, system: WorkerSystem, verb: str, *operands: str, deadline: float) -> dict[str, object]:

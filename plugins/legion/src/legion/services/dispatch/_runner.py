@@ -82,7 +82,8 @@ def _placement(home: Path, id: str, launch: Mapping[str, str], *, recover: bool 
             return _remote_run.RemoteRun(alias, identity, token, system)
         try:
             enrolled = enrolled_worker(_settings_io.load_or_empty(home, references=False), alias)
-            system = require_system(alias, enrolled.os if enrolled else None)
+            known = enrolled.os if enrolled else None
+            system = known if recover else require_system(alias, known)
         except (SettingsError, WorkerError) as error:
             raise CollectError(str(error)) from None
         return _remote_run.RemoteRun(alias, identity, token, system)

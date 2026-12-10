@@ -4,7 +4,7 @@ import json
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -21,13 +21,18 @@ from legion.services.workers import WorkerError, _setup, _ssh
 TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex"}
 _PART_NAMES = {"uv": "uv", "python": "Python", "legion": "Legion", "git": "Git", "plugin": "Legion", **TOOL_NAMES}
 _STEP = re.compile(
-    rb"legion-step (guard|admin|identity|runs|policy|uv|python|legion|git|plugin|claude|codex) "
-    rb"(installed|updated|skip|ready|missing|refused|failed)(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:-[a-zA-Z0-9.-]{1,40})?))?"
+    rb"legion-step (guard|admin|identity|runs|policy|curl|uv|python|legion|git|plugin|claude|codex) "
+    rb"(installed|updated|skip|ready|missing|refused|failed)(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?(?:-[a-zA-Z0-9.-]{1,40})?))?\r?\n"
 )
 _LOCKED = "another deploy or dispatch is being admitted on this machine; try again when it ends."
-_HOLDING = "worker {w} still holds runs; collect them from the host that started them, then run this again."
+_HOLDING = "worker {w} still holds runs; collect them from the host that started them. For an abandoned run, delete its folder under ~/.legion/run/remote on the worker once nothing runs there."
+_NO_CURL = "worker {w}: curl is missing; install it on the worker, then run this again."
 _POLICY = "worker {w}: Windows blocked Legion's installer (execution policy or application control); ask its administrator to allow it for this login."
-_INCOMPLETE = "worker {w}: preparation stopped before it finished; run the same command again."
+_INCOMPLETE = "worker {w}: preparation stopped before it finished; the worker may still be finishing. Wait a few minutes, then run the same command again."
+
+
+class GuardRefusalError(WorkerError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -96,10 +101,10 @@ class Target:
         return action + ". Dispatches on this machine wait until this step ends."
 
     @contextmanager
-    def locked(self, home: Path, tools: list[str]) -> Iterator[None]:
+    def locked(self, home: Path, tools: list[str], *, account_tool: str | None = None) -> Iterator[None]:
         try:
             with dispatch_lock(home):
-                current = inspect(home, _settings_io.load_or_empty(home), self.alias, tools, self.ref, locked=True)
+                current = inspect(home, _settings_io.load_or_empty(home), self.alias, tools, self.ref, locked=True, account_tool=account_tool)
                 if current != self:
                     raise WorkerError("The add plan changed. Review the current plan before applying.")
                 yield
@@ -116,10 +121,16 @@ class Target:
         pending = Worker.model_validate({"id": alias, "identity": record.identity if record is not None else uuid4().hex})
         _record(home, self, record, pending)
         say(f"Preparing {alias} (this can take several minutes)...")
-        reply = _ssh.send_bootstrap(alias, system, script, pending.identity, "verify" if self.accounts else "enroll", self.tools, self.ref)
-        installed = _read_reply(self, reply, say)
+        reply = _ssh.send_bootstrap(alias, system, script, pending.identity, "verify" if self.accounts else "enroll", self.tools, self.ref, progress=lambda line: _say_step(self, line, say))
+        try:
+            installed = _read_reply(self, reply)
+        except GuardRefusalError:
+            _record(home, self, pending, record)
+            raise
         try:
             after = _setup.deploy_hello(alias, system, recorded=True)
+            if after.identity == pending.identity and self.tools:
+                after = _setup.with_versions(alias, system, after)
         except WorkerError:
             raise WorkerError(_INCOMPLETE.format(w=alias)) from None
         if after.protocol != int(_setup.PROTOCOL) or after.identity != pending.identity or after.version is None or not all(after.programs.get(tool) for tool in ["git", *self.tools]):
@@ -144,13 +155,14 @@ def _refuse_runs(home: Path, alias: str, accounts: dict[str, str], *, locked: bo
         raise WorkerError(f"worker {alias} has runs to settle: {', '.join(sorted(runs))}; collect them, then run this again.")
 
 
-def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: list[str], ref: str = "release", *, locked: bool = False) -> Target:
+def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: list[str], ref: str = "release", *, locked: bool = False, account_tool: str | None = None) -> Target:
     _ssh._checked_worker(alias)
     record = _setup.enrolled_worker(settings, alias)
     if record is not None and any(worker.id != alias and worker.identity == record.identity for worker in settings.workers or ()):
         raise WorkerError(_setup.OTHER_HOST.format(w=alias))
     accounts = _accounts(settings, alias)
-    _refuse_runs(home, alias, accounts, locked=locked)
+    if account_tool is None:
+        _refuse_runs(home, alias, accounts, locked=locked)
     probe = _ssh.probe(alias)
     if record is not None and record.os is not None and record.os != probe.system:
         raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
@@ -164,52 +176,66 @@ def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: li
             raise WorkerError(_setup.OTHER_HOST.format(w=alias))
         if record is not None and before.identity != record.identity and (before.identity is not None or record.os is not None or accounts):
             raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
-    return Target(alias, probe, before, record, accounts, sorted(set(accounts.values()) | set(tools)), ref)
+    target = Target(alias, probe, before, record, accounts, sorted(set(accounts.values()) | set(tools)), ref)
+    if account_tool is not None and target.needs_prepare(account_tool):
+        _refuse_runs(home, alias, accounts, locked=locked)
+    if target.tools:
+        target = replace(target, before=_setup.with_versions(alias, probe.system, before))
+    return target
 
 
-def _record(home: Path, target: Target, previous: Worker | None, entry: Worker) -> None:
+def _record(home: Path, target: Target, previous: Worker | None, entry: Worker | None) -> None:
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
         if _setup.enrolled_worker(settings, target.alias) != previous or _accounts(settings, target.alias) != target.accounts:
             raise WorkerError(f"worker {target.alias} changed; preview again.")
-        if any(worker.id != entry.id and worker.identity == entry.identity for worker in settings.workers or ()):
+        if entry is not None and any(worker.id != entry.id and worker.identity == entry.identity for worker in settings.workers or ()):
             raise WorkerError(_setup.OTHER_HOST.format(w=target.alias))
         if previous != entry:
-            settings.workers = [worker for worker in settings.workers or () if worker.id != entry.id] + [entry]
+            entries = [worker if worker.id != target.alias else entry for worker in settings.workers or ()]
+            if previous is None and entry is not None:
+                entries.append(entry)
+            settings.workers = [worker for worker in entries if worker is not None] or None
             _settings_io.save_locked(home, settings)
 
 
-def _read_reply(target: Target, reply: _ssh.Reply, say: Say) -> bool:
+def _read_reply(target: Target, reply: _ssh.Reply) -> bool:
     alias = target.alias
-    if len(reply.out) > 1024 * 1024:
+    if len(reply.out) > _ssh.BOOTSTRAP_LIMIT or reply.failure is not None:
         raise WorkerError(_INCOMPLETE.format(w=alias))
-    if reply.policy_blocked and target.probe.system == "windows":
-        raise WorkerError(_POLICY.format(w=alias))
     installed = False
-    lines = reply.out.splitlines()
+    ready = False
+    lines = reply.out.splitlines(keepends=True)
+    refusals = {"admin": _setup.ADMIN, "guard": _INCOMPLETE, "identity": _setup.DIFFERENT_MACHINE if target.record else _setup.OTHER_HOST, "runs": _HOLDING, "policy": _POLICY, "git": _setup.NO_GIT}
     for match in filter(None, map(_STEP.fullmatch, lines)):
         part, status = match[1].decode(), match[2].decode()
-        if status == "refused":
-            reason = {"admin": _setup.ADMIN, "guard": _INCOMPLETE, "identity": _setup.DIFFERENT_MACHINE if target.record else _setup.OTHER_HOST, "runs": _HOLDING, "policy": _POLICY}.get(part)
-            if reason is not None:
-                raise WorkerError(reason.format(w=alias))
-        if part == "git" and status == "missing":
-            raise WorkerError(_setup.NO_GIT.format(w=alias))
-        name = _PART_NAMES.get(part)
-        if name is None:
-            continue
-        if status == "failed":
-            raise WorkerError(f"worker {alias}: a download failed ({name}); check HTTPS access from there, then run this again.")
+        ready |= part == "guard" and status == "ready"
+        reason = refusals.get(part) if status == "refused" else {"git": _setup.NO_GIT, "curl": _NO_CURL}.get(part) if status == "missing" else None
+        if reason is not None:
+            raise (WorkerError if ready else GuardRefusalError)(reason.format(w=alias))
+        if status == "failed" and part in _PART_NAMES:
+            raise WorkerError(f"worker {alias}: preparing {_PART_NAMES[part]} failed; run this again, and check HTTPS access from there if it repeats.")
         installed |= part in ("uv", "git", "plugin") and status in ("installed", "updated")
-        if part == "legion" and match[3] is None:
-            continue
-        version = f" {match[3].decode()}" if match[3] is not None else ""
-        if part == "git" and status == "ready" and target.probe.git_version:
-            say(f"{alias}: skip: Git {target.probe.git_version} (already there)")
-        elif status == "skip":
-            say(f"{alias}: skip: {name}{version} (already done)")
-        elif status in ("installed", "updated", "ready"):
-            say(f"{alias}: {name}{version} {status}")
-    if not re.search(rb"(?m)^legion-deploy done\r?\n", reply.out) or reply.code or reply.failure is not None:
+    if reply.policy_blocked and target.probe.system == "windows":
+        raise (WorkerError if ready else GuardRefusalError)(_POLICY.format(w=alias))
+    if not re.search(rb"(?m)^legion-deploy done\r?\n", reply.out) or reply.code:
         raise WorkerError(_INCOMPLETE.format(w=alias))
     return installed
+
+
+def _say_step(target: Target, line: bytes, say: Say) -> None:
+    match = _STEP.fullmatch(line)
+    if match is None:
+        return
+    part, status = match[1].decode(), match[2].decode()
+    name = _PART_NAMES.get(part)
+    if name is None or (part == "legion" and match[3] is None):
+        return
+    alias = target.alias
+    version = f" {match[3].decode()}" if match[3] is not None else ""
+    if part == "git" and status == "ready" and target.probe.git_version:
+        say(f"{alias}: skip: Git {target.probe.git_version} (already there)")
+    elif status == "skip":
+        say(f"{alias}: skip: {name}{version} (already done)")
+    elif status in ("installed", "updated", "ready"):
+        say(f"{alias}: {name}{version} {status}")

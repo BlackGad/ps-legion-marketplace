@@ -3,7 +3,7 @@
 import json
 import re
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
 
@@ -146,9 +146,27 @@ def deploy_hello(worker: str, system: WorkerSystem, *, recorded: bool) -> Hello:
     if type(protocol) is not int or not 0 < protocol <= 999999999 or not isinstance(version, str) or not VERSION.fullmatch(version):
         raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
     identity = _hello_identity(worker, system, hello, recorded=recorded)
-    versions = hello.get("versions")
-    clean = {name: value for name, value in versions.items() if name in ("claude", "codex", "git") and isinstance(value, str) and VERSION.fullmatch(value)} if isinstance(versions, dict) else {}
-    return Hello(protocol, version, identity, cast(dict[str, bool], hello["programs"]), clean)
+    return Hello(protocol, version, identity, cast(dict[str, bool], hello["programs"]))
+
+
+def with_versions(worker: str, system: WorkerSystem, hello: Hello) -> Hello:
+    if hello.protocol != int(PROTOCOL):
+        return hello
+    reply = run(worker, system, "versions", PROTOCOL, hello.identity or "0" * 32, stdin=b"", timeout=STEP_SECONDS)
+    if reply.code == 2 and reply.failure is None and reply.out.strip() == b"invalid worker verb or operands":
+        # A worker may have the first protocol-four build without this read-only verb.
+        return hello
+    if reply.failure is not None:
+        raise WorkerConnectionError(FAILURES[reply.failure].format(w=worker))
+    if reply.code:
+        raise _refusal(worker, reply.out)
+    try:
+        versions = json.loads(reply.out)
+    except ValueError:
+        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker)) from None
+    if not isinstance(versions, dict):
+        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+    return replace(hello, versions={name: value for name, value in versions.items() if name in ("claude", "codex") and isinstance(value, str) and VERSION.fullmatch(value)})
 
 
 def _legacy_hello(worker: str, system: WorkerSystem, protocol: int, *, recorded: bool) -> Hello:

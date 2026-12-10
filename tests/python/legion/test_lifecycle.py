@@ -246,11 +246,23 @@ def test_worker_apply_installs_then_skips_without_asking(lifecycle: Lifecycle, m
     assert QUESTION not in repeated
 
     lifecycle.invoke("_worker-apply", "--ref", "main")
+    assert (lifecycle.home / _uv_tool.SOURCE_RECEIPT).read_text(encoding="utf-8") == "worker main\n"
+    launcher = shutil.which("legion", path=str(lifecycle.home / ".local/bin"))
+    assert launcher is not None
+    Path(launcher).unlink()
+    lifecycle.invoke("_worker-apply", "--ref", "main")
+    assert Path(launcher).is_file()
     monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
     lifecycle.enable("codex")
     protocol = str(EXCHANGE_PROTOCOL)
     identity = seed_worker_identity(lifecycle.home)
     lifecycle.invoke("_remote", "account-add", protocol, identity, "codex1", "codex")
+    with monkeypatch.context() as query:
+        listing = Mock(side_effect=AssertionError("account should read plugin files without listing tools"))
+        query.setattr(_plugins, "registered_copy", listing)
+        result = lifecycle.invoke("_remote", "account", protocol, identity, "codex1")
+        assert json.loads(result.stdout) == {"state": "ok", "tool": "codex"}
+        listing.assert_not_called()
     registration = read_json(lifecycle.account("codex") / "fake-cli.json")["marketplaces"]["ps-legion-marketplace"]
     assert registration["ref"] == "main"
     lifecycle.publish_update()

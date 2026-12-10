@@ -43,7 +43,10 @@ from legion.core._exchange_archive import RESULT_LIMITS, write_output_archive
 from legion.services.dispatch import _journal
 verb, protocol, identity, token = sys.argv[2:]
 root = Path('.legion/run/remote')
-assert protocol == '4' and identity == (root / 'identity').read_text().strip()
+assert protocol == '4'
+if identity != (root / 'identity').read_text().strip():
+    print('worker identity does not match')
+    sys.exit(2)
 run = root / token
 if verb == 'state':
     if (run / 'lease-to-replace').exists():
@@ -87,7 +90,7 @@ class Bench:
     run: Path
 
     def verbs(self) -> list[str]:
-        return [call[call.index("--") + 4] for call in self.workers.remote_calls()]
+        return [call[call.index("--") + 4] for call in self.workers.remote_calls() if "_remote" in call]
 
     def state(self, value: str) -> None:
         self.run.mkdir(parents=True, exist_ok=True)
@@ -153,16 +156,26 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     return Bench(home, output, workers, root / TOKEN)
 
 
-def test_collect_legacy_row_refuses_when_the_worker_record_has_no_system(bench: Bench) -> None:
+@pytest.mark.parametrize("worker", ["same", "down", "changed"])
+def test_collect_legacy_row_without_a_recorded_system(bench: Bench, worker: str) -> None:
     path = _home.settings_path(bench.home)
     settings = json.loads(path.read_text(encoding="utf-8"))
     del settings["workers"][0]["os"]
     path.write_text(json.dumps(settings), encoding="utf-8")
     bench.claim("lost")
-    with pytest.raises(_exchange.CollectError) as error:
-        bench.collect()
-    assert str(error.value) == f"worker {WORKER} was set up before deploy; run legion remote deploy {WORKER} once."
-    assert bench.workers.calls() == []
+    if worker == "down":
+        bench.workers.mark(f"down-{WORKER}")
+        assert bench.collect(abandon=True) == f"abandoned: dispatch {ID}; remote cleanup not confirmed"
+    elif worker == "changed":
+        (bench.run.parent / "identity").write_bytes(b"0" * 32 + b"\n")
+        with pytest.raises(_exchange.CollectError, match="now reaches a different machine or login"):
+            bench.collect()
+        assert bench.verbs() == ["state"]
+    else:
+        bench.seal()
+        assert bench.collect() == f"collected: dispatch {ID}"
+        assert (bench.output / "report.md").read_bytes() == b"sealed report"
+        assert "state" in bench.verbs()
 
 
 @pytest.mark.parametrize(("previous", "code", "expected"), [("lost", 0, "done"), ("lost", 7, "failed"), ("stopped", 0, "stopped")])

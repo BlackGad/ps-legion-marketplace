@@ -134,8 +134,7 @@ def _account_ready(folder: Path, tool: str) -> bool:
     if tool == "codex" and not file_store_ready(folder):
         return False
     entry = catalog_tool(load_catalog(DEFAULT_SOURCE, "release"), tool)
-    with bound_commands(30):
-        return bool(_targets.installed_version(folder, entry) and _plugins.registered_copy(entry, folder))
+    return _targets.installed_version(folder, entry) is not None
 
 
 def _account(home: Path, verb: str, account: str) -> int:
@@ -241,6 +240,15 @@ def _context(home: Path) -> RunContext:
     return RunContext(_home.run_folder(home) / "remote", home, partial(_supervisor_command, home), partial(_member_scope, home))
 
 
+def _tool_versions() -> dict[str, str]:
+    versions = {}
+    for tool in ("claude", "codex"):
+        with suppress(SecurityError):
+            if installed := host_tool_version(tool):
+                versions[tool] = installed
+    return versions
+
+
 def main(argv: Sequence[str], *, home: Path | None = None) -> int:
     try:
         if len(argv) < 2 or not re.fullmatch(_PROTOCOL, argv[1]):
@@ -264,17 +272,15 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
             identity = _read_identity(identity_file)
             version = PluginManifest.model_validate_json((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8")).version
             programs = {name: _launchers.find_command(name) is not None for name in ("claude", "codex", "git")}
-            versions = {}
-            for tool in ("claude", "codex"):
-                if programs[tool]:
-                    with suppress(SecurityError):
-                        versions[tool] = host_tool_version(tool)
-            print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": identity, "version": version, "programs": programs, "versions": versions}))
+            print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": identity, "version": version, "programs": programs}))
         else:
             identity = _read_identity(identity_file)
-            expected = UNENROLLED if verb == "account" and identity is None else identity
+            expected = UNENROLLED if verb in ("account", "versions") and identity is None else identity
             if operands["identity"] != expected:
                 raise RemoteRefusalError("worker identity does not match")
+            if verb == "versions":
+                print(json.dumps(_tool_versions()))
+                return 0
             if verb == "account-add":
                 return _add_account(home, operands["account"], operands["tool"])
             if verb in _ACCOUNT_VERBS:

@@ -2,43 +2,39 @@ import re
 import shutil
 import stat
 from collections.abc import Sequence
+from functools import cmp_to_key
 from pathlib import Path
 
 import click
 
 from legion.core import _home, _lifetime, _settings_io
-from legion.core._apply import apply
-from legion.core._atomic_write import atomic_write_bytes
-from legion.core._plugin import PLUGIN_ROOT
+from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
 from legion.core._run import bound_commands
-from legion.services.accounts import _accounts
 from legion.services.dispatch import DispatchError
 from legion.services.installation import _tool_install, _uv_tool
 from legion.services.installation._update import compare_versions
-from legion.services.lifecycle import _lifecycle, _targets
+from legion.services.lifecycle import _lifecycle, _plugins as plugins, _targets
+from legion.services.lifecycle._catalog import catalog_tool, load_catalog
 
 _VERSION = re.compile(r"(?<!\S)v?(\d+\.\d+\.\d+(?:[.+-][\w.+-]+)?)(?=\s|$)", re.ASCII)
 
 
-def _track_file(home: Path) -> Path:
-    path = _home.run_folder(home) / "remote" / "track"
+def _receipt_file(home: Path) -> Path:
+    path = home / _uv_tool.SOURCE_RECEIPT
     if not _home.owner_path_safe(path, home):
-        raise ValueError("worker track path contains a link")
+        raise ValueError("worker source receipt path contains a link")
     return path
 
 
 def installed_track(home: Path) -> str:
-    path = _track_file(home)
+    path = _receipt_file(home)
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
-            raise ValueError("worker track is not a regular file")
-        with path.open(encoding="ascii") as stream:
-            track = stream.read(9)
+            raise ValueError("worker source receipt is not a regular file")
+        with path.open("rb") as stream:
+            return "main" if stream.read(13).replace(b"\r\n", b"\n") == b"worker main\n" else "release"
     except FileNotFoundError:
         return "release"
-    if track not in ("release\n", "main\n"):
-        raise ValueError("worker track is invalid")
-    return track.removesuffix("\n")
 
 
 def _step(name: str, result: str, version: str | None = None) -> None:
@@ -61,36 +57,34 @@ def _vendor(installer: _tool_install.ToolInstaller, name: str, before: str | Non
     _version_step(name, before, after)
 
 
-def _plugin_versions(home: Path) -> dict[str, str | None]:
-    settings = _settings_io.load_or_empty(home)
-    versions: dict[str, str | None] = {}
-    for agent in settings.agents:
-        if not _targets.is_host_account(settings, agent):
-            continue
-        folder = _targets.account_folder(home, agent)
-        if not _home.owner_path_safe(folder, home):
-            raise ValueError("worker account path contains a link")
-        versions[agent.id] = _targets.installed_version(folder, _accounts.get_tool(agent.tool))
-    return versions
-
-
 def _plugins(home: Path, ref: str, updating: bool) -> None:
-    before = _plugin_versions(home)
+    settings = _settings_io.load_or_empty(home)
+    catalog = load_catalog(DEFAULT_SOURCE, "release")
+    source = plugins.Source(DEFAULT_SOURCE, ref, True)
+    changed = []
+    updated = False
     with _lifecycle.saved_path(), bound_commands(_lifecycle.COMMAND_SECONDS):
-        plan = _lifecycle.plan(home, "update" if updating else "install", ref=ref, source_explicit=True, worker=True)
-        if apply(plan, yes=True, say=lambda _line: None, errors=_lifecycle.ERRORS).exit_code:
-            raise _lifecycle.LifecycleError("worker plugin lifecycle failed")
-    after = _plugin_versions(home)
-    changes = [version for account, version in after.items() if version is not None and version != before.get(account)]
-    if not all(after.values()):
-        raise _lifecycle.LifecycleError("worker plugin is missing after apply")
-    if changes:
-        newest = changes[0]
-        for version in changes[1:]:
-            if compare_versions(version, newest) > 0:
-                newest = version
-        updated = any(before.get(account) and before[account] != version for account, version in after.items())
-        _step("plugin", "updated" if updated else "installed", newest)
+        for agent in settings.agents:
+            if not _targets.is_host_account(settings, agent):
+                continue
+            folder = _targets.account_folder(home, agent)
+            if not _home.owner_path_safe(folder, home):
+                raise ValueError("worker account path contains a link")
+            entry = catalog_tool(catalog, agent.tool)
+            command = _targets.account_command(home, entry, agent.command)
+            if command is None:
+                raise _lifecycle.LifecycleError(f"{entry.id} command is missing")
+            entry = entry.model_copy(update={"command": command})
+            before = _targets.installed_version(folder, entry)
+            after, _ = plugins.install(entry, folder, source, False, lambda _line: None, updating=updating)
+            if after is None:
+                raise _lifecycle.LifecycleError("worker plugin is missing after apply")
+            version, _ = after
+            if version != before:
+                changed.append(version)
+                updated |= before is not None
+    if changed:
+        _step("plugin", "updated" if updated else "installed", max(changed, key=cmp_to_key(compare_versions)))
     else:
         _step("plugin", "skip")
 
@@ -100,8 +94,7 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
     try:
         if _lifetime.administrator() or not _home.owner_path_safe(home / ".legion", home):
             raise ValueError("worker apply requires a dedicated login")
-        track_file = _track_file(home)
-        previous_track = installed_track(home)
+        receipt_file = _receipt_file(home)
         platform = _tool_install.current_platform()
         installer = _tool_install.ToolInstaller(home, platform, True, lambda _line: None, unattended=True)
         bin_folder = home / ".local" / "bin"
@@ -124,8 +117,11 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
             target = _uv_tool.bin_directory(uv)
             if target is None or not _home.same_path(_home.resolve_directory(target), _home.resolve_directory(bin_folder)):
                 raise _uv_tool.UvToolError("worker uv tool folder is not pinned")
-            needs_repair = previous_track != ref or not shutil.which("legion", path=str(bin_folder))
-            result = _uv_tool.install(PLUGIN_ROOT, home, updating=before is not None, progress=lambda _line: None, force=needs_repair)
+            receipt = f"worker {ref}\n"
+            if not shutil.which("legion", path=str(bin_folder)):
+                # A stale receipt must not make the missing pinned launcher look current.
+                receipt_file.unlink(missing_ok=True)
+            result = _uv_tool.install(PLUGIN_ROOT, home, updating=before is not None, progress=lambda _line: None, receipt=receipt)
             after = _uv_tool.installed_version(uv, updating=True)
             if result.state == "scheduled" or after != _uv_tool.plugin_version(PLUGIN_ROOT) or not shutil.which("legion", path=str(bin_folder)):
                 raise _uv_tool.UvToolError("worker Legion command was not installed")
@@ -149,9 +145,6 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
                 with _lifecycle.saved_path():
                     version = _tool_install.installed_version(_tool_install.find_recipe(name))
                     _vendor(installer, name, version)
-            step = "legion"
-            if previous_track != ref or not track_file.is_file():
-                atomic_write_bytes(track_file, f"{ref}\n".encode("ascii"))
     except (*_lifecycle.ERRORS, DispatchError, ValueError):
         _step(step, "failed")
         return 1

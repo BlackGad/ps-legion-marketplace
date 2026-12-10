@@ -305,7 +305,6 @@ def install(
     updating: bool = False,
     progress: Callable[[str], None],
     receipt: str | None = None,
-    force: bool = False,
 ) -> Result:
     if not dry_run:
         _check_install_home(home)
@@ -317,7 +316,7 @@ def install(
     version = plugin_version(plugin_root)
     if updating:
         progress("Checking whether the Legion command needs replacement...")
-    if not force and not replacement_needed(uv, plugin_root, home, receipt, updating=updating):
+    if not replacement_needed(uv, plugin_root, home, receipt, updating=updating):
         if update_shell and path_repair_needed(uv):
             if dry_run:
                 return Result("previewed", (display_command([uv, "tool", "update-shell"]),))

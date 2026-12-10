@@ -12,7 +12,7 @@ def _remove_on_worker(home: Path, account: str, name: str, identity: str | None,
     if unsettled:
         raise AccountError(f"account {account} has runs to settle on {name}: {', '.join(unsettled)}.")
     unreachable = f"account {account} is still set up on {name}; remove it there yourself if you no longer need it."
-    if identity is None:
+    if identity is None or system is None:
         return unreachable
     try:
         _setup.ask(name, system, "account-remove", identity, account)

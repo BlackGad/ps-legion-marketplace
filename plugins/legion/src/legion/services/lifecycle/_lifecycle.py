@@ -133,21 +133,20 @@ def plan(
     dry_run: bool = False,
     knowledge: bool | None = None,
     finishing: bool = False,
-    worker: bool = False,
 ) -> Plan:
     updating = intent == "update"
-    if updating and not worker:
+    if updating:
         click.echo("Checking the update source...")
     home = full_path(home)
     if updating and not dry_run and sys.platform == "win32" and _stop_event.has_registered_ancestor(home):
         raise LifecycleError("Close this Legion session, run `legion update` from a terminal, then reopen Legion.")
     changes = Plan(intent, dry_run=dry_run)
     file = settings_path(home)
-    origin = _plugins.Source(DEFAULT_SOURCE, ref, source_explicit) if worker else _plugins.Source.resolve(source, ref, source_explicit)
-    catalog = load_catalog(DEFAULT_SOURCE, "release") if worker else load_catalog(origin.checkout or origin.location, origin.ref)
+    origin = _plugins.Source.resolve(source, ref, source_explicit)
+    catalog = load_catalog(origin.checkout or origin.location, origin.ref)
     settings = _load_settings(home)
     label = _source_label(origin)
-    if updating and not worker:
+    if updating:
         click.echo(f"Source: {label}")
     else:
         changes.source_label = label
@@ -167,7 +166,7 @@ def plan(
             changes.steps.append(_command_step(home, roots, changes, fallback=not agents))
         return changes
 
-    _installation_steps(changes, home, catalog, settings, origin, roots, updating=updating, worker=worker)
+    _installation_steps(changes, home, catalog, settings, origin, roots, updating=updating)
     return changes
 
 
@@ -209,20 +208,16 @@ def _failed_check(changes: Plan, target: _plugins.UpdateTarget, error: Exception
     changes.failures.append(Failure(target.label, reason))
 
 
-def _installation_steps(
-    changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, updating: bool, worker: bool = False
-) -> None:
+def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, updating: bool) -> None:
     dry_run = changes.dry_run
     copies: list[Copy] = []
     plugins_may_change = False
     for entry in catalog.tools:
-        folders = _targets.folders(home, entry, settings, include_default=not worker)
-        if not worker and not updating and not any(command for _, command in folders):
+        folders = _targets.folders(home, entry, settings)
+        if not updating and not any(command for _, command in folders):
             changes.notices.extend((f"skip: {entry.id} (not installed)", entry.install_hint))
         for folder, command in folders:
             target = _update_target(home, entry, folder, settings) if updating else None
-            if target and worker:
-                target = _plugins.UpdateTarget(target.tool, target.name, lambda _line: None)
             version = (_targets.installed_version(folder, entry) or "not installed") if not updating else None
             line = f"Install legion for {entry.id} in {folder} ({version})" if version is not None else ""
             try:
@@ -252,23 +247,17 @@ def _installation_steps(
                 progress = f"{'Updating' if before else 'Installing'} the {target.tool} plugin for {target.name}..." if needs_yes else None
             action = partial(_install_plugin, tool, folder, source, roots, dry_run=dry_run, updating=updating, prepared=prepared, target=target)
             changes.steps.append(Step(line, target.label if target else entry.id, folder, action, needs_yes=needs_yes, progress=progress))
-    if worker:
-        return
     fallback = not changes.steps and not changes.failures
     if fallback:
-        _no_cli_notice(changes, source, updating)
+        changes.notices.insert(0, "No coding CLI is installed. Run legion setup to install one.")
+        if source.explicit and not source.checkout:
+            if updating:
+                changes.notices.append("The Legion command uses the bundled copy because no coding CLI can use the selected marketplace.")
+            else:
+                changes.source_label = (changes.source_label or str(source.location)) + " (no available CLI for this marketplace; the command uses the bundled copy)"
     if updating:
         _knowledge_steps(changes, home, catalog.tools, settings, settings.agents, catalog.wiki, settings.knowledge_enabled)
     _plan_command(changes, home, source, roots, copies, fallback=fallback, plugins_may_change=plugins_may_change)
-
-
-def _no_cli_notice(changes: Plan, source: _plugins.Source, updating: bool) -> None:
-    changes.notices.insert(0, "No coding CLI is installed. Run legion setup to install one.")
-    if source.explicit and not source.checkout:
-        if updating:
-            changes.notices.append("The Legion command uses the bundled copy because no coding CLI can use the selected marketplace.")
-        else:
-            changes.source_label = (changes.source_label or str(source.location)) + " (no available CLI for this marketplace; the command uses the bundled copy)"
 
 
 def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool) -> None:
@@ -502,7 +491,7 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
                 if not yes:
                     click.echo(f"Checking SSH worker {alias}...")
                 existing = _accounts.ssh_add_target(settings, account, tool.id, alias)
-                target = _deploy.inspect(home, settings, alias, [tool.id])
+                target = _deploy.inspect(home, settings, alias, [tool.id], account_tool=tool.id)
                 account = _accounts.remote_add_plan(home, settings, tool, account, existing, target, changes, binding)
                 if changes.summary and changes.summary.startswith("Sign in: legion "):
                     changes.summary = changes.summary.replace("Sign in: legion ", f"Sign in: {legion} ", 1)

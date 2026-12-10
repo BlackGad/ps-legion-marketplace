@@ -7,16 +7,19 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from io import BytesIO
 from typing import Literal
 
-from legion.core._run import hidden_creation_flags
+from legion.core._run import TransferLimitError, hidden_creation_flags, receive_bytes
 from legion.core._settings_models import NAME_PATTERN, WorkerSystem
 
 Failure = Literal["host key not trusted", "cannot connect", "legion not found", "ssh failed"]
 
 CONNECT_SECONDS = 15
 CONFIG_SECONDS = 15
+BOOTSTRAP_LIMIT = 1024 * 1024
 # Everything after the alias is one of these words; all other data travels on stdin.
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _WORKER = re.compile(NAME_PATTERN)
@@ -66,14 +69,14 @@ _FIXED_OPTIONS = (
     "ServerAliveCountMax=4",
 )
 _CONNECTION_FAILED = 255
-_MISSING_PROGRAM = ("not found", "not recognized")
+_MISSING_PROGRAM = ("not found", "not recognized", "no such file or directory")
 _DEADLINE = "worker {worker} did not answer before the SSH deadline."
 _PROGRAM: dict[WorkerSystem, str] = {"windows": r".local\bin\legion.exe", "linux": "~/.local/bin/legion", "macos": "~/.local/bin/legion"}
 _POSIX_PROBE = r"""printf 'legion-os %s\n' "$(uname -s)"; git --version"""
 _POSIX_MARKERS: dict[bytes, WorkerSystem] = {b"legion-os Linux": "linux", b"legion-os Darwin": "macos"}
 _WINDOWS_MARKER = re.compile(rb"Microsoft Windows \[Version [0-9]+(?:\.[0-9]+){2,3}\]")
 _GIT_MARKER = re.compile(rb"git version ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?)(?: \(Apple Git-[0-9.]+\))?")
-_SYSTEM_MARKER = re.compile(rb"legion-os [A-Za-z0-9_-]{1,32}")
+_SYSTEM_MARKER = re.compile(rb"legion-os [!-~]{1,64}")
 _PROBE_NOISE = "worker {w}: this login prints text on every SSH connection, which breaks file transfer; silence its shell startup files for non-interactive sessions, then run this again."
 # The remote shell sees only this constant command. Read the whole frame before
 # creating a script block, so a broken SSH connection cannot run a prefix.
@@ -165,11 +168,13 @@ def _checked_worker(worker: str) -> str:
     return worker
 
 
-def classify(code: int, stderr: bytes) -> Failure | None:
+def classify(code: int, stderr: bytes, *, system: WorkerSystem | None = None) -> Failure | None:
     # The text is read for its class and dropped; the caller never sees it.
     text = stderr.decode("utf-8", errors="replace").lower()
     if code == _CONNECTION_FAILED:
         return "host key not trusted" if "host key verification failed" in text or "identification has changed" in text else "cannot connect"
+    if code == 127 and system in ("linux", "macos"):
+        return "legion not found"
     if code != 0 and (text.strip() == "the system cannot find the path specified." or ("legion" in text and any(phrase in text for phrase in _MISSING_PROGRAM))):
         return "legion not found"
     return None
@@ -239,10 +244,10 @@ def _call(worker: str, *words: str, interactive: bool = False) -> Call:
 
 def run(worker: str, system: WorkerSystem | None, verb: str, *operands: str, stdin: bytes = b"", timeout: float, deadline: float | None = None) -> Reply:
     call = connect(worker, system, verb, *operands, deadline=deadline)
-    return _run(call, worker, stdin=stdin, timeout=timeout, deadline=deadline)
+    return _run(call, worker, stdin=stdin, timeout=timeout, deadline=deadline, system=system)
 
 
-def _run(call: Call, worker: str, *, stdin: bytes = b"", timeout: float, deadline: float | None = None) -> Reply:
+def _run(call: Call, worker: str, *, stdin: bytes = b"", timeout: float, deadline: float | None = None, system: WorkerSystem | None = None) -> Reply:
     try:
         result = subprocess.run(
             call.command,
@@ -259,11 +264,15 @@ def _run(call: Call, worker: str, *, stdin: bytes = b"", timeout: float, deadlin
         return Reply(_CONNECTION_FAILED, b"", "ssh failed")
     except OSError:
         return Reply(_CONNECTION_FAILED, b"", "ssh failed")
-    policy_blocked = any(marker in result.stderr.lower() for marker in (b"pssecurityexception", b"blocked by group policy", b"methodinvocationnotsupportedinconstrainedlanguage"))
-    return Reply(result.returncode, result.stdout, classify(result.returncode, result.stderr), policy_blocked)
+    return _reply(result.returncode, result.stdout, result.stderr, system)
 
 
-def send_bootstrap(worker: str, system: WorkerSystem, script: str, identity: str, intent: str, tools: list[str], ref: str) -> Reply:
+def _reply(code: int, out: bytes, stderr: bytes, system: WorkerSystem | None = None) -> Reply:
+    policy_blocked = any(marker in stderr.lower() for marker in (b"pssecurityexception", b"blocked by group policy", b"methodinvocationnotsupportedinconstrainedlanguage"))
+    return Reply(code, out, classify(code, stderr, system=system), policy_blocked)
+
+
+def send_bootstrap(worker: str, system: WorkerSystem, script: str, identity: str, intent: str, tools: list[str], ref: str, *, progress: Callable[[bytes], None] | None = None) -> Reply:
     if not re.fullmatch(r"[0-9a-f]{32}", identity) or intent not in ("enroll", "verify") or ref not in ("release", "main") or set(tools) - {"claude", "codex"}:
         raise WorkerError(f"worker {worker}: refused to send an operand that is not a plain word.")
     check_config(worker)
@@ -278,7 +287,22 @@ def send_bootstrap(worker: str, system: WorkerSystem, script: str, identity: str
         if ref == "main":
             command.append("--main")
         payload = script
-    return _run(_call(worker, *command), worker, stdin=payload.encode("utf-8"), timeout=1800)
+    call = _call(worker, *command)
+    output = BytesIO()
+    try:
+        code, stderr = receive_bytes(
+            call.command,
+            call.environment,
+            output,
+            limit=BOOTSTRAP_LIMIT,
+            timeout=1800,
+            label="worker preparation",
+            stdin=payload.encode("utf-8"),
+            progress=progress,
+        )
+    except (TransferLimitError, subprocess.TimeoutExpired, OSError):
+        return Reply(_CONNECTION_FAILED, b"", "ssh failed")
+    return _reply(code, output.getvalue(), stderr)
 
 
 def probe(worker: str) -> SystemProbe:

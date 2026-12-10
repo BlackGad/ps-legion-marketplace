@@ -246,7 +246,7 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
             raise RemoteProvisionError(str(error)) from None
 
     def provision(say: Say) -> str:
-        with target.locked(home, [tool.id]):
+        with target.locked(home, [tool.id], account_tool=tool.id):
             _check_ssh_binding(_settings_io.load_or_empty(home), name, existing, alias, target.record)
             if can_lookup and lookup(name) != before:
                 raise AccountError(f"account {name} on {alias} changed; preview add again.")

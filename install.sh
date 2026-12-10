@@ -42,7 +42,7 @@ prepare_worker() {
         step runs refused
         return 1
     done
-    command -v curl >/dev/null 2>&1 || { step uv failed; fail 'curl is required.'; }
+    command -v curl >/dev/null 2>&1 || { step curl missing; fail 'curl is required.'; }
     if [ "$identity_mode" = enroll ] && [ ! -e "$identity_file" ]; then
         if ! (umask 077; mkdir -p "$remote" && set -C && printf '%s\n' "$worker_id" > "$identity_file") 2>/dev/null; then
             matching_identity || { step identity refused; return 1; }
