@@ -54,8 +54,8 @@ case ${0##*/} in
         rm -rf "$FAKE_ROOT/home/legion" "$FAKE_ROOT/account" ;;
     usermod) printf 'usermod %s\\n' "$*" >> "$FAKE_ROOT/actions" ;;
     ps)
-        printf 'USER RUSER\\n'
-        if [ "${FAKE_BUSY:-0}" = 1 ]; then printf 'legion legion\\n'; fi ;;
+        printf 'USER RUSER STAT\\n'
+        if [ "${FAKE_BUSY:-0}" = 1 ]; then printf 'legion legion %s\\n' "${FAKE_STAT:-S}"; fi ;;
     su)
         test "$1 $2 $3" = '-s /bin/sh -c' && test "$5" = legion || exit 2
         commands=$4
@@ -243,6 +243,16 @@ def test_install_refuses_linked_authorized_keys(remote: Remote) -> None:
     assert target.read_text(encoding="utf-8") == "other key\n"
 
 
+def test_no_service_manager_names_the_ssh_service(remote: Remote) -> None:
+    (remote.bin / "ufw").unlink()
+    (remote.bin / "systemctl").unlink()
+    result = remote.run("--install", "--user", "legion", answers=f"{KEY}\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    # Debian and Ubuntu name the service ssh; other systems use sshd.
+    service = "ssh" if Path("/etc/init.d/ssh").exists() else "sshd"
+    assert f"  service {service} start" in result.stdout.splitlines()
+
+
 def test_firewalld_approval_and_openrc_instructions(remote: Remote) -> None:
     (remote.bin / "ufw").unlink()
     (remote.bin / "systemctl").unlink()
@@ -306,6 +316,15 @@ def test_uninstall_removes_worker_and_home(remote: Remote) -> None:
     assert repeated.returncode == 0, repeated.stdout + repeated.stderr
     assert "skip: local user and home for legion (already done)" in repeated.stdout
     assert remote.log.read_text(encoding="utf-8") == "userdel -r legion\n"
+
+
+def test_uninstall_ignores_finished_sessions(remote: Remote) -> None:
+    remote.account()
+    result = remote.run("--uninstall", "--user", "legion", answers="y\n", FAKE_BUSY="1", FAKE_STAT="Z+")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[-1] == "REMOTE uninstall complete."
+    assert remote.log.read_text(encoding="utf-8") == "userdel -r legion\n"
+    assert not remote.home.exists()
 
 
 @pytest.mark.parametrize(

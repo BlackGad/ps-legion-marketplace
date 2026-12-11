@@ -224,8 +224,10 @@ enable_ssh() {
         say '  rc-update add sshd default'
         say '  rc-service sshd start'
     else
+        # Debian and Ubuntu name the service ssh; other systems use sshd.
+        if [ -e /etc/init.d/ssh ]; then service_name=ssh; else service_name=sshd; fi
         say 'On REMOTE, enable SSH at boot with your service manager and start it.'
-        say '  service sshd start'
+        say "  service $service_name start"
     fi
 }
 
@@ -324,10 +326,10 @@ uninstall_worker() {
     if [ -n "$account" ]; then
         have userdel || fail 'Install the system user management tools, then run uninstall again.'
         [ ! -L "$worker_home" ] || fail "Use an ordinary folder in place of the link at $worker_home."
-        # Wide headings keep BusyBox ps from truncating user names.
+        # Wide headings keep BusyBox ps from truncating user names. Zombies (state Z) cannot be stopped, so they do not block.
         heading=________________________________
-        processes=$(ps -e -o "user=$heading" -o "ruser=$heading") || fail "Check the running processes for $name, then run uninstall again."
-        if printf '%s\n' "$processes" | awk -v name="$name" -v uid="$worker_uid" 'NR > 1 && ($1 == name || $2 == name || $1 == uid || $2 == uid) {found=1} END {exit !found}'; then
+        processes=$(ps -e -o "user=$heading" -o "ruser=$heading" -o "stat=$heading") || fail "Check the running processes for $name, then run uninstall again."
+        if printf '%s\n' "$processes" | awk -v name="$name" -v uid="$worker_uid" 'NR > 1 && $3 !~ /^Z/ && ($1 == name || $2 == name || $1 == uid || $2 == uid) {found=1} END {exit !found}'; then
             fail "Sign out $name and stop its sessions on REMOTE before running uninstall again."
         fi
         say "Uninstall will remove the local user $name and all its files in $worker_home."
