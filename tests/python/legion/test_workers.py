@@ -124,18 +124,11 @@ def home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-<<<<<<< HEAD
-def transport(monkeypatch: pytest.MonkeyPatch) -> Transport:
-    transport = Transport()
+def transport(home: Path, monkeypatch: pytest.MonkeyPatch) -> Transport:
+    transport = Transport(home)
     which = shutil.which
     monkeypatch.setattr(shutil, "which", lambda command, **kwargs: "fake-ssh" if command in ("ssh", "ssh.exe") else which(command, **kwargs))
     monkeypatch.setattr(subprocess, "run", transport.process)
-=======
-def transport(home: Path, monkeypatch: pytest.MonkeyPatch) -> Transport:
-    transport = Transport(home)
-    monkeypatch.setattr(_setup, "run", transport.run)
-    monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe("linux", transport.git))
->>>>>>> fix/remote-host-flow
     return transport
 
 
@@ -277,7 +270,7 @@ def test_deploy_checks_older_workers_identity_at_bootstrap(home: Path, transport
     transport.reply(hello=Reply(2, PROTOCOL_LINE.encode(), None))
 
     def ssh(command: list[str], _environment: dict[str, str], output: IO[bytes], **_kwargs: object) -> tuple[int, bytes]:
-        assert command[command.index("--") + 1 :] == ["build-box", "sh", "-s", "--", "--worker", IDENTITY, "--identity", "verify", "--tool", "claude"]
+        assert command[command.index("--") + 1 :] == ["build-box", "sh", "-s", "--", "--identity", IDENTITY, "--intent", "verify", "--tool", "claude"]
         output.write(b"legion-step identity refused\n")
         return 2, b""
 
@@ -835,6 +828,8 @@ def test_deploy_prepares_a_fresh_windows_login_without_localized_diagnostics(hom
         if words == [r".local\bin\legion.exe", "_remote", "hello", _setup.PROTOCOL]:
             assert identity is not None, "the missing launcher must not be called"
             return subprocess.CompletedProcess(command, 0, hello(identity, os="windows").out, b"")
+        if words[:3] == [r".local\bin\legion.exe", "_remote", "accounts"]:
+            return subprocess.CompletedProcess(command, 0, b'{"accounts": []}', b"")
         return subprocess.CompletedProcess(command, 1, b"", b"")
 
     def send(command: list[str], _environment: dict[str, str], output: IO[bytes], *, stdin: bytes, **_kwargs: object) -> tuple[int, bytes]:
@@ -1078,14 +1073,19 @@ def test_account_provisioning_waits_for_a_slow_first_plugin_install(home: Path, 
     transport.replies["account"] = [account("absent", None)] * 3 + [account("ok")]
     waits: dict[str, float] = {}
 
-    def run(worker: str, system: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
-        waits[verb] = timeout
-        if verb == "account-add":
-            # The worker answers after the short read deadline but inside the provisioning one.
-            return Reply(0, b"added", None) if timeout > _setup.STEP_SECONDS else Reply(255, b"", "ssh timeout")
-        return transport.run(worker, system, verb, *operands, stdin=stdin, timeout=timeout)
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        timeout = kwargs["timeout"]
+        assert isinstance(timeout, float | int)
+        if "_remote" in command:
+            verb = command[command.index("_remote") + 1]
+            waits[verb] = timeout
+            if verb == "account-add" and timeout <= _setup.STEP_SECONDS:
+                # The worker answers after the short read deadline but inside the provisioning one.
+                raise subprocess.TimeoutExpired(command, timeout)
+        return transport.process(command, **kwargs)
 
-    monkeypatch.setattr(_setup, "run", run)
+    transport.reply(account_add=Reply(0, b"added", None))
+    monkeypatch.setattr(subprocess, "run", run)
     result = CliRunner().invoke(main, ["--home", str(home), "account", "add", "claude", "claude1", "--remote", "build-box", "--yes"])
     assert result.exit_code == 0, result.output
     assert waits["account-add"] == _setup.PROVISION_SECONDS

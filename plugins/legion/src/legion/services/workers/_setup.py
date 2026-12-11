@@ -158,43 +158,10 @@ def deploy_hello(worker: str, system: WorkerSystem, *, recorded: bool) -> Hello:
 def with_versions(worker: str, system: WorkerSystem, hello: Hello) -> Hello:
     if hello.protocol != int(PROTOCOL):
         return hello
-<<<<<<< HEAD
     versions = ask_json(worker, system, "versions", hello.identity or UNENROLLED, step="checking tool versions on the worker")
     return replace(hello, versions={name: value for name, value in versions.items() if name in ("claude", "codex") and isinstance(value, str) and VERSION.fullmatch(value)})
 
 
-=======
-    reply = run(worker, system, "versions", PROTOCOL, hello.identity or "0" * 32, stdin=b"", timeout=STEP_SECONDS)
-    if reply.failure is not None:
-        raise WorkerConnectionError(setup_failure(worker, "checking tool versions on the worker", reply.failure))
-    if reply.code:
-        raise _refusal(worker, reply.out)
-    try:
-        versions = json.loads(reply.out)
-    except ValueError:
-        raise WorkerError(NOT_UNDERSTOOD.format(w=worker)) from None
-    if not isinstance(versions, dict):
-        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
-    return replace(hello, versions={name: value for name, value in versions.items() if name in ("claude", "codex") and isinstance(value, str) and VERSION.fullmatch(value)})
-
-
-def _legacy_hello(worker: str, system: WorkerSystem, protocol: int, invalid_identity: str) -> Hello:
-    # Older hellos carry the identity, even before they advertise versions.
-    reply = run(worker, system, "hello", str(protocol), stdin=b"", timeout=STEP_SECONDS)
-    if reply.failure is not None:
-        raise WorkerConnectionError(setup_failure(worker, "checking the older Legion on the worker", reply.failure))
-    if reply.code:
-        if reply.out.strip() == b"Legion does not run as an administrator on a worker; use a dedicated login.":
-            raise WorkerError(ADMIN.format(w=worker))
-        raise _refusal(worker, reply.out)
-    hello = read_hello(reply.out, legacy=True)
-    if hello is None or type(hello["protocol"]) is not int or hello["protocol"] != protocol:
-        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
-    identity = _hello_identity(worker, system, hello, invalid_identity)
-    return Hello(protocol=protocol, identity=identity)
-
-
->>>>>>> fix/remote-host-flow
 def _hello_identity(worker: str, system: WorkerSystem, hello: dict[str, object], invalid_identity: str) -> str | None:
     identity = hello.get("identity")
     if hello.get("os") != system:
