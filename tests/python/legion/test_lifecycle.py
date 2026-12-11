@@ -271,6 +271,12 @@ def test_worker_apply_installs_then_skips_without_asking(lifecycle: Lifecycle, m
     assert f"legion-step legion skip {lifecycle.version}" in updated
     assert not lifecycle.outlander("codex").exists()
     assert "legion-step plugin skip" in lifecycle.invoke("_worker-apply", "--ref", "main").stdout.splitlines()
+    # Same version, new files: the installer's change result decides, not the version string.
+    (lifecycle.source / "plugins/legion/skills").mkdir()
+    (lifecycle.source / "plugins/legion/skills/changed.md").write_text("changed", encoding="utf-8")
+    same_version = lifecycle.invoke("_worker-apply", "--ref", "main").stdout.splitlines()
+    assert f"legion-step plugin updated {UPDATED}" in same_version
+    assert "legion-step plugin skip" in lifecycle.invoke("_worker-apply", "--ref", "main").stdout.splitlines()
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -382,10 +388,10 @@ def test_worker_apply_reruns_official_vendor_recipes_and_compares_versions(lifec
     monkeypatch.setattr(_tool_install, "run_command", run_vendor)
     outputs = lifecycle.invoke("_worker-apply", "claude", "codex").stdout.splitlines()
     assert "legion-step claude updated 1.2.4" in outputs
-    assert "legion-step codex skip 4.5.6" in outputs
+    assert "legion-step codex refreshed 4.5.6" in outputs
     outputs = lifecycle.invoke("_worker-apply", "claude", "codex").stdout.splitlines()
-    assert "legion-step claude skip 1.2.4" in outputs
-    assert "legion-step codex skip 4.5.6" in outputs
+    assert "legion-step claude refreshed 1.2.4" in outputs
+    assert "legion-step codex refreshed 4.5.6" in outputs
     assert vendor_runs == ["claude", "codex", "claude", "codex"]
     fail = True
     outputs = lifecycle.invoke("_worker-apply", "claude", "codex", code=1).stdout.splitlines()

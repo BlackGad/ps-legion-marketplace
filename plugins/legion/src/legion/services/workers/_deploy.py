@@ -11,7 +11,7 @@ from uuid import uuid4
 from legion.core import _settings_io
 from legion.core._apply import Say
 from legion.core._plugin import PLUGIN_ROOT
-from legion.core._settings_models import PersonalisationSettings, Worker, resolve_worker
+from legion.core._settings_models import PersonalisationSettings, Worker, WorkerSystem, resolve_worker
 from legion.services.dispatch import DispatchError, dispatch_lock, read_dispatches
 from legion.services.dispatch._journal import unsettled
 from legion.services.installation import _uv_tool
@@ -22,7 +22,7 @@ from legion.services.workers._setup import TOOL_NAMES
 _PART_NAMES = {"uv": "uv", "python": "Python", "legion": "Legion", "git": "Git", "plugin": "Legion plugin", **TOOL_NAMES}
 _STEP = re.compile(
     rb"legion-step (guard|admin|identity|runs|policy|curl|uv|python|legion|git|plugin|claude|codex) "
-    rb"(installed|updated|skip|ready|missing|refused|failed)(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?(?:-[a-zA-Z0-9.-]{1,40})?))?\r?\n"
+    rb"(installed|updated|refreshed|skip|ready|missing|refused|failed)(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?(?:-[a-zA-Z0-9.-]{1,40})?))?\r?\n"
 )
 _LOCKED = "another deploy or dispatch is being admitted on this machine; try again when it ends."
 _HOLDING = "worker {w} still holds runs; collect them from the host that started them. For an abandoned run, delete its folder under ~/.legion/run/remote on the worker once nothing runs there."
@@ -161,6 +161,19 @@ def _accounts(settings: PersonalisationSettings, alias: str) -> dict[str, str]:
     return {agent.id: agent.tool for agent in settings.agents if resolve_worker(settings, agent.worker).alias == alias}
 
 
+def _refuse_unlisted_accounts(alias: str, system: WorkerSystem, identity: str, accounts: dict[str, str]) -> None:
+    # Apply refreshes every account on the worker, so the approved list must be that list.
+    differing: set[str] = set()
+    for tool in TOOL_NAMES:
+        listed = _setup.ask_json(alias, system, "accounts", identity, tool, step="looking for worker accounts").get("accounts")
+        if not isinstance(listed, list) or not all(isinstance(name, str) for name in listed):
+            raise WorkerError(_setup.NOT_UNDERSTOOD.format(w=alias))
+        known = {name for name, account_tool in accounts.items() if account_tool == tool}
+        differing |= known.symmetric_difference(listed)
+    if differing:
+        raise WorkerError(f"worker {alias} and this machine list different accounts: {', '.join(sorted(differing))}; add or remove them so both agree, then run this again.")
+
+
 def _refuse_runs(home: Path, alias: str, accounts: dict[str, str], *, locked: bool) -> None:
     if not accounts:
         return
@@ -195,6 +208,8 @@ def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: li
             raise WorkerError(_setup.OTHER_HOST.format(w=alias))
         if record is not None and before.identity != record.identity and (before.identity is not None or record.os is not None or accounts):
             raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
+    if account_tool is None and record is not None and before.protocol == int(_setup.PROTOCOL) and before.identity == record.identity and record.os is not None:
+        _refuse_unlisted_accounts(alias, probe.system, record.identity, accounts)
     target = Target(alias, probe, before, record, accounts, sorted(set(accounts.values()) | set(tools)), ref)
     if account_tool is not None and target.needs_prepare(account_tool):
         _refuse_runs(home, alias, accounts, locked=locked)
@@ -261,5 +276,7 @@ def _say_step(target: Target, line: bytes, say: Say) -> None:
         return
     if status == "skip":
         say(f"skip: {name}{version} on {alias} (already done)")
+    elif status == "refreshed":
+        say(f"{alias}: {name}{version} refreshed with its official installer")
     elif status in ("installed", "updated", "ready"):
         say(f"{alias}: {name}{version} {status}")

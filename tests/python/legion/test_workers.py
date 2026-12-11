@@ -60,7 +60,8 @@ def account(state: str, tool: str | None = "claude") -> Reply:
 
 
 class Transport:
-    def __init__(self) -> None:
+    def __init__(self, home: Path) -> None:
+        self.home = home
         self.alias = "build-box"
         self.git: str | None = "2.43.0"
         self.replies: dict[str, list[Reply]] = {}
@@ -98,7 +99,9 @@ class Transport:
         if verb == "versions" and verb not in self.replies:
             return Reply(0, json.dumps(self.versions).encode(), None)
         if verb == "accounts" and verb not in self.replies:
-            return Reply(0, b'{"accounts":[]}', None)
+            # Unless a test says otherwise, the worker holds exactly the accounts the host recorded for the tool.
+            settings = _settings_io.load_or_empty(self.home)
+            return Reply(0, json.dumps({"accounts": [agent.id for agent in settings.agents if agent.tool == operands[-1]]}).encode(), None)
         self.calls.append((verb, *operands))
         answers = self.replies[verb]
         reply = answers.pop(0) if len(answers) > 1 else answers[0]
@@ -121,11 +124,18 @@ def home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+<<<<<<< HEAD
 def transport(monkeypatch: pytest.MonkeyPatch) -> Transport:
     transport = Transport()
     which = shutil.which
     monkeypatch.setattr(shutil, "which", lambda command, **kwargs: "fake-ssh" if command in ("ssh", "ssh.exe") else which(command, **kwargs))
     monkeypatch.setattr(subprocess, "run", transport.process)
+=======
+def transport(home: Path, monkeypatch: pytest.MonkeyPatch) -> Transport:
+    transport = Transport(home)
+    monkeypatch.setattr(_setup, "run", transport.run)
+    monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe("linux", transport.git))
+>>>>>>> fix/remote-host-flow
     return transport
 
 
@@ -162,6 +172,19 @@ def test_deploy_refuses_unsettled_runs_before_ssh(home: Path, transport: Transpo
     assert result.exit_code == 1
     assert result.stderr.strip() == "worker build-box has runs to settle: first; collect them, then run this again."
     assert not transport.calls
+
+
+@pytest.mark.parametrize(("worker_accounts", "named"), [(["claude-remote", "claude-lost"], "claude-lost"), ([], "claude-remote")])
+def test_deploy_stops_when_the_worker_and_the_host_list_different_accounts(home: Path, transport: Transport, worker_accounts: list[str], named: str) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(hello=hello(IDENTITY))
+    # The worker lists claude accounts first, then codex accounts (none).
+    transport.replies["accounts"] = [Reply(0, json.dumps({"accounts": worker_accounts}).encode(), None), Reply(0, b'{"accounts":[]}', None)]
+    before = _home.settings_path(home).read_bytes()
+    result = deploy(home, "--yes")
+    assert result.exit_code == 1
+    assert result.stderr.strip() == f"worker build-box and this machine list different accounts: {named}; add or remove them so both agree, then run this again."
+    assert _home.settings_path(home).read_bytes() == before
 
 
 def test_deploy_refuses_a_held_dispatch_lock(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -404,6 +427,26 @@ def test_deploy_requires_matching_bound_approval_for_pending_refresh(home: Path,
     assert "skip: uv on build-box (already done)" in result.stdout.splitlines()
     assert result.stdout.splitlines()[-1].startswith("skip: worker build-box (already current:")
     assert calls == [(IDENTITY, "verify", ["claude"], "release")]
+
+
+@pytest.mark.parametrize(("plugin_step", "current"), [("plugin skip", True), (f"plugin updated {LEGION_VERSION}", False)])
+def test_deploy_reports_the_plugin_change_result_and_the_vendor_refresh(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, plugin_step: str, current: bool) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(hello=hello(IDENTITY))
+
+    def send(_worker: str, _system: str, _script: str, _identity: str, _intent: str, _tools: list[str], _ref: str, *, progress: Callable[[bytes], None]) -> Reply:
+        body = f"legion-step {plugin_step}\nlegion-step claude refreshed 2.1.38\nlegion-deploy done\n".encode()
+        for line in body.splitlines(keepends=True):
+            progress(line)
+        return Reply(0, body, None)
+
+    monkeypatch.setattr(_ssh, "send_bootstrap", send)
+    result = deploy(home, "--yes")
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert "build-box: Claude Code 2.1.38 refreshed with its official installer" in lines
+    # The same Legion version with changed plugin files is a change, not "already current".
+    assert lines[-1].startswith("skip: worker build-box (already current") is current
 
 
 @pytest.mark.parametrize(
@@ -1028,6 +1071,49 @@ def test_automatic_add_retries_the_chosen_id_after_host_save_fails(home: Path, t
     assert [agent.id for agent in stored(home).agents] == ["claude1"]
 
 
+def test_account_provisioning_waits_for_a_slow_first_plugin_install(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
+    only_on_path(monkeypatch, home / "bin")
+    record(home)
+    transport.reply(hello=hello(IDENTITY))
+    transport.replies["account"] = [account("absent", None)] * 3 + [account("ok")]
+    waits: dict[str, float] = {}
+
+    def run(worker: str, system: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
+        waits[verb] = timeout
+        if verb == "account-add":
+            # The worker answers after the short read deadline but inside the provisioning one.
+            return Reply(0, b"added", None) if timeout > _setup.STEP_SECONDS else Reply(255, b"", "ssh timeout")
+        return transport.run(worker, system, verb, *operands, stdin=stdin, timeout=timeout)
+
+    monkeypatch.setattr(_setup, "run", run)
+    result = CliRunner().invoke(main, ["--home", str(home), "account", "add", "claude", "claude1", "--remote", "build-box", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert waits["account-add"] == _setup.PROVISION_SECONDS
+    assert waits["account"] == _setup.STEP_SECONDS
+    assert [agent.id for agent in stored(home).agents] == ["claude1"]
+
+
+def test_interrupted_account_provisioning_names_the_id_and_the_repeat_finishes_it(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
+    only_on_path(monkeypatch, home / "bin")
+    record(home)
+    transport.reply(hello=hello(IDENTITY), account_add=Reply(255, b"", "ssh timeout"))
+    transport.replies["account"] = [account("absent", None)] * 3 + [account("absent")]
+    args = ["--home", str(home), "account", "add", "claude", "--remote", "build-box", "--yes"]
+    runner = CliRunner()
+    result = runner.invoke(main, args)
+    assert result.exit_code == 1
+    assert "The worker may still be finishing account claude1; run the same command again with account claude1." in " ".join(result.stderr.split())
+    assert result.stderr.splitlines()[-1].endswith("account add claude claude1 --remote build-box")
+    assert stored(home).agents == []
+
+    command = shlex.split(result.stderr.splitlines()[-1].removeprefix("Retry: legion "))
+    transport.reply(account_add=Reply(0, b"added", None))
+    transport.replies["account"] = [account("absent")] * 3 + [account("ok")]
+    retried = runner.invoke(main, [*command, "--yes"])
+    assert retried.exit_code == 0, retried.output
+    assert [agent.id for agent in stored(home).agents] == ["claude1"]
+
+
 def test_add_remote_requires_the_named_accounts_stock_program(home: Path, transport: Transport) -> None:
     record(home)
     transport.reply(hello=hello(IDENTITY), account=CLAUDE_MISSING)
@@ -1364,10 +1450,22 @@ def test_remove_holds_the_writer_lock_during_the_bounded_call(home: Path, transp
 
 
 @pytest.mark.parametrize("failure", ["cannot connect", "host key not trusted", "ssh failed"])
-def test_removing_a_remote_account_on_an_unreachable_worker_keeps_the_worker_side(home: Path, transport: Transport, failure: Failure) -> None:
+def test_removing_a_remote_account_on_an_unreachable_worker_keeps_the_host_record(home: Path, transport: Transport, failure: Failure) -> None:
     record(home, account_ids=["claude-remote"])
     transport.reply(account_remove=Reply(255, b"", failure))
-    assert _remove.remove(home, "claude-remote") == ["account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."]
+    with pytest.raises(_accounts.AccountError, match="Account claude-remote is kept here; run this again when the worker answers, or add --forget"):
+        _remove.remove(home, "claude-remote")
+    assert [agent.id for agent in stored(home).agents] == ["claude-remote"]
+    transport.reply(account_remove=Reply(0, b"removed", None))
+    assert _remove.remove(home, "claude-remote") == ["Config folder kept on worker build-box."]
+    assert stored(home).agents == []
+
+
+def test_forgetting_an_account_on_a_lost_worker_drops_only_the_host_record(home: Path, transport: Transport) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(account_remove=Reply(255, b"", "cannot connect"))
+    line = "account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."
+    assert _remove.remove(home, "claude-remote", forget=True) == [line]
     assert stored(home).agents == []
 
 

@@ -31,6 +31,8 @@ from legion.services.workers._ssh import (
 
 PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
 STEP_SECONDS = 30
+# Account provisioning: the worker allows 180 s per plugin command and one cold install runs several, so the host waits for the whole.
+PROVISION_SECONDS = 900
 TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex"}
 PREPARATION_NOTICES = [
     "Worker preparation requires a standard SSH user. Any installs go into that user's home without elevation.",
@@ -41,7 +43,7 @@ _FREE_LOGIN = " When no Legion host or alias uses this login, delete ~/.legion/r
 OTHER_HOST = "worker {w} is managed by another Legion host or alias; Legion manages a login from one host only." + _FREE_LOGIN
 ADMIN = "worker {w}: the SSH login is an administrator; use a dedicated standard login (see Remote workers in the reference)."
 NO_GIT = "worker {w}: Git is missing; install it there as an administrator (Ubuntu: sudo apt install git; macOS: xcode-select --install), then run this again."
-_NOT_UNDERSTOOD = "worker {w}: the worker gave an answer this Legion does not understand."
+NOT_UNDERSTOOD = "worker {w}: the worker gave an answer this Legion does not understand."
 # The refusals the worker's entry prints, in the words it uses. Anything else is never shown, because it is the worker's text.
 _REFUSALS = {
     ADMIN_REFUSAL: ADMIN,
@@ -75,9 +77,9 @@ def refusal(worker: str, output: bytes) -> WorkerError:
     return WorkerError(f"worker {worker}: the worker refused the request.")
 
 
-def ask(worker: str, system: WorkerSystem | None, verb: str, *operands: str, stdin: bytes = b"", step: str | None = None) -> bytes:
+def ask(worker: str, system: WorkerSystem | None, verb: str, *operands: str, stdin: bytes = b"", step: str | None = None, timeout: float = STEP_SECONDS) -> bytes:
     # The reply of a verb that succeeded; every other outcome is one plain line.
-    reply = run(worker, system, verb, PROTOCOL, *operands, stdin=stdin, timeout=STEP_SECONDS)
+    reply = run(worker, system, verb, PROTOCOL, *operands, stdin=stdin, timeout=timeout)
     if reply.failure is not None:
         if reply.failure == "legion not found":
             raise WorkerError(FAILURES[reply.failure].format(w=worker))
@@ -106,9 +108,9 @@ def ask_json(worker: str, system: WorkerSystem | None, verb: str, *operands: str
     try:
         answer = json.loads(ask(worker, system, verb, *operands, step=step))
     except ValueError:
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker)) from None
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker)) from None
     if not isinstance(answer, dict):
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
     return answer
 
 
@@ -144,11 +146,11 @@ def deploy_hello(worker: str, system: WorkerSystem, *, recorded: bool) -> Hello:
         raise refusal(worker, reply.out)
     hello = read_hello(reply.out)
     if hello is None:
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
     protocol = hello.get("protocol")
     version = hello.get("version")
     if type(protocol) is not int or not 0 < protocol <= 999999999 or not isinstance(version, str) or not VERSION.fullmatch(version):
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
     identity = _hello_identity(worker, system, hello, invalid_identity)
     return Hello(protocol, version, identity, cast(dict[str, bool], hello["programs"]))
 
@@ -156,10 +158,43 @@ def deploy_hello(worker: str, system: WorkerSystem, *, recorded: bool) -> Hello:
 def with_versions(worker: str, system: WorkerSystem, hello: Hello) -> Hello:
     if hello.protocol != int(PROTOCOL):
         return hello
+<<<<<<< HEAD
     versions = ask_json(worker, system, "versions", hello.identity or UNENROLLED, step="checking tool versions on the worker")
     return replace(hello, versions={name: value for name, value in versions.items() if name in ("claude", "codex") and isinstance(value, str) and VERSION.fullmatch(value)})
 
 
+=======
+    reply = run(worker, system, "versions", PROTOCOL, hello.identity or "0" * 32, stdin=b"", timeout=STEP_SECONDS)
+    if reply.failure is not None:
+        raise WorkerConnectionError(setup_failure(worker, "checking tool versions on the worker", reply.failure))
+    if reply.code:
+        raise _refusal(worker, reply.out)
+    try:
+        versions = json.loads(reply.out)
+    except ValueError:
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker)) from None
+    if not isinstance(versions, dict):
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
+    return replace(hello, versions={name: value for name, value in versions.items() if name in ("claude", "codex") and isinstance(value, str) and VERSION.fullmatch(value)})
+
+
+def _legacy_hello(worker: str, system: WorkerSystem, protocol: int, invalid_identity: str) -> Hello:
+    # Older hellos carry the identity, even before they advertise versions.
+    reply = run(worker, system, "hello", str(protocol), stdin=b"", timeout=STEP_SECONDS)
+    if reply.failure is not None:
+        raise WorkerConnectionError(setup_failure(worker, "checking the older Legion on the worker", reply.failure))
+    if reply.code:
+        if reply.out.strip() == b"Legion does not run as an administrator on a worker; use a dedicated login.":
+            raise WorkerError(ADMIN.format(w=worker))
+        raise _refusal(worker, reply.out)
+    hello = read_hello(reply.out, legacy=True)
+    if hello is None or type(hello["protocol"]) is not int or hello["protocol"] != protocol:
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
+    identity = _hello_identity(worker, system, hello, invalid_identity)
+    return Hello(protocol=protocol, identity=identity)
+
+
+>>>>>>> fix/remote-host-flow
 def _hello_identity(worker: str, system: WorkerSystem, hello: dict[str, object], invalid_identity: str) -> str | None:
     identity = hello.get("identity")
     if hello.get("os") != system:

@@ -65,7 +65,7 @@ A limit snapshot has `state` (`current`, `unlimited` or `unknown`), `observed_at
 | `legion lease take [--repo <path>]` | Repeating from the holder skips. A new take requires a Guardian launch receipt for the target repository. |
 | `legion lease release [--repo <path>]` | Releases the calling session's lease. |
 | `legion wait <id> [--timeout <seconds>]` | Reads the journaled result of a dispatch by ID, including after an overseer restart or closure. Reports its state, evidence paths, and session ID when known. Use `--timeout 0` to poll. Exit codes are 0 done, 1 failed, 2 unknown ID or bad usage, 3 stopped, 4 lost, and 5 pending or overdue. |
-| `legion account remove <id>` | Removes the account record and keeps the profile. |
+| `legion account remove <id> [--forget]` | Removes the account record and keeps the profile. On an unreachable worker it keeps the record unless `--forget` is given. |
 | `legion account rename <id> <new-id>` | Renames an eligible account and keeps the profile. |
 | `legion remote deploy <alias> [--tool claude\|codex] [--ref main] [--yes]` | Previews and applies worker preparation or update. |
 | `legion remote remove <alias>` | Removes the local enrollment once its accounts are removed. |
