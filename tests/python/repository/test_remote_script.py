@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 from conftest import REPO, Fence
+from remote_script_harness import HARNESS
 
 REMOTE_SCRIPT = REPO / "remote.ps1"
-DECISIONS = Path(__file__).with_name("remote_script_harness.ps1")
 WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows")
 
 
@@ -59,5 +59,7 @@ def test_remote_refusal_returns_to_the_calling_shell(runtime: str, fence: Fence)
     ["key", "authorized_keys", "profile", "user", "firewall", "openssh", "uninstall", pytest.param("key_permissions", marks=WINDOWS_ONLY)],
 )
 def test_remote_decisions(scenario: str, runtime: str, fence: Fence) -> None:
-    output = run_powershell(runtime, fence, "-File", str(DECISIONS), scenario)
+    decisions = fence.home / "remote_script_harness.ps1"
+    decisions.write_text(HARNESS, encoding="utf-8")
+    output = run_powershell(runtime, fence, "-File", str(decisions), scenario)
     assert output.splitlines()[-1] == "decisions passed"

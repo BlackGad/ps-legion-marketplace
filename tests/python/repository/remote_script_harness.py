@@ -1,3 +1,6 @@
+# PowerShell cases for remote.ps1, written to a scratch folder by test_remote_script.py.
+
+HARNESS = r"""
 param([string]$Scenario)
 
 class InvalidPasswordException : System.Exception {}
@@ -139,7 +142,8 @@ switch ($Scenario) {
         }
         function New-NetFirewallRule {
             param($DisplayName, $Enabled, $Direction, $Protocol, $LocalPort, $Action, $Profile)
-            Assert-Decision ($Enabled -and $Direction -eq 'Inbound' -and $Protocol -eq 'TCP' -and $LocalPort -eq 22 -and $Action -eq 'Allow' -and $Profile -eq 'Private') 'Only create a Private inbound TCP 22 allow rule.'
+            $rule = $Enabled -and $Direction -eq 'Inbound' -and $Protocol -eq 'TCP' -and $LocalPort -eq 22 -and $Action -eq 'Allow'
+            Assert-Decision ($rule -and $Profile -eq 'Private') 'Only create a Private inbound TCP 22 allow rule.'
             $script:added++
             $script:ports += [pscustomobject]@{ Protocol = 'TCP'; LocalPort = '22'; Rule = [pscustomobject]@{ Enabled = 'True'; Direction = 'Inbound'; Action = 'Allow'; Profile = 'Private' } }
         }
@@ -154,7 +158,8 @@ switch ($Scenario) {
         $script:ports += @($rules | ForEach-Object { [pscustomobject]@{ Protocol = '6'; LocalPort = @('21', '22'); Rule = $_ } })
         $script:connections = @([pscustomobject]@{ InterfaceAlias = 'Wi-Fi'; InterfaceIndex = 42; NetworkCategory = 'Public' })
         $output = @(Enable-RemoteSsh 6>&1 | ForEach-Object { [string]$_ })
-        Assert-Decision ($script:added -eq 1 -and ($output -match 'Wi-Fi.*Public') -and ($output -match 'Set-NetConnectionProfile -InterfaceIndex 42 -NetworkCategory Private')) 'Show the Public connection and how to switch it to Private.'
+        $switch = 'Set-NetConnectionProfile -InterfaceIndex 42 -NetworkCategory Private'
+        Assert-Decision ($script:added -eq 1 -and ($output -match 'Wi-Fi.*Public') -and ($output -match $switch)) 'Show the Public connection and how to switch it to Private.'
         $repeat = @(Enable-RemoteSsh 6>&1 | ForEach-Object { [string]$_ })
         Assert-Decision ($script:added -eq 1 -and -not ($repeat -match '^skip: inbound firewall rule')) 'An inactive Private rule should avoid a duplicate without counting as active.'
         foreach ($category in @('Private', 'DomainAuthenticated')) {
@@ -269,3 +274,4 @@ switch ($Scenario) {
 }
 
 'decisions passed'
+"""
