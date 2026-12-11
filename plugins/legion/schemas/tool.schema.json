@@ -219,7 +219,15 @@
           "const": "json",
           "type": "string"
         },
+        "collectionField": {
+          "minLength": 1,
+          "type": "string"
+        },
         "idField": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "marketplaceField": {
           "minLength": 1,
           "type": "string"
         },

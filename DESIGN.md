@@ -142,6 +142,8 @@ Public methods and lessons are written under `docs/knowledge-sources/legion-base
 
 ### Install and update
 
+The lifecycle reads plugin state using each tool's listing declaration. A plugin list command can use `{marketplace}` from the plugin ID. Codex returns installed plugins for that marketplace under `installed`. Claude and Copilot return arrays, and Copilot reports the name and marketplace in separate fields.
+
 The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legion install`, `update` or `uninstall`; everything else is Python. Legion installs the plugin into each CLI through that CLI's own plugin commands, and installs the `legion` command as a uv tool pinned to the plugin's lockfile.
 
 When knowledge is enabled, update checks hub files, the llm-wiki pointer and the first commit when Git is available. The plan includes pending hub initialization. An account whose tool is absent from the selected catalog gets a planning failure while independent checks continue. The update path translates a failed Git step into its operation, exit code and a retry hint. Setup uses the Git diagnostic.

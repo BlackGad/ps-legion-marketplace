@@ -405,7 +405,9 @@ class LinesListing(ToolModel):
 
 class JsonListing(ToolModel):
     format: Literal["json"]
+    collection_field: Optional[Text] = None
     id_field: Text
+    marketplace_field: Optional[Text] = None
     enabled_field: Text
 
 

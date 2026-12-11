@@ -87,10 +87,9 @@ def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bo
     return result.output
 
 
-def _listing(entry: CatalogTool, folder: Path, kind: str, target: UpdateTarget | None) -> str:
+def _listing(entry: CatalogTool, folder: Path, kind: str, arguments: list[str], target: UpdateTarget | None) -> str:
     if not folder.is_dir():
         return ""
-    arguments = entry.plugin.marketplace_list if kind == "marketplace" else entry.plugin.list_command
     if target is None:
         return _execute(entry, arguments, folder, listing=True)
     tool, name = target.tool, target.name
@@ -106,7 +105,7 @@ def _listing(entry: CatalogTool, folder: Path, kind: str, target: UpdateTarget |
 
 
 def _marketplace_item(entry: CatalogTool, folder: Path, name: str, target: UpdateTarget | None = None) -> dict[str, object]:
-    output = _listing(entry, folder, "marketplace", target)
+    output = _listing(entry, folder, "marketplace", entry.plugin.marketplace_list, target)
     if not output:
         return {}
     try:
@@ -134,18 +133,31 @@ def _row_id(line: str) -> str | None:
 
 
 def _plugin_state(entry: CatalogTool, folder: Path, plugin_id: str, target: UpdateTarget | None = None) -> tuple[bool, bool, str | None]:
-    output = _listing(entry, folder, "plugin", target)
+    name, _, marketplace = plugin_id.partition("@")
+    arguments = [word.replace("{marketplace}", marketplace) for word in entry.plugin.list_command]
+    output = _listing(entry, folder, "plugin", arguments, target)
     if not output:
         return False, False, None
     listing = entry.plugin.listing
     if isinstance(listing, JsonListing):
         try:
             items = json.loads(output)
+            if listing.collection_field is not None:
+                items = items[listing.collection_field]
             if not isinstance(items, list):
                 raise TypeError("expected a JSON array")
-        except (ValueError, TypeError) as error:
+        except (ValueError, TypeError, KeyError) as error:
             raise PluginError(f"{entry.id} plugin listing returned invalid JSON") from error
-        matches = [item for item in items if isinstance(item, dict) and item.get(listing.id_field) == plugin_id and isinstance(item.get(listing.enabled_field), bool)]
+        marketplace_field = listing.marketplace_field
+        wanted = name if marketplace_field else plugin_id
+        matches = [
+            item
+            for item in items
+            if isinstance(item, dict)
+            and item.get(listing.id_field) == wanted
+            and (marketplace_field is None or item.get(marketplace_field) == marketplace)
+            and isinstance(item.get(listing.enabled_field), bool)
+        ]
         enabled = [item for item in matches if item[listing.enabled_field]]
         version = next((item["version"] for item in enabled or matches if isinstance(item.get("version"), str)), None)
         return bool(matches), bool(enabled), version

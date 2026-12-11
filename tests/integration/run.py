@@ -164,10 +164,14 @@ def listed(entry: dict[str, Any], output: str, include_disabled: bool = False, k
     listing = entry["plugin"]["marketplaceListing" if kind == "marketplace" else "listing"]
     if listing["format"] == "json":
         items = json.loads(output)
-        if "collectionField" in listing:
-            items = items[listing["collectionField"]]
+        collection_field = listing.get("collectionField")
+        if collection_field is not None:
+            items = items[collection_field]
+        marketplace_field = listing.get("marketplaceField")
+        name, _, marketplace = wanted.partition("@")
+        id_value = name if marketplace_field else wanted
         for item in items:
-            if item.get(listing.get("nameField", listing.get("idField"))) == wanted:
+            if item.get(listing.get("nameField", listing.get("idField"))) == id_value and (marketplace_field is None or item.get(marketplace_field) == marketplace):
                 return include_disabled or kind == "marketplace" or item.get(listing["enabledField"]) is True
         return False
     matches = [line for line in output.splitlines() if _row_id(line) == wanted and "not installed" not in line]
@@ -442,10 +446,13 @@ class Runner:
         return self.run([self.command(entry["command"]), *args], env=env, cwd=self.work)
 
     def listing(self, tool: str, folder: Path, kind: str = "plugin", include_disabled: bool = False, *, wanted: str | None = None) -> bool:
-        return listed(self.catalog[tool], self.listing_output(tool, folder, kind), include_disabled, kind, wanted=wanted)
+        return listed(self.catalog[tool], self.listing_output(tool, folder, kind, wanted=wanted), include_disabled, kind, wanted=wanted)
 
-    def listing_output(self, tool: str, folder: Path, kind: str = "plugin") -> str:
+    def listing_output(self, tool: str, folder: Path, kind: str = "plugin", *, wanted: str | None = None) -> str:
         args = self.catalog[tool]["plugin"]["marketplaceList" if kind == "marketplace" else "list"]
+        if kind == "plugin":
+            marketplace = wanted.partition("@")[2] if wanted else "ps-legion-marketplace"
+            args = [word.replace("{marketplace}", marketplace) for word in args]
         return self.cli(tool, args, folder)
 
     def plugin_manifests(self, tool: str, folder: Path) -> list[Path]:

@@ -35,6 +35,8 @@ Install targets the stock CLI folders (`~/.claude`, `~/.codex`, `~/.copilot`) fo
 - **Missing command** — install and update report the registered target as failed. Uninstall skips its folder.
 - **Install and uninstall results** — skipped targets show `already done`, an empty plan prints `Nothing to do`, and a failed target shows `failed: <reason>` while others continue. Dry runs show commands and end with `Nothing changed (dry run).`
 
+For Codex, Legion lists installed plugins only from the marketplace it is checking. Copilot supplies a JSON list of installed plugins, which Legion matches by name and marketplace.
+
 ### Running sessions and the stop event
 
 1. Save your work, close Legion, and run `legion update` from a separate terminal. Windows refuses updates from a registered session. Uninstall and purge first reconcile dispatches and refuse while any are active.

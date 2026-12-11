@@ -36,6 +36,24 @@ def test_listing_compares_the_whole_plugin_id_on_text_rows() -> None:
     assert runner.listed(entry, "  • legion@ps-legion-marketplace (v1.0.0) (enabled)\n      from /x/checkout")
 
 
+def test_listing_uses_the_requested_codex_marketplace(tmp_path: Path) -> None:
+    instance = make_runner(tmp_path)
+    folder = instance.folder("codex")
+    instance.cli = Mock(return_value='{"installed":[{"pluginId":"wiki@llm-wiki","enabled":true}],"available":[]}')
+
+    assert instance.listing("codex", folder, wanted="wiki@llm-wiki")
+    instance.cli.assert_called_once_with("codex", ["plugin", "list", "--json", "--marketplace", "llm-wiki"], folder)
+
+
+def test_copilot_listing_matches_name_and_marketplace(tmp_path: Path) -> None:
+    entry = make_runner(tmp_path).catalog["copilot"]
+    output = '[{"name":"wiki","marketplace":"other","enabled":true},{"name":"wiki","marketplace":"llm-wiki","enabled":false}]'
+
+    assert not runner.listed(entry, output, wanted="wiki@llm-wiki")
+    assert runner.listed(entry, output, include_disabled=True, wanted="wiki@llm-wiki")
+    assert runner.listed(entry, output, wanted="wiki@other")
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(("current", "expected"), [("0.17.0", "0.17.1"), ("0.17.1-rc.1+build", "0.17.2")])
 def test_stage_candidate_commits_distinct_versions_only_in_the_fixture(tmp_path: Path, current: str, expected: str) -> None:

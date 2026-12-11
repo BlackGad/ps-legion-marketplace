@@ -175,7 +175,7 @@ def test_rejects_tool_argument_type(generator: ModuleType, plugin: Path, field: 
         ("plugin", [], "plugin"),
         ("plugin.listing", [], "listing"),
         ("plugin.listing.format", ["json"], "listing"),
-        ("plugin.listing.rejectPattern", "[", "regular expression"),
+        ("plugin.listing.collectionField", "", "collectionField"),
         ("install.windows.portableCommand", "../outside.exe", "portableCommand"),
         ("overseerArgs", ["--flag", 42], "overseerArgs"),
         ("hooks.hint", ["status"], "hooks.hint"),
@@ -184,6 +184,13 @@ def test_rejects_tool_argument_type(generator: ModuleType, plugin: Path, field: 
 def test_rejects_invalid_tool(generator: ModuleType, plugin: Path, field: str, value: Any, message: str) -> None:
     edit_json(plugin / "skills" / "legion-codex" / "tool.json", field, value)
     with pytest.raises(ValueError, match=re.escape(message)):
+        generator.render_tools_index(plugin / "skills")
+
+
+def test_rejects_invalid_text_listing_pattern(generator: ModuleType, plugin: Path) -> None:
+    shutil.copytree(FOURTH, plugin / "skills" / FOURTH.name)
+    edit_json(plugin / "skills" / FOURTH.name / "tool.json", "plugin.listing.rejectPattern", "[")
+    with pytest.raises(ValueError, match="regular expression"):
         generator.render_tools_index(plugin / "skills")
 
 
