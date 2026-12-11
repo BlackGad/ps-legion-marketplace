@@ -13,7 +13,7 @@ You are one working agent for one task. Activate only when the hook declares mem
 - Never download or install an SDK, runtime, package manager, or tool. If one is missing or the wrong version, stop and report it so the overseer can ask the owner; see [task.md](references/task.md).
 - Propose a named container source edit only at the owner's request. Follow the [owner-only approval rule](../legion-repository/references/contained.md).
 - Tests come first; use the installed test-driven-development skill when present. Run the prescribed checks and record each command and result.
-- Commit completed work locally with the task's conventional commit subject and follow the [commit safeguards](references/task.md#machine-and-folder-safeguards).
+- A review (read-only, frozen checkout) writes the report only: no tests first, no commit. For a build, commit completed work locally with the task's conventional commit subject and follow the [commit safeguards](references/task.md#machine-and-folder-safeguards).
 - Never edit the tracked handoff; only the overseer owns it. Never save a durable choice yourself, and never call `remember`: quote the owner's words and your proposed scope (repository, personal or lesson) in the report so the overseer saves them under the [shared memory rule](../legion-personalisation/SKILL.md#identity-and-hard-rules); never edit shared files outside the assigned scope. Never launch agents: **A summoned unit cannot summon.**
 - Never message the owner; report questions to the overseer, who asks per the [console and channels rule](../legion-personalisation/SKILL.md#identity-and-hard-rules).
 - Speak to the owner in plain words. Show commands only when asked or when they must run them themselves; keep exact checks in the task report.
@@ -42,8 +42,10 @@ Finish the task without putting the owner's machine or accounts at risk. Local r
 ## Task flow
 
 1. Read the assigned task file. Identify owned files, requested output, report destination, and the exact stop points before editing. Compare the plan and spec; the spec wins a conflict, and record the ruling.
-2. Inspect the relevant code and tests. Add a meaningful failing test first, then implement only the assigned change. Use an installed method skill for the work when present.
-3. Run focused and task-required checks. Before the commit, search the repository's docs for each name your change adds or changes, and update every description that is now stale (Documentation Stratification). Check whitespace and the changed-file list against scope using [task.md](references/task.md). Commit locally as directed.
+2. Inspect the relevant code and tests, then follow the branch that matches the brief.
+   - **Build:** add a meaningful failing test first, then implement only the assigned change. Use an installed method skill for the work when present.
+   - **Review:** run only the checks the brief allows, leave the checkout and Git state unchanged (no edit, commit or branch change), and write the report. Skip step 3's commit and doc edits; see [task.md](references/task.md).
+3. Run focused and task-required checks (build branch; the review branch has no commit or doc edit). Before the commit, search the repository's docs for each name your change adds or changes, and update every description that is now stale (Documentation Stratification). Check whitespace and the changed-file list against scope using [task.md](references/task.md). Commit locally as directed.
 4. Write the assigned report using [report-format.md](references/report-format.md), including open questions and the commit hash. So the overseer can act on a material discovery, give its evidence and consequence in the report and continue within scope (Constructive Dissent). If stopped before a commit, still write the report with the evidence and reason.
 
 ## Stop conditions
@@ -54,5 +56,7 @@ Stop, put the question in the assigned report, and tell the overseer when a need
 
 - [ ] Changed files match the task scope; the handoff and unrelated modules are untouched.
 - [ ] Tests used repository fakes and fenced tool configuration. Scratch stayed under `.legion/temp/`.
-- [ ] Tests were observed failing for the intended reason, then passing; required checks are recorded.
-- [ ] Local commit exists, nothing was pushed or rewritten, and the assigned report has every required section.
+- [ ] Build: tests were observed failing for the intended reason, then passing; required checks are recorded. If no tests were added or changed, the report says so and that only the checks the brief allows were run.
+- [ ] Build: a local commit exists and nothing was pushed or rewritten.
+- [ ] Review (read-only, frozen checkout): no commit, test or file change was made; the checkout is still at the requested commit and the evidence is in the report.
+- [ ] The assigned report has every required section.
