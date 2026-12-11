@@ -378,7 +378,7 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
 
     config_file = folder / "config.toml"
     with config_file.open("a", encoding="utf-8") as config:
-        config.write('\nmodel_provider = "custom"\n[model_providers.custom]\nrequires_openai_auth = false\n')
+        config.write('\nmodel_provider = "custom"\n[model_providers.custom]\nbase_url = "http://127.0.0.1:19000/v1"\nrequires_openai_auth = false\n')
     agent = Agent.model_validate({"id": ACCOUNT, "tool": "codex", "worker": "build-box"})
     measurement = probe_account("build-box", SYSTEM, identity, agent, worker_home, time.monotonic() + 10)
     assert measurement.unlimited

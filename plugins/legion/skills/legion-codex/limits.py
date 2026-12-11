@@ -49,10 +49,13 @@ def local_provider(profile: Path) -> bool:
     provider = providers.get(selected)
     if not isinstance(provider, dict) or provider.get("requires_openai_auth", False) is not False:
         return False
+    base_url = provider.get("base_url")
+    if not isinstance(base_url, str) or not base_url.strip():
+        return False
     if any(key in provider for key in ("env_key", "auth", "experimental_bearer_token", "gateway_oauth", "aws", "credential_file")):
         return False
-    # Providers can put credentials in headers with arbitrary names.
-    return not (provider.get("http_headers") or provider.get("env_http_headers"))
+    # Providers can put credentials in headers or query parameters with arbitrary names.
+    return not (provider.get("http_headers") or provider.get("env_http_headers") or provider.get("query_params"))
 
 
 def probe_guest(program: str, seconds: float) -> None:
