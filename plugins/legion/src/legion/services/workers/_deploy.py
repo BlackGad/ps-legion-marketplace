@@ -11,7 +11,12 @@ from uuid import uuid4
 from legion.core import _settings_io
 from legion.core._apply import Say
 from legion.core._plugin import PLUGIN_ROOT
-from legion.core._settings_models import PersonalisationSettings, Worker, WorkerSystem, resolve_worker
+from legion.core._settings_models import (
+    PersonalisationSettings,
+    Worker,
+    WorkerSystem,
+    resolve_worker,
+)
 from legion.services.dispatch import DispatchError, dispatch_lock, read_dispatches
 from legion.services.dispatch._journal import unsettled
 from legion.services.installation import _uv_tool

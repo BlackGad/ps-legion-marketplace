@@ -66,7 +66,8 @@ def sshd_environment(home: Path, bin: Path, system_temp: str) -> dict[str, str]:
     paths = [str(bin), *(extra.read_text(encoding="utf-8").splitlines() if extra.exists() else [])]
     if sys.platform == "win32":
         system = os.environ["SYSTEMROOT"]
-        return {"PATH": os.pathsep.join([*paths, rf"{system}\System32", system]), "USERPROFILE": str(home), "SYSTEMROOT": system, "TEMP": system_temp, "TMP": system_temp}
+        windows_paths = [rf"{system}\System32", rf"{system}\System32\WindowsPowerShell\v1.0", system]
+        return {"PATH": os.pathsep.join([*paths, *windows_paths]), "USERPROFILE": str(home), "SYSTEMROOT": system, "TEMP": system_temp, "TMP": system_temp}
     return {"PATH": os.pathsep.join([*paths, "/usr/bin", "/bin"]), "HOME": str(home), "TMPDIR": system_temp}
 
 
