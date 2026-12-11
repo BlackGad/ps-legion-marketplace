@@ -258,6 +258,8 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> tuple[bool, tuple[str, ...
         if status == "failed" and part in _PART_NAMES:
             raise WorkerError(f"worker {alias}: preparing {_PART_NAMES[part]} failed; run this again, and check HTTPS access from there if it repeats.")
         if status == "refreshed":
+            if part not in _PART_NAMES:
+                raise WorkerError(_INCOMPLETE.format(w=alias))
             refreshed.append(_PART_NAMES[part])
         installed |= part in ("uv", "git", "plugin") and status in ("installed", "updated")
     if reply.policy_blocked and target.probe.system == "windows":

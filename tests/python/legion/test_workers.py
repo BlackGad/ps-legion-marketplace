@@ -422,6 +422,21 @@ def test_deploy_requires_matching_bound_approval_for_pending_refresh(home: Path,
     assert calls == [(IDENTITY, "verify", ["claude"], "release")]
 
 
+def test_deploy_rejects_a_refreshed_marker_for_a_part_without_a_name(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(hello=hello(IDENTITY))
+
+    def send(_worker: str, _system: str, _script: str, _identity: str, _intent: str, _tools: list[str], _ref: str, *, progress: Callable[[bytes], None]) -> Reply:
+        progress(b"legion-step guard refreshed\n")
+        return Reply(0, b"legion-step guard refreshed\nlegion-deploy done\n", None)
+
+    monkeypatch.setattr(_ssh, "send_bootstrap", send)
+    result = deploy(home, "--yes")
+    assert result.exit_code == 1
+    assert "preparation stopped before it finished" in result.output
+    assert "Traceback" not in result.output
+
+
 @pytest.mark.parametrize("plugin_step", ["plugin skip", f"plugin updated {LEGION_VERSION}"])
 def test_deploy_reports_the_plugin_change_result_and_the_vendor_refresh(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, plugin_step: str) -> None:
     record(home, account_ids=["claude-remote"])
@@ -1142,6 +1157,7 @@ def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Tran
     transport.replies["account"] = [account("absent", None), account("absent", None), account("absent", None), account("ok")]
     result = ssh_add(home, "claude-remote", "--yes")
     assert result.exit_code == 0, result.output
+    assert result.stdout.count("New dispatches on this machine pause during worker preparation.") == 1
     assert ("account-add", "4", IDENTITY, "claude-remote", "claude") in transport.calls
     assert [agent.id for agent in stored(home).agents] == ["claude-remote"]
     assert [worker.os for worker in stored(home).workers or []] == ["linux"]
