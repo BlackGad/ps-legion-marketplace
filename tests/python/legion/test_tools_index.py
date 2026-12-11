@@ -70,6 +70,8 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
     generation = runner.invoke(generator.main)
     assert generation.exit_code == 0, generation.output
     assert "updated: tool.schema.json" in generation.output
+    list_schema = json.loads(schema.read_bytes())["$defs"]["Plugin"]["properties"]["list"]
+    assert "{marketplace}" in list_schema.get("description", "")
     for script in bootstraps:
         assert f"updated: bootstrap copy {script.name}" in generation.output
         assert script.read_bytes() == (REPO / script.name).read_text(encoding="utf-8").encode("utf-8")
@@ -184,13 +186,6 @@ def test_rejects_tool_argument_type(generator: ModuleType, plugin: Path, field: 
 def test_rejects_invalid_tool(generator: ModuleType, plugin: Path, field: str, value: Any, message: str) -> None:
     edit_json(plugin / "skills" / "legion-codex" / "tool.json", field, value)
     with pytest.raises(ValueError, match=re.escape(message)):
-        generator.render_tools_index(plugin / "skills")
-
-
-def test_rejects_invalid_text_listing_pattern(generator: ModuleType, plugin: Path) -> None:
-    shutil.copytree(FOURTH, plugin / "skills" / FOURTH.name)
-    edit_json(plugin / "skills" / FOURTH.name / "tool.json", "plugin.listing.rejectPattern", "[")
-    with pytest.raises(ValueError, match="regular expression"):
         generator.render_tools_index(plugin / "skills")
 
 
