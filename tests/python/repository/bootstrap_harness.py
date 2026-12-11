@@ -87,7 +87,14 @@ function Set-CleanupFakeUv {
 
 # The extracted uv is a placeholder, so "runs" is decided by the mode.
 function Test-InstallUv { param([string]$Uv) return $script:Mode -ne 'uv-broken' }
-function Test-InstallPython { param([string]$Uv) return -not ($script:Mode.StartsWith('no-python') -or $env:FAKE_WORKER_FAULT -eq 'python') }
+$realTestInstallPython = ${function:Test-InstallPython}
+function Test-InstallPython {
+    param([string]$Uv)
+    if ($env:FAKE_UV_FIND_EXIT) {
+        return (& $realTestInstallPython -Uv (Join-Path $Scratch "fake-uv-source/$uvName"))
+    }
+    return -not ($script:Mode.StartsWith('no-python') -or $env:FAKE_WORKER_FAULT -eq 'python')
+}
 function Read-Host { param($Prompt) $script:prompts++; return $script:answer }
 $script:prompts = 0
 $script:answer = 'n'

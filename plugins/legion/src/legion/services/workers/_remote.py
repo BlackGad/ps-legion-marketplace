@@ -178,7 +178,8 @@ def _account(home: Path, verb: str, account: str) -> int:
                     raise SecurityError("The login file is linked; move the link out of the account folder")
                 ensure_file_store(folder)
                 prefix = [*prefix, "login", "--device-auth"]
-            return 0 if subprocess.run(_native_command(str(program), prefix), env=account_command.environment(), check=False).returncode == 0 else 1
+            code = subprocess.run(_native_command(str(program), prefix), env=account_command.environment(), check=False).returncode
+            return 0 if code == 0 else 1
         deadline = time.monotonic() + PROBE_SECONDS
         executable, *arguments = probe_words(tool.id, account_command, deadline)
         command = _native_command(executable, arguments)

@@ -121,6 +121,14 @@ MEMBER = """
 import os, subprocess, sys, time
 from pathlib import Path
 
+if sys.argv[1:] == ["auth", "status"]:
+    config = Path(os.environ["CLAUDE_CONFIG_DIR"])
+    if not (config / "auth-status.json").exists():
+        print("private auth diagnostic", file=sys.stderr)
+        sys.exit(1)
+    print((config / "auth-status.json").read_text(encoding="utf-8"))
+    sys.exit(0)
+
 if sys.argv[1:] == ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"]:
     config = Path(os.environ["CLAUDE_CONFIG_DIR"])
     assert sys.stdin.read() == ""
@@ -348,6 +356,48 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_no_saved_evidence(bench: B
     assert offline["reason"] == "worker unreachable"
     assert (offline["state"], offline["observed_at"], offline["rows"][0]["left"]) == ("unknown", None, "unknown")
     assert bench.verbs() == ["probe", "probe", "probe"]
+
+
+@pytest.mark.integration
+def test_claude_guest_auth_status_groups_pools_and_failure_keeps_pool_and_reading(bench: Bench) -> None:
+    mate = "claude-mate"
+    accounts = bench.worker_home / ".legion/agents"
+    auth = {"loggedIn": True, "authMethod": "claude.ai", "email": "member@example.test", "orgId": "example-organization", "subscriptionType": "max"}
+    (accounts / ACCOUNT / "auth-status.json").write_text(json.dumps(auth), encoding="utf-8")
+    shutil.copytree(accounts / ACCOUNT, accounts / mate)
+    (accounts / mate / "auth-status.json").write_text(json.dumps({**auth, "email": "MEMBER@example.test", "subscriptionType": "pro"}), encoding="utf-8")
+    for root in (bench.home, bench.worker_home):
+        path = _home.settings_path(root)
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        second = {**settings["agents"][0], "id": mate}
+        if root == bench.worker_home:
+            second["configDir"] = f"~/.legion/agents/{mate}"
+        settings["agents"].append(second)
+        path.write_text(json.dumps(settings), encoding="utf-8")
+
+    result = bench.cli("limits", "--json", "--id", ACCOUNT, "--id", mate)
+    assert result.exit_code == 0, result.output
+    reports = json.loads(result.stdout)
+    assert [report["pool"] for report in reports] == [[ACCOUNT, mate]] * 2
+    assert [report["plan"] for report in reports] == ["max", "pro"]
+    assert "member@example.test" not in result.output
+    assert "example-organization" not in result.output
+    assert not (bench.worker_home / ".legion/temp/limits/pool-key").exists()
+    connection = Connection(bench.home)
+    try:
+        connection.ready()
+        connection.send("tools/call", {"name": "limits", "arguments": {"accounts": [mate]}}, request=3)
+        payload = connection.receive(3)["result"]
+        [report] = payload["structuredContent"]["result"]
+        assert (report["pool"], report["plan"]) == ([ACCOUNT, mate], "pro")
+    finally:
+        connection.close()
+    (accounts / mate / "auth-status.json").unlink()
+    result = bench.cli("limits", "--json", "--id", mate)
+    assert result.exit_code == 0, result.output
+    [report] = json.loads(result.stdout)
+    assert (report["pool"], report["plan"], report["state"], report["rows"][0]["left"]) == ([ACCOUNT, mate], "pro", "current", "60%")
+    assert "private auth diagnostic" not in result.output
 
 
 @pytest.mark.integration
