@@ -17,8 +17,8 @@ from legion.services.dispatch._journal import unsettled
 from legion.services.installation import _uv_tool
 from legion.services.installation._update import compare_versions
 from legion.services.workers import WorkerError, _setup, _ssh
+from legion.services.workers._setup import TOOL_NAMES
 
-TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex"}
 _PART_NAMES = {"uv": "uv", "python": "Python", "legion": "Legion", "git": "Git", "plugin": "Legion plugin", **TOOL_NAMES}
 _STEP = re.compile(
     rb"legion-step (guard|admin|identity|runs|policy|curl|uv|python|legion|git|plugin|claude|codex) "
@@ -51,11 +51,6 @@ class Target:
     accounts: dict[str, str]
     tools: list[str]
     ref: str
-
-    preparation_notices = (
-        "Worker preparation requires a standard SSH user. Any installs go into that user's home without elevation.",
-        "New dispatches on this machine pause during worker preparation.",
-    )
 
     @property
     def protocol(self) -> int | None:
@@ -94,11 +89,11 @@ class Target:
         before = self.before
         lines = []
         if self.record is None:
-            lines.append("Record a new shared Legion verification ID on the worker and this machine.")
+            lines.append("Record a new shared Legion identity on the worker and this machine.")
         elif self.record.os is None:
-            lines.append("Use the recorded Legion verification ID to finish enrolling the worker on both ends.")
+            lines.append("Use the recorded Legion identity to finish enrolling the worker on both ends.")
         else:
-            lines.append("Verify the worker using the shared Legion verification ID.")
+            lines.append("Verify the worker using the shared Legion identity.")
         lines.append("Check uv and Python and install either if missing.")
         if before.protocol is None:
             lines.append(f"Install Legion ({self.ref} track).")
@@ -150,10 +145,8 @@ class Target:
             after = _setup.deploy_hello(alias, system, recorded=True)
             if after.identity == pending.identity and self.tools:
                 after = _setup.with_versions(alias, system, after)
-        except _ssh.WorkerConfigError:
+        except _setup.WorkerConnectionError:
             raise
-        except _setup.WorkerConnectionError as error:
-            raise WorkerError(f"{error} {_RECOVERY}") from None
         except WorkerError:
             raise WorkerError(_INCOMPLETE.format(w=alias)) from None
         if after.protocol != int(_setup.PROTOCOL) or after.identity != pending.identity or after.version is None or not all(after.programs.get(tool) for tool in ["git", *self.tools]):
@@ -227,7 +220,7 @@ def _read_reply(home: Path, target: Target, reply: _ssh.Reply) -> bool:
     alias = target.alias
     if reply.failure == "host key not trusted":
         raise WorkerError(_ssh.setup_failure(alias, "preparing the worker", reply.failure))
-    if reply.failure in ("cannot connect", "ssh timeout", "ssh failed", "bootstrap timeout"):
+    if reply.failure in ("cannot connect", "connection timeout", "ssh failed", "bootstrap timeout"):
         diagnostic = _ssh.setup_failure(alias, "preparing the worker", reply.failure)
         raise WorkerError(f"{diagnostic} The worker may still be finishing. {_RECOVERY}")
     if len(reply.out) > _ssh.BOOTSTRAP_LIMIT or reply.failure is not None:
@@ -268,5 +261,7 @@ def _say_step(target: Target, line: bytes, say: Say) -> None:
     version = f" {match[3].decode()}" if match[3] is not None else ""
     if part == "git" and status == "ready":
         return
-    if status in ("installed", "updated", "ready"):
+    if status == "skip":
+        say(f"skip: {name}{version} on {alias} (already done)")
+    elif status in ("installed", "updated", "ready"):
         say(f"{alias}: {name}{version} {status}")

@@ -30,6 +30,11 @@ from legion.services.workers._ssh import (
 
 PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
 STEP_SECONDS = 30
+TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex"}
+PREPARATION_NOTICES = [
+    "Worker preparation requires a standard SSH user. Any installs go into that user's home without elevation.",
+    "New dispatches on this machine pause during worker preparation.",
+]
 DIFFERENT_MACHINE = "worker {w} now reaches a different machine or login; settle its runs, then legion remote remove {w} and add it again."
 _FREE_LOGIN = " When no other host uses this login, delete ~/.legion/run/remote/identity on the worker."
 OTHER_HOST = "worker {w} is managed by another Legion host or alias; Legion manages a login from one host only."
@@ -45,7 +50,6 @@ _REFUSALS = {
 _PROTOCOL_REFUSAL = re.compile(r"exchange protocol [0-9]{1,9} expected, worker speaks ([0-9]{1,9}); update Legion on the side that is older\.")
 VERSION = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:-[a-zA-Z0-9.-]{1,40})?")
 _PROGRAM_MISSING = re.compile(r"the (claude|codex) program is not installed on this worker")
-_ACCOUNT_STEPS = {"account": "checking the worker profile", "accounts": "looking for worker profiles", "account-add": "preparing the worker profile"}
 
 
 class WorkerConnectionError(WorkerError):
@@ -70,13 +74,12 @@ def _refusal(worker: str, output: bytes) -> WorkerError:
     return WorkerError(f"worker {worker}: the worker refused the request.")
 
 
-def ask(worker: str, system: WorkerSystem | None, verb: str, *operands: str, stdin: bytes = b"") -> bytes:
+def ask(worker: str, system: WorkerSystem | None, verb: str, *operands: str, stdin: bytes = b"", step: str | None = None) -> bytes:
     # The reply of a verb that succeeded; every other outcome is one plain line.
     reply = run(worker, system, verb, PROTOCOL, *operands, stdin=stdin, timeout=STEP_SECONDS)
     if reply.failure is not None:
         if reply.failure == "legion not found":
             raise WorkerError(FAILURES[reply.failure].format(w=worker))
-        step = _ACCOUNT_STEPS.get(verb)
         message = setup_failure(worker, step, reply.failure) if step else FAILURES[reply.failure].format(w=worker)
         raise WorkerConnectionError(message)
     if reply.code:
@@ -100,9 +103,9 @@ def read_hello(output: bytes, *, legacy: bool = False) -> dict[str, object] | No
     return None
 
 
-def ask_json(worker: str, system: WorkerSystem | None, verb: str, *operands: str) -> dict[str, object]:
+def ask_json(worker: str, system: WorkerSystem | None, verb: str, *operands: str, step: str) -> dict[str, object]:
     try:
-        answer = json.loads(ask(worker, system, verb, *operands))
+        answer = json.loads(ask(worker, system, verb, *operands, step=step))
     except ValueError:
         raise WorkerError(_NOT_UNDERSTOOD.format(w=worker)) from None
     if not isinstance(answer, dict):
@@ -239,7 +242,7 @@ def signin(home: Path, account: str) -> int:
     if alias is None or identity is None:
         raise WorkerError(f"account {account} runs in a local container.")
     # The identity is checked here and again by the worker's own verb, before the account's program opens.
-    state = ask_json(alias, binding.system, "account", identity, account)
+    state = ask_json(alias, binding.system, "account", identity, account, step="checking the worker account")
     if state.get("state") != "ok" or state.get("tool") != agent.tool:
         raise WorkerError(f"account {account} on {alias} is not ready; run legion account add {agent.tool} {account} --remote {alias}.")
     call = connect(alias, binding.system, "signin", PROTOCOL, identity, account, interactive=True)

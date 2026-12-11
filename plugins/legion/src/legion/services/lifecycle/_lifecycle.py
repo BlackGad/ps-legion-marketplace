@@ -70,7 +70,12 @@ from legion.services.lifecycle._catalog import (
 from legion.services.repository._footprints import FootprintError
 from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.dispatch import DispatchError
-from legion.services.workers import WorkerError, _container, _deploy
+from legion.services.workers import (
+    WorkerError,
+    _container,
+    _deploy,
+    _setup,
+)
 
 Intent = Literal["setup", "install", "update"]
 Copy = tuple[str, Path]
@@ -528,7 +533,7 @@ def remote_deploy(home: Path, alias: str, tools: list[str], ref: str, *, yes: bo
         version = target.before.version or "unavailable"
         protocol = target.protocol if target.protocol is not None else "unavailable"
         changes = Plan("deploy", notices=[f"Prepare SSH worker {alias} ({target.probe.system}, Legion {version}, protocol {protocol})."])
-        changes.notices.extend(target.preparation_notices)
+        changes.notices.extend(_setup.PREPARATION_NOTICES)
 
         def prepare(say: Say) -> StepResult:
             with target.locked(home, tools):
@@ -564,19 +569,18 @@ def _apply_account_plan(changes: Plan, apply_command: str, binding: list[str], *
 
 def _apply_remote_plan(changes: Plan, command: str, *, yes: bool, changed: bool) -> int:
     step = next(iter(changes.steps), None)
-    if step is None and (yes or not changed):
+    if step is None:
         if changes.summary:
             click.echo(changes.summary)
         return 0
     if changed:
         click.echo(f"The {changes.name} plan changed. Review the current plan before applying.", err=True)
-    if step is None:
-        return 1
-    if changed or not yes:
         click.echo("Read-only preview. Nothing changed.")
+    if changed or not yes:
         for line in changes.notices:
             click.echo(line)
-        click.echo("Legion will run these steps over SSH after you confirm.")
+        if not changed:
+            click.echo("Legion will run these steps over SSH if you answer yes.")
         for number, line in enumerate(step.line.splitlines(), 1):
             click.echo(f"{number}. {line}")
         if changed:

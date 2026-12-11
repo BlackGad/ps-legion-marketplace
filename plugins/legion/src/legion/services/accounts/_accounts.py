@@ -7,12 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 from legion.core import _settings_io
-from legion.core._apply import (
-    Plan,
-    Say,
-    Step,
-    StepResult,
-)
+from legion.core._apply import Plan, Say, Step
 from legion.services.accounts import _launchers
 from legion.core._home import (
     full_path,
@@ -157,7 +152,7 @@ def record_profile(home: Path, agent: Agent, expected: Agent | None, before_reco
 
 
 def _remote_account_state(alias: str, system: WorkerSystem, identity: str | None, name: str, tool: str) -> str:
-    reply = _setup.ask_json(alias, system, "account", identity or UNENROLLED, name)
+    reply = _setup.ask_json(alias, system, "account", identity or UNENROLLED, name, step="checking the worker account")
     state = reply.get("state")
     worker_tool = reply.get("tool")
     if state == "absent":
@@ -187,7 +182,7 @@ def _check_ssh_binding(settings: PersonalisationSettings, name: str, existing: A
 
 
 def _create_remote_account(alias: str, system: WorkerSystem, identity: str, name: str, tool: str) -> bool:
-    lines = _setup.ask(alias, system, "account-add", identity, name, tool).splitlines()
+    lines = _setup.ask(alias, system, "account-add", identity, name, tool, step="preparing the worker account").splitlines()
     if b"added" in lines:
         return True
     if f"skip: account {name} (already done)".encode() not in lines:
@@ -196,7 +191,7 @@ def _create_remote_account(alias: str, system: WorkerSystem, identity: str, name
 
 
 def _interrupted_account(settings: PersonalisationSettings, alias: str, system: WorkerSystem, identity: str | None, tool: str) -> str | None:
-    reply = _setup.ask_json(alias, system, "accounts", identity or UNENROLLED, tool).get("accounts")
+    reply = _setup.ask_json(alias, system, "accounts", identity or UNENROLLED, tool, step="looking for worker accounts").get("accounts")
     if not isinstance(reply, list) or not all(isinstance(name, str) and re.fullmatch(NAME_PATTERN, name) for name in reply):
         raise WorkerError(f"worker {alias}: the worker gave an answer this Legion does not understand.")
     for name in sorted(reply):
@@ -228,7 +223,8 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     mismatch = f"account {name} on {alias} is not a stock {tool.id} account in its own folder; choose another id."
     if before == "mismatch":
         raise AccountError(mismatch)
-    changes.notices.append(f"Add {tool.id.capitalize()} account {name} on SSH worker {alias} ({system}).")
+    tool_name = _setup.TOOL_NAMES[tool.id]
+    changes.notices.append(f"Add {tool_name} account {name} on SSH worker {alias} ({system}).")
     binding.extend(target.binding())
     binding.extend([identity or "", existing.model_dump_json() if existing else "", before])
 
@@ -236,18 +232,19 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
         changes.summary = f"skip: account {name} (already done)"
         return name
 
-    changes.notices.extend(target.preparation_notices if prepare else ())
-    lines = [target.line()] if prepare else []
-    profile = f"the {tool.id.capitalize()} profile {name} on {alias}"
-    profile_plan = {
-        "ok": f"The profile {name} on {alias} is ready.",
-        "incomplete": f"Finish {profile} with its Legion plugin.",
-        "absent": f"Create {profile} with its Legion plugin.",
-        "unknown": f"Set up {profile} with its Legion plugin.",
+    lines = []
+    if prepare:
+        changes.notices.extend(_setup.PREPARATION_NOTICES)
+        lines.append(target.line())
+    description = f"the {tool_name} account {name} on {alias}"
+    account_plan = {
+        "ok": f"The account {name} on {alias} is ready.",
+        "incomplete": f"Finish {description} with its Legion plugin.",
+        "absent": f"Create {description} with its Legion plugin.",
+        "unknown": f"Set up {description} with its Legion plugin.",
     }
-    lines.append(profile_plan[before])
-    if existing is None:
-        lines[-1] += " Register the account on this machine."
+    registration = " Register the account on this machine." if existing is None else ""
+    lines.append(account_plan[before] + registration)
 
     def record_account(after: _setup.Hello, say: Say) -> None:
         assert after.identity is not None
@@ -270,14 +267,14 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
         except (AccountError, WorkerError, _settings_io.SettingsError, OSError) as error:
             raise RemoteProvisionError(str(error)) from None
 
-    def provision(say: Say) -> StepResult:
+    def provision(say: Say) -> str:
         with target.locked(home, [tool.id], account_tool=tool.id):
             _check_ssh_binding(_settings_io.load_or_empty(home), name, existing, alias, target.record)
             if can_lookup and lookup(name) != before:
                 raise AccountError(f"account {name} on {alias} changed; preview add again.")
             after = target.prepare(home, say).hello if prepare else target.before
             record_account(after, say)
-        return StepResult("verified", f"Account {name} on {alias} is ready for sign-in.")
+        return "verified"
 
     changes.steps.append(Step("\n".join(lines), name, settings_path(home).parent, provision))
     return name
