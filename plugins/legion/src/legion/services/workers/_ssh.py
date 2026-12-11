@@ -15,10 +15,11 @@ from typing import Literal
 from legion.core._run import TransferLimitError, hidden_creation_flags, receive_bytes
 from legion.core._settings_models import NAME_PATTERN, WorkerSystem
 
-Failure = Literal["host key not trusted", "cannot connect", "legion not found", "ssh failed"]
+Failure = Literal["host key not trusted", "cannot connect", "connection timeout", "legion not found", "ssh failed", "ssh timeout", "bootstrap timeout"]
 
 CONNECT_SECONDS = 15
 CONFIG_SECONDS = 15
+_PROBE_SECONDS = 30  # Give OpenSSH time to report its own connection timeout first.
 BOOTSTRAP_LIMIT = 1024 * 1024
 # Everything after the alias is one of these words; all other data travels on stdin.
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -69,8 +70,10 @@ _FIXED_OPTIONS = (
     "ServerAliveCountMax=4",
 )
 _CONNECTION_FAILED = 255
+_CONNECTION_TIMEOUT = re.compile(r"connection timed out|connect to host .+: operation timed out|connection to .+ port [0-9]+ timed out")
 _MISSING_PROGRAM = ("not found", "not recognized", "no such file or directory")
 _DEADLINE = "worker {worker} did not answer before the SSH deadline."
+_NETWORK = "Check network reachability, the firewall and the worker's SSH service."
 _PROGRAM: dict[WorkerSystem, str] = {"windows": r".local\bin\legion.exe", "linux": ".local/bin/legion", "macos": ".local/bin/legion"}
 _POSIX_PROBE = r"""printf 'legion-os %s\n' "$(uname -s)"; git --version"""
 _POSIX_MARKERS: dict[bytes, WorkerSystem] = {b"legion-os Linux": "linux", b"legion-os Darwin": "macos"}
@@ -106,10 +109,23 @@ exit 1
 _ENCODED_LOADER = base64.b64encode(_LOADER.encode("utf-16-le")).decode("ascii")
 FAILURES = {
     "host key not trusted": "worker {w}: the host key is not trusted; check it yourself with ssh {w}, then run this again.",
-    "cannot connect": "worker {w}: cannot connect over ssh; check Host {w} in your SSH config.",
+    "cannot connect": "worker {w}: cannot connect over ssh; check Host {w} in your SSH config and that ssh {w} connects without a prompt.",
+    "connection timeout": "worker {w}: SSH connection timed out. " + _NETWORK,
     "legion not found": "worker {w}: Legion was not found at its worker path; run legion remote deploy {w}.",
     "ssh failed": "worker {w}: ssh failed; check Host {w} in your SSH config.",
+    "ssh timeout": "worker {w}: The worker did not answer in time.",
+    "bootstrap timeout": "worker {w}: Worker preparation timed out.",
 }
+
+
+def setup_failure(worker: str, step: str, failure: Failure) -> str:
+    if failure == "ssh failed":
+        return f"worker {worker}: SSH failed while {step}."
+    if failure == "connection timeout":
+        return f"worker {worker}: SSH connection timed out while {step}. {_NETWORK}"
+    if failure == "ssh timeout":
+        return f"worker {worker}: The worker did not answer in time while {step}. Run the same command again."
+    return FAILURES[failure].format(w=worker)
 
 
 def _options(terminal: str) -> list[str]:
@@ -172,7 +188,11 @@ def classify(code: int, stderr: bytes, *, system: WorkerSystem | None = None) ->
     # The text is read for its class and dropped; the caller never sees it.
     text = stderr.decode("utf-8", errors="replace").lower()
     if code == _CONNECTION_FAILED:
-        return "host key not trusted" if "host key verification failed" in text or "identification has changed" in text else "cannot connect"
+        if "host key verification failed" in text or "identification has changed" in text:
+            return "host key not trusted"
+        if _CONNECTION_TIMEOUT.search(text):
+            return "connection timeout"
+        return "cannot connect"
     if code == 127 and system in ("linux", "macos"):
         return "legion not found"
     if code != 0 and (text.strip() == "the system cannot find the path specified." or ("legion" in text and any(phrase in text for phrase in _MISSING_PROGRAM))):
@@ -255,7 +275,9 @@ def run(worker: str, system: WorkerSystem | None, verb: str, *operands: str, std
 def _run(call: Call, worker: str, *, stdin: bytes = b"", timeout: float, deadline: float | None = None, system: WorkerSystem | None = None) -> Reply:
     try:
         result = _run_process(call, worker, timeout=timeout, deadline=deadline, stdin=stdin)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        return Reply(_CONNECTION_FAILED, b"", "ssh timeout")
+    except OSError:
         return Reply(_CONNECTION_FAILED, b"", "ssh failed")
     return _reply(result.returncode, result.stdout, result.stderr, system)
 
@@ -293,16 +315,18 @@ def send_bootstrap(worker: str, system: WorkerSystem, script: str, identity: str
             stdin=payload.encode("utf-8"),
             progress=progress,
         )
-    except (TransferLimitError, subprocess.TimeoutExpired, OSError):
+    except subprocess.TimeoutExpired:
+        return Reply(_CONNECTION_FAILED, b"", "bootstrap timeout")
+    except (TransferLimitError, OSError):
         return Reply(_CONNECTION_FAILED, b"", "ssh failed")
     return _reply(code, output.getvalue(), stderr)
 
 
 def probe(worker: str) -> SystemProbe:
     check_config(worker)
-    reply = _run(_call(worker, _POSIX_PROBE), worker, timeout=CONNECT_SECONDS)
+    reply = _run(_call(worker, _POSIX_PROBE), worker, timeout=_PROBE_SECONDS)
     if reply.code == _CONNECTION_FAILED:
-        raise WorkerError(FAILURES[reply.failure or "ssh failed"].format(w=worker))
+        raise WorkerError(setup_failure(worker, "checking the worker operating system", reply.failure or "ssh failed"))
     lines = reply.out.splitlines()
     if any(not _SYSTEM_MARKER.fullmatch(line) and not _GIT_MARKER.fullmatch(line) for line in lines):
         raise WorkerError(_PROBE_NOISE.format(w=worker))
@@ -310,9 +334,9 @@ def probe(worker: str) -> SystemProbe:
     for line in lines:
         if (system := _POSIX_MARKERS.get(line)) is not None:
             return SystemProbe(system, git)
-    reply = _run(_call(worker, "cmd.exe", "/c", "ver"), worker, timeout=CONNECT_SECONDS)
+    reply = _run(_call(worker, "cmd.exe", "/c", "ver"), worker, timeout=_PROBE_SECONDS)
     if reply.code == _CONNECTION_FAILED:
-        raise WorkerError(FAILURES[reply.failure or "ssh failed"].format(w=worker))
+        raise WorkerError(setup_failure(worker, "checking the worker operating system", reply.failure or "ssh failed"))
     lines = reply.out.splitlines()
     if any(_WINDOWS_MARKER.fullmatch(line) for line in lines):
         if any(line and not _WINDOWS_MARKER.fullmatch(line) for line in lines):
