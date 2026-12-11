@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import psutil
 import pytest
 
-from legion.core import _stop_event
+from legion.core import _process, _stop_event
 from legion.core._home import run_folder
 
 
@@ -120,6 +120,8 @@ def test_stop_waits_for_a_windows_legion_launcher_after_its_python_unregisters(t
     registered = Mock(pid=4244)
     registered.parents.return_value = [python, launcher]
     monkeypatch.setattr(_stop_event, "sys", SimpleNamespace(platform=platform, stderr=sys.stderr))
+    # The real parent chain is the process table; a real process may hold a fake id there.
+    monkeypatch.setattr(_process, "ancestors", lambda _pid, _lookup=None: [])
     folder = run_folder(tmp_path)
     folder.mkdir(parents=True)
     (folder / "4244.pid").write_text("4244", encoding="ascii")
