@@ -111,7 +111,7 @@ For optional prerequisite hints, use `legion tool install --tool <helper-id>`. A
 
 ### Manual CLI installation
 
-Run these in the selected account's environment. Setup normally installs legion before login. The linked tool guides cover account selection and hook approval.
+Run these in the selected account: `legion run --account <id> -- <arguments after the tool name>` ([details](#run-an-accounts-tool-directly)). Setup normally installs legion before login. The linked tool guides cover account selection and hook approval.
 
 #### Claude Code
 
@@ -268,6 +268,24 @@ Run `legion help` for the full list.
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
 | `legion account rename <id> <new-id>` | Rename an account and keep its folder. |
 | `legion account remove <id>` | Remove an account and keep its folder. |
+
+#### Run an account's tool directly
+
+`legion run --account <id> -- <tool arguments>` runs the account's own CLI with that account's folder, so what you do there (a sign-in, a plugin install, a setting) changes that account only. Put `--` before the tool's arguments.
+
+- Without arguments after `--`, it starts the tool interactively in the current folder. Resume the session of a Foundry-backed Copilot account this way.
+- Only accounts on this machine run. An SSH or container account is refused with a message naming where it runs, and nothing starts.
+- A missing CLI stops with the `legion tool install` hint; an unknown id exits 1.
+
+```text
+legion run --account claude-a --
+legion run --account copilot-a -- plugin marketplace add <owner>/<marketplace>
+legion run --account copilot-a -- plugin install <plugin>@<marketplace>
+```
+
+The first line starts the account's tool. The next two add a marketplace and install a plugin into that one account. Claude uses the same `plugin marketplace add` and `plugin install`. Codex uses `plugin marketplace add` and `plugin add <plugin>@<marketplace>`, then start `legion run --account codex-a --` and trust the plugin's hooks with `/hooks`.
+
+A plugin added this way belongs to that account only. `legion update` updates only Legion's own plugin and the wiki plugin; update any other plugin with the tool's own commands through `legion run`.
 
 #### Enroll a worker or inspect an environment
 
