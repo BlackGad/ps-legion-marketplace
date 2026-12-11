@@ -12,13 +12,11 @@ To add yours, tell us in [#251](https://github.com/BlackGad/ps-legion-marketplac
 - **Legion version:** 0.43.1
 - **Source:** [comment in #251](https://github.com/BlackGad/ps-legion-marketplace/issues/251#issuecomment-7630919700)
 
-## A local model on a GPU worker
+## A MacBook with two DGX Spark workers, one running a local model
 
-Pending the author's own story in [#251](https://github.com/BlackGad/ps-legion-marketplace/issues/251).
-
-- **Machines:** a DGX Spark (ARM64 Linux) enrolled as a Linux SSH worker.
-- **Subscriptions and tools:** NVIDIA Nemotron served by vLLM on the worker's loopback, and a Codex account pointed at that local provider.
-- **What it solved:** a read-only Legion review gave the same report as a cloud-backed worker.
-- **Watch out for:** the model has no quota, so `legion limits` shows it as unknown for now (a fix is planned).
-- **Legion version:** to be added by the author
-- **Source:** [#250](https://github.com/BlackGad/ps-legion-marketplace/issues/250)
+- **Machines:** a MacBook Pro (Apple M5) runs the overseer and local members. Two DGX Sparks (GB10, ARM64 Linux) are SSH workers. One runs Linux .NET builds and test gates; the other serves Nemotron 3.5 Super locally with vLLM ([#250](https://github.com/BlackGad/ps-legion-marketplace/issues/250)).
+- **Subscriptions and tools:** one Claude, one Codex and the local model. The overseer is Claude Code with Opus. Codex has the most headroom, so research, planning and builds go there; Claude does reviews and judging, which use fewer tokens. The author drives it from Teams, with an assistant bot replying in the chat.
+- **What it solved:** the author wanted heavy agent work off the laptop, and a way to try local models without giving up cloud ones. Builds and gates run on real ARM64 Linux without tying up the laptop, and a local model takes Legion work with no cloud quota at all.
+- **Watch out for:** on macOS the default SSH config sends `SendEnv LANG LC_*`, which Legion refuses for workers; add a host-specific `SendEnv -*` in an SSH drop-in ordered after the macOS default.
+- **Legion version:** 0.43, plus #254 on the local-model worker
+- **Source:** [comment in #251](https://github.com/BlackGad/ps-legion-marketplace/issues/251#issuecomment-7632757761)
