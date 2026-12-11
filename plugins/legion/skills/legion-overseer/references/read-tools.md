@@ -8,6 +8,10 @@ Status shows `accounts` and `outlanders` separately. Outlanders are the default 
 
 Use `dispatches` in JSON status for this repository's active runs and finished runs awaiting closure. For recent results, `recent_dispatches` lists the last 24 hours of closed runs, up to 20, newest end time first. Start a member with the `dispatch` MCP tool while holding the repository lease. If the call disconnects, repeat it with the same ID and inputs. Collect the result with `legion wait <id>`, then call `dispatch_close` with its ID. [Dispatch inputs and results](../../../../../AI.md#mcp-tools)
 
+## Placement and system
+
+`legion status --json` gives each account's `placement` (`local`, `container` or `ssh`) and, for SSH, the worker alias in `worker`. A local account runs on this machine. A container is Linux. The worker's system (`windows`, `linux` or `macos`) is `workers[].os` in the owner's settings file ([location](../../legion-personalisation/references/fields.md)). Match the account's `worker` alias to the record with that `id`; an empty or missing `os` means the system is unknown. Status does not show it, nor does it show GPUs or other hardware. The recorded system answers only system questions. For those, read repository choices and notes for facts saved earlier, or probe ([placement rules](task-loop.md#placement-rules)).
+
 ## Account limits
 
 For an owner's limits request, infer the account scope from the request, the roster and the owner's notes. Honor exclusions and ask only when scope or consent is unresolved. Run `legion limits`, repeating `--id <id>` for a selected set, and copy the bars from standard output. Put the legend `🟠 Claude · 🔵 Codex · ⚫ Copilot` above the readout and use a code block on chat channels. [Owner communication](communication.md)

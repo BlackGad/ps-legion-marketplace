@@ -14,6 +14,7 @@ legion remember "<owner's words>" --scope repo|global|knowledge [--repo <repo>] 
 | `global` | the owner's `notes.md`, "Working preferences and lessons" | Personal choices that apply in every repository |
 | `knowledge` | the lesson-candidates list the takeover brief shows | A lesson that might help any project; the next Reflect proposes it |
 
+- Besides the owner's words, the overseer may save a machine fact it verified (a probe or a failed run) in `repo` scope, as a dated observation with its source, for example `Observed 2026-12-11 (probe): worker <x> has no GPU`. Keep it apart from owner rules; it never overrides one.
 - One line in the owner's words, saved as `- YYYY-MM-DD — <text>`. The same text twice returns `skipped`; the first date stays.
 - The result says `saved` or `skipped`, the scope and the file. Report that to the owner in plain words.
 - A refusal (not the lease holder, a member session, a stale lease) stops the save. Fix the lease as [takeover.md](../../legion-overseer/references/takeover.md#lease-checks) says, then repeat. Use `remember` to save entries and follow [Reflect](../../legion-overseer/references/milestone-flow.md#reflect) to remove handled candidates.
