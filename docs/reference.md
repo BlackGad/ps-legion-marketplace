@@ -688,11 +688,10 @@ If SSH reports a connection timeout, check network reachability, the firewall an
 
 #### Resolve an SSH configuration refusal
 
-Legion checks effective configuration with `ssh -G` after applying its fixed options. Interactive sign-in uses the same checks. Remove settings named in a refusal.
+Legion checks effective configuration with `ssh -G` after applying its fixed options. Interactive sign-in uses the same checks. If Legion names a setting in a refusal, check both the host entry and the system-wide SSH config.
 
-- Environment or forwarding — `SetEnv`, `SendEnv`, agent or X11 forwarding, local, remote or dynamic forwarding.
-- Connection sharing — `ControlMaster`, `ControlPath`.
-- Command or key overrides — `PermitLocalCommand`, `LocalCommand`, `RemoteCommand`, `UpdateHostKeys`.
+- Remove `SetEnv`, `LocalCommand`, and any local, remote or dynamic forwarding still listed after Legion applies its options.
+- Keep the standard `SendEnv LANG LC_*` setting if present. Legion leaves those locale variables out of SSH's environment. Remove any other `SendEnv` patterns for the worker.
 
 #### Remove an account or replace enrollment
 

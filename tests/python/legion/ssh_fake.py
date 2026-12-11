@@ -94,11 +94,9 @@ def expected_options(interactive: bool) -> list[str]:
 
 
 def effective_config(state: Path, alias: str, options: list[str]) -> list[str]:
-    # The lines ssh -G prints: the config with the command-line options on top. A marker makes the fake ignore them.
+    # The lines ssh -G prints: the config with the command-line options on top.
     config = state / "config" / f"{alias}.txt"
     lines = [*BASE_CONFIG, *(config.read_text(encoding="utf-8").splitlines() if config.exists() else [])]
-    if (state / "ignore-overrides").exists():
-        return lines
     given = {name.lower(): value.lower() for name, value in (option.split("=", 1) for option in options[1::2])}
     lines = [line for line in lines if line.split(" ", 1)[0].lower() not in given]
     if given.get("clearallforwardings") == "yes":
@@ -143,9 +141,9 @@ def main(state: Path, args: list[str]) -> int:
         print("legion-os Darwin" if SYSTEM == "macos" else "legion-os Linux")
         print("git version 2.43.0")
         return 0
-    if words == ["cmd.exe", "/c", "ver"] and SYSTEM == "windows":
-        print("Microsoft Windows [Version 10.0.22631.1234]")
-        return 0
+    home = state / "workers" / alias / "home"
+    if words[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"] and SYSTEM == "windows":
+        return run_line(words, home, sshd_environment(home, home.parent / "bin", (state / "system-temp").read_text(encoding="utf-8")), drop_reply=False)
     if len(words) < 3 or words[0] not in PROGRAMS or words[1] != "_remote" or not all(WORD.fullmatch(word) for word in [alias, *words[2:]]):
         return reject(state, "fake ssh: operand is not a plain word")
     verb = words[2]
@@ -155,7 +153,6 @@ def main(state: Path, args: list[str]) -> int:
     if extra.exists():
         sys.stderr.write(extra.read_text(encoding="utf-8"))
         sys.stderr.flush()
-    home = state / "workers" / alias / "home"
     env = sshd_environment(home, home.parent / "bin", (state / "system-temp").read_text(encoding="utf-8"))
     drop_reply = (state / f"drop-reply-{verb}").exists()
     code = run_line([NATIVE_PROGRAM, *words[1:]], home, env, drop_reply=drop_reply)

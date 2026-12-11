@@ -17,4 +17,5 @@ Send the REMOTE administrator the [Windows worker guide](https://github.com/Blac
 
 - Add with `legion account add <tool> [<id>] --remote <alias>`. Prepare or update with `legion remote deploy <alias>`.
 - Preview with closed input. After the owner's yes, run the exact `Apply with:` command. If work remains and approval no longer matches, show the new preview and ask again. An already-current add reports a skip.
+- If the preview names a refused SSH setting, check the host and system-wide SSH config. Follow the [SSH configuration guidance](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#resolve-an-ssh-configuration-refusal).
 - After sign-in, dispatch the owner's first task or use the [worker check brief](worker-check.md) on the new account. Wait for the task and collect its result.

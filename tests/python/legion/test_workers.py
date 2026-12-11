@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -243,9 +244,9 @@ def test_posix_bootstrap_uses_fixed_command_and_plain_text(monkeypatch: pytest.M
             "sh",
             "-s",
             "--",
-            "--worker",
-            IDENTITY,
             "--identity",
+            IDENTITY,
+            "--intent",
             "verify",
             "--tool",
             "claude",
@@ -581,7 +582,7 @@ def test_windows_deploy_loader_checks_the_whole_frame(shell: str, home: Path, mo
     monkeypatch.setattr(_ssh.shutil, "which", lambda *_args, **_kwargs: "fake-ssh.exe")
     monkeypatch.setattr(_ssh, "check_config", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(_ssh, "receive_bytes", ssh)
-    script = 'param($Worker, $Identity, [string[]]$Tool, $Ref)\nWrite-Output "$Worker $Identity $($Tool -join ",") $Ref"\n'
+    script = 'param($Identity, $Intent, [string[]]$Tool, $Ref)\nWrite-Output "$Identity $Intent $($Tool -join ",") $Ref"\n'
     full = _ssh.send_bootstrap("build-box", "windows", script, IDENTITY, "verify", ["codex", "claude"], "main")
     assert full.code == 0
     assert full.out.strip() == f"{IDENTITY} verify claude,codex main".encode()
@@ -702,8 +703,8 @@ def test_add_stops_automatic_naming_when_the_candidate_check_fails(home: Path, t
     [
         (b"legion-os Linux\ngit version 2.43.0\n", b"", "linux", "2.43.0"),
         (b"legion-os Darwin\n", b"", "macos", None),
-        (b"", b"\r\nMicrosoft Windows [Version 10.0.22631.1234]\r\n", "windows", None),
-        (b"git version 2.52.0.windows.1\n", b"Microsoft Windows [Version 10.0.22631]\r\n", "windows", "2.52.0.windows.1"),
+        (b"", b"legion-os Windows\r\nlegion-launcher absent\r\n", "windows", None),
+        (b"git version 2.52.0.windows.1\n", b"legion-os Windows\r\nlegion-launcher present\r\n", "windows", "2.52.0.windows.1"),
         (b"legion-os MINGW64_NT-10.0-26100\n", b"", None, None),
         (b"legion-os FreeBSD\n", b"", None, None),
     ],
@@ -728,7 +729,50 @@ def test_probe_uses_full_lines_and_fixed_commands(monkeypatch: pytest.MonkeyPatc
         assert probe.system == system
         assert probe.git_version == git
     assert calls[0] == [r"""printf 'legion-os %s\n' "$(uname -s)"; git --version"""]
-    assert calls[1:] == ([["cmd.exe", "/c", "ver"]] if system in (None, "windows") else [])
+    assert len(calls) == (2 if system in (None, "windows") else 1)
+
+
+def test_deploy_prepares_a_fresh_windows_login_without_localized_diagnostics(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    identity: str | None = None
+    probes: list[bytes] = []
+
+    def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        words = command[command.index("--") + 2 :]
+        if "-G" in command:
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+        if words == ["cmd.exe", "/c", "ver"]:
+            return subprocess.CompletedProcess(command, 0, b"Microsoft Windows [Versione 10.0.22631]\r\n", b"")
+        if words[0] == "powershell.exe":
+            assert words[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"]
+            assert r"Test-Path -LiteralPath '.local\bin\legion.exe'" in base64.b64decode(words[4]).decode("utf-16-le")
+            status = b"absent" if identity is None else b"present"
+            probes.append(status)
+            return subprocess.CompletedProcess(command, 0, b"legion-os Windows\r\nlegion-launcher " + status + b"\r\n", b"")
+        if words == [r".local\bin\legion.exe", "_remote", "hello", _setup.PROTOCOL]:
+            assert identity is not None, "the missing launcher must not be called"
+            return subprocess.CompletedProcess(command, 0, hello(identity, os="windows").out, b"")
+        return subprocess.CompletedProcess(command, 1, b"", b"")
+
+    def send(command: list[str], _environment: dict[str, str], output: IO[bytes], *, stdin: bytes, **_kwargs: object) -> tuple[int, bytes]:
+        nonlocal identity
+        assert command[command.index("--") + 2] == "powershell.exe"
+        new_identity, intent, tools, ref = stdin.splitlines()[0].decode().split()
+        assert (intent, tools, ref) == ("enroll", "-", "release")
+        identity = new_identity
+        output.write(b"legion-step guard ready\nlegion-deploy done\n")
+        return 0, b""
+
+    monkeypatch.setattr(_ssh.shutil, "which", lambda *_args, **_kwargs: "fake-ssh")
+    monkeypatch.setattr(_ssh.subprocess, "run", run)
+    monkeypatch.setattr(_ssh, "receive_bytes", send)
+    result = deploy(home, "--yes")
+    assert result.exit_code == 0, result.output
+    assert "enrolled: worker build-box" in result.stdout
+    assert [(entry.identity, entry.os) for entry in stored(home).workers or []] == [(identity, "windows")]
+    preview = deploy(home)
+    assert preview.exit_code == 0, preview.output
+    assert "Verify and refresh Legion" in preview.stdout
+    assert probes == [b"absent", b"absent", b"present"]
 
 
 def test_probe_stops_on_ssh_failure_even_with_a_marker(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -747,12 +791,15 @@ def test_probe_stops_on_ssh_failure_even_with_a_marker(monkeypatch: pytest.Monke
     assert len(calls) == 1
 
 
-def test_first_probe_refuses_startup_text_even_with_valid_markers(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("windows", [False, True], ids=["posix", "windows"])
+def test_probe_refuses_startup_text_even_with_valid_markers(monkeypatch: pytest.MonkeyPatch, windows: bool) -> None:
     def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         if "-G" in command:
             return subprocess.CompletedProcess(command, 0, b"", b"")
-        assert "ver" not in command
-        return subprocess.CompletedProcess(command, 0, f"{MARKER}\nlegion-os Linux\ngit version 2.43.0\n".encode(), b"")
+        if windows and "powershell.exe" not in command:
+            return subprocess.CompletedProcess(command, 1, b"", b"")
+        markers = "legion-os Windows\nlegion-launcher absent\n" if windows else "legion-os Linux\ngit version 2.43.0\n"
+        return subprocess.CompletedProcess(command, 0, f"{MARKER}\n{markers}".encode(), b"")
 
     monkeypatch.setattr(_ssh.shutil, "which", lambda *_args, **_kwargs: "fake-ssh")
     monkeypatch.setattr(_ssh.subprocess, "run", run)
@@ -1024,7 +1071,7 @@ def test_add_remote_refusals_call_nothing(home: Path, transport: Transport) -> N
         ("step-timeout", "The worker did not answer in time while checking Legion on the worker. Run the same command again."),
         ("os-error", "SSH failed while checking Legion on the worker."),
         ("host-key", "the host key is not trusted; check it yourself with ssh build-box, then run this again."),
-        ("config", "your SSH config sets SetEnv for this host; remove it for Host build-box."),
+        ("config", "your SSH config sets SetEnv for this host; check the host and system SSH config and remove the setting."),
         ("malformed", "the worker gave an answer this Legion does not understand."),
     ],
 )
@@ -1082,7 +1129,7 @@ def test_remote_add_reports_safe_ssh_diagnostics(home: Path, monkeypatch: pytest
         ("host-key", "the host key is not trusted; check it yourself with ssh build-box, then run this again."),
         ("verification-host-key", "the host key is not trusted; check it yourself with ssh build-box, then run this again."),
         ("os-error", "SSH failed while preparing the worker. The worker may still be finishing. Wait a few minutes, then run the same command again."),
-        ("config-refusal", "your SSH config sets SetEnv for this host; remove it for Host build-box."),
+        ("config-refusal", "your SSH config sets SetEnv for this host; check the host and system SSH config and remove the setting."),
         ("config-error", "ssh failed to read your SSH config."),
     ],
 )

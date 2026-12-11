@@ -260,7 +260,7 @@ def test_windows_worker_truncated_script_does_not_enter_guard(runtime: str, scra
     for end in (len(text), len(text) // 2, len(text) - 2, len(text) - 1):
         script.write_text(text[:end], encoding="utf-8")
         done = subprocess.run(
-            [runtime, "-NoProfile", "-NonInteractive", "-File", str(script), "-HomeRoot", str(scratch.root), "-Worker", WORKER_ID, "-Identity", "verify", "-DryRun"],
+            [runtime, "-NoProfile", "-NonInteractive", "-File", str(script), "-HomeRoot", str(scratch.root), "-Identity", WORKER_ID, "-Intent", "verify", "-DryRun"],
             cwd=scratch.root,
             env={**os.environ, "PATH": str(scratch.tmp), "UV_INSTALL_DIR": str(scratch.tmp), "XDG_BIN_HOME": str(scratch.tmp)},
             input="",
@@ -694,7 +694,7 @@ def test_posix_worker_identity_and_handoff(shell: Shell, intent: str, contents: 
     identity = seed_identity(shell.home, contents)
     custom = str(shell.root / "custom")
     shell.extra.update(UV_INSTALL_DIR=custom, UV_TOOL_BIN_DIR=custom, XDG_BIN_HOME=custom)
-    code, output = shell.run("--worker", WORKER_ID, "--identity", intent, "--tool", "claude", "--tool", "codex", "--main", piped=True)
+    code, output = shell.run("--identity", WORKER_ID, "--intent", intent, "--tool", "claude", "--tool", "codex", "--main", piped=True)
     if contents != f"{WORKER_ID}\n" and (contents is not None or intent == "verify"):
         assert "legion-step identity refused" in output.splitlines(), output
         assert code != 0
@@ -745,7 +745,7 @@ def test_posix_worker_reports_failed_stage(shell: Shell, fault: str) -> None:
         FAKE_CURL_FAIL="1" if fault == "archive" else "",
         FAKE_UV_EXIT="3" if fault in {"python", "apply"} else "0",
     )
-    code, output = shell.run("--worker", WORKER_ID, "--identity", intent, piped=True)
+    code, output = shell.run("--identity", WORKER_ID, "--intent", intent, piped=True)
     assert code != 0
     lines = output.splitlines()
     assert f"legion-step {outcomes[fault]}" in lines
@@ -760,7 +760,7 @@ def test_posix_worker_truncated_script_does_not_enter_guard(shell: Shell) -> Non
     full = shell.script
     for end in (len(full) // 2, *range(len(full) - 12, len(full))):
         shell.script = full[:end]
-        _, output = shell.run("--worker", WORKER_ID, "--identity", "enroll", piped=True)
+        _, output = shell.run("--identity", WORKER_ID, "--intent", "enroll", piped=True)
         assert "legion-step " not in output
         assert not (shell.home / ".legion").exists()
         assert not shell.curl_log.exists()
