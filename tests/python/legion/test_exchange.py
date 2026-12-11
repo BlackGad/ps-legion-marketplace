@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import sys
 import tarfile
 import threading
@@ -15,14 +16,17 @@ from typing import IO
 
 import pytest
 from dispatch_fakes import reserve
+from lease_fakes import write_lease
 from test_target_git import commit_result, git, stage
 from test_target_git import worktree as worktree_fixture
 
 from legion.core import _exchange_archive, _stop_event
+from legion.core._launch_record import LAUNCH_ID
 from legion.services.dispatch import (
     _attachments,
     _exchange,
     _journal,
+    collect,
 )
 
 OUTCOME = {"exit": 0, "stopped": False, "session": None, "hit": None, "ended": "2026-01-01T00:00:00Z"}
@@ -42,6 +46,36 @@ def result_archive(**files: bytes) -> bytes:
 def sealed_result(**artifacts: bytes) -> bytes:
     manifest = {name: {"size": len(content), "sha256": hashlib.sha256(content).hexdigest()} for name, content in artifacts.items()}
     return result_archive(**artifacts, **{"result.json": json.dumps({**OUTCOME, "artifacts": manifest}).encode()})
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows read-only attribute")
+def test_collect_removes_a_local_run_with_a_read_only_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    id, token, session = "task-1", "a" * 32, "13131313-1313-1313-1313-131313131313"
+    write_lease(tmp_path / "repo", launchId="b" * 32, session=session)
+    monkeypatch.setenv(LAUNCH_ID, "b" * 32)
+    output = tmp_path / "wt/.legion/temp"
+    output.mkdir(parents=True)
+    assert reserve(tmp_path, id, launch={"worker": "local", "run_token": token, "remote": "pending"}, streams=_exchange.stream_destinations(str(output / "report.md.log")))
+    assert _journal.claim(tmp_path, id, os.getpid(), 1)
+
+    run = _exchange.local_run_base(tmp_path) / token
+    result = run / "result"
+    result.mkdir(parents=True)
+    report = result / "report.md"
+    content = b"sealed report"
+    report.write_bytes(content)
+    artifacts = {"report.md": {"size": len(content), "sha256": hashlib.sha256(content).hexdigest()}}
+    (result / "result.json").write_text(json.dumps({**OUTCOME, "artifacts": artifacts}), encoding="utf-8")
+    try:
+        report.chmod(stat.S_IREAD)
+        result.chmod(stat.S_IREAD)
+        assert collect(tmp_path, id, codex_thread=session) == f"collected: dispatch {id}"
+        assert (output / "report.md").read_bytes() == content
+        assert not run.exists()
+    finally:
+        for path in (result, report):
+            if path.exists():
+                path.chmod(stat.S_IREAD | stat.S_IWRITE)
 
 
 def test_read_result_checks_artifact_hash_and_clears_its_private_folder(tmp_path: Path) -> None:
