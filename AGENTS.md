@@ -18,6 +18,7 @@ A plugin marketplace with one plugin, `legion`: orchestration as skills for Clau
 | [DESIGN.md](DESIGN.md) | Architecture, state ownership and maintenance for developers |
 | [AI.md](AI.md) | CLI, MCP and configuration contracts for AI agents using Legion |
 | `docs/reference.md` | Installer options and CLI guides for power users |
+| `docs/setups.md` | Working setups people share; cards fed by issue #251 |
 | `tests/python/` | Python tests, including repository checks and the `install.ps1` / `install.sh` bootstrap tests under `tests/python/repository/` |
 | `pyproject.toml` | Repository settings for Ruff, Pyright, pytest and Coverage.py, outside the client plugin |
 | `tools/` | Python maintenance scripts, including `generate.py` for the tools index and editor schemas |
@@ -89,6 +90,7 @@ An issue the owner takes into the roadmap stays visible to the people who asked,
 - Label it by kind (`bug`, `enhancement`, `documentation`, `security`) and add `in progress` once its work starts, research included.
 - Pull requests for it say `Refs #<n>`; the pull request that delivers it says `Closes #<n>`.
 - When the work is dropped or parked, remove `in progress` and say why on the issue.
+- When someone shares a setup in #251 or through the "Share your setup" form, add it as a card in `docs/setups.md`. Use neutral names, with no host, user or account names, link the card to where the setup was shared, and thank the author there. A card marked pending is replaced by the author's own story when it arrives.
 
 ## Git
 
