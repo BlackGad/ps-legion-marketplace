@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.44.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.43.0...v0.44.0) (2026-12-11)
+
+
+### Features
+
+* **limits:** show limits as bars by default ([#247](https://github.com/BlackGad/ps-legion-marketplace/issues/247)) ([f064f2f](https://github.com/BlackGad/ps-legion-marketplace/commit/f064f2fd333d0bc40de99d50ff08d5cdffc315a4))
+
+
+### Fixes
+
+* clarify SSH worker onboarding ([#242](https://github.com/BlackGad/ps-legion-marketplace/issues/242)) ([8dc4ec3](https://github.com/BlackGad/ps-legion-marketplace/commit/8dc4ec36b9b3703bf676a80455ffe1a5fddbb47e))
+* **limits:** show self-hosted Codex providers as no limit ([#254](https://github.com/BlackGad/ps-legion-marketplace/issues/254)) ([0b0a9f1](https://github.com/BlackGad/ps-legion-marketplace/commit/0b0a9f1b70b50f3a233f4fa8ffe9e7c9a244b0ac))
+* **limits:** show which accounts share one subscription ([#246](https://github.com/BlackGad/ps-legion-marketplace/issues/246)) ([9af814e](https://github.com/BlackGad/ps-legion-marketplace/commit/9af814eb10a7368cdabb5550c7554e4138bf8809))
+* **overseer:** route work by placement rules and machine capabilities ([#248](https://github.com/BlackGad/ps-legion-marketplace/issues/248)) ([67af0be](https://github.com/BlackGad/ps-legion-marketplace/commit/67af0be31eb95ad3898faed4f8c1f8c782db714d))
+* **remote:** prepare Python on a fresh Windows worker ([#243](https://github.com/BlackGad/ps-legion-marketplace/issues/243)) ([5898d99](https://github.com/BlackGad/ps-legion-marketplace/commit/5898d994cff80c69cc6376ec50d0a907ba673dd0))
+
+
+### Documentation
+
+* add a MacBook and DGX Spark setup card ([#255](https://github.com/BlackGad/ps-legion-marketplace/issues/255)) ([73f43b9](https://github.com/BlackGad/ps-legion-marketplace/commit/73f43b9c8eb7beb06493fa4f1133c54dc742fc63))
+* match the author's setup card to their story ([#253](https://github.com/BlackGad/ps-legion-marketplace/issues/253)) ([b4013a0](https://github.com/BlackGad/ps-legion-marketplace/commit/b4013a0e5741c662d48ea1c84cfe94b55215d339))
+* quick start hints for remote PC setup ([#245](https://github.com/BlackGad/ps-legion-marketplace/issues/245)) ([206bc35](https://github.com/BlackGad/ps-legion-marketplace/commit/206bc3555e55542a254f77d9340cacc8e5d4ab2b))
+* setups that work ([#252](https://github.com/BlackGad/ps-legion-marketplace/issues/252)) ([a4d2390](https://github.com/BlackGad/ps-legion-marketplace/commit/a4d239062de0b30f3bbdcca80fcf7c47c5772a60))
+
+
+### Tests
+
+* **integration:** ignore Copilot's runtime log locks ([#256](https://github.com/BlackGad/ps-legion-marketplace/issues/256)) ([5f53cfc](https://github.com/BlackGad/ps-legion-marketplace/commit/5f53cfc0b27d00845d1b9f446219979ecba32de8))
+
 ## [0.43.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.42.0...v0.43.0) (2026-12-11)
 
 
