@@ -33,7 +33,6 @@ from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
     PluginManifest,
-    ResolvedWorker,
     placement,
 )
 from legion.services.accounts import _accounts, _launchers, _remove
@@ -43,7 +42,6 @@ from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._tool_version import host_tool_version
 from legion.services.lifecycle import _plugins, _targets
 from legion.services.lifecycle._catalog import catalog_tool, load_catalog
-from legion.services.limits import _pool
 from legion.services.limits.limit_probes import PROBE_SECONDS, probe_account_environment
 from legion.services.limits.limit_probes._shared import probe_words
 from legion.services.runs._entry import (
@@ -180,10 +178,7 @@ def _account(home: Path, verb: str, account: str) -> int:
                     raise SecurityError("The login file is linked; move the link out of the account folder")
                 ensure_file_store(folder)
                 prefix = [*prefix, "login", "--device-auth"]
-            try:
-                code = subprocess.run(_native_command(str(program), prefix), env=account_command.environment(), check=False).returncode
-            finally:
-                _pool.forget(home, agent, ResolvedWorker(selector="local", kind="local", alias=None, identity=None))
+            code = subprocess.run(_native_command(str(program), prefix), env=account_command.environment(), check=False).returncode
             return 0 if code == 0 else 1
         deadline = time.monotonic() + PROBE_SECONDS
         executable, *arguments = probe_words(tool.id, account_command, deadline)

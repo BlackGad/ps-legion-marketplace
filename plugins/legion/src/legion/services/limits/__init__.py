@@ -208,7 +208,7 @@ def check_account(
         reset = None
     rows = measurement.rows or [LimitRow()]
     has_reading = any(row.window != "paid" and (row.used != "unknown" or row.reset_at is not None or row.status == "unlimited") for row in rows)
-    if has_reading:
+    if has_reading and measurement.identity is not None:
         _pool.remember(home, agent, worker, measurement.identity, plan=measurement.plan)
     return LimitSnapshot(state="current" if has_reading else "unknown", observed_at=measurement.observed_at, rows=rows, reset_at=reset)
 
@@ -226,14 +226,14 @@ def _table_reset(reset_at: datetime) -> str:
     return minute.replace(tzinfo=None).isoformat(sep=" ", timespec="minutes") + " UTC"
 
 
-def row_display(reading: LimitSnapshot, row: LimitRow) -> tuple[str, str, str]:
+def row_display(reading: LimitSnapshot, row: LimitRow) -> list[str]:
     resets = _table_reset(row.reset_at) if row.reset_at is not None else row.resets
     status = row.status
     if reading.reset_at is not None and row.window != "paid":
         status = f"out until {_table_reset(reading.reset_at)}"
     if reading.reason:
         status = reading.reason if status == "-" else f"{status} · {reading.reason}"
-    return row.left, resets, status
+    return [row.left, resets, status]
 
 
 def _same_windows(first: AccountLimits, second: AccountLimits) -> bool:
@@ -250,18 +250,18 @@ def report_lines(reports: list[AccountLimits]) -> list[str]:
     rows = []
     shown: dict[str, AccountLimits] = {}
     selected = {item.account for item in reports}
-    plans: dict[str, str] = {}
-    current_pools: set[str] = set()
-    for item in reports:
+    plan_rows: dict[str, int] = {}
+    for index, item in enumerate(reports):
+        if not item.rows:
+            continue
         pool_id = item.pool[0] if item.pool else item.account
-        if item.plan:
-            plans.setdefault(pool_id, item.plan)
-        if item.state == "current" and item.rows:
-            current_pools.add(pool_id)
-    for item in reports:
+        first = plan_rows.setdefault(pool_id, index)
+        if item.state == "current" and reports[first].state != "current":
+            plan_rows[pool_id] = index
+    show_plan = set(plan_rows.values())
+    for index, item in enumerate(reports):
         prefix = [item.account, item.tool, str(item.running)]
         pool = item.pool or []
-        pool_id = pool[0] if pool else item.account
         if item.state == "current":
             earlier = next((name for name, prior in shown.items() if name != item.account and name in pool and _same_windows(prior, item)), None)
             if earlier is not None:
@@ -270,10 +270,7 @@ def report_lines(reports: list[AccountLimits]) -> list[str]:
             shown[item.account] = item
         outside = [name for name in pool if name not in selected]
         first_row = len(rows)
-        plan = "-"
-        if pool_id in plans and item.rows and (item.state == "current" or pool_id not in current_pools):
-            remembered_plan = plans.pop(pool_id)
-            plan = item.plan or remembered_plan
+        plan = (item.plan or "-") if index in show_plan else "-"
         for row in item.rows:
             window = f"{row.limit_id}/{row.window}" if row.limit_id else row.window
             rows.append([*prefix, plan, window, *row_display(item, row)])

@@ -359,7 +359,7 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_no_saved_evidence(bench: B
 
 
 @pytest.mark.integration
-def test_claude_guest_auth_status_groups_pools_and_failure_keeps_reading(bench: Bench) -> None:
+def test_claude_guest_auth_status_groups_pools_and_failure_keeps_pool_and_reading(bench: Bench) -> None:
     mate = "claude-mate"
     accounts = bench.worker_home / ".legion/agents"
     auth = {"loggedIn": True, "authMethod": "claude.ai", "email": "member@example.test", "orgId": "example-organization", "subscriptionType": "max"}
@@ -396,7 +396,7 @@ def test_claude_guest_auth_status_groups_pools_and_failure_keeps_reading(bench: 
     result = bench.cli("limits", "--json", "--id", mate)
     assert result.exit_code == 0, result.output
     [report] = json.loads(result.stdout)
-    assert (report["pool"], report["plan"], report["state"], report["rows"][0]["left"]) == (None, None, "current", "60%")
+    assert (report["pool"], report["plan"], report["state"], report["rows"][0]["left"]) == ([ACCOUNT, mate], "pro", "current", "60%")
     assert "private auth diagnostic" not in result.output
 
 

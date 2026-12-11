@@ -12,7 +12,7 @@ Use `dispatches` in JSON status for this repository's active runs and finished r
 
 For an owner's limits request, infer the account scope from the request, the roster and the owner's notes. Honor exclusions and ask only about scope or consent that remains unresolved. Use `legion limits --id <id>` for text or pass an explicit nonempty `accounts` list to the MCP `limits` tool. Report the window, percent left and reset from that check, and include the check time when available. Use the structured rows for paid amounts. `Running` counts live members on the account. A dash in Status means there is no additional message for that window. The text table rounds resets to the nearest minute in UTC, including the `out until` time for an account-wide block.
 
-`pool` lists the accounts signed in to one subscription. They draw from one quota. Report its windows once for the pool and add up `Running` across its accounts. A null `pool` means the subscription is unknown. A successful check with subscription identity learns its pool.
+`pool` lists accounts that may share one subscription quota. Report matching windows once for the pool and add up `Running` across its accounts. Use each account's current windows when routing. A null `pool` means the subscription is unknown. A successful check with subscription identity learns its pool.
 Include the plan once per pool when `plan` is available.
 
 Status and takeover omit quota. Use a live check whenever current capacity matters and report a failed check as unknown with its reason. If every window has unknown capacity, report capacity as unknown. [Account limits guide](../../../../../docs/reference.md#account-limits) · [JSON and MCP fields](../../../../../AI.md#cli)

@@ -377,6 +377,7 @@ def test_explicit_codex_reads_metadata_only(bench: Bench, capsys: pytest.Capture
     assert result["rows"][0]["resets"] == datetime.fromtimestamp(reset, UTC).isoformat(sep=" ")
     requests = bench.requests("codex")
     assert [request["method"] for request in requests] == ["initialize", "initialized", "account/read", "account/rateLimits/read"]
+    assert requests[0]["params"]["capabilities"]["experimentalApi"] is True
     assert requests[1] == {"method": "initialized"}
     assert requests[2]["params"] == {"refreshToken": False}
     assert requests[3] == {"id": 3, "method": "account/rateLimits/read", "params": {"excludeResetCreditDetails": True}}
@@ -1066,9 +1067,11 @@ def test_copilot_keeps_a_reading_when_session_cleanup_fails(bench: Bench, cleanu
 CODEX_MATE = {**ACCOUNTS[1], "id": "codex-mate", "configDir": "~/.legion/agents/codex-mate"}
 
 
-def codex_pool_reply(bench: Bench, *, email: str = "member@example.test", plan: str = "plus", used: int = 20) -> None:
-    account = {"result": {"account": {"type": "chatgpt", "email": email, "planType": plan}}}
-    bench.metadata("codex", codex_replies({"result": {"rateLimits": {"primary": {"usedPercent": used}}}}, account=account))
+def codex_pool_reply(bench: Bench, *, email: str = "member@example.test", plan: str = "plus", used: int = 20, workspace_id: str | None = None) -> None:
+    account: dict[str, object] = {"account": {"type": "chatgpt", "email": email, "planType": plan}}
+    if workspace_id is not None:
+        account["workspaceRouting"] = {"chatgptAccountId": workspace_id, "accountRoutingOverride": "NO_CONSTRAINT", "backendOrigin": "https://example.test"}
+    bench.metadata("codex", codex_replies({"result": {"rateLimits": {"primary": {"usedPercent": used}}}}, account={"result": account}))
 
 
 @pytest.mark.integration
@@ -1096,6 +1099,9 @@ def test_codex_pool_json_and_text(bench: Bench, capsys: pytest.CaptureFixture[st
     assert "75%" in table
     assert "same pool as" not in table
     assert table.count("plus") == 1
+    table = "\n".join(report_lines([first.model_copy(update={"plan": None}), second]))
+    assert "same pool as codex-a" in table
+    assert "plus" not in table
 
 
 @pytest.mark.integration
@@ -1106,6 +1112,19 @@ def test_codex_pool_distinguishes_email_and_plan(bench: Bench, email: str, plan:
     assert limits(bench.home, ["codex-a"])[0].pool == ["codex-a"]
     codex_pool_reply(bench, email=email, plan=plan)
     assert limits(bench.home, ["codex-mate"])[0].pool == ["codex-mate"]
+
+
+@pytest.mark.integration
+def test_codex_pool_distinguishes_workspaces(bench: Bench) -> None:
+    write_settings(bench.home, [ACCOUNTS[1], CODEX_MATE])
+    codex_pool_reply(bench, plan="team", workspace_id="workspace-one", used=100)
+    assert limits(bench.home, ["codex-a"])[0].pool == ["codex-a"]
+    codex_pool_reply(bench, plan="team", workspace_id="workspace-two")
+    [mate] = limits(bench.home, ["codex-mate"])
+    assert mate.pool == ["codex-mate"]
+    assert mate.rows[0].left == "80%"
+    codex_pool_reply(bench, plan="team", workspace_id="workspace-one")
+    assert limits(bench.home, ["codex-mate"])[0].pool == ["codex-a", "codex-mate"]
 
 
 @pytest.mark.integration
@@ -1140,7 +1159,8 @@ def test_local_and_ssh_accounts_share_a_pool(bench: Bench) -> None:
 @pytest.mark.integration
 def test_subscription_pool_keeps_personal_values_out_of_output_and_files(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
-    codex_pool_reply(bench)
+    workspace_id = "workspace-one"
+    codex_pool_reply(bench, workspace_id=workspace_id)
     bench.metadata("copilot", copilot_replies([copilot_quota("weekly", budgetMetadata={"entitlement": 100, "remainingPercentage": 42})]))
     org = "00000000-0000-0000-0000-100000000001"
     claude = Agent.model_validate(ACCOUNTS[0])
@@ -1155,11 +1175,11 @@ def test_subscription_pool_keeps_personal_values_out_of_output_and_files(bench: 
     records = {path.read_bytes() for path in (storage / "pool").iterdir()}
     key = (storage / "pool-key").read_bytes()
     assert len(key) == 32
-    identities = [["codex", "member@example.test", "plus"], ["copilot", "github.com", "sample-user"], ["claude", org, "member@example.test"]]
+    identities = [["codex", "member@example.test", "plus", workspace_id], ["copilot", "github.com", "sample-user"], ["claude", org, "member@example.test"]]
     fingerprints = [hmac.digest(key, json.dumps(identity).encode("ascii"), "sha256").hex()[:16].encode("ascii") for identity in identities]
     assert records == {fingerprints[0] + b"\nplus", fingerprints[1], fingerprints[2] + b"\nmax"}
     contents = [output.out.encode(), output.err.encode(), *(path.read_bytes() for path in bench.home.rglob("*") if path.is_file())]
-    assert all(value not in data for data in contents for value in (b"member@example.test", b"sample-user", org.encode()))
+    assert all(value not in data for data in contents for value in (b"member@example.test", b"sample-user", org.encode(), workspace_id.encode()))
     assert all(value not in output.out.encode() + output.err.encode() for value in fingerprints)
 
 

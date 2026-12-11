@@ -39,13 +39,10 @@ def forget(home: Path, agent: Agent, worker: ResolvedWorker) -> None:
             path.unlink(missing_ok=True)
 
 
-def remember(home: Path, agent: Agent, worker: ResolvedWorker, identity: list[str] | None, *, plan: str | None) -> None:
+def remember(home: Path, agent: Agent, worker: ResolvedWorker, identity: list[str], *, plan: str | None) -> None:
     # The existing settings lock serializes first key creation and protects the account binding.
     with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home):
         if not matches_account_binding(home, agent, worker.identity):
-            return
-        if identity is None:
-            forget(home, agent, worker)
             return
         path = _pool_path(home, agent, worker)
         key_path = _storage(home) / "pool-key"
@@ -61,7 +58,7 @@ def remember(home: Path, agent: Agent, worker: ResolvedWorker, identity: list[st
         message = json.dumps([agent.tool, *identity]).encode("ascii")
         fingerprint = hmac.digest(key, message, "sha256").hex()[:16].encode("ascii")
         record = fingerprint
-        if plan and plan.isprintable():
+        if plan:
             record += b"\n" + plan.encode("utf-8")
         with suppress(FileNotFoundError):
             if path.read_bytes() == record:
