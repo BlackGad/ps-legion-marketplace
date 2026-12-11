@@ -101,6 +101,24 @@ From then on, `legion` is all you need. In a new repository it starts the overse
 
 Add more subscriptions the same way whenever you like. `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 
+### Optional: another PC as a worker
+
+To run members on a second Windows or Linux PC, prepare it once as its administrator; the script asks for a worker name and your public key, and prints what to check next.
+
+Windows (PowerShell as administrator):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1)))
+```
+
+Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh
+```
+
+Then say "Add a remote Codex agent on build-box" and the overseer takes it from there. Step by step: [Windows PC](docs/remote-windows.md), [Linux PC](docs/remote-linux.md).
+
 ## What is coming
 
 Legion grows with the way I work. Next on the road:
