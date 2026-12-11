@@ -10,7 +10,7 @@ Use `dispatches` in JSON status for this repository's active runs and finished r
 
 ## Placement and system
 
-`legion status --json` gives each account's `placement` (`local`, `container` or `ssh`) and, for SSH, the worker alias in `worker`. A local account runs on this machine. A container is Linux. The worker's system (`windows`, `linux` or `macos`) is `workers[].os` in the owner's settings file ([location](../../legion-personalisation/references/fields.md)). Status does not show it, nor does it show GPUs or other hardware. For those, read repository choices and notes for facts saved earlier, or probe ([placement rules](task-loop.md#placement-rules)).
+`legion status --json` gives each account's `placement` (`local`, `container` or `ssh`) and, for SSH, the worker alias in `worker`. A local account runs on this machine. A container is Linux. The worker's system (`windows`, `linux` or `macos`) is `workers[].os` in the owner's settings file ([location](../../legion-personalisation/references/fields.md)). Match the account's `worker` alias to the record with that `id`; an empty or missing `os` means the system is unknown. Status does not show it, nor does it show GPUs or other hardware. The recorded system answers only system questions. For those, read repository choices and notes for facts saved earlier, or probe ([placement rules](task-loop.md#placement-rules)).
 
 ## Account limits
 

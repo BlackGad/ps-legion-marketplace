@@ -20,7 +20,7 @@ Immediately before starting the member, use the [lease check](takeover.md#lease-
 This is the first item of every dispatch, resume and review round. The question it answers: does this run use the right account and model, as the owner's notes and the limits say?
 
 1. Read the [owner notes](../../legion-personalisation/references/fields.md), the repository choices and the Guardian's profile again ([the rule](../SKILL.md#reread-notes)). Notes win for the roles and models they name. Follow the owner's [placement rules](#placement-rules) before any default routing.
-2. Choose the account and model that will actually launch using the placement rules and [model tiers](#model-tiers). Check that the account's [machine fits the task](#placement-rules). For research and design, apply the routing rule there before any launch. Split long work at points where another member can pick it up. Give each member a bounded outcome. Route long work to an authorized account the owner can spare, following notes about protected accounts, resets and paid use.
+2. Choose the account and model that will actually launch using the placement rules and [model tiers](#model-tiers). For research and design, apply the routing rule there before any launch. Split long work at points where another member can pick it up. Give each member a bounded outcome. Route long work to an authorized account the owner can spare, following notes about protected accounts, resets and paid use.
 3. Check the chosen account with `legion limits --id <id>` or the MCP [limits read](read-tools.md#account-limits). Read the column header, bucket and window before reporting percent left. A reading reserves no quota. A spent window with a known future reset blocks dispatch if it covers the whole account or its model scope matches the dispatch's model ID exactly. For a block, use [the limit hit guidance](#when-an-account-hits-a-limit).
 4. Write one routing line with the task, tier, account, model, and the notes line followed. Put it in the handoff row and at the top of the dispatch message. A run without a routing line is not dispatched.
 5. Write `request.intent` in one or two plain sentences on why this run is needed and what it changes. Use 1–200 characters on one line. Give the member its instructions in the brief.
@@ -81,13 +81,13 @@ Each dispatch registers its runner so an update's global stop reaches it. The te
 
 ## Placement rules
 
-Owner placement rules come first, for example "all Windows testing goes to <worker>" or "GPU work runs on <account>". Save each one with `remember` (repository or global scope by meaning) and follow it. It overrides default routing. If it conflicts with a limit, ask the owner.
+Owner placement rules come first, for example "all Windows testing goes to <worker>" or "GPU work runs on <account>". Save each one with `remember` (repository or global scope by meaning) and follow it. It overrides default routing. If it conflicts with a limit, or its placement cannot do the task, stop and ask the owner one question; do not move the work against their rule. Route elsewhere only when no owner rule binds the work.
 
-Before each dispatch, name what the task needs: operating system, GPU or other hardware, and tools or services it must run. Match that to the account's placement ([where to read it](read-tools.md#placement-and-system)). Local is this machine. A container is Linux with no GPU unless its environment says otherwise. An SSH worker is its recorded system.
+Before each dispatch, name what the task needs: operating system, GPU or other hardware, and tools or services it must run. Match that to the account's placement ([where to read it](read-tools.md#placement-and-system)). Local is this machine. A container is Linux with no GPU: Legion containers cannot reach a host GPU. An SSH worker is its recorded system, if known.
 
 - Never send Windows-specific work to a Linux or macOS placement, or GPU work to a placement without a GPU.
-- If a placement's capability is unknown, probe it first with a short read-only run, or use the worker's recorded system, rather than sending the whole task.
-- If a run fails for lack of a capability, save the fact with `remember` (repository scope), for example "worker <x> has no GPU", and route elsewhere. Do not retry on the same placement.
+- The recorded system answers only system questions. For a GPU, a driver or a tool, read the saved machine facts in the repository choices first. If none settles it, check that one need with a short read-only run under the account that would run the task, before the full job.
+- Save a machine fact you verified, from a probe or a failed run, with `remember` (repository scope), worded as an observation with its date and source, for example "Observed 2026-12-11 (probe): worker <x> has no GPU" ([remember](../../legion-personalisation/references/remember.md)). After a failure for lack of a capability, do not retry on that placement; if no owner rule binds the work, route elsewhere.
 
 ## Default routing
 
