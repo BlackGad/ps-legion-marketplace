@@ -354,14 +354,16 @@ def status(context: click.Context, as_json: bool) -> None:
     ),
 )
 @click.option("--id", "accounts", multiple=True, help="Account to check. Repeat to select several.")
+@click.option("--details", is_flag=True, help="Show all windows and resets in the detailed text table.")
 @click.option("--json", "as_json", is_flag=True, help="Print typed limits as JSON; requires explicit --id values.")
 @click.pass_context
-def limits(context: click.Context, accounts: tuple[str, ...], as_json: bool) -> None:
+def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool) -> None:
     from pydantic import TypeAdapter
 
     from legion.services.limits.limit_probes import LimitsError
     from legion.services.limits import (
         AccountLimits,
+        bars_lines,
         configured_accounts,
         limits as limits_report,
         report_lines,
@@ -385,7 +387,7 @@ def limits(context: click.Context, accounts: tuple[str, ...], as_json: bool) -> 
     if as_json:
         click.echo(TypeAdapter(list[AccountLimits]).dump_json(reports).decode("utf-8"))
         return
-    for line in report_lines(reports):
+    for line in report_lines(reports) if details else bars_lines(reports):
         click.echo(line)
 
 
@@ -787,27 +789,32 @@ def remote_remove(context: click.Context, alias: str) -> None:
 @click.pass_context
 def account_signin(context: click.Context, account_id: str) -> None:
     from legion.core import _settings_io
-    from legion.core._settings_models import placement
+    from legion.core._settings_models import resolve_worker
     from legion.services.accounts._accounts import AccountError
     from legion.services.accounts._launch import run_account_result
     from legion.services.accounts._launchers import LauncherError
+    from legion.services.limits import _pool
     from legion.services.workers import WorkerError, _container, _setup
 
     home = _home.legion_home(context.obj)
     try:
-        agent = next((row for row in _settings_io.load(home).agents if row.id == account_id), None)
+        settings = _settings_io.load(home)
+        agent = next((row for row in settings.agents if row.id == account_id), None)
         if agent is None:
             raise AccountError(f"unknown account '{account_id}'")
-        destination = placement(agent)
-        if destination == "container":
-            context.exit(_container.container_signin(home, account_id))
-        if destination == "ssh":
-            context.exit(_setup.signin(home, account_id))
-        result = run_account_result(agent, [], home)
-        code = 0 if result.stop_reason else result.code
-        if code:
-            click.echo(f"Retry: {_setup.signin_command(home, account_id)}", err=True)
-        context.exit(code)
+        worker = resolve_worker(settings, agent.worker)
+        try:
+            if worker.kind == "container":
+                context.exit(_container.container_signin(home, account_id))
+            if worker.kind == "ssh":
+                context.exit(_setup.signin(home, account_id))
+            result = run_account_result(agent, [], home)
+            code = 0 if result.stop_reason else result.code
+            if code:
+                click.echo(f"Retry: {_setup.signin_command(home, account_id)}", err=True)
+            context.exit(code)
+        finally:
+            _pool.forget(home, agent, worker)
     except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)

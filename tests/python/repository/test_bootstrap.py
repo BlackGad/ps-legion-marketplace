@@ -82,6 +82,11 @@ class Scratch:
         if ON_WINDOWS:
             lines = [
                 "@echo off",
+                'if defined FAKE_UV_FIND_EXIT if "%~1 %~2"=="python find" (',
+                "  echo error: No interpreter found 1>&2",
+                "  exit /b %FAKE_UV_FIND_EXIT%",
+                ")",
+                'if defined FAKE_UV_FIND_EXIT if "%~1 %~2"=="python install" echo fake uv installed Python',
                 'if "%~1"=="python" exit /b %FAKE_UV_EXIT%',
                 'del "%FAKE_UV_LOG%" 2>nul',
                 ":loop",
@@ -197,6 +202,24 @@ def test_windows_worker_identity_and_handoff(runtime: str, scratch: Scratch, int
     assert Path(result.value("uvUsed")) == scratch.root / ".local/bin/uv.exe"
     assert result.value("downloads").endswith(f"{REPO_URL}/main.zip")
     assert uv_words(result)[5:13] == ["legion", "--home", str(scratch.root), "_worker-apply", "claude", "codex", "--ref", "main"]
+
+
+@WINDOWS_ONLY
+@pytest.mark.parametrize("find_exit", [2, 0])
+@pytest.mark.integration
+def test_windows_worker_installs_python_after_probe_stderr(runtime: str, scratch: Scratch, monkeypatch: pytest.MonkeyPatch, find_exit: int) -> None:
+    uv = scratch.root / ".local/bin/uv.exe"
+    uv.parent.mkdir(parents=True)
+    uv.touch()
+    monkeypatch.setenv("FAKE_UV_FIND_EXIT", str(find_exit))
+
+    result = scratch.run(runtime, "worker-enroll")
+
+    assert "legion-step uv skip" in result.lines, result.text
+    assert "legion-step python ready" in result.lines, result.text
+    assert "fake uv installed Python" in result.lines, result.text
+    assert "legion-deploy done" in result.lines, result.text
+    assert result.value("exit") == "0", result.text
 
 
 @pytest.mark.parametrize("fault", ["admin", "runs", "intent", "uv", "python", "archive", "apply"])

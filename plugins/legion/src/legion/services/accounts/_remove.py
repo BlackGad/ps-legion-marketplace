@@ -4,6 +4,7 @@ from legion.core import _settings_io
 from legion.core._settings_models import UnknownWorkerError, WorkerSystem, resolve_worker
 from legion.services.accounts._accounts import AccountError, _find
 from legion.services.dispatch import _journal
+from legion.services.limits import _pool
 from legion.services.workers import WorkerError, _setup
 
 
@@ -35,6 +36,7 @@ def remove(home: Path, account: str) -> list[str]:
         except UnknownWorkerError as error:
             # Removal can repair a record whose enrollment is missing.
             line = _remove_on_worker(home, account, error.alias, None, None)
+            worker = None
         else:
             if worker.alias is not None:
                 line = _remove_on_worker(home, account, worker.alias, worker.identity, worker.system)
@@ -44,4 +46,6 @@ def remove(home: Path, account: str) -> list[str]:
                 line = f"Config folder kept at {agent.config_dir}."
         settings.agents = [other for other in settings.agents if other.id != account]
         _settings_io.save_locked(home, settings)
+        if worker is not None:
+            _pool.forget(home, agent, worker)
         return [line]
