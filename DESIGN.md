@@ -144,7 +144,7 @@ Public methods and lessons are written under `docs/knowledge-sources/legion-base
 
 The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legion install`, `update` or `uninstall`. Legion installs the plugin into each CLI through that CLI's own plugin commands, and installs the `legion` command as a uv tool pinned to the plugin's lockfile.
 
-`install.ps1` is Legion's only PowerShell runtime script, and the REMOTE administrator runs `remote.ps1` separately to set up the Windows worker login and SSH access.
+`install.ps1` is Legion's only PowerShell runtime script. The REMOTE administrator runs `remote.ps1` on Windows or `remote.sh` on Linux separately to set up the worker login and SSH access.
 
 When knowledge is enabled, update checks hub files, the llm-wiki pointer and the first commit when Git is available. The plan includes pending hub initialization. An account whose tool is absent from the selected catalog gets a planning failure while independent checks continue. The update path translates a failed Git step into its operation, exit code and a retry hint. Setup uses the Git diagnostic.
 

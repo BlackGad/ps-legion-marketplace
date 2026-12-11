@@ -212,7 +212,7 @@ The journal at `<home>/.legion/dispatch.sqlite3` keeps one row per reservation, 
 
 ### SSH worker protocol
 
-Windows SSH workers require a standard local login with SSH access before Legion enrolls them. The REMOTE administrator prepares the login using the [Windows worker guide](docs/remote-windows.md).
+Windows and Linux SSH workers require a standard local login with SSH access before Legion enrolls them. The REMOTE administrator prepares the login using the [Windows worker guide](docs/remote-windows.md) or the [Linux worker guide](docs/remote-linux.md).
 
 Remote add and deploy print a read-only plan. With closed input, use the printed `Apply with:` command after approval. Its `--approval` fingerprint binds the target, plan and command, including the resolved account ID for add. A changed plan requires a new approval. Use the printed `Ready to sign in:` command for the owner after add. [Remote worker setup](docs/reference.md#remote-workers)
 
