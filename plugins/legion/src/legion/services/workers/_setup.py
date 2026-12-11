@@ -34,9 +34,10 @@ STEP_SECONDS = 30
 # Account provisioning: the worker allows 180 s per plugin command and one cold install runs several, so the host waits for the whole.
 PROVISION_SECONDS = 900
 TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex"}
+DISPATCH_PAUSE_NOTICE = "New dispatches on this machine pause during worker preparation."
 PREPARATION_NOTICES = [
     "Worker preparation requires a standard SSH user. Any installs go into that user's home without elevation.",
-    "New dispatches on this machine pause during worker preparation.",
+    DISPATCH_PAUSE_NOTICE,
 ]
 DIFFERENT_MACHINE = "worker {w} now reaches a different machine or login; settle its runs, then legion remote remove {w} and add it again."
 _FREE_LOGIN = " When no Legion host or alias uses this login, delete ~/.legion/run/remote/identity on the worker."

@@ -14,6 +14,8 @@ def _remove_on_worker(home: Path, account: str, name: str, identity: str | None,
         raise AccountError(f"account {account} has runs to settle on {name}: {', '.join(unsettled)}.")
     unreachable = f"account {account} is still set up on {name}; remove it there yourself if you no longer need it."
     if identity is None or system is None:
+        if not forget:
+            raise AccountError(f"worker {name} is not prepared yet; run legion remote deploy {name} first, or add --forget to forget account {account} here (it stays set up on the worker).")
         return unreachable
     try:
         _setup.ask(name, system, "account-remove", identity, account)
@@ -22,7 +24,9 @@ def _remove_on_worker(home: Path, account: str, name: str, identity: str | None,
             raise AccountError(f"{error} Account {account} is kept here; run this again when the worker answers, or add --forget if the worker is lost for good.") from None
         return unreachable
     except WorkerError as error:
-        raise AccountError(str(error)) from None
+        if not forget:
+            raise AccountError(str(error)) from None
+        return unreachable
     return f"Config folder kept on worker {name}."
 
 
@@ -37,7 +41,7 @@ def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
             worker = resolve_worker(settings, agent.worker)
         except UnknownWorkerError as error:
             # Removal can repair a record whose enrollment is missing.
-            line = _remove_on_worker(home, account, error.alias, None, None, forget)
+            line = _remove_on_worker(home, account, error.alias, None, None, True)
             worker = None
         else:
             if worker.alias is not None:

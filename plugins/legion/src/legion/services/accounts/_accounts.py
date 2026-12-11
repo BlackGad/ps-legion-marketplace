@@ -239,6 +239,8 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     if prepare:
         changes.notices.extend(_setup.PREPARATION_NOTICES)
         lines.append(target.line())
+    else:
+        changes.notices.append(_setup.DISPATCH_PAUSE_NOTICE)
     description = f"the {tool_name} account {name} on {alias}"
     account_plan = {
         "ok": f"The account {name} on {alias} is ready.",

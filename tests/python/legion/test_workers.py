@@ -422,8 +422,8 @@ def test_deploy_requires_matching_bound_approval_for_pending_refresh(home: Path,
     assert calls == [(IDENTITY, "verify", ["claude"], "release")]
 
 
-@pytest.mark.parametrize(("plugin_step", "current"), [("plugin skip", True), (f"plugin updated {LEGION_VERSION}", False)])
-def test_deploy_reports_the_plugin_change_result_and_the_vendor_refresh(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, plugin_step: str, current: bool) -> None:
+@pytest.mark.parametrize("plugin_step", ["plugin skip", f"plugin updated {LEGION_VERSION}"])
+def test_deploy_reports_the_plugin_change_result_and_the_vendor_refresh(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, plugin_step: str) -> None:
     record(home, account_ids=["claude-remote"])
     transport.reply(hello=hello(IDENTITY))
 
@@ -438,8 +438,9 @@ def test_deploy_reports_the_plugin_change_result_and_the_vendor_refresh(home: Pa
     assert result.exit_code == 0, result.output
     lines = result.stdout.splitlines()
     assert "build-box: Claude Code 2.1.38 refreshed with its official installer" in lines
-    # The same Legion version with changed plugin files is a change, not "already current".
-    assert lines[-1].startswith("skip: worker build-box (already current") is current
+    # A refreshed installer or changed plugin files is a change, not "already current".
+    assert not lines[-1].startswith("skip:")
+    assert "Refreshed with the official installer: Claude Code." in lines[-1]
 
 
 @pytest.mark.parametrize(
@@ -563,7 +564,7 @@ def test_add_current_worker_does_not_block_on_another_accounts_run(home: Path, t
     transport.reply(hello=hello(IDENTITY), account=account("absent", None))
     result = ssh_add(home)
     assert result.exit_code == 0, result.output
-    assert "New dispatches on this machine pause" not in result.stdout
+    assert "New dispatches on this machine pause" in result.stdout
     assert "Create the Claude Code account" in result.stdout
 
 
@@ -573,7 +574,11 @@ def test_remove_account_from_unprepared_worker(home: Path, transport: Transport)
     assert settings.workers
     settings.workers = [settings.workers[0].model_copy(update={"os": None})]
     save_settings(home, settings)
-    assert _remove.remove(home, "claude-remote") == ["account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."]
+    with pytest.raises(_accounts.AccountError, match=r"legion remote deploy build-box first, or add --forget"):
+        _remove.remove(home, "claude-remote")
+    assert not transport.calls
+    assert _remove.remove(home, "claude-remote", forget=True) == ["account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."]
+    assert stored(home).agents == []
     assert not transport.calls
 
 
@@ -1140,6 +1145,20 @@ def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Tran
     assert ("account-add", "4", IDENTITY, "claude-remote", "claude") in transport.calls
     assert [agent.id for agent in stored(home).agents] == ["claude-remote"]
     assert [worker.os for worker in stored(home).workers or []] == ["linux"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        Reply(2, b"worker identity does not match", None),
+        Reply(127, b"", "legion not found"),
+    ],
+)
+def test_forget_drops_the_local_record_when_the_worker_refuses(home: Path, transport: Transport, reply: Reply) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(account_remove=reply)
+    assert _remove.remove(home, "claude-remote", forget=True) == ["account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."]
+    assert stored(home).agents == []
 
 
 @pytest.mark.parametrize("recorded", [False, True])

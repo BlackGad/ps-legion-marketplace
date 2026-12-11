@@ -40,6 +40,7 @@ class GuardRefusalError(WorkerError):
 class Prepared:
     hello: _setup.Hello
     installed_components: bool
+    refreshed: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -77,13 +78,14 @@ class Target:
         versions = {"legion": before.version, **before.versions}
         current = {"legion": after.version, **after.versions}
         versions_match = all(current.get(key) is not None and versions.get(key) == current.get(key) for key in targets)
-        if versions_match and before.protocol == after.protocol and not prepared.installed_components:
+        if versions_match and before.protocol == after.protocol and not prepared.installed_components and not prepared.refreshed:
             labels = [f"{_PART_NAMES[key]} {current.get(key) or 'version unavailable'}" for key in targets]
             return f"skip: worker {self.alias} (already current: {', '.join(labels)})"
         prior = f"{before.version or 'unavailable'} → " if before.version != after.version else ""
         legion = f"Legion {prior}{after.version} (protocol {after.protocol})"
         tools = [f"{TOOL_NAMES[key]} {versions.get(key) or 'unavailable'} → {current.get(key) or 'unavailable'}" for key in self.tools if versions.get(key) != current.get(key)]
-        return f"worker {self.alias} updated: {', '.join([legion, *tools])}."
+        refreshed = f" Refreshed with the official installer: {', '.join(prepared.refreshed)}." if prepared.refreshed else ""
+        return f"worker {self.alias} updated: {', '.join([legion, *tools])}.{refreshed}"
 
     def line(self) -> str:
         before = self.before
@@ -137,7 +139,7 @@ class Target:
         say(f"Preparing {alias} (this can take several minutes)...")
         reply = _ssh.send_bootstrap(alias, system, script, pending.identity, "verify" if self.accounts else "enroll", self.tools, self.ref, progress=lambda line: _say_step(self, line, say))
         try:
-            installed = _read_reply(self, reply)
+            installed, refreshed = _read_reply(self, reply)
         except GuardRefusalError:
             _record(home, self, pending, record)
             raise
@@ -154,7 +156,7 @@ class Target:
         _record(home, self, pending, pending.model_copy(update={"os": system}))
         if record is None:
             say(f"enrolled: worker {alias}")
-        return Prepared(after, installed)
+        return Prepared(after, installed, refreshed)
 
 
 def _accounts(settings: PersonalisationSettings, alias: str) -> dict[str, str]:
@@ -162,7 +164,7 @@ def _accounts(settings: PersonalisationSettings, alias: str) -> dict[str, str]:
 
 
 def _refuse_unlisted_accounts(alias: str, system: WorkerSystem, identity: str, accounts: dict[str, str]) -> None:
-    # Apply refreshes every account on the worker, so the approved list must be that list.
+    # Apply refreshes the accounts the worker holds; this check compares the ready accounts it lists, for a worker already on this protocol.
     differing: set[str] = set()
     for tool in TOOL_NAMES:
         listed = _setup.ask_json(alias, system, "accounts", identity, tool, step="looking for worker accounts").get("accounts")
@@ -233,7 +235,7 @@ def _record(home: Path, target: Target, previous: Worker | None, entry: Worker |
             _settings_io.save_locked(home, settings)
 
 
-def _read_reply(target: Target, reply: _ssh.Reply) -> bool:
+def _read_reply(target: Target, reply: _ssh.Reply) -> tuple[bool, tuple[str, ...]]:
     alias = target.alias
     if reply.failure == "host key not trusted":
         raise WorkerError(_ssh.setup_failure(alias, "preparing the worker", reply.failure))
@@ -243,6 +245,7 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> bool:
     if len(reply.out) > _ssh.BOOTSTRAP_LIMIT or reply.failure is not None:
         raise WorkerError(_INCOMPLETE.format(w=alias))
     installed = False
+    refreshed: list[str] = []
     ready = False
     lines = reply.out.splitlines(keepends=True)
     refusals = {"admin": _setup.ADMIN, "guard": _INCOMPLETE, "identity": _setup.DIFFERENT_MACHINE if target.record else _setup.OTHER_HOST, "runs": _HOLDING, "policy": _POLICY, "git": _setup.NO_GIT}
@@ -254,12 +257,14 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> bool:
             raise (WorkerError if ready else GuardRefusalError)(reason.format(w=alias))
         if status == "failed" and part in _PART_NAMES:
             raise WorkerError(f"worker {alias}: preparing {_PART_NAMES[part]} failed; run this again, and check HTTPS access from there if it repeats.")
+        if status == "refreshed":
+            refreshed.append(_PART_NAMES[part])
         installed |= part in ("uv", "git", "plugin") and status in ("installed", "updated")
     if reply.policy_blocked and target.probe.system == "windows":
         raise (WorkerError if ready else GuardRefusalError)(_POLICY.format(w=alias))
     if not re.search(rb"(?m)^legion-deploy done\r?\n", reply.out) or reply.code:
         raise WorkerError(_INCOMPLETE.format(w=alias))
-    return installed
+    return installed, tuple(refreshed)
 
 
 def _say_step(target: Target, line: bytes, say: Say) -> None:
