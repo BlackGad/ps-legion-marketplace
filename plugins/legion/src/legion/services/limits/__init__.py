@@ -139,8 +139,7 @@ def _foundry_snapshot() -> LimitSnapshot:
     return LimitSnapshot(state="unknown", rows=[LimitRow(used="-", status="pay per use · current deployment headroom unknown")])
 
 
-def _local_provider_snapshot(home: Path, agent: Agent, worker: ResolvedWorker, observed_at: float) -> LimitSnapshot:
-    _pool.forget(home, agent, worker)
+def _local_provider_snapshot(observed_at: float) -> LimitSnapshot:
     return LimitSnapshot(state="unlimited", observed_at=observed_at, rows=[LimitRow(used="-", status="local · no limit")])
 
 
@@ -196,7 +195,7 @@ def check_account(
         with suppress(OSError, RuntimeError):
             profile = resolve_directory(home_path(agent.config_dir, home))
             if load_limits("codex").local_provider(profile):
-                return _local_provider_snapshot(home, agent, worker, time.time())
+                return _local_provider_snapshot(time.time())
     if destination != "local" and guest_probe is None:
         # Only the caller that holds the container or the pipe can probe.
         return _unknown("worker unreachable" if destination == "ssh" else "container check unavailable")
@@ -228,7 +227,7 @@ def check_account(
 
 def _measured_snapshot(home: Path, agent: Agent, worker: ResolvedWorker, model: str | None, measurement: Measurement) -> LimitSnapshot:
     if measurement.unlimited:
-        return _local_provider_snapshot(home, agent, worker, measurement.observed_at)
+        return _local_provider_snapshot(measurement.observed_at)
     reset = max((reset for scope, reset in measurement.blocks.items() if scope is None or scope == model), default=None)
     if reset is not None and reset.timestamp() <= time.time():
         reset = None

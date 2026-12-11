@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import json
 import os
 import re
 import stat
-import sys
 import time
 import tomllib
 from datetime import datetime
@@ -36,15 +34,25 @@ def local_provider(profile: Path) -> bool:
     except (OSError, ValueError):
         return False
     selected = settings.get("model_provider")
+    profile_name = settings.get("profile")
+    profiles = settings.get("profiles")
+    if isinstance(profile_name, str) and isinstance(profiles, dict):
+        active = profiles.get(profile_name)
+        if isinstance(active, dict):
+            selected = active.get("model_provider", selected)
     providers = settings.get("model_providers")
-    if not isinstance(selected, str) or selected == "legion-foundry" or not isinstance(providers, dict):
+    if not isinstance(selected, str) or not isinstance(providers, dict):
+        return False
+    # Config overrides for these built-in providers retain their authentication.
+    if selected in ("openai", "amazon-bedrock", "amazon-bedrock-runtime", "gcp"):
         return False
     provider = providers.get(selected)
-    return isinstance(provider, dict) and provider.get("requires_openai_auth") is False
-
-
-def local_probe_words() -> list[str]:
-    return [sys.executable, "-I", "-B", __file__]
+    if not isinstance(provider, dict) or provider.get("requires_openai_auth", False) is not False:
+        return False
+    if any(key in provider for key in ("env_key", "auth", "experimental_bearer_token", "gateway_oauth", "aws", "credential_file")):
+        return False
+    # Providers can put credentials in headers with arbitrary names.
+    return not (provider.get("http_headers") or provider.get("env_http_headers"))
 
 
 def probe_guest(program: str, seconds: float) -> None:
@@ -129,9 +137,3 @@ def read_pipe(pipe: Stdio) -> Measurement:
     if rows:
         rows.append(_paid_usage(buckets.get("codex", data.get("rateLimits"))))
     return Measurement(rows, checked_at, blocks, identity=identity, plan=plan)
-
-
-if __name__ == "__main__":
-    # Answer the host's initialize request over the same bounded pipe as app-server.
-    sys.stdin.buffer.readline(4096)
-    print(json.dumps({"id": 1, "result": {LOCAL_PROVIDER_REPLY: True}}), flush=True)

@@ -181,22 +181,28 @@ def _account(home: Path, verb: str, account: str) -> int:
                 prefix = [*prefix, "login", "--device-auth"]
             code = subprocess.run(_native_command(str(program), prefix), env=account_command.environment(), check=False).returncode
             return 0 if code == 0 else 1
-        deadline = time.monotonic() + PROBE_SECONDS
-        reader = load_limits(tool.id)
-        if tool.id == "codex" and reader.local_provider(folder):
-            executable, *arguments = reader.local_probe_words()
-        else:
-            executable, *arguments = probe_words(tool.id, account_command, deadline)
-        command = _native_command(executable, arguments)
-        try:
-            with tempfile.TemporaryDirectory(prefix="legion-limits-") as scratch:
-                cwd = Path(scratch)
-                environment = probe_account_environment(account_command, tool.config_env, cwd)
-                with _lifetime.own(command, cwd=cwd, env=environment, stdin=0, stdout=1) as owned:
-                    return 0 if _lifetime.wait_bounded(owned, timeout=max(0, deadline - time.monotonic())) == 0 else 1
-        except subprocess.TimeoutExpired:
-            raise RemoteRefusalError("worker probe timed out") from None
+        return _probe_account(tool.id, tool.config_env, folder, account_command)
     return 0
+
+
+def _probe_account(tool: str, config_env: str, folder: Path, account_command: AccountCommand) -> int:
+    deadline = time.monotonic() + PROBE_SECONDS
+    if tool == "codex":
+        reader = load_limits(tool)
+        if reader.local_provider(folder):
+            sys.stdin.buffer.readline(4096)
+            print(json.dumps({"id": 1, "result": {reader.LOCAL_PROVIDER_REPLY: True}}), flush=True)
+            return 0
+    executable, *arguments = probe_words(tool, account_command, deadline)
+    command = _native_command(executable, arguments)
+    try:
+        with tempfile.TemporaryDirectory(prefix="legion-limits-") as scratch:
+            cwd = Path(scratch)
+            environment = probe_account_environment(account_command, config_env, cwd)
+            with _lifetime.own(command, cwd=cwd, env=environment, stdin=0, stdout=1) as owned:
+                return 0 if _lifetime.wait_bounded(owned, timeout=max(0, deadline - time.monotonic())) == 0 else 1
+    except subprocess.TimeoutExpired:
+        raise RemoteRefusalError("worker probe timed out") from None
 
 
 def _environment(home: Path) -> dict[str, str]:
