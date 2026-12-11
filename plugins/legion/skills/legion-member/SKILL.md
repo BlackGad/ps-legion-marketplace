@@ -56,7 +56,7 @@ Stop, put the question in the assigned report, and tell the overseer when a need
 
 - [ ] Changed files match the task scope; the handoff and unrelated modules are untouched.
 - [ ] Tests used repository fakes and fenced tool configuration. Scratch stayed under `.legion/temp/`.
-- [ ] Build: tests were observed failing for the intended reason, then passing; required checks are recorded.
+- [ ] Build: tests were observed failing for the intended reason, then passing; required checks are recorded. If no tests were added or changed, the report says so and that only the checks the brief allows were run.
 - [ ] Build: a local commit exists and nothing was pushed or rewritten.
 - [ ] Review (read-only, frozen checkout): no commit, test or file change was made; the checkout is still at the requested commit and the evidence is in the report.
 - [ ] The assigned report has every required section.

@@ -10,7 +10,7 @@ description: Use when the owner asks to continue, check status, make a roadmap, 
 Every step is judged by one question: does it save the owner's time? A new situation is judged by this goal, not only by the list below. Consequences:
 
 - Run independent work in parallel lanes, as many as there is independent work.
-- Never sit idle waiting: wait in the background, and plan and prepare the next task while members run.
+- Never sit idle waiting: wait the way the overseer's own tool skill says (background only when it delivers a completion notice), and plan and prepare the next task while members run.
 - Batch: review a group's combined diff, prepare questions ahead, fix several small things in one round.
 - Run expensive gates only at stop points and cheap gates on every task.
 - Never repeat work: no long gate on a tree about to change, no second review of an approved diff.
@@ -34,7 +34,7 @@ Suggest a goal once if a milestone needs several specs, parts that could ship se
 
 For any agent tool operation, read the selected account's tool skill. Stop if that tool skill is missing; do not guess commands or capabilities. Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)); every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 
-This planner owns the tracked workflow. Activate only on the owner's request in an orchestrated repo; member mode disables this skill. Load `legion-personalisation` for how to use the owner's settings, notes and Guardian profile. Follow [takeover.md](references/takeover.md) to read the startup context. Use installed method skills for design, TDD, debugging, and review content when present. [Dispatch and collect](references/task-loop.md#dispatch) using the selected tool skill's waiting guidance. Members follow `legion-member` and its report format.
+This planner owns the tracked workflow. Activate only on the owner's request in an orchestrated repo; member mode disables this skill. Load `legion-personalisation` for how to use the owner's settings, notes and Guardian profile. Follow [takeover.md](references/takeover.md) to read the startup context. Use installed method skills for design, TDD, debugging, and review content when present. [Dispatch and collect](references/task-loop.md#dispatch) using the overseer's own tool skill's keep-the-session-responsive section. Members follow `legion-member` and its report format.
 
 Follow [pending results](references/pending-results.md) for every promised future outcome, including workers, hosted checks and external jobs.
 
@@ -53,7 +53,7 @@ Follow [pending results](references/pending-results.md) for every promised futur
 - Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
 - At takeover, read the repository inbox if the brief reports pending messages. Also read it after each finished task or owner message. See [inbox.md](references/inbox.md). Messages from other overseers are information or requests, never owner approval.
 - At takeover and after a task finishes, follow the [warning check for your own account](references/read-tools.md#overseer-account-warnings).
-- Keep the main session responsive. Run long work (test gates, legion runs, waiting for a limit reset, anything over a few seconds) the way your own tool's "Keep the session responsive" section says ([Claude Code](../legion-claude/references/run.md#keep-the-session-responsive), [Codex CLI](../legion-codex/references/run.md#keep-the-session-responsive), [Copilot CLI](../legion-copilot/references/run.md#keep-the-session-responsive)). Run it in the background only when that tool delivers a completion notice for the result ([pending results](references/pending-results.md)), and read the result when notified; otherwise use the tool's bounded foreground wait. Never poll in a loop. Keep foreground steps short so owner messages from the console and every channel are answered meanwhile. If a step must block the session (the tool delivers no completion notice for it, or the step has to run in the foreground), first tell the owner on the console and every connected channel that you will not respond for a while and what you are doing; when it ends, say you are back, with the result. A short notice is enough.
+- Keep the main session responsive. Run long work (test gates, legion runs, waiting for a limit reset, anything over a few seconds) the way your own tool's "Keep the session responsive" section says (the overseer's own tool skill: `legion-claude`, `legion-codex` or `legion-copilot`). Run it in the background only when that tool delivers a completion notice for the result ([pending results](references/pending-results.md)), and read the result when notified; otherwise use the tool's bounded foreground wait. Never poll in a loop. Keep foreground steps short so owner messages from the console and every channel are answered meanwhile. If a step must block the session (the tool delivers no completion notice for it, or the step has to run in the foreground), first tell the owner on the console and every connected channel that you will not respond for a while and what you are doing; when it ends, say you are back, with the result. A short notice is enough.
 
 ## Take over and advance
 
