@@ -163,8 +163,12 @@ function Test-InstallUv {
 
 function Test-InstallPython {
     param([string]$Uv)
-    & $Uv python find '>=3.12.4' *> $null
-    return $LASTEXITCODE -eq 0
+    $ErrorActionPreference = 'Stop'
+    try {
+        # Windows PowerShell can throw on native stderr. PowerShell 7 returns it as error records.
+        $errors = & $Uv python find '>=3.12.4' 2>&1 | Where-Object { $_ -is [Management.Automation.ErrorRecord] }
+    } catch { return $false }
+    return $LASTEXITCODE -eq 0 -and -not $errors
 }
 
 # Temporary folders live in the system temp folder, outside .legion, so a purge can delete .legion while they are in use.
