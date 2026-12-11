@@ -13,7 +13,12 @@ from pathlib import Path
 from typing import Optional
 
 from legion.core import _stop_event
-from legion.core._home import legion_home, settings_path
+from legion.core._home import (
+    home_path,
+    legion_home,
+    resolve_directory,
+    settings_path,
+)
 from legion.core._settings_io import SettingsError, load_or_empty, missing_settings_message
 from legion.core._settings_models import (
     Agent,
@@ -22,6 +27,7 @@ from legion.core._settings_models import (
     UnknownWorkerError,
     resolve_worker,
 )
+from legion.core._skill_limits import load_limits
 from legion.core._validate import read_text
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
@@ -133,6 +139,11 @@ def _foundry_snapshot() -> LimitSnapshot:
     return LimitSnapshot(state="unknown", rows=[LimitRow(used="-", status="pay per use · current deployment headroom unknown")])
 
 
+def _local_provider_snapshot(home: Path, agent: Agent, worker: ResolvedWorker, observed_at: float) -> LimitSnapshot:
+    _pool.forget(home, agent, worker)
+    return LimitSnapshot(state="unlimited", observed_at=observed_at, rows=[LimitRow(used="-", status="local · no limit")])
+
+
 def _unknown(reason: CheckFailure) -> LimitSnapshot:
     return LimitSnapshot(state="unknown", rows=[LimitRow()], reason=reason)
 
@@ -144,6 +155,8 @@ def account_limits(home: Path, agent: Agent, reading: LimitSnapshot) -> AccountL
 
 
 def _account_report(agent: Agent, reading: LimitSnapshot, running: int, subscription: _pool.Subscription | None) -> AccountLimits:
+    if reading.state == "unlimited":
+        subscription = None
     return AccountLimits(
         account=agent.id,
         tool=agent.tool,
@@ -161,7 +174,7 @@ def _still_bound(home: Path, agent: Agent, worker_identity: str) -> bool:
         return False
 
 
-# Each check returns live capacity or unknown. Subscription metadata is kept separately.
+# Each check reports quota independently of the remembered subscription metadata.
 def check_account(
     home: Path,
     agent: Agent,
@@ -179,6 +192,11 @@ def check_account(
         except UnknownWorkerError:
             return _unknown("worker unreachable")
     destination = worker.kind
+    if destination != "ssh" and agent.tool == "codex":
+        with suppress(OSError, RuntimeError):
+            profile = resolve_directory(home_path(agent.config_dir, home))
+            if load_limits("codex").local_provider(profile):
+                return _local_provider_snapshot(home, agent, worker, time.time())
     if destination != "local" and guest_probe is None:
         # Only the caller that holds the container or the pipe can probe.
         return _unknown("worker unreachable" if destination == "ssh" else "container check unavailable")
@@ -205,6 +223,12 @@ def check_account(
     if worker_identity is not None and not _still_bound(home, agent, worker_identity):
         # An alias pointed at another machine during the check: the answer belongs to the old one.
         return _unknown("check failed")
+    return _measured_snapshot(home, agent, worker, model, measurement)
+
+
+def _measured_snapshot(home: Path, agent: Agent, worker: ResolvedWorker, model: str | None, measurement: Measurement) -> LimitSnapshot:
+    if measurement.unlimited:
+        return _local_provider_snapshot(home, agent, worker, measurement.observed_at)
     reset = max((reset for scope, reset in measurement.blocks.items() if scope is None or scope == model), default=None)
     if reset is not None and reset.timestamp() <= time.time():
         reset = None

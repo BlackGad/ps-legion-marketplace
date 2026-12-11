@@ -42,6 +42,8 @@ from legion.services.limits.limit_probes import (
 )
 from legion.services.limits import (
     AccountLimits,
+    account_limits,
+    bars_lines,
     check_account,
     limits,
     report_lines,
@@ -1414,6 +1416,63 @@ def test_foundry_subscription_pool_is_unknown(bench: Bench, capsys: pytest.Captu
     assert result["pool"] is None
     assert result["plan"] is None
     assert not (bench.home / ".legion/temp/limits/pool-key").exists()
+
+
+@pytest.mark.parametrize("placement", ["local", "container"])
+def test_self_hosted_codex_limits(bench: Bench, placement: str, capsys: pytest.CaptureFixture[str]) -> None:
+    account = {**ACCOUNTS[1], "worker": placement}
+    write_settings(bench.home, [account, CODEX_MATE])
+    agent, mate = (Agent.model_validate(row) for row in (account, CODEX_MATE))
+    quota = Measurement([LimitRow(window="5h", used="20%")], time.time(), {}, identity=["member@example.test", "plus"], plan="plus")
+    check_account(bench.home, agent, guest_probe=lambda _deadline: quota)
+    mate_reading = check_account(bench.home, mate, guest_probe=lambda _deadline: quota)
+    assert account_limits(bench.home, mate, mate_reading).pool == ["codex-a", "codex-mate"]
+
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(
+        'model = "model-a"\nmodel_provider = "self_hosted"\n[model_providers.self_hosted]\nbase_url = "http://127.0.0.1:19000/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n',
+        encoding="utf-8",
+    )
+    [reading] = limits(bench.home, ["codex-a"])
+    assert (reading.state, reading.reason, reading.reset_at, reading.pool, reading.plan) == ("unlimited", None, None, None, None)
+    assert account_limits(bench.home, mate, mate_reading).pool == ["codex-mate"]
+    assert report_lines([reading]) == [
+        "",
+        "Account Tool  Running Plan Window Left Resets at Status",
+        "------- ----  ------- ---- ------ ---- --------- ------",
+        "codex-a codex 0       -    -      -    -         local · no limit",
+    ]
+    assert bars_lines([reading]) == ["            5 hours   week      month", "🔵 a        local · no limit"]
+    result = explicit_limits(bench, capsys, "codex-a")
+    assert (result["state"], result["rows"][0]["status"], result["pool"], result["plan"]) == ("unlimited", "local · no limit", None, None)
+    assert not bench.calls("codex")
+
+
+@pytest.mark.parametrize(("selected", "flag"), [("unused", "false"), ("custom", "true"), ("custom", '"false"'), ("legion-foundry", "false")])
+def test_other_codex_profiles_keep_the_subscription_check(bench: Bench, selected: str, flag: str) -> None:
+    agent = Agent.model_validate(ACCOUNTS[1])
+    write_settings(bench.home, [ACCOUNTS[1]])
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(
+        f'model_provider = "{selected}"\n[model_providers.custom]\nrequires_openai_auth = {flag}\n[model_providers.legion-foundry]\nrequires_openai_auth = false\n',
+        encoding="utf-8",
+    )
+    quota = Measurement([LimitRow(window="5h", used="20%")], time.time(), {}, identity=["member@example.test", "plus"], plan="plus")
+    reading = check_account(bench.home, agent, guest_probe=lambda _deadline: quota)
+    report = account_limits(bench.home, agent, reading)
+    assert (report.state, report.rows[0].left, report.pool, report.plan) == ("current", "80%", ["codex-a"], "plus")
+
+
+def test_foundry_keeps_pay_per_use_with_a_self_hosted_codex_profile(bench: Bench) -> None:
+    write_settings(bench.home, [{**ACCOUNTS[1], "provider": FOUNDRY}])
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text('model_provider = "custom"\n[model_providers.custom]\nrequires_openai_auth = false\n', encoding="utf-8")
+    [report] = limits(bench.home, ["codex-a"])
+    assert (report.state, report.rows[0].status, report.pool, report.plan) == ("unknown", "pay per use · current deployment headroom unknown", None, None)
+    assert not bench.calls("codex")
 
 
 @pytest.mark.integration

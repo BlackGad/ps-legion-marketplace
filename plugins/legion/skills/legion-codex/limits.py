@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import json
 import os
 import re
+import stat
+import sys
 import time
+import tomllib
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from legion.services.limits._models import LimitRow
     from legion.services.limits.limit_probes._shared import Measurement
     from legion.services.limits.limit_probes._stdio import Stdio
@@ -17,6 +23,28 @@ CONFIG_ENV = "CODEX_HOME"
 ARGUMENTS = ("app-server", "--listen", "stdio://")
 FRAMED = False
 CODEX_BUCKET = re.compile(r"codex|fast|gpt[-_][0-9]{1,2}(?:[._][0-9]{1,2})?(?:[-_](?:codex|mini|nano|pro|spark)){0,3}")
+LOCAL_PROVIDER_REPLY = "legionLocalProvider"
+
+
+def local_provider(profile: Path) -> bool:
+    config = profile / "config.toml"
+    try:
+        if not stat.S_ISREG(config.lstat().st_mode):
+            return False
+        with config.open("rb") as source:
+            settings = tomllib.load(source)
+    except (OSError, ValueError):
+        return False
+    selected = settings.get("model_provider")
+    providers = settings.get("model_providers")
+    if not isinstance(selected, str) or selected == "legion-foundry" or not isinstance(providers, dict):
+        return False
+    provider = providers.get(selected)
+    return isinstance(provider, dict) and provider.get("requires_openai_auth") is False
+
+
+def local_probe_words() -> list[str]:
+    return [sys.executable, "-I", "-B", __file__]
 
 
 def probe_guest(program: str, seconds: float) -> None:
@@ -55,11 +83,13 @@ def _paid_usage(bucket: object) -> LimitRow:
 
 
 def read_pipe(pipe: Stdio) -> Measurement:
-    # The guest starts the stock app-server without importing the host dependencies.
+    # The worker can also answer initialize directly for a local provider.
     from legion.services.limits.limit_probes._shared import Measurement, identified, keep_block, object_fields, percent, row_for, rpc  # noqa: PLC0415
     from legion.services.limits.limit_probes._stdio import ProbeError  # noqa: PLC0415
 
-    rpc(pipe, 1, "initialize", {"clientInfo": {"name": "legion", "version": "1"}, "capabilities": {"experimentalApi": True}})
+    hello = rpc(pipe, 1, "initialize", {"clientInfo": {"name": "legion", "version": "1"}, "capabilities": {"experimentalApi": True}})
+    if hello.get(LOCAL_PROVIDER_REPLY) is True:
+        return Measurement([], time.time(), {}, unlimited=True)
     pipe.send({"method": "initialized"})
     response = rpc(pipe, 2, "account/read", {"refreshToken": False})
     account = object_fields(response.get("account"))
@@ -99,3 +129,9 @@ def read_pipe(pipe: Stdio) -> Measurement:
     if rows:
         rows.append(_paid_usage(buckets.get("codex", data.get("rateLimits"))))
     return Measurement(rows, checked_at, blocks, identity=identity, plan=plan)
+
+
+if __name__ == "__main__":
+    # Answer the host's initialize request over the same bounded pipe as app-server.
+    sys.stdin.buffer.readline(4096)
+    print(json.dumps({"id": 1, "result": {LOCAL_PROVIDER_REPLY: True}}), flush=True)

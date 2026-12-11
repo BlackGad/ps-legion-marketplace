@@ -35,6 +35,7 @@ from legion.core._settings_models import (
     PluginManifest,
     placement,
 )
+from legion.core._skill_limits import load_limits
 from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.accounts._codex_config import ensure_file_store, file_store_ready
@@ -181,7 +182,11 @@ def _account(home: Path, verb: str, account: str) -> int:
             code = subprocess.run(_native_command(str(program), prefix), env=account_command.environment(), check=False).returncode
             return 0 if code == 0 else 1
         deadline = time.monotonic() + PROBE_SECONDS
-        executable, *arguments = probe_words(tool.id, account_command, deadline)
+        reader = load_limits(tool.id)
+        if tool.id == "codex" and reader.local_provider(folder):
+            executable, *arguments = reader.local_probe_words()
+        else:
+            executable, *arguments = probe_words(tool.id, account_command, deadline)
         command = _native_command(executable, arguments)
         try:
             with tempfile.TemporaryDirectory(prefix="legion-limits-") as scratch:
