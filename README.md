@@ -137,6 +137,7 @@ Choose where each member account runs. A local member has your full user rights.
 
 ## Learn more
 
+- [Setups that work](docs/setups.md): real setups, or share yours in [#251](https://github.com/BlackGad/ps-legion-marketplace/issues/251).
 - [Technical reference](docs/reference.md): commands, installer options and files.
 - [DESIGN.md](DESIGN.md): architecture, for contributors.
 - [AI.md](AI.md): contracts for AI agents that use Legion.
