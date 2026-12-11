@@ -658,7 +658,7 @@ def test_probe_uses_full_lines_and_fixed_commands(monkeypatch: pytest.MonkeyPatc
         assert probe.system == system
         assert probe.git_version == git
     assert calls[0] == [r"""printf 'legion-os %s\n' "$(uname -s)"; git --version"""]
-    assert calls[1:] == ([["cmd", "/c", "ver"]] if system in (None, "windows") else [])
+    assert calls[1:] == ([["cmd.exe", "/c", "ver"]] if system in (None, "windows") else [])
 
 
 def test_probe_stops_on_ssh_failure_even_with_a_marker(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -681,7 +681,7 @@ def test_first_probe_refuses_startup_text_even_with_valid_markers(monkeypatch: p
     def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         if "-G" in command:
             return subprocess.CompletedProcess(command, 0, b"", b"")
-        assert "cmd" not in command
+        assert "ver" not in command
         return subprocess.CompletedProcess(command, 0, f"{MARKER}\nlegion-os Linux\ngit version 2.43.0\n".encode(), b"")
 
     monkeypatch.setattr(_ssh.shutil, "which", lambda *_args, **_kwargs: "fake-ssh")

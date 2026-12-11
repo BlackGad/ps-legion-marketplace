@@ -143,7 +143,7 @@ def main(state: Path, args: list[str]) -> int:
         print("legion-os Darwin" if SYSTEM == "macos" else "legion-os Linux")
         print("git version 2.43.0")
         return 0
-    if words == ["cmd", "/c", "ver"] and SYSTEM == "windows":
+    if words == ["cmd.exe", "/c", "ver"] and SYSTEM == "windows":
         print("Microsoft Windows [Version 10.0.22631.1234]")
         return 0
     if len(words) < 3 or words[0] not in PROGRAMS or words[1] != "_remote" or not all(WORD.fullmatch(word) for word in [alias, *words[2:]]):

@@ -310,7 +310,7 @@ def probe(worker: str) -> SystemProbe:
     for line in lines:
         if (system := _POSIX_MARKERS.get(line)) is not None:
             return SystemProbe(system, git)
-    reply = _run(_call(worker, "cmd", "/c", "ver"), worker, timeout=CONNECT_SECONDS)
+    reply = _run(_call(worker, "cmd.exe", "/c", "ver"), worker, timeout=CONNECT_SECONDS)
     if reply.code == _CONNECTION_FAILED:
         raise WorkerError(FAILURES[reply.failure or "ssh failed"].format(w=worker))
     lines = reply.out.splitlines()
