@@ -1100,6 +1100,23 @@ def test_a_live_block_fails_the_reserved_run_and_the_next_dispatch_checks_again(
     assert not (dispatch.home / ".legion/temp/limits").exists()
 
 
+def test_dispatch_limits_probe_records_subscription_pool(dispatch: DispatchBench) -> None:
+    probe = dispatch.home.parent / "probe"
+    fixture = probe / "reply.json"
+    codex_metadata(fixture, 50, datetime.now(UTC) + timedelta(hours=1))
+    replies = json.loads(fixture.read_text(encoding="utf-8"))
+    replies["account/read"]["result"]["account"]["planType"] = "plus"
+    fixture.write_text(json.dumps(replies), encoding="utf-8")
+    dispatch.start("learn-pool", tool="codex")
+    assert dispatch.wait("learn-pool").returncode == 0
+
+    fixture.unlink()
+    result = CliRunner().invoke(main, ["--home", str(dispatch.home), "limits", "--id", "codex-a", "--json"])
+    assert result.exit_code == 0
+    [report] = json.loads(result.stdout)
+    assert (report["pool"], report["state"], report["rows"][0]["left"]) == (["codex-a"], "unknown", "unknown")
+
+
 @pytest.mark.parametrize(
     ("used", "dated", "limit_id", "model", "blocked"),
     [

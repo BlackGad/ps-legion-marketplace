@@ -25,6 +25,8 @@ from legion.core._settings_models import (
 from legion.core._validate import read_text
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
+from legion.services.limits import _pool
+from legion.services.limits._binding import matches_account_binding
 from legion.services.limits._models import (
     CheckFailure,
     LimitRow,
@@ -32,7 +34,6 @@ from legion.services.limits._models import (
     limit_reached_line,
 )
 from legion.services.limits._backoff import (
-    matches_account_binding,
     retry_deadline,
     save_retry_deadline,
 )
@@ -60,6 +61,7 @@ class AccountLimits(LimitSnapshot):
     account: str
     tool: str
     running: int
+    pool: list[str] | None = None
 
 
 def _configured_settings(home: Optional[Path]) -> PersonalisationSettings:
@@ -105,7 +107,6 @@ def limits(
         selected.append(agents[account])
 
     running = _stop_event.running_members(home)
-    reports = []
     checked: dict[str, LimitSnapshot] = {}
     for agent in selected:
         if agent.id not in checked:
@@ -118,9 +119,11 @@ def limits(
             else:
                 guest_probe = partial(remote_probe, worker, agent) if worker.identity is not None and remote_probe is not None else None
                 checked[agent.id] = check_account(home, agent, guest_probe=guest_probe, worker_identity=worker.identity, worker=worker)
-        reading = checked[agent.id]
-        reports.append(AccountLimits(account=agent.id, tool=agent.tool, running=running[agent.tool, agent.id], **reading.model_dump()))
-    return reports
+    # A worker alias or profile can change while a probe is running.
+    pools: dict[str, list[str]] = {}
+    with suppress(LimitsError):
+        pools = _pool.mates(home, _configured_settings(home))
+    return [AccountLimits(account=agent.id, tool=agent.tool, running=running[agent.tool, agent.id], pool=pools.get(agent.id), **checked[agent.id].model_dump()) for agent in selected]
 
 
 def _foundry_snapshot() -> LimitSnapshot:
@@ -133,7 +136,8 @@ def _unknown(reason: CheckFailure) -> LimitSnapshot:
 
 def account_limits(home: Path, agent: Agent, reading: LimitSnapshot) -> AccountLimits:
     running = _stop_event.running_members(home)[agent.tool, agent.id]
-    return AccountLimits(account=agent.id, tool=agent.tool, running=running, **reading.model_dump())
+    pool = _pool.mates(home, load_or_empty(home, references=False)).get(agent.id)
+    return AccountLimits(account=agent.id, tool=agent.tool, running=running, pool=pool, **reading.model_dump())
 
 
 def _still_bound(home: Path, agent: Agent, worker_identity: str) -> bool:
@@ -143,7 +147,7 @@ def _still_bound(home: Path, agent: Agent, worker_identity: str) -> bool:
         return False
 
 
-# One live check of one account: the answer of this call, or unknown with the reason. Nothing is read back from an earlier check.
+# Each check returns live capacity or unknown. The pool fingerprint is kept separately.
 def check_account(
     home: Path,
     agent: Agent,
@@ -192,6 +196,8 @@ def check_account(
         reset = None
     rows = measurement.rows or [LimitRow()]
     has_reading = any(row.window != "paid" and (row.used != "unknown" or row.reset_at is not None or row.status == "unlimited") for row in rows)
+    if has_reading:
+        _pool.remember(home, agent, worker, measurement.identity)
     return LimitSnapshot(state="current" if has_reading else "unknown", observed_at=measurement.observed_at, rows=rows, reset_at=reset)
 
 
@@ -218,12 +224,38 @@ def row_display(reading: LimitSnapshot, row: LimitRow) -> tuple[str, str, str]:
     return row.left, resets, status
 
 
+def _same_windows(first: AccountLimits, second: AccountLimits) -> bool:
+    if len(first.rows) != len(second.rows):
+        return False
+    # Compare resets at table precision and preserve differences in the other quota fields.
+    return all(
+        row.model_copy(update={"reset_at": None}) == other.model_copy(update={"reset_at": None}) and row_display(first, row) == row_display(second, other)
+        for row, other in zip(first.rows, second.rows, strict=True)
+    )
+
+
 def report_lines(reports: list[AccountLimits]) -> list[str]:
     rows = []
+    shown: dict[str, AccountLimits] = {}
+    selected = {item.account for item in reports}
     for item in reports:
+        prefix = [item.account, item.tool, str(item.running)]
+        pool = item.pool or []
+        if item.state == "current":
+            earlier = next((name for name, prior in shown.items() if name != item.account and name in pool and _same_windows(prior, item)), None)
+            if earlier is not None:
+                rows.append([*prefix, "-", "-", "-", f"same pool as {earlier}"])
+                continue
+            shown[item.account] = item
+        outside = [name for name in pool if name not in selected]
+        first_row = len(rows)
         for row in item.rows:
             window = f"{row.limit_id}/{row.window}" if row.limit_id else row.window
-            rows.append([item.account, item.tool, str(item.running), window, *row_display(item, row)])
+            rows.append([*prefix, window, *row_display(item, row)])
+        if outside and len(rows) > first_row:
+            note = f"pool: {', '.join(outside)}"
+            status = rows[-1][-1]
+            rows[-1][-1] = note if status == "-" else f"{status} · {note}"
     if not rows:
         return ["No accounts yet; run legion account add."]
     return table_lines(rows)

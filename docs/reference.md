@@ -381,9 +381,13 @@ Use `legion limits --id codex-a` to check one account. Each subscription check t
 
 An explicit limits request for a remote account checks over SSH. An unreachable worker produces `unknown` with `worker unreachable`. An explicit check for a Contained guest shows `container check unavailable` without starting a container.
 
+Accounts signed in to the same subscription share one quota pool. The table shows matching windows once when it checks multiple accounts in a pool. It shows each reading in full if the windows differ at the table's precision, and keeps `Running` per account. A single-account check names any known pool mates in Status. JSON lists all known mates in `pool`, including the selected account. Foundry and accounts with unknown subscriptions show a null pool.
+
+Legion remembers a fingerprint when it learns a subscription during a limits check or dispatch. Sign-in and account removal clear that account's fingerprint. A failed check keeps a remembered pool and shows unknown capacity. Codex accounts with the same email and plan appear in one pool even if they are signed in to different ChatGPT workspaces.
+
 ##### Read resets and quota hits
 
-Status and takeover omit quota. The limits table rounds reset times to the nearest minute in UTC, for example `2026-12-07 10:00 UTC`. An active account-wide block shows `out until` with the same format. A `-` in Status means the window has no status message. JSON retains the exact ISO timestamp. When the provider gives a retry deadline for a throttled check, Legion keeps that deadline and answers `check throttled` until it passes. [JSON and MCP fields](../AI.md#cli)
+Status and takeover omit quota. The limits table rounds reset times to the nearest minute in UTC, for example `2026-12-07 10:00 UTC`. An active account-wide block shows `out until` with the same format. A `-` in Status means the window has no status message. JSON retains the exact ISO timestamp. When the provider gives a retry deadline for a throttled check, Legion keeps that deadline and answers `check throttled` for that account until it passes. [JSON and MCP fields](../AI.md#cli)
 
 When a member hits a quota during a run, `wait` reports the hit and its reset in UTC when known, even if the member has no session ID. The next dispatch probes capacity again. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
 
