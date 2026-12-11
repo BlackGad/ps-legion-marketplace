@@ -35,6 +35,7 @@ class Measurement:
     # None is the account-wide scope. Other keys are explicit model IDs.
     blocks: dict[str | None, datetime]
     identity: list[str] | None = None
+    plan: str | None = None
 
 
 def keep_block(blocks: dict[str | None, datetime], model: str | None, reset: datetime | None) -> None:

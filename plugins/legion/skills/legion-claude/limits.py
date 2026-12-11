@@ -189,7 +189,11 @@ def read_identity(command: str | Sequence[str], deadline: float) -> dict[str, st
     if isinstance(data, dict) and data.get("loggedIn") is True:
         org, email = data.get("orgId"), data.get("email")
         if isinstance(org, str) and org.strip() and isinstance(email, str) and email.strip():
-            return {"orgId": org.strip(), "email": email.strip().lower()}
+            identity = {"orgId": org.strip(), "email": email.strip().lower()}
+            plan = data.get("subscriptionType")
+            if isinstance(plan, str) and plan.strip():
+                identity["subscriptionType"] = plan.strip()
+            return identity
     return None
 
 
@@ -280,7 +284,7 @@ def measurement(data: dict[str, object]) -> Measurement:
     usage = _usage(data)
     checked_at = time.time()
     identity = object_fields(data.get("identity"))
-    org, email = identity.get("orgId"), identity.get("email")
+    org, email, plan = identity.get("orgId"), identity.get("email"), identity.get("subscriptionType")
     windows: dict[tuple[str, str | None, str | None, str | None], tuple[LimitRow, int | Decimal | None, bool]] = {}
 
     def add(name: str, used_value: object, reset: object, *, group: str | None = None, model: str | None = None, surface: str | None = None, account_wide: bool = False) -> None:
@@ -331,7 +335,13 @@ def measurement(data: dict[str, object]) -> Measurement:
         if account_wide or block_scope is not None:
             keep_block(blocks, block_scope, row.reset_at)
     rows.append(_paid_usage(usage))
-    return Measurement(rows, checked_at, blocks, identity=[org.strip(), email.strip().lower()] if identified(org) and identified(email) else None)
+    return Measurement(
+        rows,
+        checked_at,
+        blocks,
+        identity=[org.strip(), email.strip().lower()] if identified(org) and identified(email) else None,
+        plan=plan.strip() if identified(plan) else None,
+    )
 
 
 def read_pipe(pipe: Stdio) -> Measurement:

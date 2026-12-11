@@ -62,6 +62,7 @@ class AccountLimits(LimitSnapshot):
     tool: str
     running: int
     pool: list[str] | None = None
+    plan: str | None = None
 
 
 def _configured_settings(home: Optional[Path]) -> PersonalisationSettings:
@@ -120,10 +121,10 @@ def limits(
                 guest_probe = partial(remote_probe, worker, agent) if worker.identity is not None and remote_probe is not None else None
                 checked[agent.id] = check_account(home, agent, guest_probe=guest_probe, worker_identity=worker.identity, worker=worker)
     # A worker alias or profile can change while a probe is running.
-    pools: dict[str, list[str]] = {}
+    subscriptions: dict[str, _pool.Subscription] = {}
     with suppress(LimitsError):
-        pools = _pool.mates(home, _configured_settings(home))
-    return [AccountLimits(account=agent.id, tool=agent.tool, running=running[agent.tool, agent.id], pool=pools.get(agent.id), **checked[agent.id].model_dump()) for agent in selected]
+        subscriptions = _pool.subscriptions(home, _configured_settings(home))
+    return [_account_report(agent, checked[agent.id], running[agent.tool, agent.id], subscriptions.get(agent.id)) for agent in selected]
 
 
 def _foundry_snapshot() -> LimitSnapshot:
@@ -136,8 +137,19 @@ def _unknown(reason: CheckFailure) -> LimitSnapshot:
 
 def account_limits(home: Path, agent: Agent, reading: LimitSnapshot) -> AccountLimits:
     running = _stop_event.running_members(home)[agent.tool, agent.id]
-    pool = _pool.mates(home, load_or_empty(home, references=False)).get(agent.id)
-    return AccountLimits(account=agent.id, tool=agent.tool, running=running, pool=pool, **reading.model_dump())
+    subscription = _pool.subscriptions(home, load_or_empty(home, references=False)).get(agent.id)
+    return _account_report(agent, reading, running, subscription)
+
+
+def _account_report(agent: Agent, reading: LimitSnapshot, running: int, subscription: _pool.Subscription | None) -> AccountLimits:
+    return AccountLimits(
+        account=agent.id,
+        tool=agent.tool,
+        running=running,
+        pool=subscription.pool if subscription else None,
+        plan=subscription.plan if subscription else None,
+        **reading.model_dump(),
+    )
 
 
 def _still_bound(home: Path, agent: Agent, worker_identity: str) -> bool:
@@ -147,7 +159,7 @@ def _still_bound(home: Path, agent: Agent, worker_identity: str) -> bool:
         return False
 
 
-# Each check returns live capacity or unknown. The pool fingerprint is kept separately.
+# Each check returns live capacity or unknown. Subscription metadata is kept separately.
 def check_account(
     home: Path,
     agent: Agent,
@@ -197,11 +209,11 @@ def check_account(
     rows = measurement.rows or [LimitRow()]
     has_reading = any(row.window != "paid" and (row.used != "unknown" or row.reset_at is not None or row.status == "unlimited") for row in rows)
     if has_reading:
-        _pool.remember(home, agent, worker, measurement.identity)
+        _pool.remember(home, agent, worker, measurement.identity, plan=measurement.plan)
     return LimitSnapshot(state="current" if has_reading else "unknown", observed_at=measurement.observed_at, rows=rows, reset_at=reset)
 
 
-COLUMNS = ["Account", "Tool", "Running", "Window", "Left", "Resets at", "Status"]
+COLUMNS = ["Account", "Tool", "Running", "Plan", "Window", "Left", "Resets at", "Status"]
 
 
 def _table_reset(reset_at: datetime) -> str:
@@ -238,20 +250,34 @@ def report_lines(reports: list[AccountLimits]) -> list[str]:
     rows = []
     shown: dict[str, AccountLimits] = {}
     selected = {item.account for item in reports}
+    plans: dict[str, str] = {}
+    current_pools: set[str] = set()
+    for item in reports:
+        pool_id = item.pool[0] if item.pool else item.account
+        if item.plan:
+            plans.setdefault(pool_id, item.plan)
+        if item.state == "current" and item.rows:
+            current_pools.add(pool_id)
     for item in reports:
         prefix = [item.account, item.tool, str(item.running)]
         pool = item.pool or []
+        pool_id = pool[0] if pool else item.account
         if item.state == "current":
             earlier = next((name for name, prior in shown.items() if name != item.account and name in pool and _same_windows(prior, item)), None)
             if earlier is not None:
-                rows.append([*prefix, "-", "-", "-", f"same pool as {earlier}"])
+                rows.append([*prefix, "-", "-", "-", "-", f"same pool as {earlier}"])
                 continue
             shown[item.account] = item
         outside = [name for name in pool if name not in selected]
         first_row = len(rows)
+        plan = "-"
+        if pool_id in plans and item.rows and (item.state == "current" or pool_id not in current_pools):
+            remembered_plan = plans.pop(pool_id)
+            plan = item.plan or remembered_plan
         for row in item.rows:
             window = f"{row.limit_id}/{row.window}" if row.limit_id else row.window
-            rows.append([*prefix, window, *row_display(item, row)])
+            rows.append([*prefix, plan, window, *row_display(item, row)])
+            plan = "-"
         if outside and len(rows) > first_row:
             note = f"pool: {', '.join(outside)}"
             status = rows[-1][-1]

@@ -92,4 +92,5 @@ def read_pipe(pipe: Stdio) -> Measurement:
                 keep_block(blocks, None if limit_id == "codex" else model, row.reset_at)
     if rows:
         rows.append(_paid_usage(buckets.get("codex", data.get("rateLimits"))))
-    return Measurement(rows, checked_at, blocks, identity=[email.strip().lower(), plan.strip()] if identified(plan) else None)
+    plan = plan.strip() if identified(plan) else None
+    return Measurement(rows, checked_at, blocks, identity=[email.strip().lower(), plan] if plan else None, plan=plan)

@@ -1,7 +1,7 @@
 import base64
+import hmac
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -1080,9 +1080,12 @@ def test_codex_pool_json_and_text(bench: Bench, capsys: pytest.CaptureFixture[st
     reports = json.loads(capsys.readouterr().out)
     assert [row["account"] for row in reports] == ["codex-mate", "codex-a"]
     assert [row["pool"] for row in reports] == [["codex-a", "codex-mate"]] * 2
+    assert [row["plan"] for row in reports] == ["plus", "plus"]
     assert all(row["rows"][0]["left"] == "80%" for row in reports)
     assert run(command) == 0
     table = capsys.readouterr().out
+    assert "Plan" in table.splitlines()[1].split()
+    assert [line.split()[3] for line in table.splitlines() if line.startswith("codex-")] == ["plus", "-", "-"]
     assert table.count("80%") == 1
     assert "same pool as codex-a" in table
     assert len(bench.calls("codex")) == 4
@@ -1092,6 +1095,7 @@ def test_codex_pool_json_and_text(bench: Bench, capsys: pytest.CaptureFixture[st
     assert "80%" in table
     assert "75%" in table
     assert "same pool as" not in table
+    assert table.count("plus") == 1
 
 
 @pytest.mark.integration
@@ -1111,7 +1115,8 @@ def test_copilot_pool_matches_login_and_distinguishes_host(bench: Bench) -> None
     quota = copilot_quota("weekly", budgetMetadata={"entitlement": 100, "remainingPercentage": 42})
     replies = copilot_replies([quota])
     bench.metadata("copilot", replies)
-    assert limits(bench.home, ["copilot-a"])[0].pool == ["copilot-a"]
+    [reading] = limits(bench.home, ["copilot-a"])
+    assert (reading.pool, reading.plan) == (["copilot-a"], None)
     for host, expected in [("https://github.com", ["copilot-a", "copilot-mate"]), ("https://github.example.test", ["copilot-mate"])]:
         auth = {"result": {"isAuthenticated": True, "authType": "oauth", "login": "SAMPLE-USER", "host": host}}
         bench.metadata("copilot", {**replies, "auth.getStatus": auth})
@@ -1139,14 +1144,20 @@ def test_subscription_pool_keeps_personal_values_out_of_output_and_files(bench: 
     bench.metadata("copilot", copilot_replies([copilot_quota("weekly", budgetMetadata={"entitlement": 100, "remainingPercentage": 42})]))
     org = "00000000-0000-0000-0000-100000000001"
     claude = Agent.model_validate(ACCOUNTS[0])
-    check_account(bench.home, claude, guest_probe=lambda _: Measurement([LimitRow(window="five_hour", used="20%")], time.time(), {}, identity=[org, "member@example.test"]))
+    check_account(
+        bench.home,
+        claude,
+        guest_probe=lambda _: Measurement([LimitRow(window="five_hour", used="20%")], time.time(), {}, identity=[org, "member@example.test"], plan="max"),
+    )
     assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--id", "copilot-a", "--id", "claude-a", "--json"]) == 0
     output = capsys.readouterr()
     storage = bench.home / ".legion/temp/limits"
-    fingerprints = [path.read_bytes() for path in (storage / "pool").iterdir()]
-    assert len(fingerprints) == 3
-    assert all(re.fullmatch(rb"[0-9a-f]{16}", value) for value in fingerprints)
-    assert len((storage / "pool-key").read_bytes()) == 32
+    records = {path.read_bytes() for path in (storage / "pool").iterdir()}
+    key = (storage / "pool-key").read_bytes()
+    assert len(key) == 32
+    identities = [["codex", "member@example.test", "plus"], ["copilot", "github.com", "sample-user"], ["claude", org, "member@example.test"]]
+    fingerprints = [hmac.digest(key, json.dumps(identity).encode("ascii"), "sha256").hex()[:16].encode("ascii") for identity in identities]
+    assert records == {fingerprints[0] + b"\nplus", fingerprints[1], fingerprints[2] + b"\nmax"}
     contents = [output.out.encode(), output.err.encode(), *(path.read_bytes() for path in bench.home.rglob("*") if path.is_file())]
     assert all(value not in data for data in contents for value in (b"member@example.test", b"sample-user", org.encode()))
     assert all(value not in output.out.encode() + output.err.encode() for value in fingerprints)
@@ -1158,7 +1169,8 @@ def test_pool_memory_and_account_lifecycle(bench: Bench, capsys: pytest.CaptureF
     accounts = [ACCOUNTS[1], CODEX_MATE, remote]
     write_remote_settings(bench.home, "a" * 32, accounts)
     codex_pool_reply(bench)
-    assert explicit_limits(bench, capsys, "codex-a")["pool"] == ["codex-a"]
+    reading = explicit_limits(bench, capsys, "codex-a")
+    assert (reading["pool"], reading["plan"]) == (["codex-a"], "plus")
     assert explicit_limits(bench, capsys, "codex-mate")["pool"] == ["codex-a", "codex-mate"]
     table = report_lines(limits(bench.home, ["codex-mate"]))
     assert any("pool: codex-a" in line for line in table)
@@ -1166,6 +1178,10 @@ def test_pool_memory_and_account_lifecycle(bench: Bench, capsys: pytest.CaptureF
     command = ["--home", str(bench.home), "account"]
     assert run([*command, "signin", "codex-a"]) == 0
     assert len(list(files.iterdir())) == 1
+    bench.metadata("codex", codex_replies({"error": {"code": -32000}}))
+    capsys.readouterr()
+    signed_in = explicit_limits(bench, capsys, "codex-a")
+    assert (signed_in["pool"], signed_in["plan"]) == (None, None)
     assert run([*command, "remove", "codex-mate"]) == 0
     assert not list(files.iterdir())
     capsys.readouterr()
@@ -1177,6 +1193,7 @@ def test_pool_memory_and_account_lifecycle(bench: Bench, capsys: pytest.CaptureF
     )
     assert checked[0].pool == ["codex-remote"]
     write_remote_settings(bench.home, "b" * 32, [ACCOUNTS[1], remote])
+    codex_pool_reply(bench)
     assert explicit_limits(bench, capsys, "codex-a")["pool"] == ["codex-a"]
     assert limits(bench.home, ["codex-remote"])[0].pool is None
 
@@ -1189,15 +1206,16 @@ def test_failed_and_throttled_checks_keep_pool_but_report_unknown_capacity(bench
     assert limits(bench.home, expected)[0].pool == expected
     bench.metadata("codex", codex_replies({"error": {"code": -32000}}))
     failed = limits(bench.home, ["codex-a"])[0]
-    assert (failed.pool, failed.state, failed.rows[0].left) == (expected, "unknown", "unknown")
+    assert (failed.pool, failed.plan, failed.state, failed.rows[0].left) == (expected, "plus", "unknown", "unknown")
     save_retry_deadline(bench.home, Agent.model_validate(ACCOUNTS[1]), time.time() + 60)
     codex_pool_reply(bench)
     delayed, mate = limits(bench.home, expected)
     assert (delayed.pool, delayed.state, delayed.reason, delayed.rows[0].left) == (expected, "unknown", "check throttled", "unknown")
     assert (mate.pool, mate.state) == (expected, "current")
-    table = "\n".join(report_lines([mate, delayed]))
+    table = "\n".join(report_lines([delayed, mate]))
     assert "check throttled" in table
     assert "80%" in table
+    assert [line.split()[3] for line in table.splitlines() if line.startswith("codex-")] == ["-", "plus", "-"]
     assert len(bench.calls("codex")) == 4
 
 
@@ -1205,6 +1223,7 @@ def test_foundry_subscription_pool_is_unknown(bench: Bench, capsys: pytest.Captu
     write_settings(bench.home, [ACCOUNTS[3]])
     result = explicit_limits(bench, capsys, "foundry-a")
     assert result["pool"] is None
+    assert result["plan"] is None
     assert not (bench.home / ".legion/temp/limits/pool-key").exists()
 
 

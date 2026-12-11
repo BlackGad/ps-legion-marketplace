@@ -3,6 +3,7 @@ import json
 import re
 import secrets
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core import _settings_io
@@ -15,6 +16,12 @@ from legion.core._settings_models import (
     resolve_worker,
 )
 from legion.services.limits._binding import account_binding, matches_account_binding
+
+
+@dataclass(frozen=True)
+class Subscription:
+    pool: list[str]
+    plan: str | None
 
 
 def _storage(home: Path) -> Path:
@@ -32,7 +39,7 @@ def forget(home: Path, agent: Agent, worker: ResolvedWorker) -> None:
             path.unlink(missing_ok=True)
 
 
-def remember(home: Path, agent: Agent, worker: ResolvedWorker, identity: list[str] | None) -> None:
+def remember(home: Path, agent: Agent, worker: ResolvedWorker, identity: list[str] | None, *, plan: str | None) -> None:
     # The existing settings lock serializes first key creation and protects the account binding.
     with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home):
         if not matches_account_binding(home, agent, worker.identity):
@@ -53,21 +60,28 @@ def remember(home: Path, agent: Agent, worker: ResolvedWorker, identity: list[st
             return
         message = json.dumps([agent.tool, *identity]).encode("ascii")
         fingerprint = hmac.digest(key, message, "sha256").hex()[:16].encode("ascii")
+        record = fingerprint
+        if plan and plan.isprintable():
+            record += b"\n" + plan.encode("utf-8")
         with suppress(FileNotFoundError):
-            if path.read_bytes() == fingerprint:
+            if path.read_bytes() == record:
                 return
-        atomic_write_bytes(path, fingerprint, keep_mode=False)
+        atomic_write_bytes(path, record, keep_mode=False)
 
 
-def mates(home: Path, settings: PersonalisationSettings) -> dict[str, list[str]]:
+def subscriptions(home: Path, settings: PersonalisationSettings) -> dict[str, Subscription]:
     groups: dict[bytes, list[str]] = {}
+    plans: dict[str, str] = {}
     for agent in settings.agents:
         if agent.provider is not None:
             continue
         with suppress(OSError, ValueError):
             path = _pool_path(home, agent, resolve_worker(settings, agent.worker))
             if owner_path_safe(path, home):
-                fingerprint = path.read_bytes()
+                fingerprint, _, plan_bytes = path.read_bytes().partition(b"\n")
                 if re.fullmatch(rb"[0-9a-f]{16}", fingerprint):
                     groups.setdefault(fingerprint, []).append(agent.id)
-    return {account: group for group in groups.values() for account in group}
+                    plan = plan_bytes.decode("utf-8")
+                    if plan and plan.isprintable():
+                        plans[agent.id] = plan
+    return {account: Subscription(group, plans.get(account)) for group in groups.values() for account in group}

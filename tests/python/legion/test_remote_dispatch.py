@@ -365,7 +365,7 @@ def test_claude_guest_auth_status_groups_pools_and_failure_keeps_reading(bench: 
     auth = {"loggedIn": True, "authMethod": "claude.ai", "email": "member@example.test", "orgId": "example-organization", "subscriptionType": "max"}
     (accounts / ACCOUNT / "auth-status.json").write_text(json.dumps(auth), encoding="utf-8")
     shutil.copytree(accounts / ACCOUNT, accounts / mate)
-    (accounts / mate / "auth-status.json").write_text(json.dumps({**auth, "email": "MEMBER@example.test"}), encoding="utf-8")
+    (accounts / mate / "auth-status.json").write_text(json.dumps({**auth, "email": "MEMBER@example.test", "subscriptionType": "pro"}), encoding="utf-8")
     for root in (bench.home, bench.worker_home):
         path = _home.settings_path(root)
         settings = json.loads(path.read_text(encoding="utf-8"))
@@ -379,6 +379,7 @@ def test_claude_guest_auth_status_groups_pools_and_failure_keeps_reading(bench: 
     assert result.exit_code == 0, result.output
     reports = json.loads(result.stdout)
     assert [report["pool"] for report in reports] == [[ACCOUNT, mate]] * 2
+    assert [report["plan"] for report in reports] == ["max", "pro"]
     assert "member@example.test" not in result.output
     assert "example-organization" not in result.output
     assert not (bench.worker_home / ".legion/temp/limits/pool-key").exists()
@@ -387,14 +388,15 @@ def test_claude_guest_auth_status_groups_pools_and_failure_keeps_reading(bench: 
         connection.ready()
         connection.send("tools/call", {"name": "limits", "arguments": {"accounts": [mate]}}, request=3)
         payload = connection.receive(3)["result"]
-        assert payload["structuredContent"]["result"][0]["pool"] == [ACCOUNT, mate]
+        [report] = payload["structuredContent"]["result"]
+        assert (report["pool"], report["plan"]) == ([ACCOUNT, mate], "pro")
     finally:
         connection.close()
     (accounts / mate / "auth-status.json").unlink()
     result = bench.cli("limits", "--json", "--id", mate)
     assert result.exit_code == 0, result.output
     [report] = json.loads(result.stdout)
-    assert (report["pool"], report["state"], report["rows"][0]["left"]) == (None, "current", "60%")
+    assert (report["pool"], report["plan"], report["state"], report["rows"][0]["left"]) == (None, None, "current", "60%")
     assert "private auth diagnostic" not in result.output
 
 
