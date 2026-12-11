@@ -60,7 +60,8 @@ def account(state: str, tool: str | None = "claude") -> Reply:
 
 
 class Transport:
-    def __init__(self) -> None:
+    def __init__(self, home: Path) -> None:
+        self.home = home
         self.alias = "build-box"
         self.git: str | None = "2.43.0"
         self.replies: dict[str, list[Reply]] = {}
@@ -72,7 +73,9 @@ class Transport:
         if verb == "versions" and verb not in self.replies:
             return Reply(0, json.dumps(self.versions).encode(), None)
         if verb == "accounts" and verb not in self.replies:
-            return Reply(0, b'{"accounts":[]}', None)
+            # Unless a test says otherwise, the worker holds exactly the accounts the host recorded for the tool.
+            settings = _settings_io.load_or_empty(self.home)
+            return Reply(0, json.dumps({"accounts": [agent.id for agent in settings.agents if agent.tool == operands[-1]]}).encode(), None)
         self.calls.append((verb, *operands))
         answers = self.replies[verb]
         reply = answers.pop(0) if len(answers) > 1 else answers[0]
@@ -95,8 +98,8 @@ def home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def transport(monkeypatch: pytest.MonkeyPatch) -> Transport:
-    transport = Transport()
+def transport(home: Path, monkeypatch: pytest.MonkeyPatch) -> Transport:
+    transport = Transport(home)
     monkeypatch.setattr(_setup, "run", transport.run)
     monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe("linux", transport.git))
     return transport
@@ -135,6 +138,19 @@ def test_deploy_refuses_unsettled_runs_before_ssh(home: Path, transport: Transpo
     assert result.exit_code == 1
     assert result.stderr.strip() == "worker build-box has runs to settle: first; collect them, then run this again."
     assert not transport.calls
+
+
+@pytest.mark.parametrize(("worker_accounts", "named"), [(["claude-remote", "claude-lost"], "claude-lost"), ([], "claude-remote")])
+def test_deploy_stops_when_the_worker_and_the_host_list_different_accounts(home: Path, transport: Transport, worker_accounts: list[str], named: str) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(hello=hello(IDENTITY))
+    # The worker lists claude accounts first, then codex accounts (none).
+    transport.replies["accounts"] = [Reply(0, json.dumps({"accounts": worker_accounts}).encode(), None), Reply(0, b'{"accounts":[]}', None)]
+    before = _home.settings_path(home).read_bytes()
+    result = deploy(home, "--yes")
+    assert result.exit_code == 1
+    assert result.stderr.strip() == f"worker build-box and this machine list different accounts: {named}; add or remove them so both agree, then run this again."
+    assert _home.settings_path(home).read_bytes() == before
 
 
 def test_deploy_refuses_a_held_dispatch_lock(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -371,6 +387,26 @@ def test_deploy_requires_matching_bound_approval_for_pending_refresh(home: Path,
     assert "skip: uv on build-box (already done)" in result.stdout.splitlines()
     assert result.stdout.splitlines()[-1].startswith("skip: worker build-box (already current:")
     assert calls == [(IDENTITY, "verify", ["claude"], "release")]
+
+
+@pytest.mark.parametrize(("plugin_step", "current"), [("plugin skip", True), (f"plugin updated {LEGION_VERSION}", False)])
+def test_deploy_reports_the_plugin_change_result_and_the_vendor_refresh(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, plugin_step: str, current: bool) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(hello=hello(IDENTITY))
+
+    def send(_worker: str, _system: str, _script: str, _identity: str, _intent: str, _tools: list[str], _ref: str, *, progress: Callable[[bytes], None]) -> Reply:
+        body = f"legion-step {plugin_step}\nlegion-step claude refreshed 2.1.38\nlegion-deploy done\n".encode()
+        for line in body.splitlines(keepends=True):
+            progress(line)
+        return Reply(0, body, None)
+
+    monkeypatch.setattr(_ssh, "send_bootstrap", send)
+    result = deploy(home, "--yes")
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert "build-box: Claude Code 2.1.38 refreshed with its official installer" in lines
+    # The same Legion version with changed plugin files is a change, not "already current".
+    assert lines[-1].startswith("skip: worker build-box (already current") is current
 
 
 @pytest.mark.parametrize(

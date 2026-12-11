@@ -42,7 +42,7 @@ _FREE_LOGIN = " When no other host uses this login, delete ~/.legion/run/remote/
 OTHER_HOST = "worker {w} is managed by another Legion host or alias; Legion manages a login from one host only."
 ADMIN = "worker {w}: the SSH login is an administrator; use a dedicated standard login (see Remote workers in the reference)."
 NO_GIT = "worker {w}: Git is missing; install it there as an administrator (Ubuntu: sudo apt install git; macOS: xcode-select --install), then run this again."
-_NOT_UNDERSTOOD = "worker {w}: the worker gave an answer this Legion does not understand."
+NOT_UNDERSTOOD = "worker {w}: the worker gave an answer this Legion does not understand."
 # The refusals the worker's entry prints, in the words it uses. Anything else is never shown, because it is the worker's text.
 _REFUSALS = {
     "Legion does not run as an administrator on a worker; use a dedicated login.": "worker {w}: Legion does not run as an administrator on a worker; use a dedicated login.",
@@ -109,9 +109,9 @@ def ask_json(worker: str, system: WorkerSystem | None, verb: str, *operands: str
     try:
         answer = json.loads(ask(worker, system, verb, *operands, step=step))
     except ValueError:
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker)) from None
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker)) from None
     if not isinstance(answer, dict):
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
     return answer
 
 
@@ -155,11 +155,11 @@ def deploy_hello(worker: str, system: WorkerSystem, *, recorded: bool, unknown_i
         raise _refusal(worker, reply.out)
     hello = read_hello(reply.out)
     if hello is None:
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
     protocol = hello.get("protocol")
     version = hello.get("version")
     if type(protocol) is not int or not 0 < protocol <= 999999999 or not isinstance(version, str) or not VERSION.fullmatch(version):
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
     identity = _hello_identity(worker, system, hello, invalid_identity)
     return Hello(protocol, version, identity, cast(dict[str, bool], hello["programs"]))
 
@@ -175,9 +175,9 @@ def with_versions(worker: str, system: WorkerSystem, hello: Hello) -> Hello:
     try:
         versions = json.loads(reply.out)
     except ValueError:
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker)) from None
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker)) from None
     if not isinstance(versions, dict):
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
     return replace(hello, versions={name: value for name, value in versions.items() if name in ("claude", "codex") and isinstance(value, str) and VERSION.fullmatch(value)})
 
 
@@ -192,7 +192,7 @@ def _legacy_hello(worker: str, system: WorkerSystem, protocol: int, invalid_iden
         raise _refusal(worker, reply.out)
     hello = read_hello(reply.out, legacy=True)
     if hello is None or type(hello["protocol"]) is not int or hello["protocol"] != protocol:
-        raise WorkerError(_NOT_UNDERSTOOD.format(w=worker))
+        raise WorkerError(NOT_UNDERSTOOD.format(w=worker))
     identity = _hello_identity(worker, system, hello, invalid_identity)
     return Hello(protocol=protocol, identity=identity)
 
