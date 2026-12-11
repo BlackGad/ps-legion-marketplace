@@ -214,15 +214,13 @@ The journal at `<home>/.legion/dispatch.sqlite3` keeps one row per reservation, 
 - `LEGION_INBOX` names the run's read-only copies using an absolute path on the machine running the member. Join it with the basename in the brief. With no attachments, the variable is unset.
 - Local members run with the owner's host rights in a private checkout. Contained members use a private checkout and dedicated account. SSH members use a private checkout with the rights of the worker login. Resume on the original account, worktree and worker binding. Repeatable setup and installation steps skip work that is already done.
 
-### SSH worker protocol
+### SSH worker setup
 
-Windows and Linux SSH workers require a standard local login with SSH access before Legion enrolls them. The REMOTE administrator prepares the login using the [Windows worker guide](docs/remote-windows.md) or the [Linux worker guide](docs/remote-linux.md).
+SSH workers require a standard local login with SSH access before Legion enrolls them. Send the REMOTE administrator to the instructions for their system. [Set up a worker](docs/reference.md#set-up-a-worker)
 
-Remote add and deploy show a read-only preview before interactive confirmation. Answering yes applies that plan directly. Declining or closing input leaves the plan unapplied and prints an `Apply with:` command for use after approval. Its `--approval` fingerprint binds the selected home, target, options and plan, including the resolved account ID for add. If the fingerprint changes and work remains, the command exits nonzero before writing and prints the new preview and bound command. Deploy always has a preparation step, even for verification or refresh of a current worker. An already-current remote add succeeds with a skip even if the approval fingerprint is stale. Hand the owner the `Ready to sign in:` command printed after a successful add that applied work. [Remote worker setup](docs/reference.md#remote-workers)
+Preview remote add or deploy with closed input. Show the owner the read-only plan and ask for approval. After approval, run the printed `Apply with:` command exactly. If Legion prints a changed plan, get fresh approval. An already-current add can report a skip. Give the owner the `Ready to sign in:` command when an add prints it. [Host checklist](docs/reference.md#host-checklist)
 
-The SSH worker entry is `_remote <verb> <protocol> …`. `hello` returns the system, run root, identity, Legion version and program availability. Read-only `versions` probes tool versions during add and deploy. `accounts` lists candidates for interrupted adds, and `account` checks readiness and tool. `account-add`, `account-remove`, `signin` and `probe` prepare profiles, remove account records, open sign-in and check limits. The run verbs are `stage`, `start`, `state`, `progress`, `stop`, `result` and `discard`. Each verb except `hello` takes the worker identity. Before enrollment, `account`, `accounts` and `versions` accept the all-zero identity. [Verb operands](plugins/legion/src/legion/core/_exchange_archive.py)
-
-The packaged bootstrap runs `legion --home <home> _worker-apply [claude] [codex] [--ref main]` after its guard checks. Both emit `legion-step <part> <status> [<version>]` lines. An `updated` step carries the current version when reported. The host validates full lines against the parser and renders its own progress. It requires `legion-deploy done`, a successful exit and a fresh matching `hello` before saving `workers[].os`. A recognized guard refusal before the first worker write restores the previous record or removes a new one. A cut or incomplete reply leaves the pending record with its identity and without `os`. Dispatch refuses that record until preparation succeeds. [Step parser](plugins/legion/src/legion/services/workers/_deploy.py)
+[SSH worker preparation and protocol](DESIGN.md#ssh-worker-preparation-and-protocol)
 
 ## Errors and handling
 

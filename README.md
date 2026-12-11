@@ -117,7 +117,7 @@ Linux:
 curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh
 ```
 
-Then say "Add a remote Codex agent on build-box" and the overseer takes it from there. Step by step: [Windows PC](docs/remote-windows.md), [Linux PC](docs/remote-linux.md).
+Then say "Add a remote Codex agent on build-box" and the overseer takes it from there. See the worker guide for [Windows](docs/remote-windows.md), [Linux](docs/remote-linux.md) or [macOS](docs/remote-macos.md).
 
 ## What is coming
 
