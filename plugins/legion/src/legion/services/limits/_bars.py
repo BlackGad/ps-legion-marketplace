@@ -74,7 +74,7 @@ def bars_lines(reports: list["AccountLimits"]) -> list[str]:
         if len(name) > name_width:
             lines.append(label)
             label = " " * (name_width + 3)
-        cells = " ".join(cell.ljust(_COLUMN_WIDTH) for cell in _window_cells(report))
+        cells = report.rows[0].status if report.state == "unlimited" else " ".join(cell.ljust(_COLUMN_WIDTH) for cell in _window_cells(report))
         line = f"{label} {cells}".rstrip()
         running = sum(item.running for item in accounts.values())
         lines.append(f"{line} ▶{running}" if running > 0 else line)

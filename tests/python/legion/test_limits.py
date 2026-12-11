@@ -42,6 +42,8 @@ from legion.services.limits.limit_probes import (
 )
 from legion.services.limits import (
     AccountLimits,
+    account_limits,
+    bars_lines,
     check_account,
     limits,
     report_lines,
@@ -1414,6 +1416,179 @@ def test_foundry_subscription_pool_is_unknown(bench: Bench, capsys: pytest.Captu
     assert result["pool"] is None
     assert result["plan"] is None
     assert not (bench.home / ".legion/temp/limits/pool-key").exists()
+
+
+@pytest.mark.parametrize("placement", ["local", "container"])
+def test_self_hosted_codex_limits(bench: Bench, placement: str, capsys: pytest.CaptureFixture[str]) -> None:
+    account = {**ACCOUNTS[1], "worker": placement}
+    write_settings(bench.home, [account])
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(
+        'model = "model-a"\nmodel_provider = "self_hosted"\n[model_providers.self_hosted]\nbase_url = "http://127.0.0.1:19000/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n',
+        encoding="utf-8",
+    )
+    [reading] = limits(bench.home, ["codex-a"])
+    assert (reading.state, reading.reason, reading.reset_at, reading.pool, reading.plan) == ("unlimited", None, None, None, None)
+    assert report_lines([reading]) == [
+        "",
+        "Account Tool  Running Plan Window Left Resets at Status",
+        "------- ----  ------- ---- ------ ---- --------- ------",
+        "codex-a codex 0       -    -      -    -         local · no limit",
+    ]
+    assert bars_lines([reading]) == ["            5 hours   week      month", "🔵 a        local · no limit"]
+    result = explicit_limits(bench, capsys, "codex-a")
+    assert (result["state"], result["rows"][0]["status"], result["pool"], result["plan"]) == ("unlimited", "local · no limit", None, None)
+    assert not bench.calls("codex")
+
+
+def test_unlimited_codex_reading_preserves_remembered_pool(bench: Bench) -> None:
+    write_settings(bench.home, [ACCOUNTS[1], CODEX_MATE])
+    agent, mate = (Agent.model_validate(row) for row in (ACCOUNTS[1], CODEX_MATE))
+    quota = Measurement([LimitRow(window="5h", used="20%")], time.time(), {}, identity=["member@example.test", "plus"], plan="plus")
+    check_account(bench.home, agent, guest_probe=lambda _: quota)
+    mate_reading = check_account(bench.home, mate, guest_probe=lambda _: quota)
+    pool = ["codex-a", "codex-mate"]
+    assert account_limits(bench.home, mate, mate_reading).pool == pool
+
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    config = profile / "config.toml"
+    config.write_text(
+        'model_provider = "custom"\n[model_providers.custom]\nbase_url = "http://127.0.0.1:19000/v1"\nrequires_openai_auth = false\n',
+        encoding="utf-8",
+    )
+    [reading] = limits(bench.home, ["codex-a"])
+    assert (reading.state, reading.pool, reading.plan) == ("unlimited", None, None)
+
+    config.write_text('model_provider = "openai"\n', encoding="utf-8")
+    anonymous_quota = Measurement(quota.rows, quota.observed_at, {})
+    subscription = check_account(bench.home, agent, guest_probe=lambda _: anonymous_quota)
+    restored = account_limits(bench.home, agent, subscription)
+    assert (restored.state, restored.pool, restored.plan) == ("current", pool, "plus")
+
+
+@pytest.mark.parametrize(
+    "credential",
+    [
+        'env_key = "EXAMPLE_API_KEY"',
+        'auth = {command = "example-auth"}',
+        'experimental_bearer_token = "example-token"',
+        'http_headers = {"Authorization" = "Bearer example-token"}',
+        'env_http_headers = {"api-key" = "EXAMPLE_API_KEY"}',
+        'query_params = {key = "example-token"}',
+        'query_params = {api-version = "example-version"}',
+        'gateway_oauth = {credential_export = {command = "example-auth"}}',
+        'aws = {profile = "example-profile"}',
+        'credential_file = "/example/application-credentials.json"',
+    ],
+    ids=["env-key", "auth-command", "bearer-token", "http-headers", "env-http-headers", "query-key", "query-version", "gateway-oauth", "aws", "credential-file"],
+)
+def test_credentialed_codex_provider_is_not_unlimited(bench: Bench, credential: str) -> None:
+    write_settings(bench.home, [ACCOUNTS[1]])
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(
+        f'model_provider = "custom"\n[model_providers.custom]\nbase_url = "http://127.0.0.1:19000/v1"\nrequires_openai_auth = false\n{credential}\n',
+        encoding="utf-8",
+    )
+    bench.metadata("codex", codex_replies({"error": {"code": -32000}}, account={"result": {"account": {"type": "apiKey"}}}))
+    [reading] = limits(bench.home, ["codex-a"])
+    assert (reading.state, reading.pool, reading.plan) == ("unknown", None, None)
+
+
+@pytest.mark.parametrize("url_setting", ["", 'base_url = ""', 'base_url = " "', "base_url = 1"], ids=["missing", "empty", "blank", "non-string"])
+def test_codex_provider_without_base_url_is_unknown(bench: Bench, url_setting: str) -> None:
+    write_settings(bench.home, [ACCOUNTS[1]])
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(f'model_provider = "custom"\n[model_providers.custom]\n{url_setting}\n', encoding="utf-8")
+    bench.metadata("codex", codex_replies({"error": {"code": -32000}}, account={"result": {"account": {"type": "apiKey"}}}))
+    [reading] = limits(bench.home, ["codex-a"])
+    assert reading.state == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("provider", "override"),
+    [
+        ("openai", 'base_url = "https://example.test/v1"\nmodel_catalog_url = "https://api.openai.com/v1/models"'),
+        ("amazon-bedrock", 'base_url = "https://example.test/v1"'),
+        ("amazon-bedrock-runtime", 'base_url = "https://example.test/v1"'),
+        ("gcp", 'base_url = "https://example.test/v1"\nproject_id = "example-project"'),
+    ],
+)
+def test_builtin_codex_provider_override_keeps_authenticated_probe(bench: Bench, provider: str, override: str) -> None:
+    write_settings(bench.home, [ACCOUNTS[1]])
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(f'model_provider = "{provider}"\n[model_providers.{provider}]\n{override}\n', encoding="utf-8")
+    codex_pool_reply(bench)
+    [reading] = limits(bench.home, ["codex-a"])
+    assert reading.state == "current"
+
+
+@pytest.mark.parametrize(("root_provider", "profile_provider", "expected"), [("custom", "openai", "current"), ("openai", "custom", "unlimited")])
+def test_active_codex_profile_selects_provider(bench: Bench, root_provider: str, profile_provider: str, expected: str) -> None:
+    write_settings(bench.home, [ACCOUNTS[1]])
+    agent = Agent.model_validate(ACCOUNTS[1])
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(
+        f"""\
+profile = "work"
+model_provider = "{root_provider}"
+[profiles.work]
+model_provider = "{profile_provider}"
+[model_providers.custom]
+base_url = "http://127.0.0.1:19000/v1"
+requires_openai_auth = false
+""",
+        encoding="utf-8",
+    )
+    quota = Measurement([LimitRow(window="5h", used="20%")], time.time(), {}, identity=["member@example.test", "plus"], plan="plus")
+    reading = check_account(bench.home, agent, guest_probe=lambda _: quota)
+    assert reading.state == expected
+
+
+@pytest.mark.parametrize("profile_settings", ["", 'profile = "work"\n[profiles.work]\nmodel = "model-a"\n'], ids=["root", "profile-fallback"])
+def test_vllm_provider_without_openai_auth_flag_is_unlimited(bench: Bench, profile_settings: str) -> None:
+    write_settings(bench.home, [ACCOUNTS[1]])
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(
+        f'model_provider = "vllm"\n{profile_settings}[model_providers.vllm]\nbase_url = "http://127.0.0.1:19000/v1"\nwire_api = "responses"\nquery_params = {{}}\n',
+        encoding="utf-8",
+    )
+    assert limits(bench.home, ["codex-a"])[0].state == "unlimited"
+
+
+@pytest.mark.parametrize(("selected", "flag"), [("unused", "false"), ("custom", "true"), ("custom", '"false"')])
+def test_other_codex_profiles_keep_the_subscription_check(bench: Bench, selected: str, flag: str) -> None:
+    agent = Agent.model_validate(ACCOUNTS[1])
+    write_settings(bench.home, [ACCOUNTS[1]])
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(
+        f'model_provider = "{selected}"\n[model_providers.custom]\nbase_url = "http://127.0.0.1:19000/v1"\nrequires_openai_auth = {flag}\n',
+        encoding="utf-8",
+    )
+    quota = Measurement([LimitRow(window="5h", used="20%")], time.time(), {}, identity=["member@example.test", "plus"], plan="plus")
+    reading = check_account(bench.home, agent, guest_probe=lambda _deadline: quota)
+    report = account_limits(bench.home, agent, reading)
+    assert (report.state, report.rows[0].left, report.pool, report.plan) == ("current", "80%", ["codex-a"], "plus")
+
+
+def test_foundry_keeps_pay_per_use_with_a_self_hosted_codex_profile(bench: Bench) -> None:
+    write_settings(bench.home, [{**ACCOUNTS[1], "provider": FOUNDRY}])
+    profile = bench.config("codex-a")
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(
+        'model_provider = "custom"\n[model_providers.custom]\nbase_url = "http://127.0.0.1:19000/v1"\nrequires_openai_auth = false\n',
+        encoding="utf-8",
+    )
+    [report] = limits(bench.home, ["codex-a"])
+    assert (report.state, report.rows[0].status, report.pool, report.plan) == ("unknown", "pay per use · current deployment headroom unknown", None, None)
+    assert not bench.calls("codex")
 
 
 @pytest.mark.integration

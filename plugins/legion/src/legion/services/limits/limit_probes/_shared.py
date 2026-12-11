@@ -36,6 +36,7 @@ class Measurement:
     blocks: dict[str | None, datetime]
     identity: list[str] | None = None
     plan: str | None = None
+    unlimited: bool = False
 
 
 def keep_block(blocks: dict[str | None, datetime], model: str | None, reset: datetime | None) -> None:
@@ -255,6 +256,6 @@ def probe_stdio(
     except ProbeError:
         if measurement is None:
             raise
-    if measurement is None or not measurement.rows:
+    if measurement is None or (not measurement.rows and not measurement.unlimited):
         raise ProbeError("no limit readout")
     return measurement
