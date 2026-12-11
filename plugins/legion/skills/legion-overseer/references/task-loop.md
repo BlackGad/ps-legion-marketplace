@@ -41,7 +41,7 @@ Use the cheapest tier whose capability covers the task. Step up after a failure.
 - **Strong** holds the whole system in view for research, design, planning, reviews, and unclear failures.
 - **Frontier** tackles the hardest open problems, only on the owner's word.
 
-Run the milestone Judge on another provider than the work it judges. Keep model names in owner notes and the knowledge hub. Do not discover models or offer model lists for subscription accounts. Pass the full versioned name when selecting a model. Omit the flag when notes name none and the account default fits.
+The milestone Judge's provider rule is in [default routing](#default-routing). Keep model names in owner notes and the knowledge hub. Do not discover models or offer model lists for subscription accounts. Pass the full versioned name when selecting a model. Omit the flag when notes name none and the account default fits.
 
 Research and design use the strong tier the owner allowed so the scope and design reflect the whole system. Launch with the account and model selected in the routing line. If the owner's named research model is unavailable, say so before spending on a substitute. Use an account default only when it fits the allowed tier and the owner's model choice.
 
@@ -91,7 +91,7 @@ Before each dispatch, name what the task needs: operating system, GPU or other h
 
 ## Default routing
 
-Owner notes win for the roles they name. Choose among allowed accounts by task tier, capacity and cost, and say which one. For task and ad hoc reviews, the reviewer is never the author and preferably uses another provider. If no other-provider account is usable, a distinct account of the same provider reviews and you tell the owner plainly that the review is not provider-independent; ask the owner only when no distinct account can review at all.
+Owner notes win for the roles they name. Choose among allowed accounts by task tier, capacity and cost, and say which one. For task and ad hoc reviews, the reviewer is never the author and preferably uses another provider. If no other-provider account is usable, a distinct account of the same provider reviews and you tell the owner plainly that the review is not provider-independent; ask the owner only when no distinct account can review at all. The milestone Judge is stricter: it runs on another provider than the work it judges, and with one usable provider you do not fall back to a same-provider account; record the limitation and ask the owner how to proceed.
 
 ## First legion dispatch
 
