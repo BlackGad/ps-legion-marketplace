@@ -1089,11 +1089,12 @@ def account_rename(context: click.Context, account_id: str, new_id: str) -> None
 
 @account.command("remove", help="Remove an account (its folder is kept)")
 @click.argument("account_id", metavar="ID")
+@click.option("--forget", is_flag=True, help="Forget the account here even if its worker cannot be reached (it stays set up on the worker).")
 @click.pass_context
-def account_remove(context: click.Context, account_id: str) -> None:
+def account_remove(context: click.Context, account_id: str, forget: bool) -> None:
     from legion.services.accounts import _remove
 
-    _report_account(context, lambda: _remove.remove(_home.legion_home(context.obj), account_id))
+    _report_account(context, lambda: _remove.remove(_home.legion_home(context.obj), account_id, forget=forget))
 
 
 main.add_command(_launch_command("pick"))

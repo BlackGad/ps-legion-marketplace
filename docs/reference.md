@@ -269,7 +269,7 @@ Run `legion help` for the full list.
 | `legion account add <tool> <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
 | `legion account rename <id> <new-id>` | Rename an account and keep its folder. |
-| `legion account remove <id>` | Remove an account and keep its folder. |
+| `legion account remove <id> [--forget]` | Remove an account and keep its folder. `--forget` drops the record of an account on a worker that cannot be reached. |
 
 #### Run an account's tool directly
 
@@ -696,7 +696,7 @@ Legion checks effective configuration with `ssh -G` after applying its fixed opt
 
 #### Remove an account or replace enrollment
 
-When you remove a remote account, settle its runs first, then run `legion account remove <id>`. Its folder stays on the worker. If the worker refuses removal, Legion keeps the host record. If the connection fails, Legion can remove the host record and ask you to remove the account on the worker yourself. To rename a remote account, remove it and add it with the desired ID.
+When you remove a remote account, settle its runs first, then run `legion account remove <id>`. Its folder stays on the worker. If the worker refuses removal, Legion keeps the host record. If the connection fails or the host key is not trusted, Legion keeps the host record so a repeat can finish the removal once the worker answers. For a worker that is lost for good, `legion account remove <id> --forget` drops the host record and leaves the account set up on the worker. To rename a remote account, remove it and add it with the desired ID.
 
 After removing the accounts, run `legion remote remove build-box` to forget the enrollment on this machine. This leaves the worker files and identity in place. Before adding that login again, even from this machine with the same alias, delete `~/.legion/run/remote/identity` on the worker once no Legion host or alias is using it. If an alias reaches a different machine or login, settle its runs and replace the enrollment. Host setup and update skip remote accounts.
 

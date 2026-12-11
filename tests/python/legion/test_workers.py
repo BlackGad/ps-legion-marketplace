@@ -1280,10 +1280,22 @@ def test_remove_holds_the_writer_lock_during_the_bounded_call(home: Path, monkey
 
 
 @pytest.mark.parametrize("failure", ["cannot connect", "host key not trusted", "ssh failed"])
-def test_removing_a_remote_account_on_an_unreachable_worker_keeps_the_worker_side(home: Path, transport: Transport, failure: Failure) -> None:
+def test_removing_a_remote_account_on_an_unreachable_worker_keeps_the_host_record(home: Path, transport: Transport, failure: Failure) -> None:
     record(home, account_ids=["claude-remote"])
     transport.reply(account_remove=Reply(255, b"", failure))
-    assert _remove.remove(home, "claude-remote") == ["account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."]
+    with pytest.raises(_accounts.AccountError, match="Account claude-remote is kept here; run this again when the worker answers, or add --forget"):
+        _remove.remove(home, "claude-remote")
+    assert [agent.id for agent in stored(home).agents] == ["claude-remote"]
+    transport.reply(account_remove=Reply(0, b"removed", None))
+    assert _remove.remove(home, "claude-remote") == ["Config folder kept on worker build-box."]
+    assert stored(home).agents == []
+
+
+def test_forgetting_an_account_on_a_lost_worker_drops_only_the_host_record(home: Path, transport: Transport) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(account_remove=Reply(255, b"", "cannot connect"))
+    line = "account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."
+    assert _remove.remove(home, "claude-remote", forget=True) == [line]
     assert stored(home).agents == []
 
 
