@@ -60,6 +60,7 @@ pytestmark = pytest.mark.integration
 SESSION = "13131313-1313-1313-1313-131313131313"
 BRIEF_TEXT = "private brief contents — test sentinel"
 TASK = "Task 5 · Dispatch"
+INTENT = "The dashboard needs a run summary. Record the reason for each dispatch."
 # Starting a container member runs Git and two detached Python processes.
 MEMBER_START_TIMEOUT = 75
 
@@ -120,6 +121,7 @@ class DispatchBench:
             "brief": str(root / ".legion/temp/brief-é.md"),
             "report": str(root / f".legion/temp/{id}.md"),
             "task": TASK,
+            "intent": INTENT,
             **options,
         }
 
@@ -351,6 +353,20 @@ def test_mcp_dispatch_refuses_a_codex_call_without_thread_metadata(dispatch: Dis
 @pytest.mark.parametrize("arguments", [{"expected_minutes": 0}, {"attachments": '["/input.txt"]'}, {"attachments": [{"path": "/input.txt"}]}])
 def test_mcp_schema_refusal_creates_no_journal(dispatch: DispatchBench, arguments: dict[str, object]) -> None:
     dispatch.refuse("invalid", "Input validation error", **arguments)
+    assert not _home.dispatch_journal(dispatch.home).exists()
+
+
+@pytest.mark.parametrize("mode", ["build", "review"])
+def test_mcp_dispatch_requires_a_short_single_line_intent(dispatch: DispatchBench, mode: str) -> None:
+    arguments = dispatch.arguments("invalid", mode=mode)
+    del arguments["intent"]
+    with dispatch.connect() as connection:
+        send_dispatch(connection, arguments, 3)
+        result = connection.receive(3)["result"]
+        assert result["isError"]
+        assert "intent" in result["content"][0]["text"]
+        for invalid in ["", "x" * 201, "First line.\nSecond line.", "First line.\rSecond line."]:
+            dispatch.refuse("invalid", "Input validation error", mode=mode, intent=invalid, connection=connection)
     assert not _home.dispatch_journal(dispatch.home).exists()
 
 
@@ -608,11 +624,13 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
         assert BRIEF_TEXT not in request + launch
         assert "test sentinel" not in request + launch
         metadata = json.loads(request)
+        assert INTENT not in launch
         assert metadata == {
             "repo": str(dispatch.repo),
             "worktree": str(dispatch.worktree),
             "brief": str(dispatch.temp / "brief-é.md"),
             "task": TASK,
+            "intent": INTENT,
             "report": receipt["report"],
             "stdout": receipt["stdout"],
             "log": receipt["log"],
@@ -637,6 +655,7 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         "import json, os, sys\n"
         "from pathlib import Path\n"
         'request = json.loads(sys.stdin.buffer.read().decode("utf-8"))\n'
+        'assert "intent" not in request, "planner received the dispatch intent"\n'
         'if sys.flags.utf8_mode != 1: raise SystemExit("planner Python must use UTF-8 mode")\n'
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'
         'if not Path(".legion/temp/brief-é.md").is_file(): raise SystemExit("planner ran outside the host worktree")\n'
@@ -661,6 +680,7 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     with dispatch.connect() as connection:
         assert dispatch.start("same", connection=connection)["skip"]
         dispatch.refuse("same", "exists with other inputs", model="other", connection=connection)
+        dispatch.refuse("same", "exists with other inputs", intent="Review the existing dashboard output.", connection=connection)
         _home.settings_path(dispatch.home).unlink()
         dispatch.refuse("same", "No legion settings yet", connection=connection)
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1

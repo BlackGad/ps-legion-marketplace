@@ -217,7 +217,7 @@ Run `legion status`. It reads local plugin versions from disk without launching 
 
 - **`accounts` and `outlanders`.** A remote row includes the worker, for example `claude-remote  claude  worker build-box`. The separate outlanders heading appears when a stock command is available.
 - **Guardians and channels.** Status lists valid Guardians, where each awake Guardian is registered, and this repository's assignment (`none` if missing). JSON and MCP include `outlanders`, `guardians` and `repository.guardian`. JSON flags settings with account-bound channel rows as `outdated`.
-- **Repository and work.** Status includes knowledge, strategy, active dispatches and finished runs still open. Dispatch rows show ID, task title, account, mode, state, start time and report path. With no open runs, text omits the section and JSON returns `dispatches: []`. In JSON, `recent_dispatches` lists up to 20 closed runs for this repository that ended in the last 24 hours. It shows the same fields plus the UTC end time (`ended`), newest first.
+- **Repository and work.** Status includes knowledge, strategy, active dispatches and finished runs still open. Dispatch rows show ID, task title, account, mode, state, start time and report path. With no open runs, text omits the section and JSON returns `dispatches: []`. JSON dispatch rows also show `intent`, with `null` for older runs. In JSON, `recent_dispatches` lists up to 20 closed runs for this repository that ended in the last 24 hours. It shows the same fields plus the UTC end time (`ended`), newest first.
 
 Before setup, outside an orchestrated repository with no stock CLI on PATH, status prints
 
@@ -325,7 +325,7 @@ The [launcher guide](../plugins/legion/skills/legion-personalisation/references/
 
 ##### Submit or recover a request
 
-1. Hold the repository lease and call MCP `dispatch` with one `request` naming the account, repository, worktree, instruction and report paths, and a dispatch ID. Codex supplies its thread ID in the MCP metadata.
+1. Hold the repository lease and call MCP `dispatch` with one `request` naming the account, repository, worktree, instruction and report paths, a dispatch ID, and an `intent`. Write one or two plain sentences on why the run is needed and what it changes, using 1–200 characters on one line. Legion keeps the intent for status and gives the member the brief. Codex supplies its thread ID in the MCP metadata.
 2. Read the receipt for the runner PID (when available), evidence paths and repository runs that need a wait or collection. A failed attention check reports its error. A refused dispatch returns the reason.
 3. The runner continues after MCP stdin closes. After cancellation or disconnection, repeat the same ID and inputs to recover the receipt. If the earlier record has no worker, settle any outstanding result with `legion collect <id>` and use a fresh dispatch ID for a repeat or resume.
 

@@ -46,6 +46,7 @@ from legion.services.dispatch import (
 from legion.core._lifetime import administrator
 
 ID = "task-1"
+INTENT = "Verify dispatch through a remote worker."
 WORKER = "build-box"
 ACCOUNT = "claude-a"
 IDENTITY = "a" * 32
@@ -445,6 +446,7 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
     bench.workers.mark("drop-reply-discard")
     request = Request(
         id=ID,
+        intent=INTENT,
         account=ACCOUNT,
         mode="build",
         brief=output / "brief.md",
@@ -521,6 +523,7 @@ def test_wait_returns_the_remote_claude_response_when_no_report_was_written(benc
     attachment.write_text("attachment contents", encoding="utf-8")
     request = Request(
         id=ID,
+        intent=INTENT,
         account=ACCOUNT,
         mode="build",
         brief=output / "brief.md",
@@ -551,7 +554,7 @@ def test_admission_refuses_an_existing_remote_stream_tail(bench: Bench, suffix: 
     output = worktree / ".legion/temp"
     tail = output / f"report.md{suffix}"
     tail.write_bytes(b"existing evidence")
-    request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree)
+    request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
     with pytest.raises(DispatchError, match="output exists") as refused:
         start(bench.home, request, codex_thread=SESSION)
     assert str(tail) in str(refused.value)
@@ -616,6 +619,7 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
     attachment.write_text("attachment contents", encoding="utf-8")
     request = Request(
         id=ID,
+        intent=INTENT,
         repo=bench.home / "repo",
         worktree=worktree,
         brief=temp / "brief.md",
