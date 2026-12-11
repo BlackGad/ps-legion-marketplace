@@ -52,7 +52,7 @@ from legion.services.runs._entry import (
     supervise,
 )
 from legion.services.runs._named_run import Launch, MemberCommand
-from legion.services.workers import UNENROLLED
+from legion.services.workers import ADMIN_REFUSAL, UNENROLLED
 from legion.services.workers._worker_apply import installed_track
 
 _OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
@@ -288,7 +288,7 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
             raise RemoteRefusalError("invalid worker verb or operands")
         operands = dict(zip(fields[1:], argv[2:], strict=True))
         if _lifetime.administrator():
-            raise RemoteRefusalError("Legion does not run as an administrator on a worker; use a dedicated login.")
+            raise RemoteRefusalError(ADMIN_REFUSAL)
         if sys.platform not in _OS:
             raise RemoteRefusalError("this worker operating system is not supported")
         home = _home.full_path(_home.legion_home(home))
