@@ -9,14 +9,17 @@ from conftest import REPO, Fence
 
 REMOTE_SCRIPT = REPO / "remote.ps1"
 DECISIONS = Path(__file__).with_name("remote_script_harness.ps1")
-WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 is only available on Windows")
+WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows")
 
 
 def run_powershell(runtime: str, fence: Fence, *args: str) -> str:
+    env = {**os.environ, "REMOTE_SCRIPT": str(REMOTE_SCRIPT), "PSModuleAnalysisCachePath": str(fence.home / "module-cache")}
+    if Path(runtime).name.lower() == "powershell.exe":
+        env["PSModulePath"] = str(Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/Modules")
     done = subprocess.run(
         [runtime, "-NoProfile", "-NonInteractive", *args],
         cwd=fence.home,
-        env={**os.environ, "REMOTE_SCRIPT": str(REMOTE_SCRIPT), "PSModuleAnalysisCachePath": str(fence.home / "module-cache")},
+        env=env,
         capture_output=True,
         text=True,
         timeout=30,
@@ -42,7 +45,19 @@ def test_remote_script_parses(runtime: str, fence: Fence) -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("scenario", ["key", "authorized_keys", "profile", "firewall", "openssh", "uninstall"])
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows administrator detection")
+def test_remote_refusal_returns_to_the_calling_shell(runtime: str, fence: Fence) -> None:
+    command = "& ([scriptblock]::Create((Get-Content -LiteralPath $env:REMOTE_SCRIPT -Raw))) -Install -Uninstall; if ($LASTEXITCODE -ne 1) { throw 'Expected a failure status.' }; 'shell still open'"
+    lines = run_powershell(runtime, fence, "-Command", command).splitlines()
+    assert any(line.startswith("REMOTE setup failed.") for line in lines)
+    assert lines[-1] == "shell still open"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "scenario",
+    ["key", "authorized_keys", "profile", "user", "firewall", "openssh", "uninstall", pytest.param("key_permissions", marks=WINDOWS_ONLY)],
+)
 def test_remote_decisions(scenario: str, runtime: str, fence: Fence) -> None:
     output = run_powershell(runtime, fence, "-File", str(DECISIONS), scenario)
     assert output.splitlines()[-1] == "decisions passed"

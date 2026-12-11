@@ -10,7 +10,7 @@
    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1)))
    ```
 
-2. Choose **Install** and enter a dedicated worker user name, or press Enter for `legion`. When the script says **Type the password for legion**, type the worker user's password at the prompt. PowerShell masks it as you type. Windows password policy applies, and the password must exclude the worker user name. The script creates the Windows profile, installs and starts OpenSSH Server, and checks the firewall before asking you to paste HOST's public key. The optional feature download can take several minutes. If the script uses winget, winget may ask once to accept the Microsoft Store source terms.
+2. Choose **Install** and enter a dedicated worker user name, or press Enter for `legion`. Setup marks new accounts with the description `Legion worker`. If your chosen name belongs to another kind of account, choose a different name. When the script says **Type the password for legion**, type the worker user's password at the prompt. PowerShell masks it as you type. Windows password policy applies, and the password must exclude the worker user name. The script creates the Windows profile, installs and starts OpenSSH Server, and reports the active network category after checking the firewall. The optional feature download can take several minutes.
 
 3. On HOST, use an existing SSH key or create one. For a new key, press Enter to accept the default path and leave the passphrase empty so Legion can sign in unattended. Keep the private key on HOST.
 
@@ -55,13 +55,13 @@
    ssh build-box
    ```
 
-7. On HOST, add the Codex account. Review the plan and approve it. Legion uses the standard Windows user to prepare the worker and prints the account ID.
+7. On HOST, add the account using `claude` or `codex` in place of `<tool>`. Review the plan and approve it. Legion uses the standard Windows user to prepare the worker and prints the account ID.
 
    ```sh
-   legion account add codex --remote build-box
+   legion account add <tool> --remote build-box
    ```
 
-8. On HOST, sign in with the ID Legion printed. This signs Codex in on REMOTE.
+8. On HOST, sign in with the ID Legion printed. This signs the account in on REMOTE.
 
    ```sh
    legion account signin <id>
@@ -85,7 +85,7 @@ To skip the Install or Uninstall menu and the user name prompt on REMOTE, pass t
    legion remote remove build-box
    ```
 
-2. On REMOTE, sign out the worker user and stop its sessions. Open PowerShell as administrator, run the command below and confirm the removal after checking the user and profile path it shows. Uninstall removes the worker's Windows profile, including its files, and then the local user. To use the menu, run the setup command from step 1 above and choose **Uninstall**.
+2. On REMOTE, sign out the worker user and stop its sessions. Open PowerShell as administrator, run the command below and confirm the removal after checking the user and profile path it shows. Uninstall removes the Windows profile, including its files, and then the local user. It accepts only standard local accounts with the `Legion worker` description. To use the menu, run the setup command from step 1 above and choose **Uninstall**.
 
    ```powershell
    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1))) -Uninstall -UserName legion
@@ -120,9 +120,10 @@ To skip the Install or Uninstall menu and the user name prompt on REMOTE, pass t
   ```
 
   ```powershell
-  winget install --id Microsoft.OpenSSH.Preview -e
+  winget install --id Microsoft.OpenSSH.Preview -e --source winget
   ```
 
 - **Someone made the profile folder by hand.** Move any files you need out of the folder named by setup, then remove that folder. Rerun setup so Windows can create and register the profile before the script writes the key.
+- **SSH times out and REMOTE reports a Public network.** If it is the trusted network that connects HOST and REMOTE, run the command setup prints to change that connection to Private. Rerun setup on REMOTE, then try SSH again from HOST.
 - **SSH asks for a password.** Check that HOST uses the private key matching the public key you pasted. On REMOTE, check that `authorized_keys` is in the worker user's actual profile and that only the worker user, SYSTEM and Administrators have access. Rerun setup on REMOTE to fix the file permissions.
 - **A preparation step failed.** Rerun the same command on the machine where it failed. REMOTE setup and Legion's account preparation check for work that is already complete.

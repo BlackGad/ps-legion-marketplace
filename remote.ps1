@@ -6,6 +6,7 @@ param(
 )
 
 # The REMOTE administrator runs this in Windows PowerShell 5.1 or PowerShell 7.
+$remoteWorkerDescription = 'Legion worker'
 
 function Test-RemoteAdministrator {
     $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -29,25 +30,38 @@ function Get-RemoteProfile {
 }
 
 function Assert-RemoteProfileFolder {
-    param([string]$Path, $Profile)
-    if (-not $Profile -and (Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue)) {
+    param([string]$Path, $WorkerProfile)
+    if (-not $WorkerProfile -and (Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue)) {
         throw "Windows has no profile at $Path. Remove the folder after saving any files you need, then run setup again."
+    }
+}
+
+function Assert-RemoteWorkerUser {
+    param($User)
+    if ([int](([string]$User.SID -split '-')[-1]) -lt 1000) {
+        throw 'Choose the worker user. Windows built-in users cannot be used here.'
+    }
+    if ($User.Description -cne $remoteWorkerDescription) {
+        throw "The local user $($User.Name) lacks the Legion worker description. Choose a different user name for setup or use the name of an existing Legion worker."
+    }
+    # The Administrators SID works on Windows in any display language.
+    $administrators = Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop
+    if ($User.SID -in $administrators.SID) {
+        throw "The local user $($User.Name) belongs to Administrators. Choose a standard Legion worker user."
     }
 }
 
 function Initialize-RemoteUser {
     param([string]$Name)
     $user = Get-LocalUser -Name $Name -ErrorAction SilentlyContinue
-    $profile = $null
+    $workerProfile = $null
     if ($user) {
-        $profile = Get-RemoteProfile $user
-        $administrators = Get-LocalGroupMember -SID 'S-1-5-32-544'
-        if ($user.SID -in $administrators.SID -or -not $user.Enabled) {
-            throw "Choose an enabled standard local user. $Name is disabled or belongs to Administrators."
-        }
+        Assert-RemoteWorkerUser $user
+        if (-not $user.Enabled) { throw "The Legion worker $Name is disabled. Enable it or choose a different user name for setup." }
+        $workerProfile = Get-RemoteProfile $user
     }
     $profilesDirectory = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList').ProfilesDirectory
-    Assert-RemoteProfileFolder (Join-Path ([Environment]::ExpandEnvironmentVariables($profilesDirectory)) $Name) $profile
+    Assert-RemoteProfileFolder (Join-Path ([Environment]::ExpandEnvironmentVariables($profilesDirectory)) $Name) $workerProfile
 
     $password = $null
     if ($user) {
@@ -64,7 +78,7 @@ function Initialize-RemoteUser {
             $password = Read-Host "Type the password for $Name" -AsSecureString
             Write-Host "Creating the local user $Name."
             try {
-                $user = New-LocalUser -Name $Name -Password $password -PasswordNeverExpires -ErrorAction Stop
+                $user = New-LocalUser -Name $Name -Password $password -PasswordNeverExpires -Description $remoteWorkerDescription -ErrorAction Stop
             } catch {
                 if ($_.CategoryInfo.Reason -ne 'InvalidPasswordException') { throw }
                 Write-Host 'Windows rejected the password. Run net accounts to see the password policy, then try again.'
@@ -81,7 +95,7 @@ function Initialize-RemoteUser {
         Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
     }
 
-    if ($profile) {
+    if ($workerProfile) {
         Write-Host 'skip: Windows user profile (already done)'
     } else {
         if (-not $password) { $password = Read-Host "Type the password for $Name" -AsSecureString }
@@ -89,12 +103,12 @@ function Initialize-RemoteUser {
         Write-Host "Creating the Windows profile for $Name."
         Start-Process (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/c exit' -Credential $credential `
             -LoadUserProfile -WorkingDirectory $env:SystemRoot -Wait
-        $profile = Get-RemoteProfile $user
+        $workerProfile = Get-RemoteProfile $user
     }
-    if (-not $profile.LocalPath -or -not (Test-Path -LiteralPath $profile.LocalPath -PathType Container)) {
+    if (-not $workerProfile.LocalPath -or -not (Test-Path -LiteralPath $workerProfile.LocalPath -PathType Container)) {
         throw "Windows did not report a profile folder for $Name. Check the password and run setup again."
     }
-    return @{ User = $user; Path = $profile.LocalPath }
+    return @{ User = $user; Path = $workerProfile.LocalPath }
 }
 
 function Install-RemoteOpenSsh {
@@ -103,6 +117,7 @@ function Install-RemoteOpenSsh {
         return
     }
     $capability = 'OpenSSH.Server~~~~0.0.1.0'
+    $capabilityResult = $null
     Write-Host 'Checking the Windows OpenSSH Server optional feature.'
     try {
         $feature = Get-WindowsCapability -Online -Name $capability -ErrorAction Stop
@@ -110,8 +125,8 @@ function Install-RemoteOpenSsh {
             Write-Host 'Windows reports an OpenSSH download size of zero.'
         } else {
             Write-Host 'Installing the Windows OpenSSH Server optional feature. This can take several minutes.'
-            $result = Add-WindowsCapability -Online -Name $capability -ErrorAction Stop
-            if ($null -ne $result.DownloadSize -and $result.DownloadSize -eq 0) {
+            $capabilityResult = Add-WindowsCapability -Online -Name $capability -ErrorAction Stop
+            if ($null -ne $capabilityResult.DownloadSize -and $capabilityResult.DownloadSize -eq 0) {
                 Write-Host 'Windows reports an OpenSSH download size of zero.'
             }
         }
@@ -119,27 +134,25 @@ function Install-RemoteOpenSsh {
         Write-Host "The OpenSSH optional feature failed. $($_.Exception.Message)"
     }
     if (Get-Service -Name sshd -ErrorAction SilentlyContinue) { return }
-    if ($result.RestartNeeded) { throw 'Restart REMOTE to finish installing OpenSSH Server, then run setup again.' }
+    if ($capabilityResult.RestartNeeded) { throw 'Restart REMOTE to finish installing OpenSSH Server, then run setup again.' }
 
     $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
     if (-not $winget) { throw 'OpenSSH Server is unavailable. Make winget available, then run setup again.' }
-    Write-Host 'Installing OpenSSH Server with winget. Winget may ask once to accept the Microsoft Store source terms.'
-    & $winget.Source install --id Microsoft.OpenSSH.Preview -e | Out-Host
+    Write-Host 'Installing OpenSSH Server from the winget source.'
+    & $winget.Source install --id Microsoft.OpenSSH.Preview -e --source winget | Out-Host
     if ($LASTEXITCODE -ne 0 -or -not (Get-Service -Name sshd -ErrorAction SilentlyContinue)) {
         throw 'Winget did not install the sshd service. Check the winget output and run setup again.'
     }
 }
 
-function Test-RemoteSshFirewall {
-    $rules = Get-NetFirewallRule -PolicyStore ActiveStore | Where-Object {
+function Get-RemoteSshFirewallProfiles {
+    $ports = Get-NetFirewallPortFilter -PolicyStore ActiveStore | Where-Object {
+        $_.Protocol -in @('TCP', '6') -and $_.LocalPort -contains '22'
+    }
+    if (-not $ports) { return }
+    $ports | Get-NetFirewallRule | Where-Object {
         $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow'
-    }
-    if (-not $rules) { return $false }
-    $ports = $rules | Get-NetFirewallPortFilter
-    foreach ($port in $ports) {
-        if ($port.Protocol -in @('TCP', '6') -and $port.LocalPort -contains '22') { return $true }
-    }
-    return $false
+    } | ForEach-Object { ([string]$_.Profile) -split '\s*,\s*' }
 }
 
 function Enable-RemoteSsh {
@@ -156,12 +169,32 @@ function Enable-RemoteSsh {
         Write-Host 'Setting sshd to start automatically.'
         Set-Service -Name sshd -StartupType Automatic
     }
-    if (Test-RemoteSshFirewall) {
-        Write-Host 'skip: inbound firewall rule for TCP 22 (already done)'
-    } else {
+    Write-Host 'Checking the firewall for inbound TCP 22 rules.'
+    $connections = @(Get-NetConnectionProfile)
+    $activeProfiles = @(foreach ($connection in $connections) {
+        if ($connection.NetworkCategory -eq 'DomainAuthenticated') { 'Domain' }
+        else { [string]$connection.NetworkCategory }
+    })
+    $allowedProfiles = @(Get-RemoteSshFirewallProfiles)
+    $missingProfiles = @($activeProfiles | Where-Object { $_ -notin $allowedProfiles -and 'Any' -notin $allowedProfiles })
+    if ($activeProfiles.Count -and -not $missingProfiles.Count) {
+        Write-Host 'skip: inbound firewall rule for TCP 22 on active profiles (already done)'
+    } elseif ('Private' -notin $allowedProfiles -and 'Any' -notin $allowedProfiles) {
         Write-Host 'Allowing inbound TCP 22 on Private networks.'
         New-NetFirewallRule -DisplayName 'Legion OpenSSH Server (sshd)' -Enabled True -Direction Inbound `
             -Protocol TCP -LocalPort 22 -Action Allow -Profile Private | Out-Null
+    }
+    if (-not $connections.Count) { Write-Host 'REMOTE has no active network connection.' }
+    foreach ($connection in $connections) {
+        Write-Host "Active REMOTE network $($connection.InterfaceAlias) is $($connection.NetworkCategory)."
+        if ($connection.NetworkCategory -eq 'Public') {
+            Write-Host 'If this is the trusted network that connects HOST and REMOTE, set it to Private on REMOTE.'
+            Write-Host "  Set-NetConnectionProfile -InterfaceIndex $($connection.InterfaceIndex) -NetworkCategory Private"
+            Write-Host 'Run setup again after changing the network category to check the firewall.'
+        }
+    }
+    if ('Domain' -in $missingProfiles) {
+        Write-Host 'Ask the REMOTE network administrator to allow inbound SSH on the Domain profile if HOST uses that connection.'
     }
 }
 
@@ -254,8 +287,8 @@ function Show-RemoteHostSteps {
     Write-Host 'Set IdentityFile to the matching private key on HOST if you used a different key.'
     Write-Host 'On HOST, connect and compare the fingerprint above before accepting it.'
     Write-Host '  ssh build-box'
-    Write-Host 'After SSH works without a password prompt, run this on HOST.'
-    Write-Host '  legion account add codex --remote build-box'
+    Write-Host 'After SSH works without a password prompt, run this on HOST with claude or codex in place of <tool>.'
+    Write-Host '  legion account add <tool> --remote build-box'
     Write-Host 'Keep REMOTE awake while it is plugged in so HOST can reach it.'
 }
 
@@ -263,11 +296,11 @@ function Get-RemoteUninstallPlan {
     param([string]$Name)
     $user = Get-LocalUser -Name $Name -ErrorAction SilentlyContinue
     if (-not $user) { return }
-    if ([int](([string]$user.SID -split '-')[-1]) -lt 1000) { throw 'Choose the worker user. Windows built-in users cannot be removed here.' }
-    $profile = Get-RemoteProfile $user
-    if ($profile.Special) { throw 'Choose the worker user. Windows system profiles cannot be removed here.' }
-    if ($profile.Loaded) { throw "Sign out $Name and stop its sessions on REMOTE before running uninstall again." }
-    return @{ User = $user; Profile = $profile }
+    Assert-RemoteWorkerUser $user
+    $workerProfile = Get-RemoteProfile $user
+    if ($workerProfile.Special) { throw 'Choose the worker user. Windows system profiles cannot be removed here.' }
+    if ($workerProfile.Loaded) { throw "Sign out $Name and stop its sessions on REMOTE before running uninstall again." }
+    return @{ User = $user; Profile = $workerProfile }
 }
 
 function Remove-RemoteWorker {
@@ -334,8 +367,10 @@ if (-not $NoRun) {
     try {
         $result = Invoke-RemoteSetup -Install:$Install -Uninstall:$Uninstall -Name $UserName
         Write-Host $result
+        $global:LASTEXITCODE = 0
     } catch {
         Write-Host "REMOTE setup failed. $($_.Exception.Message)"
-        exit 1
+        $global:LASTEXITCODE = 1
+        return
     }
 }
