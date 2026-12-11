@@ -354,14 +354,16 @@ def status(context: click.Context, as_json: bool) -> None:
     ),
 )
 @click.option("--id", "accounts", multiple=True, help="Account to check. Repeat to select several.")
+@click.option("--details", is_flag=True, help="Show all windows and resets in the detailed text table.")
 @click.option("--json", "as_json", is_flag=True, help="Print typed limits as JSON; requires explicit --id values.")
 @click.pass_context
-def limits(context: click.Context, accounts: tuple[str, ...], as_json: bool) -> None:
+def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool) -> None:
     from pydantic import TypeAdapter
 
     from legion.services.limits.limit_probes import LimitsError
     from legion.services.limits import (
         AccountLimits,
+        bars_lines,
         configured_accounts,
         limits as limits_report,
         report_lines,
@@ -385,7 +387,7 @@ def limits(context: click.Context, accounts: tuple[str, ...], as_json: bool) -> 
     if as_json:
         click.echo(TypeAdapter(list[AccountLimits]).dump_json(reports).decode("utf-8"))
         return
-    for line in report_lines(reports):
+    for line in report_lines(reports) if details else bars_lines(reports):
         click.echo(line)
 
 

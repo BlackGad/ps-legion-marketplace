@@ -26,6 +26,7 @@ from legion.core._validate import read_text
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.limits import _pool
+from legion.services.limits._bars import bars_lines
 from legion.services.limits._binding import matches_account_binding
 from legion.services.limits._models import (
     CheckFailure,
@@ -49,6 +50,7 @@ from legion.services.limits.limit_probes import (
 __all__ = [
     "AccountLimits",
     "account_limits",
+    "bars_lines",
     "check_account",
     "configured_accounts",
     "limit_reached_line",
