@@ -14,6 +14,9 @@ For an owner's limits request, infer the account scope from the request, the ros
 
 Use `legion limits --details` for individual windows, reset times, plans and paid amounts. The table rounds resets to the nearest minute in UTC, including the `out until` time for an account-wide block. A dash in Status means the window has no additional message. For structured results, pass an explicit nonempty `accounts` list to the MCP `limits` tool. Use each account's own current reading when routing. A successful check with subscription identity learns its pool. A null `pool` means the subscription is unknown.
 
+`pool` lists accounts that may share one subscription quota. Report matching windows once for the pool and add up `Running` across its accounts. Use each account's current windows when routing. A null `pool` means the subscription is unknown. A successful check with subscription identity learns its pool.
+Include the plan once per pool when `plan` is available.
+
 Status and takeover omit quota. Use a live check whenever current capacity matters and report a failed check as unknown with its reason. If every window has unknown capacity, report capacity as unknown. [Account limits guide](../../../../../docs/reference.md#account-limits) · [JSON and MCP fields](../../../../../AI.md#cli)
 
 ## Overseer account warnings
