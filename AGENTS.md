@@ -60,7 +60,7 @@ Python uses uv only (Python >=3.12.4). The root `pyproject.toml` holds the tool 
 uv run --no-project python tools/check.py
 ```
 
-Run the process tests marked `integration` from the repository root with the same project environment. Set `LEGION_TEST_PWSH` to the absolute path to `pwsh`. On Windows the process tests also parse `install.ps1` and `remote.ps1` with Windows PowerShell 5.1.
+Run the process tests marked `integration` from the repository root with the same project environment. Set `LEGION_TEST_PWSH` to the absolute path to `pwsh`; without it the PowerShell 7 cases skip. On Windows the process tests also parse `install.ps1` and `remote.ps1` with Windows PowerShell 5.1.
 
 ```powershell
 uv run --project plugins/legion --frozen --extra mcp --group dev pytest -m integration
@@ -69,6 +69,8 @@ uv run --project plugins/legion --frozen --extra mcp --group dev pytest -m integ
 Parallel worktrees each need their own `UV_PROJECT_ENVIRONMENT` (for example `.legion/temp/python/env-<lane>`): a shared environment's editable install can point at another worktree.
 
 Pytest uses `.legion/temp/pt` in each checkout, keeping test paths short and parallel worktrees separate.
+
+PowerShell 7 is optional locally: without `pwsh` the gate prints one line and skips those cases (the `install.ps1` bootstrap tests still run under Windows PowerShell 5.1). CI (`CI` is set) fails instead of skipping, and runs both PowerShells.
 
 The gate defaults `UV_PROJECT_ENVIRONMENT` to an absolute path under `.legion/temp/python/` outside the plugin cache and `LEGION_TEST_PWSH` to the absolute pwsh path. To override them, use absolute paths such as `(Join-Path $PWD '.legion/temp/python/env')` and `(Get-Command pwsh).Source`.
 

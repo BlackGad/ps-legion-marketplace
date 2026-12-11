@@ -142,7 +142,9 @@ Public methods and lessons are written under `docs/knowledge-sources/legion-base
 
 ### Install and update
 
-The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legion install`, `update` or `uninstall`. Legion installs the plugin into each CLI through that CLI's own plugin commands, and installs the `legion` command as a uv tool pinned to the plugin's lockfile.
+The lifecycle reads plugin state from JSON using each tool's listing declaration. A plugin list command can use `{marketplace}` from the plugin ID. Codex returns installed plugins for that marketplace under `installed`. Claude and Copilot return arrays, and Copilot reports the name and marketplace in separate fields.
+
+The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legion install`, `update` or `uninstall`; everything else is Python. Legion installs the plugin into each CLI through that CLI's own plugin commands, and installs the `legion` command as a uv tool pinned to the plugin's lockfile.
 
 `install.ps1` is Legion's only PowerShell runtime script. The REMOTE administrator runs `remote.ps1` on Windows or `remote.sh` on Linux separately to set up the worker login and SSH access.
 
