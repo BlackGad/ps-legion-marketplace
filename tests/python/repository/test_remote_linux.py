@@ -12,7 +12,7 @@ if sys.platform != "win32":
     import pty
 
 SH = shutil.which("sh")
-pytestmark = [pytest.mark.integration, pytest.mark.skipif(SH is None or sys.platform == "win32", reason="requires a POSIX shell and terminal")]
+pytestmark = [pytest.mark.integration, pytest.mark.skipif(SH is None or sys.platform != "linux", reason="remote.sh targets Linux")]
 
 # SSH public wire format with synthetic key bytes. No private key is used.
 KEY_BLOB = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(32)).decode("ascii")
