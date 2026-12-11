@@ -185,7 +185,9 @@ def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: li
     if probe.system != "windows" and probe.git_version is None:
         raise WorkerError(_setup.NO_GIT.format(w=alias))
     workers = settings.workers or ()
-    before = _setup.deploy_hello(alias, probe.system, recorded=record is not None, unknown_identity_hint=_setup.free_login_hint(workers))
+    before = _setup.Hello()
+    if probe.launcher_present is not False:
+        before = _setup.deploy_hello(alias, probe.system, recorded=record is not None, unknown_identity_hint=_setup.free_login_hint(workers))
     if before.protocol is not None and before.protocol > int(_setup.PROTOCOL):
         raise WorkerError(f"worker {alias} speaks exchange protocol {before.protocol}; update Legion on this machine first, then run this again.")
     if before.protocol is not None:
