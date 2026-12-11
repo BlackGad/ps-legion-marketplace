@@ -14,7 +14,7 @@ from legion.services import workers
 from legion.services.dispatch import _exchange
 from legion.services.dispatch._exchange import CollectError
 from legion.services.limits.limit_probes import Measurement, ProbeError, probe_stdio
-from legion.services.workers._setup import _refusal
+from legion.services.workers._setup import refusal
 from legion.services.workers import _ssh
 
 _PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
@@ -72,7 +72,7 @@ class RemoteRun:
         if reply.failure:
             raise self._unreachable()
         if reply.code:
-            raise CollectError(str(_refusal(self.worker, reply.out)))
+            raise CollectError(str(refusal(self.worker, reply.out)))
         return reply.out
 
     def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
@@ -107,7 +107,7 @@ class RemoteRun:
             raise self._unreachable()
         if code:
             destination.seek(0)
-            raise CollectError(str(_refusal(self.worker, destination.read(512))))
+            raise CollectError(str(refusal(self.worker, destination.read(512))))
 
     def stop(self) -> Literal["sealed", "unknown"]:
         reply = self._call("stop", timeout=45).rstrip(b"\r\n")

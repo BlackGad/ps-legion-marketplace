@@ -1556,9 +1556,10 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         ("down", "cannot connect over ssh; check Host build-box in your SSH config"),
         ("missing", "run legion remote deploy build-box"),
         ("missing-os", "worker build-box was set up before deploy; run legion remote deploy build-box once."),
-        ("admin", "Legion does not run as an administrator on a worker; use a dedicated login."),
+        ("admin", "the SSH login is an administrator; use a dedicated standard login"),
         ("protocol", f"exchange protocol {EXCHANGE_PROTOCOL} expected, worker speaks {EXCHANGE_PROTOCOL + 1}; update Legion on the side that is older."),
-        ("unsupported", "the worker operating system is not supported"),
+        ("unsupported", "Legion workers on this operating system are not supported yet"),
+        ("unknown", "the worker refused the request."),
         ("identity", "now reaches a different machine or login"),
         ("identity-after-hello", "now reaches a different machine or login"),
         ("root", "invalid hello reply"),
@@ -1582,6 +1583,7 @@ def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench,
         "admin": "Legion does not run as an administrator on a worker; use a dedicated login.",
         "protocol": f"exchange protocol {EXCHANGE_PROTOCOL} expected, worker speaks {EXCHANGE_PROTOCOL + 1}; update Legion on the side that is older.",
         "unsupported": "this worker operating system is not supported",
+        "unknown": "arbitrary worker refusal text",
     }.get(case)
     if case == "identity":
         hello["identity"] = "b" * 32
