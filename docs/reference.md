@@ -582,6 +582,8 @@ flowchart TD
 | Container | `container` (packaged) or `container:<name>` | Local engine, admitted image and dedicated account mount |
 | [SSH worker](#remote-workers) | Worker alias, or `ssh:<alias>` for aliases named `local` or `container` | Enrollment, login identity, stock account and protocol |
 
+Owner placement rules (for example "all Windows testing goes to this worker") are saved with `remember` and win over default routing. Before each dispatch the overseer matches the task's needs (system, GPU, tools) to the account's placement: a container is Linux without a GPU unless its environment says otherwise, and an SSH worker is its recorded system. It probes an unknown capability first and, after a run fails for lack of one, saves that fact for the repository and routes elsewhere.
+
 #### Prepare a container account
 
 1. Put `docker` and `devcontainer` on PATH. Select a local engine via `DOCKER_HOST` or the Docker context, using a Unix socket or named pipe on this machine. Legion uses that endpoint for every call. It supplies its own Dev Container definition and ignores the repository's configuration.

@@ -8,6 +8,10 @@ Status shows `accounts` and `outlanders` separately. Outlanders are the default 
 
 Use `dispatches` in JSON status for this repository's active runs and finished runs awaiting closure. For recent results, `recent_dispatches` lists the last 24 hours of closed runs, up to 20, newest end time first. Start a member with the `dispatch` MCP tool while holding the repository lease. If the call disconnects, repeat it with the same ID and inputs. Collect the result with `legion wait <id>`, then call `dispatch_close` with its ID. [Dispatch inputs and results](../../../../../AI.md#mcp-tools)
 
+## Placement and system
+
+`legion status --json` gives each account's `placement` (`local`, `container` or `ssh`) and, for SSH, the worker alias in `worker`. A local account runs on this machine. A container is Linux. The worker's system (`windows`, `linux` or `macos`) is `workers[].os` in the owner's settings file ([location](../../legion-personalisation/references/fields.md)). Status does not show it, nor does it show GPUs or other hardware. For those, read repository choices and notes for facts saved earlier, or probe ([placement rules](task-loop.md#placement-rules)).
+
 ## Account limits
 
 For an owner's limits request, infer the account scope from the request, the roster and the owner's notes. Honor exclusions and ask only about scope or consent that remains unresolved. Use `legion limits --id <id>` for text or pass an explicit nonempty `accounts` list to the MCP `limits` tool. Report the window, percent left and reset from that check, and include the check time when available. Use the structured rows for paid amounts. `Running` counts live members on the account. A dash in Status means there is no additional message for that window. The text table rounds resets to the nearest minute in UTC, including the `out until` time for an account-wide block.
