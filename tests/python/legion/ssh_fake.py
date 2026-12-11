@@ -19,8 +19,8 @@ if sys.platform == "win32":
 
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 SYSTEM: Literal["windows", "linux", "macos"] = "windows" if sys.platform == "win32" else "macos" if sys.platform == "darwin" else "linux"
-PROGRAMS = {r".local\bin\legion.exe", "~/.local/bin/legion"}
-NATIVE_PROGRAM = r".local\bin\legion.exe" if SYSTEM == "windows" else "~/.local/bin/legion"
+PROGRAMS = {r".local\bin\legion.exe", ".local/bin/legion"}
+NATIVE_PROGRAM = r".local\bin\legion.exe" if SYSTEM == "windows" else ".local/bin/legion"
 FIXED = [
     "BatchMode=yes",
     "StrictHostKeyChecking=yes",

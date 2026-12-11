@@ -406,9 +406,9 @@ def test_deploy_translates_worker_guards(home: Path, transport: Transport, monke
 @pytest.mark.parametrize(
     ("code", "stderr", "system"),
     [
-        (127, b"bash: line 1: /home/lw/.local/bin/legion: No such file or directory", "linux"),
-        (127, b"zsh:1: no such file or directory: /Users/lw/.local/bin/legion", "macos"),
-        (127, b"sh: 1: /home/lw/.local/bin/legion: not found", "linux"),
+        (127, b"bash: line 1: .local/bin/legion: No such file or directory", "linux"),
+        (127, b"zsh:1: no such file or directory: .local/bin/legion", "macos"),
+        (127, b"sh: 1: .local/bin/legion: not found", "linux"),
         (127, b"", "linux"),
         (1, b"'.local\\bin\\legion.exe' is not recognized as an internal or external command", "windows"),
         (1, b"The term '.local\\bin\\legion.exe' is not recognized as the name of a cmdlet", "windows"),
