@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.42.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.41.0...v0.42.0) (2026-12-11)
+
+
+### Features
+
+* **dispatch:** record each run's intent ([#235](https://github.com/BlackGad/ps-legion-marketplace/issues/235)) ([1a9a7f5](https://github.com/BlackGad/ps-legion-marketplace/commit/1a9a7f5458f4858576d37919971fa1fe8da2d852))
+* **status:** list recently closed dispatches ([#232](https://github.com/BlackGad/ps-legion-marketplace/issues/232)) ([191174e](https://github.com/BlackGad/ps-legion-marketplace/commit/191174e7752d4efd1fe7b0e73fe858490041880f))
+* **strategy:** record the milestone stage on the milestone ([#233](https://github.com/BlackGad/ps-legion-marketplace/issues/233)) ([218bb6f](https://github.com/BlackGad/ps-legion-marketplace/commit/218bb6f7a2c52e75e12d343d50dd6424b0480c3b))
+
+
+### Documentation
+
+* add a contribution policy with a sign-off check ([#230](https://github.com/BlackGad/ps-legion-marketplace/issues/230)) ([e328afb](https://github.com/BlackGad/ps-legion-marketplace/commit/e328afb3e40128429e8feb6cd3a4fe700d564681))
+* document legion run for an account's tool ([#236](https://github.com/BlackGad/ps-legion-marketplace/issues/236)) ([c3313b5](https://github.com/BlackGad/ps-legion-marketplace/commit/c3313b5d0f71425093fa73069981191b2a7d8170))
+
 ## [0.41.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.40.0...v0.41.0) (2026-12-10)
 
 
