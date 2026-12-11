@@ -694,6 +694,8 @@ Legion checks effective configuration with `ssh -G` after applying its fixed opt
 - Connection sharing — `ControlMaster`, `ControlPath`.
 - Command or key overrides — `PermitLocalCommand`, `LocalCommand`, `RemoteCommand`, `UpdateHostKeys`.
 
+A first plugin install on the worker can take several minutes, so adding an account waits up to 15 minutes for the worker's answer. If the wait ends first, Legion names the account ID; run the same `legion account add` command with that ID to finish it.
+
 #### Remove an account or replace enrollment
 
 When you remove a remote account, settle its runs first, then run `legion account remove <id>`. Its folder stays on the worker. If the worker refuses removal, Legion keeps the host record. If the connection fails or the host key is not trusted, Legion keeps the host record so a repeat can finish the removal once the worker answers. For a worker that is lost for good, `legion account remove <id> --forget` drops the host record and leaves the account set up on the worker. To rename a remote account, remove it and add it with the desired ID.

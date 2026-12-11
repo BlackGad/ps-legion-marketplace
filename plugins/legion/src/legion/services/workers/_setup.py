@@ -30,6 +30,8 @@ from legion.services.workers._ssh import (
 
 PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
 STEP_SECONDS = 30
+# Account provisioning: the worker allows 180 s per plugin command and one cold install runs several, so the host waits for the whole.
+PROVISION_SECONDS = 900
 TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex"}
 PREPARATION_NOTICES = [
     "Worker preparation requires a standard SSH user. Any installs go into that user's home without elevation.",
@@ -74,9 +76,9 @@ def _refusal(worker: str, output: bytes) -> WorkerError:
     return WorkerError(f"worker {worker}: the worker refused the request.")
 
 
-def ask(worker: str, system: WorkerSystem | None, verb: str, *operands: str, stdin: bytes = b"", step: str | None = None) -> bytes:
+def ask(worker: str, system: WorkerSystem | None, verb: str, *operands: str, stdin: bytes = b"", step: str | None = None, timeout: float = STEP_SECONDS) -> bytes:
     # The reply of a verb that succeeded; every other outcome is one plain line.
-    reply = run(worker, system, verb, PROTOCOL, *operands, stdin=stdin, timeout=STEP_SECONDS)
+    reply = run(worker, system, verb, PROTOCOL, *operands, stdin=stdin, timeout=timeout)
     if reply.failure is not None:
         if reply.failure == "legion not found":
             raise WorkerError(FAILURES[reply.failure].format(w=worker))

@@ -940,6 +940,49 @@ def test_automatic_add_retries_the_chosen_id_after_host_save_fails(home: Path, t
     assert [agent.id for agent in stored(home).agents] == ["claude1"]
 
 
+def test_account_provisioning_waits_for_a_slow_first_plugin_install(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
+    only_on_path(monkeypatch, home / "bin")
+    record(home)
+    transport.reply(hello=hello(IDENTITY))
+    transport.replies["account"] = [account("absent", None)] * 3 + [account("ok")]
+    waits: dict[str, float] = {}
+
+    def run(worker: str, system: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
+        waits[verb] = timeout
+        if verb == "account-add":
+            # The worker answers after the short read deadline but inside the provisioning one.
+            return Reply(0, b"added", None) if timeout > _setup.STEP_SECONDS else Reply(255, b"", "ssh timeout")
+        return transport.run(worker, system, verb, *operands, stdin=stdin, timeout=timeout)
+
+    monkeypatch.setattr(_setup, "run", run)
+    result = CliRunner().invoke(main, ["--home", str(home), "account", "add", "claude", "claude1", "--remote", "build-box", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert waits["account-add"] == _setup.PROVISION_SECONDS
+    assert waits["account"] == _setup.STEP_SECONDS
+    assert [agent.id for agent in stored(home).agents] == ["claude1"]
+
+
+def test_interrupted_account_provisioning_names_the_id_and_the_repeat_finishes_it(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
+    only_on_path(monkeypatch, home / "bin")
+    record(home)
+    transport.reply(hello=hello(IDENTITY), account_add=Reply(255, b"", "ssh timeout"))
+    transport.replies["account"] = [account("absent", None)] * 3 + [account("absent")]
+    args = ["--home", str(home), "account", "add", "claude", "--remote", "build-box", "--yes"]
+    runner = CliRunner()
+    result = runner.invoke(main, args)
+    assert result.exit_code == 1
+    assert "The worker may still be finishing account claude1; run the same command again with account claude1." in " ".join(result.stderr.split())
+    assert result.stderr.splitlines()[-1].endswith("account add claude claude1 --remote build-box")
+    assert stored(home).agents == []
+
+    command = shlex.split(result.stderr.splitlines()[-1].removeprefix("Retry: legion "))
+    transport.reply(account_add=Reply(0, b"added", None))
+    transport.replies["account"] = [account("absent")] * 3 + [account("ok")]
+    retried = runner.invoke(main, [*command, "--yes"])
+    assert retried.exit_code == 0, retried.output
+    assert [agent.id for agent in stored(home).agents] == ["claude1"]
+
+
 def test_add_remote_requires_the_named_accounts_stock_program(home: Path, transport: Transport) -> None:
     record(home)
     transport.reply(hello=hello(IDENTITY), account=CLAUDE_MISSING)
