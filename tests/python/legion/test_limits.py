@@ -171,8 +171,8 @@ def test_bare_text_cli_lists_every_account_in_any_role(bench: Bench, monkeypatch
     monkeypatch.setenv(environment, value)
     assert run(["--home", str(bench.home), "limits"]) == 0
     output = capsys.readouterr().out
-    assert "claude-a" in output
-    assert "copilot-a" in output
+    assert any(line.startswith("🟠 a ") for line in output.splitlines())
+    assert any(line.startswith("⚫ a ") for line in output.splitlines())
 
 
 @pytest.mark.integration
@@ -201,6 +201,7 @@ def test_cli_limits_help_describes_metadata_read(capsys: pytest.CaptureFixture[s
         "without a model turn",
         "one check per account",
         "--id",
+        "--details",
         "--json",
         "bare text call selects all accounts",
         "MCP tool require explicit",
@@ -288,6 +289,175 @@ def test_limits_table_shows_paid_status_on_a_blocked_account() -> None:
     *_, window, paid = report_lines([report])
     assert window.endswith("out until 2026-02-01 10:00 UTC")
     assert paid.endswith("no cap")
+
+
+def test_cli_limits_displays_bars_for_the_selected_pools(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    pool = ["codex-personal", "codex-linux", "codex-third"]
+    reports = [
+        AccountLimits(
+            account="claude-team",
+            tool="claude",
+            running=0,
+            state="current",
+            rows=[
+                LimitRow(window="five_hour", used="22%"),
+                LimitRow(window="seven_day_opus", used="100%"),
+                LimitRow(window="seven_day", used="18%"),
+                LimitRow(window="paid", used="-"),
+            ],
+        ),
+        AccountLimits(
+            account="claude-personal",
+            tool="claude",
+            running=0,
+            state="current",
+            rows=[
+                LimitRow(window="session", limit_id="session", used="36%"),
+                LimitRow(window="weekly_all", limit_id="account", used="32%"),
+            ],
+        ),
+        AccountLimits(
+            account="codex-team",
+            tool="codex",
+            running=0,
+            state="current",
+            rows=[
+                LimitRow(window="5h", limit_id="model-a", used="0%"),
+                LimitRow(window="7d", limit_id="codex", used="5%"),
+            ],
+        ),
+        AccountLimits(
+            account="codex-personal",
+            tool="codex",
+            running=0,
+            pool=pool,
+            state="current",
+            rows=[
+                LimitRow(window="5h", limit_id="codex", used="45%"),
+                LimitRow(window="7d", limit_id="codex", used="18%"),
+            ],
+        ),
+        AccountLimits(account="codex-linux", tool="codex", running=0, pool=pool, state="unknown", rows=[LimitRow()], reason="worker unreachable"),
+        AccountLimits(
+            account="copilot-personal",
+            tool="copilot",
+            running=0,
+            state="current",
+            rows=[
+                LimitRow(window="included", used="100%"),
+                LimitRow(window="paid", used="9%"),
+            ],
+        ),
+    ]
+    bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: reports)
+    assert run(["--home", str(bench.home), "limits", *[arg for report in reports for arg in ("--id", report.account)]]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "            5 hours   week      month",
+        "🟠 team     ████░ 78  ████░ 82",
+        "🟠 personal ███░░ 64  ███░░ 68",
+        "🔵 team       —       █████ 95",
+        "🔵 personal ███░░ 55  ████░ 82",
+        "   ↳ shared by linux, third",
+        "⚫ personal   —         —       ░░░░░ 0",
+        "   ↳ paid: █████ 91",
+    ]
+
+
+def test_cli_limits_displays_unknown_windows_and_running_members(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    pool = ["codex-a", "codex-b"]
+    reports = [
+        AccountLimits(account="codex-b", tool="codex", running=1, pool=pool, state="unknown", rows=[LimitRow()], reason="worker unreachable"),
+        AccountLimits(account="codex-a", tool="codex", running=2, pool=pool, state="unknown", rows=[LimitRow()], reason="check timed out"),
+        AccountLimits(account="copilot-a", tool="copilot", running=0, state="unknown", rows=[LimitRow()], reason="check failed"),
+    ]
+    bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: reports)
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-b", "--id", "codex-a", "--id", "copilot-a"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "            5 hours   week      month",
+        "🔵 b          ?         ? ▶3",
+        "   ↳ shared by a",
+        "   ↳ worker unreachable",
+        "⚫ a          ?         ?         ?",
+        "   ↳ check failed",
+    ]
+
+
+def test_cli_limits_uses_the_first_current_reading_in_a_pool(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    pool = ["codex-a", "codex-b", "codex-c"]
+    offline = AccountLimits(account="codex-a", tool="codex", running=1, pool=pool, state="unknown", rows=[LimitRow()], reason="worker unreachable")
+    current = AccountLimits(account="codex-b", tool="codex", running=2, pool=pool, state="current", rows=[LimitRow(window="5h", used="40%")])
+    later = AccountLimits(account="codex-c", tool="codex", running=0, pool=pool, state="current", rows=[LimitRow(window="5h", used="20%")])
+    bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: [offline, current, later, current])
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--id", "codex-b", "--id", "codex-c", "--id", "codex-b"]) == 0
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "🔵 b        ███░░ 60    — ▶3",
+        "   ↳ shared by a, c",
+    ]
+
+
+def test_cli_limits_displays_copilot_session_weekly_and_included_budgets(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    report = AccountLimits(
+        account="copilot-a",
+        tool="copilot",
+        running=0,
+        state="current",
+        rows=[LimitRow(window="session", used="30%"), LimitRow(window="weekly", used="40%"), LimitRow(window="included", used="20%")],
+    )
+    bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: [report])
+    assert run(["--home", str(bench.home), "limits", "--id", "copilot-a"]) == 0
+    assert capsys.readouterr().out.splitlines()[1] == "⚫ a        ████░ 70  ███░░ 60  ████░ 80"
+
+
+def test_cli_limits_wraps_between_account_names(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    account = "codex-my-very-long-account-name-for-the-build-box-x"
+    pool = [account, "codex-alpha-one", "codex-beta-two", "codex-gamma-three"]
+    report = AccountLimits(account=account, tool="codex", running=0, pool=pool, state="current", rows=[LimitRow(window="7d", used="20%")])
+    bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: [report])
+    assert run(["--home", str(bench.home), "limits", "--id", account]) == 0
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "🔵 my-very-long-account-name-for-the-build-box-x",
+        "              —       ████░ 80",
+        "   ↳ shared by alpha-one, beta-two,",
+        "     gamma-three",
+    ]
+
+
+def test_cli_limits_shows_when_an_account_block_ends_in_local_time(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    reset = datetime(2026, 2, 1, 10, 23, tzinfo=UTC)
+    report = AccountLimits(
+        account="codex-a",
+        tool="codex",
+        running=0,
+        state="current",
+        reset_at=reset,
+        rows=[LimitRow(window="5h", used="100%", reset_at=reset)],
+    )
+    bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: [report])
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-a"]) == 0
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "🔵 a        ░░░░░ 0     —",
+        f"   ↳ out until {reset.astimezone():%H:%M}",
+    ]
+
+
+@pytest.mark.parametrize(("used", "expected"), [("100%", "░░░░░ 0"), ("99%", "█░░░░ 1"), ("91%", "█░░░░ 9"), ("90%", "█░░░░ 10"), ("50%", "███░░ 50"), ("0%", "█████ 100")])
+def test_cli_limits_rounds_half_cells_up(bench: Bench, capsys: pytest.CaptureFixture[str], used: str, expected: str) -> None:
+    report = AccountLimits(account="claude-a", tool="claude", running=0, state="current", rows=[LimitRow(window="5h", used=used)])
+    bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: [report])
+    assert run(["--home", str(bench.home), "limits", "--id", "claude-a"]) == 0
+    assert capsys.readouterr().out.splitlines()[1] == f"🟠 a        {expected:<9}   —"
+
+
+def test_cli_limits_details_prints_the_existing_table(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    report = AccountLimits(account="codex-a", tool="codex", running=2, state="current", plan="plus", rows=[LimitRow(window="5h", used="20%")])
+    bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: [report])
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--details"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "",
+        "Account Tool  Running Plan Window Left Resets at Status",
+        "------- ----  ------- ---- ------ ---- --------- ------",
+        "codex-a codex 2       plus 5h     80%  unknown   -",
+    ]
 
 
 def test_account_folder_starts_at_the_home_root(tmp_path: Path) -> None:
@@ -848,10 +1018,9 @@ def test_bare_limits_reads_all_subscription_accounts(bench: Bench, capfd: pytest
     write_settings(bench.home, ACCOUNTS)
     assert run(["--home", str(bench.home), "limits"]) == 0
     captured = capfd.readouterr()
-    assert "Running" in captured.out
-    assert "pay per use · current deployment headroom unknown" in captured.out
-    assert "unknown" in captured.out
-    assert all(account["id"] in captured.out for account in ACCOUNTS)
+    assert captured.out.splitlines()[0].split() == ["5", "hours", "week", "month"]
+    assert "deployment headroom unknown" in captured.out
+    assert all(any(line.startswith(prefix) for line in captured.out.splitlines()) for prefix in ("🟠 a ", "🔵 a ", "⚫ a ", "🟠 foundry-a"))
     assert "Checking limits for codex-a" in captured.err
     assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az", "git")] == [0, 1, 1, 0, 0]
 
@@ -896,7 +1065,7 @@ def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path
                 time.sleep(0.05)
             assert all(path.exists() for path in ready)
             assert run(["--home", str(home), "limits"]) == 0
-            assert next(line for line in capsys.readouterr().out.splitlines() if line.startswith("copilot-a")).split()[:3] == ["copilot-a", "copilot", "2"]
+            assert next(line for line in capsys.readouterr().out.splitlines() if line.startswith("⚫ a ")).endswith("▶2")
             assert run(["--home", str(home), "limits", "--id", "copilot-a", "--json"]) == 0
             assert json.loads(capsys.readouterr().out)[0]["running"] == 2
         finally:
@@ -1085,7 +1254,7 @@ def test_codex_pool_json_and_text(bench: Bench, capsys: pytest.CaptureFixture[st
     assert [row["pool"] for row in reports] == [["codex-a", "codex-mate"]] * 2
     assert [row["plan"] for row in reports] == ["plus", "plus"]
     assert all(row["rows"][0]["left"] == "80%" for row in reports)
-    assert run(command) == 0
+    assert run([*command, "--details"]) == 0
     table = capsys.readouterr().out
     assert "Plan" in table.splitlines()[1].split()
     assert [line.split()[3] for line in table.splitlines() if line.startswith("codex-")] == ["plus", "-", "-"]
