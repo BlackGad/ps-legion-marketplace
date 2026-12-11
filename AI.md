@@ -212,6 +212,8 @@ The journal at `<home>/.legion/dispatch.sqlite3` keeps one row per reservation, 
 
 ### SSH worker protocol
 
+Windows SSH workers require a standard local login with SSH access before Legion enrolls them. The REMOTE administrator prepares the login using the [Windows worker guide](docs/remote-windows.md).
+
 Remote add and deploy print a read-only plan. With closed input, use the printed `Apply with:` command after approval. Its `--approval` fingerprint binds the target, plan and command, including the resolved account ID for add. A changed plan requires a new approval. Use the printed `Ready to sign in:` command for the owner after add. [Remote worker setup](docs/reference.md#remote-workers)
 
 The SSH worker entry is `_remote <verb> <protocol> …`. `hello` returns the system, run root, identity, Legion version and program availability. Read-only `versions` probes tool versions during add and deploy. `accounts` lists candidates for interrupted adds, and `account` checks readiness and tool. `account-add`, `account-remove`, `signin` and `probe` prepare profiles, remove account records, open sign-in and check limits. The run verbs are `stage`, `start`, `state`, `progress`, `stop`, `result` and `discard`. Each verb except `hello` takes the worker identity. Before enrollment, `account`, `accounts` and `versions` accept the all-zero identity. [Verb operands](plugins/legion/src/legion/core/_exchange_archive.py)

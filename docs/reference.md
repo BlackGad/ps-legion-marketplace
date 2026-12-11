@@ -657,7 +657,7 @@ Use a dedicated, trusted standard login for Claude Code or Codex. One Legion hos
 ### Set up a worker
 
 1. Prepare the worker once as its administrator. Create a dedicated standard login for Legion and enable SSH for it.
-   - **Windows.** Enable OpenSSH Server, start `sshd`, set it to start automatically and allow inbound SSH in the firewall. [Windows OpenSSH setup](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse)
+   - **Windows.** Run the administrator setup script using [Prepare a Windows PC as a remote worker](remote-windows.md).
    - **Ubuntu.** Run `sudo apt install openssh-server git curl` and make sure SSH is reachable. [Ubuntu OpenSSH setup](https://ubuntu.com/server/docs/how-to/security/openssh-server/)
    - **macOS.** In System Settings, open General, then Sharing. Turn on Remote Login and allow the dedicated login. Install Git with `xcode-select --install` if needed. [macOS Remote Login](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac)
 2. Use an SSH key on this machine or create one with `ssh-keygen -t ed25519`. Authorize its public key in `.ssh/authorized_keys` under the worker login's home. Keep the private key on this machine. Keep SSH startup files silent for non-interactive connections. Ubuntu and macOS need `bash` and `curl` available to the login.

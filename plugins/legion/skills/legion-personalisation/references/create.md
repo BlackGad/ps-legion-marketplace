@@ -13,6 +13,8 @@ Read account settings and existing workers with the [read tools](../../legion-ov
 
 Use the [Remote workers checklist](../../../../../docs/reference.md#remote-workers) for prerequisites, sign-in, recovery and removal.
 
+For a Windows worker, send the REMOTE administrator the [Windows worker guide](../../../../../docs/remote-windows.md).
+
 - Add with `legion account add <tool> [<id>] --remote <alias>`. Prepare or update with `legion remote deploy <alias>`.
 - Preview with closed input. After the owner's yes, run the exact `Apply with:` command. If the plan changes, show the new preview and ask again. After add, hand the printed sign-in command to the owner.
 - After sign-in, dispatch the owner's first task or use the [worker check brief](worker-check.md) on the new account. Wait for the task and collect its result.
