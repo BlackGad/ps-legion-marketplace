@@ -671,14 +671,22 @@ Use a dedicated, trusted standard login for Claude Code or Codex. One Legion hos
 1. Prepare the worker once as its administrator. Create a dedicated standard login for Legion and enable SSH for it.
    - **Windows.** Run the administrator setup script using [Prepare a Windows PC as a remote worker](remote-windows.md).
    - **Linux.** Run the administrator setup script using [Prepare a Linux PC as a remote worker](remote-linux.md).
-   - **macOS.** In System Settings, open General, then Sharing. Turn on Remote Login and allow the dedicated login. Install Git with `xcode-select --install` if needed. [macOS Remote Login](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac)
+   - **macOS.** Prepare the worker manually using [Prepare a Mac as a remote worker](remote-macos.md).
 2. Use an SSH key on this machine or create one with `ssh-keygen -t ed25519`. Authorize its public key in `.ssh/authorized_keys` under the worker login's home. Keep the private key on this machine. Keep SSH startup files silent for non-interactive connections. Linux and macOS need `bash` and `curl` available to the login.
 3. On this machine, add a `Host build-box` entry to your OpenSSH config with the worker's `HostName` and the dedicated `User`. Set `IdentityFile` if you use a separate key. Connect yourself with `ssh build-box`. Compare the server's host key fingerprint with one you get directly from the worker or its administrator before accepting it. Make sure key authentication works without a password prompt for the worker login.
-4. Run `legion account add claude --remote build-box` with your exact SSH alias, or use `codex` in place of `claude`. Review the read-only preview and answer `y` once, or decline to get the command for later. When the account is ready, run the printed `legion account signin <id>` command. After sign-in, dispatch and collect a small task from a Legion session to check the worker.
+4. Continue with the [host checklist](#host-checklist).
 
 Legion prepares the worker with the standard login's rights. It puts uv and the Legion command in `~/.local/bin` and uses uv to install Python if needed. On Windows it installs MinGit under `~/.legion/tools/git` if Git is missing. Legion uses the official Claude Code or Codex installer and puts the account profile and its Legion plugin under `~/.legion/agents/<id>`. The tools also write their own files elsewhere in the login's home.
 
 Codex uses device authorization and stores its login in the worker profile. Legion configures a missing or empty Codex configuration for file storage. If the configuration already has content, set `cli_auth_credentials_store = "file"` at the top level before adding the account or signing in.
+
+### Host checklist
+
+1. Add a worker account with `legion account add <tool> --remote build-box`. Use `claude` or `codex` and your exact SSH alias. Review the read-only preview and answer `y` once, or decline to get the command for later approval.
+2. Run the `legion account signin <id>` command printed under `Ready to sign in:`. It opens sign-in on the worker for that account.
+3. From a Legion session, dispatch the first task on that account, wait for it to finish and collect the result. Use the [worker check brief](../plugins/legion/skills/legion-personalisation/references/worker-check.md) if you just want to verify the setup.
+4. To prepare or update the worker later, settle its runs, then run `legion remote deploy build-box` and approve the plan. See [Update or retry](#update-or-retry).
+5. To retire the worker, settle its runs, remove its accounts while it is reachable and forget the enrollment. Remove its SSH alias from the host's config if you no longer need it. Then use the guide for your system to retire the worker login. See [Remove an account or replace enrollment](#remove-an-account-or-replace-enrollment).
 
 ### Update or retry
 
