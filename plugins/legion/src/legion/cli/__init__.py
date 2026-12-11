@@ -787,27 +787,32 @@ def remote_remove(context: click.Context, alias: str) -> None:
 @click.pass_context
 def account_signin(context: click.Context, account_id: str) -> None:
     from legion.core import _settings_io
-    from legion.core._settings_models import placement
+    from legion.core._settings_models import resolve_worker
     from legion.services.accounts._accounts import AccountError
     from legion.services.accounts._launch import run_account_result
     from legion.services.accounts._launchers import LauncherError
+    from legion.services.limits import _pool
     from legion.services.workers import WorkerError, _container, _setup
 
     home = _home.legion_home(context.obj)
     try:
-        agent = next((row for row in _settings_io.load(home).agents if row.id == account_id), None)
+        settings = _settings_io.load(home)
+        agent = next((row for row in settings.agents if row.id == account_id), None)
         if agent is None:
             raise AccountError(f"unknown account '{account_id}'")
-        destination = placement(agent)
-        if destination == "container":
-            context.exit(_container.container_signin(home, account_id))
-        if destination == "ssh":
-            context.exit(_setup.signin(home, account_id))
-        result = run_account_result(agent, [], home)
-        code = 0 if result.stop_reason else result.code
-        if code:
-            click.echo(f"Retry: {_setup.signin_command(home, account_id)}", err=True)
-        context.exit(code)
+        worker = resolve_worker(settings, agent.worker)
+        try:
+            if worker.kind == "container":
+                context.exit(_container.container_signin(home, account_id))
+            if worker.kind == "ssh":
+                context.exit(_setup.signin(home, account_id))
+            result = run_account_result(agent, [], home)
+            code = 0 if result.stop_reason else result.code
+            if code:
+                click.echo(f"Retry: {_setup.signin_command(home, account_id)}", err=True)
+            context.exit(code)
+        finally:
+            _pool.forget(home, agent, worker)
     except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)

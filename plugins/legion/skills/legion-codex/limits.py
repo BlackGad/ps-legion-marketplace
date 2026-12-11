@@ -59,11 +59,18 @@ def read_pipe(pipe: Stdio) -> Measurement:
     from legion.services.limits.limit_probes._shared import Measurement, identified, keep_block, object_fields, percent, row_for, rpc  # noqa: PLC0415
     from legion.services.limits.limit_probes._stdio import ProbeError  # noqa: PLC0415
 
-    rpc(pipe, 1, "initialize", {"clientInfo": {"name": "legion", "version": "1"}})
+    rpc(pipe, 1, "initialize", {"clientInfo": {"name": "legion", "version": "1"}, "capabilities": {"experimentalApi": True}})
     pipe.send({"method": "initialized"})
-    identity = object_fields(rpc(pipe, 2, "account/read", {"refreshToken": False}).get("account"))
-    if identity.get("type") != "chatgpt" or not identified(identity.get("email")):
+    response = rpc(pipe, 2, "account/read", {"refreshToken": False})
+    account = object_fields(response.get("account"))
+    email, plan = account.get("email"), account.get("planType")
+    if account.get("type") != "chatgpt" or not identified(email):
         raise ProbeError("account identity unavailable")
+    plan = plan.strip() if identified(plan) else None
+    identity = [email.strip().lower(), plan] if plan else None
+    workspace_id = object_fields(response.get("workspaceRouting")).get("chatgptAccountId")
+    if identity is not None and identified(workspace_id):
+        identity.append(workspace_id.strip())
     data = rpc(pipe, 3, "account/rateLimits/read", {"excludeResetCreditDetails": True})
     checked_at = time.time()
     if data.get("cached") is True:
@@ -91,4 +98,4 @@ def read_pipe(pipe: Stdio) -> Measurement:
                 keep_block(blocks, None if limit_id == "codex" else model, row.reset_at)
     if rows:
         rows.append(_paid_usage(buckets.get("codex", data.get("rateLimits"))))
-    return Measurement(rows, checked_at, blocks)
+    return Measurement(rows, checked_at, blocks, identity=identity, plan=plan)
