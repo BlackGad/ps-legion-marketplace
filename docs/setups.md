@@ -3,14 +3,14 @@
 These are real setups people run with Legion, each one short. For how to build them, see the [Windows worker guide](remote-windows.md), the [Linux worker guide](remote-linux.md) and the [technical reference](reference.md).
 To add yours, tell us in [#251](https://github.com/BlackGad/ps-legion-marketplace/issues/251) or use the "Share your setup" issue form.
 
-## One Windows desktop, a container and a laptop worker
+## One Windows desktop, with test workers on Linux and Windows
 
-- **Machines:** a Windows 11 desktop runs the overseer. Members run locally, in a Linux container on the same desktop reached over SSH, and on a Windows laptop worker over SSH, prepared with `remote.ps1`.
-- **Subscriptions and tools:** two Claude subscriptions (one keeps the overseer, one does builds and reviews), two Codex subscriptions (one of them signed in on three accounts: local, the container and the laptop, so they share one pool) and one Copilot subscription. The overseer is reached from a phone over Telegram, including offline voice messages.
-- **What it solved:** work keeps going when one subscription runs low. Independent tasks run in parallel lanes. Every change gets a review from a second provider. The owner steers from the phone while away. Testing on a real second Windows machine and on Linux happens without leaving the desk.
-- **Watch out for:** several accounts on one subscription share one quota, and `legion limits` shows them as one pool. In Git Bash on Windows, an argument that starts with `/` is turned into a path; set `MSYS_NO_PATHCONV=1` for such commands. A fresh Windows worker needed Legion 0.43.1 or newer to prepare Python by itself.
+- **Machines:** a Windows 11 desktop runs the overseer and the members. Two test workers check Legion itself: a Linux container on the desktop and a Windows laptop over SSH, prepared with one `remote.ps1` run.
+- **Subscriptions and tools:** two Claude, two Codex and one Copilot subscription. The overseer prefers Claude Code with Opus. Builds and reviews go to different providers, so every change gets a second opinion from another vendor's model; Copilot adds Google's Gemini and xAI's Grok. Mostly driven from a phone over Telegram, sometimes by voice, transcribed offline.
+- **What it solved:** work keeps moving when one subscription runs low, and independent tasks run side by side. The owner steers from the phone while away.
+- **Watch out for:** keep the overseer's own subscription for the overseer and send builds and reviews to the others, or the session that leads the work runs dry first. Several accounts signed in to one subscription share one quota; `legion limits` shows them as one pool.
 - **Legion version:** 0.43.1
-- **Source:** the author
+- **Source:** [comment in #251](https://github.com/BlackGad/ps-legion-marketplace/issues/251#issuecomment-7630919700)
 
 ## A local model on a GPU worker
 
