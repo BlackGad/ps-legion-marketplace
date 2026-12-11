@@ -70,7 +70,12 @@ from legion.services.lifecycle._catalog import (
 from legion.services.repository._footprints import FootprintError
 from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.dispatch import DispatchError
-from legion.services.workers import WorkerError, _container, _deploy, _setup
+from legion.services.workers import (
+    WorkerError,
+    _container,
+    _deploy,
+    _setup,
+)
 
 Intent = Literal["setup", "install", "update"]
 Copy = tuple[str, Path]
