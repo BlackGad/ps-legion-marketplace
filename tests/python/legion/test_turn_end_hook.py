@@ -7,15 +7,20 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import parse_qs
 
+import httpx
+import psutil
 import pytest
 from click.testing import CliRunner
 from dispatch_fakes import reserve
+from filelock import FileLock
 from pydantic import JsonValue
 from test_hook_commands import PLUGIN, posix_shells, powershells
 
 from legion.cli import main
-from legion.core._home import guardian_profile, settings_path
+from legion.core._home import guardian_profile, guardians_lock, settings_path
+from legion.core._http import https_client
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
@@ -105,6 +110,8 @@ def pairing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
     monkeypatch.setenv(PAIRING, "bot")
     monkeypatch.setenv(PAIRING_KIND, "telegram")
     monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "other-bot"))
+    # CliRunner shares the test runner process; each invocation represents a new hook process.
+    monkeypatch.setattr(psutil.Process, "create_time", lambda _process: time.time())
     return home, repo, folder
 
 
@@ -123,7 +130,7 @@ def test_telegram_turn_end_finishes_pairing_once(pairing: tuple[Path, Path, Path
     token.write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
     calls: list[tuple[str, dict[str, str | int]]] = []
 
-    def bot(key: str, method: str, fields: dict[str, str], files: list[tuple[str, Path]]) -> JsonValue:
+    def bot(key: str, method: str, fields: dict[str, str], files: list[tuple[str, Path]], **_options: float) -> JsonValue:
         assert key == "123:fixture"
         assert files == []
         calls.append((method, json.loads(fields["scope"])))
@@ -154,7 +161,10 @@ def test_telegram_turn_end_finishes_pairing_once(pairing: tuple[Path, Path, Path
     [
         (None, {}),
         ('{"allowFrom":[],"pending":{"code":{"chatId":"42"}}}', {}),
-        ('{"allowFrom":["42","77"]}', {"systemMessage": "More than one chat is approved for Telegram channel bot. Which chat ID should Legion use (42, 77)?"}),
+        (
+            '{"allowFrom":["42","77"]}',
+            {"systemMessage": "More than one chat is approved for Telegram channel bot. Use /telegram:access to leave only the intended chat approved. This revokes access for the other chats."},
+        ),
     ],
 )
 def test_telegram_turn_end_requires_one_approved_chat(pairing: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, access: str | None, answer: dict[str, str]) -> None:
@@ -185,7 +195,7 @@ def test_telegram_turn_end_can_retry_after_a_menu_failure(pairing: tuple[Path, P
     (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
     (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
 
-    def offline(*_args: object) -> JsonValue:
+    def offline(*_args: object, **_options: float) -> JsonValue:
         raise _telegram.TelegramError("network error")
 
     monkeypatch.setattr(_telegram, "call_bot", offline)
@@ -193,8 +203,104 @@ def test_telegram_turn_end_can_retry_after_a_menu_failure(pairing: tuple[Path, P
     assert pairing_stop(home, repo) == {"systemMessage": "Could not set the menu for Telegram channel bot. Try another turn to finish pairing."}
     assert settings_path(home).read_bytes() == saved
 
-    monkeypatch.setattr(_telegram, "call_bot", lambda _key, method, _fields, _files: [] if method == "getMyCommands" else True)
+    monkeypatch.setattr(_telegram, "call_bot", lambda _key, method, _fields, _files, **_options: [] if method == "getMyCommands" else True)
     assert "is paired" in pairing_stop(home, repo)["systemMessage"]
+
+
+@pytest.mark.parametrize("updated_ids", [[], ["77"], ["42", "77"]])
+def test_telegram_turn_end_checks_access_again_before_saving(pairing: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, updated_ids: list[str]) -> None:
+    home, repo, folder = pairing
+    access = folder / "access.json"
+    access.write_text('{"allowFrom":["42"]}', encoding="utf-8")
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    scopes = []
+
+    def bot(_token: str, method: str, fields: dict[str, str], _files: list[tuple[str, Path]], **_options: float) -> JsonValue:
+        scope = json.loads(fields["scope"])
+        if method == "getMyCommands":
+            return []
+        if scope["type"] == "default":
+            access.write_text(json.dumps({"allowFrom": updated_ids}), encoding="utf-8")
+        scopes.append(scope)
+        return True
+
+    monkeypatch.setattr(_telegram, "call_bot", bot)
+    saved = settings_path(home).read_bytes()
+    assert pairing_stop(home, repo) == {"systemMessage": "Approved chats changed for Telegram channel bot. Try another turn to finish pairing."}
+    assert scopes == [{"type": "default"}, {"type": "chat", "chat_id": 42}]
+    assert settings_path(home).read_bytes() == saved
+
+
+@pytest.mark.parametrize("late_success", [False, True], ids=["http-timeout", "late-success"])
+def test_telegram_turn_end_retries_after_the_menu_budget_expires(pairing: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, late_success: bool) -> None:
+    home, repo, folder = pairing
+    (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    now = 100.0
+    timeouts: list[float] = []
+    menus: dict[str, JsonValue] = {}
+    slow = True
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+
+    def bot(request: httpx.Request) -> httpx.Response:
+        nonlocal now
+        fields = parse_qs(request.content.decode())
+        scope = fields["scope"][0]
+        method = request.url.path.rsplit("/", 1)[-1]
+        timeout = request.extensions["timeout"]["read"]
+        timeouts.append(timeout)
+        if slow and method == "setMyCommands" and "chat_id" in scope:
+            now += timeout + 0.1
+            if not late_success:
+                raise httpx.ReadTimeout("fixture slow request", request=request)
+        else:
+            now += 0.85
+        if method == "getMyCommands":
+            answer = menus.get(scope, [])
+        else:
+            menus[scope] = json.loads(fields["commands"][0])
+            answer = True
+        return httpx.Response(200, json={"ok": True, "result": answer})
+
+    monkeypatch.setattr(_telegram, "https_client", lambda timeout: https_client(timeout, httpx.MockTransport(bot)))
+    saved = settings_path(home).read_bytes()
+    assert pairing_stop(home, repo) == {"systemMessage": "Could not set the menu for Telegram channel bot. Try another turn to finish pairing."}
+    assert timeouts == pytest.approx([1.0, 1.0, 1.0, 0.45], abs=0.05)
+    assert '{"type": "default"}' in menus
+    assert len(menus) == (2 if late_success else 1)
+    assert settings_path(home).read_bytes() == saved
+
+    slow = False
+    timeouts.clear()
+    assert "is paired" in pairing_stop(home, repo)["systemMessage"]
+    assert len(timeouts) == (2 if late_success else 3)
+    assert len(menus) == 2
+    assert json.loads(settings_path(home).read_bytes())["channels"][0]["target"] == "42"
+
+
+@pytest.mark.parametrize("locked_file", ["guardians", "settings"])
+def test_telegram_turn_end_retries_when_binding_is_busy(pairing: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, locked_file: str) -> None:
+    home, repo, folder = pairing
+    (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    monkeypatch.setattr(_telegram, "call_bot", lambda _key, method, _fields, _files, **_options: [] if method == "getMyCommands" else True)
+    path = guardians_lock(home) if locked_file == "guardians" else str(settings_path(home).resolve()) + ".lock"
+    saved = settings_path(home).read_bytes()
+    with FileLock(path, timeout=0):
+        assert pairing_stop(home, repo) == {"systemMessage": "Could not save the binding for Telegram channel bot. Try another turn to finish pairing."}
+    assert settings_path(home).read_bytes() == saved
+
+
+@pytest.mark.parametrize(("tool", "event"), [("codex", STOP), ("copilot", AGENT_STOP)])
+def test_telegram_turn_end_ignores_pairing_markers_for_other_tools(pairing: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, tool: str, event: dict[str, object]) -> None:
+    home, repo, folder = pairing
+    publish_launch(launch_path(home, LAUNCH), tool, f"{tool}-a", guardian="guardian-a", repo=repo, channel="")
+    (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    monkeypatch.setattr(_telegram, "call_bot", lambda *_args, **_options: pytest.fail("non-Claude launch contacted Telegram"))
+    saved = settings_path(home).read_bytes()
+    assert pairing_stop(home, repo, event) == {}
+    assert settings_path(home).read_bytes() == saved
 
 
 def test_telegram_turn_end_only_acts_for_the_pairing_session(pairing: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:

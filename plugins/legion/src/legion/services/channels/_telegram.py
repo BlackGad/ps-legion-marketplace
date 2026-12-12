@@ -2,12 +2,14 @@ import json
 import logging
 import re
 import sys
+import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Literal, Optional
 
 import httpx
+from filelock import Timeout
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -31,6 +33,8 @@ from legion.services.channels import _channel
 MESSAGE_LIMIT = 4096
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 _BOT_TOKEN = re.compile(r"\d+:[A-Za-z0-9_-]+")
+_BOT_TIMEOUT_SECONDS = 60.0
+_PAIRING_REQUEST_TIMEOUT_SECONDS = 1.0
 _MENU_COMMANDS = [
     {"command": "where", "description": "Where we are"},
     {"command": "goals", "description": "Goals and tasks"},
@@ -170,11 +174,11 @@ def _http_logging_silenced() -> Iterator[None]:
 
 
 # The response, or None for any failure of the HTTP layer: its errors can quote the URL, which holds the token.
-def _post(url: str, fields: dict[str, str], files: list[tuple[str, Path]]) -> Optional[httpx.Response]:
+def _post(url: str, fields: dict[str, str], files: list[tuple[str, Path]], timeout: float) -> Optional[httpx.Response]:
     try:
         with ExitStack() as stack, _http_logging_silenced():
             uploads = {name: (path.name, stack.enter_context(path.open("rb"))) for name, path in files}
-            with https_client(60) as client:
+            with https_client(timeout) as client:
                 return client.post(url, data=fields, files=uploads or None)
     except Exception:
         return None
@@ -195,8 +199,8 @@ def _explanation(reply: Optional[Reply], token: str) -> Optional[str]:
 
 
 # Every error is raised outside an except block, so no HTTP-layer error is chained or shown.
-def call_bot(token: str, method: str, fields: dict[str, str], files: list[tuple[str, Path]]) -> JsonValue:
-    response = _post(f"https://api.telegram.org/bot{token}/{method}", fields, files)
+def call_bot(token: str, method: str, fields: dict[str, str], files: list[tuple[str, Path]], *, timeout: float = _BOT_TIMEOUT_SECONDS) -> JsonValue:
+    response = _post(f"https://api.telegram.org/bot{token}/{method}", fields, files, timeout)
     if response is None:
         raise TelegramError("network error", 0)
     reply = _reply(response)
@@ -222,17 +226,24 @@ def _approved_chat_ids(channel: str, home: Path) -> list[int]:
         raise TelegramError(f"cannot read allowed chat IDs from {path}") from None
 
 
-def _menu_call(token: str, method: str, fields: dict[str, str]) -> JsonValue:
+def _menu_call(token: str, method: str, fields: dict[str, str], deadline: float | None) -> JsonValue:
+    timeout = _BOT_TIMEOUT_SECONDS
+    if deadline is not None:
+        timeout = min(_PAIRING_REQUEST_TIMEOUT_SECONDS, deadline - time.monotonic())
+        if timeout <= 0:
+            raise TelegramError("Telegram menu deadline expired")
     try:
-        return call_bot(token, method, fields, [])
+        return call_bot(token, method, fields, [], timeout=timeout)
     except TelegramError as error:
         reason = f"HTTP {error.code}" if error.code else "network error"
         raise TelegramError(f"{method} failed ({reason})") from None
 
 
-def menu(channel: str, home: Path, *, quiet: bool = False) -> str:
+def menu(channel: str, home: Path, *, quiet: bool = False, chat_ids: list[int] | None = None, deadline: float | None = None) -> str:
+    if chat_ids is None:
+        chat_ids = _approved_chat_ids(channel, home)
     scopes: list[dict[str, str | int]] = [{"type": "default"}]
-    scopes.extend({"type": "chat", "chat_id": chat_id} for chat_id in _approved_chat_ids(channel, home))
+    scopes.extend({"type": "chat", "chat_id": chat_id} for chat_id in chat_ids)
     token = read_token(channel, home)
     commands = json.dumps(_MENU_COMMANDS)
     changed = False
@@ -240,18 +251,18 @@ def menu(channel: str, home: Path, *, quiet: bool = False) -> str:
         print("checking: telegram menu", flush=True)
     for scope in scopes:
         fields = {"scope": json.dumps(scope)}
-        current = _menu_call(token, "getMyCommands", fields)
+        current = _menu_call(token, "getMyCommands", fields, deadline)
         if not isinstance(current, list):
             raise TelegramError("Telegram sent an unexpected reply to getMyCommands")
         if current == _MENU_COMMANDS:
             continue
-        if _menu_call(token, "setMyCommands", fields | {"commands": commands}) is not True:
+        if _menu_call(token, "setMyCommands", fields | {"commands": commands}, deadline) is not True:
             raise TelegramError("Telegram sent an unexpected reply to setMyCommands")
         changed = True
     return "set: telegram menu" if changed else "skip: telegram menu (already done)"
 
 
-def finish_pairing(channel: str, home: Path, guardian: str) -> str:
+def finish_pairing(channel: str, home: Path, guardian: str, *, deadline: float) -> str:
     for binding in _settings_io.load(home).channels:
         if binding.id == channel or (binding.kind == "telegram" and binding.guardian == guardian):
             return f"skip: channel {binding.id} (already done)"
@@ -259,15 +270,35 @@ def finish_pairing(channel: str, home: Path, guardian: str) -> str:
     if not chat_ids:
         return ""
     if len(chat_ids) > 1:
-        choices = ", ".join(map(str, chat_ids))
-        return f"More than one chat is approved for Telegram channel {channel}. Which chat ID should Legion use ({choices})?"
+        return f"More than one chat is approved for Telegram channel {channel}. Use /telegram:access to leave only the intended chat approved. This revokes access for the other chats."
 
     # Publish the binding only once the idempotent menu succeeds, so the next turn can retry a failed request.
+    menu_retry = f"Could not set the menu for Telegram channel {channel}. Try another turn to finish pairing."
     try:
-        menu(channel, home, quiet=True)
+        menu(channel, home, quiet=True, chat_ids=chat_ids, deadline=deadline)
     except TelegramError:
-        return f"Could not set the menu for Telegram channel {channel}. Try another turn to finish pairing."
-    _channel.add(home, channel, "telegram", str(chat_ids[0]), guardian)
+        return menu_retry
+    if time.monotonic() >= deadline:
+        return menu_retry
+
+    def check_access() -> bool:
+        # Check after the menu requests, just before replacing the settings file.
+        try:
+            still_approved = _approved_chat_ids(channel, home) == chat_ids
+        except TelegramError:
+            still_approved = False
+        if not still_approved:
+            raise TelegramError(f"Approved chats changed for Telegram channel {channel}. Try another turn to finish pairing.")
+        if time.monotonic() >= deadline:
+            raise TelegramError(menu_retry)
+        return True
+
+    try:
+        _channel.add(home, channel, "telegram", str(chat_ids[0]), guardian, wait=False, verify=check_access)
+    except TelegramError as error:
+        return str(error)
+    except (_channel.ChannelError, _settings_io.SettingsError, Timeout):
+        return f"Could not save the binding for Telegram channel {channel}. Try another turn to finish pairing."
     return f"Telegram channel {channel} is paired. Close this session and relaunch with --channel {channel}."
 
 

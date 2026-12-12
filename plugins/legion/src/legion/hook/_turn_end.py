@@ -55,7 +55,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
         return {}
     pairing = environment.get(PAIRING, "")
     if pairing and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.lease.tool == "claude" and event.get("hook_event_name") == TURN_END_EVENT["claude"]:
-        result = finish_pairing(pairing, home, launch.guardian)
+        result = finish_pairing(pairing, home, launch.guardian, deadline=deadline)
         return {"systemMessage": result} if result else {}
     session = event.get("session_id")
     holder = _lease.state(repo, codex_thread=session if isinstance(session, str) else "")
