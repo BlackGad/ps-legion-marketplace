@@ -1,6 +1,6 @@
 # Settings fields
 
-Save preferences using the [shared memory rule](../SKILL.md#identity-and-hard-rules). Personal, cross-repository preferences belong in `~/.legion/configuration/notes.md`. Read notes before selecting accounts, dispatching, communicating or knowledge work. Follow stated models, exclusions, account purposes, reviewer and worker order, careful-use choices and paid-use approval. Pass a model only as [model tiers](../../legion-overseer/references/task-loop.md#model-tiers) allow. Save new owner preferences as plain sentences when stated. Re-read after edits. Current owner instructions win. Scripts never parse notes.
+Save preferences using the [shared memory rule](../SKILL.md#identity-and-hard-rules). Personal, cross-repository preferences belong in `~/.legion/configuration/notes.md`. Read notes before selecting accounts, dispatching, communicating or knowledge work; an overseer with a context pack follows the pack ([rule](../../legion-overseer/SKILL.md#follow-pack)). Follow stated models, exclusions, account purposes, reviewer and worker order, careful-use choices and paid-use approval. Pass a model only as [model tiers](../../legion-overseer/references/task-loop.md#model-tiers) allow. Save new owner preferences as plain sentences when stated. Re-read after edits. Current owner instructions win. Scripts never parse notes.
 
 Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missing. Any chosen session may oversee without channels.
 

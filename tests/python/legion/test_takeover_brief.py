@@ -16,7 +16,7 @@ from lease_fakes import register_launch, write_lease
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 
-from legion.core._home import guardian_profile, repo_key, settings_path
+from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import launch_path
 from legion.core._pack import build_pack
 from legion.mcp.server import build
@@ -62,15 +62,15 @@ def private_repo(launched: tuple[Path, Path]) -> Path:
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("scope", "relative_path", "brief_key", "heading"),
+    ("scope", "relative_path", "heading"),
     [
-        ("team", ".legion/configuration/workflow.md", "workflow", "Repository choices"),
-        ("global", ".legion/configuration/notes.md", "notes", "Working preferences and lessons"),
-        ("knowledge", ".legion/knowledge-candidates.md", "knowledge_candidates", None),
+        ("team", ".legion/configuration/workflow.md", "Repository choices"),
+        ("global", ".legion/configuration/notes.md", "Working preferences and lessons"),
+        ("knowledge", ".legion/knowledge-candidates.md", None),
     ],
 )
 def test_remember_routes_and_reuses_first_capture(
-    launched: tuple[Path, Path], scope: str, relative_path: str, brief_key: str, heading: str | None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    launched: tuple[Path, Path], scope: str, relative_path: str, heading: str | None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo, home = launched
     assert run(["lease", "take"]) == 0
@@ -96,10 +96,7 @@ def test_remember_routes_and_reuses_first_capture(
     monkeypatch.setenv("LEGION_LAUNCH_ID", successor)
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
-    assert run(["takeover-brief", "--json"]) == 0
-    brief = json.loads(capsys.readouterr().out)
-    assert brief["launch"]["tool"] == "claude"
-    assert brief["files"][brief_key]["text"] == saved.decode()
+    assert path.read_bytes() == saved
 
 
 @pytest.mark.integration
@@ -130,10 +127,6 @@ def test_remember_repo_is_personal_and_reuses_resolved_repository_key(launched: 
     monkeypatch.setenv("LEGION_LAUNCH_ID", successor)
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
-    assert run(["takeover-brief", "--json"]) == 0
-    brief = json.loads(capsys.readouterr().out)
-    assert brief["launch"]["tool"] == "claude"
-    assert brief["files"]["repo_notes"] == {"path": str(path), "state": "ok", "text": saved.decode(), "truncated": False}
     assert re.fullmatch(r"repo-[a-f0-9]{12}", path.parent.name)
     assert path.parent.name == repo_key(repo)
 
@@ -414,6 +407,43 @@ def test_remember_global_serializes_writers_from_two_repositories(launched: tupl
 
 
 @pytest.mark.integration
+def test_lease_pointer_pack_holds_owner_text_and_hub_continuation_and_brief_previews_candidates(
+    launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo, home = launched
+    settings = settings_path(home)
+    settings.write_text(json.dumps({**json.loads(settings.read_bytes()), "knowledgeEnabled": True}), encoding="utf-8")
+    settings.with_name("notes.md").write_text("## Working preferences and lessons\n- Owner note: answer in short lines\n", encoding="utf-8")
+    candidates = "- Candidate lesson: retry the flaky fixture once\n"
+    (home / ".legion/knowledge-candidates.md").write_bytes(candidates.encode())
+    hub = home / ".legion/knowledge"
+    for number in range(41):
+        topic = hub / "topics" / f"topic-{number:02d}"
+        topic.mkdir(parents=True)
+        (topic / "_index.md").write_text(f"# Topic {number:02d}\n", encoding="utf-8")
+
+    assert run(["lease", "take"]) == 0
+    pointer = capsys.readouterr().out
+    match = re.search(r"read (.+?) now, in full", pointer)
+    assert match is not None
+    pack = Path(match.group(1)).read_text(encoding="utf-8")
+    assert "Owner note: answer in short lines" in pack
+    assert f"more in {hub / '_index.md'}" in pack
+
+    monkeypatch.chdir(repo)
+    assert run(["takeover-brief", "--json"]) == 0
+    brief = json.loads(capsys.readouterr().out)
+    assert brief["files"]["knowledge_candidates"]["text"] == candidates
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(home)) as session:
+            result = await session.call_tool("takeover_brief", {}, meta={"threadId": "holder-thread"})
+            assert result.structuredContent == brief
+
+    anyio.run(check)
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", ["Private", "Shared"])
 def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
@@ -423,11 +453,6 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
         git(repo / ".legion", "add", "configuration", "scripts", "state")
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
-    notes = settings_path(home).with_name("notes.md")
-    notes.write_bytes(b"a" * (16 * 1024 - 1) + "é tail".encode())
-    profile = guardian_profile(home, "keeper")
-    profile.parent.mkdir(parents=True)
-    profile.write_text("Guardian profile 🛡\n", encoding="utf-8", newline="\n")
     (repo / ".legion/state/handoff.md").unlink()
     assert reserve(home, "pending", repo=repo)
     monkeypatch.chdir(repo / ".legion/configuration")
@@ -439,17 +464,14 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     assert brief["launch"] == {"guardian": "keeper", "account": "codex-a", "tool": "codex", "channel": "main"}
     assert brief["settings"] == {"state": "ok", "path": str(settings_path(home).resolve())}
     assert brief["accounts"]["items"] == [{"id": "claude-a", "tool": "claude"}, {"id": "codex-a", "tool": "codex"}]
-    assert brief["files"]["notes"] == {"path": str(notes.resolve()), "state": "ok", "text": "a" * (16 * 1024 - 1), "truncated": True}
-    assert brief["files"]["profile"]["text"] == "Guardian profile 🛡\n"
+    assert set(brief["files"]) == {"project", "scripts", "handoff", "knowledge_candidates"}
+    assert brief["files"]["knowledge_candidates"]["state"] in ("ok", "missing")
     assert brief["files"]["handoff"]["state"] == "missing"
-    assert brief["files"]["repo_notes"]["state"] == "missing"
-    assert brief["files"]["repo_notes"]["text"] is None
-    for name in ("project", "workflow", "scripts"):
+    for name in ("project", "scripts"):
         assert brief["files"][name]["text"] == "fixture"
     assert brief["strategy"]["backlog"] == 0
     assert [row["id"] for row in brief["dispatches"]["items"]] == ["pending"]
     assert brief["limits"] == ["claude-a: unknown (check failed)", "codex-a: unknown (check failed)"]
-    assert brief["knowledge"] is None
     assert brief["inbox_pending"] is False
 
     async def check() -> None:
@@ -473,11 +495,6 @@ def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Pat
     config = settings_path(home).parent
     settings_target = config.rename(home / "settings")
     make_link(config, settings_target)
-    profile = guardian_profile(home, "keeper")
-    profile_target = home / "profile"
-    profile_target.mkdir()
-    (profile_target / "profile.md").write_text("linked profile", encoding="utf-8")
-    make_link(profile.parent, profile_target)
 
     assert run(["--home", str(home), "status", "--json"]) == 0
     settings = json.loads(capsys.readouterr().out)["settings"]
@@ -485,7 +502,6 @@ def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Pat
     assert run(["takeover-brief", "--json"]) == 0
     brief = json.loads(capsys.readouterr().out)
     assert brief["settings"] == settings
-    assert brief["files"]["profile"] == {"path": None, "state": "unreadable", "text": None, "truncated": False}
     assert brief["limits"] == ["claude-a: unknown (check failed)", "codex-a: unknown (check failed)"]
 
 
@@ -568,31 +584,11 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
 
 
 @pytest.mark.integration
-def test_takeover_brief_uses_bounded_hub_and_handles_invalid_settings(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+def test_takeover_brief_handles_invalid_settings(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = launched
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
-    hub = home / ".legion/knowledge"
-    pointer = home / ".config/llm-wiki/config.json"
-    pointer.parent.mkdir(parents=True)
-    pointer.write_text('{"hub_path":"~/.legion/knowledge"}', encoding="utf-8")
-    for row in range(41):
-        topic = hub / "topics" / f"topic-{row:02}"
-        topic.mkdir(parents=True)
-        (topic / "_index.md").write_text(f"# Topic {row:02}", encoding="utf-8")
     file = settings_path(home)
-    settings = json.loads(file.read_bytes())
-    for enabled in (False, True):
-        file.write_text(json.dumps({**settings, "knowledgeEnabled": enabled}), encoding="utf-8")
-        assert run(["takeover-brief", "--json"]) == 0
-        knowledge = json.loads(capsys.readouterr().out)["knowledge"]
-        if enabled:
-            assert knowledge["partial"] is True
-            assert knowledge["index"] == str(hub.resolve() / "_index.md")
-            assert "- Topic 00" in knowledge["text"]
-            assert "- Topic 40" not in knowledge["text"]
-        else:
-            assert knowledge is None
     file.write_text('{"invalid":"private setting value"}', encoding="utf-8")
     assert run(["takeover-brief", "--json"]) == 0
     output = capsys.readouterr().out

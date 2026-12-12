@@ -10,15 +10,11 @@ from pydantic import BaseModel
 
 from legion.core._home import (
     find_repo_root,
-    guardian_profile,
     legion_home,
     owner_path_safe,
-    repository_notes_path,
     resolve_directory,
     same_path,
-    settings_path,
 )
-from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import GuardianLaunch, read_guardian_launch
 from legion.core._run import is_member
 from legion.core._settings_models import placement, resolve_worker
@@ -82,12 +78,6 @@ class BriefStrategy(StrategySummary):
     full_read: str | None
 
 
-class BriefKnowledge(BaseModel):
-    index: str
-    text: str
-    partial: bool
-
-
 class TakeoverBrief(BaseModel):
     repository: BriefRepository
     launch: BriefLaunch
@@ -97,7 +87,6 @@ class TakeoverBrief(BaseModel):
     files: dict[str, BriefFile]
     strategy: BriefStrategy
     dispatches: BriefCollection[DispatchStatus]
-    knowledge: BriefKnowledge | None
     inbox_pending: bool
     warnings: list[str]
 
@@ -169,27 +158,13 @@ def takeover_brief(folder: Path, home: Path | None, *, codex_thread: str | None 
     if local_accounts:
         with ThreadPoolExecutor(max_workers=len(local_accounts)) as executor:
             limits = list(executor.map(lambda account: limit_summary(home, *account, progress=progress), local_accounts))
-    try:
-        profile = _read_file(guardian_profile(home, launch.guardian), home)
-    except ValueError:
-        profile = BriefFile(path=None, state="unreadable")
-    files = {
-        "notes": _read_file(settings_path(home).with_name("notes.md"), home),
-        "repo_notes": _read_file(repository_notes_path(home, repo), home),
-        "profile": profile,
-        "knowledge_candidates": _read_file(home / KNOWLEDGE_CANDIDATES, home),
-    }
     repo_files = {
         "project": PROJECT_FILE,
-        "workflow": WORKFLOW,
         "scripts": Path(".legion/scripts/index.md"),
         "handoff": Path(".legion/state/handoff.md"),
     }
+    files = {"knowledge_candidates": _read_file(home / KNOWLEDGE_CANDIDATES, home)}
     files.update({key: _read_file(repo / path, repo) for key, path in repo_files.items()})
-    knowledge = None
-    if (hub := knowledge_hub(str(home))) is not None:
-        block = hub_block(hub)
-        knowledge = BriefKnowledge(index=str(hub / "_index.md"), text=block.text, partial=block.partial)
     dispatch_warnings: list[str] = []
     dispatches = dispatch_status(repo, home, dispatch_warnings)
     brief = TakeoverBrief(
@@ -201,7 +176,6 @@ def takeover_brief(folder: Path, home: Path | None, *, codex_thread: str | None 
         files=files,
         strategy=_strategy(repo),
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
-        knowledge=knowledge,
         inbox_pending=has_pending(repo, home),
         warnings=dispatch_warnings,
     )
