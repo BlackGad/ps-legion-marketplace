@@ -2,7 +2,6 @@ import os
 import sqlite3
 import subprocess
 import sys
-import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -13,6 +12,7 @@ import pytest
 from dispatch_fakes import reserve
 
 from legion.services import dispatch
+from waiting import eventually
 
 pytestmark = pytest.mark.integration
 
@@ -22,17 +22,14 @@ TEST_BUDGET = 120
 
 
 def wait_for_helper(process: subprocess.Popen[str], words: list[str]) -> None:
-    deadline = time.monotonic() + PROCESS_TIMEOUT
-    while time.monotonic() < deadline:
+    def visible() -> bool:
         assert process.poll() is None, f"Helper process {process.pid} exited with {process.returncode}"
-        if process.pid in psutil.pids():
-            try:
-                if psutil.Process(process.pid).cmdline()[1:] == words:
-                    return
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
-        time.sleep(0.1)
-    pytest.fail(f"Helper process {process.pid} did not become visible with its arguments")
+        try:
+            return psutil.Process(process.pid).cmdline()[1:] == words
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            return False
+
+    eventually(visible, f"helper process {process.pid} to be visible with its arguments", timeout=PROCESS_TIMEOUT)
 
 
 @contextmanager
@@ -81,10 +78,7 @@ def test_attention_names_missing_waits_and_uncollected_runs_in_order(tmp_path: P
         assert dispatch.attention_reason(found) == "Wait on runs z-first, a-second and collect run finished."
         assert journal.read_bytes() == original
     # A stopped helper can stay visible to the process scan for a moment on a loaded machine.
-    deadline = time.monotonic() + PROCESS_TIMEOUT
-    while covered.pid in psutil.pids():
-        assert time.monotonic() < deadline, f"Stopped helper process {covered.pid} is still visible"
-        time.sleep(0.1)
+    eventually(lambda: covered.pid not in psutil.pids(), f"stopped helper process {covered.pid} to leave the process list", timeout=PROCESS_TIMEOUT)
     assert dispatch.attention(home, repo, budget_seconds=TEST_BUDGET).wait == ("z-first", "a-second", "covered")
 
 

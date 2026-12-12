@@ -47,7 +47,7 @@ def run_command(key: str, home: Path, repo: Path, event: dict[str, object], envi
         args = [str(next(iter(posix_shells().values()))), "-c", COMMANDS[key]]
     stdin = json.dumps({"cwd": str(repo), **event})
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=repo, env=env) as process:
-        time.sleep(delay)  # a slow host start or input read spends the hook's budget
+        time.sleep(delay)  # wait-ok: inject a slow host start or input read to spend the hook's budget
         stdout, stderr = process.communicate(stdin, timeout=60)
         return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 

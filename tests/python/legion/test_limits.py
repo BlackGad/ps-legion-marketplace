@@ -50,6 +50,7 @@ from legion.services.limits import (
 )
 from legion.services.limits._backoff import retry_deadline, save_retry_deadline
 from legion.services.limits._models import LimitSnapshot
+from waiting import eventually
 
 FIXTURES = REPO / "tests" / "fixtures" / "limits"
 SESSION_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -558,7 +559,8 @@ def test_explicit_codex_reads_metadata_only(bench: Bench, capsys: pytest.Capture
     assert call["ambient_auth"] == []
     assert same_path(resolve_directory(Path(call["config"]["CODEX_HOME"])), resolve_directory(bench.config("codex-a")))
     assert_disposable_folder(call["folder"])
-    assert process_started_at(call["pid"]) is None
+    pid = call["pid"]
+    assert process_started_at(pid) is None  # wait-ok: the quota probe reaps its CLI before returning
     assert bench.calls("git") == []
 
 
@@ -725,7 +727,8 @@ def test_copilot_reads_fresh_quota_without_messages(
     assert same_path(resolve_directory(Path(call["config"]["COPILOT_HOME"])), resolve_directory(bench.config("copilot-a")))
     assert call["ambient_auth"] == []
     assert same_path(resolve_directory(Path(call["gh_config"])), resolve_directory(Path(call["folder"])))
-    assert process_started_at(call["pid"]) is None
+    pid = call["pid"]
+    assert process_started_at(pid) is None  # wait-ok: the stdio quota probe reaps its CLI before returning
 
 
 @pytest.mark.integration
@@ -937,8 +940,10 @@ def test_explicit_metadata_timeout_ends_process_tree(bench: Bench, capsys: pytes
     assert (result["reason"], result["state"], result["observed_at"]) == ("check timed out", "unknown", None)
     assert 2.5 <= time.monotonic() - start < 4.5
     [call] = bench.calls("codex")
-    assert process_started_at(call["pid"]) is None
-    assert process_started_at(wait_for_fixture_pid(bench.logs / "grandchild.pid")) is None
+    pid = call["pid"]
+    assert process_started_at(pid) is None  # wait-ok: the timed-out command reaps its direct child during cleanup
+    grandchild = wait_for_fixture_pid(bench.logs / "grandchild.pid")
+    eventually(lambda: process_started_at(grandchild) is None, f"fake CLI grandchild {grandchild} to exit", timeout=5)
     assert_disposable_folder(call["folder"])
 
 
@@ -1062,10 +1067,14 @@ def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path
                     )
                 )
                 wrappers.append(wrapper)
-            deadline = time.monotonic() + 25
-            while not all(path.exists() for path in ready) and all(wrapper.poll() is None for wrapper in wrappers) and time.monotonic() < deadline:
-                time.sleep(0.05)
-            assert all(path.exists() for path in ready)
+
+            def wrappers_ready() -> bool:
+                if all(path.exists() for path in ready):
+                    return True
+                assert all(wrapper.poll() is None for wrapper in wrappers), "wrapper exited before becoming ready"
+                return False
+
+            eventually(wrappers_ready, "all limit wrappers to publish readiness")
             assert run(["--home", str(home), "limits"]) == 0
             assert next(line for line in capsys.readouterr().out.splitlines() if line.startswith("⚫ a ")).endswith("▶2")
             assert run(["--home", str(home), "limits", "--id", "copilot-a", "--json"]) == 0
