@@ -1,5 +1,6 @@
 import codecs
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,3 +47,18 @@ def read_json(path: Path) -> dict[str, object]:
     if not isinstance(data, dict):
         raise TypeError("not a JSON object")
     return data
+
+
+def outside_fences(lines: list[str]) -> dict[int, str]:
+    visible: dict[int, str] = {}
+    fence = ""
+    for index, line in enumerate(lines):
+        if marker := re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line):
+            run, tail = marker.groups()
+            if not fence:
+                fence = run
+            elif run.startswith(fence) and not tail.strip():
+                fence = ""
+        elif not fence:
+            visible[index] = line
+    return visible
