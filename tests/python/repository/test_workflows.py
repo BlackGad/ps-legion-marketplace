@@ -318,7 +318,7 @@ def test_integration_process_matrix_and_gate() -> None:
     # The last Windows shard ignores exactly the files the other two select, so no test is lost.
     shards = {m.group(1): m.group(2) for m in re.finditer(r"os: windows-2025, shard: (\w+), workers: 4, select: (.*)\}", process)}
     assert set(shards) == {"contained", "dispatch", "rest"}
-    selected = sorted(re.findall(r"tests/python/legion/test_\w+\.py", shards["contained"] + " " + shards["dispatch"]))
+    selected = sorted(re.findall(r"tests/python/\w+/test_\w+\.py", shards["contained"] + " " + shards["dispatch"]))
     assert selected == sorted(re.findall(r"--ignore=(\S+)", shards["rest"]))
     assert "fail-fast: false" in process
     assert process.count("uses: actions/checkout@") == process.count(PINNED_REF) == 1

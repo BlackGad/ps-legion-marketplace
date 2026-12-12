@@ -123,9 +123,9 @@ jobs:
         # Windows is the slowest system, so it runs three shards of similar length.
         # The last shard takes every file the first two leave out.
         include:
-          - {os: windows-2025, shard: contained, workers: 4, select: tests/python/legion/test_contained.py}
+          - {os: windows-2025, shard: contained, workers: 4, select: tests/python/legion/test_contained.py tests/python/repository/test_remote_script.py}
           - {os: windows-2025, shard: dispatch, workers: 4, select: tests/python/legion/test_dispatch.py tests/python/legion/test_run_lifecycle.py tests/python/legion/test_remote_dispatch.py}
-          - {os: windows-2025, shard: rest, workers: 4, select: --ignore=tests/python/legion/test_contained.py --ignore=tests/python/legion/test_dispatch.py --ignore=tests/python/legion/test_run_lifecycle.py --ignore=tests/python/legion/test_remote_dispatch.py}
+          - {os: windows-2025, shard: rest, workers: 4, select: --ignore=tests/python/legion/test_contained.py --ignore=tests/python/legion/test_dispatch.py --ignore=tests/python/legion/test_run_lifecycle.py --ignore=tests/python/legion/test_remote_dispatch.py --ignore=tests/python/repository/test_remote_script.py}
           - {os: macos-15, shard: all, workers: 2, select: ''}
           - {os: ubuntu-24.04, shard: all, workers: 2, select: ''}
     runs-on: ${{ matrix.os }}
