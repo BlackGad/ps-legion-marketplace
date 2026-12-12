@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pytest
-from filelock import FileLock
+from fake_log import append_json_line
 
 if sys.platform == "win32":
     from distlib.scripts import ScriptMaker
@@ -119,8 +119,7 @@ def reject(state: Path, message: str) -> int:
 
 
 def main(state: Path, args: list[str]) -> int:
-    with FileLock(state / "calls.jsonl.lock"), (state / "calls.jsonl").open("a", encoding="utf-8") as log:
-        print(json.dumps({"argv": args, "env": dict(os.environ)}), file=log)
+    append_json_line(state / "calls.jsonl", {"argv": args, "env": dict(os.environ)})
     separator = args.index("--")
     if args[0] == "-G":
         if args[1:separator] != expected_options(False):
@@ -191,6 +190,7 @@ from pathlib import Path
 
 try:
     sys.argv[1:1] = [{command[2]!r}]
+    sys.path.insert(0, str(Path({command[1]!r}).parent))
     runpy.run_path({command[1]!r}, run_name="__main__")
 except Exception:
     Path({str(self.failure_log)!r}).write_text(traceback.format_exc(), encoding="utf-8")

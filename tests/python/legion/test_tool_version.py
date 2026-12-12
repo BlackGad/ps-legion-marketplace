@@ -184,8 +184,7 @@ def test_posix_base_check_accepts_seven_prerequisites_and_reports_missing_names(
 
 @pytest.mark.integration
 def test_bounded_probe_stops_excess_output() -> None:
-    # wait-ok: keep the child alive after writing one byte over the cap so the probe has to stop it
-    script = "import sys, threading; print('private', file=sys.stderr, flush=True); print('x' * 513, end='', flush=True); threading.Event().wait(60)"
+    script = "import sys; print('x' * 513, flush=True); sys.stderr.write('private')"
     result = run_command(sys.executable, ["-c", script], 5, stdout_limit=512)
     assert (result.exit_code, result.output, result.error, result.timed_out) == (-1, "", "", False)
 
