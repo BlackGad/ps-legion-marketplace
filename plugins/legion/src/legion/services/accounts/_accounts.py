@@ -182,7 +182,10 @@ def _check_ssh_binding(settings: PersonalisationSettings, name: str, existing: A
 
 
 def _create_remote_account(alias: str, system: WorkerSystem, identity: str, name: str, tool: str) -> bool:
-    lines = _setup.ask(alias, system, "account-add", identity, name, tool, step="preparing the worker account").splitlines()
+    try:
+        lines = _setup.ask(alias, system, "account-add", identity, name, tool, step="preparing the worker account", timeout=_setup.PROVISION_SECONDS).splitlines()
+    except _setup.WorkerConnectionError as error:
+        raise AccountError(f"{error} The worker may still be finishing account {name}; run the same command again with account {name}.") from None
     if b"added" in lines:
         return True
     if f"skip: account {name} (already done)".encode() not in lines:
@@ -236,6 +239,8 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     if prepare:
         changes.notices.extend(_setup.PREPARATION_NOTICES)
         lines.append(target.line())
+    else:
+        changes.notices.append(_setup.DISPATCH_PAUSE_NOTICE)
     description = f"the {tool_name} account {name} on {alias}"
     account_plan = {
         "ok": f"The account {name} on {alias} is ready.",

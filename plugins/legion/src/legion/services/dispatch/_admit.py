@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -67,7 +66,7 @@ from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.repository import _lease
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
-from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello
+from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello, refusal
 from legion.services.workers._ssh import FAILURES, require_system
 
 
@@ -630,17 +629,7 @@ def _remote_reply(worker: str, system: WorkerSystem, verb: str, *operands: str, 
     if reply.failure:
         raise _RefusalError(f"{FAILURES[reply.failure].format(w=worker)} {hint}")
     if reply.code:
-        line = reply.out.rstrip(b"\r\n")
-        if line == b"worker identity does not match":
-            raise _worker_changed(worker)
-        detail = f"could not complete the {verb} request."
-        if line == b"Legion does not run as an administrator on a worker; use a dedicated login.":
-            detail = line.decode("ascii")
-        elif line == b"this worker operating system is not supported":
-            detail = "the worker operating system is not supported."
-        elif re.fullmatch(rb"exchange protocol [0-9]{1,9} expected, worker speaks [0-9]{1,9}; update Legion on the side that is older\.", line):
-            detail = line.decode("ascii")
-        raise _RefusalError(f"worker {worker}: {detail} {hint}")
+        raise _RefusalError(f"{refusal(worker, reply.out)} {hint}")
     try:
         data = read_hello(reply.out) if verb == "hello" else json.loads(reply.out)
     except ValueError:

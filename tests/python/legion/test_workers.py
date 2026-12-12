@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -35,7 +36,6 @@ from legion.services.workers import (
     _setup,
 )
 from legion.services.workers import _ssh
-from legion.services.workers._ssh import Call
 
 
 IDENTITY = "5b1e" * 8
@@ -43,7 +43,7 @@ OTHER = "9c2d" * 8
 MARKER = "synthetic-secret-value"
 PROTOCOL_LINE = "exchange protocol 4 expected, worker speaks 2; update Legion on the side that is older."
 ADMIN = "Legion does not run as an administrator on a worker; use a dedicated login."
-FREE_LOGIN = "When no other host uses this login, delete ~/.legion/run/remote/identity on the worker."
+FREE_LOGIN = "When no Legion host or alias uses this login, delete ~/.legion/run/remote/identity on the worker."
 CLAUDE_MISSING = Reply(2, b"the claude program is not installed on this worker", None)
 INCOMPLETE = "preparation stopped before it finished; the worker may still be finishing. Wait a few minutes, then run the same command again."
 LEGION_VERSION = plugin_version(PLUGIN_ROOT)
@@ -60,19 +60,48 @@ def account(state: str, tool: str | None = "claude") -> Reply:
 
 
 class Transport:
-    def __init__(self) -> None:
+    def __init__(self, home: Path) -> None:
+        self.home = home
         self.alias = "build-box"
         self.git: str | None = "2.43.0"
         self.replies: dict[str, list[Reply]] = {}
         self.calls: list[tuple[str, ...]] = []
         self.versions: dict[str, str] = {}
+        self.signin_code = 0
 
-    def run(self, worker: str, system: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
+    def process(self, command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        assert command[0] == "fake-ssh"
+        if "-G" in command:
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+        worker, program, *words = command[command.index("--") + 1 :]
         assert worker == self.alias
+        if program.startswith("printf 'legion-os"):
+            assert not words
+            git = f"git version {self.git}\n" if self.git else ""
+            return subprocess.CompletedProcess(command, 0, f"legion-os Linux\n{git}".encode(), b"")
+        assert program in (".local/bin/legion", r".local\bin\legion.exe")
+        entry, verb, *operands = words
+        assert entry == "_remote"
+        if verb == "signin":
+            assert command[1] == "-t"
+            self.calls.append((verb, *operands))
+            return subprocess.CompletedProcess(command, self.signin_code)
+        reply = self.answer(verb, *operands)
+        if reply.failure == "ssh failed":
+            raise OSError("fixture SSH failure")
+        stderr = {
+            "host key not trusted": b"Host key verification failed.",
+            "legion not found": b"the system cannot find the path specified.",
+        }.get(reply.failure or "", b"")
+        return subprocess.CompletedProcess(command, reply.code, reply.out, stderr)
+
+    def answer(self, verb: str, *operands: str) -> Reply:
         if verb == "versions" and verb not in self.replies:
             return Reply(0, json.dumps(self.versions).encode(), None)
         if verb == "accounts" and verb not in self.replies:
-            return Reply(0, b'{"accounts":[]}', None)
+            # Unless a test says otherwise, the worker holds exactly the accounts the host recorded for the tool.
+            settings = _settings_io.load_or_empty(self.home)
+            return Reply(0, json.dumps({"accounts": [agent.id for agent in settings.agents if agent.tool == operands[-1]]}).encode(), None)
         self.calls.append((verb, *operands))
         answers = self.replies[verb]
         reply = answers.pop(0) if len(answers) > 1 else answers[0]
@@ -95,10 +124,11 @@ def home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def transport(monkeypatch: pytest.MonkeyPatch) -> Transport:
-    transport = Transport()
-    monkeypatch.setattr(_setup, "run", transport.run)
-    monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe("linux", transport.git))
+def transport(home: Path, monkeypatch: pytest.MonkeyPatch) -> Transport:
+    transport = Transport(home)
+    which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda command, **kwargs: "fake-ssh" if command in ("ssh", "ssh.exe") else which(command, **kwargs))
+    monkeypatch.setattr(subprocess, "run", transport.process)
     return transport
 
 
@@ -137,6 +167,19 @@ def test_deploy_refuses_unsettled_runs_before_ssh(home: Path, transport: Transpo
     assert not transport.calls
 
 
+@pytest.mark.parametrize(("worker_accounts", "named"), [(["claude-remote", "claude-lost"], "claude-lost"), ([], "claude-remote")])
+def test_deploy_stops_when_the_worker_and_the_host_list_different_accounts(home: Path, transport: Transport, worker_accounts: list[str], named: str) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(hello=hello(IDENTITY))
+    # The worker lists claude accounts first, then codex accounts (none).
+    transport.replies["accounts"] = [Reply(0, json.dumps({"accounts": worker_accounts}).encode(), None), Reply(0, b'{"accounts":[]}', None)]
+    before = _home.settings_path(home).read_bytes()
+    result = deploy(home, "--yes")
+    assert result.exit_code == 1
+    assert result.stderr.strip() == f"worker build-box and this machine list different accounts: {named}; add or remove them so both agree, then run this again."
+    assert _home.settings_path(home).read_bytes() == before
+
+
 def test_deploy_refuses_a_held_dispatch_lock(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
     record(home, account_ids=["claude-remote"])
     transport.reply(hello=hello(IDENTITY))
@@ -158,7 +201,7 @@ def test_deploy_refuses_a_held_dispatch_lock(home: Path, transport: Transport, m
     ("hello_reply", "recorded", "message"),
     [
         (hello(OTHER), True, _setup.DIFFERENT_MACHINE),
-        (hello(OTHER), False, f"{_setup.OTHER_HOST} {FREE_LOGIN}"),
+        (hello(OTHER), False, _setup.OTHER_HOST),
         (Reply(2, ADMIN.encode(), None), False, _setup.ADMIN),
         (hello(IDENTITY, protocol=5), True, "worker {w} speaks exchange protocol 5; update Legion on this machine first, then run this again."),
     ],
@@ -178,7 +221,7 @@ def test_deploy_refuses_before_changing_the_record(home: Path, transport: Transp
 
 
 @pytest.mark.parametrize("recorded", [False, True])
-def test_deploy_refuses_duplicate_identity_without_delete_hint(home: Path, transport: Transport, recorded: bool) -> None:
+def test_deploy_refuses_duplicate_identity_with_conditional_cleanup_advice(home: Path, transport: Transport, recorded: bool) -> None:
     record(home, alias="other-box")
     settings = stored(home)
     [entry] = settings.workers or []
@@ -188,17 +231,17 @@ def test_deploy_refuses_duplicate_identity_without_delete_hint(home: Path, trans
     transport.reply(hello=hello(IDENTITY))
     result = deploy(home, "--yes")
     assert result.exit_code == 1
-    assert result.stderr.strip() == "worker build-box is managed by another Legion host or alias; Legion manages a login from one host only."
+    assert result.stderr.strip() == f"worker build-box is managed by another Legion host or alias; Legion manages a login from one host only. {FREE_LOGIN}"
     assert transport.verbs() == ([] if recorded else ["hello"])
 
 
-def test_remove_with_a_shared_identity_gives_no_delete_hint(home: Path) -> None:
+def test_remove_with_a_shared_identity_gives_conditional_cleanup_advice(home: Path) -> None:
     record(home)
     settings = stored(home)
     [entry] = settings.workers or []
     settings.workers = [entry, entry.model_copy(update={"id": "other-box"})]
     save_settings(home, settings)
-    assert _setup.remove(home, "build-box") == ["removed: worker build-box (nothing was changed on the worker)."]
+    assert _setup.remove(home, "build-box") == [f"removed: worker build-box (nothing was changed on the worker). {FREE_LOGIN}"]
     assert [entry.id for entry in stored(home).workers or []] == ["other-box"]
 
 
@@ -221,18 +264,24 @@ def test_deploy_refuses_missing_posix_git_before_hello(home: Path, transport: Tr
     assert not transport.calls
 
 
-def test_deploy_refuses_legacy_worker_with_a_changed_identity(home: Path, transport: Transport) -> None:
+def test_deploy_checks_older_workers_identity_at_bootstrap(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
     record(home, account_ids=["claude-remote"])
     previous = _home.settings_path(home).read_bytes()
-    legacy = json.dumps({"protocol": 3, "os": "linux", "root": "/run/remote", "identity": OTHER})
-    transport.replies["hello"] = [
-        Reply(2, b"exchange protocol 4 expected, worker speaks 3; update Legion on the side that is older.", None),
-        Reply(0, legacy.encode(), None),
-    ]
+    transport.reply(hello=Reply(2, PROTOCOL_LINE.encode(), None))
+
+    def ssh(command: list[str], _environment: dict[str, str], output: IO[bytes], **_kwargs: object) -> tuple[int, bytes]:
+        assert command[command.index("--") + 1 :] == ["build-box", "sh", "-s", "--", "--identity", IDENTITY, "--intent", "verify", "--tool", "claude"]
+        output.write(b"legion-step identity refused\n")
+        return 2, b""
+
+    monkeypatch.setattr(_ssh, "receive_bytes", ssh)
+    preview = deploy(home)
+    assert preview.exit_code == 0, preview.output
+    assert "Verify and refresh Legion" in preview.stdout
     result = deploy(home, "--yes")
     assert result.exit_code == 1, result.output
     assert result.stderr.strip() == _setup.DIFFERENT_MACHINE.format(w="build-box")
-    assert transport.calls == [("hello", "4"), ("hello", "3")]
+    assert transport.calls == [("hello", _setup.PROTOCOL)] * 3
     assert _home.settings_path(home).read_bytes() == previous
 
 
@@ -243,9 +292,9 @@ def test_posix_bootstrap_uses_fixed_command_and_plain_text(monkeypatch: pytest.M
             "sh",
             "-s",
             "--",
-            "--worker",
-            IDENTITY,
             "--identity",
+            IDENTITY,
+            "--intent",
             "verify",
             "--tool",
             "claude",
@@ -373,6 +422,42 @@ def test_deploy_requires_matching_bound_approval_for_pending_refresh(home: Path,
     assert calls == [(IDENTITY, "verify", ["claude"], "release")]
 
 
+def test_deploy_rejects_a_refreshed_marker_for_a_part_without_a_name(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(hello=hello(IDENTITY))
+
+    def send(_worker: str, _system: str, _script: str, _identity: str, _intent: str, _tools: list[str], _ref: str, *, progress: Callable[[bytes], None]) -> Reply:
+        progress(b"legion-step guard refreshed\n")
+        return Reply(0, b"legion-step guard refreshed\nlegion-deploy done\n", None)
+
+    monkeypatch.setattr(_ssh, "send_bootstrap", send)
+    result = deploy(home, "--yes")
+    assert result.exit_code == 1
+    assert "preparation stopped before it finished" in result.output
+    assert "Traceback" not in result.output
+
+
+@pytest.mark.parametrize("plugin_step", ["plugin skip", f"plugin updated {LEGION_VERSION}"])
+def test_deploy_reports_the_plugin_change_result_and_the_vendor_refresh(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, plugin_step: str) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(hello=hello(IDENTITY))
+
+    def send(_worker: str, _system: str, _script: str, _identity: str, _intent: str, _tools: list[str], _ref: str, *, progress: Callable[[bytes], None]) -> Reply:
+        body = f"legion-step {plugin_step}\nlegion-step claude refreshed 2.1.38\nlegion-deploy done\n".encode()
+        for line in body.splitlines(keepends=True):
+            progress(line)
+        return Reply(0, body, None)
+
+    monkeypatch.setattr(_ssh, "send_bootstrap", send)
+    result = deploy(home, "--yes")
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert "build-box: Claude Code 2.1.38 refreshed with its official installer" in lines
+    # A refreshed installer or changed plugin files is a change, not "already current".
+    assert not lines[-1].startswith("skip:")
+    assert "Refreshed with the official installer: Claude Code." in lines[-1]
+
+
 @pytest.mark.parametrize(
     ("reply", "protocol", "message"),
     [
@@ -434,7 +519,7 @@ def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transpor
     ("marker", "recorded", "message"),
     [
         ("admin refused", False, _setup.ADMIN),
-        ("identity refused", False, f"{_setup.OTHER_HOST} {FREE_LOGIN}"),
+        ("identity refused", False, _setup.OTHER_HOST),
         ("identity refused", True, _setup.DIFFERENT_MACHINE),
         (
             "runs refused",
@@ -494,7 +579,7 @@ def test_add_current_worker_does_not_block_on_another_accounts_run(home: Path, t
     transport.reply(hello=hello(IDENTITY), account=account("absent", None))
     result = ssh_add(home)
     assert result.exit_code == 0, result.output
-    assert "New dispatches on this machine pause" not in result.stdout
+    assert "New dispatches on this machine pause" in result.stdout
     assert "Create the Claude Code account" in result.stdout
 
 
@@ -504,7 +589,11 @@ def test_remove_account_from_unprepared_worker(home: Path, transport: Transport)
     assert settings.workers
     settings.workers = [settings.workers[0].model_copy(update={"os": None})]
     save_settings(home, settings)
-    assert _remove.remove(home, "claude-remote") == ["account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."]
+    with pytest.raises(_accounts.AccountError, match=r"legion remote deploy build-box first, or add --forget"):
+        _remove.remove(home, "claude-remote")
+    assert not transport.calls
+    assert _remove.remove(home, "claude-remote", forget=True) == ["account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."]
+    assert stored(home).agents == []
     assert not transport.calls
 
 
@@ -522,8 +611,24 @@ def test_bootstrap_progress_arrives_before_process_exit(home: Path, monkeypatch:
         "else: raise SystemExit(9)\n"
         "print('legion-deploy done', flush=True)\n"
     )
-    monkeypatch.setattr(_ssh, "check_config", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(_ssh, "_call", lambda *_args: Call([sys.executable, "-c", code], dict(os.environ)))
+
+    def ssh(
+        command: list[str],
+        environment: dict[str, str],
+        output: IO[bytes],
+        *,
+        limit: int,
+        timeout: float,
+        label: str,
+        stdin: bytes,
+        progress: Callable[[bytes], None] | None,
+    ) -> tuple[int, bytes]:
+        assert command[command.index("--") + 1 :][:2] == ["build-box", "powershell.exe"]
+        return receive_bytes([sys.executable, "-c", code], environment, output, limit=limit, timeout=timeout, label=label, stdin=stdin, progress=progress)
+
+    monkeypatch.setattr(shutil, "which", lambda *_args, **_kwargs: "fake-ssh")
+    monkeypatch.setattr(subprocess, "run", lambda command, **_kwargs: subprocess.CompletedProcess(command, 0, b"", b""))
+    monkeypatch.setattr(_ssh, "receive_bytes", ssh)
 
     def progress(line: bytes) -> None:
         if line.rstrip(b"\r\n") == b"legion-step git skip 2.43.0.windows.1":
@@ -581,7 +686,7 @@ def test_windows_deploy_loader_checks_the_whole_frame(shell: str, home: Path, mo
     monkeypatch.setattr(_ssh.shutil, "which", lambda *_args, **_kwargs: "fake-ssh.exe")
     monkeypatch.setattr(_ssh, "check_config", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(_ssh, "receive_bytes", ssh)
-    script = 'param($Worker, $Identity, [string[]]$Tool, $Ref)\nWrite-Output "$Worker $Identity $($Tool -join ",") $Ref"\n'
+    script = 'param($Identity, $Intent, [string[]]$Tool, $Ref)\nWrite-Output "$Identity $Intent $($Tool -join ",") $Ref"\n'
     full = _ssh.send_bootstrap("build-box", "windows", script, IDENTITY, "verify", ["codex", "claude"], "main")
     assert full.code == 0
     assert full.out.strip() == f"{IDENTITY} verify claude,codex main".encode()
@@ -632,7 +737,7 @@ def test_remote_remove_requires_the_alias_as_configured_in_ssh(home: Path) -> No
 def test_remove_and_existing_identity_refusal_explain_how_to_free_login(home: Path, transport: Transport) -> None:
     record(home)
     removed = _setup.remove(home, "build-box")
-    advice = "When no other host uses this login, delete ~/.legion/run/remote/identity on the worker."
+    advice = FREE_LOGIN
     assert removed == [f"removed: worker build-box (nothing was changed on the worker). {advice}"]
     transport.reply(hello=hello(IDENTITY))
     result = deploy(home, "--yes")
@@ -643,14 +748,7 @@ def test_remove_and_existing_identity_refusal_explain_how_to_free_login(home: Pa
 def test_unnamed_add_offers_the_interrupted_workers_account(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
     only_on_path(monkeypatch, home / "bin")
     record(home, account_ids=["in-use"])
-    transport.reply(hello=hello(IDENTITY), accounts=Reply(0, b'{"accounts":["in-use","interrupted"]}', None))
-
-    def run(worker: str, system: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
-        if verb == "account":
-            return account("ok") if operands[-1] == "interrupted" else account("absent", None)
-        return transport.run(worker, system, verb, *operands, stdin=stdin, timeout=timeout)
-
-    monkeypatch.setattr(_setup, "run", run)
+    transport.reply(hello=hello(IDENTITY), accounts=Reply(0, b'{"accounts":["in-use","interrupted"]}', None), account=account("ok"))
     argv = ["--home", str(home), "account", "add", "claude", "--remote", "build-box"]
     runner = CliRunner()
     preview = runner.invoke(main, argv, input="n\n")
@@ -702,8 +800,8 @@ def test_add_stops_automatic_naming_when_the_candidate_check_fails(home: Path, t
     [
         (b"legion-os Linux\ngit version 2.43.0\n", b"", "linux", "2.43.0"),
         (b"legion-os Darwin\n", b"", "macos", None),
-        (b"", b"\r\nMicrosoft Windows [Version 10.0.22631.1234]\r\n", "windows", None),
-        (b"git version 2.52.0.windows.1\n", b"Microsoft Windows [Version 10.0.22631]\r\n", "windows", "2.52.0.windows.1"),
+        (b"", b"legion-os Windows\r\nlegion-launcher absent\r\n", "windows", None),
+        (b"git version 2.52.0.windows.1\n", b"legion-os Windows\r\nlegion-launcher present\r\n", "windows", "2.52.0.windows.1"),
         (b"legion-os MINGW64_NT-10.0-26100\n", b"", None, None),
         (b"legion-os FreeBSD\n", b"", None, None),
     ],
@@ -728,7 +826,52 @@ def test_probe_uses_full_lines_and_fixed_commands(monkeypatch: pytest.MonkeyPatc
         assert probe.system == system
         assert probe.git_version == git
     assert calls[0] == [r"""printf 'legion-os %s\n' "$(uname -s)"; git --version"""]
-    assert calls[1:] == ([["cmd.exe", "/c", "ver"]] if system in (None, "windows") else [])
+    assert len(calls) == (2 if system in (None, "windows") else 1)
+
+
+def test_deploy_prepares_a_fresh_windows_login_without_localized_diagnostics(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    identity: str | None = None
+    probes: list[bytes] = []
+
+    def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        words = command[command.index("--") + 2 :]
+        if "-G" in command:
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+        if words == ["cmd.exe", "/c", "ver"]:
+            return subprocess.CompletedProcess(command, 0, b"Microsoft Windows [Versione 10.0.22631]\r\n", b"")
+        if words[0] == "powershell.exe":
+            assert words[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"]
+            assert r"Test-Path -LiteralPath '.local\bin\legion.exe'" in base64.b64decode(words[4]).decode("utf-16-le")
+            status = b"absent" if identity is None else b"present"
+            probes.append(status)
+            return subprocess.CompletedProcess(command, 0, b"legion-os Windows\r\nlegion-launcher " + status + b"\r\n", b"")
+        if words == [r".local\bin\legion.exe", "_remote", "hello", _setup.PROTOCOL]:
+            assert identity is not None, "the missing launcher must not be called"
+            return subprocess.CompletedProcess(command, 0, hello(identity, os="windows").out, b"")
+        if words[:3] == [r".local\bin\legion.exe", "_remote", "accounts"]:
+            return subprocess.CompletedProcess(command, 0, b'{"accounts": []}', b"")
+        return subprocess.CompletedProcess(command, 1, b"", b"")
+
+    def send(command: list[str], _environment: dict[str, str], output: IO[bytes], *, stdin: bytes, **_kwargs: object) -> tuple[int, bytes]:
+        nonlocal identity
+        assert command[command.index("--") + 2] == "powershell.exe"
+        new_identity, intent, tools, ref = stdin.splitlines()[0].decode().split()
+        assert (intent, tools, ref) == ("enroll", "-", "release")
+        identity = new_identity
+        output.write(b"legion-step guard ready\nlegion-deploy done\n")
+        return 0, b""
+
+    monkeypatch.setattr(_ssh.shutil, "which", lambda *_args, **_kwargs: "fake-ssh")
+    monkeypatch.setattr(_ssh.subprocess, "run", run)
+    monkeypatch.setattr(_ssh, "receive_bytes", send)
+    result = deploy(home, "--yes")
+    assert result.exit_code == 0, result.output
+    assert "enrolled: worker build-box" in result.stdout
+    assert [(entry.identity, entry.os) for entry in stored(home).workers or []] == [(identity, "windows")]
+    preview = deploy(home)
+    assert preview.exit_code == 0, preview.output
+    assert "Verify and refresh Legion" in preview.stdout
+    assert probes == [b"absent", b"absent", b"present"]
 
 
 def test_probe_stops_on_ssh_failure_even_with_a_marker(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -747,12 +890,15 @@ def test_probe_stops_on_ssh_failure_even_with_a_marker(monkeypatch: pytest.Monke
     assert len(calls) == 1
 
 
-def test_first_probe_refuses_startup_text_even_with_valid_markers(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("windows", [False, True], ids=["posix", "windows"])
+def test_probe_refuses_startup_text_even_with_valid_markers(monkeypatch: pytest.MonkeyPatch, windows: bool) -> None:
     def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         if "-G" in command:
             return subprocess.CompletedProcess(command, 0, b"", b"")
-        assert "ver" not in command
-        return subprocess.CompletedProcess(command, 0, f"{MARKER}\nlegion-os Linux\ngit version 2.43.0\n".encode(), b"")
+        if windows and "powershell.exe" not in command:
+            return subprocess.CompletedProcess(command, 1, b"", b"")
+        markers = "legion-os Windows\nlegion-launcher absent\n" if windows else "legion-os Linux\ngit version 2.43.0\n"
+        return subprocess.CompletedProcess(command, 0, f"{MARKER}\n{markers}".encode(), b"")
 
     monkeypatch.setattr(_ssh.shutil, "which", lambda *_args, **_kwargs: "fake-ssh")
     monkeypatch.setattr(_ssh.subprocess, "run", run)
@@ -940,6 +1086,54 @@ def test_automatic_add_retries_the_chosen_id_after_host_save_fails(home: Path, t
     assert [agent.id for agent in stored(home).agents] == ["claude1"]
 
 
+def test_account_provisioning_waits_for_a_slow_first_plugin_install(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
+    only_on_path(monkeypatch, home / "bin")
+    record(home)
+    transport.reply(hello=hello(IDENTITY))
+    transport.replies["account"] = [account("absent", None)] * 3 + [account("ok")]
+    waits: dict[str, float] = {}
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        timeout = kwargs["timeout"]
+        assert isinstance(timeout, float | int)
+        if "_remote" in command:
+            verb = command[command.index("_remote") + 1]
+            waits[verb] = timeout
+            if verb == "account-add" and timeout <= _setup.STEP_SECONDS:
+                # The worker answers after the short read deadline but inside the provisioning one.
+                raise subprocess.TimeoutExpired(command, timeout)
+        return transport.process(command, **kwargs)
+
+    transport.reply(account_add=Reply(0, b"added", None))
+    monkeypatch.setattr(subprocess, "run", run)
+    result = CliRunner().invoke(main, ["--home", str(home), "account", "add", "claude", "claude1", "--remote", "build-box", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert waits["account-add"] == _setup.PROVISION_SECONDS
+    assert waits["account"] == _setup.STEP_SECONDS
+    assert [agent.id for agent in stored(home).agents] == ["claude1"]
+
+
+def test_interrupted_account_provisioning_names_the_id_and_the_repeat_finishes_it(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
+    only_on_path(monkeypatch, home / "bin")
+    record(home)
+    transport.reply(hello=hello(IDENTITY), account_add=Reply(255, b"", "ssh timeout"))
+    transport.replies["account"] = [account("absent", None)] * 3 + [account("absent")]
+    args = ["--home", str(home), "account", "add", "claude", "--remote", "build-box", "--yes"]
+    runner = CliRunner()
+    result = runner.invoke(main, args)
+    assert result.exit_code == 1
+    assert "The worker may still be finishing account claude1; run the same command again with account claude1." in " ".join(result.stderr.split())
+    assert result.stderr.splitlines()[-1].endswith("account add claude claude1 --remote build-box")
+    assert stored(home).agents == []
+
+    command = shlex.split(result.stderr.splitlines()[-1].removeprefix("Retry: legion "))
+    transport.reply(account_add=Reply(0, b"added", None))
+    transport.replies["account"] = [account("absent")] * 3 + [account("ok")]
+    retried = runner.invoke(main, [*command, "--yes"])
+    assert retried.exit_code == 0, retried.output
+    assert [agent.id for agent in stored(home).agents] == ["claude1"]
+
+
 def test_add_remote_requires_the_named_accounts_stock_program(home: Path, transport: Transport) -> None:
     record(home)
     transport.reply(hello=hello(IDENTITY), account=CLAUDE_MISSING)
@@ -963,9 +1157,24 @@ def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Tran
     transport.replies["account"] = [account("absent", None), account("absent", None), account("absent", None), account("ok")]
     result = ssh_add(home, "claude-remote", "--yes")
     assert result.exit_code == 0, result.output
+    assert result.stdout.count("New dispatches on this machine pause during worker preparation.") == 1
     assert ("account-add", "4", IDENTITY, "claude-remote", "claude") in transport.calls
     assert [agent.id for agent in stored(home).agents] == ["claude-remote"]
     assert [worker.os for worker in stored(home).workers or []] == ["linux"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        Reply(2, b"worker identity does not match", None),
+        Reply(127, b"", "legion not found"),
+    ],
+)
+def test_forget_drops_the_local_record_when_the_worker_refuses(home: Path, transport: Transport, reply: Reply) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(account_remove=reply)
+    assert _remove.remove(home, "claude-remote", forget=True) == ["account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."]
+    assert stored(home).agents == []
 
 
 @pytest.mark.parametrize("recorded", [False, True])
@@ -980,23 +1189,18 @@ def test_add_remote_refuses_an_account_that_is_not_a_stock_account_of_the_tool(h
     assert "account-add" not in transport.verbs()
 
 
-def test_add_remote_refuses_a_worker_replaced_during_verification(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_add_remote_refuses_a_worker_replaced_during_verification(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
     record(home)
+    transport.reply(hello=hello(IDENTITY), account=account("ok"))
 
-    def run(worker: str, system: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
-        assert system == "linux"
-        if verb == "hello":
-            return hello(IDENTITY)
-        if verb == "versions":
-            return Reply(0, b"{}", None)
-        assert (worker, verb, operands) == ("build-box", "account", ("4", IDENTITY, "claude-remote"))
-        assert stdin == b""
-        assert timeout == _setup.STEP_SECONDS
-        record(home, identity=OTHER)
-        return account("ok")
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if command[-4:] == ["account", _setup.PROTOCOL, IDENTITY, "claude-remote"]:
+            assert kwargs["input"] == b""
+            assert kwargs["timeout"] == _setup.STEP_SECONDS
+            record(home, identity=OTHER)
+        return transport.process(command, **kwargs)
 
-    monkeypatch.setattr(_setup, "run", run)
-    monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe("linux", "2.43.0"))
+    monkeypatch.setattr(subprocess, "run", run)
     result = ssh_add(home, "claude-remote", "--yes")
     assert result.exit_code == 1
     assert "different machine or login" in result.output
@@ -1024,7 +1228,7 @@ def test_add_remote_refusals_call_nothing(home: Path, transport: Transport) -> N
         ("step-timeout", "The worker did not answer in time while checking Legion on the worker. Run the same command again."),
         ("os-error", "SSH failed while checking Legion on the worker."),
         ("host-key", "the host key is not trusted; check it yourself with ssh build-box, then run this again."),
-        ("config", "your SSH config sets SetEnv for this host; remove it for Host build-box."),
+        ("config", "your SSH config sets SetEnv for this host; check the host and system SSH config and remove the setting."),
         ("malformed", "the worker gave an answer this Legion does not understand."),
     ],
 )
@@ -1082,7 +1286,7 @@ def test_remote_add_reports_safe_ssh_diagnostics(home: Path, monkeypatch: pytest
         ("host-key", "the host key is not trusted; check it yourself with ssh build-box, then run this again."),
         ("verification-host-key", "the host key is not trusted; check it yourself with ssh build-box, then run this again."),
         ("os-error", "SSH failed while preparing the worker. The worker may still be finishing. Wait a few minutes, then run the same command again."),
-        ("config-refusal", "your SSH config sets SetEnv for this host; remove it for Host build-box."),
+        ("config-refusal", "your SSH config sets SetEnv for this host; check the host and system SSH config and remove the setting."),
         ("config-error", "ssh failed to read your SSH config."),
     ],
 )
@@ -1175,15 +1379,15 @@ def test_signin_refuses_a_changed_identity_before_the_program_opens(home: Path, 
 
 
 @pytest.mark.parametrize("code", [0, 7])
-def test_remote_signin_reports_the_ssh_exit(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, code: int) -> None:
+def test_remote_signin_reports_the_ssh_exit(home: Path, transport: Transport, code: int) -> None:
     selected_home = home / "another home"
     record(selected_home, account_ids=["claude-remote"])
     transport.reply(account=account("ok"))
-    monkeypatch.setattr(_setup, "connect", lambda *_args, **_kwargs: Call(["fixture-ssh"], {}))
-    monkeypatch.setattr(subprocess, "run", lambda command, **_kwargs: subprocess.CompletedProcess(command, code))
+    transport.signin_code = code
 
     result = CliRunner().invoke(main, ["--home", str(selected_home), "account", "signin", "claude-remote"])
     assert result.exit_code == code
+    assert transport.calls == [(verb, _setup.PROTOCOL, IDENTITY, "claude-remote") for verb in ("account", "signin")]
     if code:
         assert result.stdout.strip() == f"Retry: legion --home '{selected_home}' account signin claude-remote"
     else:
@@ -1261,29 +1465,42 @@ def test_remove_keeps_the_local_record_when_the_worker_refuses(home: Path, trans
     assert [worker.os for worker in stored(home).workers or []] == ["linux"]
 
 
-def test_remove_holds_the_writer_lock_during_the_bounded_call(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_remove_holds_the_writer_lock_during_the_bounded_call(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
     record(home, account_ids=["claude-remote"])
+    transport.reply(account_remove=Reply(0, b"removed", None))
     lock = FileLock(str(_home.settings_path(home).resolve()) + ".lock", timeout=0)
 
-    def run(worker: str, system: str, verb: str, *operands: str, stdin: bytes, timeout: float) -> Reply:
-        assert system == "linux"
-        assert (worker, verb, operands) == ("build-box", "account-remove", ("4", IDENTITY, "claude-remote"))
-        assert stdin == b""
-        assert timeout == _setup.STEP_SECONDS
-        with pytest.raises(Timeout), lock:
-            pytest.fail("the settings writer lock was available during removal")
-        return Reply(0, b"removed", None)
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if command[-4:] == ["account-remove", _setup.PROTOCOL, IDENTITY, "claude-remote"]:
+            assert kwargs["input"] == b""
+            assert kwargs["timeout"] == _setup.STEP_SECONDS
+            with pytest.raises(Timeout), lock:
+                pytest.fail("the settings writer lock was available during removal")
+        return transport.process(command, **kwargs)
 
-    monkeypatch.setattr(_setup, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     assert _remove.remove(home, "claude-remote") == ["Config folder kept on worker build-box."]
+    assert transport.calls == [("account-remove", _setup.PROTOCOL, IDENTITY, "claude-remote")]
     assert stored(home).agents == []
 
 
 @pytest.mark.parametrize("failure", ["cannot connect", "host key not trusted", "ssh failed"])
-def test_removing_a_remote_account_on_an_unreachable_worker_keeps_the_worker_side(home: Path, transport: Transport, failure: Failure) -> None:
+def test_removing_a_remote_account_on_an_unreachable_worker_keeps_the_host_record(home: Path, transport: Transport, failure: Failure) -> None:
     record(home, account_ids=["claude-remote"])
     transport.reply(account_remove=Reply(255, b"", failure))
-    assert _remove.remove(home, "claude-remote") == ["account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."]
+    with pytest.raises(_accounts.AccountError, match="Account claude-remote is kept here; run this again when the worker answers, or add --forget"):
+        _remove.remove(home, "claude-remote")
+    assert [agent.id for agent in stored(home).agents] == ["claude-remote"]
+    transport.reply(account_remove=Reply(0, b"removed", None))
+    assert _remove.remove(home, "claude-remote") == ["Config folder kept on worker build-box."]
+    assert stored(home).agents == []
+
+
+def test_forgetting_an_account_on_a_lost_worker_drops_only_the_host_record(home: Path, transport: Transport) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.reply(account_remove=Reply(255, b"", "cannot connect"))
+    line = "account claude-remote is still set up on build-box; remove it there yourself if you no longer need it."
+    assert _remove.remove(home, "claude-remote", forget=True) == [line]
     assert stored(home).agents == []
 
 

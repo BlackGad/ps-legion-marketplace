@@ -79,7 +79,16 @@ def test_judge_summary_and_body_require_matching_verdict() -> None:
 
 @pytest.mark.parametrize(
     "file",
-    [*sorted(SKILLS.rglob("*.md")), REPO / "README.md", REPO / "DESIGN.md", REPO / "AI.md", REPO / "docs/reference.md"],
+    [
+        *sorted(SKILLS.rglob("*.md")),
+        REPO / "README.md",
+        REPO / "DESIGN.md",
+        REPO / "AI.md",
+        REPO / "docs/reference.md",
+        REPO / "docs/remote-windows.md",
+        REPO / "docs/remote-linux.md",
+        REPO / "docs/remote-macos.md",
+    ],
     ids=lambda path: path.relative_to(REPO).as_posix(),
 )
 def test_local_markdown_links_resolve(file: Path) -> None:

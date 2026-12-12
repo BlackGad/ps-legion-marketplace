@@ -590,6 +590,8 @@ def _apply_remote_plan(changes: Plan, command: str, *, yes: bool, changed: bool)
             click.echo("Plan left unapplied. Nothing changed.")
             click.echo(f"Apply with: {command}")
             return 0
+    elif changes.name == "add" and _setup.DISPATCH_PAUSE_NOTICE in changes.notices:
+        click.echo(_setup.DISPATCH_PAUSE_NOTICE)
     outcome = step.run(click.echo)
     if isinstance(outcome, StepResult):
         click.echo(outcome.summary)

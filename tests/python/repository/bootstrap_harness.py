@@ -121,8 +121,8 @@ switch ($Mode) {
         $env:UV_TOOL_BIN_DIR = $env:UV_INSTALL_DIR
         $env:XDG_BIN_HOME = $env:UV_INSTALL_DIR
         $script:fakeUvPath = Join-Path $Scratch '.local/bin/uv.exe'
-        $parameters.Worker = '0123456789abcdef0123456789abcdef'
-        $parameters.Identity = $Mode.Substring('worker-'.Length)
+        $parameters.Identity = '0123456789abcdef0123456789abcdef'
+        $parameters.Intent = $Mode.Substring('worker-'.Length)
         $parameters.Tool = @('claude', 'codex')
         $parameters.Ref = 'main'
         if ($env:FAKE_WORKER_FAULT -in @('python', 'apply')) { $env:FAKE_UV_EXIT = '3' }
