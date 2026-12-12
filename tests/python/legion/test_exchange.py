@@ -408,10 +408,10 @@ def test_send_archive_renews_idle_and_allows_finish(tmp_path: Path, transfer: tu
 def staged_brief(home: Path, worktree: Path, brief: Path, received: Path) -> tuple[str, list[str]]:
     request = {"repo": str(worktree), "worktree": str(worktree), "brief": str(brief), "mode": "build", "tool": "claude"}
     commit = capture(worktree).commit
-    launch = {"launch_id": "x", "args": [], "stdin": False, "commit": commit, "ref": None, "fingerprint": []}
+    launch: _exchange.Launch = {"launch_id": "x", "args": [], "stdin": False, "commit": commit, "ref": None, "fingerprint": []}
     root = received
     root.mkdir()
-    with _exchange.input_archive(home, request, launch) as archive:  # type: ignore[arg-type]
+    with _exchange.input_archive(home, request, launch) as archive:
         with tarfile.open(fileobj=archive) as opened:
             names = opened.getnames()
         archive.seek(0)
