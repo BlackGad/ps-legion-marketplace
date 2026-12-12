@@ -571,6 +571,16 @@ def _launch_command(repo: Path, serialized: str) -> list[str]:
     return [sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload]
 
 
+def _refresh_telegram_menu(channel: str | None, home: Path) -> None:
+    if channel is None:
+        return
+    try:
+        click.echo(_telegram.menu(channel, home))
+    except (_telegram.TelegramError, _channel.ChannelError, OSError, RuntimeError) as error:
+        reason = " ".join(str(error).split())
+        click.echo(f"warning: Telegram menu for channel {channel}: {reason}", err=True)
+
+
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_command: str = "this again") -> int:
     if WINDOWS and not in_place:
         # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
@@ -612,12 +622,14 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
             save_last(repo, home, launch.saved)
         with ExitStack() as receivers:
 
-            def start_receiver(environment: dict[str, str]) -> None:
+            def prepare_session(environment: dict[str, str]) -> None:
                 if launch.pairing is not None:
                     kind, channel = launch.pairing
                     environment[PAIRING_KIND] = kind
                     environment[PAIRING] = channel
                     click.echo(f"starting pairing for channel {channel} on {launch.account}")
+                else:
+                    _refresh_telegram_menu(launch.channels.get("telegram"), home)
                 _start_receivers(launch, repo, home, settings, folders, environment, receivers)
 
             code = run_account(
@@ -629,7 +641,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 guardian=guardian,
                 launch_id=launch.launch_id,
                 channels=folders,
-                before_start=start_receiver,
+                before_start=prepare_session,
             )
         if agent.tool == "codex":
             _save_codex_thread(repo, home, launch)

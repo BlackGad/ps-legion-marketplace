@@ -1,4 +1,4 @@
-# The turn-end hook: blocks the overseer's turn once while a run has no wait or is not collected.
+# The turn-end hook finishes Telegram pairing or reminds the overseer to wait on and collect runs.
 # Anything unclear, late or marked for shutdown allows the turn to end.
 
 import json
@@ -9,9 +9,15 @@ from pathlib import Path
 import psutil
 
 from legion.core._home import find_repo_root, resolve_directory, same_path
-from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    PAIRING,
+    PAIRING_KIND,
+    read_guardian_launch,
+)
 from legion.core._run import is_member
 from legion.core._stop_event import stop_raised
+from legion.services.channels._telegram import finish_pairing
 from legion.services.dispatch import attention, attention_reason
 from legion.services.repository import _lease
 
@@ -44,9 +50,13 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
         return {}
     cwd = event.get("cwd")
     repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
-    # Only the session Legion launched for this repository is held, and not while its launch is shutting down.
+    # Only the session Legion launched for this repository can act.
     if not same_path(launch.repo, resolve_directory(repo)):
         return {}
+    pairing = environment.get(PAIRING, "")
+    if pairing and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.lease.tool == "claude" and event.get("hook_event_name") == TURN_END_EVENT["claude"]:
+        result = finish_pairing(pairing, home, launch.guardian)
+        return {"systemMessage": result} if result else {}
     session = event.get("session_id")
     holder = _lease.state(repo, codex_thread=session if isinstance(session, str) else "")
     if holder.state != "yours" or holder.lease is None:

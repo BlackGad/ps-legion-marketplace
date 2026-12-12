@@ -12,6 +12,7 @@ import sys
 import sysconfig
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -20,6 +21,7 @@ import psutil
 import pytest
 from cli_runner import run
 from launcher_fakes import recording_cli, write_executable
+from pydantic import JsonValue
 from settings_fakes import save_settings
 
 from legion.services.channels import (
@@ -391,12 +393,18 @@ def test_status_warns_once_per_tool_default_token_folder(repo: Path, home: Path,
 def test_receipt_names_the_admitted_channel_before_the_bridge_starts(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     folder = home / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
-    (folder / ".env").touch()
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
     real_popen = subprocess.Popen
     bridge_receipts = []
+    menu_calls = []
+
+    def bot(_token: str, method: str, _fields: dict[str, str], _files: list[tuple[str, Path]]) -> JsonValue:
+        menu_calls.append(method)
+        return [] if method == "getMyCommands" else True
 
     def child(words: list[str], **kwargs: Any) -> Any:
         if words[1:3] == ["-m", "legion.cli"] and "bridge" in words:
+            assert menu_calls == ["getMyCommands", "setMyCommands"]
             [registration] = _home.run_folder(home).glob("*.pid")
             launch_id = registration.read_text(encoding="utf-8").splitlines()[3]
             path = _launch_record.launch_path(home, launch_id)
@@ -405,6 +413,7 @@ def test_receipt_names_the_admitted_channel_before_the_bridge_starts(repo: Path,
             return real_popen([sys.executable, "-c", "pass"], **kwargs)
         return real_popen(words, **kwargs)
 
+    monkeypatch.setattr(_telegram, "call_bot", bot)
     monkeypatch.setattr(subprocess, "Popen", child)
     if mode == "resume":
         write_saved_launch(repo, home, account="codex-a")
@@ -416,6 +425,7 @@ def test_receipt_names_the_admitted_channel_before_the_bridge_starts(repo: Path,
     receipt = recorded["receipt"]
     assert receipt.get("channel") == ("" if mode == "console" else "main")
     if mode == "console":
+        assert menu_calls == []
         assert recorded["environment"]["TELEGRAM_STATE_DIR"] == str(folder.with_name(".none"))
     assert bridge_receipts == ([] if mode == "console" else [receipt])
     if mode == "resume":
@@ -1027,6 +1037,73 @@ def test_saved_launch_replays_its_channel(home: Path, repo: Path, monkeypatch: p
     assert calls[0][5] == {"telegram": folder}
 
 
+@pytest.mark.parametrize("scenario", ["connected", "failed-menu", "console", "pairing"])
+def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], scenario: str) -> None:
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    (folder / "access.json").write_text('{"allowFrom":["123"]}', encoding="utf-8")
+    if scenario == "pairing":
+        settings = _settings_io.load(home)
+        save_settings(home, settings.model_copy(update={"channels": []}))
+    connected = scenario in ("connected", "failed-menu")
+    launch = _overseer.Launch(
+        account="claude-a",
+        tool="claude",
+        home=str(home),
+        guardian="fixture",
+        arguments=[],
+        channels={"telegram": "main"} if connected else {},
+        pairing=("telegram", "main") if scenario == "pairing" else None,
+    )
+    menus: dict[str, JsonValue] = {}
+    events: list[str] = []
+
+    def bot(key: str, method: str, fields: dict[str, str], files: list[tuple[str, Path]]) -> JsonValue:
+        assert connected
+        assert key == "123:fixture"
+        assert files == []
+        events.append(method)
+        if scenario == "failed-menu":
+            raise _telegram.TelegramError("fixture offline")
+        scope = fields["scope"]
+        if method == "getMyCommands":
+            return menus.get(scope, [])
+        assert method == "setMyCommands"
+        menus[scope] = json.loads(fields["commands"])
+        return True
+
+    def account(*_args: object, before_start: Callable[[dict[str, str]], None], **_kwargs: object) -> int:
+        before_start({})
+        events.append("started account")
+        return 0
+
+    monkeypatch.setattr(_telegram, "call_bot", bot)
+    monkeypatch.setattr(_overseer, "run_account", account)
+    assert _overseer.start_launch(repo, launch, in_place=True) == 0
+    output = capsys.readouterr()
+    if scenario == "connected":
+        assert events == ["getMyCommands", "setMyCommands", "getMyCommands", "setMyCommands", "started account"]
+        assert list(menus) == ['{"type": "default"}', '{"type": "chat", "chat_id": 123}']
+        assert output.out.splitlines() == ["checking: telegram menu", "set: telegram menu"]
+        assert output.err == ""
+        events.clear()
+
+        assert _overseer.start_launch(repo, launch, in_place=True) == 0
+        output = capsys.readouterr()
+        assert events == ["getMyCommands", "getMyCommands", "started account"]
+        assert output.out.splitlines() == ["checking: telegram menu", "skip: telegram menu (already done)"]
+        assert output.err == ""
+    elif scenario == "failed-menu":
+        assert events == ["getMyCommands", "started account"]
+        assert output.out.splitlines() == ["checking: telegram menu"]
+        assert output.err.splitlines() == ["warning: Telegram menu for channel main: getMyCommands failed (network error)"]
+    else:
+        assert events == ["started account"]
+        assert "telegram menu" not in output.out
+        assert output.err == ""
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("mode", ["in-place", "tab", "resume"])
 def test_selected_launch_ignores_inherited_and_default_bot_folders(home: Path, repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
@@ -1138,6 +1215,10 @@ def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path
     sends = []
 
     def post(_token, method, fields, files):
+        if method == "getMyCommands":
+            return []
+        if method == "setMyCommands":
+            return True
         sends.append((method, fields, files))
         raise _telegram.TelegramError("fixture send failed")
 
@@ -1173,7 +1254,15 @@ def test_intentional_stop_sends_no_receiver_failure_warning(
         stream.write("import time\nfrom legion.core._stop_event import raise_stop\nraise_stop(Path(environment['LEGION_HOME']))\ntime.sleep(30)\n")
     monkeypatch.setattr(_receivers, "RECEIVER_START_TIMEOUT", 15)
     monkeypatch.setattr(_stop_event, "CHECK_SECONDS", 2)
-    monkeypatch.setattr(_telegram, "call_bot", lambda *_args: pytest.fail("an intentional stop tried to send a receiver warning"))
+
+    def post(_token: str, method: str, _fields: dict[str, str], _files: list[tuple[str, Path]]) -> JsonValue:
+        assert not pairing, "pairing contacted Telegram"
+        if method == "getMyCommands":
+            return []
+        assert method == "setMyCommands", "an intentional stop tried to send a receiver warning"
+        return True
+
+    monkeypatch.setattr(_telegram, "call_bot", post)
     monkeypatch.chdir(repo)
     args = ["--home", str(home), "--account", "claude-a"]
     if pairing:
@@ -1728,7 +1817,8 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
 def test_supervision_stops_before_the_registration_is_released(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], stop_at: str) -> None:
     folder = home / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
-    (folder / ".env").touch()
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    monkeypatch.setattr(_telegram, "call_bot", lambda _token, method, _fields, _files: [] if method == "getMyCommands" else True)
     bridge_pid = folder / "bridge.pid"
     crashed = folder / "crashed"
     bridge_script = folder / "fake_bridge.py"
