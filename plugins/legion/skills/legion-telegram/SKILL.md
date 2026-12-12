@@ -19,7 +19,7 @@ Each Guardian can own one Telegram channel. Before the owner closes the Guardian
 
 Launch details are in [bot folder](references/bot-folder.md). Foundry sessions are console-only.
 
-When the owner asks or allows a new chat after pairing, set the bot's command menu and tell the owner the one result line. The plugin answers `/start`, `/help` and `/status` itself.
+Legion checks the bot's command menu when a Guardian starts with Telegram connected. The plugin answers `/start`, `/help` and `/status` itself.
 
 Check the tool’s readiness before guiding the owner through pairing. Keep unfinished work in the notes. Do not claim a failed connection is ready.
 
