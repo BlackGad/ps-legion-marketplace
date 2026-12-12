@@ -29,6 +29,7 @@ from ssh_fake import Workers
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
+from legion.core._pack import build_member_pack
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._stop_event import stop_path
 from legion.services.dispatch import (
@@ -590,6 +591,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
     if tool == "copilot":
         assert record["stdin"] == ""
     else:
+        assert record["stdin"].startswith(build_member_pack(tool))
         assert record["stdin"].endswith(BRIEF_TEXT)
     assert (
         record["args"]

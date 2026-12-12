@@ -42,6 +42,7 @@ from legion.core._exchange_archive import (
     RESULT_STDERR,
     RESULT_STDOUT,
 )
+from legion.core._pack import build_member_pack
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.core._session_id import valid_session_id
 from legion.services.dispatch import _attachments, _target_git, _journal
@@ -176,7 +177,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Ite
             f"This is the `{report_path}` file beside the staged brief named by `LEGION_TASK`. "
             "This destination takes precedence over any report path in the task below.\n\n---\n\n"
         )
-        staged_brief.write_bytes(header.encode() + brief.read_bytes())
+        staged_brief.write_bytes((build_member_pack(request["tool"]) + "\n---\n\n").encode() + header.encode() + brief.read_bytes())
         spec = directory / "launch.json"
         spec.write_text(json.dumps({"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}), encoding="utf-8")
         objects = directory / INPUT_PACK

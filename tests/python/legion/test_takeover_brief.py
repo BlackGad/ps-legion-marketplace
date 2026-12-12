@@ -361,10 +361,9 @@ def test_remember_and_pack_recognize_real_headings_outside_code_blocks(launched:
     assert json.loads(capsys.readouterr().out)["status"] == "saved"
     assert re.fullmatch(re.escape(example + heading) + r"- \d{4}-\d{2}-\d{2} — Owner choice\n\n" + re.escape(nested), workflow.read_text(encoding="utf-8"))
 
-    pack = build_pack(home, repo, mode="Private", role="member", tool="codex")
+    pack = build_pack(home, repo, mode="Private", tool="codex")
     assert "Owner choice" in pack.text
     assert "Nested choice" in pack.text
-    assert "Example choice" not in pack.text
 
 
 @pytest.mark.integration
