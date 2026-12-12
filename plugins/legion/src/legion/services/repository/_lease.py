@@ -90,7 +90,7 @@ def take(repo: Path, home: Path) -> str:
         current = state(repo)
         launch = read_guardian_launch(home, launch_id)
         if current.state == "yours" and current.lease is not None:
-            result = "skip: lease write (already holder)"
+            result = "skip: lease take (already done)"
             if launch is None or not same_path(launch.repo, resolve_directory(repo)) or launch.lease != replace(current.lease, session=None):
                 return f"{result}\ncontext pack not built: no matching Guardian launch receipt"
             return _with_context(result, home, launch)
