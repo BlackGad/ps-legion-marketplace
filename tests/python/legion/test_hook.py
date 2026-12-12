@@ -18,7 +18,7 @@ from legion.hook._hook import (
     MEMBER_WITHOUT_TASK,
     HookInput,
     mode_text,
-    session_folder,
+    session_input,
 )
 
 HOOK = Path(__file__).resolve().parents[3] / "plugins" / "legion" / "hooks" / "session_start.py"
@@ -90,6 +90,62 @@ def test_subfolder_finds_the_repo_root(repo: Path) -> None:
     deep = repo / "src" / "deep"
     deep.mkdir(parents=True)
     assert mode_text(deep, {}) == UNBOUND
+
+
+def test_only_the_matching_launch_and_codex_thread_get_the_pack(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home = tmp_path / "home"
+    holder = register_launch(home, "codex", "codex-a", repo=repo)
+    other = register_launch(home, "codex", "codex-a", repo=repo)
+    write_lease(repo, launchId=holder, session="fixture-thread")
+    env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": holder}
+    pack = home / ".legion/run" / f"{holder}.context" / "pack.md"
+    foreign = tmp_path / "other"
+    (foreign / ".legion/state").mkdir(parents=True)
+    (foreign / ".legion/state/handoff.md").touch()
+    write_lease(foreign, launchId=holder, session="fixture-thread")
+
+    monkeypatch.setenv("LEGION_HOME", str(home))
+    monkeypatch.setenv("LEGION_LAUNCH_ID", holder)
+    monkeypatch.setattr(sys, "stdin", stdin(json.dumps({"cwd": str(repo), "session_id": "fixture-thread"})))
+    assert _hook.main(["--format", "context-json"]) == 0
+    text = json.loads(capsys.readouterr().out)["additionalContext"]
+    assert text == f"legion: read {pack} now, in full. It replaces any earlier Legion context. If you were about to end your turn, end it again after reading."
+    assert MILESTONE in pack.read_text(encoding="utf-8")
+    state = pack.with_name("state.json")
+    saved = state.read_bytes()
+    assert json.loads(saved)["read_at"] > 0
+    assert mode_text(repo, env, "wrong-thread").startswith(ORCHESTRATED)
+    assert mode_text(repo, env).startswith(ORCHESTRATED)
+    assert mode_text(repo, env | {"LEGION_LAUNCH_ID": other}, "fixture-thread").startswith(ORCHESTRATED)
+    assert mode_text(repo, env | {"LEGION_ROLE": "member", "LEGION_TASK": "brief.md"}, "fixture-thread") == MEMBER
+    assert mode_text(foreign, env, "fixture-thread").endswith(NO_GUARDIAN)
+    (pack.parents[1] / f"{holder}.launch").unlink()
+    assert mode_text(repo, env, "fixture-thread").endswith(NO_GUARDIAN)
+    assert state.read_bytes() == saved
+    assert not (pack.parents[1] / f"{other}.context").exists()
+
+
+def test_context_write_failure_keeps_session_start_guidance(repo: Path, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    launch = register_launch(home, repo=repo)
+    context = home / ".legion/run" / f"{launch}.context"
+    context.touch()
+    env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch}
+    fallback = mode_text(repo, env)
+    write_lease(repo, tool="claude", account="owner", launchId=launch)
+    assert mode_text(repo, env) == fallback.replace(ORCHESTRATED, ORCHESTRATED + " An overseer lease names `claude/owner`.")
+    context.unlink()
+    assert mode_text(repo, env).startswith(f"legion: read {context / 'pack.md'}")
+
+
+def test_context_build_failure_keeps_session_start_guidance(repo: Path, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    launch = register_launch(home, tool="unsupported", repo=repo)
+    write_lease(repo, tool="unsupported", account="owner", launchId=launch)
+    text = mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch})
+    assert text.startswith(ORCHESTRATED + " An overseer lease names `unsupported/owner`.")
+    assert "You are Guardian fixture-guardian" in text
+    assert not (home / ".legion/run" / f"{launch}.context").exists()
 
 
 @pytest.mark.integration
@@ -219,8 +275,9 @@ def test_lease_with_unreadable_file_keeps_mode_guidance(repo: Path, monkeypatch:
     assert mode_text(repo, {}) == f"{ORCHESTRATED}{UNREADABLE}\n{ASK_PLAINLY}\n{NO_GUARDIAN}"
 
 
-def test_hook_input_reads_cwd_only() -> None:
-    assert HookInput.from_json('{"cwd":"C:/work","session_id":"x"}') == HookInput("C:/work")
+def test_hook_input_reads_cwd_and_codex_session() -> None:
+    assert HookInput.from_json('{"cwd":"C:/work","session_id":"x"}') == HookInput("C:/work", "x")
+    assert HookInput.from_json('{"cwd":"C:/work","session_id":3}') == HookInput("C:/work")
     assert HookInput.from_json("{}") == HookInput(None)
     for bad in ("not json", "[]", '{"cwd":3}', ""):
         with pytest.raises((ValueError, TypeError)):
@@ -231,11 +288,11 @@ def test_session_folder_uses_existing_stdin_cwd(tmp_path: Path, monkeypatch: pyt
     monkeypatch.chdir(tmp_path)
     folder = tmp_path / "session folder"
     folder.mkdir()
-    assert session_folder(stdin(json.dumps({"cwd": str(folder)}))) == folder
-    assert session_folder(stdin("\ufeff" + json.dumps({"cwd": str(folder)}))) == folder
-    assert session_folder(stdin("not json")) == tmp_path
-    assert session_folder(stdin(json.dumps({"cwd": str(tmp_path / "missing")}))) == tmp_path
-    assert session_folder(None) == tmp_path
+    assert session_input(stdin(json.dumps({"cwd": str(folder)}))).folder() == folder
+    assert session_input(stdin("\ufeff" + json.dumps({"cwd": str(folder)}))).folder() == folder
+    assert session_input(stdin("not json")).folder() == tmp_path
+    assert session_input(stdin(json.dumps({"cwd": str(tmp_path / "missing")}))).folder() == tmp_path
+    assert session_input(None).folder() == tmp_path
 
 
 @pytest.mark.integration
@@ -499,17 +556,21 @@ def test_over_the_cap_reads_no_article_indexes(repo: Path, tmp_path: Path, monke
     assert "more in" in mode_text(repo, {"LEGION_HOME": str(home)})
 
 
-def test_text_outside_the_stdout_code_page_does_not_crash(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    home = tmp_path / "home"
-    make_hub(home, {"alpha": ["Caf\u00e9 \u65e5\u672c"]})
+def test_pack_pointer_preserves_non_ascii_home_on_cp1252(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home 日本"
+    launch = register_launch(home, "codex", "codex-a", repo=repo)
+    write_lease(repo, launchId=launch, session="fixture-thread")
     monkeypatch.setenv("LEGION_HOME", str(home))
-    monkeypatch.setattr(sys, "stdin", stdin(json.dumps({"cwd": str(repo)})))
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "stdin", stdin(json.dumps({"cwd": str(repo), "session_id": "fixture-thread"})))
     raw = io.BytesIO()
-    out = io.TextIOWrapper(raw, encoding="ascii", errors="strict")
+    out = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
     monkeypatch.setattr(sys, "stdout", out)
     assert _hook.main(["--format", "text"]) == 0
     out.flush()
-    assert "Caf? ??" in raw.getvalue().decode("ascii")
+    pack = home / ".legion/run" / f"{launch}.context" / "pack.md"
+    assert raw.getvalue().decode("utf-8").startswith(f"legion: read {pack} now, in full.")
 
 
 def test_home_lookup_failure_keeps_mode_guidance(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -56,6 +56,28 @@ def guardian_launch(repo: Path, account: str, arguments: list[str]) -> Launch:
     return Launch(account=account, home=str(repo), arguments=arguments, guardian="fixture-guardian")
 
 
+def test_guardian_launcher_warns_about_size_and_cleans_orphaned_context(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
+    launch = guardian_launch(tmp_path, "claude-a", ["-c", "pass"])
+    profile = _home.guardian_profile(tmp_path, launch.guardian)
+    profile.write_text("x" * (49 * 1024), encoding="utf-8")
+    run_folder = _home.run_folder(tmp_path)
+    orphan = run_folder / (("a" * 32) + ".context")
+    active = run_folder / (("b" * 32) + ".context")
+    for folder in (orphan, active):
+        folder.mkdir(parents=True)
+        (folder / "pack.md").touch()
+    active.with_suffix(".launch").touch()
+
+    assert start_launch(tmp_path, launch, in_place=True) == 0
+    output = capsys.readouterr().out
+    assert "Legion context is " in output
+    assert "Your parts: profile.md 49 KiB." in output
+    assert not orphan.exists()
+    assert (active / "pack.md").is_file()
+    assert not (run_folder / f"{launch.launch_id}.context").exists()
+
+
 @pytest.mark.parametrize("before_receivers", [True, False], ids=["before_receivers", "between_receivers_and_popen"])
 @pytest.mark.integration
 def test_global_stop_before_guardian_spawn(tmp_path: Path, capfd: pytest.CaptureFixture[str], before_receivers: bool) -> None:
@@ -397,7 +419,8 @@ def test_lease_persists_after_the_launcher_exits(tmp_path: Path, monkeypatch: py
     assert _lease.state(tmp_path).state == "other"
     output = capfd.readouterr().out.splitlines()
     assert output[0] == "lease taken"
-    monkeypatch.setenv("LEGION_LAUNCH_ID", output[1])
+    assert output[1].startswith("legion: read ")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", output[2])
     assert _lease.release(tmp_path) == "lease released"
 
 
@@ -465,7 +488,9 @@ raise SystemExit(subprocess.call(words, shell=True, cwd={str(tmp_path)!r}, timeo
 """
     launch = guardian_launch(tmp_path, "codex-a", ["-c", code])
     assert start_launch(tmp_path, launch, in_place=True) == 0
-    assert capfd.readouterr().out.splitlines() == ["lease taken"]
+    result, pointer = capfd.readouterr().out.splitlines()
+    assert result == "lease taken"
+    assert pointer.startswith("legion: read ")
     lease = json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))
     assert (lease["tool"], lease["account"]) == ("claude", "codex-a")
 
