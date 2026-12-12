@@ -1,6 +1,6 @@
 {
   "audience": "public",
-  "checkpoint_id": "sha256:b7361cd38ce3e7778a859609bbb48f97cfb8b3a13023ead8cf5eac9618bfb48d",
+  "checkpoint_id": "sha256:4f34394c15273aa67da69e5037e32dcb7b030d6e6beccd7e66cebe0d11335af0",
   "coverage": {
     "knowledge_word_count": 8715,
     "minimum_retention_ratio": 0.2,
@@ -311,7 +311,7 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-retry-safely.md",
       "reason": "Covers retries after interrupted writes.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "52dcc14f3b14587f524f536c1d2249369546d1434ffc53af9dfda5ec560befde",
+      "sha256": "78f54d2181061b08d466e7c818f62e7c689780f92acb4cee559358e78b17dd8f",
       "wiki": "legion-baseline",
       "words": 97
     },

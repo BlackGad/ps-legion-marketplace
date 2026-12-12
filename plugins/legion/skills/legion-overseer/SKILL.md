@@ -1,6 +1,6 @@
 ---
 name: legion-overseer
-description: Use when the owner asks to continue, check status, make a roadmap, park or pick up a request, or orchestrate a goal or milestone in a repo with .legion/state; never in member mode.
+description: Use when the owner asks to continue, check status, roadmap, park or pick up a request, orchestrate work, set up or remove orchestration, or a fixed repo script is missing; never in member mode.
 ---
 
 # Overseer
@@ -34,7 +34,7 @@ Suggest a goal once if a milestone needs several specs, parts that could ship se
 
 For any agent tool operation, read the selected account's tool skill. Stop if that tool skill is missing; do not guess commands or capabilities. Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)); every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 
-This planner owns the tracked workflow. Activate only on the owner's request in an orchestrated repo; member mode disables this skill. Load `legion-personalisation` for how to use the owner's settings, notes and Guardian profile. Follow [takeover.md](references/takeover.md) to read the startup context. Use installed method skills for design, TDD, debugging, and review content when present. [Dispatch and collect](references/task-loop.md#dispatch) using the overseer's own tool skill's keep-the-session-responsive section. Members follow `legion-member` and its report format.
+Member mode disables this skill. First, a request to set up or remove orchestration goes straight to [setup.md](references/setup.md), in any repository, before the orchestrated-repo guard and any takeover. This planner owns the tracked workflow. For every other request, activate only on the owner's request in an orchestrated repo. Load `legion-personalisation` for how to use the owner's settings, notes and Guardian profile. Follow [takeover.md](references/takeover.md) to read the startup context. Use installed method skills for design, TDD, debugging, and review content when present. [Dispatch and collect](references/task-loop.md#dispatch) using the overseer's own tool skill's keep-the-session-responsive section. Members follow `legion-member` and its report format.
 
 Follow [pending results](references/pending-results.md) for every promised future outcome, including workers, hosted checks and external jobs.
 
@@ -46,8 +46,12 @@ Follow [pending results](references/pending-results.md) for every promised futur
 - Take the lease at every takeover, including a resumed conversation, and again after context compaction before continuing work. Follow the [lease checks and stop rule](references/takeover.md#lease-checks) before launching a member.
 - Only the lease holder edits the handoff. Use [takeover.md](references/takeover.md) for write-ahead records and report review. Keep only durable details for ad hoc work, including running legion tasks.
 - Owner notes and repository choices govern routing; save newly stated or legion-reported preferences using the [shared memory rule](../legion-personalisation/SKILL.md#identity-and-hard-rules). Start every dispatch, resume and review round with the [dispatch checklist](references/task-loop.md#dispatch-checklist). Without preferences, follow [default routing](references/task-loop.md#default-routing) and the [first legion dispatch](references/task-loop.md#first-legion-dispatch) sandbox question; [model tiers and cost consent](references/task-loop.md#model-tiers) say which tier fits. Respect exclusions, careful use and paid-use approval. Never resume on a different account.
-- When a named container dispatch reports a changed or missing approval, use the [owner approval flow](../legion-repository/references/contained.md) before retrying. Take authorization from the owner's own words in this session.
+- When a named container dispatch reports a changed or missing approval, use the [owner approval flow](references/contained.md) before retrying. Take authorization from the owner's own words in this session.
 - <a id="reread-notes"></a>Read the owner notes and the Guardian's profile again before every dispatch, every resume of a member session, and every review round (a recheck of fixes counts). Follow the notes' limits and routing lines and the profile's tone and format; either may have changed, and a long session forgets them.
+- **Setup and dismissal.** When the owner asks to set up or remove orchestration, or `.legion/configuration` is missing, go straight to [setup.md](references/setup.md) before any takeover; it needs no handoff or lease. Preserve all unrelated orchestration files, including installed skills and plugins. Private keeps the [rules block](references/rules-file-lines.md) in workflow and never edits tracked repo files; Shared adds it to the repo's rules file. Take legion out of a repository only with the dismiss command in setup.md, after saying its plan; Private loses its history unless `.legion/` was pushed.
+- Never overwrite an existing orchestration file without showing its diff. Read before editing and make the smallest change.
+- Turn each fixed gate, build, benchmark or cleanup into an indexed script named in repository workflow and call it instead of rebuilding its commands ([setup.md](references/setup.md)). Scripts check current state first; a repeat reports completed work as skipped and changes nothing.
+- Repository choices live in workflow, personal preferences in notes, account and channel data in owner settings.
 - Fixed repo gates run only through indexed scripts named in repository workflow; delegate creation of a missing fixed script and index row before using it. Never force-push or amend. Follow the configured delivery mode before merging to main; see [task-loop.md](references/task-loop.md).
 - Follow the [shared question rule](../legion-personalisation/SKILL.md#identity-and-hard-rules) for every owner question. Keep progress and owner-facing reports in the [Guardian's profile](../legion-personalisation/SKILL.md#identity-and-hard-rules), in a supported format.
 - Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
@@ -67,7 +71,7 @@ For update requests, tell the owner “Save your work, close Legion, run `legion
 
 ## Stop and verification
 
-If repo configuration is missing, load `legion-repository`; if owner personalisation is missing, load `legion-personalisation`. Bring a legion member's scope or public API question to the owner. If no legion account is usable, follow [task-loop.md](references/task-loop.md) for ad hoc work or [the execution choice](references/milestone-flow.md#execution-choice) for a milestone. If no fallback is chosen or available, record the pause and wait. Do not dispatch from an unresolved handoff row.
+If repo configuration is missing, follow [setup.md](references/setup.md); if owner personalisation is missing, load `legion-personalisation`. Bring a legion member's scope or public API question to the owner. If no legion account is usable, follow [task-loop.md](references/task-loop.md) for ad hoc work or [the execution choice](references/milestone-flow.md#execution-choice) for a milestone. If no fallback is chosen or available, record the pause and wait. Do not dispatch from an unresolved handoff row.
 
 - [ ] After every push, I read the hosted CI result before calling the task done.
 - [ ] When a task or legion run finishes, I report it on every connected channel, wherever the owner last wrote from.

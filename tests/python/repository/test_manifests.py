@@ -65,7 +65,7 @@ def test_hook_commands_use_the_required_root_and_format() -> None:
 
 
 def test_stable_schema_references() -> None:
-    template = read_json(SKILLS / "legion-repository/references/project-template.json")
+    template = read_json(SKILLS / "legion-overseer/references/project-template.json")
     assert template["$schema"] == "https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/project.schema.json"
     schemas = sorted((PLUGIN / "schemas").glob("*.schema.json"))
     assert schemas
