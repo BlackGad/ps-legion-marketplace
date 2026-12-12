@@ -120,9 +120,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-15, ubuntu-24.04]
+        # Windows is the slowest system, so it runs three shards of similar length.
+        # The last shard takes every file the first two leave out.
+        include:
+          - {os: windows-2025, shard: contained, workers: 4, select: tests/python/legion/test_contained.py}
+          - {os: windows-2025, shard: dispatch, workers: 4, select: tests/python/legion/test_dispatch.py tests/python/legion/test_run_lifecycle.py tests/python/legion/test_remote_dispatch.py}
+          - {os: windows-2025, shard: rest, workers: 4, select: --ignore=tests/python/legion/test_contained.py --ignore=tests/python/legion/test_dispatch.py --ignore=tests/python/legion/test_run_lifecycle.py --ignore=tests/python/legion/test_remote_dispatch.py}
+          - {os: macos-15, shard: all, workers: 2, select: ''}
+          - {os: ubuntu-24.04, shard: all, workers: 2, select: ''}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-2025' && 40 || 25 }}
+    timeout-minutes: 25
     permissions:
       contents: read
     env:
@@ -141,11 +148,11 @@ jobs:
         run: |
           $pwsh = (Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
           "LEGION_TEST_PWSH=$pwsh" >> $env:GITHUB_ENV
-      - run: uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n 2 -m integration
+      - run: uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n ${{ matrix.workers }} -m integration ${{ matrix.select }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: process-${{ runner.os }}
+          name: process-${{ runner.os }}-${{ matrix.shard }}
           path: .legion/temp/python/junit.xml
           include-hidden-files: true
           if-no-files-found: ignore

@@ -313,14 +313,20 @@ def test_integration_process_matrix_and_gate() -> None:
     integration = (WORKFLOWS / "integration.yml").read_text(encoding="utf-8")
     jobs = job_blocks(integration)
     process = jobs["process"]
-    assert "os: [windows-2025, macos-15, ubuntu-24.04]" in process
+    for os_name in ("windows-2025", "macos-15", "ubuntu-24.04"):
+        assert f"os: {os_name}," in process
+    # The last Windows shard ignores exactly the files the other two select, so no test is lost.
+    shards = {m.group(1): m.group(2) for m in re.finditer(r"os: windows-2025, shard: (\w+), workers: 4, select: (.*)\}", process)}
+    assert set(shards) == {"contained", "dispatch", "rest"}
+    selected = sorted(re.findall(r"tests/python/legion/test_\w+\.py", shards["contained"] + " " + shards["dispatch"]))
+    assert selected == sorted(re.findall(r"--ignore=(\S+)", shards["rest"]))
     assert "fail-fast: false" in process
     assert process.count("uses: actions/checkout@") == process.count(PINNED_REF) == 1
     assert "persist-credentials: false" in process
     assert "LEGION_TEST_PWSH=$pwsh" in process
     assert "python-version: ${{ env.PYTHON_VERSION }}" in process
-    assert "run: uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n 2 -m integration" in process
-    assert "name: process-${{ runner.os }}" in process
+    assert "run: uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n ${{ matrix.workers }} -m integration ${{ matrix.select }}" in process
+    assert "name: process-${{ runner.os }}-${{ matrix.shard }}" in process
     assert "path: .legion/temp/python/junit.xml" in process
     report = jobs["report-process"]
     assert "needs: process" in report
