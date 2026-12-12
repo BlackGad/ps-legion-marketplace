@@ -248,6 +248,7 @@ def _workflow(rules: Optional[str], has_gate: bool, private: bool) -> str:
     text = reference("workflow-template.md").rstrip() + "\n\n" + "\n".join(choices) + "\n"
     if private:
         text += "\n" + reference("rules-file-lines.md").rstrip() + "\n"
+        text += "\n## Overrides\n"
     return text
 
 

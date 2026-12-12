@@ -101,7 +101,8 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 - `plugins/legion/tools.json` lists the supported coding CLIs (claude, codex, copilot): how to find each one, its account folder variable and its plugin and hook commands. It is generated from each tool skill's `tool.json`, never edited by hand.
 - `plugins/legion/helpers.json` lists the helper programs `legion tool install --tool <id>` can install, such as git or node, with their checks and download steps.
-- `tools/generate.py` rewrites `tools.json` and the editor schemas. Run it after changing a `tool.json`.
+- `tools/generate.py` rewrites `tools.json`, the [repository tools index](../tools/README.md) and the editor schemas. Run it after changing a `tool.json`.
+- Run `uv run --no-project python tools/flaky.py` with an authenticated GitHub CLI to find failures across the latest 100 completed runs per workflow. Use `--integration-only` for integration results or `--json` for machine-readable output.
 
 ### Prerequisites and CLI guides
 
@@ -401,7 +402,7 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 | --- | --- |
 | `legion goals list` / `legion goals show <id-or-title-part>` | Show the current goal and milestone, or one goal with milestones and queue. |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests or show one item. |
-| `legion remember TEXT [--scope repo\|global\|knowledge] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. The MCP equivalent is `remember`. |
+| `legion remember TEXT [--scope repo\|global\|team\|knowledge] [--override] [--audience overseer-only\|every-agent] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. The MCP equivalent is `remember`. |
 
 ##### Read the queue or find a receipt
 
@@ -506,7 +507,9 @@ Take the lease at every takeover, including conversation resume and after contex
 
 ### Save a decision or route work
 
-The lease holder can use `remember` to save one line in the owner's words. Repository choices go in the workflow file by default. Choose `global` for a preference that applies across repositories, or `knowledge` to queue a lesson candidate for Reflect. Filing a candidate in the knowledge hub requires the owner's approval. A repeated line keeps its original date. The receipt gives the scope, file path and whether Legion saved or skipped the line. [Shared memory contract](../AI.md#shared-memory)
+The lease holder can use `remember` to save one line in the owner's words. The default scope, `repo`, saves a personal repository choice in the Legion home in Shared mode and in the inner workflow file in Private mode. Use `global` for a personal choice across repositories, `team` for the tracked workflow in Shared mode, or `knowledge` to queue a lesson candidate for Reflect. Filing a candidate in the knowledge hub requires the owner's approval.
+
+The default audience uses the usual placement for each scope. For notes and workflows, use `--audience every-agent` to file the line under `## For every agent`. Lesson candidates accept only the default audience. Use `--override` for an explicit owner override in either personal layer. It files the line under `## Overrides` even when both flags are supplied. A repeated line in the same section keeps its original date. The receipt gives the scope, file path and whether Legion saved or skipped the line. [Shared memory contract](../AI.md#shared-memory)
 
 Without a stated preference, the overseer picks among your eligible accounts by task, capacity and cost, never reviews code with the agent that wrote it, and says which account it chose. Your saved preferences take priority. Runs pass no model flag by default; a flag is passed only when owner notes name a model or allow a tier ([model tiers](../plugins/legion/skills/legion-overseer/references/task-loop.md#model-tiers)). Without owner preferences the overseer follows [default routing](../plugins/legion/skills/legion-overseer/references/task-loop.md#default-routing).
 

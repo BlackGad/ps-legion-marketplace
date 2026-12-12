@@ -1,5 +1,6 @@
 # A stand-in for claude, codex, copilot, git and az. Its wrapper names it in LEGION_FAKE_NAME; the test
 # chooses its behavior through LEGION_FAKE_* variables, or LEGION_FAKE_<NAME>_* for one fake only.
+from contextlib import suppress
 import json
 import os
 import subprocess
@@ -7,6 +8,7 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from waiting import WaitTimeoutError, eventually
 
 # Publish readiness only after closing the PID file. Readers never need to open the marker.
 SLEEPER = """
@@ -69,7 +71,7 @@ def metadata(name: str, fixture: str) -> int:
         if response == "hang":
             marker = Path(setting("LOG")) / "grandchild.pid"
             subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker)])
-            time.sleep(60)
+            time.sleep(60)  # wait-ok: emulate a hung metadata request until the probe times out
             return 1
         if isinstance(response, str):
             output.write(response.encode("utf-8") + b"\n")
@@ -142,17 +144,16 @@ def main() -> int:
         sys.stderr.write(answer.get("stderr", ""))
         return int(answer.get("exit", 0))
     if delay := own_setting(name, "DELAY"):
-        time.sleep(float(delay))
+        time.sleep(float(delay))  # wait-ok: inject the configured fake CLI response latency
     if name == "git" and not own_setting(name, "EXIT") and not own_setting(name, "SLEEP"):
         (Path(sys.argv[2]) / ".git").mkdir()
         return 0
     if own_setting(name, "SLEEP"):
         marker = Path(setting("LOG")) / "grandchild.pid"
         subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker)], start_new_session=bool(own_setting(name, "DETACH")))
-        deadline = time.monotonic() + 20
-        while not marker.is_file() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        time.sleep(float(own_setting(name, "SLEEP")))
+        with suppress(WaitTimeoutError):
+            eventually(marker.is_file, "fake CLI grandchild PID file", timeout=20)
+        time.sleep(float(own_setting(name, "SLEEP")))  # wait-ok: model an unresponsive CLI for the configured duration
     if own_setting(name, "STDOUT"):
         sys.stdout.write(Path(own_setting(name, "STDOUT")).read_text(encoding="utf-8"))
     if own_setting(name, "STDERR"):

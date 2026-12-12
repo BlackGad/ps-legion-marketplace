@@ -212,7 +212,7 @@ def test_concurrent_writers_never_show_a_reader_a_partial_cache(plugin: Path, re
     workers = [threading.Thread(target=write, args=(fail,)) for fail in (False, True)] + [threading.Thread(target=read) for _ in range(2)]
     for worker in workers:
         worker.start()
-    time.sleep(3)
+    time.sleep(3)  # wait-ok: give concurrent readers and writers a fixed stress-test window
     stop.set()
     for worker in workers:
         worker.join()

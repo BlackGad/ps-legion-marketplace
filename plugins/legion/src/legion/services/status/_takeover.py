@@ -11,6 +11,7 @@ from legion.core._home import (
     guardian_profile,
     legion_home,
     owner_path_safe,
+    repository_notes_path,
     resolve_directory,
     same_path,
     settings_path,
@@ -164,6 +165,7 @@ def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
         profile = BriefFile(path=None, state="unreadable")
     files = {
         "notes": _read_file(settings_path(home).with_name("notes.md"), home),
+        "repo_notes": _read_file(repository_notes_path(home, repo), home),
         "profile": profile,
         "knowledge_candidates": _read_file(home / KNOWLEDGE_CANDIDATES, home),
     }

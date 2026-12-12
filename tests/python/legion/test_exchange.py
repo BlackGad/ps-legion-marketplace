@@ -7,7 +7,6 @@ import stat
 import sys
 import tarfile
 import threading
-import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,6 +27,7 @@ from legion.services.dispatch import (
     _journal,
     collect,
 )
+from waiting import eventually
 
 OUTCOME = {"exit": 0, "stopped": False, "session": None, "hit": None, "ended": "2026-01-01T00:00:00Z"}
 worktree = worktree_fixture
@@ -361,10 +361,7 @@ def test_send_archive_stops_a_stalled_receiver(tmp_path: Path, transfer: tuple[P
     marker.parent.mkdir(parents=True)
 
     def stop_after_launch() -> None:
-        deadline = time.monotonic() + 5
-        while not started.exists() and time.monotonic() < deadline:
-            time.sleep(0.025)
-        assert started.exists()
+        eventually(started.exists, "exchange transport startup")
         marker.touch()
 
     with ThreadPoolExecutor(max_workers=1) as executor, source.open("rb") as archive:

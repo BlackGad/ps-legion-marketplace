@@ -1,5 +1,6 @@
 # The fake docker and devcontainer: they log each call and answer from files in FAKE_STATE.
 
+from contextlib import suppress
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import tarfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+from waiting import WaitTimeoutError, eventually
 
 state = Path(os.environ["FAKE_STATE"])
 name, *args = sys.argv[1:]
@@ -45,9 +47,8 @@ def tag_image(image: dict, tag: str) -> None:
 
 
 def wait_for_release(marker: str) -> None:
-    deadline = time.monotonic() + 45
-    while (state / marker).exists() and time.monotonic() < deadline:
-        time.sleep(0.02)
+    with suppress(WaitTimeoutError):
+        eventually(lambda: not (state / marker).exists(), f"release of Docker marker {marker}", timeout=45)
 
 
 def mount(text: str) -> dict:
@@ -61,7 +62,7 @@ def up() -> None:
     id = token * 2
     if (state / "hang-up").exists():
         (state / f"{id}.container").write_text(json.dumps({"Id": id, "Config": {"Labels": {label: token}}, "State": {"Running": True}}), encoding="utf-8")
-        time.sleep(5)
+        time.sleep(5)  # wait-ok: model a Docker command that hangs after creating its container
     config = json.loads(Path(value("--config")).read_text(encoding="utf-8"))
     assert "--pull=never" in config["runArgs"]
     labels = dict(args[index + 1].split("=", 1) for index, word in enumerate(args) if word == "--id-label")

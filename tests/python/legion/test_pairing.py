@@ -4,7 +4,6 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -13,6 +12,7 @@ from cli_runner import run
 from launcher_fakes import recording_cli
 
 from legion.core import _validate
+from waiting import eventually
 
 PROFILE = ".legion/guardians/first/profile.md"
 SETTINGS = ".legion/configuration/personalisation.json"
@@ -420,12 +420,7 @@ def test_pairing_checks_both_receiver_pid_files(
 
 
 def wait_for_record(record: Path) -> None:
-    deadline = time.monotonic() + 12
-    while time.monotonic() < deadline:
-        if record.is_file():
-            return
-        time.sleep(0.05)
-    pytest.fail("the fake Claude did not start")
+    eventually(record.is_file, "fake Claude to record its startup")
 
 
 def hold_receiver(record: Path) -> Path:

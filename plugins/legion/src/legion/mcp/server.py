@@ -36,7 +36,7 @@ from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
 from legion.services.status import StatusReport
-from legion.services.status._remember import MemoryReceipt, MemoryScope
+from legion.services.status._remember import MemoryAudience, MemoryReceipt, MemoryScope
 from legion.services.status._takeover import TakeoverBrief
 from legion.services.strategy import StrategyError, Target
 from legion.services.strategy import write as write_strategy
@@ -160,9 +160,10 @@ def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
         description="Save one durable owner choice or lesson for later sessions. Requires the repository's overseer lease.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
-    async def remember(text: str, ctx: Context, scope: MemoryScope = "repo", repo: str | None = None) -> MemoryReceipt:
+    async def remember(text: str, ctx: Context, scope: MemoryScope = "repo", repo: str | None = None, override: bool = False, audience: MemoryAudience = "overseer-only") -> MemoryReceipt:
         repo_args = ["--repo", repo] if repo is not None else []
-        arguments = ["remember", "--scope", scope, "--json", *repo_args, "--", text]
+        override_args = ["--override"] if override else []
+        arguments = ["remember", "--scope", scope, "--audience", audience, "--json", *repo_args, *override_args, "--", text]
         report = await _run_cli(arguments, home, codex_thread=_request_thread(ctx) or "")
         return MemoryReceipt.model_validate_json(report)
 
