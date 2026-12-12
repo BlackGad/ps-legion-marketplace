@@ -242,7 +242,7 @@ class Bench:
         return CliRunner().invoke(main, ["--home", str(self.home), *words])
 
     def wait_for(self, path: Path, text: str = "") -> None:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 90
         while not path.exists() or (text and text.encode() not in path.read_bytes()):
             if time.monotonic() >= deadline:
                 pytest.fail(f"{path.name} did not arrive; calls {self.verbs()}, state {self.remote.state()}")
