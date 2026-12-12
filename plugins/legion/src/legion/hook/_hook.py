@@ -32,6 +32,7 @@ MEMBER = (
 )
 MEMBER_WITHOUT_TASK = "legion: LEGION_ROLE=member without LEGION_TASK; ignored."
 ORCHESTRATED = "legion: this repo is orchestrated. Say continue to act as the overseer."
+ASK_PLAINLY = "Ask the owner in plain messages; never use a blocking question dialog."
 NO_GUARDIAN = "No Guardian: this session was not started by legion here."
 LEASE_NOTES = {
     "holder": " An overseer lease names `{tool}/{account}`.",
@@ -85,7 +86,8 @@ def mode_text(folder: Path, environment: Mapping[str, str]) -> str:
     repo = find_repo_root(folder)
     if not (repo / ".legion" / "state" / "handoff.md").exists():
         return ""
-    text = ORCHESTRATED + lease_note(repo) + "\n" + guardian_note(repo, configured_home, environment.get(LAUNCH_ID, ""), environment.get(PAIRING, ""), environment.get(PAIRING_KIND, ""))
+    guardian = guardian_note(repo, configured_home, environment.get(LAUNCH_ID, ""), environment.get(PAIRING, ""), environment.get(PAIRING_KIND, ""))
+    text = f"{ORCHESTRATED}{lease_note(repo)}\n{ASK_PLAINLY}\n{guardian}"
     hub = knowledge_hub(configured_home)
     return text if hub is None else f"{text}\n{hub_block(hub).text}"
 
