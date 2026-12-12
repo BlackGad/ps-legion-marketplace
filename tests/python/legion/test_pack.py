@@ -153,23 +153,37 @@ def test_member_gets_only_global_overrides_and_every_agent_notes(sources: tuple[
     assert "Repository personal notes" not in pack.text
 
 
-@pytest.mark.parametrize("home_spelling", ["{home}/notes", "{home_posix}/notes"])
-def test_member_pack_leaves_out_lines_that_name_local_paths(sources: tuple[Path, Path, Path, Path, Path], home_spelling: str) -> None:
+def test_member_pack_leaves_out_lines_that_name_absolute_paths(sources: tuple[Path, Path, Path, Path, Path]) -> None:
     home, repo, notes, _, _ = sources
-    own = home_spelling.format(home=home, home_posix=home.as_posix())
+    dropped = ["C:\\Users\\me\\hidden", "d:/data/hidden", "\\\\server\\share\\hidden", "/srv/hidden", "see /tmp/hidden.txt", "(/mnt/data)", "/home/me/hidden"]
+    kept = ["Plain override", "Run /rename now", "Use /telegram:access", "https://example.com/docs/x", "src/app.py", "a/b/c", "./rel/path", "../up/one", "Plain rule"]
     notes.write_text(
-        "## Overrides\n- Keep C:\\Users\\me\\secret out\n- Plain override\n"
-        "## For every agent\n"
-        "- Share \\\\server\\share\\docs\n- Open /home/me/project\n- Read /Users/me/project\n"
-        f"- Use {own}\n- See https://example.com/docs and src/app.py\n- Plain rule\n",
+        "## Overrides\n" + "".join(f"- {line}\n" for line in [dropped[0], kept[0], *dropped[1:3]]) + "## For every agent\n" + "".join(f"- {line}\n" for line in [*dropped[3:], *kept[1:]]),
         encoding="utf-8",
     )
 
     pack = build_pack(home, repo, mode="Private", role="member", tool="codex")
 
-    assert all(line in pack.text for line in ("Plain override", "Plain rule", "https://example.com/docs"))
-    assert all(line not in pack.text for line in ("secret out", "server", "/home/me", "/Users/me", own, str(home)))
-    assert pack.text.count("5 line(s) were left out because they name local paths.") == 1
+    assert all(line in pack.text for line in kept)
+    assert "hidden" not in pack.text
+    assert "/mnt/data" not in pack.text
+    assert pack.text.count(f"{len(dropped)} line(s) were left out because they name local paths.") == 1
+
+
+def test_member_size_warning_lists_only_member_parts(sources: tuple[Path, Path, Path, Path, Path]) -> None:
+    home, repo, notes, workflow, _ = sources
+    personal = repository_notes_path(home, repo)
+    personal.parent.mkdir(parents=True)
+    personal.write_text("## For every agent\nPersonal\n", encoding="utf-8")
+    notes.write_text("## For every agent\n" + "Global rule\n" * 5000, encoding="utf-8")
+    workflow.write_text("## Task\n" + "Team rule\n" * 5000, encoding="utf-8")
+
+    pack = build_pack(home, repo, mode="Shared", role="member", tool="codex")
+
+    assert pack.size_warning is not None
+    assert "global notes.md" in pack.size_warning
+    assert "workflow.md" not in pack.size_warning
+    assert "repository notes.md" not in pack.size_warning
 
 
 def test_pack_labels_absent_non_regular_and_invalid_utf8_sources(sources: tuple[Path, Path, Path, Path, Path]) -> None:

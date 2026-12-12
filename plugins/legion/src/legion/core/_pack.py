@@ -44,7 +44,8 @@ _ROLE_DEFAULTS = {
     "member": "Work within the assigned task and checkout. Follow the repository checks and report the result to the overseer.",
 }
 _LIMIT_BYTES = 48 * 1024
-_LOCAL_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[^\s\\]|(?<![\w.~])/(?:home|Users)/")
+# A Windows drive path, a UNC path, or a POSIX path of at least two segments. A single `/word` (a slash command) is not a path.
+_LOCAL_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[^\s\\]|(?<![\w./])/[^/\s]+/")
 _SHARED_OVERRIDES = "The shared workflow has an Overrides section. Legion ignores this section. Move personal rules to your notes."
 
 
@@ -96,9 +97,8 @@ def _note_parts(text: str) -> tuple[str | None, str, str]:
 
 
 # A line that names a local path stays on the host. Return the other lines and how many were left out.
-def _without_local_paths(text: str, home: Path) -> tuple[str, int]:
-    own_home = (str(home), home.as_posix())
-    kept = [line for line in text.splitlines(keepends=True) if not (_LOCAL_PATH.search(line) or any(path in line for path in own_home))]
+def _without_local_paths(text: str) -> tuple[str, int]:
+    kept = [line for line in text.splitlines(keepends=True) if not _LOCAL_PATH.search(line)]
     return "".join(kept), len(text.splitlines()) - len(kept)
 
 
@@ -183,8 +183,8 @@ def build_pack(
     left_out = 0
     if member:
         # A member gets only the owner's global Overrides and "For every agent" notes, without lines that name local paths.
-        global_overrides, left_out = _without_local_paths(global_overrides, home)
-        global_every_agent, more = _without_local_paths(global_every_agent, home)
+        global_overrides, left_out = _without_local_paths(global_overrides)
+        global_every_agent, more = _without_local_paths(global_every_agent)
         left_out += more
         repo_overrides = ""
     sections.extend(
@@ -210,6 +210,8 @@ def build_pack(
     if mode == "Shared":
         owner_parts.append((workflow.label, team_rules))
         fingerprint_parts.append((workflow.label, workflow.text))
+    # A member's pack holds only the global parts, so only those are sized.
+    owner_parts = [part for part in owner_parts if not member or part[0] == global_notes.label]
     if role == "overseer":
         profile = _read(home / ".legion/guardians" / guardian / "profile.md", home, "profile.md") if guardian else _Source("profile.md", issue="missing")
         sections.append(_section("Guardian profile", profile.display(profile.text)))
