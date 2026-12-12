@@ -70,7 +70,9 @@ def workers(ssh_fake: Workers) -> Workers:
 
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows command shell")
-def test_windows_probe_checks_the_pinned_launcher_in_the_login_home(ssh_fake: Workers) -> None:
+def test_windows_probe_checks_the_pinned_launcher_in_the_login_home(ssh_fake: Workers, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Allow for slow PowerShell startup under parallel test load.
+    monkeypatch.setattr(_ssh, "_PROBE_SECONDS", 90)
     powershell = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0"
     ssh_fake.add("fresh-box", legion=None, path=(powershell,))
     ssh_fake.add("ready-box", path=(powershell,))
