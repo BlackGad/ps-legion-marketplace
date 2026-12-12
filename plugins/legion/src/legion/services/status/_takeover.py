@@ -2,6 +2,7 @@ import codecs
 import os
 import stat
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Literal
 
@@ -163,7 +164,11 @@ def takeover_brief(folder: Path, home: Path | None, *, codex_thread: str | None 
     launch = BriefLaunch(guardian=receipt.guardian, account=receipt.lease.account, tool=receipt.lease.tool, channel=receipt.channel)
     settings_state, settings = read_settings_state(home)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
-    limits = [limit_summary(home, agent, resolve_worker(settings, agent.worker), progress=progress) for agent in settings.agents if placement(agent) == "local"] if settings else []
+    limits: list[str] = []
+    local_accounts = [(agent, resolve_worker(settings, agent.worker)) for agent in settings.agents if placement(agent) == "local"] if settings else []
+    if local_accounts:
+        with ThreadPoolExecutor(max_workers=len(local_accounts)) as executor:
+            limits = list(executor.map(lambda account: limit_summary(home, *account, progress=progress), local_accounts))
     try:
         profile = _read_file(guardian_profile(home, launch.guardian), home)
     except ValueError:

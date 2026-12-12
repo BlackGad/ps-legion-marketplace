@@ -781,6 +781,7 @@ def account_signin(context: click.Context, account_id: str) -> None:
     from legion.services.accounts._launch import run_account_result
     from legion.services.accounts._launchers import LauncherError
     from legion.services.limits import _pool
+    from legion.services.limits._summary import forget_reading
     from legion.services.workers import WorkerError, _container, _setup
 
     home = _home.legion_home(context.obj)
@@ -802,6 +803,7 @@ def account_signin(context: click.Context, account_id: str) -> None:
             context.exit(code)
         finally:
             _pool.forget(home, agent, worker)
+            forget_reading(home, agent, worker)
     except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)

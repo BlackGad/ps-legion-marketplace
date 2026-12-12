@@ -16,8 +16,19 @@ from legion.services.limits.limit_probes import Measurement
 CACHE_SECONDS = 5 * 60
 
 
+def _reading_path(home: Path, agent: Agent, worker: ResolvedWorker) -> Path:
+    return home / ".legion/temp/limits/readings" / f"{agent.id}-{account_binding(home, agent, worker)}.json"
+
+
+def forget_reading(home: Path, agent: Agent, worker: ResolvedWorker) -> None:
+    with suppress(OSError, RuntimeError, ValueError):
+        path = _reading_path(home, agent, worker)
+        if owner_path_safe(path, home):
+            path.unlink(missing_ok=True)
+
+
 def _reading(home: Path, agent: Agent, worker: ResolvedWorker, guest_probe: Callable[[float], Measurement] | None, progress: Callable[[str], None] | None) -> LimitSnapshot:
-    path = home / ".legion/temp/limits/readings" / f"{agent.id}-{account_binding(home, agent, worker)}.json"
+    path = _reading_path(home, agent, worker)
     if owner_path_safe(path, home):
         with suppress(OSError, ValueError):
             reading = LimitSnapshot.model_validate_json(path.read_bytes())
