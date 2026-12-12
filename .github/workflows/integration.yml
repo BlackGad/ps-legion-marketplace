@@ -120,14 +120,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows is the slowest system, so it runs three shards of similar length.
-        # The last shard takes every file the first two leave out.
+        os: [windows-2025, macos-15, ubuntu-24.04]
+        shard: [contained, dispatch, rest]
+        # Match the CPU counts of the standard public runners.
         include:
-          - {os: windows-2025, shard: contained, workers: 4, select: tests/python/legion/test_contained.py tests/python/repository/test_remote_script.py}
-          - {os: windows-2025, shard: dispatch, workers: 4, select: tests/python/legion/test_dispatch.py tests/python/legion/test_run_lifecycle.py tests/python/legion/test_remote_dispatch.py}
-          - {os: windows-2025, shard: rest, workers: 4, select: --ignore=tests/python/legion/test_contained.py --ignore=tests/python/legion/test_dispatch.py --ignore=tests/python/legion/test_run_lifecycle.py --ignore=tests/python/legion/test_remote_dispatch.py --ignore=tests/python/repository/test_remote_script.py}
-          - {os: macos-15, shard: all, workers: 2, select: ''}
-          - {os: ubuntu-24.04, shard: all, workers: 2, select: ''}
+          - {os: windows-2025, workers: 4}
+          - {os: macos-15, workers: 3}
+          - {os: ubuntu-24.04, workers: 4}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     permissions:
@@ -148,7 +147,27 @@ jobs:
         run: |
           $pwsh = (Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
           "LEGION_TEST_PWSH=$pwsh" >> $env:GITHUB_ENV
-      - run: uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n ${{ matrix.workers }} -m integration ${{ matrix.select }}
+      - shell: pwsh
+        env:
+          PROCESS_SHARD: ${{ matrix.shard }}
+          PYTEST_WORKERS: ${{ matrix.workers }}
+        run: |
+          $contained = @(
+            'tests/python/legion/test_contained.py'
+            'tests/python/repository/test_remote_script.py'
+          )
+          $dispatch = @(
+            'tests/python/legion/test_dispatch.py'
+            'tests/python/legion/test_run_lifecycle.py'
+            'tests/python/legion/test_remote_dispatch.py'
+          )
+          $selection = switch ($env:PROCESS_SHARD) {
+            'contained' { $contained }
+            'dispatch' { $dispatch }
+            'rest' { ($contained + $dispatch) | ForEach-Object { "--ignore=$_" } }
+            default { throw "Unknown process shard $env:PROCESS_SHARD" }
+          }
+          uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
