@@ -137,7 +137,9 @@ class Placement:
         assert _journal.reserved_outputs(self.home) == set()
         assert _journal.unsettled(self.home) == []
         assert not git(self.worktree, "status", "--porcelain", "--untracked-files=all")
-        assert close_dispatch(self.home, ID, codex_thread=SESSION) == f"closed: dispatch {ID}"
+        close_result, limits = close_dispatch(self.home, ID, codex_thread=SESSION).splitlines()
+        assert close_result == f"closed: dispatch {ID}"
+        assert limits.strip()
         # The target and outputs are free in practice: after the owner clears the old results, another public dispatch on them is admitted, stages and ends on its own.
         for output in self.temp.glob(f"{ID}.md*"):
             output.unlink()
