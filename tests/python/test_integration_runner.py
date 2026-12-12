@@ -511,6 +511,33 @@ def test_snapshot_excludes_cli_runtime_files(tmp_path: Path, tool: str, runtime:
     assert instance.home_snapshot() == first
 
 
+@pytest.mark.parametrize("settings_changed", [False, True], ids=["log-locks-only", "settings-changed"])
+def test_install_repeat_with_copilot_log_locks(tmp_path: Path, settings_changed: bool) -> None:
+    instance = make_runner(tmp_path)
+    copilot = instance.folder("copilot")
+    logs = copilot / "logs"
+    logs.mkdir(parents=True)
+    settings = copilot / "settings.json"
+    settings.write_text("{}", encoding="utf-8")
+    instance.state["snapshot"] = instance.home_snapshot()
+
+    def install(*_args: str) -> str:
+        (logs / ".process-123-456.log.lock").touch()
+        (logs / ".process-124-457.log.lock").touch()
+        if settings_changed:
+            settings.write_text('{"extraKnownMarketplaces": {}}', encoding="utf-8")
+        return runner.INSTALLATION_NO_CHANGES
+
+    instance.legion = Mock(side_effect=install)
+    if settings_changed:
+        with pytest.raises(AssertionError) as error:
+            instance.install_repeat()
+        assert str(error.value).splitlines()[1:] == ["changed: .copilot/settings.json"]
+    else:
+        assert instance.install_repeat() == runner.INSTALLATION_NO_CHANGES
+    instance.legion.assert_called_once_with("install", "--source", str(instance.checkout), "--ref", "release", "--yes")
+
+
 @pytest.mark.parametrize(("tool", "runtime"), [("codex", "tmp/arg0-linux/codex-arg0-test/apply_patch"), ("copilot", "logs/process-123-456.log")])
 def test_snapshot_excludes_account_runtime_but_detects_account_changes(tmp_path: Path, tool: str, runtime: str) -> None:
     instance = make_runner(tmp_path)
