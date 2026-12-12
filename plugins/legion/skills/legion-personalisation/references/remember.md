@@ -10,12 +10,12 @@ legion remember "<owner's words>" [--scope repo|global|team|knowledge] [--overri
 
 | Scope | Lands in | Use for |
 | --- | --- | --- |
-| `repo` (default) | `<home>/.legion/repos/<repo-key>/notes.md`, "Repository choices". In Private mode use the inner `.legion/configuration/workflow.md` | Personal routing, models and workflow choices for this repository |
+| `repo` (default) | "Repository choices" in `<home>/.legion/repos/<repo-key>/notes.md` in Shared mode, or in the inner `.legion/configuration/workflow.md` in Private mode | Personal routing, models and workflow choices for this repository |
 | `global` | the owner's `notes.md`, "Working preferences and lessons" | Personal choices that apply in every repository |
 | `team` | tracked `.legion/configuration/workflow.md`, "Repository choices". Shared mode only | Choices shared with the repository team |
 | `knowledge` | the lesson-candidates list the takeover brief shows | A lesson that might help any project; the next Reflect proposes it |
 
-- The default audience is `overseer-only` and uses the placement above. Use `--audience every-agent` or MCP `audience: "every-agent"` for the `## For every agent` section.
+- The default audience is `overseer-only` and uses the placement above. For notes and workflows, use `--audience every-agent` or MCP `audience: "every-agent"` for the `## For every agent` section. Lesson candidates accept only the default audience.
 - Use `--override` or MCP `override: true` for an explicit ruling the owner gave in their channel. It goes under `## Overrides` in `repo` or `global`, including when both options are supplied. Legion refuses overrides for `team` and `knowledge`.
 - Besides the owner's words, the overseer may save a machine fact it verified (a probe or a failed run) in `repo` scope, as a dated observation with its source, for example `Observed 2026-12-11 (probe): worker <x> has no GPU`. Keep it apart from owner rules; it never overrides one.
 - One line in the owner's words is saved as `- YYYY-MM-DD — <text>`. Repeating the same line in the same section returns `skipped` and keeps the first date.

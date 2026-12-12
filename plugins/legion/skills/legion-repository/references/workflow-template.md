@@ -1,7 +1,5 @@
 # Repository workflow
 
-## Overrides
-
 ## For every agent
 
 ## Milestone

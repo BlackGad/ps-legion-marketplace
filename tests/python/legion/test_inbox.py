@@ -19,8 +19,8 @@ from lease_fakes import register_launch, write_lease
 from legion.services.channels import _inbox
 from legion.services.foundry import _az
 from legion.services.foundry._az import AzAccessToken
-from legion.core._home import settings_path
-from legion.services.channels._inbox import InboxMessage, repo_key
+from legion.core._home import repo_key, settings_path
+from legion.services.channels._inbox import InboxMessage
 from legion.core._run import RunResult, _cmd_line
 
 windows_only = pytest.mark.skipif(os.name != "nt", reason="account programs are .cmd files on Windows only")
@@ -40,21 +40,17 @@ def repo(tmp_path: Path) -> Path:
 
 
 def inbox_path(inbox_home: Path, repo: Path) -> Path:
-    return inbox_home / "inbox" / repo_key(str(repo.resolve()), str(Path.cwd()), windows=os.name == "nt")
+    return inbox_home / "inbox" / repo_key(repo)
 
 
-def test_repo_key_normalises_windows_paths() -> None:
-    first = repo_key("C:\\Projects\\My Repo\\", "C:\\", windows=True)
-    assert first == repo_key("c:/projects/my repo", "C:\\", windows=True)
-    assert first == repo_key(".\\My Repo", "C:\\Projects", windows=True)
-    assert first.startswith("my-repo-")
+def test_repo_key_uses_resolved_path(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(repo.parent)
+    first = repo_key(repo)
+    assert first == repo_key(Path("my project"))
+    assert first.startswith("my-project-")
     assert all(character.isalnum() or character in "-_" for character in first)
-    assert first != repo_key("C:\\Other\\My Repo", "C:\\", windows=True)
-
-
-def test_repo_key_preserves_unix_case_and_resolves_relative_paths() -> None:
-    assert repo_key("./repo/", "/projects", windows=False) == repo_key("/projects/repo", "/", windows=False)
-    assert repo_key("/projects/Repo", "/", windows=False) != repo_key("/projects/repo", "/", windows=False)
+    assert first != repo_key(repo.parent / "other" / repo.name)
+    assert (first == repo_key(repo.with_name(repo.name.upper()))) == (os.name == "nt")
 
 
 def test_send_publishes_complete_message_by_rename(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

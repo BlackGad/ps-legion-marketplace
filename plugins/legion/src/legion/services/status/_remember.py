@@ -58,6 +58,8 @@ def _destination(repo: Path, home: Path, scope: MemoryScope) -> _Destination:
         mode = repository_mode(repo)
         if scope == "team" and mode != "Shared":
             raise _lease.LeaseError("The team scope requires a repository in Shared mode.")
+        if mode == "none":
+            raise _lease.LeaseError("Repository mode is unknown; run setup or check git, then retry")
         if scope == "team" or mode == "Private":
             return _Destination(repo / WORKFLOW, repo, "Repository choices")
         return _Destination(repository_notes_path(home, repo), home, "Repository choices", may_create=True)
@@ -103,9 +105,6 @@ def _with_memory(source: str, heading: str | None, text: str) -> str | None:
             return f"{source}{separator}## {heading}{newline}{newline}{entry}"
         start = matches[0] + 1
         end = next((index for index in headings if index >= start), len(lines))
-    else:
-        # Default lesson candidates remain in the flat list before any explicit audience section.
-        end = next((index for index, (level, title) in headings.items() if level == "##" and title.rstrip() == EVERY_AGENT), len(lines))
 
     for index, line in visible.items():
         if not start <= index < end:
@@ -145,6 +144,8 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
         raise _lease.LeaseError("Remember requires one non-empty line of text.")
     if override and scope in ("team", "knowledge"):
         raise _lease.LeaseError("Overrides can only be saved to personal notes (repo or global).")
+    if scope == "knowledge" and audience == "every-agent":
+        raise _lease.LeaseError("The knowledge scope only accepts the default audience (overseer-only). Remove every-agent and retry.")
 
     destination = _destination(repo, home, scope)
     path, root, lock = destination.path, destination.root, destination.lock

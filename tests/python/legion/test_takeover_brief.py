@@ -16,10 +16,9 @@ from lease_fakes import register_launch, write_lease
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 
-from legion.core._home import guardian_profile, settings_path
+from legion.core._home import guardian_profile, repo_key, settings_path
 from legion.core._launch_record import launch_path
 from legion.mcp.server import build
-from legion.services.channels._inbox import repo_key
 
 pytest_plugins = ["status_parity"]
 
@@ -98,7 +97,7 @@ def test_remember_routes_and_reuses_first_capture(
 
 
 @pytest.mark.integration
-def test_remember_repo_is_personal_and_reuses_resolved_repository_key(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+def test_remember_repo_is_personal_and_reuses_resolved_repository_key(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
@@ -121,6 +120,17 @@ def test_remember_repo_is_personal_and_reuses_resolved_repository_key(launched: 
         assert json.loads(capsys.readouterr().out) == {**receipt, "status": "skipped"}
         assert path.read_bytes() == saved
 
+    successor = register_launch(home, "claude", "claude-a", repo=repo)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", successor)
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    assert run(["takeover-brief", "--json"]) == 0
+    brief = json.loads(capsys.readouterr().out)
+    assert brief["launch"]["tool"] == "claude"
+    assert brief["files"]["repo_notes"] == {"path": str(path), "state": "ok", "text": saved.decode(), "truncated": False}
+    assert re.fullmatch(r"repo-[a-f0-9]{12}", path.parent.name)
+    assert path.parent.name == repo_key(repo)
+
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
@@ -130,7 +140,6 @@ def test_remember_repo_is_personal_and_reuses_resolved_repository_key(launched: 
         ("repo", ["--override", "--audience", "every-agent"], "Overrides"),
         ("global", ["--audience", "every-agent"], "For every agent"),
         ("team", ["--audience", "every-agent"], "For every agent"),
-        ("knowledge", ["--audience", "every-agent"], "For every agent"),
     ],
 )
 def test_remember_uses_requested_heading(launched: tuple[Path, Path], scope: str, options: list[str], heading: str, capsys: pytest.CaptureFixture[str]) -> None:
@@ -165,18 +174,36 @@ def test_remember_refuses_override_for_nonpersonal_scopes(launched: tuple[Path, 
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("mode", ["Private", "none"])
-def test_remember_refuses_team_outside_shared(launched: tuple[Path, Path], mode: str, request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str]) -> None:
-    repo, _ = launched
+def test_remember_refuses_every_agent_for_knowledge(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _, home = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    assert run(["remember", "Lesson candidate", "--scope", "knowledge", "--audience", "every-agent", "--json"]) == 1
+    assert "every-agent" in capsys.readouterr().err
+    assert not (home / ".legion/knowledge-candidates.md").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("scope", "mode", "refusal"),
+    [
+        ("team", "Private", "Shared mode"),
+        ("team", "none", "Shared mode"),
+        ("repo", "none", "Repository mode is unknown; run setup or check git, then retry"),
+    ],
+)
+def test_remember_refuses_scope_for_repository_mode(launched: tuple[Path, Path], scope: str, mode: str, refusal: str, request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = launched
     if mode == "Private":
         request.getfixturevalue("private_repo")
     else:
         git(repo, "rm", "--cached", ".legion/configuration/workflow.md")
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
-    assert run(["remember", "Team choice", "--scope", "team", "--json"]) == 1
-    assert "Shared mode" in capsys.readouterr().err
+    assert run(["remember", "Repository choice", "--scope", scope, "--json"]) == 1
+    assert refusal in capsys.readouterr().err
     assert (repo / ".legion/configuration/workflow.md").read_text(encoding="utf-8") == "fixture"
+    assert not (home / ".legion/repos").exists()
 
 
 @pytest.mark.integration
@@ -406,6 +433,8 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     assert brief["files"]["notes"] == {"path": str(notes.resolve()), "state": "ok", "text": "a" * (16 * 1024 - 1), "truncated": True}
     assert brief["files"]["profile"]["text"] == "Guardian profile 🛡\n"
     assert brief["files"]["handoff"]["state"] == "missing"
+    assert brief["files"]["repo_notes"]["state"] == "missing"
+    assert brief["files"]["repo_notes"]["text"] is None
     for name in ("project", "workflow", "scripts"):
         assert brief["files"][name]["text"] == "fixture"
     assert brief["strategy"]["backlog"] == 0
@@ -501,7 +530,7 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
     capsys.readouterr()
     for row in range(60):
         assert reserve(home, f"dispatch-{row:02}", repo=repo)
-    new = home / ".legion/inbox" / repo_key(root, str(repo), windows=os.name == "nt") / "new"
+    new = home / ".legion/inbox" / repo_key(Path(root)) / "new"
     new.mkdir(parents=True)
     (new / "001.json").write_text('{"from":"another","text":"hello","at":"now"}', encoding="utf-8")
     (new / "002.json").write_text("malformed", encoding="utf-8")

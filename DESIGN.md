@@ -80,9 +80,9 @@ The collector shares the settings, strategy and dispatch readers, the hook's bou
 
 The CLI and MCP `remember` entry points share one writer and reuse the takeover brief's lease and launch-receipt checks. The writer refuses members and checks the calling Codex thread. The repository lease guard serializes saves to both repository layers and holds the lease steady through replacement. The global notes and lesson-candidates files each have a lock that serializes saves across repositories. Before atomic replacement, the writer rechecks authority and the original file contents.
 
-`global` writes the owner's notes. `repo` writes personal notes under `<home>/.legion/repos/<repo-key>/notes.md`, keyed by SHA-256 of the resolved, platform-normalized repository path. Private mode uses its inner workflow for `repo`. `team` writes the tracked workflow in Shared mode. The writer files personal overrides under `## Overrides` and other every-agent entries under `## For every agent`.
+`global` writes the owner's notes. In Shared mode, `repo` writes personal notes under `<home>/.legion/repos/<repo-key>/notes.md`, using the same folder name and 12-character hash of the resolved, platform-normalized repository path as the inbox. In Private mode, `repo` uses its inner workflow. `team` writes the tracked workflow in Shared mode. Setup adds `## Overrides` to the Private workflow. The writer files personal overrides there or in personal notes, and files other every-agent entries under `## For every agent` in the note layers. Lesson candidates use the default audience and a flat list.
 
-The takeover brief previews the workflow file, global owner notes and the owner-home list of lesson candidates. Reflect uses the existing owner approval step before filing a candidate in the hub. Reflect reads the current candidates file and removes each handled line after the owner answers. [CLI and MCP contract](AI.md#shared-memory)
+The takeover brief previews the workflow file, global owner notes, personal repository notes from the Legion home, and the owner-home list of lesson candidates. Reflect uses the existing owner approval step before filing a candidate in the hub. Reflect reads the current candidates file and removes each handled line after the owner answers. [CLI and MCP contract](AI.md#shared-memory)
 
 ### Accounts and `legion run`
 
