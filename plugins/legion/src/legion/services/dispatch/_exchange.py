@@ -42,10 +42,12 @@ from legion.core._exchange_archive import (
     RESULT_STDERR,
     RESULT_STDOUT,
 )
+from legion.core._pack import build_pack
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.core._session_id import valid_session_id
 from legion.services.dispatch import _attachments, _target_git, _journal
 from legion.services.dispatch._journal import DispatchError
+from legion.services.repository._repository import repository_mode
 
 
 class CollectError(DispatchError):
@@ -157,6 +159,15 @@ def pack(home: Path, archive: IO[bytes], brief: Path, objects: Path, *, inbox: P
     archive.seek(0)
 
 
+# The pack is rendered from the owner's current text each time a run is staged, so a resume never carries a stale copy.
+def _member_pack(home: Path, request: Mapping[str, str]) -> str:
+    repo = Path(request["repo"])
+    mode = repository_mode(repo)
+    if mode == "none":
+        return ""
+    return build_pack(home, repo, mode=mode, role="member", tool=request["tool"]).text + "\n---\n\n"
+
+
 @contextmanager
 def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Iterator[IO[bytes]]:
     root = _home.run_folder(home)
@@ -176,7 +187,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Ite
             f"This is the `{report_path}` file beside the staged brief named by `LEGION_TASK`. "
             "This destination takes precedence over any report path in the task below.\n\n---\n\n"
         )
-        staged_brief.write_bytes(header.encode() + brief.read_bytes())
+        staged_brief.write_bytes(_member_pack(home, request).encode() + header.encode() + brief.read_bytes())
         spec = directory / "launch.json"
         spec.write_text(json.dumps({"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}), encoding="utf-8")
         objects = directory / INPUT_PACK

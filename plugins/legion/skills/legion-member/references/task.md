@@ -6,7 +6,7 @@ When the brief names attachments, read them by basename from the supplied `LEGIO
 
 ## Private checkout members
 
-Read the brief at the path in `LEGION_TASK`. The run folder holds the brief, the `repo/` checkout and the `out/` directory. In a container it is `/work/runs/<token>/`. On the host it is `<home>/.legion/run/local/<token>/`, and on an SSH worker `<worker home>/.legion/run/remote/<token>/`. For a run with attachments, `LEGION_INBOX` points to the read-only inbox beside `repo/`. Follow the report instruction at the top of the staged brief.
+Read the brief at the path in `LEGION_TASK`. The run folder holds the brief, the `repo/` checkout and the `out/` directory. In a container it is `/work/runs/<token>/`. On the host it is `<home>/.legion/run/local/<token>/`, and on an SSH worker `<worker home>/.legion/run/remote/<token>/`. For a run with attachments, `LEGION_INBOX` points to the read-only inbox beside `repo/`. The staged brief opens with the owner's context pack: the fixed boundaries, the owner's Overrides, safety defaults, the "For every agent" notes and the repository rules. The earlier section wins when two disagree, and the rest of the owner's notes are not included. After the pack, follow the report instruction (`## Member report`).
 
 The checkout starts with one Git commit. Git log and blame can only see that commit and any commits you add during the run. Report any missing history or other input you need from the overseer.
 
