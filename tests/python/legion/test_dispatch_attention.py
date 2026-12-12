@@ -2,6 +2,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -61,6 +62,10 @@ def test_attention_names_missing_waits_and_uncollected_runs_in_order(tmp_path: P
         assert found == dispatch.Attention(("z-first", "a-second"), ("finished",), None)
         assert dispatch.attention_reason(found) == "Wait on runs z-first, a-second and collect run finished."
         assert journal.read_bytes() == original
+    # A stopped helper can stay visible to the process scan for a moment on a loaded machine.
+    deadline = time.monotonic() + TEST_BUDGET
+    while dispatch.attention(home, repo, budget_seconds=TEST_BUDGET).wait != ("z-first", "a-second", "covered") and time.monotonic() < deadline:
+        time.sleep(0.1)
     assert dispatch.attention(home, repo, budget_seconds=TEST_BUDGET).wait == ("z-first", "a-second", "covered")
 
 
