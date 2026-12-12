@@ -22,6 +22,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import TypeAdapter
 
+from legion.cli import _resolve_home
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
 from legion.core._run import hidden_creation_flags, is_member
@@ -37,7 +38,7 @@ from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryAudience, MemoryReceipt, MemoryScope
-from legion.services.status._takeover import TakeoverBrief
+from legion.services.status._takeover import TakeoverBrief, takeover_brief as read_takeover_brief
 from legion.services.strategy import StrategyError, Target
 from legion.services.strategy import write as write_strategy
 from legion.services.strategy._write import BacklogAction, GoalAction
@@ -60,7 +61,7 @@ def _refuse_member(message: str = "Legion members do not use MCP tools") -> None
         raise ValueError(message)
 
 
-# Each tool call runs the matching CLI as one child process, so cancelling a call means ending that process tree.
+# Tools backed by the CLI run it as a child process, so cancelling a call means ending that process tree.
 # The child gets its own temporary folder; it is removed after the child ends, even when the child was killed.
 async def _run_cli(
     arguments: list[str],
@@ -146,15 +147,15 @@ async def _finish_in_thread[T](operation: Callable[[], T]) -> T:
 
 def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
     @server.tool(
-        description="Read takeover context. Run `legion lease take` at every takeover and after context compaction before resuming overseer work.",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+        description="Read takeover context and local account limits. Run `legion lease take` at every takeover and after context compaction before resuming overseer work.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True),
     )
     async def takeover_brief(ctx: Context, repo: str | None = None) -> TakeoverBrief:
         _refuse_member("Legion members cannot read a takeover brief.")
-        arguments = ["takeover-brief", "--json", *(["--repo", repo] if repo is not None else [])]
         # A missing request thread must not inherit the server's Codex thread.
-        report = await _run_cli(arguments, home, codex_thread=_request_thread(ctx) or "")
-        return TakeoverBrief.model_validate_json(report)
+        thread = _request_thread(ctx) or ""
+        folder = Path(repo) if repo is not None else Path.cwd()
+        return await _finish_in_thread(lambda: read_takeover_brief(folder, _resolve_home(home), codex_thread=thread))
 
     @server.tool(
         description="Save one durable owner choice or lesson for later sessions. Requires the repository's overseer lease.",
@@ -194,11 +195,10 @@ def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
         return await _finish_in_thread(lambda: start(dispatch_home, request, codex_thread=thread, copy_progress=progress))
 
     @server.tool(
-        description="Close a finished dispatch after collecting its result. Requires the repository's overseer lease. The journal keeps the closed run.",
-        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+        description="Close a finished dispatch and show its account limits. Requires the repository's overseer lease. The journal keeps the closed run.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
     )
     async def dispatch_close(id: DispatchId, ctx: Context) -> str:
-        _refuse_member("a member cannot close a dispatch")
         thread = _request_thread(ctx)
         return await _finish_in_thread(lambda: close_dispatch(legion_home(home), id, codex_thread=thread))
 

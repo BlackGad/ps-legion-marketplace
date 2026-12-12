@@ -419,7 +419,7 @@ def test_mcp_close_reconciles_and_remembers_closure(dispatch: DispatchBench) -> 
             assert refused["isError"]
             assert reason in refused["content"][0]["text"]
         assert not close_dispatch(connection, "first", 8)["isError"]
-        assert close_dispatch(connection, "first", 9)["content"][0]["text"] == "skip: dispatch first (already closed)"
+        assert close_dispatch(connection, "first", 9)["content"][0]["text"].splitlines()[0] == "skip: dispatch first (already closed)"
     assert dispatch.wait("first").returncode == 0
     with dispatch.connect() as connection:
         assert dispatch.start("first", connection=connection)["skip"]
@@ -735,7 +735,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
         assert binary.name not in output
         assert str(tmp_path / "binary.dat") not in output
         assert "private attachment sentinel" not in output
-    assert close_run(dispatch.home, "first", codex_thread=SESSION) == "closed: dispatch first"
+    assert close_run(dispatch.home, "first", codex_thread=SESSION).splitlines()[0] == "closed: dispatch first"
     assert not inbox.parent.exists()
 
 
@@ -762,8 +762,8 @@ def test_concurrent_attachment_replay_survives_source_removal_and_close(dispatch
     assert dispatch.admit("same", attachments=[second, first]).skip
     with pytest.raises(DispatchError, match="exists with other inputs"):
         dispatch.admit("same", attachments=[first])
-    assert close_run(dispatch.home, "same", codex_thread=SESSION) == "closed: dispatch same"
-    assert close_run(dispatch.home, "same", codex_thread=SESSION) == "skip: dispatch same (already closed)"
+    assert close_run(dispatch.home, "same", codex_thread=SESSION).splitlines()[0] == "closed: dispatch same"
+    assert close_run(dispatch.home, "same", codex_thread=SESSION).splitlines()[0] == "skip: dispatch same (already closed)"
     assert dispatch.admit("same", attachments=[first, second]).skip
     assert not dispatch.snapshots()
     assert len(dispatch.member_records()) == 1
@@ -795,7 +795,7 @@ def test_resume_has_only_the_new_attachment_snapshot(dispatch: DispatchBench, tm
     assert dispatch.admit("third", brief=third_brief, resume="second", attachments=[]).skip
     assert len(dispatch.snapshots()) == 2
     for id in ("first", "second", "third"):
-        assert close_run(dispatch.home, id, codex_thread=SESSION) == f"closed: dispatch {id}"
+        assert close_run(dispatch.home, id, codex_thread=SESSION).splitlines()[0] == f"closed: dispatch {id}"
     assert not dispatch.snapshots()
 
 
@@ -960,7 +960,7 @@ def test_start_failure_leaves_snapshot_for_terminal_close(dispatch: DispatchBenc
     (snapshot,) = dispatch.snapshots()
     assert (snapshot / "inbox/input.txt").is_file()
     assert dispatch.admit("failed", attachments=[source]).skip
-    assert close_run(dispatch.home, "failed", codex_thread=SESSION) == "closed: dispatch failed"
+    assert close_run(dispatch.home, "failed", codex_thread=SESSION).splitlines()[0] == "closed: dispatch failed"
     assert not snapshot.exists()
 
 
@@ -977,7 +977,7 @@ def test_attachment_snapshot_accepts_an_aliased_legion_home(dispatch: DispatchBe
         assert dispatch.wait("aliased").returncode == 0
         (snapshot,) = dispatch.snapshots()
         assert (snapshot / "inbox/input.txt").read_bytes() == b"attachment"
-        assert close_run(alias, "aliased", codex_thread=SESSION) == "closed: dispatch aliased"
+        assert close_run(alias, "aliased", codex_thread=SESSION).splitlines()[0] == "closed: dispatch aliased"
         assert not snapshot.exists()
     finally:
         if sys.platform == "win32":
@@ -1028,7 +1028,7 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
     can_close = component == "absent" or (component == "hardlink" and os.name != "nt")
     try:
         if can_close:
-            assert close_run(dispatch.home, "first", codex_thread=SESSION) == "closed: dispatch first"
+            assert close_run(dispatch.home, "first", codex_thread=SESSION).splitlines()[0] == "closed: dispatch first"
         else:
             with pytest.raises(DispatchError, match=r"Remove the leftover files in the run's attachment folder, then close again\.$"):
                 close_run(dispatch.home, "first", codex_thread=SESSION)
@@ -1053,7 +1053,7 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
             leaf.unlink()
         target.chmod(0o600)
     if not can_close:
-        assert close_run(dispatch.home, "first", codex_thread=SESSION) == "closed: dispatch first"
+        assert close_run(dispatch.home, "first", codex_thread=SESSION).splitlines()[0] == "closed: dispatch first"
     assert not snapshot.exists()
 
 
