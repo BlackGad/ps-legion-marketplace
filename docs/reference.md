@@ -105,7 +105,7 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 ### Prerequisites and CLI guides
 
-For optional prerequisite hints, use `legion tool install --tool <helper-id>`. Add `--yes` only after choosing to install. See [repository helper sources and approval policy](../plugins/legion/skills/legion-repository/references/tools.md).
+For optional prerequisite hints, use `legion tool install --tool <helper-id>`. Add `--yes` only after choosing to install. See [repository helper sources and approval policy](../plugins/legion/skills/legion-overseer/references/tools.md).
 
 - Claude Code: [installation](../plugins/legion/skills/legion-claude/references/install.md), [accounts](../plugins/legion/skills/legion-claude/references/accounts.md), [plugins and hooks](../plugins/legion/skills/legion-claude/references/plugins.md).
 - Codex CLI: [installation](../plugins/legion/skills/legion-codex/references/install.md), [accounts](../plugins/legion/skills/legion-codex/references/accounts.md), [plugins and hook trust](../plugins/legion/skills/legion-codex/references/plugins.md).
@@ -318,7 +318,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion dismiss [--yes]` | Release this repository from the legion and report the results |
 | `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
 
-A bare `legion` offers to set up Private orchestration when the repository needs setup. Ask the tool for [Private or Shared](../plugins/legion/skills/legion-repository/SKILL.md#choose-where-notes-live) storage and a repository check command when needed.
+A bare `legion` offers to set up Private orchestration when the repository needs setup. Ask the tool for [Private or Shared](../plugins/legion/skills/legion-overseer/references/setup.md#choose-where-notes-live) storage and a repository check command when needed.
 
 1. Run `dismiss` and review the plan. Closed input declines `Apply? [y/N]`. Use `--yes` to approve. Dismiss refuses in a member session or while another session holds the lease. A Private repository warns that deletion includes its Legion history.
 2. Dismiss removes the orchestration section from `AGENTS.md`, `CLAUDE.md` or the rules file named in `.legion/configuration/workflow.md`, even with no edits record. It reverses external edits recorded in `.legion/configuration/repository-edits.json` and lists unrecorded ignore lines left in `.gitignore` or the Git exclude file. Shared changes stay uncommitted for review.
@@ -781,7 +781,7 @@ These paths belong to the selected home and sit outside the code repository's hi
 
 ### Locate tracked repository state
 
-Private keeps these files in the inner `.legion/.git`, with an outer ignore local to Git and shared across worktrees. Shared uses the code repository's history, `.gitignore` and rules file. The lease guard lives in the code repository's Git directory and protects the lease during dismissal. [Repository layout](../plugins/legion/skills/legion-repository/references/layout.md)
+Private keeps these files in the inner `.legion/.git`, with an outer ignore local to Git and shared across worktrees. Shared uses the code repository's history, `.gitignore` and rules file. The lease guard lives in the code repository's Git directory and protects the lease during dismissal. [Repository layout](../plugins/legion/skills/legion-overseer/references/layout.md)
 
 | Purpose | Location |
 | --- | --- |
@@ -830,8 +830,7 @@ The overseer explains both ways when asked and acts only after the owner's yes.
 | Skill | Job |
 | --- | --- |
 | `legion-personalisation` | Your accounts, routing, channels and projects |
-| `legion-repository` | Repo layout, scripts index, rules-file block |
-| `legion-overseer` | Takeover, milestone flow, task loop, reviews, handoff |
+| `legion-overseer` | Setup and dismissal, repo layout, scripts index, rules-file block, takeover, milestone flow, task loop, reviews, handoff |
 | `legion-member` | The working agent's contract and report |
 | `legion-knowledge` | Consult and grow the cross-project wiki |
 | `legion-telegram` | Set up Telegram and use it to send and receive messages |
@@ -840,7 +839,7 @@ The overseer explains both ways when asked and acts only after the owner's yes.
 
 ## Works with method skills
 
-legion decides who does the work, where, and where the record lives. How one piece of work is done (brainstorming, planning, test-driven development, debugging, code review) comes from the method skills you have installed, such as superpowers. The repo rules block that `legion-repository` adds sends tasks to your legion accounts and plans to the repo's configured paths.
+legion decides who does the work, where, and where the record lives. How one piece of work is done (brainstorming, planning, test-driven development, debugging, code review) comes from the method skills you have installed, such as superpowers. The repo rules block that repository setup adds sends tasks to your legion accounts and plans to the repo's configured paths.
 
 To try Legion on Linux with real accounts without touching your own setup, use the [usage playground](../tests/playground/README.md#usage-run-with-real-accounts).
 
