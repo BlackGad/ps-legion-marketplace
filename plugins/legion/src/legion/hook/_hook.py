@@ -17,7 +17,12 @@ from legion.core._home import (
     same_path,
 )
 from legion.core._knowledge_index import hub_block, knowledge_hub
-from legion.core._launch_record import LAUNCH_ID, PAIRING, read_guardian_launch
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    PAIRING,
+    PAIRING_KIND,
+    read_guardian_launch,
+)
 from legion.core._lease_record import LeaseUnreadableError, read_lease
 
 MEMBER = (
@@ -80,12 +85,12 @@ def mode_text(folder: Path, environment: Mapping[str, str]) -> str:
     repo = find_repo_root(folder)
     if not (repo / ".legion" / "state" / "handoff.md").exists():
         return ""
-    text = ORCHESTRATED + lease_note(repo) + "\n" + guardian_note(repo, configured_home, environment.get(LAUNCH_ID, ""), environment.get(PAIRING, ""))
+    text = ORCHESTRATED + lease_note(repo) + "\n" + guardian_note(repo, configured_home, environment.get(LAUNCH_ID, ""), environment.get(PAIRING, ""), environment.get(PAIRING_KIND, ""))
     hub = knowledge_hub(configured_home)
     return text if hub is None else f"{text}\n{hub_block(hub).text}"
 
 
-def guardian_note(repo: Path, configured_home: str | None, launch_id: str, pairing: str = "") -> str:
+def guardian_note(repo: Path, configured_home: str | None, launch_id: str, pairing: str = "", pairing_kind: str = "") -> str:
     if launch_id:
         try:
             home = Path(configured_home) if configured_home else Path.home()
@@ -93,8 +98,8 @@ def guardian_note(repo: Path, configured_home: str | None, launch_id: str, pairi
             if launch is not None and same_path(launch.repo, resolve_directory(repo)):
                 if launch.channel:
                     channel = f"Connected channel: {launch.channel}."
-                elif launch.lease.tool == "claude" and re.fullmatch(r"[a-z][a-z0-9-]*", pairing):
-                    channel = f"Pairing channel {pairing}: run /telegram:access, then send the bot a message. Use legion-telegram to save the verified chat."
+                elif launch.lease.tool == "claude" and all(re.fullmatch(r"[a-z][a-z0-9-]*", value) for value in (pairing, pairing_kind)):
+                    channel = f"Pairing channel {pairing}. Use legion-{pairing_kind} to finish pairing."
                 else:
                     channel = "Console only: no channel connected."
                 return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"

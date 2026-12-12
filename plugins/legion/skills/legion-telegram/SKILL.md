@@ -15,14 +15,7 @@ Choose supported accounts. Check what is already ready. Preview missing work and
 
 Guide the owner through [connection](references/connect.md). The owner enters the token and approves access privately. Never request or inspect credentials.
 
-Each Guardian can own one Telegram channel. Guide the owner through these steps using the connection reference.
-
-Before the owner closes the Guardian's session, give them the whole sequence in plain words, including the pairing command from the connection reference. The owner runs steps 1 and 2 in their terminal after closing the session.
-
-1. Create a bot with BotFather and run the pairing command to get the path of its bot file.
-2. Save the bot token privately in the printed file and repeat the pairing command in the same repository and Legion home to open Claude.
-3. In the new session, have the owner message the bot and approve access in Claude. Use their next incoming message to verify the destination.
-4. When the session hook marks the launch as pairing, save the verified destination for the Guardian and set the menu. Ask the owner to close the pairing session and launch again with the verified channel connected.
+Each Guardian can own one Telegram channel. Before the owner closes the Guardian's session, explain the sequence in plain words using the launcher steps in the channel descriptor and the pairing command in the connection reference. In the pairing session, save the verified destination from the owner's incoming message and set the menu. Ask the owner to close the pairing session and launch again with the verified channel connected. [Telegram channel descriptor](channel.json)
 
 Launch details are in [bot folder](references/bot-folder.md). Foundry sessions are console-only.
 
