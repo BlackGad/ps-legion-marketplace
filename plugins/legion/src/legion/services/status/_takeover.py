@@ -163,7 +163,8 @@ def takeover_brief(folder: Path, home: Path | None, *, codex_thread: str | None 
         "scripts": Path(".legion/scripts/index.md"),
         "handoff": Path(".legion/state/handoff.md"),
     }
-    files = {key: _read_file(repo / path, repo) for key, path in repo_files.items()}
+    files = {"knowledge_candidates": _read_file(home / KNOWLEDGE_CANDIDATES, home)}
+    files.update({key: _read_file(repo / path, repo) for key, path in repo_files.items()})
     dispatch_warnings: list[str] = []
     dispatches = dispatch_status(repo, home, dispatch_warnings)
     brief = TakeoverBrief(

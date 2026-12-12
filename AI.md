@@ -118,7 +118,7 @@ Run `legion lease take` at every takeover, read the pack it points to in full, t
 
 - `repository` has `root` and `mode`. `launch` has `guardian`, `account`, `tool` and the admitted `channel`, which is empty for console-only or pairing. `settings` has the same state and path as status. `accounts` contains routing IDs and tools.
 - `limits` is an array of plain-text lines, one per configured local account in settings order. It includes every local account even when `accounts.items` is capped. With unavailable settings it is empty.
-- `files` contains `handoff`, `project` and `scripts`. The owner notes, personal repository notes, Guardian profile, repository workflow, lesson candidates path and knowledge hub are in the context pack, not the brief. Each entry has `path`, `state`, `text` and `truncated`. `text` is null for a missing or unreadable file. An oversized file includes its first 16 KiB up to a complete UTF-8 character and has `truncated: true`. Read its `path` for the full text.
+- `files` contains `handoff`, `project`, `scripts` and `knowledge_candidates`. The owner notes, personal repository notes, Guardian profile, repository workflow and knowledge hub are in the context pack, not the brief; its knowledge block names the hub folder and, when cut short, where the rest of the index is. Each entry has `path`, `state`, `text` and `truncated`. `text` is null for a missing or unreadable file. An oversized file includes its first 16 KiB up to a complete UTF-8 character and has `truncated: true`. Read its `path` for the full text.
 - `dispatches` contains active and unclosed dispatches in the status row format. `strategy` has the status strategy summary. `warnings` contains dispatch read errors when present.
 - Accounts and dispatches have `items`, `partial` and `full_read`. Strategy task IDs and waiting reasons use the same `partial` and `full_read` fields. Each of those lists returns up to 50 items. When partial, run `full_read` from the reported repository and use the session's explicit home if needed.
 - `inbox_pending` tells whether the reported repository's inbox has pending files. Use `legion inbox read --repo <root>` with the reported root to collect them. Git history, detailed strategy reads and dispatch reconciliation have their own commands. [Takeover workflow](plugins/legion/skills/legion-overseer/references/takeover.md)
@@ -134,7 +134,7 @@ Send one non-empty line in the owner's words. Legion trims surrounding whitespac
 | `repo` | `Repository choices` in `<home>/.legion/repos/<repo-key>/notes.md`, or in the inner `.legion/configuration/workflow.md` in Private mode |
 | `global` | `Working preferences and lessons` in `<home>/.legion/configuration/notes.md` |
 | `team` | `Repository choices` in the tracked `.legion/configuration/workflow.md` in Shared mode |
-| `knowledge` | `<home>/.legion/knowledge-candidates.md`, listed under Lesson candidates in the context pack for Reflect |
+| `knowledge` | `<home>/.legion/knowledge-candidates.md`, returned in `files.knowledge_candidates` for Reflect |
 
 The default audience uses the placement above. `every-agent` files the line under `## For every agent` in `repo`, `global` or `team`. An explicit owner override goes under `## Overrides` in `repo` or `global`, including when both options are supplied. `knowledge` uses a flat list and accepts only the default audience. `repo` requires a detected repository mode. `team` requires Shared mode.
 

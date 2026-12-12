@@ -94,7 +94,7 @@ What must stay true: members can read goals and backlog. The strategy service re
 
 After an explicit lease take, the overseer reads one brief through the CLI or MCP. The collector verifies the repository-matched launch receipt and strict lease state before reading context and rechecks the lease before returning. MCP passes the request's Codex thread directly to the collector and requires that the request supply it for a Codex lease.
 
-The collector shares the settings, strategy and dispatch readers and the inbox's pending-file predicate. It checks pending files without draining the inbox and adds one quota line per configured local account. File previews are bounded at 16 KiB apiece. Accounts, dispatches and strategy lists have `partial` and `full_read` fields for continuing a capped read. The brief holds state only: owner notes, profile, workflow, lesson candidates and the knowledge hub reach the overseer through the context pack. [CLI and MCP contract](AI.md#takeover-brief)
+The collector shares the settings, strategy and dispatch readers and the inbox's pending-file predicate. It checks pending files without draining the inbox and adds one quota line per configured local account. File previews are bounded at 16 KiB apiece. Accounts, dispatches and strategy lists have `partial` and `full_read` fields for continuing a capped read. The brief holds state and the lesson candidates file; owner notes, profile, workflow and the knowledge hub reach the overseer through the context pack. [CLI and MCP contract](AI.md#takeover-brief)
 
 ### Shared memory
 
@@ -102,7 +102,7 @@ The CLI and MCP `remember` entry points share one writer and reuse the takeover 
 
 `global` writes the owner's notes. In Shared mode, `repo` writes personal notes under `<home>/.legion/repos/<repo-key>/notes.md`, using the same folder name and 12-character hash of the resolved, platform-normalized repository path as the inbox. In Private mode, `repo` uses its inner workflow. `team` writes the tracked workflow in Shared mode. Setup adds `## Overrides` to the Private workflow. The writer files personal overrides there or in personal notes, and files other every-agent entries under `## For every agent` in the note layers. Lesson candidates use the default audience and a flat list.
 
-The context pack carries the workflow file, global owner notes, personal repository notes and the path of the owner-home list of lesson candidates. Reflect uses the existing owner approval step before filing a candidate in the hub. Reflect reads the current candidates file and removes each handled line after the owner answers. [CLI and MCP contract](AI.md#shared-memory)
+The context pack carries the workflow file, global owner notes and personal repository notes; the takeover brief previews the owner-home list of lesson candidates. Reflect uses the existing owner approval step before filing a candidate in the hub. Reflect reads the current candidates file and removes each handled line after the owner answers. [CLI and MCP contract](AI.md#shared-memory)
 
 ### Accounts and `legion run`
 

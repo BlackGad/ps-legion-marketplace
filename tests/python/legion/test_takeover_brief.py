@@ -427,7 +427,8 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     assert brief["launch"] == {"guardian": "keeper", "account": "codex-a", "tool": "codex", "channel": "main"}
     assert brief["settings"] == {"state": "ok", "path": str(settings_path(home).resolve())}
     assert brief["accounts"]["items"] == [{"id": "claude-a", "tool": "claude"}, {"id": "codex-a", "tool": "codex"}]
-    assert set(brief["files"]) == {"project", "scripts", "handoff"}
+    assert set(brief["files"]) == {"project", "scripts", "handoff", "knowledge_candidates"}
+    assert brief["files"]["knowledge_candidates"]["state"] in ("ok", "missing")
     assert brief["files"]["handoff"]["state"] == "missing"
     for name in ("project", "scripts"):
         assert brief["files"][name]["text"] == "fixture"
