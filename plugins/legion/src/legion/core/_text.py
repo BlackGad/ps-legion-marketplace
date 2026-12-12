@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+OVERRIDES_HEADING = "Overrides"
+EVERY_AGENT_HEADING = "For every agent"
+RULES_FILE_CHOICE = "- Rules file: "
+
 _MARKS = (
     (codecs.BOM_UTF32_LE, "utf-32-le"),
     (codecs.BOM_UTF32_BE, "utf-32-be"),
@@ -62,3 +66,12 @@ def outside_fences(lines: list[str]) -> dict[int, str]:
         elif not fence:
             visible[index] = line
     return visible
+
+
+def markdown_headings(visible: dict[int, str]) -> dict[int, tuple[int, str]]:
+    headings: dict[int, tuple[int, str]] = {}
+    for index, line in visible.items():
+        if match := re.match(r"^ {0,3}(#{1,6})[ \t]+(.*)$", line):
+            marks, title = match.groups()
+            headings[index] = len(marks), re.sub(r"[ \t]+#+$", "", title.rstrip())
+    return headings

@@ -54,7 +54,7 @@ What must stay true: scripts are safe to run again and report `skip: <what> (alr
 
 ### Context pack
 
-`core/_pack.py` builds the context pack in memory from the owner’s notes, repository workflow and session facts. The fixed boundaries apply before all other context. Repository personal Overrides come before global Overrides and both come before Safety defaults. Shared workflow Overrides appear below Safety defaults with a label that identifies who can write them. The Guardian profile governs tone and message format. State records facts.
+`core/_pack.py` builds the context pack in memory from the owner’s notes, repository workflow and session facts. The fixed boundaries apply before all other context. Repository personal notes and Overrides each take precedence over their global counterparts. Dates resolve conflicts within the same source and precedence tier. Personal Overrides come before Safety defaults. Legion ignores any Overrides section in the Shared workflow and reports it under Repository rules. The Guardian profile governs tone and message format. State records facts.
 
 Members receive the Overrides and `For every agent` sections from the personal layers and the team’s Shared workflow rules. The pack names the skills required for the role, tool and channel. A warning above 48 KiB of UTF-8 names only owner-owned sources, with their sizes, and the builder preserves the content. The builder returns owner-source fingerprints for comparing reads across line-ending styles. Callers own delivery and session state.
 

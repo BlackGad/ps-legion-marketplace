@@ -18,6 +18,7 @@ from mcp.types import TextContent
 
 from legion.core._home import guardian_profile, repo_key, settings_path
 from legion.core._launch_record import launch_path
+from legion.core._pack import build_pack
 from legion.mcp.server import build
 
 pytest_plugins = ["status_parity"]
@@ -342,16 +343,23 @@ def test_remember_keeps_existing_markdown_and_first_date(launched: tuple[Path, P
 
 @pytest.mark.integration
 @pytest.mark.usefixtures("private_repo")
-def test_remember_ignores_headings_and_bullets_in_a_code_block(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, _ = launched
+def test_remember_and_pack_recognize_real_headings_outside_code_blocks(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = launched
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
     workflow = repo / ".legion/configuration/workflow.md"
-    initial = "## Repository choices\n\n```md\n## Repository choices\n- Owner choice\n```\n"
-    workflow.write_bytes(initial.encode())
-    assert run(["remember", "Owner choice", "--json"]) == 0
+    example = "## Task\n\n```md\n## For every agent ###\n- Owner choice\n- Example choice\n```\n"
+    heading = "## For every agent ###\n\n"
+    nested = "### Detail\n- Nested choice\n"
+    workflow.write_bytes((example + heading + nested).encode())
+    assert run(["remember", "Owner choice", "--audience", "every-agent", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "saved"
-    assert workflow.read_bytes().startswith((initial + "- ").encode())
+    assert re.fullmatch(re.escape(example + heading) + r"- \d{4}-\d{2}-\d{2} — Owner choice\n\n" + re.escape(nested), workflow.read_text(encoding="utf-8"))
+
+    pack = build_pack(home, repo, mode="Private", role="member", tool="codex")
+    assert "Owner choice" in pack.text
+    assert "Nested choice" in pack.text
+    assert "Example choice" not in pack.text
 
 
 @pytest.mark.integration

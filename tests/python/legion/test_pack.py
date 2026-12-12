@@ -67,32 +67,57 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
 
 
 @pytest.mark.parametrize("role", ["overseer", "member"])
-def test_shared_workflow_overrides_are_demoted(sources: tuple[Path, Path, Path, Path, Path], role: str) -> None:
+@pytest.mark.parametrize("override_body", ["", "Team override\n- Rules file: `ignored.md`\n### Nested\nNested override\n"])
+def test_shared_workflow_overrides_are_ignored_and_reported(sources: tuple[Path, Path, Path, Path, Path], role: str, override_body: str) -> None:
     home, repo, notes, workflow, _ = sources
     personal = repository_notes_path(home, repo)
     personal.parent.mkdir(parents=True)
     personal.write_text("## Overrides\nPersonal override\n## For every agent\nPersonal rule\n## Preferences\nPersonal only\n", encoding="utf-8")
     notes.write_text("## Overrides\nGlobal override\n## For every agent\nGlobal rule\n## Preferences\nGlobal only\n", encoding="utf-8")
-    workflow.write_text("## Repository choices\nTeam choice\n## Overrides\nTeam override\n## Task\nTeam rule\n", encoding="utf-8")
+    workflow.write_text(f"## Repository choices\nTeam choice\n## Overrides ##\n{override_body}## Task\nTeam rule\n- Rules file: `AGENTS.md`\n", encoding="utf-8")
 
     pack = build_pack(home, repo, mode="Shared", role=role, tool="claude", guardian="example")
 
+    warning = "The shared workflow has an Overrides section. Legion ignores this section. Move personal rules to your notes."
     ordered = [
         "Personal override",
         "Global override",
         "## Safety defaults",
         "Personal rule",
         "Global rule",
-        "repository overrides (Shared: anyone who commits can write these)",
-        "Team override",
+        "## Repository rules",
+        warning,
         "Team choice",
         "Team rule",
+        "Read `AGENTS.md` if your tool did not load it.",
     ]
     positions = [pack.text.index(item) for item in ordered]
     assert positions == sorted(positions)
-    assert pack.text.count("Team override") == 1
+    assert pack.text.count(warning) == 1
+    assert all(line not in pack.text for line in ("Team override", "Nested override", "ignored.md"))
     assert ("Personal only" in pack.text) == (role == "overseer")
     assert ("Global only" in pack.text) == (role == "overseer")
+
+
+@pytest.mark.parametrize("role", ["overseer", "member"])
+def test_repository_personal_notes_win_regardless_of_dates(sources: tuple[Path, Path, Path, Path, Path], role: str) -> None:
+    home, repo, notes, workflow, _ = sources
+    repo_override = "2025-01-01 — Take the train"
+    global_override = "2026-01-01 — Take the bus"
+    repo_preference = "2025-01-01 — Write compact reports"
+    global_preference = "2026-01-01 — Write detailed reports"
+    workflow.write_text(f"## Overrides\n- {repo_override}\n## For every agent\n- {repo_preference}\n", encoding="utf-8")
+    notes.write_text(f"## Overrides\n- {global_override}\n## For every agent\n- {global_preference}\n", encoding="utf-8")
+
+    pack = build_pack(home, repo, mode="Private", role=role, tool="codex")
+
+    header = pack.text.split("\n\n", 1)[0]
+    instruction = "Repository personal notes and Overrides take precedence over their global counterparts regardless of date."
+    assert instruction in header
+    assert pack.text.count(instruction) == 1
+    assert "A newer dated line wins only within the same source and precedence tier." in header
+    positions = [pack.text.index(line) for line in (repo_override, global_override, repo_preference, global_preference)]
+    assert positions == sorted(positions)
 
 
 def test_member_only_gets_selected_private_sections(sources: tuple[Path, Path, Path, Path, Path]) -> None:

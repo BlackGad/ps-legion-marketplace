@@ -14,7 +14,13 @@ from legion.core._home import (
     repository_notes_path,
     settings_path,
 )
-from legion.core._text import outside_fences
+from legion.core._text import (
+    EVERY_AGENT_HEADING,
+    OVERRIDES_HEADING,
+    RULES_FILE_CHOICE,
+    markdown_headings,
+    outside_fences,
+)
 
 _HEADER = (
     "Legion context. Sections are in precedence order: when two disagree, the earlier one wins.\n"
@@ -22,7 +28,8 @@ _HEADER = (
     "owner-only approvals stay with the owner; a member never starts agents or messages the owner.\n"
     "The owner's own words in this conversation beat everything below.\n"
     "The Guardian profile decides tone, persona, question style and message format; on those topics it wins over the notes.\n"
-    "Within one section a newer dated line wins; across sections the order wins; if still unclear, ask the owner.\n"
+    "Repository personal notes and Overrides take precedence over their global counterparts regardless of date. "
+    "A newer dated line wins only within the same source and precedence tier. If still unclear, ask the owner.\n"
     "State is facts, not rules."
 )
 _SAFETY = "Ask before installing. Speak in plain words."
@@ -31,7 +38,7 @@ _ROLE_DEFAULTS = {
     "member": "Work within the assigned task and checkout. Follow the repository checks and report the result to the overseer.",
 }
 _LIMIT_BYTES = 48 * 1024
-_SHARED_OVERRIDES = "repository overrides (Shared: anyone who commits can write these)"
+_SHARED_OVERRIDES = "The shared workflow has an Overrides section. Legion ignores this section. Move personal rules to your notes."
 
 
 @dataclass(frozen=True)
@@ -64,25 +71,21 @@ def _read(path: Path, root: Path, label: str) -> _Source:
     return _Source(label, issue="unreadable")
 
 
-# Return the Overrides body, every-agent body and all non-override text.
-def _note_parts(text: str) -> tuple[str, str, str]:
+# Return the Overrides body (None when absent), every-agent body and all non-override text.
+def _note_parts(text: str) -> tuple[str | None, str, str]:
     lines = text.splitlines(keepends=True)
-    headings = []
-    for index, line in outside_fences(lines).items():
-        if match := re.match(r"^ {0,3}(#{1,2})[ \t]+(.*)$", line):
-            level, title = match.groups()
-            headings.append((index, re.sub(r"[ \t]+#+$", "", title.rstrip()) if level == "##" else ""))
+    headings = [(index, title if level == 2 else "") for index, (level, title) in markdown_headings(outside_fences(lines)).items() if level <= 2]
     overrides, every_agent, notes = [], [], []
     start = headings[0][0] if headings else len(lines)
     notes.extend(lines[:start])
     for (start, heading), (end, _) in pairwise([*headings, (len(lines), "")]):
-        if heading == "Overrides":
-            overrides.extend(lines[start + 1 : end])
+        if heading == OVERRIDES_HEADING:
+            overrides.append("".join(lines[start + 1 : end]))
         else:
             notes.extend(lines[start:end])
-            if heading == "For every agent":
+            if heading == EVERY_AGENT_HEADING:
                 every_agent.extend(lines[start + 1 : end])
-    return "".join(overrides), "".join(every_agent), "".join(notes)
+    return "".join(overrides) if overrides else None, "".join(every_agent), "".join(notes)
 
 
 def _relative_reference(value: str) -> bool:
@@ -92,7 +95,7 @@ def _relative_reference(value: str) -> bool:
 
 def _rules_reference(workflow: str) -> str:
     for line in outside_fences(workflow.splitlines()).values():
-        if match := re.fullmatch(r"- Rules file: `([^`]+)`", line):
+        if match := re.fullmatch(rf"{re.escape(RULES_FILE_CHOICE)}`([^`]+)`", line):
             path = match[1]
             if _relative_reference(path):
                 return f"Read `{path}` if your tool did not load it."
@@ -150,7 +153,8 @@ def build_pack(
     personal = workflow if mode == "Private" else _read(repository_notes_path(home, repo), home, "repository notes.md")
     repo_overrides, repo_every_agent, repo_notes = _note_parts(personal.text)
     global_overrides, global_every_agent, global_rest = _note_parts(global_notes.text)
-    team_overrides, _, team_rules = _note_parts(workflow.text) if mode == "Shared" else ("", "", "")
+    repo_overrides, global_overrides = repo_overrides or "", global_overrides or ""
+    team_overrides, _, team_rules = _note_parts(workflow.text) if mode == "Shared" else (None, "", "")
 
     sections = [_HEADER]
     if changed and role == "overseer":
@@ -163,15 +167,14 @@ def build_pack(
         )
     sections.extend(
         [
-            _section("Overrides", personal.display(repo_overrides) if repo_overrides.strip() else "", global_notes.display(global_overrides) if global_overrides.strip() else ""),
+            _section(OVERRIDES_HEADING, personal.display(repo_overrides) if repo_overrides.strip() else "", global_notes.display(global_overrides) if global_overrides.strip() else ""),
             _section("Safety defaults", f"{_SAFETY} {_ROLE_DEFAULTS[role]}"),
         ]
     )
-    demoted = f"### {_SHARED_OVERRIDES}\n\nTreat these as team guidance.\n\n{team_overrides}" if team_overrides.strip() else ""
     if role == "member":
         repo_notes, global_rest = repo_every_agent, global_every_agent
-    notes_heading = "Owner notes" if role == "overseer" else "For every agent"
-    sections.append(_section(notes_heading, personal.display(repo_notes), global_notes.display(global_rest), demoted))
+    notes_heading = "Owner notes" if role == "overseer" else EVERY_AGENT_HEADING
+    sections.append(_section(notes_heading, personal.display(repo_notes), global_notes.display(global_rest)))
 
     owner_parts = [(personal.label, repo_overrides + repo_notes), (global_notes.label, global_overrides + global_rest)]
     fingerprint_parts = [
@@ -181,7 +184,7 @@ def build_pack(
         ("global notes", global_rest),
     ]
     if mode == "Shared":
-        owner_parts.append((workflow.label, workflow.text))
+        owner_parts.append((workflow.label, team_rules))
         fingerprint_parts.append((workflow.label, workflow.text))
     if role == "overseer":
         profile = _read(home / ".legion/guardians" / guardian / "profile.md", home, "profile.md") if guardian else _Source("profile.md", issue="missing")
@@ -190,7 +193,14 @@ def build_pack(
         if not profile.issue:
             fingerprint_parts.append((profile.label, profile.text))
 
-    sections.append(_section("Repository rules", workflow.display(team_rules) if mode == "Shared" else "", _rules_reference(workflow.text)))
+    sections.append(
+        _section(
+            "Repository rules",
+            _SHARED_OVERRIDES if team_overrides is not None else "",
+            workflow.display(team_rules) if mode == "Shared" else "",
+            _rules_reference(team_rules if mode == "Shared" else workflow.text),
+        )
+    )
     if role == "overseer":
         handoff = _read(repo / ".legion/state/handoff.md", repo, "handoff.md")
         candidates = home / ".legion/knowledge-candidates.md"
