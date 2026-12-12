@@ -65,6 +65,7 @@ from legion.services.lifecycle import (
 )
 from legion.services.repository._repository import write_guardian
 from legion.services.workers import _container
+from waiting import WaitTimeoutError, eventually
 
 REPO = Path(__file__).resolve().parents[3]
 TEST_GIT = shutil.which("git")
@@ -152,13 +153,12 @@ class Lifecycle:
 
     def await_removal(self, *paths: Path) -> None:
         pending = (self.uv, self.home / ".legion/run/stop", *paths)
-        deadline = time.monotonic() + 15
-        while any(path.exists() for path in pending):
-            if time.monotonic() > deadline:
-                log = self.home / ".legion/temp/uv-tool.log"
-                detail = log.read_text(encoding="utf-8") if log.exists() else ""
-                pytest.fail(f"Handover left {[path for path in pending if path.exists()]}\n{detail}")
-            time.sleep(0.05)
+        try:
+            eventually(lambda: not any(path.exists() for path in pending), "handover to remove its pending files")
+        except WaitTimeoutError as error:
+            log = self.home / ".legion/temp/uv-tool.log"
+            detail = log.read_text(encoding="utf-8") if log.exists() else ""
+            pytest.fail(f"{error}: {[path for path in pending if path.exists()]}\n{detail}")
 
 
 @pytest.fixture
@@ -798,14 +798,15 @@ with _stop_event.registered(Path(sys.argv[1])):
     runner = subprocess.Popen([sys.executable, "-c", script, str(home), str(ready), str(observed), scenario])
     dispatch_process = child = None
     try:
-        deadline = time.monotonic() + 15
-        while True:
+
+        def read_ready() -> str:
             with suppress(FileNotFoundError, PermissionError):
                 if content := ready.read_text(encoding="utf-8"):
-                    break
-            assert runner.poll() is None
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
+                    return content
+            assert runner.poll() is None, "runner exited before publishing PIDs"
+            return ""
+
+        content = eventually(read_ready, "runner and child PIDs")
         pid, child_pid = map(int, content.split())
         dispatch_process = psutil.Process(pid)
         child = psutil.Process(child_pid)
@@ -909,10 +910,7 @@ def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycl
     assert output.splitlines()[-1] == f"Legion command replacement scheduled. Check {lifecycle.home / _uv_tool.HANDOVER_LOG} before restarting."
     receipt = lifecycle.home / ".legion/uv-source"
     stop = lifecycle.home / ".legion/run/stop"
-    deadline = time.monotonic() + 15
-    while not receipt.is_file() or stop.exists():
-        assert time.monotonic() < deadline, (lifecycle.home / ".legion/temp/uv-tool.log").read_text(encoding="utf-8")
-        time.sleep(0.05)
+    eventually(lambda: receipt.is_file() and not stop.exists(), "handover receipt and cleared stop marker")
     assert read_json(lifecycle.uv)["version"] == UPDATED
 
 
@@ -1245,11 +1243,14 @@ with _stop_event.registered(home):
 """
     with subprocess.Popen([sys.executable, "-c", code, str(lifecycle.home)]) as session:
         try:
-            deadline = time.monotonic() + 10
-            while not (lifecycle.home / "registered").exists():
-                assert session.poll() is None
-                assert time.monotonic() < deadline, "Session did not register"
-                time.sleep(0.02)
+
+            def registered() -> bool:
+                if (lifecycle.home / "registered").exists():
+                    return True
+                assert session.poll() is None, "session exited before registering"
+                return False
+
+            eventually(registered, "session to register")
             result = lifecycle.invoke("account", "add", "claude", "--source", str(lifecycle.source), answer="y\n")
             assert session.poll() is None
             assert not (lifecycle.home / "stopped").exists()
@@ -2128,11 +2129,14 @@ registration.unlink()
 """
     with subprocess.Popen([sys.executable, "-c", code, str(run), str(cli_log), str(observed)]) as child:
         try:
-            deadline = time.monotonic() + 10
-            while not any(registration.stat().st_size for registration in run.glob("*.pid")):
-                assert child.poll() is None, "Session exited before registering"
-                assert time.monotonic() < deadline, "Session did not register"
-                time.sleep(0.02)
+
+            def registered() -> bool:
+                if any(registration.stat().st_size for registration in run.glob("*.pid")):
+                    return True
+                assert child.poll() is None, "session exited before registering"
+                return False
+
+            eventually(registered, "session to write its registration")
             output = lifecycle.invoke_in_child("uninstall", "--yes", answer="")
             ordered(output, f"\n{WAITING}\n", f"codex plugin remove {PLUGIN}", "Results:", REMOVAL)
             assert child.wait(timeout=5) == 0
@@ -2207,10 +2211,10 @@ def test_purge_keeps_legion_files_after_uv_failure(lifecycle: Lifecycle, monkeyp
     if windows:
         log = lifecycle.home / ".legion/temp/uv-tool.log"
         stop = lifecycle.home / ".legion/run/stop"
-        deadline = time.monotonic() + 15
-        while not log.is_file() or "uv tool command exited 1" not in log.read_text(encoding="utf-8") or stop.exists():
-            assert time.monotonic() < deadline, "Failed handover did not finish"
-            time.sleep(0.05)
+        eventually(
+            lambda: log.is_file() and "uv tool command exited 1" in log.read_text(encoding="utf-8") and not stop.exists(),
+            "failed handover to report its error and clear the stop marker",
+        )
     assert lifecycle.uv.is_file()
     assert lifecycle.settings.is_file()
     monkeypatch.delenv("FAKE_UV_FAIL")

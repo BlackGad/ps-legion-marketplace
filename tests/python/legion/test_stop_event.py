@@ -12,15 +12,7 @@ import pytest
 
 from legion.core import _process, _stop_event
 from legion.core._home import run_folder
-
-
-def wait_for(condition: object, seconds: float = 30) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if callable(condition) and condition():
-            return True
-        time.sleep(0.05)
-    return False
+from waiting import eventually
 
 
 @pytest.mark.parametrize("account", [None, ("codex", "owner-a")])
@@ -43,11 +35,11 @@ def test_the_registration_goes_even_when_the_block_fails(tmp_path: Path) -> None
 def test_the_stop_file_makes_a_registered_process_call_its_stop_handler_once(tmp_path: Path) -> None:
     stopped: list[int] = []
     with _stop_event.registered(tmp_path, lambda: stopped.append(1)):
-        time.sleep(0.2)
+        time.sleep(0.2)  # wait-ok: observe that registration alone does not trigger a stop callback
         assert stopped == []
         _stop_event.raise_stop(tmp_path)
-        assert wait_for(lambda: stopped)
-        time.sleep(0.3)
+        eventually(lambda: stopped, "registered process to handle the stop")
+        time.sleep(0.3)  # wait-ok: observe that the watcher does not deliver a second callback
     assert stopped == [1]
 
 
@@ -151,7 +143,7 @@ def test_stop_all_protects_the_caller_and_its_registered_ancestor(tmp_path: Path
         parent.write_text(str(os.getppid()), encoding="ascii")
         assert _stop_event.stop_all(tmp_path, timeout=0.2, updating=True) == []
         assert not _stop_event.stop_raised(tmp_path, pid=os.getppid())
-        time.sleep(0.2)
+        time.sleep(0.2)  # wait-ok: observe that no stop callback fires for the protected process
         assert stopped == []
         assert set(_stop_event.running(tmp_path)) == {os.getpid(), os.getppid()}
     assert capsys.readouterr().err.splitlines() == ["Restart this session after the legion update."]
@@ -168,7 +160,7 @@ def test_stop_all_during_uninstall_does_not_ask_a_registered_ancestor_to_restart
 
 # The process id a started process registered: on Windows a venv's python.exe starts the real one, so it is not the Popen pid.
 def registered_pid(home: Path) -> int:
-    assert wait_for(lambda: list(run_folder(home).glob("*.pid")))
+    eventually(lambda: list(run_folder(home).glob("*.pid")), "child to register for stop")
     (registration,) = run_folder(home).glob("*.pid")
     return int(registration.read_text(encoding="utf-8").splitlines()[0])
 

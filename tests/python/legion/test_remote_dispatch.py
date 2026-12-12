@@ -44,6 +44,7 @@ from legion.services.dispatch import (
     wait,
 )
 from legion.core._lifetime import administrator
+from waiting import WaitTimeoutError, eventually
 
 ID = "task-1"
 INTENT = "Verify dispatch through a remote worker."
@@ -242,11 +243,10 @@ class Bench:
         return CliRunner().invoke(main, ["--home", str(self.home), *words])
 
     def wait_for(self, path: Path, text: str = "") -> None:
-        deadline = time.monotonic() + 90
-        while not path.exists() or (text and text.encode() not in path.read_bytes()):
-            if time.monotonic() >= deadline:
-                pytest.fail(f"{path.name} did not arrive; calls {self.verbs()}, state {self.remote.state()}")
-            time.sleep(0.05)
+        try:
+            eventually(lambda: path.exists() and (not text or text.encode() in path.read_bytes()), f"worker marker {path.name}", timeout=90)
+        except WaitTimeoutError as error:
+            pytest.fail(f"{error}; calls {self.verbs()}, state {self.remote.state()}")
 
 
 @pytest.fixture

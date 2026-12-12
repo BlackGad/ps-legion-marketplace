@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 import base64
 import io
 import json
@@ -11,7 +12,6 @@ import subprocess
 import sys
 import sysconfig
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -40,6 +40,7 @@ from legion.core import (
 )
 from legion.core._settings_models import PersonalisationSettings
 from legion.core._lease_record import Lease
+from waiting import eventually
 
 TELEGRAM_SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> to pair on Claude, save the token in the named file, then run it again"
 THREAD = "12345678-1234-1234-1234-123456789abc"
@@ -690,9 +691,7 @@ def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path,
     delayed.saved = _overseer.LastLaunch(account=delayed.account, launch_id=delayed.launch_id)
     with start_tab(repo, first) as winner:
         try:
-            deadline = time.monotonic() + 20
-            while not started.exists() and winner.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.05)
+            eventually(lambda: started.exists() or winner.poll() is not None, "winning tool to start or exit")
             assert started.exists(), winner.stderr.read() if winner.poll() is not None and winner.stderr else "tool did not start"
             [registration] = _home.run_folder(home).glob("*.pid")
             assert registration.read_text(encoding="utf-8").splitlines() == [registration.stem, "copilot", "copilot-a", first.launch_id, "first", _overseer.repo_key(repo)]
@@ -723,9 +722,7 @@ def test_simultaneous_guardian_creations_admit_only_one(unassigned_repo: Path, h
     launches = [_overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian=name, assign=True, profile=f"# {name}\n") for name in ("first", "second")]
     with start_tab(repo, launches[0]) as first, start_tab(repo, launches[1]) as second:
         try:
-            deadline = time.monotonic() + 20
-            while first.poll() is None and second.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.05)
+            eventually(lambda: first.poll() is not None or second.poll() is not None, "losing tool to exit")
             loser, winner = (first, second) if first.poll() is not None else (second, first)
             output, errors = loser.communicate(timeout=1)
             assigned = _repository.read_guardian(repo, home)
@@ -758,9 +755,7 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(unassigned_repo
     second_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", assign=True, profile="# Second\n")
     with start_tab(unassigned_repo, first_launch) as first, start_tab(other_repo, second_launch) as second:
         try:
-            deadline = time.monotonic() + 20
-            while first.poll() is None and second.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.05)
+            eventually(lambda: first.poll() is not None or second.poll() is not None, "losing tool to exit")
             loser, winner = (first, second) if first.poll() is not None else (second, first)
             winning_repo, losing_repo = (unassigned_repo, other_repo) if winner is first else (other_repo, unassigned_repo)
             output, errors = loser.communicate(timeout=1)
@@ -1091,7 +1086,19 @@ def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo:
     (folder / ".env").touch()
     launch = _overseer.Launch(account="claude-a", home=str(home), arguments=[], guardian="fixture", tool="claude", channels={"telegram": "main"})
     seen = threading.Event()
+    exit_observed = threading.Event()
+    watch_receiver = _receivers.watch_receiver
     receiver_checks = 0
+
+    def observe_receiver(pid_file: Path, stop: Callable[[], bool], *, wait: Callable[[float], bool], clock: Callable[[], float], home: Path) -> bool:
+        def observe_wait(seconds: float) -> bool:
+            if seconds == _receivers.RECEIVER_EXIT_GRACE:
+                exit_observed.set()
+            return wait(seconds)
+
+        return watch_receiver(pid_file, stop, wait=observe_wait, clock=clock, home=home)
+
+    monkeypatch.setattr(_receivers, "watch_receiver", observe_receiver)
 
     with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as receiver:
 
@@ -1108,10 +1115,10 @@ def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo:
         def child(*_args: object, before_start: Any, **_kwargs: object) -> int:
             (folder / "bot.pid").write_text(str(receiver.pid), encoding="utf-8")
             before_start({})
-            assert seen.wait(5)
+            eventually(seen.is_set, "receiver watcher to find the running receiver")
             receiver.kill()
             receiver.wait(timeout=5)
-            time.sleep(0.5)
+            eventually(exit_observed.is_set, "receiver watcher to observe receiver exit")
             return 0
 
         monkeypatch.setattr(psutil, "Process", ObservedProcess)
@@ -1821,7 +1828,7 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
         assert stopped
         assert all(registered == [("fixture", _overseer.repo_key(repo))] for _, registered in stopped)
         assert all(worker != threading.get_ident() for worker, _ in stopped)
-        assert all(child.poll() is not None for child in bridge_children)
+        eventually(lambda: all(child.poll() is not None for child in bridge_children), "all bridge processes to exit")
         assert not bridge_pid.exists()
         assert list(_stop_event.awake_guardians(home)) == []
         if stop_at:

@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Optional
 
 import pytest
+from waiting import WaitTimeoutError, eventually
 
 
 # Start the timeout being tested only after the child publishes readiness. A separate watchdog
@@ -17,11 +18,10 @@ def timeout_after_ready(monkeypatch: pytest.MonkeyPatch, marker: Path) -> list[f
         nonlocal startup_checked
         if not startup_checked:
             startup_checked = True
-            deadline = time.monotonic() + 60
-            while not marker.is_file():
-                if time.monotonic() >= deadline:
-                    raise subprocess.TimeoutExpired(process.args, 60)
-                time.sleep(0.01)
+            try:
+                eventually(marker.is_file, f"child readiness marker {marker.name}")
+            except WaitTimeoutError as error:
+                raise subprocess.TimeoutExpired(process.args, 60) from error
             ready.append(time.monotonic())
         return communicate(process, input=input, timeout=timeout)
 

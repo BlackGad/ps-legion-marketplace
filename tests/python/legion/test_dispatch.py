@@ -6,10 +6,9 @@ import sqlite3
 import stat
 import subprocess
 import sys
-import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -51,6 +50,7 @@ from legion.services.limits import (
     configured_accounts,
     limit_reached_line,
 )
+from waiting import WaitTimeoutError, eventually
 
 if sys.platform == "win32":
     import _winapi
@@ -77,15 +77,13 @@ def invoke(command: list[str], timeout: int = 20) -> subprocess.CompletedProcess
 
 def unlink_when_released(path: Path) -> None:
     # Windows keeps the brief locked for a moment after the finished runner's tool exits.
-    deadline = time.monotonic() + 10
-    while True:
-        try:
+    def removed() -> bool:
+        with suppress(PermissionError):
             path.unlink()
-            return
-        except PermissionError:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(0.05)
+            return True
+        return False
+
+    eventually(removed, f"brief {path.name} to unlock for deletion")
 
 
 @dataclass(frozen=True)
@@ -179,12 +177,12 @@ class DispatchBench:
 
     def wait_for_settlement(self, id: str) -> None:
         # The runner discards the private folder and releases the target after it records the outcome.
-        deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:
+        def settled() -> bool:
             row = _journal.get(self.home, id)
-            if row is None or json.loads(row["launch"]).get("remote") != "cleanup":
-                return
-            time.sleep(0.05)
+            return row is None or json.loads(row["launch"]).get("remote") != "cleanup"
+
+        with suppress(WaitTimeoutError):
+            eventually(settled, f"dispatch {id} to settle", timeout=20)
 
     @contextmanager
     def held_dispatch(self, id: str, connection: Connection) -> Iterator[dict[str, Any]]:
@@ -207,12 +205,7 @@ class DispatchBench:
         self.wait_for_file(self.temp / "starts")
 
     def wait_for_file(self, path: Path) -> None:
-        deadline = time.monotonic() + MEMBER_START_TIMEOUT
-        while time.monotonic() < deadline:
-            if path.is_file():
-                return
-            time.sleep(0.02)
-        pytest.fail(f"fake did not create {path}")
+        eventually(path.is_file, f"fake to create {path.name}", timeout=MEMBER_START_TIMEOUT)
 
 
 @pytest.fixture
@@ -1297,14 +1290,15 @@ def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench)
 
 def collect_when_sealed(dispatch: DispatchBench, id: str) -> str:
     # The supervisor outlives the runner and seals the result when the member ends.
-    deadline = time.monotonic() + 30
-    while True:
+    def collect() -> str:
         try:
             return collect_run(dispatch.home, id, codex_thread=SESSION)
         except _exchange.CollectError as error:
-            if error.exit_code != 5 or time.monotonic() > deadline:
+            if error.exit_code != 5:
                 raise
-            time.sleep(0.1)
+            return ""
+
+    return eventually(collect, f"dispatch {id} to seal its result")
 
 
 @pytest.mark.parametrize("kind", ["update", "lost"])
@@ -1652,9 +1646,12 @@ def test_a_build_works_from_one_commit_in_a_fresh_checkout_and_returns_checked_c
     member_triggers(dispatch, "commit", "report")
     with dispatch.connect() as connection, dispatch.held_dispatch("first", connection):
         dispatch.wait_for_start()
-        deadline = time.monotonic() + 10
-        while SESSION not in (output := progress(dispatch.home, "first")) and time.monotonic() < deadline:
-            time.sleep(0.05)
+
+        def progress_with_session() -> str:
+            output = progress(dispatch.home, "first")
+            return output if SESSION in output else ""
+
+        output = eventually(progress_with_session, "dispatch progress with the member session ID")
         assert output.startswith("skipped 0 bytes\n")
         assert SESSION in output
     (record,) = dispatch.member_records()

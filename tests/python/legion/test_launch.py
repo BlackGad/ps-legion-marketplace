@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -34,6 +33,7 @@ from legion.services.accounts._launch import run_account
 from legion.services.channels._overseer import Launch, start_launch
 from legion.services.repository import _lease
 from legion.services.foundry._az import AzAccessToken
+from waiting import eventually
 
 RUNNER = "import sys; from legion import cli as _cli; _cli.main(sys.argv[1:], prog_name='legion')"
 ENDPOINT = "https://res-a.cognitiveservices.azure.com"
@@ -612,7 +612,7 @@ print("finished")
     assert child_launch is None
     assert lines == [str(os.getpid()), "codex", "codex-a", "member"]
     assert UPDATE_STOP in captured.err.splitlines()
-    assert not psutil.pid_exists(tool_pid)
+    eventually(lambda: not psutil.pid_exists(tool_pid), f"launched tool {tool_pid} to exit")
     assert not registration.exists()
 
 
@@ -643,22 +643,16 @@ def test_run_prints_the_session_id_the_tool_reports_and_passes_the_output_throug
 def test_run_registers_while_the_tool_runs_and_the_stop_event_ends_the_tool_by_its_pid(tmp_path: Path) -> None:
     python_account(tmp_path)
     marker = tmp_path / "tool.pid"
-    code = f"import os, pathlib, time; pathlib.Path({str(marker)!r}).write_text(str(os.getpid())); time.sleep(120)"
+    code = f"import os, pathlib, time; marker = pathlib.Path({str(marker)!r}); pending = marker.with_suffix('.pending'); pending.write_text(str(os.getpid())); pending.replace(marker); time.sleep(120)"
     wrapper = start_wrapper(tmp_path, code)
     try:
-        deadline = time.monotonic() + 60
-        while not marker.is_file() and time.monotonic() < deadline:
-            time.sleep(0.1)
-        time.sleep(0.2)
+        eventually(marker.is_file, "tool PID file")
         tool_pid = int(marker.read_text(encoding="utf-8"))
-        assert len(_stop_event.running(tmp_path)) == 1
+        eventually(lambda: len(_stop_event.running(tmp_path)) == 1, "one registered tool wrapper")
         _stop_event.raise_stop(tmp_path)
         _output, errors = wrapper.communicate(timeout=60)
         assert "stopped for an update" in errors
-        deadline = time.monotonic() + 30
-        while psutil.pid_exists(tool_pid) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        assert not psutil.pid_exists(tool_pid)
+        eventually(lambda: not psutil.pid_exists(tool_pid), f"launched tool {tool_pid} to exit")
         assert _stop_event.running(tmp_path) == []
     finally:
         wrapper.kill()
@@ -682,7 +676,7 @@ def test_stop_event_ends_the_descendant_of_a_wrapper_child(tmp_path: Path) -> No
             _stop_event.raise_stop(tmp_path)
             _, errors = wrapper.communicate(timeout=20)
             assert "stopped for an update" in errors
-            assert not child.is_running() or child.status() == psutil.STATUS_ZOMBIE
+            eventually(lambda: not child.is_running() or child.status() == psutil.STATUS_ZOMBIE, f"wrapper descendant {child.pid} to exit")
         finally:
             if child.is_running():
                 child.kill()
