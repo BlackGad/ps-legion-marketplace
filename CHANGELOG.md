@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.44.3](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.44.2...v0.44.3) (2026-12-12)
+
+
+### Fixes
+
+* **skills:** never block the session with a question dialog ([#277](https://github.com/BlackGad/ps-legion-marketplace/issues/277)) ([94b34bc](https://github.com/BlackGad/ps-legion-marketplace/commit/94b34bc01b05388fe0cb202dc335b54264a26354))
+
+
+### Refactoring
+
+* **skills:** merge legion-repository into legion-overseer ([#269](https://github.com/BlackGad/ps-legion-marketplace/issues/269)) ([1335608](https://github.com/BlackGad/ps-legion-marketplace/commit/133560885ca318366d5b0e1dddd6f326ace93035))
+
+
+### Tests
+
+* **integration:** cover repeat install log locks ([#275](https://github.com/BlackGad/ps-legion-marketplace/issues/275)) ([3014954](https://github.com/BlackGad/ps-legion-marketplace/commit/30149542e2dc796635f60e8ae64df4ee0911b922))
+* steady the dispatch attention tests on slow runners ([#273](https://github.com/BlackGad/ps-legion-marketplace/issues/273)) ([d971674](https://github.com/BlackGad/ps-legion-marketplace/commit/d97167495f4e84fd7511f85e4394fbfa42e94967))
+
 ## [0.44.2](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.44.1...v0.44.2) (2026-12-12)
 
 

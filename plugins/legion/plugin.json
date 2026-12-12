@@ -1,6 +1,6 @@
 {
   "name": "legion",
-  "version": "0.44.2",
+  "version": "0.44.3",
   "description": "Orchestration that keeps every floor in order, so the one in charge only has to nod.",
   "skills": "skills/",
   "hooks": "hooks/copilot-hooks.json",
