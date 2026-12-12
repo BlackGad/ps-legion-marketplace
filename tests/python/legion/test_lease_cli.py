@@ -71,7 +71,7 @@ def test_take_status_release_round_trip(tmp_path: Path, capsys: pytest.CaptureFi
     assert saved == {"tool": "claude", "account": "claude-a", "launchId": launch_id}
     notes.write_text("abc", encoding="utf-8")
     assert run(["lease", "take", *repo]) == 0
-    assert capsys.readouterr().out.splitlines() == ["skip: lease take (already done)", pointer]
+    assert capsys.readouterr().out.splitlines() == ["skip: lease write (already holder)", pointer]
     assert lease_file(tmp_path) == saved
     assert "abc" in pack.read_text(encoding="utf-8")
     second = json.loads(state.read_text(encoding="utf-8"))

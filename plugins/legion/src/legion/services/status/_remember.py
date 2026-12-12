@@ -1,6 +1,8 @@
+import os
 import re
 import stat
-from contextlib import nullcontext
+from collections.abc import Callable
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,6 +12,7 @@ from filelock import FileLock, Timeout
 from pydantic import BaseModel
 
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._context import ContextFiles, ContextState, overseer_pack
 from legion.core._home import (
     is_under,
     legion_home,
@@ -21,7 +24,12 @@ from legion.core._home import (
     settings_path,
 )
 from legion.core._knowledge_index import knowledge_hub
-from legion.core._launch_record import read_guardian_launch
+from legion.core._launch_record import (
+    PAIRING,
+    PAIRING_KIND,
+    GuardianLaunch,
+    read_guardian_launch,
+)
 from legion.core._text import (
     EVERY_AGENT_HEADING,
     OVERRIDES_HEADING,
@@ -29,6 +37,7 @@ from legion.core._text import (
     outside_fences,
 )
 from legion.services.repository import _lease
+from legion.services.installation._update import stale_skills
 from legion.services.repository._repository import repository_mode
 from legion.services.status._takeover import (
     KNOWLEDGE_CANDIDATES,
@@ -126,6 +135,41 @@ def _read_destination(path: Path, root: Path, *, may_create: bool) -> bytes | No
         raise _lease.LeaseError(f"{path} is missing. Restore the file and retry.") from None
 
 
+def _save_with_context(home: Path, receipt: GuardianLaunch, scope: MemoryScope, save: Callable[[], None]) -> None:
+    if scope == "knowledge":
+        save()
+        return
+
+    pairing, kind = os.environ.get(PAIRING, ""), os.environ.get(PAIRING_KIND, "")
+    files = prior = before = None
+    with suppress(OSError, RuntimeError, ValueError):
+        files = ContextFiles(home, receipt)
+        prior = files.read_state()
+        if prior is not None:
+            before = overseer_pack(home, receipt, pairing, kind)
+
+    save()
+    if files is None:
+        return
+    # A pack refresh is secondary to saving the owner's line.
+    with suppress(OSError, RuntimeError, ValueError):
+        pack = overseer_pack(home, receipt, pairing, kind, stale_skills=stale_skills(receipt.lease.tool, os.environ))
+        files.write_pack(pack)
+        if prior is None or before is None:
+            return
+        # Acknowledge only the saved source, and leave earlier owner edits pending.
+        keys = {
+            "global": ("global notes", "global overrides"),
+            "repo": ("repository notes", "repository overrides"),
+            "team": ("workflow.md",),
+        }[scope]
+        owner = prior.owner.copy()
+        for key in keys:
+            if prior.owner.get(key) == before.fingerprints.get(key) and key in pack.fingerprints:
+                owner[key] = pack.fingerprints[key]
+        files.write_state(ContextState(prior.read_at, owner))
+
+
 def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, override: bool = False, audience: MemoryAudience = "overseer-only") -> MemoryReceipt:
     repo = overseer_repository(folder, "save shared memory")
     home = resolve_directory(legion_home(home))
@@ -168,7 +212,11 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
                     return False
 
             encoding = "utf-8-sig" if original and original.startswith(b"\xef\xbb\xbf") else "utf-8"
-            atomic_write_bytes(path, updated.encode(encoding), verify=unchanged)
+
+            def save() -> None:
+                atomic_write_bytes(path, updated.encode(encoding), verify=unchanged)
+
+            _save_with_context(home, receipt, scope, save)
     except Timeout:
         raise _lease.LeaseError("The shared memory file is busy. Retry shortly.") from None
     except (OSError, UnicodeError) as error:

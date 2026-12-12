@@ -1,5 +1,6 @@
 import re
 import sys
+from hashlib import sha256
 from functools import partial
 from pathlib import Path
 
@@ -34,7 +35,17 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
     handoff.parent.mkdir()
     handoff.write_text("Current activity\n", encoding="utf-8")
 
-    pack = build_pack(home, repo, mode="Private", role="overseer", tool="codex", guardian="example", changed=("global notes",), session="Lease held", knowledge="Hub topics")
+    prior_owner = {
+        label: sha256(content.encode()).hexdigest()[:12]
+        for label, content in {
+            "global notes": "Old preference\n",
+            "global overrides": "Global override\n",
+            "repository overrides": "Repo override\n",
+            "repository notes": "## Repository choices\nRepo choice\n- Rules file: `AGENTS.md`\n",
+            "profile.md": "Profile tone\n",
+        }.items()
+    }
+    pack = build_pack(home, repo, mode="Private", role="overseer", tool="codex", guardian="example", prior_owner=prior_owner, session="Lease held", knowledge="Hub topics")
 
     ordered = [
         "Fixed boundaries no override can lift:",

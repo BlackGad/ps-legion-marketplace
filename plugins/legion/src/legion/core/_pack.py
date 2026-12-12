@@ -34,7 +34,7 @@ _HEADER = (
 )
 _SAFETY = "Ask before installing. Speak in plain words."
 _ROLE_DEFAULTS = {
-    "overseer": "Talk to the owner in their channel. Dispatch tasks through Legion and review the results before delivery.",
+    "overseer": "Talk to the owner in their channel. Ask the owner in plain messages; never use a blocking question dialog. Dispatch tasks through Legion and review the results before delivery.",
     "member": "Work within the assigned task and checkout. Follow the repository checks and report the result to the overseer.",
 }
 _LIMIT_BYTES = 48 * 1024
@@ -135,7 +135,7 @@ def build_pack(
     tool: str,
     guardian: str | None = None,
     channel: str | None = None,
-    changed: tuple[str, ...] = (),
+    prior_owner: dict[str, str] | None = None,
     session: str = "",
     knowledge: str = "",
     member_knowledge_index: str | None = None,
@@ -157,14 +157,6 @@ def build_pack(
     team_overrides, _, team_rules = _note_parts(workflow.text) if mode == "Shared" else (None, "", "")
 
     sections = [_HEADER]
-    if changed and role == "overseer":
-        sections.append(
-            _section(
-                "Owner changes",
-                f"Owner text changed since your last read: {', '.join(changed)}. The current text below replaces what you read earlier.\n"
-                "If it changes work in progress, tell the owner in one line what changes and continue under the new text.",
-            )
-        )
     sections.extend(
         [
             _section(OVERRIDES_HEADING, personal.display(repo_overrides) if repo_overrides.strip() else "", global_notes.display(global_overrides) if global_overrides.strip() else ""),
@@ -209,6 +201,19 @@ def build_pack(
         sections.append(_section("State", f"Knowledge index: `{member_knowledge_index}`"))
     sections.append(_section("Skills", _skills(role, tool, channel, stale_skills)))
 
+    fingerprints = {label: sha256(part.encode("utf-8")).hexdigest()[:12] for label, part in fingerprint_parts if part}
+    if prior_owner is not None and role == "overseer":
+        changed = sorted(key for key in prior_owner.keys() | fingerprints.keys() if prior_owner.get(key) != fingerprints.get(key))
+        if changed:
+            sections.insert(
+                1,
+                _section(
+                    "Owner changes",
+                    f"Owner text changed since your last read: {', '.join(changed)}. The current text below replaces what you read earlier.\n"
+                    "If it changes work in progress, tell the owner in one line what changes and continue under the new text.",
+                ),
+            )
+
     text = "\n\n".join(sections) + "\n"
     size = len(text.encode("utf-8"))
     warning = None
@@ -218,5 +223,4 @@ def build_pack(
         if parts:
             warning += f" Your parts: {', '.join(parts)}."
         text += f"\n{warning}\n"
-    fingerprints = {label: sha256(part.encode("utf-8")).hexdigest()[:12] for label, part in fingerprint_parts if part}
     return ContextPack(text, fingerprints, warning)

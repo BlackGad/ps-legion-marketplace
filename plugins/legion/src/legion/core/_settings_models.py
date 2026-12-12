@@ -25,6 +25,8 @@ from pydantic.alias_generators import to_camel
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
+DEFAULT_REREAD_HOURS = 2
+
 
 def _unique(items: list[str]) -> list[str]:
     if len(set(items)) < len(items):
@@ -283,6 +285,7 @@ class PersonalisationSettings(SettingsModel):
     channels: list[Channel]
     workers: Optional[list[Worker]] = None
     knowledge_enabled: Optional[bool] = None
+    reread_hours: int = Field(DEFAULT_REREAD_HOURS, alias="reread_hours", ge=0, description="Hours between overseer context rereads. Zero disables periodic rereads.")
 
     @model_validator(mode="before")
     @classmethod
