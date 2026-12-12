@@ -17,6 +17,7 @@ from pydantic import (
     ValidationError,
 )
 
+from legion.core import _settings_io
 from legion.core._home import (
     channel_folder,
     legion_home,
@@ -25,7 +26,7 @@ from legion.core._home import (
 )
 from legion.core._http import https_client
 from legion.core._settings_models import ChannelState, NAME_PATTERN
-from legion.services.channels._channel import _descriptor
+from legion.services.channels import _channel
 
 MESSAGE_LIMIT = 4096
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
@@ -50,7 +51,7 @@ class Access(BaseModel):
     allow_from: list[str] = Field(default_factory=list, alias="allowFrom")
 
 
-class _MenuAccess(BaseModel):
+class _Allowlist(BaseModel):
     allow_from: list[str | int] = Field(default_factory=list, alias="allowFrom")
 
 
@@ -109,7 +110,7 @@ class TelegramError(Exception):
 def _bot_state_folder(channel: str, home: Path) -> tuple[ChannelState, Path]:
     if not re.fullmatch(NAME_PATTERN, channel):
         raise TelegramError(f"bad channel id '{channel}'")
-    state = (_descriptor("telegram").state or {}).get("codex")
+    state = (_channel._descriptor("telegram").state or {}).get("codex")
     if state is None:
         raise TelegramError("Telegram channel state is not configured")
     folder = channel_folder(state.folder, channel, home)
@@ -208,17 +209,17 @@ def call_bot(token: str, method: str, fields: dict[str, str], files: list[tuple[
     return reply.result
 
 
-def _menu_scopes(path: Path) -> list[dict[str, str | int]]:
+def _approved_chat_ids(channel: str, home: Path) -> list[int]:
+    path = bot_folder(channel, home) / "access.json"
+    if not owner_path_safe(path, home):
+        raise TelegramError(link_refusal(path))
     try:
-        access = _MenuAccess.model_validate_json(path.read_text(encoding="utf-8"), strict=True)
-        chat_ids = dict.fromkeys(map(int, access.allow_from))
+        access = _Allowlist.model_validate_json(path.read_text(encoding="utf-8"), strict=True)
+        return list(dict.fromkeys(map(int, access.allow_from)))
     except FileNotFoundError:
-        chat_ids = {}
+        return []
     except (OSError, ValueError):
         raise TelegramError(f"cannot read allowed chat IDs from {path}") from None
-    scopes: list[dict[str, str | int]] = [{"type": "default"}]
-    scopes.extend({"type": "chat", "chat_id": chat_id} for chat_id in chat_ids)
-    return scopes
 
 
 def _menu_call(token: str, method: str, fields: dict[str, str]) -> JsonValue:
@@ -229,15 +230,14 @@ def _menu_call(token: str, method: str, fields: dict[str, str]) -> JsonValue:
         raise TelegramError(f"{method} failed ({reason})") from None
 
 
-def menu(channel: str, home: Path) -> str:
-    access = bot_folder(channel, home) / "access.json"
-    if not owner_path_safe(access, home):
-        raise TelegramError(link_refusal(access))
+def menu(channel: str, home: Path, *, quiet: bool = False) -> str:
+    scopes: list[dict[str, str | int]] = [{"type": "default"}]
+    scopes.extend({"type": "chat", "chat_id": chat_id} for chat_id in _approved_chat_ids(channel, home))
     token = read_token(channel, home)
-    scopes = _menu_scopes(access)
     commands = json.dumps(_MENU_COMMANDS)
     changed = False
-    print("checking: telegram menu", flush=True)
+    if not quiet:
+        print("checking: telegram menu", flush=True)
     for scope in scopes:
         fields = {"scope": json.dumps(scope)}
         current = _menu_call(token, "getMyCommands", fields)
@@ -249,6 +249,26 @@ def menu(channel: str, home: Path) -> str:
             raise TelegramError("Telegram sent an unexpected reply to setMyCommands")
         changed = True
     return "set: telegram menu" if changed else "skip: telegram menu (already done)"
+
+
+def finish_pairing(channel: str, home: Path, guardian: str) -> str:
+    for binding in _settings_io.load(home).channels:
+        if binding.id == channel or (binding.kind == "telegram" and binding.guardian == guardian):
+            return f"skip: channel {binding.id} (already done)"
+    chat_ids = _approved_chat_ids(channel, home)
+    if not chat_ids:
+        return ""
+    if len(chat_ids) > 1:
+        choices = ", ".join(map(str, chat_ids))
+        return f"More than one chat is approved for Telegram channel {channel}. Which chat ID should Legion use ({choices})?"
+
+    # Publish the binding only once the idempotent menu succeeds, so the next turn can retry a failed request.
+    try:
+        menu(channel, home, quiet=True)
+    except TelegramError:
+        return f"Could not set the menu for Telegram channel {channel}. Try another turn to finish pairing."
+    _channel.add(home, channel, "telegram", str(chat_ids[0]), guardian)
+    return f"Telegram channel {channel} is paired. Close this session and relaunch with --channel {channel}."
 
 
 # A malformed result can hold the token, and pydantic's error quotes it: the fixed-message error is raised after the handler.
