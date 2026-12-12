@@ -22,6 +22,12 @@ from legion.core._home import (
 )
 from legion.core._knowledge_index import knowledge_hub
 from legion.core._launch_record import read_guardian_launch
+from legion.core._text import (
+    EVERY_AGENT_HEADING,
+    OVERRIDES_HEADING,
+    markdown_headings,
+    outside_fences,
+)
 from legion.services.repository import _lease
 from legion.services.repository._repository import repository_mode
 from legion.services.status._takeover import (
@@ -33,7 +39,6 @@ from legion.services.status._takeover import (
 
 MemoryScope = Literal["repo", "global", "team", "knowledge"]
 MemoryAudience = Literal["overseer-only", "every-agent"]
-EVERY_AGENT = "For every agent"
 OPERATION = "Remember"
 LOCK_SECONDS = 5
 
@@ -74,30 +79,15 @@ def _destination(repo: Path, home: Path, scope: MemoryScope) -> _Destination:
     return _Destination(path, home, None, run_folder(home) / "remember-knowledge.lock", may_create=True)
 
 
-def _outside_fences(lines: list[str]) -> dict[int, str]:
-    visible: dict[int, str] = {}
-    fence = ""
-    for index, line in enumerate(lines):
-        if marker := re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line):
-            run, tail = marker.groups()
-            if not fence:
-                fence = run
-            elif run.startswith(fence) and not tail.strip():
-                fence = ""
-        elif not fence:
-            visible[index] = line
-    return visible
-
-
 def _with_memory(source: str, heading: str | None, text: str) -> str | None:
     lines = source.splitlines(keepends=True)
     newline = "\r\n" if "\r\n" in source else "\n"
     entry = f"- {datetime.now(UTC).date()} — {text}{newline}"
     start, end = 0, len(lines)
-    visible = _outside_fences(lines)
-    headings = {index: match.groups() for index, line in visible.items() if (match := re.match(r"^ {0,3}(#{1,6})[ \t]+(.*)$", line))}
+    visible = outside_fences(lines)
+    headings = markdown_headings(visible)
     if heading is not None:
-        matches = [index for index, (level, title) in headings.items() if level == "##" and re.sub(r"[ \t]+#+$", "", title.rstrip()) == heading]
+        matches = [index for index, (level, title) in headings.items() if level == 2 and title == heading]
         if len(matches) > 1:
             raise _lease.LeaseError(f'More than one "{heading}" section exists. Keep one section and retry.')
         if not matches:
@@ -151,9 +141,9 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
     path, root, lock = destination.path, destination.root, destination.lock
     heading = destination.heading
     if override:
-        heading = "Overrides"
+        heading = OVERRIDES_HEADING
     elif audience == "every-agent":
-        heading = EVERY_AGENT
+        heading = EVERY_AGENT_HEADING
 
     def authorized() -> bool:
         return _lease.state(repo) == current and read_guardian_launch(home, receipt.lease.launch_id) == receipt

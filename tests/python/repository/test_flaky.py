@@ -22,14 +22,15 @@ def finder() -> ModuleType:
 
 class GitHub:
     def __init__(self, monkeypatch: pytest.MonkeyPatch, finder: ModuleType, tmp_path: Path) -> None:
-        self.runs: dict[str, list[dict]] = {"integration.yml": [], "tests.yml": []}
+        self.runs: dict[str, list[dict]] = {"integration.yml": [], "tests.yml": [], "stress.yml": []}
+        self.commit_dates: dict[str, str] = {}
         self.artifacts: dict[int, list[dict]] = {}
         self.archives: dict[int, bytes] = {}
         self.requests: list[str] = []
         monkeypatch.setattr(finder, "TEMP", tmp_path)
         monkeypatch.setattr(finder.subprocess, "run", self.call)
 
-    def add_run(self, run_id: int, sha: str, branch: str = "main", pr: int | None = None, workflow: str = "integration.yml", event: str | None = None) -> None:
+    def add_run(self, run_id: int, sha: str, branch: str = "main", pr: int | None = None, workflow: str = "integration.yml", event: str | None = None, created: str = "2026-01-01T00:00:00Z") -> None:
         self.runs[workflow].insert(
             0,
             {
@@ -39,6 +40,7 @@ class GitHub:
                 "event": event or ("pull_request" if pr else "push"),
                 "pull_requests": [{"number": pr, "head": {"sha": sha}}] if pr else [],
                 "html_url": f"https://example.test/runs/{run_id}",
+                "created_at": created,
             },
         )
 
@@ -60,7 +62,9 @@ class GitHub:
         endpoint = command[2]
         self.requests.append(endpoint)
         parts = endpoint.split("/")
-        if parts[4] == "workflows":
+        if parts[3] == "commits":
+            data = {"commit": {"committer": {"date": self.commit_dates[parts[4]]}}}
+        elif parts[4] == "workflows":
             data = {"workflow_runs": self.runs[parts[5]]}
         elif parts[4] == "runs":
             data = [{"artifacts": self.artifacts.get(int(parts[5]), [])}]
@@ -155,3 +159,34 @@ def test_invalid_junit_is_reported_without_discarding_good_results(finder: Modul
     assert result["tests"][0]["test_id"] == "failed"
     assert result["workflows"]["integration.yml"]["errors"] == 1
     assert "process-Windows-rest" in output.err
+
+
+def test_since_counts_only_runs_from_a_date_or_a_commit(finder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    github = GitHub(monkeypatch, finder, tmp_path)
+    github.commit_dates["fix"] = "2026-03-01T00:00:00Z"
+    github.add_run(1, "old", workflow="stress.yml", event="workflow_dispatch", created="2026-02-01T00:00:00Z")
+    github.add_xml(1, "stress-Linux", '<testsuite><testcase name="old_failure"><failure/></testcase></testsuite>')
+    github.add_run(2, "fix", workflow="stress.yml", event="workflow_dispatch", created="2026-03-02T00:00:00Z")
+    github.add_xml(2, "stress-Linux", '<testsuite><testcase name="old_failure"/></testsuite>')
+
+    for since in ("fix", "2026-03-01"):
+        assert finder.main(["--workflow", "stress.yml", "--since", since]) == 0
+        output = capsys.readouterr()
+        assert "old_failure" not in output.out
+        assert "Result: zero failures, JUnit in 1/1 runs" in output.err
+
+    assert finder.main(["--workflow", "stress.yml"]) == 0
+    assert "old_failure" in capsys.readouterr().out
+
+
+def test_stress_failure_is_reported_and_no_junit_is_not_called_clean(finder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    github = GitHub(monkeypatch, finder, tmp_path)
+    github.add_run(1, "main", workflow="stress.yml", event="workflow_dispatch")
+    assert finder.main(["--workflow", "stress.yml"]) == 0
+    assert "zero failures" not in capsys.readouterr().err
+
+    github.add_xml(1, "stress-Windows", '<testsuite><testcase name="slow"><failure message="boom"/></testcase></testsuite>')
+    assert finder.main(["--workflow", "stress.yml"]) == 0
+    output = capsys.readouterr()
+    assert "slow" in output.out
+    assert "Result: 1 tests failed" in output.err

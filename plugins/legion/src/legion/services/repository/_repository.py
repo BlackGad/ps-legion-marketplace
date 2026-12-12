@@ -10,7 +10,7 @@ from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import check_guardian_id, guardian_profile, owner_path_safe
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
-from legion.core._text import decode_text, encode_text
+from legion.core._text import RULES_FILE_CHOICE, decode_text, encode_text
 
 PROJECT_FILE = Path(".legion/configuration/project.json")
 REQUIRED_FILES = (
@@ -27,7 +27,6 @@ GENERATED_FILES = (
 SCAFFOLD_FOLDERS = ("docs/specs", "docs/plans", "temp")
 DEFAULT_RULES_FILES = ("AGENTS.md", "CLAUDE.md")
 RULES_HEADING = "## legion orchestration"
-RULES_FILE_CHOICE = "- Rules file: "
 SHARED_IGNORE_LINES = (".legion/temp/", ".legion/docs/")
 EXCLUDE_LINE = ".legion/"
 GUARDIAN_FILE = ".legion/guardian"
