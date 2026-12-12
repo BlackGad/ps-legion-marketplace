@@ -448,7 +448,7 @@ def test_owner_messages_follow_the_guardians_profile() -> None:
         "awake Guardian's `profile.md`",
     ):
         assert rule in personalisation, rule
-    assert "Guardian's profile again" in read("legion-overseer/SKILL.md")
+    assert "Follow the context pack for owner notes, routing lines, the Guardian's profile" in read("legion-overseer/SKILL.md")
     for file in VOICE_FILES:
         text = read(file)
         assert "profile" in text, file

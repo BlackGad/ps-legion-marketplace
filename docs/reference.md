@@ -509,8 +509,8 @@ A session you start yourself is never a legion member.
 
 Take the lease at every takeover, including conversation resume and after context compaction. Read the brief once and recheck the lease immediately before dispatch. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md)
 
-- **Context.** Repository mode, launch and routing, owner notes, Guardian profile, project and workflow files, scripts index and handoff.
-- **Work.** Strategy summary, active and unclosed dispatches, knowledge index, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
+- **Context.** Repository mode, launch and routing, project file, scripts index and handoff. Owner notes, Guardian profile and workflow come from the context pack.
+- **Work.** Strategy summary, active and unclosed dispatches, and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
 - **Messages.** If the brief reports pending messages, run `legion inbox read --repo <root>` with the repository root from the brief.
 
 ### Save a decision or route work
