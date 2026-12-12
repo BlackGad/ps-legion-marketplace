@@ -10,6 +10,7 @@ import tarfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+from filelock import FileLock
 from waiting import WaitTimeoutError, eventually
 
 state = Path(os.environ["FAKE_STATE"])
@@ -122,7 +123,8 @@ def remove_readonly(function: Callable[[str], object], path: str, error: BaseExc
     function(path)
 
 
-with (state / "calls.jsonl").open("a", encoding="utf-8") as log:
+# Keep the lock through close, when the buffered append reaches the file.
+with FileLock(state / "calls.jsonl.lock"), (state / "calls.jsonl").open("a", encoding="utf-8") as log:
     log.write(json.dumps([name, *args]) + "\n")
 if args[:1] == ["--host"]:
     args = args[2:]

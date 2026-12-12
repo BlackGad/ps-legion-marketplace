@@ -8,6 +8,7 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from filelock import FileLock
 from waiting import WaitTimeoutError, eventually
 
 # Publish readiness only after closing the PID file. Readers never need to open the marker.
@@ -62,7 +63,7 @@ def metadata(name: str, fixture: str) -> int:
             assert stream.readline() == b"\r\n"
             line = stream.read(length)
         request = json.loads(line)
-        with requests.open("a", encoding="utf-8") as log:
+        with FileLock(requests.with_suffix(".jsonl.lock")), requests.open("a", encoding="utf-8") as log:
             log.write(json.dumps(request) + "\n")
         method = request["method"]
         if method == "initialized":
@@ -125,7 +126,8 @@ def main() -> int:
     fake_home = setting("HOME")
     fixture_temp = Path(fake_home) / ".legion" / "temp" if fake_home else None
     call["providers"] = providers.read_text(encoding="utf-8") if fixture_temp and providers.resolve().parent == fixture_temp.resolve() and providers.is_file() else None
-    with (Path(setting("LOG")) / f"{name}.jsonl").open("a", encoding="utf-8") as log:
+    calls = Path(setting("LOG")) / f"{name}.jsonl"
+    with FileLock(calls.with_suffix(".jsonl.lock")), calls.open("a", encoding="utf-8") as log:
         log.write(json.dumps(call) + "\n")
     if name == "claude" and sys.argv[1:3] == ["-p", "/usage"] and own_setting(name, "RENEW"):
         credentials = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".credentials.json"

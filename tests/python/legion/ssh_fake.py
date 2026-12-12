@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pytest
+from filelock import FileLock
 
 if sys.platform == "win32":
     from distlib.scripts import ScriptMaker
@@ -118,7 +119,7 @@ def reject(state: Path, message: str) -> int:
 
 
 def main(state: Path, args: list[str]) -> int:
-    with (state / "calls.jsonl").open("a", encoding="utf-8") as log:
+    with FileLock(state / "calls.jsonl.lock"), (state / "calls.jsonl").open("a", encoding="utf-8") as log:
         print(json.dumps({"argv": args, "env": dict(os.environ)}), file=log)
     separator = args.index("--")
     if args[0] == "-G":

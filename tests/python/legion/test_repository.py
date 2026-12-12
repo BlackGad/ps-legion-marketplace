@@ -40,7 +40,8 @@ def code_repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         (path / "AGENTS.md").write_text("owner rules\n", encoding="utf-8")
         (path / ".gitignore").write_text("existing/\n", encoding="utf-8")
         git(path, "add", ".")
-        git(path, "commit", "--quiet", "-m", "Fixture")
+        # The fixtures copy .git immediately, so Git must leave no background maintenance running.
+        git(path, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "commit", "--quiet", "-m", "Fixture")
     return path
 
 
