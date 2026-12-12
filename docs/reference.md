@@ -566,7 +566,7 @@ sequenceDiagram
 
 1. Supply a clean, attached linked worktree for a build or a clean, detached one for a review. Legion captures the target and reserves the worktree and outputs. Local admission refuses a leftover run folder or a link in its path below the Legion home.
 2. Legion starts a detached runner and returns a receipt. The live account check runs after the runner claims the reservation. For Contained, the runner starts and inspects the fresh container before using it to probe the account or stage inputs. A failed inspection prevents member execution.
-3. After the capacity check, the runner stages the admitted commit, brief and inbox in a fresh checkout. Builds use the admitted target's Git author name and email. The checkout path derives from the host worktree so folder-based sessions can reopen there. The runner attempts member start once and monitors the heartbeat.
+3. After the capacity check, the runner stages the admitted commit, brief and inbox in a fresh checkout. The brief starts with a fixed member pack, the same for every placement, with no owner notes or host paths. Builds use the admitted target's Git author name and email. The checkout path derives from the host worktree so folder-based sessions can reopen there. The runner attempts member start once and monitors the heartbeat.
 
 #### Collection and import
 

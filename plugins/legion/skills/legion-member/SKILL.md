@@ -7,7 +7,7 @@ description: Use when the session-start hook declares member mode or the environ
 
 ## Identity and hard rules
 
-You are one working agent for one task. Activate only when the hook declares member mode or the environment identifies a legion task, as described in [task.md](references/task.md). On the host, read `legion-personalisation` and the user's notes first. When `LEGION_PRIVATE_CHECKOUT=1`, take the owner's guidance from the staged brief and follow the [private checkout instructions](references/task.md#private-checkout-members). Read the task prompt, repo rules, cited plan and spec, and relevant code. If the environment has no task prompt, do not infer member mode.
+You are one working agent for one task. Activate only when the hook declares member mode or the environment identifies a legion task, as described in [task.md](references/task.md). The context pack at the top of the staged brief holds the fixed boundaries and the skills to load; the task is in the brief and the rules are in the repository's own files. Do not read the owner's personalisation or notes. When `LEGION_PRIVATE_CHECKOUT=1`, follow the [private checkout instructions](references/task.md#private-checkout-members). Read the task prompt, repo rules, cited plan and spec, and relevant code. If the environment has no task prompt, do not infer member mode.
 
 - Work only in the task file's assigned scope. Never use Legion's MCP tools except `goals` and `backlog` for strategy reads. A tempting adjacent cleanup is a question, not permission to edit it.
 - Never download or install an SDK, runtime, package manager, or tool. If one is missing or the wrong version, stop and report it so the overseer can ask the owner; see [task.md](references/task.md).

@@ -20,7 +20,11 @@ from test_target_git import commit_result, git, stage
 from test_target_git import worktree as worktree_fixture
 
 from legion.core import _exchange_archive, _stop_event
+from legion.core._home import repository_notes_path
+from legion.core._pack import build_member_pack
+from legion.services.dispatch._target_git import capture
 from legion.core._launch_record import LAUNCH_ID
+from legion.services.repository import _repository as repository
 from legion.services.dispatch import (
     _attachments,
     _exchange,
@@ -401,3 +405,41 @@ def test_send_archive_renews_idle_and_allows_finish(tmp_path: Path, transfer: tu
         _exchange.send_archive(tmp_path, [*command, "4", "0.6", "2"], archive, environment=os.environ, label="fixture input", idle_seconds=1.5, finish_seconds=5)
     assert (tmp_path / "read-all").exists()
     assert capsys.readouterr().err.startswith("Sending fixture input...\n")
+
+
+def test_staged_brief_starts_with_the_member_pack_and_no_owner_text(worktree: Path, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    notes = home / ".legion/configuration/notes.md"
+    notes.parent.mkdir(parents=True)
+    (home / ".legion/run").mkdir()
+    (worktree / "AGENTS.md").write_text("Team rules\n", encoding="utf-8")
+    git(worktree, "add", "AGENTS.md")
+    git(worktree, "commit", "-qm", "rules")
+    repository.setup(worktree, "shared", None, "AGENTS.md")
+    personal = repository_notes_path(home, worktree)
+    personal.parent.mkdir(parents=True)
+    personal.write_text("## Overrides\nPersonal override marker\n## For every agent\nPersonal habit marker\n", encoding="utf-8")
+    notes.write_text(f"## Overrides\nGlobal override marker in {home}\n## For every agent\nGlobal habit marker\n", encoding="utf-8")
+    workflow = worktree / ".legion/configuration/workflow.md"
+    workflow.write_text(workflow.read_text(encoding="utf-8") + "\n## Task\nWorkflow marker\n", encoding="utf-8")
+    git(worktree, "commit", "-aqm", "workflow")
+    brief = worktree / ".legion/temp/task.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("# The task\n", encoding="utf-8")
+    request = {"repo": str(worktree), "worktree": str(worktree), "brief": str(brief), "mode": "build", "tool": "claude"}
+    launch: _exchange.Launch = {"launch_id": "x", "args": [], "stdin": False, "commit": capture(worktree).commit, "ref": None, "fingerprint": []}
+
+    with _exchange.input_archive(home, request, launch) as archive:
+        with tarfile.open(fileobj=archive) as opened:
+            assert opened.getnames() == ["brief.md", "input.pack", "launch.json"]
+        archive.seek(0)
+        received = tmp_path / "received"
+        received.mkdir()
+        _exchange_archive.unpack_input(received, archive, launch=True)
+    text = (received / "brief.md").read_text(encoding="utf-8")
+
+    assert text.startswith(build_member_pack("claude"))
+    assert text.index("## Member report") < text.index("# The task")
+    markers = ("Personal override marker", "Personal habit marker", "Global override marker", "Global habit marker", "Workflow marker", "Team rules")
+    assert all(marker not in text for marker in markers)
+    assert all(path not in text for path in (str(home), home.as_posix(), str(worktree), worktree.as_posix()))

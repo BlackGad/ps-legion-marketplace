@@ -370,8 +370,10 @@ def test_due_pack_still_names_owner_changes(pack_session: tuple[Path, Path, Path
     assert pack_stop(home, repo) == {}
 
 
-def test_attention_and_due_share_one_stop_reason(pack_session: tuple[Path, Path, Path]) -> None:
+def test_attention_and_due_share_one_stop_reason(pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     home, repo, folder = pack_session
+    # This scenario has no live wait processes.
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter(()))
     age_pack(folder)
     open_runs(home, repo)
     answer = pack_stop(home, repo)
