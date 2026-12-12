@@ -4,7 +4,6 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -38,6 +37,7 @@ from legion.core._process import process_started_at
 from legion.core._run import run_command
 from legion.mcp.server import build
 from legion.services.dispatch import _attachments
+from waiting import eventually
 
 pytest_plugins = ["status_parity"]
 dispatch = test_dispatch.dispatch
@@ -64,18 +64,12 @@ def connection(bench: Bench) -> Iterator[Connection]:
 def wait_pid(path: Path) -> int:
     # The writer signals after closing the PID file, so Windows can open it for reading.
     ready = path.with_suffix(".ready")
-    deadline = time.monotonic() + 30
-    while not ready.is_file():
-        assert time.monotonic() < deadline, f"no readiness file: {ready}"
-        time.sleep(0.01)
+    eventually(ready.is_file, f"readiness file {ready.name}")
     return int(path.read_text(encoding="utf-8"))
 
 
 def assert_dead(pid: int) -> None:
-    deadline = time.monotonic() + 5
-    while process_started_at(pid) is not None:
-        assert time.monotonic() < deadline, f"process {pid} survived disconnect"
-        time.sleep(0.01)
+    eventually(lambda: process_started_at(pid) is None, f"process {pid} to exit after disconnect", timeout=5)
 
 
 def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connection) -> None:

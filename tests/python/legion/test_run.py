@@ -15,6 +15,7 @@ from process_ready import timeout_after_ready
 from legion.core import _run
 from legion.core._process import process_started_at
 from legion.core._run import run_command
+from waiting import eventually
 
 PYTHON = sys.executable
 
@@ -43,16 +44,11 @@ subprocess.Popen([sys.executable, "-c", {GRANDCHILD!r}, sys.argv[1]])
 
 
 def wait_until_gone(pid: int) -> None:
-    deadline = time.monotonic() + 10
-    while process_started_at(pid) is not None and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert process_started_at(pid) is None
+    eventually(lambda: process_started_at(pid) is None, f"process {pid} to exit", timeout=10)
 
 
 def read_pid(marker: Path) -> int:
-    deadline = time.monotonic() + 20
-    while not marker.is_file() and time.monotonic() < deadline:
-        time.sleep(0.05)
+    eventually(marker.is_file, f"PID marker {marker.name}")
     return int(marker.read_text(encoding="utf-8"))
 
 

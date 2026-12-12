@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import Mock, call
 
 import pytest
+from waiting import eventually
 
 
 RUNNER = Path(__file__).resolve().parents[1] / "integration" / "run.py"
@@ -884,11 +885,7 @@ time.sleep(120)
         probe(tmp_path, script, 2)
     assert time.monotonic() - start < 40
     child_pid = int(pid_file.read_text(encoding="utf-8"))
-    for _ in range(50):
-        if not pid_exists(child_pid):
-            break
-        time.sleep(0.1)
-    assert not pid_exists(child_pid)
+    eventually(lambda: not pid_exists(child_pid), f"probe child {child_pid} to exit", timeout=5)
 
 
 @pytest.mark.integration
