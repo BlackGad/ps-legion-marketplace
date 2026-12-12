@@ -1,5 +1,6 @@
 # Where legion keeps its files in the owner's home; status, limits and the inbox share this layout.
 
+import hashlib
 import os
 import re
 import stat
@@ -17,6 +18,10 @@ def settings_path(home: Path) -> Path:
     return home / ".legion" / "configuration" / "personalisation.json"
 
 
+def repository_notes_path(home: Path, repo: Path) -> Path:
+    return home / ".legion" / "repos" / repo_key(repo) / "notes.md"
+
+
 def container_locks(home: Path) -> Path:
     return settings_path(home).parent / "containers"
 
@@ -32,6 +37,14 @@ def full_path(path: Path) -> Path:
 
 def resolve_directory(path: Path) -> Path:
     return full_path(path).resolve(strict=False)
+
+
+def repo_key(repo: Path) -> str:
+    identity = os.path.normcase(str(resolve_directory(repo)))
+    folder = Path(identity.rstrip("/\\")).name
+    folder = re.sub(r"[^a-zA-Z0-9_-]", "-", folder)[:48] or "repo"
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
+    return f"{folder}-{digest}"
 
 
 # The session folder may be below the repository root; the nearest .legion/state or .git marks the root.
