@@ -16,16 +16,34 @@ from legion.services import dispatch
 
 pytestmark = pytest.mark.integration
 
-SLEEP = "import time; print('ready', flush=True); time.sleep(90)"
-TEST_BUDGET = 30
+HOLD_OPEN = "import sys; print('ready', flush=True); sys.stdin.read()"
+PROCESS_TIMEOUT = 30
+TEST_BUDGET = 120
+
+
+def wait_for_helper(process: subprocess.Popen[str], words: list[str]) -> None:
+    deadline = time.monotonic() + PROCESS_TIMEOUT
+    while time.monotonic() < deadline:
+        assert process.poll() is None, f"Helper process {process.pid} exited with {process.returncode}"
+        if process.pid in psutil.pids():
+            try:
+                if psutil.Process(process.pid).cmdline()[1:] == words:
+                    return
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        time.sleep(0.1)
+    pytest.fail(f"Helper process {process.pid} did not become visible with its arguments")
 
 
 @contextmanager
 def helper(words: list[str], environment: dict[str, str] | None = None) -> Iterator[subprocess.Popen[str]]:
-    with subprocess.Popen([sys.executable, *words], stdout=subprocess.PIPE, text=True, env=environment) as process:
+    # The Windows virtual environment launcher would start a second process with the same arguments.
+    interpreter = psutil.Process().exe() if os.name == "nt" else sys.executable
+    with subprocess.Popen([interpreter, *words], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=environment) as process:
         try:
             assert process.stdout is not None
             assert process.stdout.readline().strip() == "ready"
+            wait_for_helper(process, words)
             yield process
         finally:
             process.terminate()
@@ -47,15 +65,15 @@ def test_attention_names_missing_waits_and_uncollected_runs_in_order(tmp_path: P
         db.execute("UPDATE dispatches SET closed_at = 1 WHERE id = 'closed'")
 
     script = tmp_path / ("legion.exe" if os.name == "nt" else "legion")
-    script.write_text(SLEEP, encoding="utf-8")
+    script.write_text(HOLD_OPEN, encoding="utf-8")
     with (
-        helper([str(script), "wait", "covered", "--timeout=20"], {**os.environ, "LEGION_HOME": str(home)}),
+        helper([str(script), "wait", "covered", "--timeout=20"], {**os.environ, "LEGION_HOME": str(home)}) as covered,
         helper([str(script), "--home", str(home), "wait", "--timeout", "0", "z-first"]),
         helper([str(script), "--home", str(tmp_path), "wait", "a-second"], {**os.environ, "LEGION_HOME": str(home)}),
         helper([str(script), "--home", str(home), "wait", "a-second-extra"]),
         helper([str(script), "--home", str(home), "wait", "A-SECOND"]),
         helper([str(script), "--home", str(home), "_dispatch-run", "a-second"]),
-        helper(["-c", SLEEP, f'legion --home "{home}" wait z-first']),
+        helper(["-c", HOLD_OPEN, f'legion --home "{home}" wait z-first']),
     ):
         original = journal.read_bytes()
         found = dispatch.attention(home, repo, budget_seconds=TEST_BUDGET)
@@ -63,8 +81,9 @@ def test_attention_names_missing_waits_and_uncollected_runs_in_order(tmp_path: P
         assert dispatch.attention_reason(found) == "Wait on runs z-first, a-second and collect run finished."
         assert journal.read_bytes() == original
     # A stopped helper can stay visible to the process scan for a moment on a loaded machine.
-    deadline = time.monotonic() + TEST_BUDGET
-    while dispatch.attention(home, repo, budget_seconds=TEST_BUDGET).wait != ("z-first", "a-second", "covered") and time.monotonic() < deadline:
+    deadline = time.monotonic() + PROCESS_TIMEOUT
+    while covered.pid in psutil.pids():
+        assert time.monotonic() < deadline, f"Stopped helper process {covered.pid} is still visible"
         time.sleep(0.1)
     assert dispatch.attention(home, repo, budget_seconds=TEST_BUDGET).wait == ("z-first", "a-second", "covered")
 
@@ -74,7 +93,7 @@ def test_attention_recognizes_the_python_module_entry_point(tmp_path: Path) -> N
     module = tmp_path / "legion"
     module.mkdir()
     (module / "__init__.py").touch()
-    (module / "cli.py").write_text(SLEEP, encoding="utf-8")
+    (module / "cli.py").write_text(HOLD_OPEN, encoding="utf-8")
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join((str(tmp_path), os.environ["PYTHONPATH"]))}
     with helper(["-m", "legion.cli", f"--home={tmp_path}", "wait", "--timeout", "20", "task-1"], environment):
         assert dispatch.attention(tmp_path, tmp_path / "repo", budget_seconds=TEST_BUDGET) == dispatch.Attention((), (), None)
@@ -98,7 +117,7 @@ def test_attention_skips_the_process_scan_for_terminal_only(tmp_path: Path, monk
 def test_attention_checks_ownership_of_an_unreadable_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: str) -> None:
     assert reserve(tmp_path)
 
-    with helper(["-c", SLEEP]) as child:
+    with helper(["-c", HOLD_OPEN]) as child:
         process = psutil.Process(child.pid)
 
         def denied() -> None:
@@ -137,7 +156,7 @@ def test_attention_does_not_follow_a_home_path_taken_from_another_process(tmp_pa
     except OSError:
         pytest.skip("Windows requires symlink privileges")
     script = tmp_path / ("legion.exe" if os.name == "nt" else "legion")
-    script.write_text(SLEEP, encoding="utf-8")
+    script.write_text(HOLD_OPEN, encoding="utf-8")
     with helper([str(script), "--home", str(alias), "wait", "task-1"]):
         assert dispatch.attention(home, repo, budget_seconds=TEST_BUDGET).wait == ("task-1",)
 
@@ -145,7 +164,7 @@ def test_attention_does_not_follow_a_home_path_taken_from_another_process(tmp_pa
 def test_attention_reads_nothing_from_processes_of_other_users(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert reserve(tmp_path, "task-1")
     script = tmp_path / ("legion.exe" if os.name == "nt" else "legion")
-    script.write_text(SLEEP, encoding="utf-8")
+    script.write_text(HOLD_OPEN, encoding="utf-8")
     own = psutil.Process.username if os.name == "nt" else psutil.Process.uids
 
     def foreign(process: psutil.Process) -> object:
