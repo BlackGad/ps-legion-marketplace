@@ -138,7 +138,7 @@ copilot plugin marketplace add BlackGad/ps-legion-marketplace#stable
 copilot plugin install legion@ps-legion-marketplace
 ```
 
-Codex hooks need one-time trust through `/hooks` in the selected account. Reinstalling preserves trust. Codex updates refresh all Git marketplaces in that account, including unrelated ones.
+Codex hooks need trust through `/hooks` in the selected account. Reinstalling preserves trust. If Codex asks for review after an update, open `/hooks` in the affected account, inspect the Legion commands and approve them there. Codex updates refresh all Git marketplaces in that account, including unrelated ones.
 
 ## Uninstall
 
@@ -200,7 +200,8 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 
 #### Settings and Claude permissions
 
-- `~/.legion/configuration/personalisation.json`: account folders and verified channels owned by Guardians. Each Guardian can own one channel per kind. Validated against `plugins/legion/schemas/personalisation.schema.json`. It never holds tokens.
+- `~/.legion/configuration/personalisation.json` holds account folders, verified channels owned by Guardians and runtime settings. Each Guardian can own one channel per kind. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
+- Set `reread_hours` to a nonnegative integer to control how often Claude Code and Codex overseers reread their context at turn end. It defaults to 2 hours. Set it to 0 to disable periodic rereads while keeping rereads for owner edits.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
 
 For every Claude account, setup adds the permission rule `Bash(LEGION_ROLE=member *)` to its `settings.json` so the overseer can start legion members without a prompt. Setup also fills missing `attribution.commit` and `attribution.pr` values with empty strings to turn off Claude's default commit and pull request attribution. Setup preserves values you have already set and reports `skip: attribution in <folder> (already done)` on repeat.
@@ -334,6 +335,8 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 3. Close the session before moving its Guardian to another repository or selecting a different one here. To choose again, remove `.legion/guardian` after closing, then run `legion`.
 
 Bare launch connects the Guardian's current channels supported by the selected tool. `--channel` confirms an owned, supported channel. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
+
+The launcher prints a size warning when the overseer's context pack exceeds 48 KiB. It shows the sizes of your contributions and keeps the full text. At startup it removes context folders whose launch receipts are gone.
 
 The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers saved launches, account selection and how the Guardian’s channel connects.
 
@@ -496,10 +499,11 @@ A session you start yourself is never a legion member.
 - **Installer or knowledge notice.** If startup asks you to run the Legion installer, install the missing prerequisite and reopen the session. With knowledge on and a hub present, the overseer gets a topic list and sees `Legion baseline <id> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".` when it needs to import the shipped baseline.
 - **Alternate home.** Legion passes its configured home to overseer accounts and members. Standalone hooks default to your login home. For a direct launch with an alternate `legion --home` installation, set `LEGION_HOME` to the same absolute path. Use the parent of `.legion` as `<home>`. Passing the data folder exits 1 and names its parent. [Account launcher and `legion run`](../DESIGN.md#accounts-and-legion-run)
 - **Outstanding waits or results.** Claude Code `Stop`, Codex `Stop` and Copilot `agentStop` hold a turn once and name runs needing a wait or collection. The overseer handles them without notifying the owner. A busy journal, heavy load or missing receipt or lease alias can suppress the reminder. A wait-home alias can cause one redundant wait. Codex needs one-time hook trust again after an update that adds the hook.
+- **Context reread.** At turn end, a Claude Code or Codex overseer reads a fresh pack when the interval has elapsed or owner notes, Overrides, the Guardian profile or the workflow changed. A single continuation can include both a run reminder and the pack pointer. The pack names changed sources. If it says the session loaded older Legion skills, restart the session to load the installed version.
 
 ### Take over a repository
 
-1. Open the repository with `legion` and run `legion lease take` in its Guardian session. A repeat from the holder skips. Use `--repo <repo>` if the working directory changed. Put `--home <home>` before `lease` for an alternate launch home.
+1. Open the repository with `legion` and run `legion lease take` in its Guardian session. The command prints the lease result and a pointer to the context pack. Taking again refreshes the pack without rewriting the lease. Use `--repo <repo>` if the working directory changed. Put `--home <home>` before `lease` for an alternate launch home.
 2. A new take needs a launch receipt for this repository. A different repository gives `this session was started for <repo>`. A missing Guardian receipt (including direct `legion run` sessions) gives `open this repository with legion`.
 3. Taking the lease replaces the previous holder. Codex identifies both launch and conversation. An explicit take transfers the lease between conversations on one launch. Only the holder can release or dismiss while the lease is held. [Lease checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)
 

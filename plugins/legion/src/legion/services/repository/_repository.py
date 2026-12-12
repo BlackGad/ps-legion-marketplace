@@ -10,7 +10,12 @@ from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import check_guardian_id, guardian_profile, owner_path_safe
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
-from legion.core._text import RULES_FILE_CHOICE, decode_text, encode_text
+from legion.core._text import (
+    OVERRIDES_HEADING,
+    RULES_FILE_CHOICE,
+    decode_text,
+    encode_text,
+)
 
 PROJECT_FILE = Path(".legion/configuration/project.json")
 REQUIRED_FILES = (
@@ -247,7 +252,7 @@ def _workflow(rules: Optional[str], has_gate: bool, private: bool) -> str:
     text = reference("workflow-template.md").rstrip() + "\n\n" + "\n".join(choices) + "\n"
     if private:
         text += "\n" + reference("rules-file-lines.md").rstrip() + "\n"
-        text += "\n## Overrides\n"
+        text += f"\n## {OVERRIDES_HEADING}\n"
     return text
 
 

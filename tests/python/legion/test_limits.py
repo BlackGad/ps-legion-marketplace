@@ -728,7 +728,8 @@ def test_copilot_reads_fresh_quota_without_messages(
     assert call["ambient_auth"] == []
     assert same_path(resolve_directory(Path(call["gh_config"])), resolve_directory(Path(call["folder"])))
     pid = call["pid"]
-    assert process_started_at(pid) is None  # wait-ok: the stdio quota probe reaps its CLI before returning
+    # On Windows the probe waits for the cmd.exe wrapper, and the fake runs as its descendant.
+    eventually(lambda: process_started_at(pid) is None, f"fake Copilot process {pid} to exit", timeout=5)
 
 
 @pytest.mark.integration

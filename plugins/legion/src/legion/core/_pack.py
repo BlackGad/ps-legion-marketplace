@@ -38,7 +38,7 @@ _HEADER = (
     "State is facts, not rules."
 )
 _SAFETY = "Ask before installing. Speak in plain words."
-_OVERSEER_DEFAULT = "Talk to the owner in their channel. Dispatch tasks through Legion and review the results before delivery."
+_OVERSEER_DEFAULT = "Talk to the owner in their channel. Ask the owner in plain messages; never use a blocking question dialog. Dispatch tasks through Legion and review the results before delivery."
 _MEMBER_DEFAULT = "Work within the assigned task and checkout. Follow the repository checks and report the result to the overseer."
 _LIMIT_BYTES = 48 * 1024
 _SHARED_OVERRIDES = "The shared workflow has an Overrides section. Legion ignores this section. Move personal rules to your notes."
@@ -89,6 +89,23 @@ def _note_parts(text: str) -> tuple[str | None, str]:
     return "".join(overrides) if overrides else None, "".join(notes)
 
 
+def _personal_parts(layer: str, overrides: str | None, notes: str) -> dict[str, str]:
+    return {f"{layer} overrides": overrides or "", f"{layer} notes": notes}
+
+
+def _fingerprints(parts: dict[str, str]) -> dict[str, str]:
+    return {label: sha256(text.encode("utf-8")).hexdigest()[:12] for label, text in parts.items() if text}
+
+
+def memory_fingerprints(scope: Literal["global", "repo", "team"], data: bytes) -> dict[str, str]:
+    # Match the pack reader's BOM and newline handling using the bytes supplied to the save.
+    text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    if scope == "team":
+        return _fingerprints({"workflow.md": text})
+    overrides, notes = _note_parts(text)
+    return _fingerprints(_personal_parts("global" if scope == "global" else "repository", overrides, notes))
+
+
 def _relative_reference(value: str) -> bool:
     path = PureWindowsPath(value)
     return bool(path.parts) and not path.anchor and ".." not in path.parts and not any(char in value for char in "`\r\n\0")
@@ -103,9 +120,7 @@ def _rules_reference(workflow: str) -> str:
     return ""
 
 
-def _skills(role: str, tool: str, channel: str | None, stale_skills: tuple[str, str] | None) -> str:
-    if role == "member":
-        return f"Load now: `legion-member`, `legion-{tool}`."
+def _skills(tool: str, channel: str | None, stale_skills: tuple[str, str] | None) -> str:
     required = ["legion-overseer", "legion-personalisation", f"legion-{tool}"]
     if channel:
         required.append(f"legion-{channel}")
@@ -130,7 +145,7 @@ def _section(heading: str, *parts: str) -> str:
 def build_member_pack(tool: str) -> str:
     if tool not in ("claude", "codex", "copilot"):
         raise ValueError("Context pack requires a valid tool")
-    sections = [_MEMBER_HEADER, _section("Safety defaults", f"{_SAFETY} {_MEMBER_DEFAULT}"), _section("Skills", _skills("member", tool, None, None))]
+    sections = [_MEMBER_HEADER, _section("Safety defaults", f"{_SAFETY} {_MEMBER_DEFAULT}"), _section("Skills", f"Load now: `legion-member`, `legion-{tool}`.")]
     return "\n\n".join(sections) + "\n"
 
 
@@ -143,7 +158,7 @@ def build_pack(
     tool: str,
     guardian: str | None = None,
     channel: str | None = None,
-    changed: tuple[str, ...] = (),
+    prior_owner: dict[str, str] | None = None,
     session: str = "",
     knowledge: str = "",
     stale_skills: tuple[str, str] | None = None,
@@ -164,14 +179,6 @@ def build_pack(
     team_overrides, team_rules = _note_parts(workflow.text) if mode == "Shared" else (None, "")
 
     sections = [_HEADER]
-    if changed:
-        sections.append(
-            _section(
-                "Owner changes",
-                f"Owner text changed since your last read: {', '.join(changed)}. The current text below replaces what you read earlier.\n"
-                "If it changes work in progress, tell the owner in one line what changes and continue under the new text.",
-            )
-        )
     sections.extend(
         [
             _section(OVERRIDES_HEADING, personal.display(repo_overrides) if repo_overrides.strip() else "", global_notes.display(global_overrides) if global_overrides.strip() else ""),
@@ -181,20 +188,15 @@ def build_pack(
     )
 
     owner_parts = [(personal.label, repo_overrides + repo_notes), (global_notes.label, global_overrides + global_rest)]
-    fingerprint_parts = [
-        ("repository overrides", repo_overrides),
-        ("repository notes", repo_notes),
-        ("global overrides", global_overrides),
-        ("global notes", global_rest),
-    ]
+    fingerprint_parts = _personal_parts("repository", repo_overrides, repo_notes) | _personal_parts("global", global_overrides, global_rest)
     if mode == "Shared":
         owner_parts.append((workflow.label, team_rules))
-        fingerprint_parts.append((workflow.label, workflow.text))
+        fingerprint_parts[workflow.label] = workflow.text
     profile = _read(home / ".legion/guardians" / guardian / "profile.md", home, "profile.md") if guardian else _Source("profile.md", issue="missing")
     sections.append(_section("Guardian profile", profile.display(profile.text)))
     owner_parts.append((profile.label, profile.text))
     if not profile.issue:
-        fingerprint_parts.append((profile.label, profile.text))
+        fingerprint_parts[profile.label] = profile.text
 
     sections.append(
         _section(
@@ -207,7 +209,20 @@ def build_pack(
     handoff = _read(repo / ".legion/state/handoff.md", repo, "handoff.md")
     candidates = home / ".legion/knowledge-candidates.md"
     sections.append(_section("State", handoff.display(handoff.text), session, knowledge, f"Lesson candidates: {candidates}"))
-    sections.append(_section("Skills", _skills("overseer", tool, channel, stale_skills)))
+    sections.append(_section("Skills", _skills(tool, channel, stale_skills)))
+
+    fingerprints = _fingerprints(fingerprint_parts)
+    if prior_owner is not None:
+        changed = sorted(key for key in prior_owner.keys() | fingerprints.keys() if prior_owner.get(key) != fingerprints.get(key))
+        if changed:
+            sections.insert(
+                1,
+                _section(
+                    "Owner changes",
+                    f"Owner text changed since your last read: {', '.join(changed)}. The current text below replaces what you read earlier.\n"
+                    "If it changes work in progress, tell the owner in one line what changes and continue under the new text.",
+                ),
+            )
 
     text = "\n\n".join(sections) + "\n"
     size = len(text.encode("utf-8"))
@@ -218,5 +233,4 @@ def build_pack(
         if parts:
             warning += f" Your parts: {', '.join(parts)}."
         text += f"\n{warning}\n"
-    fingerprints = {label: sha256(part.encode("utf-8")).hexdigest()[:12] for label, part in fingerprint_parts if part}
     return ContextPack(text, fingerprints, warning)
