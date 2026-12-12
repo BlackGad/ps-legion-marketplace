@@ -1014,7 +1014,7 @@ def test_attachment_copy_allows_competing_admission(
     (snapshot,) = dispatch.snapshots()
     assert [path.name for path in (snapshot / "inbox").iterdir()] == [winner_source.name]
     assert dispatch.wait("same", CONTAINED_WAIT).returncode == 0
-    assert close_run(dispatch.home, "same", codex_thread=SESSION) == "closed: dispatch same"
+    assert close_run(dispatch.home, "same", codex_thread=SESSION).splitlines()[0] == "closed: dispatch same"
     assert not dispatch.snapshots()
 
 
@@ -1069,7 +1069,7 @@ def test_contained_build_delivers_attachment_snapshot(
     assert dispatch.admit("boxed", account="claude-g", attachments=[note, binary]).warning == receipt.warning
     (snapshot,) = dispatch.snapshots()
     assert list(snapshot.iterdir()) == [snapshot / "inbox"]
-    assert close_run(dispatch.home, "boxed", codex_thread=SESSION) == "closed: dispatch boxed"
+    assert close_run(dispatch.home, "boxed", codex_thread=SESSION).splitlines()[0] == "closed: dispatch boxed"
     assert not snapshot.exists()
 
 
@@ -1100,7 +1100,7 @@ def test_contained_attachment_transfer_failure_is_sanitized_and_discards_the_arc
     assert not list(dispatch.temp.rglob("input.tar"))
     (snapshot,) = dispatch.snapshots()
     assert list(snapshot.iterdir()) == [snapshot / "inbox"]
-    assert close_run(dispatch.home, "boxed", codex_thread=SESSION) == "closed: dispatch boxed"
+    assert close_run(dispatch.home, "boxed", codex_thread=SESSION).splitlines()[0] == "closed: dispatch boxed"
     assert not snapshot.exists()
 
 
@@ -1429,7 +1429,7 @@ def test_contained_retries_removal_of_only_the_recorded_container(dispatch: Disp
     assert not original.exists()
     assert "container_pending" not in dict(journal_rows(dispatch))["boxed"]
     assert not any(call[3:4] in (["cp"], ["stop"]) for call in containers.calls()[before:])
-    assert close_run(dispatch.home, "boxed", codex_thread=SESSION) == "closed: dispatch boxed"
+    assert close_run(dispatch.home, "boxed", codex_thread=SESSION).splitlines()[0] == "closed: dispatch boxed"
 
 
 def second_worktree(bench: DispatchBench) -> Path:

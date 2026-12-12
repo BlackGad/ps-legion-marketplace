@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import (
     Path,
     PurePosixPath,
@@ -63,7 +64,9 @@ from legion.services.dispatch._container_base import BaseEngine
 from legion.services.dispatch._attention import attention
 from legion.services.dispatch._contained_engine import guest_layout, placement_directories
 from legion.services.dispatch._journal import DispatchError
+from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.dispatch._security import SecurityError
+from legion.services.limits._summary import limit_summary
 from legion.services.repository import _lease
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
 from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello, refusal
@@ -585,14 +588,31 @@ def _require_repository(repo: Path) -> None:
         raise _RefusalError(f"{repo} is not a Git repository")
 
 
-def close_dispatch(home: Path, id: str, *, codex_thread: str | None) -> str:
+def close_dispatch(home: Path, id: str, *, codex_thread: str | None, progress: Callable[[str], None] | None = None) -> str:
+    if is_member(os.environ):
+        raise _RefusalError("a member cannot close a dispatch")
     row = _journal.get(home, id)
     if row is None:
         raise DispatchError(f"unknown dispatch {id}")
-    repo = _home.resolve_directory(Path(json.loads(row["request"])["repo"]))
+    request = json.loads(row["request"])
+    repo = _home.resolve_directory(Path(request["repo"]))
     with _lease.guard(repo):
         _require_lease(repo, codex_thread, "dispatch_close")
-        return _journal.close_dispatch(home, id)
+        result = _journal.close_dispatch(home, id)
+
+    account = request["account"]
+    launch = json.loads(row["launch"])
+    # Closing is final even if the account was removed or its quota is unavailable.
+    with suppress(OSError, ValueError, RuntimeError, _settings_io.SettingsError):
+        home = _home.resolve_directory(home)
+        settings = _settings_io.load_unchecked(home)
+        agent = next((agent for agent in settings.agents if agent.id == account and agent.tool == request["tool"]), None)
+        if agent is not None:
+            worker = resolve_worker(settings, agent.worker)
+            if "fingerprint" not in launch or matches_launch_account(launch, worker, fingerprint(home, agent, worker)):
+                probe = partial(probe_worker_account, worker, agent) if worker.kind == "ssh" else None
+                return f"{result}\n{limit_summary(home, agent, worker, guest_probe=probe, progress=progress)}"
+    return f"{result}\n{account}: unknown (account unavailable)"
 
 
 def _preflight_contained(home: Path, request: Request, agent: Agent, selector: str, previous: Mapping[str, object] | None) -> _contained.Container:

@@ -533,7 +533,10 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
         connection.send("tools/call", {"name": "dispatch_close", "arguments": {"id": ID}, "_meta": {"threadId": SESSION}}, request=3)
         payload = connection.receive(3)["result"]
         assert not payload.get("isError"), payload
-        assert f"closed: dispatch {ID}" in payload["content"][0]["text"]
+        result, limits = payload["content"][0]["text"].splitlines()
+        assert result == f"closed: dispatch {ID}"
+        assert limits.startswith(f"{ACCOUNT}: ")
+        assert "60% left" in limits
     finally:
         connection.close()
 
