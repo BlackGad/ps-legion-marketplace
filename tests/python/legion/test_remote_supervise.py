@@ -222,8 +222,8 @@ def test_worker_state_requires_a_live_supervisor_before_the_first_beat(worker: t
     # Release Popen's handle so Windows can retire the process ID.
     del supervisor
     assert (discarded.exit_code, discarded.stdout.strip()) == (2, "the member is still running; stop it first")
-    eventually(lambda: not process.is_running(), "worker supervisor to exit")
-    eventually(lambda: remote(home, "state", identity, TOKEN).stdout.strip() == "unknown", "worker state to become unknown after supervisor exit")
+    eventually(lambda: not process.is_running(), "worker supervisor PID to retire", timeout=5)
+    assert remote(home, "state", identity, TOKEN).stdout.strip() == "unknown"
     assert remote(home, "stop", identity, TOKEN).stdout.strip() == "unknown"
     assert remote(home, "result", identity, TOKEN).exit_code == 2
 
@@ -238,7 +238,8 @@ def test_worker_does_not_seal_if_the_supervisor_dies_during_the_run(worker: tupl
     supervisor = psutil.Process(pid)
     assert supervisor.create_time() == created
     supervisor.kill()
-    eventually(lambda: remote(home, "state", identity, TOKEN).stdout.strip() == "unknown", "worker state to become unknown after supervisor exit")
+    # This supervisor is not a child of the test. The kill request can return before the worker observes its exit.
+    eventually(lambda: remote(home, "state", identity, TOKEN).stdout.strip() == "unknown", "worker supervisor exit to become visible", timeout=5)
     assert remote(home, "stop", identity, TOKEN).stdout.strip() == "unknown"
     assert remote(home, "result", identity, TOKEN).exit_code == 2
     assert not (root / "result.partial").exists()

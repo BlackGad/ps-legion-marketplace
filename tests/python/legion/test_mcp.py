@@ -69,7 +69,7 @@ def wait_pid(path: Path) -> int:
 
 
 def assert_dead(pid: int) -> None:
-    eventually(lambda: process_started_at(pid) is None, f"process {pid} to exit after disconnect")
+    eventually(lambda: process_started_at(pid) is None, f"process {pid} to exit after disconnect", timeout=5)
 
 
 def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connection) -> None:

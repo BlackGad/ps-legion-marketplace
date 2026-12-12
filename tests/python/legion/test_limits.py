@@ -560,7 +560,7 @@ def test_explicit_codex_reads_metadata_only(bench: Bench, capsys: pytest.Capture
     assert same_path(resolve_directory(Path(call["config"]["CODEX_HOME"])), resolve_directory(bench.config("codex-a")))
     assert_disposable_folder(call["folder"])
     pid = call["pid"]
-    eventually(lambda: process_started_at(pid) is None, f"fake CLI process {pid} to exit")
+    assert process_started_at(pid) is None  # wait-ok: the quota probe reaps its CLI before returning
     assert bench.calls("git") == []
 
 
@@ -728,7 +728,7 @@ def test_copilot_reads_fresh_quota_without_messages(
     assert call["ambient_auth"] == []
     assert same_path(resolve_directory(Path(call["gh_config"])), resolve_directory(Path(call["folder"])))
     pid = call["pid"]
-    eventually(lambda: process_started_at(pid) is None, f"fake CLI process {pid} to exit")
+    assert process_started_at(pid) is None  # wait-ok: the stdio quota probe reaps its CLI before returning
 
 
 @pytest.mark.integration
@@ -941,9 +941,9 @@ def test_explicit_metadata_timeout_ends_process_tree(bench: Bench, capsys: pytes
     assert 2.5 <= time.monotonic() - start < 4.5
     [call] = bench.calls("codex")
     pid = call["pid"]
-    eventually(lambda: process_started_at(pid) is None, f"fake CLI process {pid} to exit")
+    assert process_started_at(pid) is None  # wait-ok: the timed-out command reaps its direct child during cleanup
     grandchild = wait_for_fixture_pid(bench.logs / "grandchild.pid")
-    eventually(lambda: process_started_at(grandchild) is None, f"fake CLI grandchild {grandchild} to exit")
+    eventually(lambda: process_started_at(grandchild) is None, f"fake CLI grandchild {grandchild} to exit", timeout=5)
     assert_disposable_folder(call["folder"])
 
 

@@ -910,7 +910,12 @@ def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycl
     assert output.splitlines()[-1] == f"Legion command replacement scheduled. Check {lifecycle.home / _uv_tool.HANDOVER_LOG} before restarting."
     receipt = lifecycle.home / ".legion/uv-source"
     stop = lifecycle.home / ".legion/run/stop"
-    eventually(lambda: receipt.is_file() and not stop.exists(), "handover receipt and cleared stop marker")
+    try:
+        eventually(lambda: receipt.is_file() and not stop.exists(), "handover receipt and cleared stop marker")
+    except WaitTimeoutError as error:
+        log = lifecycle.home / ".legion/temp/uv-tool.log"
+        detail = log.read_text(encoding="utf-8") if log.exists() else ""
+        pytest.fail(f"{error}\n{detail}")
     assert read_json(lifecycle.uv)["version"] == UPDATED
 
 

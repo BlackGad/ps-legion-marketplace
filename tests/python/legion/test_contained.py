@@ -1816,7 +1816,7 @@ def test_contained_forged_seal_waits_for_docker_even_with_a_detached_writer(disp
         hold.unlink(missing_ok=True)
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     assert result.returncode == 0, result.stdout
-    eventually(lambda: not psutil.pid_exists(pid), f"contained writer {pid} to exit")
+    eventually(lambda: not psutil.pid_exists(pid), f"contained writer {pid} to exit", timeout=5)
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "forged report\n"
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
 
@@ -1831,7 +1831,7 @@ def test_contained_supervisor_ends_descendants_before_docker_collection(dispatch
         wait_for_guest_file(containers.state / "stop-entered")
         (writer,) = containers.state.glob("*.writer")
         pid = int(writer.read_text(encoding="ascii"))
-        eventually(lambda: not psutil.pid_exists(pid), f"contained writer {pid} to exit")
+        assert not psutil.pid_exists(pid)  # wait-ok: stop-entered proves the supervisor already ended its descendants
     finally:
         hold.unlink(missing_ok=True)
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0

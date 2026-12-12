@@ -885,7 +885,7 @@ time.sleep(120)
         probe(tmp_path, script, 2)
     assert time.monotonic() - start < 40
     child_pid = int(pid_file.read_text(encoding="utf-8"))
-    eventually(lambda: not pid_exists(child_pid), f"probe child {child_pid} to exit")
+    eventually(lambda: not pid_exists(child_pid), f"probe child {child_pid} to exit", timeout=5)
 
 
 @pytest.mark.integration

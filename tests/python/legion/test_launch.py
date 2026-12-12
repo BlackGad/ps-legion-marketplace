@@ -612,7 +612,7 @@ print("finished")
     assert child_launch is None
     assert lines == [str(os.getpid()), "codex", "codex-a", "member"]
     assert UPDATE_STOP in captured.err.splitlines()
-    eventually(lambda: not psutil.pid_exists(tool_pid), f"launched tool {tool_pid} to exit")
+    assert not psutil.pid_exists(tool_pid)  # wait-ok: run_account_result waits for this direct child
     assert not registration.exists()
 
 
@@ -652,7 +652,7 @@ def test_run_registers_while_the_tool_runs_and_the_stop_event_ends_the_tool_by_i
         _stop_event.raise_stop(tmp_path)
         _output, errors = wrapper.communicate(timeout=60)
         assert "stopped for an update" in errors
-        eventually(lambda: not psutil.pid_exists(tool_pid), f"launched tool {tool_pid} to exit")
+        eventually(lambda: not psutil.pid_exists(tool_pid), f"launched tool {tool_pid} to exit", timeout=10)
         assert _stop_event.running(tmp_path) == []
     finally:
         wrapper.kill()
@@ -676,7 +676,7 @@ def test_stop_event_ends_the_descendant_of_a_wrapper_child(tmp_path: Path) -> No
             _stop_event.raise_stop(tmp_path)
             _, errors = wrapper.communicate(timeout=20)
             assert "stopped for an update" in errors
-            eventually(lambda: not child.is_running() or child.status() == psutil.STATUS_ZOMBIE, f"wrapper descendant {child.pid} to exit")
+            eventually(lambda: not child.is_running() or child.status() == psutil.STATUS_ZOMBIE, f"wrapper descendant {child.pid} to exit", timeout=10)
         finally:
             if child.is_running():
                 child.kill()

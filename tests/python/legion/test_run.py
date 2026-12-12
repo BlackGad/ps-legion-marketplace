@@ -44,7 +44,7 @@ subprocess.Popen([sys.executable, "-c", {GRANDCHILD!r}, sys.argv[1]])
 
 
 def wait_until_gone(pid: int) -> None:
-    eventually(lambda: process_started_at(pid) is None, f"process {pid} to exit")
+    eventually(lambda: process_started_at(pid) is None, f"process {pid} to exit", timeout=10)
 
 
 def read_pid(marker: Path) -> int:

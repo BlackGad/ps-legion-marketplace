@@ -1092,6 +1092,7 @@ def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo:
 
     def observe_receiver(pid_file: Path, stop: Callable[[], bool], *, wait: Callable[[float], bool], clock: Callable[[], float], home: Path) -> bool:
         def observe_wait(seconds: float) -> bool:
+            # The grace period starts only after the watcher has observed the exit.
             if seconds == _receivers.RECEIVER_EXIT_GRACE:
                 exit_observed.set()
             return wait(seconds)
@@ -1118,7 +1119,7 @@ def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo:
             eventually(seen.is_set, "receiver watcher to find the running receiver")
             receiver.kill()
             receiver.wait(timeout=5)
-            eventually(exit_observed.is_set, "receiver watcher to observe receiver exit")
+            eventually(exit_observed.is_set, "receiver watcher to observe receiver exit", timeout=5)
             return 0
 
         monkeypatch.setattr(psutil, "Process", ObservedProcess)
@@ -1828,7 +1829,7 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
         assert stopped
         assert all(registered == [("fixture", _overseer.repo_key(repo))] for _, registered in stopped)
         assert all(worker != threading.get_ident() for worker, _ in stopped)
-        eventually(lambda: all(child.poll() is not None for child in bridge_children), "all bridge processes to exit")
+        assert all(child.poll() is not None for child in bridge_children)  # wait-ok: bridge shutdown waits for its child before the launch returns
         assert not bridge_pid.exists()
         assert list(_stop_event.awake_guardians(home)) == []
         if stop_at:

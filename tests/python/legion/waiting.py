@@ -10,7 +10,8 @@ class WaitTimeoutError(AssertionError):
 
 # Return the first truthy result, including values the caller needs for further assertions.
 def eventually[T](check: Callable[[], T], condition: str, *, timeout: float = 60) -> T:
-    factor = float(os.getenv("LEGION_TEST_WAIT_FACTOR", "2" if os.getenv("CI") else "1"))
+    on_ci = os.getenv("CI", "").casefold() not in ("", "false", "0")
+    factor = float(os.getenv("LEGION_TEST_WAIT_FACTOR", "2" if on_ci else "1"))
     if not isfinite(factor) or factor <= 0:
         raise ValueError("LEGION_TEST_WAIT_FACTOR must be a finite positive number")
     seconds = timeout * factor
