@@ -169,7 +169,7 @@ def test_guardian_assignment_refuses_a_linked_legion_folder(repo: Path, tmp_path
 
 @pytest.mark.integration
 def test_setup_handoff_rewrite_keeps_git_diff_small(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    template_dir = Path("skills/legion-repository/references")
+    template_dir = Path("skills/legion-overseer/references")
     shutil.copytree(_repository.PLUGIN_ROOT / template_dir, tmp_path / template_dir)
     template = tmp_path / template_dir / "handoff-template.md"
     text = template.read_text(encoding="utf-8")
@@ -671,9 +671,9 @@ def test_uppercase_private_root_finds_code_repository(repo: Path) -> None:
 @pytest.mark.integration
 @pytest.mark.parametrize("name", ["handoff-template.md", "scripts-index-template.md"])
 def test_missing_required_template_refuses_before_writes(repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str) -> None:
-    references = tmp_path / "skills/legion-repository/references"
+    references = tmp_path / "skills/legion-overseer/references"
     references.mkdir(parents=True)
-    source = _repository.PLUGIN_ROOT / "skills/legion-repository/references"
+    source = _repository.PLUGIN_ROOT / "skills/legion-overseer/references"
     for item in source.iterdir():
         if item.is_file() and item.name != name:
             shutil.copy2(item, references / item.name)
@@ -687,8 +687,8 @@ def test_missing_required_template_refuses_before_writes(repo: Path, monkeypatch
 
 @pytest.mark.integration
 def test_malformed_index_template_refuses_before_writes(repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    references = tmp_path / "skills/legion-repository/references"
-    shutil.copytree(_repository.PLUGIN_ROOT / "skills/legion-repository/references", references)
+    references = tmp_path / "skills/legion-overseer/references"
+    shutil.copytree(_repository.PLUGIN_ROOT / "skills/legion-overseer/references", references)
     (references / "scripts-index-template.md").write_text("# Missing gate row\n", encoding="utf-8")
     monkeypatch.setattr(_repository, "PLUGIN_ROOT", tmp_path)
     with pytest.raises(RuntimeError, match=r"scripts-index-template\.md"):
