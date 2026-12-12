@@ -22,6 +22,7 @@ from legion.core._plugin import DEFAULT_SOURCE
 if TYPE_CHECKING:
     from legion.core._settings_models import Agent, ResolvedWorker
     from legion.services.limits.limit_probes import Measurement
+    from legion.services.status._remember import MemoryAudience, MemoryScope
 
 
 def _show_version(context: click.Context, _parameter: click.Parameter, value: bool) -> None:
@@ -583,14 +584,16 @@ def takeover_brief(context: click.Context, repo: Path | None) -> None:
 
 @main.command(help="Save a durable owner choice or lesson for later sessions")
 @click.argument("text")
-@click.option("--scope", type=click.Choice(["repo", "global", "knowledge"]), default="repo", show_default=True)
+@click.option("--scope", type=click.Choice(["repo", "global", "team", "knowledge"]), default="repo", show_default=True)
+@click.option("--override", is_flag=True, help="Save an explicit owner override in a personal layer.")
+@click.option("--audience", type=click.Choice(["overseer-only", "every-agent"]), default="overseer-only", show_default=True)
 @click.option("--json", is_flag=True, required=True, expose_value=False, help="Print the shared memory receipt as JSON.")
 @_repo_option
 @click.pass_context
-def remember(context: click.Context, text: str, scope: Literal["repo", "global", "knowledge"], repo: Path | None) -> None:
+def remember(context: click.Context, text: str, scope: "MemoryScope", repo: Path | None, override: bool, audience: "MemoryAudience") -> None:
     from legion.services.status._remember import remember as save
 
-    _report_lease(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope).model_dump_json())
+    _report_lease(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope, override=override, audience=audience).model_dump_json())
 
 
 # Prints the lease message, or its refusal on stderr with exit code 1.

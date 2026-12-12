@@ -95,10 +95,16 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert set(takeover["inputSchema"]["properties"]) == {"repo"}
     assert not takeover["inputSchema"].get("required")
     assert takeover["annotations"] == {"readOnlyHint": True, "openWorldHint": False}
-    remember = next(tool for tool in tools if tool["name"] == "remember")
-    assert set(remember["inputSchema"]["properties"]) == {"text", "scope", "repo"}
-    assert remember["inputSchema"]["required"] == ["text"]
-    assert remember["inputSchema"]["properties"]["scope"]["default"] == "repo"
+    remember = next(tool["inputSchema"] for tool in tools if tool["name"] == "remember")
+    properties = remember["properties"]
+    assert set(properties) == {"text", "scope", "repo", "override", "audience"}
+    assert remember["required"] == ["text"]
+    assert properties["scope"]["default"] == "repo"
+    assert set(properties["scope"]["enum"]) == {"repo", "global", "team", "knowledge"}
+    assert properties["override"]["type"] == "boolean"
+    assert properties["override"]["default"] is False
+    assert set(properties["audience"]["enum"]) == {"overseer-only", "every-agent"}
+    assert properties["audience"]["default"] == "overseer-only"
     dispatch = next(tool for tool in tools if tool["name"] == "dispatch")
     schema = dispatch["inputSchema"]
     assert schema["required"] == ["request"]

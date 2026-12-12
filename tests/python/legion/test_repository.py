@@ -71,6 +71,16 @@ def test_guardian_creation_is_exclusive(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("mode", MODES)
+def test_setup_workflow_reserves_overrides_for_private_mode(repo: Path, mode: Literal["private", "shared"]) -> None:
+    setup(repo, mode)
+    root, path = (repo / ".legion", "configuration/workflow.md") if mode == "private" else (repo, ".legion/configuration/workflow.md")
+    lines = git(root, "show", f"HEAD:{path}").splitlines()
+    assert ("## Overrides" in lines) == (mode == "private")
+    assert "## For every agent" in lines
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("mode", MODES)
 def test_guardian_assignment_stays_out_of_git(repo: Path, tmp_path: Path, mode: Literal["private", "shared"]) -> None:
     setup(repo, mode)
     _home.create_guardian(tmp_path, "my-guardian", "# My Guardian\n")
