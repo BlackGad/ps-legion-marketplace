@@ -84,7 +84,7 @@ def read_optional(path: Path) -> str:
 
 
 def reference(name: str) -> str:
-    path = PLUGIN_ROOT / "skills/legion-repository/references" / name
+    path = PLUGIN_ROOT / "skills/legion-overseer/references" / name
     if not path.is_file():
         raise RepositoryError(f"Required repository template is missing: {name}")
     text = _validate.read_text(path)

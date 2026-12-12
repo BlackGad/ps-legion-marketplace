@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.44.2](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.44.1...v0.44.2) (2026-12-12)
+
+
+### Fixes
+
+* **launcher:** Guardian onboarding asks the name and lists channels ([#267](https://github.com/BlackGad/ps-legion-marketplace/issues/267)) ([5503299](https://github.com/BlackGad/ps-legion-marketplace/commit/55032996238e2e002be3ca1298c44087c9eb274e))
+
+
+### Tests
+
+* steady the remote probe tests under parallel load ([#271](https://github.com/BlackGad/ps-legion-marketplace/issues/271)) ([184dca5](https://github.com/BlackGad/ps-legion-marketplace/commit/184dca570c11dd4b4553a56cc6dc994f6219c86e))
+
 ## [0.44.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.44.0...v0.44.1) (2026-12-12)
 
 
