@@ -424,36 +424,19 @@ def _ask_guardian(home: Path) -> tuple[str, str | None]:
             click.echo(f"{number}) {guardian}")
         create = len(guardians) + 1
         click.echo(f"{create}) Create a new Guardian")
-        while True:
-            answer = click.prompt(f"Type the number of a Guardian to assign, or {create} to create a new one", default="", show_default=False).strip()
-            try:
-                choice = int(answer)
-            except ValueError:
-                choice = 0
-            if choice == create:
-                break
-            if 1 <= choice < create:
-                return guardians[choice - 1], None
-            click.echo(f"Type a number from 1 to {create}.")
+        choice = click.prompt(f"Type the number of a Guardian to assign, or {create} to create a new one", type=click.IntRange(1, create))
+        if choice < create:
+            return guardians[choice - 1], None
     while not (name := click.prompt("Guardian name", default="", show_default=False).strip()):
         click.echo("Guardian name cannot be blank.")
     words = [re.sub(r"[^a-z0-9-]", "", word) for word in name.lower().split()]
-    suggested = re.sub(r"^[^a-z]+", "", "-".join(filter(None, words)))
-    guardian = suggested
-    if not suggested:
-        click.echo("The name did not give a valid Guardian id.")
-    while True:
-        if guardian:
-            try:
-                path = _home.guardian_profile(home, guardian)
-                if path.parent.exists():
-                    raise ValueError(f"{guardian} already exists.")
-                break
-            except ValueError as error:
-                click.echo(str(error))
-        guardian = click.prompt("Guardian id", default=suggested, show_default=bool(suggested)).strip()
-        if not guardian:
-            click.echo(f"Guardian id is required and must match ^{NAME_PATTERN}$.")
+    base = re.sub(r"^[^a-z]+", "", "-".join(filter(None, words))) or "guardian"
+    folder = _home.guardians_folder(home)
+    guardian = base
+    suffix = 2
+    while os.path.lexists(folder / guardian):
+        guardian = f"{base}-{suffix}"
+        suffix += 1
     click.echo(f"Guardian id: {guardian}")
     tone = click.prompt("Persona and tone (optional, you can change it later in conversation)", default="", show_default=False).strip()
     profile = f"# {name}\n"
@@ -821,7 +804,7 @@ def run(
         kinds = [(descriptor.id, descriptor.pairing.label) for descriptor in _channel.descriptors() if descriptor.pairing is not None and descriptor.id not in owned]
         if kinds:
             pairing = _ask_pairing(settings, home, guardian, kinds)
-            no_channel = pairing is None
+            no_channel = pairing is None and not owned
             if pairing is not None:
                 pairing_kind, pair = pairing
                 pairing_command = f"legion --pair {pair} --kind {pairing_kind}"

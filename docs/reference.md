@@ -326,7 +326,7 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 
 #### Assign and reopen a Guardian
 
-1. Run `legion` in a terminal and choose a Guardian, or pass `--guardian <id>`. To create one, enter its name. Legion shows the lowercase ID derived from the name and asks for an ID only if it could not derive one or the ID is taken. Press Enter to skip persona and tone.
+1. Run `legion` in a terminal and choose a Guardian, or pass `--guardian <id>`. To create one, enter its name. Legion derives and shows a lowercase ID. It uses `guardian` if the name yields no valid ID and adds `-2`, `-3`, and so on when the ID is taken. Press Enter to skip persona and tone.
 2. Keep the local `.legion/guardian` assignment outside Git. Launch refuses a tracked assignment. An unattended launch needs a prepared repository, an assigned or explicit Guardian and an account selectable without prompting.
 3. Close the session before moving its Guardian to another repository or selecting a different one here. To choose again, remove `.legion/guardian` after closing, then run `legion`.
 
@@ -449,7 +449,7 @@ The check is read-only. It prints one line per finding and exits 1 if it finds a
 | `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
 | `legion telegram menu --channel <id>` | Set the selected channel bot's command menu |
 
-On first assignment, Legion offers console-only and the channel kinds the Guardian can pair when an eligible Claude subscription account is available. The selected kind lists channels with their Guardian and prepared folders with no Guardian. Choose an unowned channel to continue pairing, or create one with the suggested `<guardian>-<kind>` ID. Legion explains invalid choices and asks again. It finishes asking about the Guardian, connection, account and repository before saving the assignment or preparing the repository.
+On first assignment, Legion offers Console only and the channel kinds the Guardian can pair when an eligible Claude subscription account is available. Console only skips pairing and keeps existing channels supported by the chosen account. The selected kind lists channels with their Guardian and prepared folders with no Guardian. Choose an unowned channel to continue pairing, or create one with the suggested `<guardian>-<kind>` ID. Legion explains invalid choices and asks again. It finishes asking about the Guardian, connection, account and repository before saving the assignment or preparing the repository.
 
 To pair explicitly, close the Guardian's session and run `legion --guardian <g> --pair <id>` from the repository terminal. You can omit `--guardian` for the assigned Guardian. When the credential file is missing, Legion prepares the folder and prints the channel kind's setup steps and the path where you save the credential privately. Continue with the printed instructions. [Telegram connection steps](../plugins/legion/skills/legion-telegram/references/connect.md)
 

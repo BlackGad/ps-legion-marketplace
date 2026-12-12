@@ -587,3 +587,30 @@ def test_fast_start_offers_console_only_or_the_same_pairing_entry(
     assert child["receipt"]["channel"] == ""
     assert "LEGION_PAIRING" not in child["environment"]
     assert "LEGION_PAIRING_KIND" not in child["environment"]
+
+
+@pytest.mark.integration
+def test_fast_start_console_choice_keeps_the_owned_channel(
+    session: tuple[Path, Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    home, _repo, record = session
+    plugin = tmp_path / "plugin"
+    shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills")
+    fixture = Path(__file__).resolve().parents[2] / "fixtures/channels/legion-fixture-chat"
+    shutil.copytree(fixture, plugin / "skills" / fixture.name)
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    assert run(added(home)) == 0
+    folder = configure(home)
+    input_text(monkeypatch, "1\n1\n1\ny\n")
+
+    assert run(["--home", str(home)]) == 0
+    output = capsys.readouterr().out
+    assert "1) Console only" in output
+    assert "2) Fixture Chat" in output
+    assert "starting overseer: claude-a, channel bot" in output
+    child = json.loads(record.read_bytes())
+    assert child["receipt"]["channel"] == "bot"
+    assert child["environment"]["TELEGRAM_STATE_DIR"] == str(folder)
