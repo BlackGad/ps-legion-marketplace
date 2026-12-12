@@ -27,6 +27,11 @@ pytest_plugins = ["status_parity"]
 @pytest.fixture
 def launched(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     repo, home = parity_home
+    config = settings_path(home)
+    settings = json.loads(config.read_bytes())
+    for agent in settings["agents"]:
+        agent["command"] = str(home / "missing-fixture-agent")
+    config.write_text(json.dumps(settings), encoding="utf-8")
     launch = register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper")
     receipt = launch_path(home, launch)
     receipt.write_text(json.dumps({**json.loads(receipt.read_bytes()), "channel": "main"}), encoding="utf-8")
@@ -426,9 +431,6 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     profile.write_text("Guardian profile 🛡\n", encoding="utf-8", newline="\n")
     (repo / ".legion/state/handoff.md").unlink()
     assert reserve(home, "pending", repo=repo)
-    reading = home / ".legion" / "temp" / "limits" / "codex-a.json"
-    reading.parent.mkdir(parents=True)
-    reading.write_text('{"observed_at":12345,"rows":[{"window":"weekly","used":"15%"}]}', encoding="utf-8")
     monkeypatch.chdir(repo / ".legion/configuration")
     before = snapshot(repo.parent)
 
@@ -447,7 +449,7 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
         assert brief["files"][name]["text"] == "fixture"
     assert brief["strategy"]["backlog"] == 0
     assert [row["id"] for row in brief["dispatches"]["items"]] == ["pending"]
-    assert "limits" not in brief
+    assert brief["limits"] == ["claude-a: unknown (check failed)", "codex-a: unknown (check failed)"]
     assert brief["knowledge"] is None
     assert brief["inbox_pending"] is False
 
@@ -485,7 +487,7 @@ def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Pat
     brief = json.loads(capsys.readouterr().out)
     assert brief["settings"] == settings
     assert brief["files"]["profile"] == {"path": None, "state": "unreadable", "text": None, "truncated": False}
-    assert "limits" not in brief
+    assert brief["limits"] == ["claude-a: unknown (check failed)", "codex-a: unknown (check failed)"]
 
 
 @pytest.mark.integration
@@ -518,7 +520,7 @@ def test_takeover_brief_refuses_private_context(launched: tuple[Path, Path], cas
             assert result.structuredContent is None
             assert any(isinstance(item, TextContent) and refusal in item.text for item in result.content)
 
-    # The MCP server inherits the holder thread even in the missing-metadata case.
+    # Leave the holder thread in the server environment to exercise the missing-metadata refusal.
     anyio.run(check)
     if case == "other-thread":
         monkeypatch.setenv("CODEX_THREAD_ID", "other-thread")
@@ -599,4 +601,4 @@ def test_takeover_brief_uses_bounded_hub_and_handles_invalid_settings(launched: 
     assert "private setting value" not in output
     assert brief["settings"]["state"] == "invalid"
     assert brief["accounts"]["items"] == []
-    assert "limits" not in brief
+    assert brief["limits"] == []

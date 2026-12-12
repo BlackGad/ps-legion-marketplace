@@ -3,7 +3,6 @@ import math
 import os
 import re
 import sys
-import tempfile
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
@@ -20,8 +19,6 @@ from legion.core import _home, _plugin
 from legion.core._plugin import DEFAULT_SOURCE
 
 if TYPE_CHECKING:
-    from legion.core._settings_models import Agent, ResolvedWorker
-    from legion.services.limits.limit_probes import Measurement
     from legion.services.status._remember import MemoryAudience, MemoryScope
 
 
@@ -361,6 +358,7 @@ def status(context: click.Context, as_json: bool) -> None:
 def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool) -> None:
     from pydantic import TypeAdapter
 
+    from legion.services.dispatch._remote_run import probe_worker_account
     from legion.services.limits.limit_probes import LimitsError
     from legion.services.limits import (
         AccountLimits,
@@ -378,10 +376,7 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
                 click.echo("No accounts yet; run legion account add.")
                 return
 
-        def progress(account: str) -> None:
-            click.echo(f"Checking limits for {account}...", err=True)
-
-        reports = limits_report(context.obj, accounts, progress=None if as_json else progress, remote_probe=_probe_worker_account)
+        reports = limits_report(context.obj, accounts, progress=None if as_json else _limit_check_progress, remote_probe=probe_worker_account)
     except LimitsError as error:
         click.echo(str(error), err=True)
         context.exit(1)
@@ -390,21 +385,6 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
         return
     for line in report_lines(reports) if details else bars_lines(reports):
         click.echo(line)
-
-
-def _probe_worker_account(worker: "ResolvedWorker", agent: "Agent", deadline: float) -> "Measurement":
-    from legion.services.dispatch._remote_run import probe_account
-    from legion.services.limits import LimitsError
-    from legion.services.workers._ssh import WorkerError, require_system
-
-    assert worker.identity is not None
-    assert worker.alias is not None
-    try:
-        system = require_system(worker.alias, worker.system)
-    except WorkerError as error:
-        raise LimitsError(str(error)) from None
-    with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
-        return probe_account(worker.selector, system, worker.identity, agent, Path(folder), deadline)
 
 
 def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], as_json: bool) -> None:
@@ -579,7 +559,11 @@ _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=N
 def takeover_brief(context: click.Context, repo: Path | None) -> None:
     from legion.services.status._takeover import takeover_brief as collect
 
-    _report_lease(context, lambda: collect(repo or Path.cwd(), context.meta["session_home"]).model_dump_json())
+    _report_lease(context, lambda: collect(repo or Path.cwd(), context.meta["session_home"], progress=_limit_check_progress).model_dump_json())
+
+
+def _limit_check_progress(account: str) -> None:
+    click.echo(f"Checking limits for {account}...", err=True)
 
 
 @main.command(help="Save a durable owner choice or lesson for later sessions")
@@ -797,6 +781,7 @@ def account_signin(context: click.Context, account_id: str) -> None:
     from legion.services.accounts._launch import run_account_result
     from legion.services.accounts._launchers import LauncherError
     from legion.services.limits import _pool
+    from legion.services.limits._summary import forget_reading
     from legion.services.workers import WorkerError, _container, _setup
 
     home = _home.legion_home(context.obj)
@@ -818,6 +803,7 @@ def account_signin(context: click.Context, account_id: str) -> None:
             context.exit(code)
         finally:
             _pool.forget(home, agent, worker)
+            forget_reading(home, agent, worker)
     except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
@@ -1029,6 +1015,20 @@ def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> 
     except (DispatchError, LeaseError, OSError, ValueError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(error.exit_code if isinstance(error, CollectError) else 1)
+    click.echo(result)
+
+
+@main.command("dispatch-close", help="Close a finished dispatch and show its account limits")
+@click.argument("dispatch_id")
+@click.pass_context
+def dispatch_close_command(context: click.Context, dispatch_id: str) -> None:
+    from legion.services.dispatch import DispatchError, close_dispatch
+    from legion.services.repository._lease import LeaseError
+
+    try:
+        result = close_dispatch(_home.legion_home(context.meta["session_home"]), dispatch_id, codex_thread=os.environ.get("CODEX_THREAD_ID"), progress=_limit_check_progress)
+    except (DispatchError, LeaseError, OSError, ValueError) as error:
+        raise click.ClickException(str(error)) from error
     click.echo(result)
 
 

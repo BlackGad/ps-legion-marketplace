@@ -23,13 +23,13 @@ Include the plan once per pool when `plan` is available.
 
 For `unlimited` accounts, route based on the machine's load without a subscription quota constraint.
 
-Status and takeover omit quota. Use a live check whenever current capacity matters and report a failed check as unknown with its reason. If every window has unknown capacity, report capacity as unknown. [Account limits guide](../../../../../docs/reference.md#account-limits) · [JSON and MCP fields](../../../../../AI.md#cli)
+Use the quota lines from takeover and dispatch close to route work. They share a five-minute cache. Make a live check when you need a reading the brief or close result did not supply. If every window has unknown capacity, report capacity as unknown with the reason. [Account limits guide](../../../../../docs/reference.md#account-limits) · [JSON and MCP fields](../../../../../AI.md#cli)
 
 ## Overseer account warnings
 
-Check the launch account at takeover and when a task finishes if an hour has passed since the last automatic check or none is recorded. Record the account and UTC time in the handoff after each automatic check. This schedule applies to warnings. Explicit limits requests and dispatch checks run when requested.
+Read every local account's line in the takeover brief and the finished run's account line on close. The lines mark `low` below 30% left and `expiring unused` above 50% left when the window resets within 24 hours. Use a detailed live check if an owner request needs more detail.
 
-For each current window under 30% left, or under the owner's threshold in notes if one is set, warn in the console and on every connected channel. Name the window, percentage left, check time and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. Drop records for windows that have reset.
+For each current window under 30% left, or under the owner's threshold in notes if one is set, warn in the console and on every connected channel. Name the account, window, percentage left and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. Drop records for windows that have reset.
 
 If no current usage is available, say so in the takeover report.
 
