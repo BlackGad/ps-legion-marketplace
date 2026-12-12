@@ -407,6 +407,43 @@ def test_remember_global_serializes_writers_from_two_repositories(launched: tupl
 
 
 @pytest.mark.integration
+def test_lease_pointer_pack_holds_owner_text_and_hub_continuation_and_brief_previews_candidates(
+    launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo, home = launched
+    settings = settings_path(home)
+    settings.write_text(json.dumps({**json.loads(settings.read_bytes()), "knowledgeEnabled": True}), encoding="utf-8")
+    settings.with_name("notes.md").write_text("## Working preferences and lessons\n- Owner note: answer in short lines\n", encoding="utf-8")
+    candidates = "- Candidate lesson: retry the flaky fixture once\n"
+    (home / ".legion/knowledge-candidates.md").write_bytes(candidates.encode())
+    hub = home / ".legion/knowledge"
+    for number in range(41):
+        topic = hub / "topics" / f"topic-{number:02d}"
+        topic.mkdir(parents=True)
+        (topic / "_index.md").write_text(f"# Topic {number:02d}\n", encoding="utf-8")
+
+    assert run(["lease", "take"]) == 0
+    pointer = capsys.readouterr().out
+    match = re.search(r"read (.+?) now, in full", pointer)
+    assert match is not None
+    pack = Path(match.group(1)).read_text(encoding="utf-8")
+    assert "Owner note: answer in short lines" in pack
+    assert f"more in {hub / '_index.md'}" in pack
+
+    monkeypatch.chdir(repo)
+    assert run(["takeover-brief", "--json"]) == 0
+    brief = json.loads(capsys.readouterr().out)
+    assert brief["files"]["knowledge_candidates"]["text"] == candidates
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(home)) as session:
+            result = await session.call_tool("takeover_brief", {}, meta={"threadId": "holder-thread"})
+            assert result.structuredContent == brief
+
+    anyio.run(check)
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("mode", ["Private", "Shared"])
 def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
