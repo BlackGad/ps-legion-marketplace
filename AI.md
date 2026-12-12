@@ -163,7 +163,7 @@ Container sign-in and dispatch share first-use image preparation. Sign-in select
 
 The Codex image installs the CLI and command helpers from the official Linux bundle into `/usr/local/bin`. It selects the standalone CLI only when the bundle request returns HTTP 404. [Codex image installation](plugins/legion/skills/legion-codex/references/install.md#platform-methods-and-integrity)
 
-The owner approves a named base through `container lock`. It writes the source hash, full base image ID, engine, platform and grant names under the effective home's `.legion/configuration/containers/<repo-key>/<name>.json`. Lock is a CLI-only owner operation. Follow the [owner-only approval rule](plugins/legion/skills/legion-repository/references/contained.md).
+The owner approves a named base through `container lock`. It writes the source hash, full base image ID, engine, platform and grant names under the effective home's `.legion/configuration/containers/<repo-key>/<name>.json`. Lock is a CLI-only owner operation. Follow the [owner-only approval rule](plugins/legion/skills/legion-overseer/references/contained.md).
 
 For a run with runtime grants, the host journal carries the approved names in `runtime_secrets`. The detached runner reads the values from its inherited environment and delivers them to the selected tool during start. Use `runtime_grant_payload` with `member_environment(...)` to check the prospective detached environment and the 64 KiB encoded limit. A fresh resume reads fresh values. Recovery after an interrupted start uses the recorded container and its state.
 
