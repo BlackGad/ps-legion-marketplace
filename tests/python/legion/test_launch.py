@@ -24,6 +24,7 @@ from launcher_fakes import (
 from settings_fakes import save_settings
 
 from legion.core import _home, _stop_event, _validate
+from legion.core._context import clean_context_folders
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._lease_record import lease_path
 from legion.core._settings_models import Agent, PersonalisationSettings
@@ -76,6 +77,31 @@ def test_guardian_launcher_warns_about_size_and_cleans_orphaned_context(tmp_path
     assert not orphan.exists()
     assert (active / "pack.md").is_file()
     assert not (run_folder / f"{launch.launch_id}.context").exists()
+
+
+@pytest.mark.parametrize("case", ["linked folder", "invalid launch ID", "unreadable receipt"])
+def test_context_cleanup_keeps_folders_without_proof_of_an_orphan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    root = _home.run_folder(tmp_path)
+    root.mkdir(parents=True)
+    folder = root / ("invalid.context" if case == "invalid launch ID" else f"{'a' * 32}.context")
+    if case == "linked folder":
+        target = tmp_path / "target"
+        target.mkdir()
+        make_link(folder, target)
+    else:
+        folder.mkdir()
+    (folder / "pack.md").touch()
+    if case == "unreadable receipt":
+        lstat = Path.lstat
+
+        def deny_receipt(path: Path) -> os.stat_result:
+            if path == folder.with_suffix(".launch"):
+                raise PermissionError(path)
+            return lstat(path)
+
+        monkeypatch.setattr(Path, "lstat", deny_receipt)
+    clean_context_folders(tmp_path)
+    assert (folder / "pack.md").is_file()
 
 
 @pytest.mark.parametrize("before_receivers", [True, False], ids=["before_receivers", "between_receivers_and_popen"])

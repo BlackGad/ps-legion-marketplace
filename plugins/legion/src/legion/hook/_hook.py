@@ -108,12 +108,9 @@ def mode_text(folder: Path, environment: Mapping[str, str], session: str | None 
                     and replace(lease, session=None) == launch.lease
                     and (lease.tool != "codex" or (bool(session) and session == lease.session))
                 ):
-                    try:
-                        return deliver_pack(home, launch, pairing, kind)
-                    except Exception:
-                        pass  # Keep the session-start guidance if the pack cannot be built or saved.
-        except (OSError, RuntimeError, ValueError):
-            pass  # Keep the mode guidance if the home or Guardian path is unavailable.
+                    return deliver_pack(home, launch, pairing, kind)
+        except Exception:
+            pass  # Keep the session-start guidance if the receipt or pack is unavailable.
     text = f"{ORCHESTRATED}{notice}\n{ASK_PLAINLY}\n{guardian}"
     hub = knowledge_hub(configured_home)
     return text if hub is None else f"{text}\n{hub_block(hub).text}"

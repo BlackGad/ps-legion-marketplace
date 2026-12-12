@@ -27,6 +27,7 @@ from legion.core._lease_record import (
     read_lease,
 )
 from legion.core._run import is_member
+from legion.services.installation._update import stale_skills
 
 State = Literal["free", "yours", "other", "unreadable"]
 
@@ -113,7 +114,7 @@ def take(repo: Path, home: Path) -> str:
 
 def _with_context(result: str, home: Path, launch: GuardianLaunch) -> str:
     try:
-        line = deliver_pack(home, launch, os.environ.get(PAIRING, ""), os.environ.get(PAIRING_KIND, ""))
+        line = deliver_pack(home, launch, os.environ.get(PAIRING, ""), os.environ.get(PAIRING_KIND, ""), stale_skills=stale_skills(launch.lease.tool, os.environ))
     except Exception as error:
         reason = " ".join(str(error).split()) or type(error).__name__
         line = f"context pack not built: {reason}"
