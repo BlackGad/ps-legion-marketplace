@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.44.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.44.0...v0.44.1) (2026-12-12)
+
+
+### Fixes
+
+* **dispatch:** collect a run that left read-only folders ([#258](https://github.com/BlackGad/ps-legion-marketplace/issues/258)) ([1f70483](https://github.com/BlackGad/ps-legion-marketplace/commit/1f7048343dea732c3ed8f0fcafce3374f1013dd7))
+* **remote:** closing fixes for the remote worker milestone ([#265](https://github.com/BlackGad/ps-legion-marketplace/issues/265)) ([a3928be](https://github.com/BlackGad/ps-legion-marketplace/commit/a3928be280c578701beff0fb86ddfec403a398e3))
+
+
+### Documentation
+
+* **skills:** one home for conflicting skill rules ([#259](https://github.com/BlackGad/ps-legion-marketplace/issues/259)) ([bc80c6d](https://github.com/BlackGad/ps-legion-marketplace/commit/bc80c6d0ae3a6c9a18177587fe1ecc2a71b4edb6))
+
+
+### Tests
+
+* **stop:** keep the launcher test off real process ids ([#257](https://github.com/BlackGad/ps-legion-marketplace/issues/257)) ([71447c3](https://github.com/BlackGad/ps-legion-marketplace/commit/71447c30d7264cca708fa532a892bab52bf7ae08))
+
 ## [0.44.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.43.0...v0.44.0) (2026-12-11)
 
 
