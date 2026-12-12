@@ -16,7 +16,7 @@ from pathlib import Path
 import psutil
 import pytest
 from click.testing import CliRunner
-from container_fakes import Containers, _script
+from container_fakes import FAKE_DOCKER, Containers, _script
 from dispatch_fakes import hold_attachment_open, reserve
 from launcher_fakes import only_on_path
 from ssh_fake import Workers
@@ -1441,6 +1441,20 @@ def second_worktree(bench: DispatchBench) -> Path:
     return worktree
 
 
+def test_fake_container_tools_record_all_concurrent_calls(containers: Containers) -> None:
+    calls = [(name, f"call-{index}") for index in range(32) for name in ("docker", "devcontainer")]
+
+    def invoke(call: tuple[str, str]) -> None:
+        name, marker = call
+        args = ["context", "inspect", marker] if name == "docker" else ["--version", marker]
+        subprocess.run([sys.executable, str(FAKE_DOCKER), name, *args], env={**os.environ, "FAKE_STATE": str(containers.state)}, check=True, capture_output=True, timeout=30)
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(invoke, calls))
+
+    assert sorted((call[0], call[-1]) for call in containers.calls()) == sorted(calls)
+
+
 def test_contained_parallel_builds_share_a_codex_account_in_separate_containers(dispatch: DispatchBench, containers: Containers) -> None:
     agent = configure_guest(dispatch, tool="codex")
     (containers.state / "separate-sessions").touch()
@@ -1831,7 +1845,8 @@ def test_contained_supervisor_ends_descendants_before_docker_collection(dispatch
         wait_for_guest_file(containers.state / "stop-entered")
         (writer,) = containers.state.glob("*.writer")
         pid = int(writer.read_text(encoding="ascii"))
-        assert not psutil.pid_exists(pid)  # wait-ok: stop-entered proves the supervisor already ended its descendants
+        # Docker cannot terminate the writer or collect while stop is held.
+        eventually(lambda: not psutil.pid_exists(pid), f"supervised writer {pid} to exit before Docker collection", timeout=5)
     finally:
         hold.unlink(missing_ok=True)
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
