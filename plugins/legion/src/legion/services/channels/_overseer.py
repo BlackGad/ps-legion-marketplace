@@ -35,13 +35,16 @@ from legion.core import (
     _validate,
 )
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._context import clean_context_folders, overseer_pack
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
     PAIRING_KIND,
+    GuardianLaunch,
     launch_path,
     publish_launch,
 )
+from legion.core._lease_record import Lease
 from legion.services.accounts import _launchers
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launch import run_account
@@ -581,6 +584,16 @@ def _refresh_telegram_menu(channel: str | None, home: Path) -> None:
         click.echo(f"warning: Telegram menu for channel {channel}: {reason}", err=True)
 
 
+def _announce_context_size(home: Path, context: GuardianLaunch, pairing: tuple[str, str] | None) -> None:
+    kind, channel = pairing or ("", "")
+    try:
+        warning = overseer_pack(home, context, channel, kind).size_warning
+    except Exception:
+        return  # The size preview must not prevent a session from starting.
+    if warning:
+        click.echo(warning)
+
+
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_command: str = "this again") -> int:
     if WINDOWS and not in_place:
         # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
@@ -591,6 +604,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
     lock = _home.guardians_lock(home)
     with ExitStack() as registration:
         with FileLock(lock):
+            clean_context_folders(home)
             needs_token = None
             with _claim_repository(repo, home, launch.guardian, assign=launch.assign, profile=launch.profile) as guardian:
                 settings = _settings_io.load(home)
@@ -616,8 +630,11 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 return 0
             registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repo_key(repo)))
             receipt = launch_path(home, launch.launch_id)
-            publish_launch(receipt, agent.tool, agent.id, guardian=guardian, repo=repo, channel=next(iter(launch.channels.values()), ""))
+            channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
+            publish_launch(receipt, agent.tool, agent.id, guardian=guardian, repo=repo, channel=channel, channel_kind=channel_kind)
             registration.callback(receipt.unlink, missing_ok=True)
+        context = GuardianLaunch(Lease(agent.tool, agent.id, launch.launch_id), guardian, _home.resolve_directory(repo), channel, channel_kind)
+        _announce_context_size(home, context, launch.pairing)
         if launch.saved is not None:
             save_last(repo, home, launch.saved)
         with ExitStack() as receivers:

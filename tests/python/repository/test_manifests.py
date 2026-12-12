@@ -53,6 +53,7 @@ def test_skill_name_and_frontmatter(folder: Path) -> None:
 
 
 def test_hook_commands_use_the_required_root_and_format() -> None:
+    # Pin the full command strings because Codex records trust for the configured hook.
     neutral = read_json(PLUGIN / "hooks/copilot-hooks.json")["hooks"]["sessionStart"][0]
     shared = read_json(PLUGIN / "hooks/hooks.json")["hooks"]["SessionStart"][0]["hooks"][0]
     uv = 'uv run --no-project --no-python-downloads --offline --quiet --python ">=3.12" '

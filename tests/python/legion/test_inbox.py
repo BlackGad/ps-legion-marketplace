@@ -168,7 +168,7 @@ def take_lease(repo: Path, tool: str, monkeypatch: pytest.MonkeyPatch, session: 
     monkeypatch.setenv("CODEX_THREAD_ID", session)
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(repo, tool, "codex-a"))
     assert run(["--home", str(repo), "lease", "take", "--repo", str(repo)]) == 0
-    assert capsys.readouterr().out == "lease taken\n"
+    assert capsys.readouterr().out.splitlines()[0] == "lease taken"
 
 
 def without_pwsh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
