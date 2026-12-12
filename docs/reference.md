@@ -101,7 +101,8 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 - `plugins/legion/tools.json` lists the supported coding CLIs (claude, codex, copilot): how to find each one, its account folder variable and its plugin and hook commands. It is generated from each tool skill's `tool.json`, never edited by hand.
 - `plugins/legion/helpers.json` lists the helper programs `legion tool install --tool <id>` can install, such as git or node, with their checks and download steps.
-- `tools/generate.py` rewrites `tools.json` and the editor schemas. Run it after changing a `tool.json`.
+- `tools/generate.py` rewrites `tools.json`, the [repository tools index](../tools/README.md) and the editor schemas. Run it after changing a `tool.json`.
+- Run `uv run --no-project python tools/flaky.py` with an authenticated GitHub CLI to find failures across the latest 100 completed runs per workflow. Use `--integration-only` for integration results or `--json` for machine-readable output.
 
 ### Prerequisites and CLI guides
 
