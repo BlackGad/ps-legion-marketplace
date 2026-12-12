@@ -10,6 +10,7 @@ import tarfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+from fake_log import append_json_line
 from waiting import WaitTimeoutError, eventually
 
 state = Path(os.environ["FAKE_STATE"])
@@ -122,8 +123,7 @@ def remove_readonly(function: Callable[[str], object], path: str, error: BaseExc
     function(path)
 
 
-with (state / "calls.jsonl").open("a", encoding="utf-8") as log:
-    log.write(json.dumps([name, *args]) + "\n")
+append_json_line(state / "calls.jsonl", [name, *args])
 if args[:1] == ["--host"]:
     args = args[2:]
 image = json.loads((state / "image.json").read_text(encoding="utf-8"))

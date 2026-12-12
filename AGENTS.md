@@ -77,6 +77,8 @@ PowerShell 7 is optional locally: without `pwsh` the gate prints one line and sk
 
 The gate defaults `UV_PROJECT_ENVIRONMENT` to an absolute path under `.legion/temp/python/` outside the plugin cache and `LEGION_TEST_PWSH` to the absolute pwsh path. To override them, use absolute paths such as `(Join-Path $PWD '.legion/temp/python/env')` and `(Get-Command pwsh).Source`.
 
+Before a release, run the `stress` workflow (`stress.yml`, input `repeats`, default 5): it repeats the process tests on all three systems with six workers. Done means zero failures: `uv run --no-project python tools/flaky.py --workflow stress.yml --since <sha of the latest fix>` says "zero failures".
+
 CI runs the unit gate on Windows, macOS and Linux for ordinary pull requests. The marked process tests and the installed-client suite run on all three systems after each merge to main. Both integration suites must pass on the release pull request's head commit.
 
 ## Not committed
