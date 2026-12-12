@@ -51,7 +51,6 @@ def overseer_pack(
         home,
         repo,
         mode=mode,
-        role="overseer",
         tool=launch.lease.tool,
         guardian=launch.guardian,
         channel=launch.channel_kind or None,

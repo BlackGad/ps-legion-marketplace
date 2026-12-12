@@ -28,6 +28,7 @@ from ssh_fake import SYSTEM, Workers, windows_executable
 from legion.cli import main
 from legion.core import _home, _plugin, _stop_event
 from legion.core._launch_record import LAUNCH_ID
+from legion.core._pack import build_member_pack
 from legion.services.dispatch import (
     DispatchError,
     Request,
@@ -512,6 +513,7 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
     assert waited.stdout.startswith(f"done: {ID}"), waited.output
     report = (output / "report.md").read_text(encoding="utf-8")
     assert "Write the report to `../out/report.md`" in report
+    assert report.startswith(build_member_pack("claude"))
     assert report.endswith("brief contents + attachment contents")
     assert (worktree / "result.txt").read_text(encoding="utf-8") == "attachment contents"
     git = shutil.which("git")
