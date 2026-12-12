@@ -78,7 +78,7 @@ def test_attention_names_missing_waits_and_uncollected_runs_in_order(tmp_path: P
         assert dispatch.attention_reason(found) == "Wait on runs z-first, a-second and collect run finished."
         assert journal.read_bytes() == original
     # A stopped helper can stay visible to the process scan for a moment on a loaded machine.
-    eventually(lambda: covered.pid not in psutil.pids(), f"stopped helper process {covered.pid} to leave the process list", timeout=10)
+    eventually(lambda: covered.pid not in psutil.pids(), f"stopped helper process {covered.pid} to leave the process list", timeout=PROCESS_TIMEOUT)
     assert dispatch.attention(home, repo, budget_seconds=TEST_BUDGET).wait == ("z-first", "a-second", "covered")
 
 
