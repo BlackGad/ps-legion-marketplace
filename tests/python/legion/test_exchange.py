@@ -20,12 +20,13 @@ from test_target_git import commit_result, git, stage
 from test_target_git import worktree as worktree_fixture
 
 from legion.core import _exchange_archive, _stop_event
+from legion.core._home import repository_notes_path
+from legion.core._pack import build_member_pack
 from legion.services.dispatch._target_git import capture
 from legion.core._launch_record import LAUNCH_ID
 from legion.services.repository import _repository as repository
 from legion.services.dispatch import (
     _attachments,
-    _runner,
     _exchange,
     _journal,
     collect,
@@ -406,51 +407,39 @@ def test_send_archive_renews_idle_and_allows_finish(tmp_path: Path, transfer: tu
     assert capsys.readouterr().err.startswith("Sending fixture input...\n")
 
 
-def no_account() -> Any:
-    return None
-
-
-class RecordingPlacement:
-    def __init__(self, location: str, received: Path) -> None:
-        self.location = location
-        self.received = received
-        self.names: list[str] = []
-
-    def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
-        with tarfile.open(fileobj=archive) as opened:
-            self.names = opened.getnames()
-        archive.seek(0)
-        self.received.mkdir()
-        _exchange_archive.unpack_input(self.received, archive, launch=True)
-
-    @property
-    def brief(self) -> str:
-        return (self.received / "brief.md").read_text(encoding="utf-8")
-
-
-def test_every_placement_stages_the_same_member_pack_without_host_paths(worktree: Path, tmp_path: Path) -> None:
+def test_staged_brief_starts_with_the_member_pack_and_no_owner_text(worktree: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
     notes = home / ".legion/configuration/notes.md"
     notes.parent.mkdir(parents=True)
     (home / ".legion/run").mkdir()
-    repository.setup(worktree, "private", None, None)
+    (worktree / "AGENTS.md").write_text("Team rules\n", encoding="utf-8")
+    git(worktree, "add", "AGENTS.md")
+    git(worktree, "commit", "-qm", "rules")
+    repository.setup(worktree, "shared", None, "AGENTS.md")
+    personal = repository_notes_path(home, worktree)
+    personal.parent.mkdir(parents=True)
+    personal.write_text("## Overrides\nPersonal override marker\n## For every agent\nPersonal habit marker\n", encoding="utf-8")
+    notes.write_text(f"## Overrides\nGlobal override marker in {home}\n## For every agent\nGlobal habit marker\n", encoding="utf-8")
     workflow = worktree / ".legion/configuration/workflow.md"
-    notes.write_text(f"## Overrides\nGlobal override in {home}\n## For every agent\nGlobal habit in /srv/data\n", encoding="utf-8")
-    workflow.write_text("## Overrides\nRepository override\n## For every agent\nRepository habit\n", encoding="utf-8")
+    workflow.write_text(workflow.read_text(encoding="utf-8") + "\n## Task\nWorkflow marker\n", encoding="utf-8")
+    git(worktree, "commit", "-aqm", "workflow")
     brief = worktree / ".legion/temp/task.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text("# The task\n", encoding="utf-8")
     request = {"repo": str(worktree), "worktree": str(worktree), "brief": str(brief), "mode": "build", "tool": "claude"}
     launch: _exchange.Launch = {"launch_id": "x", "args": [], "stdin": False, "commit": capture(worktree).commit, "ref": None, "fingerprint": []}
 
-    placements: list[Any] = [RecordingPlacement(name, tmp_path / name) for name in ("standard", "contained", "ssh")]
-    for placement in placements:
-        assert _runner._stage(home, request, launch, placement, lambda: False, no_account) is None
-    briefs = {placement.brief for placement in placements}
+    with _exchange.input_archive(home, request, launch) as archive:
+        with tarfile.open(fileobj=archive) as opened:
+            assert opened.getnames() == ["brief.md", "input.pack", "launch.json"]
+        archive.seek(0)
+        received = tmp_path / "received"
+        received.mkdir()
+        _exchange_archive.unpack_input(received, archive, launch=True)
+    text = (received / "brief.md").read_text(encoding="utf-8")
 
-    assert len(briefs) == 1
-    assert all(placement.names == ["brief.md", "input.pack", "launch.json"] for placement in placements)
-    (text,) = briefs
-    assert text.startswith("Legion context.")
+    assert text.startswith(build_member_pack("claude"))
     assert text.index("## Member report") < text.index("# The task")
-    assert all(item not in text for item in (str(home), home.as_posix(), str(worktree), worktree.as_posix(), "Global override", "Global habit", "Repository override", "Repository habit"))
+    markers = ("Personal override marker", "Personal habit marker", "Global override marker", "Global habit marker", "Workflow marker", "Team rules")
+    assert all(marker not in text for marker in markers)
+    assert all(path not in text for path in (str(home), home.as_posix(), str(worktree), worktree.as_posix()))

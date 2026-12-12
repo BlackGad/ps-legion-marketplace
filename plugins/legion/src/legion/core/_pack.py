@@ -15,7 +15,6 @@ from legion.core._home import (
     settings_path,
 )
 from legion.core._text import (
-    EVERY_AGENT_HEADING,
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
     markdown_headings,
@@ -75,11 +74,11 @@ def _read(path: Path, root: Path, label: str) -> _Source:
     return _Source(label, issue="unreadable")
 
 
-# Return the Overrides body (None when absent), every-agent body and all non-override text.
-def _note_parts(text: str) -> tuple[str | None, str, str]:
+# Return the Overrides body (None when absent) and all non-override text.
+def _note_parts(text: str) -> tuple[str | None, str]:
     lines = text.splitlines(keepends=True)
     headings = [(index, title if level == 2 else "") for index, (level, title) in markdown_headings(outside_fences(lines)).items() if level <= 2]
-    overrides, every_agent, notes = [], [], []
+    overrides, notes = [], []
     start = headings[0][0] if headings else len(lines)
     notes.extend(lines[:start])
     for (start, heading), (end, _) in pairwise([*headings, (len(lines), "")]):
@@ -87,9 +86,7 @@ def _note_parts(text: str) -> tuple[str | None, str, str]:
             overrides.append("".join(lines[start + 1 : end]))
         else:
             notes.extend(lines[start:end])
-            if heading == EVERY_AGENT_HEADING:
-                every_agent.extend(lines[start + 1 : end])
-    return "".join(overrides) if overrides else None, "".join(every_agent), "".join(notes)
+    return "".join(overrides) if overrides else None, "".join(notes)
 
 
 def _relative_reference(value: str) -> bool:
@@ -161,10 +158,10 @@ def build_pack(
     workflow = _read(repo / ".legion/configuration/workflow.md", repo, "workflow.md")
     global_notes = _read(settings_path(home).with_name("notes.md"), home, "global notes.md")
     personal = workflow if mode == "Private" else _read(repository_notes_path(home, repo), home, "repository notes.md")
-    repo_overrides, _, repo_notes = _note_parts(personal.text)
-    global_overrides, _, global_rest = _note_parts(global_notes.text)
+    repo_overrides, repo_notes = _note_parts(personal.text)
+    global_overrides, global_rest = _note_parts(global_notes.text)
     repo_overrides, global_overrides = repo_overrides or "", global_overrides or ""
-    team_overrides, _, team_rules = _note_parts(workflow.text) if mode == "Shared" else (None, "", "")
+    team_overrides, team_rules = _note_parts(workflow.text) if mode == "Shared" else (None, "")
 
     sections = [_HEADER]
     if changed:

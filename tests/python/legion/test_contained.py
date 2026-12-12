@@ -35,6 +35,7 @@ from test_lifecycle import lifecycle as lifecycle_fixture
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL, INPUT_LAUNCH, INPUT_PACK
+from legion.core._pack import build_member_pack
 from legion.core._run import hidden_creation_flags
 from legion.core._plugin import PLUGIN_ROOT
 from legion.services.accounts._launch import run_account_result
@@ -964,6 +965,7 @@ def test_contained_dispatch_checks_the_container_before_running_the_guest(dispat
     assert "guest fallback" in (dispatch.temp / "boxed.md.stdout.md").read_text(encoding="utf-8")
     assert f"session: {SESSION}" in result.stdout
     assert member["stdin"] == member["brief"]
+    assert member["brief"].startswith(build_member_pack("claude"))
     assert member["brief"].endswith(BRIEF_TEXT)
     assert str(dispatch.worktree) not in " ".join(member["argv"])
     assert dispatch.start("boxed", account="claude-g")["skip"]
