@@ -229,7 +229,10 @@ def test_worker_state_requires_a_live_supervisor_before_the_first_beat(worker: t
         discarded = remote(home, "discard", identity, TOKEN)
         process.kill()
         supervisor.wait(timeout=5)
+    # Release Popen's handle so Windows can retire the process ID.
+    del supervisor
     assert (discarded.exit_code, discarded.stdout.strip()) == (2, "the member is still running; stop it first")
+    eventually(lambda: not process.is_running())
     assert remote(home, "state", identity, TOKEN).stdout.strip() == "unknown"
     assert remote(home, "stop", identity, TOKEN).stdout.strip() == "unknown"
     assert remote(home, "result", identity, TOKEN).exit_code == 2
