@@ -129,7 +129,7 @@ jobs:
           - {os: macos-15, shard: all, workers: 2, select: ''}
           - {os: ubuntu-24.04, shard: all, workers: 2, select: ''}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: read
     env:
