@@ -22,6 +22,12 @@ from legion.core._text import (
     outside_fences,
 )
 
+_MEMBER_HEADER = (
+    "Legion context. Sections are in precedence order: when two disagree, the earlier one wins.\n"
+    "Fixed boundaries no override can lift: no secrets in files or output; credentials and other accounts stay off-limits; "
+    "owner-only approvals stay with the owner; a member never starts agents or messages the owner.\n"
+    "The owner's own words in this conversation beat everything below. If still unclear, ask the overseer."
+)
 _HEADER = (
     "Legion context. Sections are in precedence order: when two disagree, the earlier one wins.\n"
     "Fixed boundaries no override can lift: no secrets in files or output; credentials and other accounts stay off-limits; "
@@ -38,6 +44,7 @@ _ROLE_DEFAULTS = {
     "member": "Work within the assigned task and checkout. Follow the repository checks and report the result to the overseer.",
 }
 _LIMIT_BYTES = 48 * 1024
+_LOCAL_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[^\s\\]|(?<![\w.~])/(?:home|Users)/")
 _SHARED_OVERRIDES = "The shared workflow has an Overrides section. Legion ignores this section. Move personal rules to your notes."
 
 
@@ -86,6 +93,13 @@ def _note_parts(text: str) -> tuple[str | None, str, str]:
             if heading == EVERY_AGENT_HEADING:
                 every_agent.extend(lines[start + 1 : end])
     return "".join(overrides) if overrides else None, "".join(every_agent), "".join(notes)
+
+
+# A line that names a local path stays on the host. Return the other lines and how many were left out.
+def _without_local_paths(text: str, home: Path) -> tuple[str, int]:
+    own_home = (str(home), home.as_posix())
+    kept = [line for line in text.splitlines(keepends=True) if not (_LOCAL_PATH.search(line) or any(path in line for path in own_home))]
+    return "".join(kept), len(text.splitlines()) - len(kept)
 
 
 def _relative_reference(value: str) -> bool:
@@ -151,12 +165,12 @@ def build_pack(
     workflow = _read(repo / ".legion/configuration/workflow.md", repo, "workflow.md")
     global_notes = _read(settings_path(home).with_name("notes.md"), home, "global notes.md")
     personal = workflow if mode == "Private" else _read(repository_notes_path(home, repo), home, "repository notes.md")
-    repo_overrides, repo_every_agent, repo_notes = _note_parts(personal.text)
+    repo_overrides, _, repo_notes = _note_parts(personal.text)
     global_overrides, global_every_agent, global_rest = _note_parts(global_notes.text)
     repo_overrides, global_overrides = repo_overrides or "", global_overrides or ""
     team_overrides, _, team_rules = _note_parts(workflow.text) if mode == "Shared" else (None, "", "")
 
-    sections = [_HEADER]
+    sections = [_MEMBER_HEADER if role == "member" else _HEADER]
     if changed and role == "overseer":
         sections.append(
             _section(
@@ -165,16 +179,26 @@ def build_pack(
                 "If it changes work in progress, tell the owner in one line what changes and continue under the new text.",
             )
         )
+    member = role == "member"
+    left_out = 0
+    if member:
+        # A member gets only the owner's global Overrides and "For every agent" notes, without lines that name local paths.
+        global_overrides, left_out = _without_local_paths(global_overrides, home)
+        global_every_agent, more = _without_local_paths(global_every_agent, home)
+        left_out += more
+        repo_overrides = ""
     sections.extend(
         [
             _section(OVERRIDES_HEADING, personal.display(repo_overrides) if repo_overrides.strip() else "", global_notes.display(global_overrides) if global_overrides.strip() else ""),
             _section("Safety defaults", f"{_SAFETY} {_ROLE_DEFAULTS[role]}"),
         ]
     )
-    if role == "member":
-        repo_notes, global_rest = repo_every_agent, global_every_agent
-    notes_heading = "Owner notes" if role == "overseer" else EVERY_AGENT_HEADING
-    sections.append(_section(notes_heading, personal.display(repo_notes), global_notes.display(global_rest)))
+    if member:
+        omitted = f"{left_out} line(s) were left out because they name local paths." if left_out else ""
+        sections.append(_section(EVERY_AGENT_HEADING, global_notes.display(global_every_agent), omitted))
+        repo_notes, global_rest = "", global_every_agent
+    else:
+        sections.append(_section("Owner notes", personal.display(repo_notes), global_notes.display(global_rest)))
 
     owner_parts = [(personal.label, repo_overrides + repo_notes), (global_notes.label, global_overrides + global_rest)]
     fingerprint_parts = [
@@ -193,14 +217,15 @@ def build_pack(
         if not profile.issue:
             fingerprint_parts.append((profile.label, profile.text))
 
-    sections.append(
-        _section(
-            "Repository rules",
-            _SHARED_OVERRIDES if team_overrides is not None else "",
-            workflow.display(team_rules) if mode == "Shared" else "",
-            _rules_reference(team_rules if mode == "Shared" else workflow.text),
+    if not member:
+        sections.append(
+            _section(
+                "Repository rules",
+                _SHARED_OVERRIDES if team_overrides is not None else "",
+                workflow.display(team_rules) if mode == "Shared" else "",
+                _rules_reference(team_rules if mode == "Shared" else workflow.text),
+            )
         )
-    )
     if role == "overseer":
         handoff = _read(repo / ".legion/state/handoff.md", repo, "handoff.md")
         candidates = home / ".legion/knowledge-candidates.md"

@@ -66,9 +66,8 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
     assert all(word in boundary for word in ("secrets", "credentials", "owner-only approvals", "member never starts agents or messages the owner"))
 
 
-@pytest.mark.parametrize("role", ["overseer", "member"])
 @pytest.mark.parametrize("override_body", ["", "Team override\n- Rules file: `ignored.md`\n### Nested\nNested override\n"])
-def test_shared_workflow_overrides_are_ignored_and_reported(sources: tuple[Path, Path, Path, Path, Path], role: str, override_body: str) -> None:
+def test_shared_workflow_overrides_are_ignored_and_reported(sources: tuple[Path, Path, Path, Path, Path], override_body: str) -> None:
     home, repo, notes, workflow, _ = sources
     personal = repository_notes_path(home, repo)
     personal.parent.mkdir(parents=True)
@@ -76,7 +75,7 @@ def test_shared_workflow_overrides_are_ignored_and_reported(sources: tuple[Path,
     notes.write_text("## Overrides\nGlobal override\n## For every agent\nGlobal rule\n## Preferences\nGlobal only\n", encoding="utf-8")
     workflow.write_text(f"## Repository choices\nTeam choice\n## Overrides ##\n{override_body}## Task\nTeam rule\n- Rules file: `AGENTS.md`\n", encoding="utf-8")
 
-    pack = build_pack(home, repo, mode="Shared", role=role, tool="claude", guardian="example")
+    pack = build_pack(home, repo, mode="Shared", role="overseer", tool="claude", guardian="example")
 
     warning = "The shared workflow has an Overrides section. Legion ignores this section. Move personal rules to your notes."
     ordered = [
@@ -95,12 +94,11 @@ def test_shared_workflow_overrides_are_ignored_and_reported(sources: tuple[Path,
     assert positions == sorted(positions)
     assert pack.text.count(warning) == 1
     assert all(line not in pack.text for line in ("Team override", "Nested override", "ignored.md"))
-    assert ("Personal only" in pack.text) == (role == "overseer")
-    assert ("Global only" in pack.text) == (role == "overseer")
+    assert "Personal only" in pack.text
+    assert "Global only" in pack.text
 
 
-@pytest.mark.parametrize("role", ["overseer", "member"])
-def test_repository_personal_notes_win_regardless_of_dates(sources: tuple[Path, Path, Path, Path, Path], role: str) -> None:
+def test_repository_personal_notes_win_regardless_of_dates(sources: tuple[Path, Path, Path, Path, Path]) -> None:
     home, repo, notes, workflow, _ = sources
     repo_override = "2025-01-01 — Take the train"
     global_override = "2026-01-01 — Take the bus"
@@ -109,7 +107,7 @@ def test_repository_personal_notes_win_regardless_of_dates(sources: tuple[Path, 
     workflow.write_text(f"## Overrides\n- {repo_override}\n## For every agent\n- {repo_preference}\n", encoding="utf-8")
     notes.write_text(f"## Overrides\n- {global_override}\n## For every agent\n- {global_preference}\n", encoding="utf-8")
 
-    pack = build_pack(home, repo, mode="Private", role=role, tool="codex")
+    pack = build_pack(home, repo, mode="Private", role="overseer", tool="codex")
 
     header = pack.text.split("\n\n", 1)[0]
     instruction = "Repository personal notes and Overrides take precedence over their global counterparts regardless of date."
@@ -120,21 +118,58 @@ def test_repository_personal_notes_win_regardless_of_dates(sources: tuple[Path, 
     assert positions == sorted(positions)
 
 
-def test_member_only_gets_selected_private_sections(sources: tuple[Path, Path, Path, Path, Path]) -> None:
+@pytest.mark.parametrize("mode", ["Private", "Shared"])
+def test_member_gets_only_global_overrides_and_every_agent_notes(sources: tuple[Path, Path, Path, Path, Path], mode: str) -> None:
     home, repo, notes, workflow, profile = sources
-    notes.write_text("## For every agent\nGlobal rule\n### Detail\nNested rule\n## Accounts\nHost settings\n", encoding="utf-8")
-    workflow.write_text(
-        "## Task\nOverseer workflow\n```markdown\n## Overrides\nExample override\n```\n## Overrides\nPrivate override\n## For every agent\nPrivate rule\n## Repository choices\nOverseer choice\n",
-        encoding="utf-8",
-    )
+    notes.write_text("## Overrides\nGlobal override\n## For every agent\nGlobal rule\n### Detail\nNested rule\n## Accounts\nHost settings\n", encoding="utf-8")
+    personal = workflow
+    if mode == "Shared":
+        personal = repository_notes_path(home, repo)
+        personal.parent.mkdir(parents=True)
+    personal.write_text("## Overrides\nRepo override\n## For every agent\nRepo rule\n## Repository choices\nRepo choice\n", encoding="utf-8")
+    if mode == "Shared":
+        workflow.write_text("## Task\nTeam rule\n- Rules file: `AGENTS.md`\n", encoding="utf-8")
     profile.write_text("Private profile", encoding="utf-8")
 
-    pack = build_pack(home, repo, mode="Private", role="member", tool="copilot", guardian="example", session="Host state", knowledge="Host knowledge")
+    pack = build_pack(home, repo, mode=mode, role="member", tool="copilot", guardian="example", session="Host state", knowledge="Host knowledge")
 
-    assert all(line in pack.text for line in ("Private override", "Private rule", "Global rule", "Nested rule"))
-    assert all(
-        line not in pack.text for line in ("Example override", "Overseer workflow", "Overseer choice", "Host settings", "Private profile", "Host state", "Host knowledge", "## State", str(home))
+    assert all(line in pack.text for line in ("Global override", "Global rule", "Nested rule"))
+    unwanted = (
+        "Repo override",
+        "Repo rule",
+        "Repo choice",
+        "Team rule",
+        "AGENTS.md",
+        "Host settings",
+        "Private profile",
+        "Host state",
+        "Host knowledge",
+        "## State",
+        "## Repository rules",
+        "## Owner notes",
+        str(home),
     )
+    assert all(line not in pack.text for line in unwanted)
+    assert "Repository personal notes" not in pack.text
+
+
+@pytest.mark.parametrize("home_spelling", ["{home}/notes", "{home_posix}/notes"])
+def test_member_pack_leaves_out_lines_that_name_local_paths(sources: tuple[Path, Path, Path, Path, Path], home_spelling: str) -> None:
+    home, repo, notes, _, _ = sources
+    own = home_spelling.format(home=home, home_posix=home.as_posix())
+    notes.write_text(
+        "## Overrides\n- Keep C:\\Users\\me\\secret out\n- Plain override\n"
+        "## For every agent\n"
+        "- Share \\\\server\\share\\docs\n- Open /home/me/project\n- Read /Users/me/project\n"
+        f"- Use {own}\n- See https://example.com/docs and src/app.py\n- Plain rule\n",
+        encoding="utf-8",
+    )
+
+    pack = build_pack(home, repo, mode="Private", role="member", tool="codex")
+
+    assert all(line in pack.text for line in ("Plain override", "Plain rule", "https://example.com/docs"))
+    assert all(line not in pack.text for line in ("secret out", "server", "/home/me", "/Users/me", own, str(home)))
+    assert pack.text.count("5 line(s) were left out because they name local paths.") == 1
 
 
 def test_pack_labels_absent_non_regular_and_invalid_utf8_sources(sources: tuple[Path, Path, Path, Path, Path]) -> None:
