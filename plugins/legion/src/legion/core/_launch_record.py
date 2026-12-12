@@ -11,6 +11,7 @@ from legion.core._lease_record import Lease
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
 PAIRING = "LEGION_PAIRING"
+PAIRING_KIND = "LEGION_PAIRING_KIND"
 
 
 @dataclass(frozen=True)

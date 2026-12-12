@@ -228,9 +228,11 @@ def test_duplicate_tool_id_takes_precedence_over_a_skill_error(generator: Module
     [
         ("schemaVersion", 2, "schemaVersion"),
         ("id", "wrong", "does not match"),
-        ("launch", {"unknown": []}, "unknown channel tool 'unknown'"),
+        ("launch", {"claude": [], "unknown": []}, "unknown channel tool 'unknown'"),
         ("launch", {"claude": [1]}, "launch"),
         ("launch", {"claude": "not an array"}, "launch"),
+        ("launch", {"codex": []}, "pairing requires Claude launch arguments and state"),
+        ("pairing", {"label": "Telegram", "steps": []}, "pairing.steps"),
         ("extra", 1, "extra"),
     ],
 )

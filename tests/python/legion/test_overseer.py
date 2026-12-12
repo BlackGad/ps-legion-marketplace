@@ -214,7 +214,7 @@ def test_tab_admission_refuses_when_the_row_changed_after_build(
     repo = unassigned_repo
     _home.guardian_profile(home, "fixture").unlink()
     (_home.guardian_profile(home, "fixture").parent).rmdir()
-    scripted_input(monkeypatch, "fixture\nFixture\nPlain\n")
+    scripted_input(monkeypatch, "Fixture\nPlain\n")
     token = home / ".legion/channels/telegram/main/.env"
     token.parent.mkdir(parents=True)
     token.touch()
@@ -443,7 +443,7 @@ def test_fast_start_assigns_or_creates_then_launches_without_questions(
         assert git
         subprocess.run([git, "config", "user.name", "Fixture"], check=True)
         subprocess.run([git, "config", "user.email", "fixture@example.invalid"], check=True)
-    scripted_input(monkeypatch, "2\nsentinel\nSentinel\nKeep it short.\ny\n" if create else "1\n")
+    scripted_input(monkeypatch, "2\nSentinel\nKeep it short.\ny\n" if create else "1\n")
 
     assert run(words) == 0
     first = capfd.readouterr().out
@@ -453,6 +453,8 @@ def test_fast_start_assigns_or_creates_then_launches_without_questions(
     guardian = "sentinel" if create else "fixture"
     assert (repo / ".legion/guardian").read_bytes() == f"{guardian}\n".encode()
     if create:
+        assert "Guardian id: sentinel" in first
+        assert "Guardian id [" not in first
         assert (repo / ".legion/configuration/project.json").is_file()
         profile = home / ".legion/guardians/sentinel/profile.md"
         assert profile.read_text(encoding="utf-8") == "# Sentinel\n\n## Persona and tone\nKeep it short.\n"
@@ -485,9 +487,9 @@ def test_guardian_menu_retries_with_a_number_hint(unassigned_repo: Path, home: P
 @pytest.mark.parametrize(
     ("answers", "question", "code"),
     [
-        ("sentinel\nSentinel\n", "Persona and tone", 1),
-        ("sentinel\nSentinel\nKeep it short.\n1\n", "Which account leads?", 1),
-        ("sentinel\nSentinel\nKeep it short.\n1\n3\nn\n", "Set it up (private)?", 0),
+        ("Sentinel\n", "Persona and tone", 1),
+        ("Sentinel\nKeep it short.\n1\n", "Which account leads?", 1),
+        ("Sentinel\nKeep it short.\n1\n3\nn\n", "Set it up (private)?", 0),
     ],
 )
 def test_declining_fast_start_leaves_an_unprepared_repo_untouched(
@@ -508,7 +510,7 @@ def test_declining_fast_start_leaves_an_unprepared_repo_untouched(
 
     assert run(["--home", str(home)]) == code
     output = capsys.readouterr().out
-    assert output.startswith("Guardian id:")
+    assert output.startswith("Guardian name:")
     assert "Create a new Guardian" not in output
     assert question in output
     assert not (repo / ".legion").exists()
@@ -518,33 +520,38 @@ def test_declining_fast_start_leaves_an_unprepared_repo_untouched(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("blank", ["", "   "])
 @pytest.mark.parametrize(
-    ("answers", "error"),
+    ("answers", "name", "guardian", "feedback"),
     [
-        ("2\nsentinel\n{blank}\nKeep it short.\n", "Display name cannot be blank"),
-        ("2\nsentinel\nSentinel\n{blank}\n", "Persona and tone cannot be blank"),
+        ("\n   \n North!  Star 42 \n \n", "North!  Star 42", "north-star-42", ("Guardian name cannot be blank",)),
+        ("Fixture\n\nBad id\nfixture-two\n\n", "Fixture", "fixture-two", ("Guardian id [fixture]", "fixture already exists", "must match")),
+        ("!!!\n\nsentinel\n\n", "!!!", "sentinel", ("The name did not give a valid Guardian id", "must match")),
     ],
 )
-def test_fast_start_refuses_blank_profile_answers(
+def test_fast_start_derives_guardian_id_and_retries_name_or_id(
     unassigned_repo: Path,
     home: Path,
+    recording_account: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     answers: str,
-    error: str,
-    blank: str,
+    name: str,
+    guardian: str,
+    feedback: tuple[str, ...],
 ) -> None:
     monkeypatch.chdir(unassigned_repo)
-    scripted_input(monkeypatch, answers.format(blank=blank))
+    scripted_input(monkeypatch, f"2\n{answers}1\n")
 
-    assert run(["--home", str(home)]) == 1
+    assert run(["--home", str(home), "--no-channel"]) == 0
     output = capsys.readouterr()
-    assert output.err.splitlines() == [error]
-    assert "Which account leads?" not in output.out
-    assert not (unassigned_repo / ".legion/guardian").exists()
-    assert sorted(path.name for path in (home / ".legion/guardians").iterdir()) == ["fixture"]
-    assert not history(home).exists()
+    assert output.err == ""
+    for line in feedback:
+        assert line in output.out
+    assert f"Guardian id: {guardian}" in output.out
+    assert "Persona and tone (optional, you can change it later in conversation)" in output.out
+    assert (unassigned_repo / ".legion/guardian").read_text(encoding="utf-8") == f"{guardian}\n"
+    assert (home / ".legion/guardians" / guardian / "profile.md").read_text(encoding="utf-8") == f"# {name}\n"
+    assert recording_account.is_file()
 
 
 @pytest.mark.integration

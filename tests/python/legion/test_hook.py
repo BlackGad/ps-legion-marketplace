@@ -52,7 +52,7 @@ def write_lease(repo: Path, **fields: object) -> Path:
 
 
 def run_hook(*args: str, stdin: str = "", cwd: Path, **environment: str) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "LEGION_ROLE": "", "LEGION_TASK": "", "LEGION_HOME": "", "LEGION_PAIRING": "", **environment}
+    env = {**os.environ, "LEGION_ROLE": "", "LEGION_TASK": "", "LEGION_HOME": "", "LEGION_PAIRING": "", "LEGION_PAIRING_KIND": "", **environment}
     return subprocess.run([sys.executable, str(HOOK), *args], input=stdin, capture_output=True, text=True, cwd=cwd, env=env, check=False)
 
 
@@ -523,8 +523,9 @@ def test_pairing_session_names_the_channel_and_other_launches_never_see_legion_p
     home = tmp_path / "home"
     launch_id = register_launch(home, repo=repo, guardian="admitted")
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
-    expected = "Pairing channel bot: run /telegram:access, then send the bot a message. Use legion-telegram to save the verified chat."
-    assert expected in run_hook(cwd=repo, **env, LEGION_PAIRING="bot").stdout.splitlines()
+    expected = "Pairing channel bot. Use legion-fixture-renamed to finish pairing."
+    assert expected in run_hook(cwd=repo, **env, LEGION_PAIRING="bot", LEGION_PAIRING_KIND="fixture-renamed").stdout.splitlines()
     assert "Pairing channel" not in run_hook(cwd=repo, **env).stdout
-    assert "Pairing channel" not in run_hook(cwd=repo, **env, LEGION_PAIRING="bot\ninvalid").stdout
-    assert "Pairing channel" not in run_hook(cwd=repo, LEGION_HOME=str(home), LEGION_PAIRING="bot").stdout
+    assert "Pairing channel" not in run_hook(cwd=repo, **env, LEGION_PAIRING="bot\ninvalid", LEGION_PAIRING_KIND="fixture-renamed").stdout
+    assert "Pairing channel" not in run_hook(cwd=repo, **env, LEGION_PAIRING="bot", LEGION_PAIRING_KIND="fixture\ninvalid").stdout
+    assert "Pairing channel" not in run_hook(cwd=repo, LEGION_HOME=str(home), LEGION_PAIRING="bot", LEGION_PAIRING_KIND="fixture-renamed").stdout

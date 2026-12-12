@@ -30,11 +30,15 @@ class ChannelError(Exception):
     pass
 
 
+def descriptors() -> list[ChannelDescriptor]:
+    return load_descriptors(ChannelDescriptor, "channel.json")
+
+
 def _descriptor(kind: str) -> ChannelDescriptor:
-    matches = [descriptor for descriptor in load_descriptors(ChannelDescriptor, "channel.json") if descriptor.id == kind]
-    if not matches:
-        raise ChannelError(f"unknown channel kind '{kind}'")
-    return matches[0]
+    for descriptor in descriptors():
+        if descriptor.id == kind:
+            return descriptor
+    raise ChannelError(f"unknown channel kind '{kind}'")
 
 
 def require_agent(settings: PersonalisationSettings, account: str) -> Agent:

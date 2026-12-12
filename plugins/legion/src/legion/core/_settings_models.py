@@ -360,6 +360,11 @@ def _receiver_filename(name: str) -> str:
 ReceiverFilename = Annotated[str, Field(pattern=r"^[^/\\:\x00-\x1f]+$"), AfterValidator(_receiver_filename)]
 
 
+class ChannelPairing(SettingsModel):
+    label: Text
+    steps: list[Text] = Field(min_length=1)
+
+
 class ChannelDescriptor(SettingsModel):
     schema_version: SchemaVersion
     id: Name
@@ -367,6 +372,13 @@ class ChannelDescriptor(SettingsModel):
     state: Optional[dict[str, ChannelState]] = None
     ready: Optional[ChannelReady] = None
     receiver_pid_files: Optional[dict[str, ReceiverFilename]] = None
+    pairing: Optional[ChannelPairing] = None
+
+    @model_validator(mode="after")
+    def _pairing_state_required(self) -> "ChannelDescriptor":
+        if self.pairing is not None and ("claude" not in self.launch or "claude" not in (self.state or {})):
+            raise ValueError("pairing requires Claude launch arguments and state")
+        return self
 
 
 # Tool descriptor patterns use look-ahead, which needs Python's regular expressions.
