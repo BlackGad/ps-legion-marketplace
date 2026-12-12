@@ -682,8 +682,20 @@ def _check_pairing_account(settings: PersonalisationSettings, account: str | Non
         raise OverseerError("pairing requires a Claude subscription account")
 
 
+def _guardian_name(home: Path, guardian: str) -> str:
+    try:
+        profile = _home.guardian_profile(home, guardian)
+        if profile.is_file():
+            for line in profile.read_text(encoding="utf-8").splitlines():
+                if line.startswith("# ") and (name := line[2:].strip()):
+                    return name
+    except (OSError, ValueError):
+        pass
+    return guardian
+
+
 def _pairing_channels(settings: PersonalisationSettings, kind: str, state: ChannelState, home: Path) -> dict[str, str | None]:
-    channels: dict[str, str | None] = {row.id: row.guardian for row in settings.channels if row.kind == kind}
+    channels: dict[str, str | None] = {row.id: _guardian_name(home, row.guardian) for row in settings.channels if row.kind == kind}
     bound = {row.id for row in settings.channels}
     folder = _home.channel_folder(state.folder, "", home)
     if _home.owner_path_safe(folder, home) and folder.is_dir():
@@ -700,22 +712,23 @@ def _ask_pairing(settings: PersonalisationSettings, home: Path, guardian: str, k
     choice = click.prompt("How do you want to connect?", type=click.IntRange(1, len(kinds) + 1))
     if choice == 1:
         return None
-    kind, label = kinds[choice - 2]
+    kind, _ = kinds[choice - 2]
     _, state = _pairing_descriptor(kind)
     channels = _pairing_channels(settings, kind, state, home)
     existing = sorted(channels)
     for number, channel in enumerate(existing, 1):
         owner = channels[channel]
-        click.echo(f"{number}) {channel} ({f'Guardian {owner}' if owner else 'no Guardian'})")
+        entry = f"{channel} (occupied by {owner})" if owner is not None else channel
+        click.echo(f"{number}) {entry}")
     create = len(existing) + 1
-    click.echo(f"{create}) Create a new {label} channel")
+    click.echo(f"{create}) Create a new channel")
     while True:
-        choice = click.prompt(f"Which {label} channel?", type=click.IntRange(1, create))
+        choice = click.prompt("Which channel?", type=click.IntRange(1, create))
         if choice == create:
             break
         pair = existing[choice - 1]
         if (owner := channels[pair]) is not None:
-            click.echo(f"channel '{pair}' belongs to Guardian {owner}.")
+            click.echo(f"{pair} is occupied by {owner}.")
             continue
         try:
             _pairing_state(settings, pair, kind, home, guardian)

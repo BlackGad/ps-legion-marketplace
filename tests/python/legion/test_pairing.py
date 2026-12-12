@@ -211,9 +211,10 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     assert run(["--home", str(home)]) == 0
     folder = (home / FOLDER).with_name("second-telegram")
     output = capsys.readouterr().out
+    assert "2) Pair a Telegram channel" in output.splitlines()
     assert output.count("How do you want to connect?") == 2
-    assert output.count("Which Telegram channel?") == 2
-    assert "1) Create a new Telegram channel" in output
+    assert output.count("Which channel?") == 2
+    assert "1) Create a new channel\n" in output
     assert output.count("Channel id [second-telegram]") == 2
     assert "id 'Bad id' must match" in output
     assert "Answer yes or no." in output
@@ -239,6 +240,7 @@ def test_fast_start_lists_channel_owners_and_pairs_the_free_folder(
 ) -> None:
     home, repo, record = session
     assert run(added(home)) == 0
+    (home / PROFILE).write_text("# First Guardian\n", encoding="utf-8")
     free = (home / FOLDER).with_name("free")
     free.mkdir(parents=True)
     (free / ".env").write_text("TELEGRAM_BOT_TOKEN=fixture-secret\n", encoding="utf-8")
@@ -248,11 +250,11 @@ def test_fast_start_lists_channel_owners_and_pairs_the_free_folder(
     # The create entry rejects both a binding and a prepared folder with the same ID.
     assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
-    assert "1) bot (Guardian first)" in output
-    assert "2) free (no Guardian)" in output
-    assert "3) Create a new Telegram channel" in output
-    assert ".none (no Guardian)" not in output
-    assert "channel 'bot' belongs to Guardian first" in output
+    assert "1) bot (occupied by First Guardian)\n" in output
+    assert "2) free" in output.splitlines()
+    assert "3) Create a new channel" in output.splitlines()
+    assert ".none" not in output
+    assert "bot is occupied by First Guardian.\nWhich channel?" in output
     assert "channel bot already exists" in output
     assert "channel free already exists" in output
     assert free.with_name("free-new").is_dir()
@@ -260,10 +262,12 @@ def test_fast_start_lists_channel_owners_and_pairs_the_free_folder(
 
     # A different repository can reuse the unbound folder in an actual pairing session.
     repo = make_repo(repo.with_name("other"))
+    (home / PROFILE).write_text("## Persona and tone\n\nUse short replies.\n", encoding="utf-8")
     input_text(monkeypatch, "3\nThird\n\n2\n1\n2\ny\n")
     assert run(["--home", str(home), "--repo", str(repo), "--account", "claude-a"]) == 0
     output = capsys.readouterr().out
-    assert "channel 'bot' belongs to Guardian first" in output
+    assert "1) bot (occupied by first)\n" in output
+    assert "bot is occupied by first.\nWhich channel?" in output
     assert "fixture-secret" not in output
     child = json.loads(record.read_bytes())
     assert child["environment"]["TELEGRAM_STATE_DIR"] == str(free)
@@ -292,9 +296,9 @@ def test_fast_start_uses_pairing_kind_and_steps_from_a_second_descriptor(
     assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
     assert "1) Console only" in output
-    assert "2) Fixture Chat" in output
-    assert "3) Telegram" in output
-    assert "Create a new Fixture Chat channel" in output
+    assert "2) Pair a Fixture Chat channel" in output.splitlines()
+    assert "3) Pair a Telegram channel" in output.splitlines()
+    assert "1) Create a new channel\n" in output
     assert "Fixture Chat setup starts here." in output
     assert "Channel id [second-fixture-chat]" in output
     folder = home / ".legion/channels/fixture-chat/second-fixture-chat"
@@ -581,7 +585,7 @@ def test_fast_start_offers_console_only_or_the_same_pairing_entry(
     assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
     assert "1) Console only" in output
-    assert "2) Telegram" in output
+    assert "2) Pair a Telegram channel" in output.splitlines()
     assert not (home / FOLDER).exists()
     child = json.loads(record.read_bytes())
     assert child["receipt"]["channel"] == ""
@@ -609,7 +613,7 @@ def test_fast_start_console_choice_keeps_the_owned_channel(
     assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
     assert "1) Console only" in output
-    assert "2) Fixture Chat" in output
+    assert "2) Pair a Fixture Chat channel" in output.splitlines()
     assert "starting overseer: claude-a, channel bot" in output
     child = json.loads(record.read_bytes())
     assert child["receipt"]["channel"] == "bot"

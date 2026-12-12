@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "telegram",
   "pairing": {
-    "label": "Telegram",
+    "label": "Pair a Telegram channel",
     "steps": [
       "Create a bot with BotFather using /newbot if you do not already have one for this channel.",
       "Save the token privately in {token_path} as TELEGRAM_BOT_TOKEN=<token from BotFather> (unquoted).",
