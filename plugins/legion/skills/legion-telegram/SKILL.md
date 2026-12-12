@@ -15,13 +15,13 @@ Choose supported accounts. Check what is already ready. Preview missing work and
 
 Guide the owner through [connection](references/connect.md). The owner enters the token and approves access privately. Never request or inspect credentials.
 
-Each Guardian can own one Telegram channel. Before the owner closes the Guardian's session, explain the sequence in plain words using the launcher steps in the channel descriptor and the pairing command in the connection reference. In the pairing session, save the verified destination from the owner's incoming message and set the menu. Ask the owner to close the pairing session and launch again with the verified channel connected. [Telegram channel descriptor](channel.json)
+Each Guardian can own one Telegram channel. Before the owner closes the Guardian's session, explain the sequence in plain words using the launcher steps and the pairing command in the connection reference. In the pairing session, ask the owner to message the bot and approve access. Legion finishes pairing at turn end and tells the owner when to relaunch. [Telegram channel descriptor](channel.json)
 
 Launch details are in [bot folder](references/bot-folder.md). Foundry sessions are console-only.
 
-Once a destination is connected, when the owner asks, and when a new chat is allowed, set the bot's command menu and tell the owner the one result line. The plugin answers `/start`, `/help` and `/status` itself.
+Legion checks the bot's command menu when a Guardian starts with Telegram connected. The plugin answers `/start`, `/help` and `/status` itself.
 
-Check the tool’s readiness and verify the destination before saving it for the Guardian. Keep unfinished work in the notes. Do not claim a failed connection is ready.
+Check the tool’s readiness before guiding the owner through pairing. Keep unfinished work in the notes. Do not claim a failed connection is ready.
 
 Agree on a short test. Send the text and bundled image using [sending](references/send.md). Ask the owner to confirm both arrived.
 

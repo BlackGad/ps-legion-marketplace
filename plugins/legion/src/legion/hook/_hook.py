@@ -101,7 +101,10 @@ def guardian_note(repo: Path, configured_home: str | None, launch_id: str, pairi
                 if launch.channel:
                     channel = f"Connected channel: {launch.channel}."
                 elif launch.lease.tool == "claude" and all(re.fullmatch(r"[a-z][a-z0-9-]*", value) for value in (pairing, pairing_kind)):
-                    channel = f"Pairing channel {pairing}. Use legion-{pairing_kind} to finish pairing."
+                    if pairing_kind == "telegram":
+                        channel = f"Pairing channel {pairing}. Ask the owner to message the bot and approve access with /telegram:access."
+                    else:
+                        channel = f"Pairing channel {pairing}. Use legion-{pairing_kind} to finish pairing."
                 else:
                     channel = "Console only: no channel connected."
                 return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
