@@ -88,6 +88,23 @@ def _note_parts(text: str) -> tuple[str | None, str, str]:
     return "".join(overrides) if overrides else None, "".join(every_agent), "".join(notes)
 
 
+def _personal_parts(layer: str, overrides: str | None, notes: str) -> dict[str, str]:
+    return {f"{layer} overrides": overrides or "", f"{layer} notes": notes}
+
+
+def _fingerprints(parts: dict[str, str]) -> dict[str, str]:
+    return {label: sha256(text.encode("utf-8")).hexdigest()[:12] for label, text in parts.items() if text}
+
+
+def memory_fingerprints(scope: Literal["global", "repo", "team"], data: bytes) -> dict[str, str]:
+    # Match the pack reader's BOM and newline handling using the bytes supplied to the save.
+    text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    if scope == "team":
+        return _fingerprints({"workflow.md": text})
+    overrides, _, notes = _note_parts(text)
+    return _fingerprints(_personal_parts("global" if scope == "global" else "repository", overrides, notes))
+
+
 def _relative_reference(value: str) -> bool:
     path = PureWindowsPath(value)
     return bool(path.parts) and not path.anchor and ".." not in path.parts and not any(char in value for char in "`\r\n\0")
@@ -169,21 +186,16 @@ def build_pack(
     sections.append(_section(notes_heading, personal.display(repo_notes), global_notes.display(global_rest)))
 
     owner_parts = [(personal.label, repo_overrides + repo_notes), (global_notes.label, global_overrides + global_rest)]
-    fingerprint_parts = [
-        ("repository overrides", repo_overrides),
-        ("repository notes", repo_notes),
-        ("global overrides", global_overrides),
-        ("global notes", global_rest),
-    ]
+    fingerprint_parts = _personal_parts("repository", repo_overrides, repo_notes) | _personal_parts("global", global_overrides, global_rest)
     if mode == "Shared":
         owner_parts.append((workflow.label, team_rules))
-        fingerprint_parts.append((workflow.label, workflow.text))
+        fingerprint_parts[workflow.label] = workflow.text
     if role == "overseer":
         profile = _read(home / ".legion/guardians" / guardian / "profile.md", home, "profile.md") if guardian else _Source("profile.md", issue="missing")
         sections.append(_section("Guardian profile", profile.display(profile.text)))
         owner_parts.append((profile.label, profile.text))
         if not profile.issue:
-            fingerprint_parts.append((profile.label, profile.text))
+            fingerprint_parts[profile.label] = profile.text
 
     sections.append(
         _section(
@@ -201,7 +213,7 @@ def build_pack(
         sections.append(_section("State", f"Knowledge index: `{member_knowledge_index}`"))
     sections.append(_section("Skills", _skills(role, tool, channel, stale_skills)))
 
-    fingerprints = {label: sha256(part.encode("utf-8")).hexdigest()[:12] for label, part in fingerprint_parts if part}
+    fingerprints = _fingerprints(fingerprint_parts)
     if prior_owner is not None and role == "overseer":
         changed = sorted(key for key in prior_owner.keys() | fingerprints.keys() if prior_owner.get(key) != fingerprints.get(key))
         if changed:

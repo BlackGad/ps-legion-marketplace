@@ -94,7 +94,7 @@ class ContextFiles:
             if any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{12}", value) for value in owner.values()):
                 return None
             return ContextState(read_at, owner)
-        except (OSError, ValueError, OverflowError):
+        except (OSError, ValueError, OverflowError, RecursionError):
             return None
 
     def write_pack(self, pack: ContextPack, *, verify: Callable[[], bool] | None = None) -> None:

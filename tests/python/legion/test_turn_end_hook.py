@@ -1,13 +1,13 @@
 # Runs the literal turn-end commands from the hook manifests on synthetic hook input, with a temp home, repository, lease and journal.
 import json
 import os
-import shutil
 import sqlite3
 import subprocess
 import sys
 import time
 from contextlib import closing
 from pathlib import Path
+from collections.abc import Sequence
 
 import psutil
 import pytest
@@ -28,9 +28,11 @@ from legion.core._launch_record import (
     read_guardian_launch,
 )
 from legion.core._lease_record import Lease, lease_path
+from legion.core._run import RunResult
 from legion.core._stop_event import raise_stop
 from legion.hook._turn_end import turn_end
 from legion.services.channels import _telegram
+from legion.services.repository import _repository
 from legion.services.status._remember import remember
 
 LAUNCH = "a" * 32
@@ -404,11 +406,15 @@ def test_timeout_staging_state_keeps_pack_pending(pack_session: tuple[Path, Path
 
 
 @pytest.fixture
-def memory_pack_session(pack_session: tuple[Path, Path, Path]) -> tuple[Path, Path, Path]:
+def memory_pack_session(pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
     _, repo, _ = pack_session
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "init", "--quiet", str(repo)], check=True)
+
+    def show_root(command: str, arguments: Sequence[str]) -> RunResult:
+        assert command == "git"
+        assert list(arguments) == ["--literal-pathspecs", "-C", str(repo), "rev-parse", "--show-toplevel"]
+        return RunResult(exit_code=0, output=f"{repo}\n", error="", timed_out=False)
+
+    monkeypatch.setattr(_repository, "run_command", show_root)
     return pack_session
 
 
@@ -432,6 +438,32 @@ def test_remember_leaves_earlier_owner_edits_pending(memory_pack_session: tuple[
     assert "Owner text changed since your last read: global notes." in (folder / "pack.md").read_text(encoding="utf-8")
 
 
+def test_remember_leaves_owner_edits_after_the_save_pending(memory_pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo, folder = memory_pack_session
+    settings_path(home).write_text('{"schemaVersion":1,"agents":[],"channels":[],"reread_hours":0}', encoding="utf-8")
+    notes = settings_path(home).with_name("notes.md")
+    notes.write_bytes(b"\xef\xbb\xbf# Owner notes\r\n## Working preferences and lessons\r\n- Earlier note\r\n\r\n## Overrides\r\nEarlier override\r\n")
+    deliver_initial_pack(home)
+    replace_file = Path.replace
+
+    def edit_after_replace(path: Path, target: Path) -> Path:
+        result = replace_file(path, target)
+        if target == notes:
+            with notes.open("ab") as stream:
+                stream.write(b"Owner edit after save\r\n")
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", edit_after_replace)
+        assert remember(repo, home, "Keep this preference", "global").status == "saved"
+
+    assert pack_stop(home, repo)["decision"] == "block"
+    pack = (folder / "pack.md").read_text(encoding="utf-8")
+    assert "Owner text changed since your last read: global overrides." in pack
+    assert "Owner edit after save" in pack
+    assert pack_stop(home, repo) == {}
+
+
 def test_zero_interval_still_notices_changed_text(pack_session: tuple[Path, Path, Path]) -> None:
     home, repo, folder = pack_session
     settings_path(home).write_text('{"schemaVersion":1,"agents":[],"channels":[],"reread_hours":0}', encoding="utf-8")
@@ -444,7 +476,14 @@ def test_zero_interval_still_notices_changed_text(pack_session: tuple[Path, Path
 
 @pytest.mark.parametrize(
     "corrupt",
-    ["{", '{"read_at":true,"owner":{}}', '{"read_at":1,"owner":{"global notes":"broken"}}', '{"read_at":1,"owner":{"unknown source":"0123456789ab"}}'],
+    [
+        "{",
+        '{"read_at":true,"owner":{}}',
+        '{"read_at":1,"owner":[]}',
+        '{"read_at":1,"owner":{"global notes":"broken"}}',
+        '{"read_at":1,"owner":{"unknown source":"0123456789ab"}}',
+        pytest.param("[" * 3000 + "0" + "]" * 3000, id="deeply-nested-json"),
+    ],
 )
 def test_bad_pack_state_is_rebuilt(pack_session: tuple[Path, Path, Path], corrupt: str) -> None:
     home, repo, folder = pack_session

@@ -1,7 +1,6 @@
 import os
 import re
 import stat
-from collections.abc import Callable
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -30,6 +29,7 @@ from legion.core._launch_record import (
     GuardianLaunch,
     read_guardian_launch,
 )
+from legion.core._pack import memory_fingerprints
 from legion.core._text import (
     EVERY_AGENT_HEADING,
     OVERRIDES_HEADING,
@@ -135,38 +135,30 @@ def _read_destination(path: Path, root: Path, *, may_create: bool) -> bytes | No
         raise _lease.LeaseError(f"{path} is missing. Restore the file and retry.") from None
 
 
-def _save_with_context(home: Path, receipt: GuardianLaunch, scope: MemoryScope, save: Callable[[], None]) -> None:
+def _refresh_context(home: Path, receipt: GuardianLaunch, scope: MemoryScope, original: bytes, saved: bytes) -> None:
     if scope == "knowledge":
-        save()
         return
 
     pairing, kind = os.environ.get(PAIRING, ""), os.environ.get(PAIRING_KIND, "")
-    files = prior = before = None
+    # A pack refresh is secondary to saving the owner's line.
     with suppress(OSError, RuntimeError, ValueError):
         files = ContextFiles(home, receipt)
         prior = files.read_state()
-        if prior is not None:
-            before = overseer_pack(home, receipt, pairing, kind)
-
-    save()
-    if files is None:
-        return
-    # A pack refresh is secondary to saving the owner's line.
-    with suppress(OSError, RuntimeError, ValueError):
         pack = overseer_pack(home, receipt, pairing, kind, stale_skills=stale_skills(receipt.lease.tool, os.environ))
         files.write_pack(pack)
-        if prior is None or before is None:
+        if prior is None:
             return
-        # Acknowledge only the saved source, and leave earlier owner edits pending.
-        keys = {
-            "global": ("global notes", "global overrides"),
-            "repo": ("repository notes", "repository overrides"),
-            "team": ("workflow.md",),
-        }[scope]
+        before = memory_fingerprints(scope, original)
+        after = memory_fingerprints(scope, saved)
         owner = prior.owner.copy()
-        for key in keys:
-            if prior.owner.get(key) == before.fingerprints.get(key) and key in pack.fingerprints:
-                owner[key] = pack.fingerprints[key]
+        # Use only the save's bytes and preserve any changes that were already pending.
+        for key in before.keys() | after.keys():
+            if prior.owner.get(key) != before.get(key):
+                continue
+            if key in after:
+                owner[key] = after[key]
+            else:
+                owner.pop(key, None)
         files.write_state(ContextState(prior.read_at, owner))
 
 
@@ -212,11 +204,9 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
                     return False
 
             encoding = "utf-8-sig" if original and original.startswith(b"\xef\xbb\xbf") else "utf-8"
-
-            def save() -> None:
-                atomic_write_bytes(path, updated.encode(encoding), verify=unchanged)
-
-            _save_with_context(home, receipt, scope, save)
+            saved = updated.encode(encoding)
+            atomic_write_bytes(path, saved, verify=unchanged)
+            _refresh_context(home, receipt, scope, original or b"", saved)
     except Timeout:
         raise _lease.LeaseError("The shared memory file is busy. Retry shortly.") from None
     except (OSError, UnicodeError) as error:
