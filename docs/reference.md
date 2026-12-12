@@ -309,7 +309,8 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or select one. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
 | `legion lease take\|status\|release` | Manage the repository's overseer lease. |
-| `legion takeover-brief --json [--repo <path>]` | Read takeover context (MCP `takeover_brief`). |
+| `legion takeover-brief --json [--repo <path>]` | Read takeover context and local account limits (MCP `takeover_brief`). |
+| `legion dispatch-close <id>` | Close a finished dispatch and show its account limits (MCP `dispatch_close`). |
 | `legion status` | Show accounts, channels, knowledge, repository and work. |
 
 #### Set up or dismiss a repository
@@ -367,7 +368,7 @@ A blocked run fails with `limit reached on <account>, resets <time>` in `wait`. 
 
 1. Use `legion progress <id>` for the latest 64 KiB of available member output and skipped-byte count. Use `legion wait <id>` for the journaled outcome. Claude Code overseers wait in the background and repeat after `overdue`. Codex and Copilot use bounded `--timeout 60` cycles and check the inbox between waits.
 2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically. For an unsettled result, run `legion collect <id>` as lease holder.
-3. Once collected, call `dispatch_close` with the ID under the dispatch repository's current lease. Codex supplies the request's thread ID. Closing removes the private attachment snapshot and preserves the journal and evidence. [Dispatch tool inputs and results](../AI.md#mcp-tools)
+3. Once collected, call `dispatch_close` with the ID or run `legion dispatch-close <id>` under the dispatch repository's current lease. Codex supplies the calling thread ID. Closing removes the private attachment snapshot, preserves the journal and evidence, and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
 If close asks you to remove leftover files, find the run's attachment folder under `<home>/.legion/run/`. Its name is the `attachment_directory` in that dispatch's launch record in `<home>/.legion/dispatch.sqlite3`. Remove the leftover entries in that folder, then close the dispatch again.
 
@@ -393,7 +394,9 @@ Legion remembers a fingerprint and any reported plan when it learns a subscripti
 
 ##### Read resets and quota hits
 
-Status and takeover omit quota. The detailed limits table rounds reset times to the nearest minute in UTC, for example `2026-12-07 10:00 UTC`. An active account-wide block shows `out until` with the same format. A `-` in Status means the window has no status message. JSON retains the exact ISO timestamp. When the provider gives a retry deadline for a throttled check, Legion keeps that deadline and answers `check throttled` for that account until it passes. [JSON and MCP fields](../AI.md#cli)
+After closing a dispatch, Legion reports the limits for that dispatch's account. The takeover brief's `limits` field lists one line for each configured local account in settings order. Both reuse readings younger than five minutes and attempt a refresh at five minutes. Takeover refreshes accounts in parallel. Signing in again clears the cached reading for that account. A line shows quota left and UTC reset times where available. A window gets `low` below 30% left or `expiring unused` above 50% left when it resets within 24 hours. When a check is unavailable, the line gives a short reason. Close can check SSH accounts through their worker. A Contained check can read an unlimited local Codex profile and otherwise reports that the check is unavailable.
+
+The detailed limits table rounds reset times to the nearest minute in UTC, for example `2026-12-07 10:00 UTC`. An active account-wide block shows `out until` with the same format. A `-` in Status means the window has no status message. JSON retains the exact ISO timestamp. When the provider gives a retry deadline for a throttled check, Legion keeps that deadline and answers `check throttled` for that account until it passes. [JSON and MCP fields](../AI.md#cli)
 
 When a member hits a quota during a run, `wait` reports the hit and its reset in UTC when known, even if the member has no session ID. The next dispatch probes capacity again. [Overseer account warnings](../plugins/legion/skills/legion-overseer/references/read-tools.md#overseer-account-warnings)
 
@@ -570,7 +573,7 @@ Local results come from files on the host. For Contained, Legion confirms the co
 - **Failed or stopped builds.** When the build sealed commits, collection saves them beside the report as `<report>.<id>.unimported.bundle` (`<id>` is the dispatch ID) and leaves the target branch at its existing commit. `legion wait` prints the saved path on a separate `bundle:` line. The bundle comes from a failed member, so treat it as unchecked data. Open it in a throwaway clone that has the admitted commit, check it there with `git bundle verify "<bundle-path>"`, fetch `refs/heads/legion-result` and read `git log <admitted-commit>..FETCH_HEAD` and the diff, and bring changes over only after that review, never into your working repository directly.
 - **Settlement.** Worktree and output reservations last until settlement or owner-approved abandonment. Normal collection retains a valid tool session ID when available. Late collection leaves the session unavailable for resume. On Windows, collection can remove read-only directories left in the private run folder. Retry pending cleanup with `collect`.
 
-Use `progress`, `wait`, `collect` and `dispatch_close` across all placements. The exit codes for `wait` are 0 done, 1 failed, 2 unknown ID or usage error, 3 stopped, 4 lost and 5 pending or overdue.
+Use `progress`, `wait`, `collect` and `dispatch-close` across all placements. The MCP name for close is `dispatch_close`. The exit codes for `wait` are 0 done, 1 failed, 2 unknown ID or usage error, 3 stopped, 4 lost and 5 pending or overdue.
 
 ### Member placement
 
@@ -756,7 +759,7 @@ The runner normally collects automatically. For an unsettled run, the repository
 
 Obtain the owner's approval for `legion collect <id> --abandon`. If stop reports a sealed result, Legion directs you to collect it. Otherwise it records the decision, releases worktree and outputs and attempts discard if stop answered.
 
-Abandonment is final even if the worker later seals a result. If cleanup is unconfirmed, you may need to remove the named run's files on the worker. Close the dispatch with MCP `dispatch_close`.
+Abandonment is final even if the worker later seals a result. If cleanup is unconfirmed, you may need to remove the named run's files on the worker. Close the dispatch with `legion dispatch-close <id>` or MCP `dispatch_close`.
 
 ## Files and folders
 

@@ -88,7 +88,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     takeover = next(tool for tool in tools if tool["name"] == "takeover_brief")
     assert set(takeover["inputSchema"]["properties"]) == {"repo"}
     assert not takeover["inputSchema"].get("required")
-    assert takeover["annotations"] == {"readOnlyHint": True, "openWorldHint": False}
+    assert takeover["annotations"] == {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}
     remember = next(tool["inputSchema"] for tool in tools if tool["name"] == "remember")
     properties = remember["properties"]
     assert set(properties) == {"text", "scope", "repo", "override", "audience"}
@@ -113,7 +113,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert dispatch["annotations"] == {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
     close = next(tool for tool in tools if tool["name"] == "dispatch_close")
     assert close["inputSchema"]["required"] == ["id"]
-    assert close["annotations"] == {**dispatch["annotations"], "openWorldHint": False}
+    assert close["annotations"] == dispatch["annotations"]
     progress = next(tool for tool in tools if tool["name"] == "progress")
     assert progress["inputSchema"]["required"] == ["id"]
     assert progress["annotations"] == {"readOnlyHint": True, "openWorldHint": True}

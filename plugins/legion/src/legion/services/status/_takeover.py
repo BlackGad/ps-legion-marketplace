@@ -1,6 +1,8 @@
 import codecs
 import os
 import stat
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Literal
 
@@ -19,7 +21,9 @@ from legion.core._home import (
 from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import GuardianLaunch, read_guardian_launch
 from legion.core._run import is_member
+from legion.core._settings_models import placement, resolve_worker
 from legion.services.channels._inbox import has_pending
+from legion.services.limits._summary import limit_summary
 from legion.services.repository import _lease
 from legion.services.repository._repository import (
     PROJECT_FILE,
@@ -89,6 +93,7 @@ class TakeoverBrief(BaseModel):
     launch: BriefLaunch
     settings: SettingsState
     accounts: BriefCollection[BriefAccount]
+    limits: list[str]
     files: dict[str, BriefFile]
     strategy: BriefStrategy
     dispatches: BriefCollection[DispatchStatus]
@@ -141,8 +146,8 @@ def overseer_repository(folder: Path, action: str) -> Path:
         return find_repo_root(resolve_directory(folder))
 
 
-def overseer_authority(repo: Path, home: Path, operation: str) -> tuple[_lease.LeaseState, GuardianLaunch]:
-    current = _lease.state(repo)
+def overseer_authority(repo: Path, home: Path, operation: str, *, codex_thread: str | None = None) -> tuple[_lease.LeaseState, GuardianLaunch]:
+    current = _lease.state(repo, codex_thread=codex_thread)
     lease = current.lease
     if current.state != "yours" or lease is None:
         raise _lease.LeaseError(f"{operation} requires the overseer lease ({current.state}). Run `legion lease take` from the appropriate session.")
@@ -152,13 +157,18 @@ def overseer_authority(repo: Path, home: Path, operation: str) -> tuple[_lease.L
     return current, receipt
 
 
-def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
+def takeover_brief(folder: Path, home: Path | None, *, codex_thread: str | None = None, progress: Callable[[str], None] | None = None) -> TakeoverBrief:
     repo = overseer_repository(folder, "read a takeover brief")
     home = resolve_directory(legion_home(home))
-    current, receipt = overseer_authority(repo, home, "Takeover brief")
+    current, receipt = overseer_authority(repo, home, "Takeover brief", codex_thread=codex_thread)
     launch = BriefLaunch(guardian=receipt.guardian, account=receipt.lease.account, tool=receipt.lease.tool, channel=receipt.channel)
     settings_state, settings = read_settings_state(home)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
+    limits: list[str] = []
+    local_accounts = [(agent, resolve_worker(settings, agent.worker)) for agent in settings.agents if placement(agent) == "local"] if settings else []
+    if local_accounts:
+        with ThreadPoolExecutor(max_workers=len(local_accounts)) as executor:
+            limits = list(executor.map(lambda account: limit_summary(home, *account, progress=progress), local_accounts))
     try:
         profile = _read_file(guardian_profile(home, launch.guardian), home)
     except ValueError:
@@ -187,6 +197,7 @@ def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
         launch=launch,
         settings=settings_state,
         accounts=_collection(accounts),
+        limits=limits,
         files=files,
         strategy=_strategy(repo),
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
@@ -194,6 +205,6 @@ def takeover_brief(folder: Path, home: Path | None) -> TakeoverBrief:
         inbox_pending=has_pending(repo, home),
         warnings=dispatch_warnings,
     )
-    if _lease.state(repo) != current:
+    if _lease.state(repo, codex_thread=codex_thread) != current:
         raise _lease.LeaseError("The overseer lease changed while reading the takeover brief. Check the lease before continuing.")
     return brief
