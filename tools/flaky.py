@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,7 @@ from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
 TEMP = Path(__file__).resolve().parents[1] / ".legion/temp/flaky"
-ARTIFACT_PREFIXES = {"integration.yml": ("integration-", "process-"), "tests.yml": ("python-",)}
+ARTIFACT_PREFIXES = {"integration.yml": ("integration-", "process-"), "tests.yml": ("python-",), "stress.yml": ("stress-",)}
 
 
 class Run(NamedTuple):
@@ -46,13 +47,22 @@ def gh(*args: str) -> bytes:
     return result.stdout
 
 
-def completed_runs(repo: str, workflow: str, limit: int, main: str) -> list[Run]:
+def since_date(repo: str, since: str) -> str:
+    """Return the ISO date a --since value starts at: a date as typed, a commit as its commit date."""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", since):
+        return since
+    return json.loads(gh("api", f"{repo}/commits/{since}"))["commit"]["committer"]["date"]
+
+
+def completed_runs(repo: str, workflow: str, limit: int, main: str, since: str = "") -> list[Run]:
     runs = []
     page_size = min(limit, 100)
     for page in range(1, (limit + page_size - 1) // page_size + 1):
         endpoint = f"{repo}/actions/workflows/{workflow}/runs?status=completed&per_page={page_size}&page={page}"
         batch = json.loads(gh("api", endpoint))["workflow_runs"]
         for row in batch[: limit - len(runs)]:
+            if row["created_at"] < since:
+                continue
             prs = [pr["number"] for pr in row["pull_requests"] if pr["head"]["sha"] == row["head_sha"]]
             pr = prs[0] if row["event"] in {"pull_request", "workflow_dispatch"} and len(prs) == 1 else None
             on_main = row["head_branch"] == main and row["event"] in {"push", "schedule", "workflow_dispatch"}
@@ -205,6 +215,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=100, help="completed runs per workflow (default: 100)")
     parser.add_argument("--repo", help="GitHub repository, e.g. OWNER/REPO (default: current checkout)")
     parser.add_argument("--integration-only", action="store_true", help="omit the unit tests workflow")
+    parser.add_argument("--workflow", choices=list(ARTIFACT_PREFIXES), help="scan only this workflow, e.g. stress.yml")
+    parser.add_argument("--since", help="count only runs created on or after this commit SHA's date or this date (YYYY-MM-DD)")
     parser.add_argument("--json", action="store_true", help="write JSON to stdout and progress to stderr")
     args = parser.parse_args(argv)
     if args.limit < 1:
@@ -217,10 +229,13 @@ def main(argv: list[str] | None = None) -> int:
         default_branch = repository["defaultBranchRef"]["name"]
         TEMP.mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix="scan-", dir=TEMP))
+        since = since_date(repo, args.since) if args.since else ""
         results = []
         workflows = {}
-        for workflow in ("integration.yml",) if args.integration_only else ARTIFACT_PREFIXES:
-            runs = completed_runs(repo, workflow, args.limit, default_branch)
+        # The stress workflow is scanned only on request: it runs on demand, not on every change.
+        names = [args.workflow] if args.workflow else ["integration.yml"] if args.integration_only else ["integration.yml", "tests.yml"]
+        for workflow in names:
+            runs = completed_runs(repo, workflow, args.limit, default_branch, since)
             samples, coverage = scan_workflow(repo, workflow, runs, folder)
             results.extend(samples)
             workflows[workflow] = coverage
@@ -238,6 +253,9 @@ def main(argv: list[str] | None = None) -> int:
     expired = sum(counts["expired_artifacts"] for counts in workflows.values())
     errors = sum(counts["errors"] for counts in workflows.values())
     flaky = sum(row["status"] == "FLAKY" for row in rows)
+    if not rows and parsed:
+        print(f"Result: zero failures, JUnit in {parsed}/{listed} runs, {expired} expired artifacts, {errors} errors.", file=sys.stderr)
+        return int(errors > 0)
     print(f"Result: {len(rows)} tests failed ({flaky} flaky), JUnit in {parsed}/{listed} runs, {expired} expired artifacts, {errors} errors.", file=sys.stderr)
     return int(errors > 0)
 
