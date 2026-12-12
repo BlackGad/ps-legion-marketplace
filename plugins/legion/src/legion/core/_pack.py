@@ -39,13 +39,9 @@ _HEADER = (
     "State is facts, not rules."
 )
 _SAFETY = "Ask before installing. Speak in plain words."
-_ROLE_DEFAULTS = {
-    "overseer": "Talk to the owner in their channel. Dispatch tasks through Legion and review the results before delivery.",
-    "member": "Work within the assigned task and checkout. Follow the repository checks and report the result to the overseer.",
-}
+_OVERSEER_DEFAULT = "Talk to the owner in their channel. Dispatch tasks through Legion and review the results before delivery."
+_MEMBER_DEFAULT = "Work within the assigned task and checkout. Follow the repository checks and report the result to the overseer."
 _LIMIT_BYTES = 48 * 1024
-# A Windows drive path, a UNC path, or a POSIX path of at least two segments. A single `/word` (a slash command) is not a path.
-_LOCAL_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[^\s\\]|(?<![\w./])/[^/\s]+/")
 _SHARED_OVERRIDES = "The shared workflow has an Overrides section. Legion ignores this section. Move personal rules to your notes."
 
 
@@ -96,12 +92,6 @@ def _note_parts(text: str) -> tuple[str | None, str, str]:
     return "".join(overrides) if overrides else None, "".join(every_agent), "".join(notes)
 
 
-# A line that names a local path stays on the host. Return the other lines and how many were left out.
-def _without_local_paths(text: str) -> tuple[str, int]:
-    kept = [line for line in text.splitlines(keepends=True) if not _LOCAL_PATH.search(line)]
-    return "".join(kept), len(text.splitlines()) - len(kept)
-
-
 def _relative_reference(value: str) -> bool:
     path = PureWindowsPath(value)
     return bool(path.parts) and not path.anchor and ".." not in path.parts and not any(char in value for char in "`\r\n\0")
@@ -139,24 +129,30 @@ def _section(heading: str, *parts: str) -> str:
     return f"## {heading}\n\n{body}".rstrip("\n")
 
 
+# The member pack holds only fixed text and skill names, so it carries no owner text and no host path, whatever the placement.
+def build_member_pack(tool: str) -> str:
+    if tool not in ("claude", "codex", "copilot"):
+        raise ValueError("Context pack requires a valid tool")
+    sections = [_MEMBER_HEADER, _section("Safety defaults", f"{_SAFETY} {_MEMBER_DEFAULT}"), _section("Skills", _skills("member", tool, None, None))]
+    return "\n\n".join(sections) + "\n"
+
+
 # Callers supply session facts and a confirmed stale version pair.
 def build_pack(
     home: Path,
     repo: Path,
     *,
     mode: str,
-    role: str,
     tool: str,
     guardian: str | None = None,
     channel: str | None = None,
     changed: tuple[str, ...] = (),
     session: str = "",
     knowledge: str = "",
-    member_knowledge_index: str | None = None,
     stale_skills: tuple[str, str] | None = None,
 ) -> ContextPack:
-    if mode not in ("Private", "Shared") or role not in _ROLE_DEFAULTS:
-        raise ValueError("Context pack requires a repository mode and an agent role")
+    if mode not in ("Private", "Shared"):
+        raise ValueError("Context pack requires a repository mode")
     if tool not in ("claude", "codex", "copilot") or (channel is not None and not re.fullmatch(r"[a-z][a-z0-9-]*", channel)):
         raise ValueError("Context pack requires a valid tool and channel kind")
     if guardian is not None:
@@ -166,12 +162,12 @@ def build_pack(
     global_notes = _read(settings_path(home).with_name("notes.md"), home, "global notes.md")
     personal = workflow if mode == "Private" else _read(repository_notes_path(home, repo), home, "repository notes.md")
     repo_overrides, _, repo_notes = _note_parts(personal.text)
-    global_overrides, global_every_agent, global_rest = _note_parts(global_notes.text)
+    global_overrides, _, global_rest = _note_parts(global_notes.text)
     repo_overrides, global_overrides = repo_overrides or "", global_overrides or ""
     team_overrides, _, team_rules = _note_parts(workflow.text) if mode == "Shared" else (None, "", "")
 
-    sections = [_MEMBER_HEADER if role == "member" else _HEADER]
-    if changed and role == "overseer":
+    sections = [_HEADER]
+    if changed:
         sections.append(
             _section(
                 "Owner changes",
@@ -179,26 +175,13 @@ def build_pack(
                 "If it changes work in progress, tell the owner in one line what changes and continue under the new text.",
             )
         )
-    member = role == "member"
-    left_out = 0
-    if member:
-        # A member gets only the owner's global Overrides and "For every agent" notes, without lines that name local paths.
-        global_overrides, left_out = _without_local_paths(global_overrides)
-        global_every_agent, more = _without_local_paths(global_every_agent)
-        left_out += more
-        repo_overrides = ""
     sections.extend(
         [
             _section(OVERRIDES_HEADING, personal.display(repo_overrides) if repo_overrides.strip() else "", global_notes.display(global_overrides) if global_overrides.strip() else ""),
-            _section("Safety defaults", f"{_SAFETY} {_ROLE_DEFAULTS[role]}"),
+            _section("Safety defaults", f"{_SAFETY} {_OVERSEER_DEFAULT}"),
+            _section("Owner notes", personal.display(repo_notes), global_notes.display(global_rest)),
         ]
     )
-    if member:
-        omitted = f"{left_out} line(s) were left out because they name local paths." if left_out else ""
-        sections.append(_section(EVERY_AGENT_HEADING, global_notes.display(global_every_agent), omitted))
-        repo_notes, global_rest = "", global_every_agent
-    else:
-        sections.append(_section("Owner notes", personal.display(repo_notes), global_notes.display(global_rest)))
 
     owner_parts = [(personal.label, repo_overrides + repo_notes), (global_notes.label, global_overrides + global_rest)]
     fingerprint_parts = [
@@ -210,31 +193,24 @@ def build_pack(
     if mode == "Shared":
         owner_parts.append((workflow.label, team_rules))
         fingerprint_parts.append((workflow.label, workflow.text))
-    # A member's pack holds only the global parts, so only those are sized.
-    owner_parts = [part for part in owner_parts if not member or part[0] == global_notes.label]
-    if role == "overseer":
-        profile = _read(home / ".legion/guardians" / guardian / "profile.md", home, "profile.md") if guardian else _Source("profile.md", issue="missing")
-        sections.append(_section("Guardian profile", profile.display(profile.text)))
-        owner_parts.append((profile.label, profile.text))
-        if not profile.issue:
-            fingerprint_parts.append((profile.label, profile.text))
+    profile = _read(home / ".legion/guardians" / guardian / "profile.md", home, "profile.md") if guardian else _Source("profile.md", issue="missing")
+    sections.append(_section("Guardian profile", profile.display(profile.text)))
+    owner_parts.append((profile.label, profile.text))
+    if not profile.issue:
+        fingerprint_parts.append((profile.label, profile.text))
 
-    if not member:
-        sections.append(
-            _section(
-                "Repository rules",
-                _SHARED_OVERRIDES if team_overrides is not None else "",
-                workflow.display(team_rules) if mode == "Shared" else "",
-                _rules_reference(team_rules if mode == "Shared" else workflow.text),
-            )
+    sections.append(
+        _section(
+            "Repository rules",
+            _SHARED_OVERRIDES if team_overrides is not None else "",
+            workflow.display(team_rules) if mode == "Shared" else "",
+            _rules_reference(team_rules if mode == "Shared" else workflow.text),
         )
-    if role == "overseer":
-        handoff = _read(repo / ".legion/state/handoff.md", repo, "handoff.md")
-        candidates = home / ".legion/knowledge-candidates.md"
-        sections.append(_section("State", handoff.display(handoff.text), session, knowledge, f"Lesson candidates: {candidates}"))
-    elif member_knowledge_index and _relative_reference(member_knowledge_index):
-        sections.append(_section("State", f"Knowledge index: `{member_knowledge_index}`"))
-    sections.append(_section("Skills", _skills(role, tool, channel, stale_skills)))
+    )
+    handoff = _read(repo / ".legion/state/handoff.md", repo, "handoff.md")
+    candidates = home / ".legion/knowledge-candidates.md"
+    sections.append(_section("State", handoff.display(handoff.text), session, knowledge, f"Lesson candidates: {candidates}"))
+    sections.append(_section("Skills", _skills("overseer", tool, channel, stale_skills)))
 
     text = "\n\n".join(sections) + "\n"
     size = len(text.encode("utf-8"))

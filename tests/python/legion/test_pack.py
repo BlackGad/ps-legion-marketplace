@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from legion.core._home import repository_notes_path
-from legion.core._pack import build_pack
+from legion.core._pack import build_member_pack, build_pack
 
 if sys.platform == "win32":
     import _winapi
@@ -34,7 +34,7 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
     handoff.parent.mkdir()
     handoff.write_text("Current activity\n", encoding="utf-8")
 
-    pack = build_pack(home, repo, mode="Private", role="overseer", tool="codex", guardian="example", changed=("global notes",), session="Lease held", knowledge="Hub topics")
+    pack = build_pack(home, repo, mode="Private", tool="codex", guardian="example", changed=("global notes",), session="Lease held", knowledge="Hub topics")
 
     ordered = [
         "Fixed boundaries no override can lift:",
@@ -75,7 +75,7 @@ def test_shared_workflow_overrides_are_ignored_and_reported(sources: tuple[Path,
     notes.write_text("## Overrides\nGlobal override\n## For every agent\nGlobal rule\n## Preferences\nGlobal only\n", encoding="utf-8")
     workflow.write_text(f"## Repository choices\nTeam choice\n## Overrides ##\n{override_body}## Task\nTeam rule\n- Rules file: `AGENTS.md`\n", encoding="utf-8")
 
-    pack = build_pack(home, repo, mode="Shared", role="overseer", tool="claude", guardian="example")
+    pack = build_pack(home, repo, mode="Shared", tool="claude", guardian="example")
 
     warning = "The shared workflow has an Overrides section. Legion ignores this section. Move personal rules to your notes."
     ordered = [
@@ -107,7 +107,7 @@ def test_repository_personal_notes_win_regardless_of_dates(sources: tuple[Path, 
     workflow.write_text(f"## Overrides\n- {repo_override}\n## For every agent\n- {repo_preference}\n", encoding="utf-8")
     notes.write_text(f"## Overrides\n- {global_override}\n## For every agent\n- {global_preference}\n", encoding="utf-8")
 
-    pack = build_pack(home, repo, mode="Private", role="overseer", tool="codex")
+    pack = build_pack(home, repo, mode="Private", tool="codex")
 
     header = pack.text.split("\n\n", 1)[0]
     instruction = "Repository personal notes and Overrides take precedence over their global counterparts regardless of date."
@@ -118,80 +118,12 @@ def test_repository_personal_notes_win_regardless_of_dates(sources: tuple[Path, 
     assert positions == sorted(positions)
 
 
-@pytest.mark.parametrize("mode", ["Private", "Shared"])
-def test_member_gets_only_global_overrides_and_every_agent_notes(sources: tuple[Path, Path, Path, Path, Path], mode: str) -> None:
-    home, repo, notes, workflow, profile = sources
-    notes.write_text("## Overrides\nGlobal override\n## For every agent\nGlobal rule\n### Detail\nNested rule\n## Accounts\nHost settings\n", encoding="utf-8")
-    personal = workflow
-    if mode == "Shared":
-        personal = repository_notes_path(home, repo)
-        personal.parent.mkdir(parents=True)
-    personal.write_text("## Overrides\nRepo override\n## For every agent\nRepo rule\n## Repository choices\nRepo choice\n", encoding="utf-8")
-    if mode == "Shared":
-        workflow.write_text("## Task\nTeam rule\n- Rules file: `AGENTS.md`\n", encoding="utf-8")
-    profile.write_text("Private profile", encoding="utf-8")
-
-    pack = build_pack(home, repo, mode=mode, role="member", tool="copilot", guardian="example", session="Host state", knowledge="Host knowledge")
-
-    assert all(line in pack.text for line in ("Global override", "Global rule", "Nested rule"))
-    unwanted = (
-        "Repo override",
-        "Repo rule",
-        "Repo choice",
-        "Team rule",
-        "AGENTS.md",
-        "Host settings",
-        "Private profile",
-        "Host state",
-        "Host knowledge",
-        "## State",
-        "## Repository rules",
-        "## Owner notes",
-        str(home),
-    )
-    assert all(line not in pack.text for line in unwanted)
-    assert "Repository personal notes" not in pack.text
-
-
-def test_member_pack_leaves_out_lines_that_name_absolute_paths(sources: tuple[Path, Path, Path, Path, Path]) -> None:
-    home, repo, notes, _, _ = sources
-    dropped = ["C:\\Users\\me\\hidden", "d:/data/hidden", "\\\\server\\share\\hidden", "/srv/hidden", "see /tmp/hidden.txt", "(/mnt/data)", "/home/me/hidden"]
-    kept = ["Plain override", "Run /rename now", "Use /telegram:access", "https://example.com/docs/x", "src/app.py", "a/b/c", "./rel/path", "../up/one", "Plain rule"]
-    notes.write_text(
-        "## Overrides\n" + "".join(f"- {line}\n" for line in [dropped[0], kept[0], *dropped[1:3]]) + "## For every agent\n" + "".join(f"- {line}\n" for line in [*dropped[3:], *kept[1:]]),
-        encoding="utf-8",
-    )
-
-    pack = build_pack(home, repo, mode="Private", role="member", tool="codex")
-
-    assert all(line in pack.text for line in kept)
-    assert "hidden" not in pack.text
-    assert "/mnt/data" not in pack.text
-    assert pack.text.count(f"{len(dropped)} line(s) were left out because they name local paths.") == 1
-
-
-def test_member_size_warning_lists_only_member_parts(sources: tuple[Path, Path, Path, Path, Path]) -> None:
-    home, repo, notes, workflow, _ = sources
-    personal = repository_notes_path(home, repo)
-    personal.parent.mkdir(parents=True)
-    personal.write_text("## For every agent\nPersonal\n", encoding="utf-8")
-    notes.write_text("## For every agent\n" + "Global rule\n" * 5000, encoding="utf-8")
-    workflow.write_text("## Task\n" + "Team rule\n" * 5000, encoding="utf-8")
-
-    pack = build_pack(home, repo, mode="Shared", role="member", tool="codex")
-
-    assert pack.size_warning is not None
-    assert "global notes.md" in pack.size_warning
-    assert "workflow.md" not in pack.size_warning
-    assert "repository notes.md" not in pack.size_warning
-
-
 def test_pack_labels_absent_non_regular_and_invalid_utf8_sources(sources: tuple[Path, Path, Path, Path, Path]) -> None:
     home, repo, notes, workflow, _ = sources
     notes.write_bytes(b"\xff")
     workflow.mkdir()
 
-    pack = build_pack(home, repo, mode="Private", role="overseer", tool="codex", guardian="example")
+    pack = build_pack(home, repo, mode="Private", tool="codex", guardian="example")
 
     assert "notes.md (unreadable)" in pack.text
     assert "workflow.md (unreadable)" in pack.text
@@ -212,7 +144,7 @@ def test_pack_refuses_linked_source(tmp_path: Path) -> None:
     else:
         configuration.symlink_to(outside, target_is_directory=True)
     try:
-        pack = build_pack(home, tmp_path / "repo", mode="Private", role="overseer", tool="codex")
+        pack = build_pack(home, tmp_path / "repo", mode="Private", tool="codex")
         assert "notes.md (unreadable)" in pack.text
         assert "Linked notes contents" not in pack.text
     finally:
@@ -223,38 +155,49 @@ def test_pack_refuses_linked_source(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("role", "tool", "channel", "required"),
+    ("tool", "channel", "required"),
     [
-        ("overseer", "claude", "telegram", ["legion-overseer", "legion-personalisation", "legion-claude", "legion-telegram"]),
-        ("overseer", "codex", None, ["legion-overseer", "legion-personalisation", "legion-codex"]),
-        ("overseer", "copilot", None, ["legion-overseer", "legion-personalisation", "legion-copilot"]),
-        ("member", "copilot", "telegram", ["legion-member", "legion-copilot"]),
+        ("claude", "telegram", ["legion-overseer", "legion-personalisation", "legion-claude", "legion-telegram"]),
+        ("codex", None, ["legion-overseer", "legion-personalisation", "legion-codex"]),
+        ("copilot", None, ["legion-overseer", "legion-personalisation", "legion-copilot"]),
     ],
 )
-def test_pack_names_skills_for_this_role_and_tool(sources: tuple[Path, Path, Path, Path, Path], role: str, tool: str, channel: str | None, required: list[str]) -> None:
+def test_pack_names_skills_for_this_tool(sources: tuple[Path, Path, Path, Path, Path], tool: str, channel: str | None, required: list[str]) -> None:
     home, repo, _, _, _ = sources
-    pack = build_pack(home, repo, mode="Private", role=role, tool=tool, channel=channel, stale_skills=("0.44.1", "0.44.2"))
+    pack = build_pack(home, repo, mode="Private", tool=tool, channel=channel, stale_skills=("0.44.1", "0.44.2"))
     skills = pack.text.split("## Skills\n", 1)[1]
     load_now = skills.splitlines()[1]
     assert re.findall(r"`(legion-[a-z]+)`", load_now) == required
-    if role == "overseer":
-        assert "even if already loaded" in load_now
-        assert "`legion-knowledge`" in skills
-        assert "two failed attempts" in skills
-        assert "`legion-voice`" in skills
-        assert "voice message" in skills
-        assert "This session loaded Legion skills 0.44.1; 0.44.2 is installed. Ask the owner to restart the session." in skills
-    else:
-        assert "legion-knowledge" not in skills
-        assert "legion-voice" not in skills
-        assert "restart the session" not in skills
+    assert "even if already loaded" in load_now
+    assert "`legion-knowledge`" in skills
+    assert "two failed attempts" in skills
+    assert "`legion-voice`" in skills
+    assert "voice message" in skills
+    assert "This session loaded Legion skills 0.44.1; 0.44.2 is installed. Ask the owner to restart the session." in skills
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
+def test_member_pack_is_fixed_text_for_the_tool(tool: str) -> None:
+    text = build_member_pack(tool)
+
+    assert text.startswith("Legion context.")
+    assert "member never starts agents or messages the owner" in text
+    assert f"Load now: `legion-member`, `legion-{tool}`." in text
+    assert all(heading not in text for heading in ("## Overrides", "## Owner notes", "## For every agent", "## Repository rules", "## State", "## Guardian profile"))
+    assert "legion-knowledge" not in text
+    assert text == build_member_pack(tool)
+
+
+def test_member_pack_refuses_an_unknown_tool() -> None:
+    with pytest.raises(ValueError, match="valid tool"):
+        build_member_pack("other")
 
 
 def test_pack_size_counts_utf8_bytes_and_warns_without_trimming(sources: tuple[Path, Path, Path, Path, Path]) -> None:
     home, repo, notes, workflow, profile = sources
     for path in (notes, workflow, profile):
         path.write_text("abc", encoding="utf-8")
-    render = partial(build_pack, home, repo, mode="Private", role="overseer", tool="codex", guardian="example")
+    render = partial(build_pack, home, repo, mode="Private", tool="codex", guardian="example")
     baseline = render()
     extra = 48 * 1024 - len(baseline.text.encode("utf-8"))
     payload = "abc" + "é" * (extra // 2) + "a" * (extra % 2)
@@ -278,17 +221,17 @@ def test_fingerprints_normalize_endings_and_track_each_owner_part(sources: tuple
     notes.write_bytes(b"## Overrides\r\npriority\r\n## Preferences\r\npreference\r\n")
     workflow.write_bytes(b"Team rules\r\n")
     profile.write_bytes(b"abc")
-    original = build_pack(home, repo, mode="Shared", role="overseer", tool="codex", guardian="example")
+    original = build_pack(home, repo, mode="Shared", tool="codex", guardian="example")
     assert original.fingerprints["profile.md"] == "ba7816bf8f01"
     assert set(original.fingerprints) == {"global overrides", "global notes", "profile.md", "workflow.md"}
 
     notes.write_bytes(notes.read_bytes().replace(b"\r\n", b"\n"))
     workflow.write_bytes(b"Team rules\n")
-    normalized = build_pack(home, repo, mode="Shared", role="overseer", tool="codex", guardian="example")
+    normalized = build_pack(home, repo, mode="Shared", tool="codex", guardian="example")
     assert normalized.fingerprints == original.fingerprints
 
     notes.write_bytes(notes.read_bytes().replace(b"priority", b"new priority"))
-    edited = build_pack(home, repo, mode="Shared", role="overseer", tool="codex", guardian="example")
+    edited = build_pack(home, repo, mode="Shared", tool="codex", guardian="example")
     assert edited.fingerprints.keys() == original.fingerprints.keys()
     assert {key for key, digest in edited.fingerprints.items() if digest != original.fingerprints[key]} == {"global overrides"}
 
@@ -296,4 +239,4 @@ def test_fingerprints_normalize_endings_and_track_each_owner_part(sources: tuple
 def test_pack_checks_guardian_id_before_path_use(sources: tuple[Path, Path, Path, Path, Path]) -> None:
     home, repo, _, _, _ = sources
     with pytest.raises(ValueError, match="Guardian id"):
-        build_pack(home, repo, mode="Private", role="overseer", tool="codex", guardian="../example")
+        build_pack(home, repo, mode="Private", tool="codex", guardian="../example")

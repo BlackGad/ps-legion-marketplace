@@ -25,6 +25,7 @@ from legion.core._launch_record import LAUNCH_ID
 from legion.services.repository import _repository as repository
 from legion.services.dispatch import (
     _attachments,
+    _runner,
     _exchange,
     _journal,
     collect,
@@ -405,40 +406,51 @@ def test_send_archive_renews_idle_and_allows_finish(tmp_path: Path, transfer: tu
     assert capsys.readouterr().err.startswith("Sending fixture input...\n")
 
 
-def staged_brief(home: Path, worktree: Path, brief: Path, received: Path) -> tuple[str, list[str]]:
-    request = {"repo": str(worktree), "worktree": str(worktree), "brief": str(brief), "mode": "build", "tool": "claude"}
-    commit = capture(worktree).commit
-    launch: _exchange.Launch = {"launch_id": "x", "args": [], "stdin": False, "commit": commit, "ref": None, "fingerprint": []}
-    root = received
-    root.mkdir()
-    with _exchange.input_archive(home, request, launch) as archive:
+def no_account() -> Any:
+    return None
+
+
+class RecordingPlacement:
+    def __init__(self, location: str, received: Path) -> None:
+        self.location = location
+        self.received = received
+        self.names: list[str] = []
+
+    def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
         with tarfile.open(fileobj=archive) as opened:
-            names = opened.getnames()
+            self.names = opened.getnames()
         archive.seek(0)
-        _exchange_archive.unpack_input(root, archive, launch=True)
-    return (root / "brief.md").read_text(encoding="utf-8"), names
+        self.received.mkdir()
+        _exchange_archive.unpack_input(self.received, archive, launch=True)
+
+    @property
+    def brief(self) -> str:
+        return (self.received / "brief.md").read_text(encoding="utf-8")
 
 
-def test_staged_brief_starts_with_the_member_pack_and_a_resume_reads_current_notes(worktree: Path, tmp_path: Path) -> None:
+def test_every_placement_stages_the_same_member_pack_without_host_paths(worktree: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
     notes = home / ".legion/configuration/notes.md"
     notes.parent.mkdir(parents=True)
     (home / ".legion/run").mkdir()
     repository.setup(worktree, "private", None, None)
+    workflow = worktree / ".legion/configuration/workflow.md"
+    notes.write_text(f"## Overrides\nGlobal override in {home}\n## For every agent\nGlobal habit in /srv/data\n", encoding="utf-8")
+    workflow.write_text("## Overrides\nRepository override\n## For every agent\nRepository habit\n", encoding="utf-8")
     brief = worktree / ".legion/temp/task.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text("# The task\n", encoding="utf-8")
+    request = {"repo": str(worktree), "worktree": str(worktree), "brief": str(brief), "mode": "build", "tool": "claude"}
+    launch: _exchange.Launch = {"launch_id": "x", "args": [], "stdin": False, "commit": capture(worktree).commit, "ref": None, "fingerprint": []}
 
-    notes.write_text("## Overrides\nFirst override\n## For every agent\nShared habit\n## Private diary\nOwner only\n", encoding="utf-8")
-    text, names = staged_brief(home, worktree, brief, tmp_path / "first")
-    assert names == ["brief.md", "input.pack", "launch.json"]
+    placements: list[Any] = [RecordingPlacement(name, tmp_path / name) for name in ("standard", "contained", "ssh")]
+    for placement in placements:
+        assert _runner._stage(home, request, launch, placement, lambda: False, no_account) is None
+    briefs = {placement.brief for placement in placements}
+
+    assert len(briefs) == 1
+    assert all(placement.names == ["brief.md", "input.pack", "launch.json"] for placement in placements)
+    (text,) = briefs
     assert text.startswith("Legion context.")
-    assert text.index("First override") < text.index("Shared habit") < text.index("## Member report") < text.index("# The task")
-    assert "Owner only" not in text
-    assert str(home) not in text
-    assert str(worktree) not in text
-
-    notes.write_text("## Overrides\nSecond override\n", encoding="utf-8")
-    text, _ = staged_brief(home, worktree, brief, tmp_path / "resumed")
-    assert "Second override" in text
-    assert "First override" not in text
+    assert text.index("## Member report") < text.index("# The task")
+    assert all(item not in text for item in (str(home), home.as_posix(), str(worktree), worktree.as_posix(), "Global override", "Global habit", "Repository override", "Repository habit"))
