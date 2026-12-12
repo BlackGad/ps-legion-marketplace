@@ -1,5 +1,6 @@
 # Where legion keeps its files in the owner's home; status, limits and the inbox share this layout.
 
+import hashlib
 import os
 import re
 import stat
@@ -15,6 +16,12 @@ def legion_home(home: Optional[Path]) -> Path:
 
 def settings_path(home: Path) -> Path:
     return home / ".legion" / "configuration" / "personalisation.json"
+
+
+def repository_notes_path(home: Path, repo: Path) -> Path:
+    identity = os.path.normcase(str(resolve_directory(repo)))
+    key = hashlib.sha256(os.fsencode(identity)).hexdigest()
+    return home / ".legion" / "repos" / key / "notes.md"
 
 
 def container_locks(home: Path) -> Path:

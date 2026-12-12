@@ -1,5 +1,9 @@
 # Repository workflow
 
+## Overrides
+
+## For every agent
+
 ## Milestone
 
 How a milestone is selected and how research, design rulings, a spec, a plan, gates, reviews, and close-out are recorded for this repo.

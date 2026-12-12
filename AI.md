@@ -40,7 +40,7 @@ Run repository-scoped commands from the repository unless the command accepts `-
 | --- | --- |
 | `legion status [--json]` | Object with `settings`, `accounts`, `outlanders`, `channels`, `guardians`, `repository`, `knowledge`, `strategy`, `dispatches`, `recent_dispatches` and `warnings`. `settings.state` is `ok`, `missing`, `unreadable`, `invalid` or `outdated`. A removed `guest` key adds a fixed `settings.diagnostic` to an invalid settings report. A removed `securityLevel` key adds a fixed project warning. An account's `placement` is `local`, `container` or `ssh`. Account rows include the SSH alias in `worker` for SSH or null for built-in workers. SSH rows have null `config_dir` and `legion_version`. Container rows have a boolean `login_file_present` and null `legion_version`. Each channel has an `id`, `kind` and `guardian`. Each Guardian has an `id`, a repository path in `awake_in` or null when asleep, and the admitted channel ID in `channel`. An empty string means the launch has no admitted channel, including during pairing. Null means there is no matching awake launch receipt. `repository.guardian` is the assigned ID or null. `repository.lease` is `free`, `yours`, `other`, `unreadable` or null. `dispatches` lists this repository's active dispatches and finished dispatches that are still open. Each has `id`, `task` (title or null), `intent` (string or null for older rows), `account`, `mode`, `state`, `started` (UTC timestamp or null before claim), and `report` (path). `recent_dispatches` lists up to 20 closed dispatches for this repository that ended in the last 24 hours, newest end time first. Each has the same fields plus `ended`, a UTC timestamp in the same format as `started`. Defined by the [status model](plugins/legion/src/legion/services/status/__init__.py). |
 | `legion takeover-brief --json [--repo <path>]` | Read-only context for the launch holding the repository's overseer lease. See the fields below. |
-| `legion remember TEXT [--scope repo\|global\|knowledge] [--repo <path>] --json` | Save one owner choice or lesson. Returns `status` (`saved` or `skipped`), `scope` and the destination `path`. |
+| `legion remember TEXT [--scope repo\|global\|team\|knowledge] [--override] [--audience overseer-only\|every-agent] [--repo <path>] --json` | Save one owner choice or lesson. Returns `status` (`saved` or `skipped`), `scope` and the destination `path`. |
 | `legion limits [--id <id>]... [--details] [--json]` | One metadata check per selected account, over SSH for remote accounts. Bare text selects all configured accounts and displays compact quota bars grouped by pool. `--details` shows the full text table with resets rounded to the nearest minute in UTC. JSON requires explicit IDs and returns snapshots with `account`, `tool`, `running`, `pool` and `plan`. JSON preserves exact ISO reset timestamps. Defined by the [limits model](plugins/legion/src/legion/services/limits/__init__.py). |
 | `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
 | `legion goals show <id-or-unique-title-part> [--all] [--json]` | [Goal detail](plugins/legion/schemas/goal-show.schema.json) |
@@ -95,7 +95,7 @@ With knowledge enabled, update reports a planning failure for each host account 
 | --- | --- | --- |
 | `status` | Optional `repo` | Same object as CLI JSON status. |
 | `takeover_brief` | Optional `repo` | Same object as `legion takeover-brief --json`. A Codex caller supplies `_meta.threadId`. |
-| `remember` | Required `text`, optional `scope` (`repo` by default, `global` or `knowledge`) and `repo`. A Codex caller supplies `_meta.threadId`. | Same receipt as `legion remember`. |
+| `remember` | Required `text`. Optional `scope` (`repo` by default, `global`, `team` or `knowledge`), `repo`, `override` (boolean, defaults to false) and `audience` (`overseer-only` by default or `every-agent`). A Codex caller supplies `_meta.threadId`. | Same receipt as `legion remember`. |
 | `limits` | `accounts`, a nonempty array of account IDs | Same live check as CLI JSON limits. The array appears in `structuredContent.result`. |
 | `goals`, `backlog` | `action` is `list` or `show`. `id` is required for show and omitted for list. Optional `all` (default false) and `repo`. | Same JSON as the corresponding CLI command. |
 | `goals_write`, `backlog_write` | `action` is `add`, `set`, `move`, `reorder` or `close`. Backlog also accepts `pick_up`. Other parameters are `item`, `repo`, `why`, `target` and `intent`. | Object with the resulting `item`, `order` or closure `id` and `outcome`. A no-op can include `"skip": "already done"`. |
@@ -127,11 +127,14 @@ Send one non-empty line in the owner's words. Legion trims surrounding whitespac
 
 | Scope | Destination |
 | --- | --- |
-| `repo` | `Repository choices` in `.legion/configuration/workflow.md` |
+| `repo` | `Repository choices` in `<home>/.legion/repos/<repo-key>/notes.md`, or in the inner `.legion/configuration/workflow.md` in Private mode |
 | `global` | `Working preferences and lessons` in `<home>/.legion/configuration/notes.md` |
+| `team` | `Repository choices` in the tracked `.legion/configuration/workflow.md` in Shared mode |
 | `knowledge` | `<home>/.legion/knowledge-candidates.md`, returned in `files.knowledge_candidates` for Reflect |
 
-Legion adds a missing section to an existing workflow or notes file. It creates the candidates file on first save, outside the configured knowledge hub. A candidate reaches the hub only after owner approval during Reflect. Reflect reads the current candidates file and removes each handled line after the owner answers.
+The default audience uses the placement above. `every-agent` files the line under `## For every agent`. An explicit owner override goes under `## Overrides`, including when both options are supplied. Overrides are available in the two personal layers, `repo` and `global`. Legion refuses `team` outside Shared mode.
+
+Legion adds missing sections and creates repository personal notes in the Legion home on first save. The key derives from the resolved repository path so aliases use the same file. Legion creates the candidates file outside the configured knowledge hub. A candidate reaches the hub only after owner approval during Reflect. Reflect reads the current candidates file and removes each handled line after the owner answers.
 
 All scopes require the current overseer lease and its matching launch receipt for `repo`, which defaults to the working directory. For Codex, the CLI uses `CODEX_THREAD_ID` and MCP requires `_meta.threadId` on the call. Either member marker blocks the write. A refusal is an MCP error or CLI exit 1 with a message on stderr.
 
