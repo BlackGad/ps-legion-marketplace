@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 from datetime import UTC, datetime
@@ -1092,6 +1093,21 @@ def test_planned_milestone_refuses_a_task_file_that_is_not_a_number(plain: Path)
     write_json(plain / ".legion/state" / path / "tasks/invalid.json", item("1", "Odd", "done", goalId=GOAL, milestoneId=REVIEW))
     milestone = stored(plain, f"{path}/milestone.json")
     refuse(plain, "goals_write", "not a valid id", action="move", item=move_item(milestone, "done"), target={"kind": "milestone"})
+
+
+def test_planned_milestone_refuses_an_unreadable_task_folder(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = f"goals/{GOAL}/milestones/{REVIEW}"
+    tasks = plain / ".legion/state" / path / "tasks"
+    milestone = stored(plain, f"{path}/milestone.json")
+    scandir = os.scandir
+
+    def deny_task_listing(folder: Any) -> Any:
+        if folder == tasks or folder == str(tasks):
+            raise PermissionError("task folder listing denied")
+        return scandir(folder)
+
+    monkeypatch.setattr(os, "scandir", deny_task_listing)
+    refuse(plain, "goals_write", "could not list tasks", action="move", item=move_item(milestone, "done"), target={"kind": "milestone"})
 
 
 def test_planned_milestone_finishes_with_its_own_goal_as_target(plain: Path) -> None:
