@@ -25,6 +25,7 @@ from strategy_fixtures import (
 )
 
 from legion.core._run import run_command
+from legion.core._strategy_models import TITLE_LIMIT
 from legion.mcp.server import build
 from legion.services.strategy import (
     StrategyError,
@@ -500,6 +501,7 @@ def test_waiting_needs_a_reason_and_stale_revisions_are_refused(plain: Path) -> 
     refuse(plain, "goals_write", "waitingOn is required while waiting", action="move", item={**task, "status": "waiting"}, target=target)
     refuse(plain, "goals_write", "changed since you read it; read it again", action="move", item={**task, "revision": 7, "status": "done"}, target=target)
     refuse(plain, "goals_write", "title must be 1 to 60 characters", action="set", item={**task, "title": "x" * 61}, target=target)
+    assert write(plain, "goals_write", action="set", item={**task, "title": "x" * TITLE_LIMIT}, target=target)["item"]["title"] == "x" * TITLE_LIMIT
 
 
 @pytest.mark.parametrize("action", ["add", "set"])
