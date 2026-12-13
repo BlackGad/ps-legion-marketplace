@@ -79,6 +79,21 @@ def test_send_publishes_complete_message_by_rename(inbox_home: Path, repo: Path,
     assert (inbox_path(inbox_home, repo) / "done").is_dir()
 
 
+def fill_inbox(inbox_home: Path, repo: Path, texts: list[str]) -> Path:
+    new = inbox_path(inbox_home, repo) / "new"
+    new.mkdir(parents=True)
+    for index, text in enumerate(texts):
+        (new / f"{index:03d}.json").write_text(json.dumps({"from": "repo-a", "at": "2026-11-22T12:00:00+00:00", "text": text}), encoding="utf-8")
+    return new
+
+
+def lease_repo(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch_id = register_launch(inbox_home.parent, "claude", repo=repo)
+    write_lease(repo, tool="claude", launchId=launch_id)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
+    monkeypatch.delenv("LEGION_ROLE", raising=False)
+
+
 def test_read_orders_moves_and_prunes(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     root = inbox_path(inbox_home, repo)
     new = root / "new"
@@ -93,6 +108,7 @@ def test_read_orders_moves_and_prunes(inbox_home: Path, repo: Path, monkeypatch:
     (done / "recent.json").write_text("recent", encoding="utf-8")
     old = (datetime.now(UTC) - timedelta(days=8)).timestamp()
     os.utime(done / "old.json", (old, old))
+    lease_repo(inbox_home, repo, monkeypatch)
     monkeypatch.chdir(repo)
     assert run(["inbox", "read"]) == 0
     assert capsys.readouterr().out == f"from: repo-a\nat: {at}\ntext:\n    first\n\nfrom: repo-a\nat: {at}\ntext:\n    second\n\n"
@@ -100,6 +116,48 @@ def test_read_orders_moves_and_prunes(inbox_home: Path, repo: Path, monkeypatch:
     assert [path.name for path in new.iterdir()] == [".partial.json"]
     assert run(["inbox", "read", "--repo", str(repo)]) == 0
     assert capsys.readouterr().out == "inbox: empty\n"
+
+
+def test_read_in_another_repository_reads_only_the_leased_inbox(inbox_home: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    sibling = tmp_path / "sibling"
+    sibling.mkdir()
+    leased_new = fill_inbox(inbox_home, repo, ["for a"])
+    sibling_new = fill_inbox(inbox_home, sibling, ["for b"])
+    lease_repo(inbox_home, repo, monkeypatch)
+    monkeypatch.chdir(sibling)
+    assert run(["inbox", "read"]) == 0
+    assert "for a" in capsys.readouterr().out
+    assert list(leased_new.glob("*.json")) == []
+    assert len(list(sibling_new.glob("*.json"))) == 1
+    assert run(["inbox", "read", "--repo", str(sibling)]) == 0
+    assert "for b" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("situation", ["no launch", "member", "free", "foreign", "unreadable"])
+def test_read_without_the_lease_refuses_before_touching_any_inbox(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], situation: str) -> None:
+    new = fill_inbox(inbox_home, repo, ["kept"])
+    done = new.parent / "done"
+    done.mkdir()
+    old = done / "old.json"
+    old.write_text("old", encoding="utf-8")
+    stale = (datetime.now(UTC) - timedelta(days=8)).timestamp()
+    os.utime(old, (stale, stale))
+    lease_repo(inbox_home, repo, monkeypatch)
+    if situation == "no launch":
+        monkeypatch.delenv("LEGION_LAUNCH_ID")
+    elif situation == "member":
+        monkeypatch.setenv("LEGION_ROLE", "member")
+    elif situation == "free":
+        write_lease(repo).unlink()
+    elif situation == "foreign":
+        write_lease(repo, tool="claude")
+    else:
+        write_lease(repo).write_text("not json", encoding="utf-8")
+    monkeypatch.chdir(repo)
+    assert run(["inbox", "read"]) == 1
+    assert "--repo" in capsys.readouterr().err
+    assert len(list(new.glob("*.json"))) == 1
+    assert old.exists()
 
 
 def test_message_file_round_trips_through_the_model(inbox_home: Path, repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

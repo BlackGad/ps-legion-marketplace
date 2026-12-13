@@ -42,12 +42,12 @@ class LeaseState:
     lease: Lease | None = None
 
 
-def _requesting_launch_id() -> str:
+def requesting_launch_id() -> str:
     return "" if is_member(os.environ) else os.environ.get(LAUNCH_ID, "")
 
 
 def _is_holder(lease: Lease, codex_thread: str | None, *, require_codex_thread: bool) -> bool:
-    if lease.launch_id != _requesting_launch_id():
+    if lease.launch_id != requesting_launch_id():
         return False
     if lease.tool != "codex":
         return True
@@ -82,7 +82,7 @@ def guard_write(repo: Path, *, codex_thread: str | None = None) -> Iterator[None
 
 
 def take(repo: Path, home: Path) -> str:
-    launch_id = _requesting_launch_id()
+    launch_id = requesting_launch_id()
     if not launch_id:
         raise LeaseError("open this repository with legion")
     path = lease_path(repo)
