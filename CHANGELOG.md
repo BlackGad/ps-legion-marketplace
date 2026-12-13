@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.45.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.44.2...v0.45.0) (2026-12-12)
+
+
+### Features
+
+* **context:** build the pack file ([#282](https://github.com/BlackGad/ps-legion-marketplace/issues/282)) ([6893fee](https://github.com/BlackGad/ps-legion-marketplace/commit/6893fee763388c7806a988c5a4639505e571cd98))
+* **context:** deliver the pack at session start and lease take ([#285](https://github.com/BlackGad/ps-legion-marketplace/issues/285)) ([04cce1b](https://github.com/BlackGad/ps-legion-marketplace/commit/04cce1b6c7838853bc20837c8759d4c56f0012e0))
+* **dispatch:** put the member pack in the staged brief ([#284](https://github.com/BlackGad/ps-legion-marketplace/issues/284)) ([5b787c6](https://github.com/BlackGad/ps-legion-marketplace/commit/5b787c67d1bc2499b2daa4162ba6c0af7566e331))
+* **limits:** show limits on dispatch close and in the takeover brief ([#283](https://github.com/BlackGad/ps-legion-marketplace/issues/283)) ([4e42863](https://github.com/BlackGad/ps-legion-marketplace/commit/4e4286374c82a745b5092bf51318b02e8c7fd406))
+* **overseer:** read owner files from the context pack ([#291](https://github.com/BlackGad/ps-legion-marketplace/issues/291)) ([7a607a4](https://github.com/BlackGad/ps-legion-marketplace/commit/7a607a4a32b9a0dec57066cb559a6a6fe11bf426))
+* **remember:** personal repository notes, overrides and audiences ([#270](https://github.com/BlackGad/ps-legion-marketplace/issues/270)) ([c910bb8](https://github.com/BlackGad/ps-legion-marketplace/commit/c910bb82c6814e4ec3456c681f06a1e0be7bef68))
+
+
+### Fixes
+
+* **run:** treat EPERM from an exiting process group as gone ([#280](https://github.com/BlackGad/ps-legion-marketplace/issues/280)) ([b13bb69](https://github.com/BlackGad/ps-legion-marketplace/commit/b13bb6909b681c2b886032d1c2493278e263e404))
+* **skills:** never block the session with a question dialog ([#277](https://github.com/BlackGad/ps-legion-marketplace/issues/277)) ([94b34bc](https://github.com/BlackGad/ps-legion-marketplace/commit/94b34bc01b05388fe0cb202dc335b54264a26354))
+* **telegram:** Legion finishes pairing itself ([#279](https://github.com/BlackGad/ps-legion-marketplace/issues/279)) ([d909235](https://github.com/BlackGad/ps-legion-marketplace/commit/d9092354eecff69d0210ccad621b490bf4ebc843))
+
+
+### Refactoring
+
+* **skills:** merge legion-repository into legion-overseer ([#269](https://github.com/BlackGad/ps-legion-marketplace/issues/269)) ([1335608](https://github.com/BlackGad/ps-legion-marketplace/commit/133560885ca318366d5b0e1dddd6f326ace93035))
+
+
+### Tests
+
+* **integration:** cover repeat install log locks ([#275](https://github.com/BlackGad/ps-legion-marketplace/issues/275)) ([3014954](https://github.com/BlackGad/ps-legion-marketplace/commit/30149542e2dc796635f60e8ae64df4ee0911b922))
+* **limits:** steady the Copilot fresh-quota test ([#287](https://github.com/BlackGad/ps-legion-marketplace/issues/287)) ([444e75e](https://github.com/BlackGad/ps-legion-marketplace/commit/444e75e691cafe550c65646633179143f82fd0bf))
+* **limits:** wait for the fake CLI to exit in every limits test ([#288](https://github.com/BlackGad/ps-legion-marketplace/issues/288)) ([d50f24f](https://github.com/BlackGad/ps-legion-marketplace/commit/d50f24f8e082ef4409abae4d8e2a1554ef361b1f))
+* steady the dispatch attention tests on slow runners ([#273](https://github.com/BlackGad/ps-legion-marketplace/issues/273)) ([d971674](https://github.com/BlackGad/ps-legion-marketplace/commit/d97167495f4e84fd7511f85e4394fbfa42e94967))
+* **turn-end:** isolate the combined stop reason from host processes ([#290](https://github.com/BlackGad/ps-legion-marketplace/issues/290)) ([9af4dcb](https://github.com/BlackGad/ps-legion-marketplace/commit/9af4dcb319283e92783c537f81bde952cc8495c9))
+
 ## [0.44.2](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.44.1...v0.44.2) (2026-12-12)
 
 
