@@ -443,6 +443,18 @@ def finish(
     return moved.rowcount == 1
 
 
+def refuse_result(home: Path, id: str, session_id: str | None, reason: str) -> bool:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return False
+        refused = connection.execute(
+            "UPDATE dispatches SET state = 'failed', ended_at = ?, exit_code = 1, session_id = ?, reason = ?, launch = json_remove(launch, '$.remote') "
+            "WHERE id = ? AND json_extract(launch, '$.remote') = 'pending'",
+            (time.time(), session_id, reason, id),
+        )
+    return refused.rowcount == 1
+
+
 def clear_cleanup(home: Path, id: str) -> bool:
     with _transaction(home, create=False) as connection:
         if connection is None:

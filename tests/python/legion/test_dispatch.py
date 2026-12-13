@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shlex
 import shutil
 import sqlite3
@@ -7,6 +8,7 @@ import stat
 import subprocess
 import sys
 from collections.abc import Iterator
+from functools import partial
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -272,7 +274,11 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         "    time.sleep(0.02)\n"
         'if (temp / "commit").exists():\n'
         '    if (temp / "side-branch").exists():\n'
+        '        if (temp / "tag-side").exists():\n'
+        '            subprocess.run(["git", "tag", "side"], check=True)\n'
         '        subprocess.run(["git", "switch", "-qc", "side"], check=True)\n'
+        '        if (temp / "drop-result").exists():\n'
+        '            subprocess.run(["git", "branch", "-qD", "legion-result"], check=True)\n'
         '    Path("result.txt").write_text("member result", encoding="utf-8")\n'
         '    subprocess.run(["git", "add", "result.txt"], check=True)\n'
         '    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "member result"], check=True)\n'
@@ -1640,15 +1646,25 @@ def test_a_private_checkout_keeps_the_target_author_when_git_needs_a_configured_
     assert git(dispatch.worktree, "log", "-1", "--format=%an <%ae>") == "Project Author <project@example.invalid>"
 
 
-def test_a_commit_on_another_branch_is_refused_and_the_run_copy_kept(dispatch: DispatchBench) -> None:
-    member_triggers(dispatch, "commit", "side-branch")
+@pytest.mark.parametrize("variant", [[], ["drop-result"], ["tag-side"]])
+def test_a_commit_on_another_branch_is_refused_the_run_copy_kept_and_the_member_resumable(dispatch: DispatchBench, variant: list[str]) -> None:
+    member_triggers(dispatch, "commit", "side-branch", *variant)
     admitted = head(dispatch)
     dispatch.start("first")
     dispatch.wait("first")
-    with pytest.raises(DispatchError, match=r"commit [0-9a-f]{12} is on branch side, not on legion-result"):
-        collect_run(dispatch.home, "first", codex_thread=SESSION)
     assert head(dispatch) == admitted
     assert dispatch.private.exists()
+    row = _journal.get(dispatch.home, "first")
+    assert row is not None
+    assert (row["state"], row["session_id"]) == ("failed", SESSION)
+    assert re.fullmatch(r"commit [0-9a-f]{12} is on branch side, not on legion-result.*", row["reason"] or "")
+    # The owner takes the commit from the kept run copy, clears it, and resumes the member.
+    git(dispatch.worktree, "fetch", "--quiet", str(dispatch.private / "repo"), "refs/heads/side")
+    shutil.rmtree(dispatch.private, onexc=partial(_home.unlink_readonly, dispatch.private))
+    (dispatch.temp / "commit").unlink()
+    dispatch.start("again", resume="first")
+    assert dispatch.wait("again").returncode == 0
+    assert json.loads((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()[-1])["args"][-2:] == ["--resume", SESSION]
 
 
 @pytest.mark.parametrize("dispatch", ["sha1", "sha256"], indirect=True)

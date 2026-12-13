@@ -287,19 +287,19 @@ def _bundle(repo: Path, admitted: str, destination: Path) -> None:
     if not _home.owner_path_safe(repo, repo.parent):
         raise ValueError("repository path contains a link")
     try:
-        result = exchange.git(repo, "rev-parse", "--verify", exchange.RESULT_REF, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        tip = exchange.git(repo, "rev-parse", "--verify", exchange.RESULT_REF, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode("ascii").strip()
     except subprocess.CalledProcessError:
-        return
-    branches = exchange.git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads", stdout=subprocess.PIPE).stdout.decode("utf-8").split()
-    for branch in branches:
-        if f"refs/heads/{branch}" == exchange.RESULT_REF:
-            continue
-        side = exchange.git(repo, "rev-list", "--max-count=1", f"refs/heads/{branch}", f"^{exchange.RESULT_REF}", stdout=subprocess.PIPE).stdout.decode("ascii").strip()
-        if side:
-            note = f"commit {side[:12]} is on branch {branch}, not on {exchange.RESULT_BRANCH}; resume the member to commit on {exchange.RESULT_BRANCH}."
+        tip = None
+    # Full ref names, one per line. A missing result branch is compared against the admitted commit.
+    base = exchange.RESULT_REF if tip else admitted
+    listing = exchange.git(repo, "for-each-ref", f"--no-merged={base}", "--format=%(objectname)%09%(refname)", "refs/heads/", stdout=subprocess.PIPE).stdout
+    for line in listing.decode("utf-8", errors="replace").split("\n"):
+        commit, _, ref = line.partition("\t")
+        if ref:
+            note = f"commit {commit[:12]} is on branch {ref.removeprefix('refs/heads/')}, not on {exchange.RESULT_BRANCH}; resume the member to commit on {exchange.RESULT_BRANCH}."
             destination.with_name(exchange.RESULT_SIDE).write_text(note, encoding="utf-8")
             return
-    if result.stdout.decode("ascii").strip() == admitted:
+    if tip is None or tip == admitted:
         return
     exchange.git(repo, *exchange.result_bundle_args(admitted, str(destination)), stderr=subprocess.DEVNULL)
     if destination.stat().st_size > exchange.RESULT_LIMITS[exchange.RESULT_BUNDLE]:

@@ -206,6 +206,8 @@ def _finish_exchange(home: Path, id: str, pid: int, state: str, reason: str, *, 
 def _collect_exchange(home: Path, id: str, pid: int, placement: Placement, stop_requested: Callable[[], bool]) -> int:
     try:
         print(collect_result(home, id, placement, runner_pid=pid, stop_requested=stop_requested), file=sys.stderr, flush=True)
+    except _exchange.ResultRefusedError as error:
+        print(error, file=sys.stderr, flush=True)
     except (DispatchError, _lease.LeaseError, OSError, ValueError) as error:
         reason = " ".join(str(error).split())
         row = _journal.get(home, id)
