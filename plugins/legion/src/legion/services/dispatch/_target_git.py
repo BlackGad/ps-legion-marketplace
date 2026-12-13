@@ -360,8 +360,9 @@ def import_result(target: Target, exchange: Exchange, *, stop_requested: Callabl
     current = capture(target.worktree)
     if current.ref != ref or current.commit not in (target.commit, tip):
         raise DispatchError("target moved since admission")
-    if current.commit != tip and not _advance(target, ref, staging, bundle, tip, stop_requested):
-        return None
+    # Keep the other branches first, so a failure there leaves the target branch untouched.
     if keep_as is not None:
         _keep(target.worktree, bundle, heads, keep_as)
+    if current.commit != tip and not _advance(target, ref, staging, bundle, tip, stop_requested):
+        return None
     return tip

@@ -96,6 +96,22 @@ def test_other_branches_need_the_admitted_target(worktree: Path, with_result: bo
 
 
 @pytest.mark.integration
+def test_a_kept_ref_that_cannot_be_written_leaves_the_target_untouched(worktree: Path) -> None:
+    target, exchange, guest = stage(worktree)
+    commit_result(guest)
+    git(guest, "switch", "-qc", "side")
+    commit_result(guest, "side.txt")
+    git(guest, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle"), ["refs/heads/legion-result", "refs/heads/side"]))
+    lock = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "refs/legion/kept/first/side.lock"
+    lock.parent.mkdir(parents=True)
+    lock.touch()
+    before = host_state(worktree)
+    with pytest.raises(DispatchError, match="could not keep the member's other branches"):
+        _target_git.import_result(target, exchange, keep_as="first")
+    assert host_state(worktree) == before
+
+
+@pytest.mark.integration
 def test_independent_clone_and_checked_out_fast_forward(worktree: Path) -> None:
     base = git(worktree, "rev-parse", "HEAD")
     main = git(worktree, "rev-parse", "main")
