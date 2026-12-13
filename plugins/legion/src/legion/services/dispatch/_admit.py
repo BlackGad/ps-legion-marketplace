@@ -453,8 +453,7 @@ def _check_resume(home: Path, request: Request, session: str | None, worker: Res
 
 def _check_brief(request: Request, target: _target_git.Target) -> None:
     brief = request.brief.read_text(encoding="utf-8", errors="surrogateescape")
-    tracked = _target_git.commit_paths(target)
-    if name := _brief_paths.unseen_path(brief, target.worktree, request.repo, tracked):
+    if name := _brief_paths.unseen_path(brief, target.worktree, request.repo, partial(_target_git.commit_paths, target)):
         raise DispatchError(f"The member cannot see {name}. Add it to attachments and refer to it by inbox basename.")
 
 
