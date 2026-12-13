@@ -450,7 +450,7 @@ def test_owner_messages_follow_the_guardians_profile() -> None:
         assert rule in personalisation, rule
     assert "Follow the context pack for owner notes, routing lines, the Guardian's profile" in read("legion-overseer/SKILL.md")
     overseer = read("legion-overseer/SKILL.md")
-    assert "A Copilot overseer has no turn-end reminder" in overseer
+    assert "the turn-end reminder points at the pack the same way for Claude Code, Codex and Copilot" in overseer
     assert "legion-overseer/SKILL.md#follow-pack" in personalisation
     assert "legion-overseer/SKILL.md#follow-pack" in read("legion-personalisation/references/fields.md")
     for stale in ("Read it again at each dispatch", "again at each dispatch, member resume"):

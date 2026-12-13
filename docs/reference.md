@@ -201,7 +201,7 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 #### Settings and Claude permissions
 
 - `~/.legion/configuration/personalisation.json` holds account folders, verified channels owned by Guardians and runtime settings. Each Guardian can own one channel per kind. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
-- Set `reread_hours` to a nonnegative integer to control how often Claude Code and Codex overseers reread their context at turn end. It defaults to 2 hours. Set it to 0 to disable periodic rereads while keeping rereads for owner edits. Copilot gets no context reminder but still gets dispatch reminders; a Copilot overseer rereads on the timer and after you say a file changed, and takes the lease again only when `legion lease status` says it holds it.
+- Set `reread_hours` to a nonnegative integer to control how often overseers reread their context at turn end. It defaults to 2 hours. Set it to 0 to disable periodic rereads while keeping rereads for owner edits.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
 
 For every Claude account, setup adds the permission rule `Bash(LEGION_ROLE=member *)` to its `settings.json` so the overseer can start legion members without a prompt. Setup also fills missing `attribution.commit` and `attribution.pr` values with empty strings to turn off Claude's default commit and pull request attribution. Setup preserves values you have already set and reports `skip: attribution in <folder> (already done)` on repeat.

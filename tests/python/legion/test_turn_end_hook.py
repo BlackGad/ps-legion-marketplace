@@ -40,7 +40,8 @@ SHARED = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"
 COPILOT = json.loads((PLUGIN / "hooks" / "copilot-hooks.json").read_text(encoding="utf-8"))["hooks"]["agentStop"][0]
 COMMANDS = {"command": SHARED["command"], "commandWindows": SHARED["commandWindows"], "bash": COPILOT["bash"], "powershell": COPILOT["powershell"]}
 STOP = {"hook_event_name": "Stop", "stop_hook_active": False}
-AGENT_STOP = {"hook_event_name": "agentStop", "stop_hook_active": False}
+# The shape Copilot 0.45.0 sends to agentStop: camelCase session id, no event name.
+AGENT_STOP = {"sessionId": "3bfd5829-9b10-466f-bc3d-70f44674f987", "timestamp": 1797150511950, "transcriptPath": "/session/events.jsonl", "stopReason": "end_turn", "stop_hook_active": False}
 # Each manifest command, the tool whose lease it serves and that tool's turn-end event.
 TOOLS = {"command": ("claude", STOP), "commandWindows": ("claude", STOP), "bash": ("copilot", AGENT_STOP), "powershell": ("copilot", AGENT_STOP)}
 
@@ -262,6 +263,7 @@ def test_stop_allows_for_members_a_second_stop_and_other_events(tmp_path: Path) 
     assert decision(run_command("command", home, repo, {**STOP, "hook_event_name": "SubagentStop"})) == {}
     assert decision(run_command("command", home, repo, {"stop_hook_active": False})) == {}
     assert decision(run_command("command", home, repo, {**STOP, "hook_event_name": "agentStop"})) == {}
+    assert decision(run_command("bash", home, repo, {**AGENT_STOP, "stopReason": "tool_use"})) == {}
     assert decision(run_command("command", home, repo, {**STOP, "agent_id": "agent-1"})) == {}
 
 
@@ -368,6 +370,18 @@ def test_due_pack_still_names_owner_changes(pack_session: tuple[Path, Path, Path
     assert "## Owner changes" in pack
     assert "global notes, profile.md" in pack
     assert pack_stop(home, repo) == {}
+
+
+def test_copilot_agent_stop_payload_gets_the_pack_pointer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = make_repo(tmp_path, Lease("copilot", "copilot-a", LAUNCH))
+    monkeypatch.setenv(LAUNCH_ID, LAUNCH)
+    create_time = psutil.Process.create_time
+    monkeypatch.setattr(psutil.Process, "create_time", lambda process: time.time() if process.pid == os.getpid() else create_time(process))
+    deliver_initial_pack(home)
+    open_runs(home, repo)
+    answer = json.loads(turn_end(json.dumps({"cwd": str(repo), **AGENT_STOP}), home, os.environ))
+    assert answer["decision"] == "block"
+    assert answer["reason"].startswith("Wait on run build-a and collect run build-b.")
 
 
 def test_attention_and_due_share_one_stop_reason(pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
