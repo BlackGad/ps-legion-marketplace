@@ -123,7 +123,7 @@ def test_tool_skills_keep_owner_approval_and_resume_constraints(tool: str) -> No
 
 def test_frozen_review_route() -> None:
     reviews = read("legion-overseer/references/reviews.md")
-    for phrase in ("git worktree add --detach", "git status --porcelain", "git rev-parse HEAD", "Discard the result", "permits the repository's gates"):
+    for phrase in ("git worktree add --detach", "git status --porcelain", "git rev-parse HEAD", "Discard the result", "permits the tracked checks named in the brief"):
         assert phrase in reviews
     assert "reviews.md#frozen-review-route" in read("legion-overseer/references/milestone-flow.md")
 
@@ -195,7 +195,11 @@ def test_private_worktrees_copy_configuration_and_scripts_before_dispatch() -> N
         assert re.search(r"Before dispatch.*configuration and scripts.*\[lanes.md\]\(lanes.md\).*Private copies.*overseer's own gate runs", read(f"legion-overseer/references/{file}"), re.IGNORECASE)
     task = read("legion-member/references/task.md")
     assert "read-only copies" not in task
-    assert re.search(r"private checkout has no `\.legion/`", task, re.IGNORECASE)
+    assert "In Private mode members receive no `.legion/` files" in task
+    assert "In Shared mode the tracked `.legion/` files come with the commit" in task
+    assert "members receive no `.legion/` files" in lanes
+    assert "Never attach private gate scripts" in read("legion-overseer/references/task-loop.md")
+    assert "permits the tracked checks named in the brief" in read("legion-overseer/references/reviews.md")
     assert "Run the check command in the brief and name it in the report" in task
     assert "indexed gate scripts stay with the overseer" in task
     assert "tracked command" in read("legion-overseer/references/task-loop.md")

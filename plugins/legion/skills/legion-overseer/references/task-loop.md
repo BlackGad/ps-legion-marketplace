@@ -79,7 +79,7 @@ Read intermediate output with MCP `progress` or `legion progress <id>`. After a 
 
 ### Dispatch attachments
 
-For builds and reviews, supply needed ignored, untracked or external files through the `attachments` list inside `request`. Replace their paths in the brief with inbox basenames and tell the member to read them from `LEGION_INBOX`. Use checkout-relative paths for inputs in the admitted commit. Fill `{ATTACHMENT_BASENAMES}` where the template includes it and drop the attachment line when there are no attachments.
+For builds and reviews, supply needed ignored, untracked or external files through the `attachments` list inside `request`. Replace their paths in the brief with inbox basenames and tell the member to read them from `LEGION_INBOX`. Use checkout-relative paths for inputs in the admitted commit. Fill `{ATTACHMENT_BASENAMES}` where the template includes it and drop the attachment line when there are no attachments. Never attach private gate scripts (`.legion/scripts/`): members run the tracked check named in the brief.
 
 ## Dispatches and updates
 
