@@ -188,14 +188,17 @@ def test_private_worktrees_copy_configuration_and_scripts_before_dispatch() -> N
     lanes = read("legion-overseer/references/lanes.md")
     assert "a new lane or review worktree has no `.legion/`" in lanes
     assert re.search(r"Before dispatch.*copies.*\.legion/configuration/.*\.legion/scripts/.*main tree.*same paths in the worktree", lanes, re.IGNORECASE)
-    assert "read-only; script or rules changes go through the main tree" in lanes
+    assert "The copies are for the overseer's own gate runs in that worktree, not for members" in lanes
     assert "Shared mode needs no copy" in lanes
     assert re.search(r"shares `info/exclude`.*copies and scratch ignored", lanes, re.IGNORECASE)
     for file in ("reviews.md", "task-loop.md"):
-        assert re.search(r"Before dispatch.*configuration and scripts.*\[lanes.md\]\(lanes.md\).*Private copies", read(f"legion-overseer/references/{file}"), re.IGNORECASE)
+        assert re.search(r"Before dispatch.*configuration and scripts.*\[lanes.md\]\(lanes.md\).*Private copies.*overseer's own gate runs", read(f"legion-overseer/references/{file}"), re.IGNORECASE)
     task = read("legion-member/references/task.md")
-    assert re.search(r"Private worktree.*read-only copies.*\.legion/configuration/.*\.legion/scripts/", task, re.IGNORECASE)
-    assert "Run indexed checks from those copies" in task
+    assert "read-only copies" not in task
+    assert re.search(r"private checkout has no `\.legion/`", task, re.IGNORECASE)
+    assert "Run the check command in the brief and name it in the report" in task
+    assert "indexed gate scripts stay with the overseer" in task
+    assert "tracked command" in read("legion-overseer/references/task-loop.md")
     assert re.search(r"script or rule needs changing, stop and report.*main tree", task, re.IGNORECASE)
 
 
