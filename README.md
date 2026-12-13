@@ -130,14 +130,7 @@ Legion delivers working features. But a feature can work and still be built in a
 
 The result was good for the business. But it was built in a way that would cost a lot of technical debt later. You are the one who can see that early.
 
-What I would do from the first day:
-
-- **Point Legion at your specification.** Ask it to tell you about any contradiction before it changes course.
-- **Say what must stay the same.** Old code keeps working. New code uses the new way.
-- **Ask for nothing beyond the request.** Extras are quick to add and costly to keep.
-- **Ask for stacked pull requests of a size you can review.** Each one is a finished feature.
-- **Plan a cleanup milestone after a series.** Remove repeated docs and tests, and keep all features.
-- **Say it once.** Legion keeps what you tell it in its notes and knowledge, so the next task starts with it.
+These are things you can run into. Your flow may go differently from what you expect. That is normal. Build the habit of correcting Legion and telling it how to work. Say it once, and Legion keeps it in its notes and knowledge. Legion is not a magic box. It works well when you guide it.
 
 ## What is coming
 
