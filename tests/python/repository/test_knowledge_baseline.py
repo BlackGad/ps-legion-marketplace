@@ -77,6 +77,10 @@ def test_checkpoint_carries_the_method_index_and_full_methods_verbatim() -> None
         ("legion-member/SKILL.md", "Documentation", "Documentation Stratification", 2),
         ("legion-overseer/references/reviews.md", "Documentation", "Documentation Stratification", 1),
         ("legion-member/SKILL.md", "Requested work", "Constructive Dissent", 1),
+        ("legion-overseer/references/roadmap.md", "System coherence", "System Coherence", 2),
+        ("legion-overseer/references/milestone-flow.md", "System coherence", "System Coherence", 2),
+        ("legion-overseer/references/task-loop.md", "System coherence", "System Coherence", 1),
+        ("legion-member/SKILL.md", "System coherence", "System Coherence", 1),
     ],
 )
 def test_every_baked_rule_names_its_source(file: str, section: str, method: str, minimum_rules: int) -> None:

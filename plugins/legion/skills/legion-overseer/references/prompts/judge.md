@@ -4,6 +4,8 @@ Before deciding, use the shared milestone record supplied with the brief. For ea
 
 For each milestone scope change, trace the owner's decision to the recorded scope and shipped result. For retained cuts, check the backlog item or its history receipt for the originating milestone and cut reason. Report any unapproved intake during Rethink or Simplify and any missing cut receipt.
 
+Check the integrated result against the repository's current approved design.
+
 ## 4. Judgment
 
 **Objective:** Independently evaluate the resulting system and determine whether the milestone satisfies its functional and engineering quality criteria.

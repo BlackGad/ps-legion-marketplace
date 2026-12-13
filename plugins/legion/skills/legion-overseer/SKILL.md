@@ -22,7 +22,7 @@ Skill rules state their reason. A short form of a rule is valid only if it keeps
 Use the shared [terms](references/terms.md) for accounts, models, and the owner's vocabulary.
 
 - **Goal:** a larger outcome the owner wants, with a roadmap of milestones.
-- **Milestone:** one deliverable step under a goal. It gets a spec and plan and ends with gates, Rethink, Simplify, Judge, Reflect and close-out.
+- **Milestone:** one deliverable step under a goal. It gets a plan and a spec when the design change needs one. It ends with gates, Rethink, Simplify, Judge, Reflect and close-out.
 - **Task:** one scoped step. One legion member does it in one run, with tests and a commit. The overseer reviews it. Tasks are numbered 1, 2, 3 in plan order. Number fix rounds for task N as N.1, N.2, and so on. The lane folder and branch carry the number ([lanes](references/lanes.md)).
 - **Ad hoc work:** a request outside the scope of an existing milestone.
 

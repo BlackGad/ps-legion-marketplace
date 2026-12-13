@@ -788,7 +788,8 @@ These paths belong to the selected home and sit outside the code repository's hi
 | Running sessions and stop file | `~/.legion/run/` |
 | Windows command replacement or removal log | `~/.legion/temp/uv-tool.log` |
 | Repository Guardian ID | `<repo>/.legion/guardian` |
-| Local specs and plans | `<repo>/.legion/docs/specs/`, `plans/` |
+| Product specs | The repository's design home, named by the Design choice in `workflow.md` |
+| Local plans | `<repo>/.legion/docs/plans/` |
 | Scratch files | `<repo>/.legion/temp/` |
 
 ### Locate tracked repository state

@@ -11,7 +11,6 @@
   state/goals/
   state/backlog/
   state/history/
-  docs/specs/
   docs/plans/
   temp/
 ```
@@ -33,8 +32,8 @@ Preserve unrelated ignore rules. Git shares `.git/info/exclude` across worktrees
 
 `guardian` holds one Guardian ID. Keep it local in both modes. In Private mode the inner repository's Git exclude uses `/guardian`. In Shared mode the code repository's Git exclude uses `.legion/guardian` and covers all its worktrees. Launch refuses a tracked assignment file. Dismissing Shared orchestration leaves that exclude entry in place. Moving or copying the folder retains the file. A fresh clone starts without it.
 
-`temp/` is legion scratch, cleaned at milestone close-out. `docs/` holds local specs and plans; never commit or clean them. Commit `configuration/`, `scripts/`, and `state/` in the repository named above. Keep unrelated `.agents/skills` and `.agents/plugins` intact. Git cannot track an empty directory; use a `.gitkeep` in `history/` when needed. Create `temp/` locally; it stays untracked.
+Specs are product documents. Commit them in the product repository where it keeps its design. Keep plans local in `docs/`, and briefs and reports local in `temp/`. Clean `temp/` at milestone close-out after archiving needed evidence. Commit `configuration/`, `scripts/`, and `state/` in the repository named above. Keep unrelated `.agents/skills` and `.agents/plugins` intact. Git cannot track an empty directory; use a `.gitkeep` in `history/` when needed. Create `temp/` locally; it stays untracked.
 
 `state/goals/` and `state/backlog/` can start empty or missing. Strategy tools write their records and order files as items are added. See [strategy tools](read-tools.md#strategy) and [work cycle](roadmap.md).
 
-Project JSON contains only schemaVersion and optional editor schema metadata. Workflow records spec and plan paths, the rules file, gates, delivery, routing and neutral knowledge label. Only fixed repo steps belong in `scripts/`; one-off exploration does not need a script.
+Project JSON contains only schemaVersion and optional editor schema metadata. Workflow records the Design choice, plan path, rules file, gates, delivery, routing and neutral knowledge label. Only fixed repo steps belong in `scripts/`; one-off exploration does not need a script.
