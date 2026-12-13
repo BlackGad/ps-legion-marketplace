@@ -29,6 +29,7 @@ windows_only = pytest.mark.skipif(os.name != "nt", reason="account programs are 
 @pytest.fixture
 def inbox_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("LEGION_HOME", raising=False)
     return tmp_path / ".legion"
 
 
@@ -79,17 +80,26 @@ def test_send_publishes_complete_message_by_rename(inbox_home: Path, repo: Path,
     assert (inbox_path(inbox_home, repo) / "done").is_dir()
 
 
-def fill_inbox(inbox_home: Path, repo: Path, texts: list[str]) -> Path:
+def fill_inbox(inbox_home: Path, repo: Path, text: str) -> Path:
     new = inbox_path(inbox_home, repo) / "new"
     new.mkdir(parents=True)
-    for index, text in enumerate(texts):
-        (new / f"{index:03d}.json").write_text(json.dumps({"from": "repo-a", "at": "2026-11-22T12:00:00+00:00", "text": text}), encoding="utf-8")
+    (new / "001.json").write_text(json.dumps({"from": "repo-a", "at": "2026-11-22T12:00:00+00:00", "text": text}), encoding="utf-8")
     return new
 
 
-def lease_repo(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    launch_id = register_launch(inbox_home.parent, "claude", repo=repo)
-    write_lease(repo, tool="claude", launchId=launch_id)
+def age_done_file(new: Path) -> Path:
+    done = new.parent / "done"
+    done.mkdir()
+    old = done / "old.json"
+    old.write_text("old", encoding="utf-8")
+    stale = (datetime.now(UTC) - timedelta(days=8)).timestamp()
+    os.utime(old, (stale, stale))
+    return old
+
+
+def lease_repo(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, tool: str = "claude", **lease: str) -> None:
+    launch_id = register_launch(inbox_home.parent, tool, repo=repo)
+    write_lease(repo, tool=tool, launchId=launch_id, **lease)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
 
@@ -121,8 +131,8 @@ def test_read_orders_moves_and_prunes(inbox_home: Path, repo: Path, monkeypatch:
 def test_read_in_another_repository_reads_only_the_leased_inbox(inbox_home: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     sibling = tmp_path / "sibling"
     sibling.mkdir()
-    leased_new = fill_inbox(inbox_home, repo, ["for a"])
-    sibling_new = fill_inbox(inbox_home, sibling, ["for b"])
+    leased_new = fill_inbox(inbox_home, repo, "for a")
+    sibling_new = fill_inbox(inbox_home, sibling, "for b")
     lease_repo(inbox_home, repo, monkeypatch)
     monkeypatch.chdir(sibling)
     assert run(["inbox", "read"]) == 0
@@ -133,16 +143,31 @@ def test_read_in_another_repository_reads_only_the_leased_inbox(inbox_home: Path
     assert "for b" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("situation", ["no launch", "member", "free", "foreign", "unreadable"])
-def test_read_without_the_lease_refuses_before_touching_any_inbox(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], situation: str) -> None:
-    new = fill_inbox(inbox_home, repo, ["kept"])
-    done = new.parent / "done"
-    done.mkdir()
-    old = done / "old.json"
-    old.write_text("old", encoding="utf-8")
-    stale = (datetime.now(UTC) - timedelta(days=8)).timestamp()
-    os.utime(old, (stale, stale))
-    lease_repo(inbox_home, repo, monkeypatch)
+def test_read_uses_the_session_home_from_the_environment(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    session_home = tmp_path / "session home"
+    session_home.mkdir()
+    monkeypatch.setenv("LEGION_HOME", str(session_home))
+    leased_new = fill_inbox(session_home / ".legion", repo, "for a")
+    lease_repo(session_home / ".legion", repo, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    assert run(["inbox", "read"]) == 0
+    assert "for a" in capsys.readouterr().out
+    assert list(leased_new.glob("*.json")) == []
+
+
+@pytest.mark.parametrize("situation", ["no launch", "member", "free", "foreign", "wrong thread", "unreadable"])
+def test_read_without_the_lease_refuses_before_touching_any_inbox(
+    inbox_home: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], situation: str
+) -> None:
+    sibling = tmp_path / "sibling"
+    sibling.mkdir()
+    inboxes = [fill_inbox(inbox_home, folder, "kept") for folder in (repo, sibling)]
+    stale_files = [age_done_file(new) for new in inboxes]
+    if situation == "wrong thread":
+        monkeypatch.setenv("CODEX_THREAD_ID", "this-thread")
+        lease_repo(inbox_home, repo, monkeypatch, "codex", session="another-thread")
+    else:
+        lease_repo(inbox_home, repo, monkeypatch)
     if situation == "no launch":
         monkeypatch.delenv("LEGION_LAUNCH_ID")
     elif situation == "member":
@@ -151,13 +176,13 @@ def test_read_without_the_lease_refuses_before_touching_any_inbox(inbox_home: Pa
         write_lease(repo).unlink()
     elif situation == "foreign":
         write_lease(repo, tool="claude")
-    else:
+    elif situation == "unreadable":
         write_lease(repo).write_text("not json", encoding="utf-8")
-    monkeypatch.chdir(repo)
+    monkeypatch.chdir(sibling)
     assert run(["inbox", "read"]) == 1
     assert "--repo" in capsys.readouterr().err
-    assert len(list(new.glob("*.json"))) == 1
-    assert old.exists()
+    assert all(len(list(new.glob("*.json"))) == 1 for new in inboxes)
+    assert all(stale.exists() for stale in stale_files)
 
 
 def test_message_file_round_trips_through_the_model(inbox_home: Path, repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

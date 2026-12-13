@@ -485,12 +485,11 @@ def inbox_read(context: click.Context, repo: Optional[Path]) -> None:
     from legion.services.channels import _inbox
     from legion.services.repository import _lease
 
-    home = context.obj
     if repo is not None:
-        _inbox.read(repo, home)
+        _inbox.read(repo, context.obj)
         return
     try:
-        _inbox.read_leased(home)
+        _inbox.read_leased(context.meta["session_home"])
     except _lease.LeaseError as error:
         click.echo(f"inbox: {error}", err=True)
         context.exit(1)
