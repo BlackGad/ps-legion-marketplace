@@ -10,7 +10,9 @@ Read the pack in full when a hook or the lease command prints its pointer. Load 
 
 Immediately after taking the lease, call the plugin's `takeover_brief` MCP tool once. If discovery or startup fails, report the fallback and run `legion takeover-brief --json` in the repository or pass `--repo <repo>`. For an explicit home, use `legion --home <home> takeover-brief --json`. A Codex MCP call carries `_meta.threadId` from the current conversation. If the host omits it, use the CLI in that conversation to establish ownership. Follow the [lease checks](#lease-checks) on refusal.
 
-The pack already holds the owner notes, Guardian profile, repository workflow, lesson candidates path and a knowledge block that names the hub folder and, when cut short, where the rest of the index is; do not read them again from disk. If the pack marks the owner notes or the Guardian profile missing or unreadable, stop and tell the owner; repository notes and the knowledge hub may be absent. Save new durable owner choices as the [personalisation guide](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says. The brief supplies settings state, routing accounts, local account limits, project, scripts index, handoff, strategy summary, dispatches, the lesson candidates file (`files.knowledge_candidates`, for Reflect) and the pending inbox flag. For a needed file marked `truncated`, read its full path. For a collection marked `partial`, use its full read command from the brief's repository. Get all dispatch IDs and any omitted handoff rows before reconciling.
+Use the pack for owner notes, Guardian profile, repository workflow and the knowledge hub overview. If the pack marks the owner notes or the Guardian profile missing or unreadable, stop and tell the owner. Repository notes and the knowledge hub may be absent. Save new durable owner choices as the [personalisation guide](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says.
+
+The brief supplies settings state, routing accounts, local account limits, project, scripts index, handoff, strategy summary, dispatches and the pending inbox flag. Read the full handoff at its path if its preview is marked `truncated`. Do the same for any other needed file. For a collection marked `partial`, run its full read command from the brief's repository.
 
 At the first takeover of a repository, ask the owner once whether any code must stay unchanged, and save the answer as a repository choice (`remember` with the `repo` scope; the `team` scope when the team shares it). Every brief carries that list.
 
@@ -37,7 +39,7 @@ If Legion reports an unreadable lease, run `legion lease take` and repeat the fa
 
 ## Reconcile running work
 
-At takeover, reconcile the union of the dispatch IDs from the brief and its continuations and the dispatch IDs in the handoff. After context compaction, retake the lease, refresh the open `dispatches` list with the [status read](read-tools.md), and reread the handoff. Members run detached. The list omits closed dispatches, and an interrupted dispatch call may have left its ID only in the handoff. Poll each ID once with `legion wait <id> --timeout 0` and never dispatch a known ID again. Record the result in one table row per ID, then act on it.
+At takeover, including after context compaction, recover unresolved promises, evidence and local scratch references from the current handoff. Reconcile every open dispatch from the brief and its continuations with every dispatch ID in the handoff. Members run detached. An interrupted dispatch call may have left its ID only in the handoff. Poll each ID once with `legion wait <id> --timeout 0` and never dispatch a known ID again. Record the result in one table row per ID, then act on it.
 
 | `legion wait` result | Action |
 | --- | --- |

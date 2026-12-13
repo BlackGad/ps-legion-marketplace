@@ -2,10 +2,10 @@
 
 Only the overseer that holds the repository lease saves. A member reports the owner's words and the scope it proposes, and does not write.
 
-Save with the plugin's `remember` MCP tool. It accepts `text`, `scope`, `repo`, `override` and `audience`. When the tool is unavailable, run the same writer from the repository.
+Save with the plugin's `remember` MCP tool. It accepts `text`, `scope`, `repo` and `override`. When the tool is unavailable, run the same writer from the repository.
 
 ```text
-legion remember "<owner's words>" [--scope repo|global|team|knowledge] [--override] [--audience overseer-only|every-agent] [--repo <repo>] --json
+legion remember "<owner's words>" [--scope repo|global|team|knowledge] [--override] [--repo <repo>] --json
 ```
 
 | Scope | Lands in | Use for |
@@ -15,8 +15,8 @@ legion remember "<owner's words>" [--scope repo|global|team|knowledge] [--overri
 | `team` | tracked `.legion/configuration/workflow.md`, "Repository choices". Shared mode only | Choices shared with the repository team |
 | `knowledge` | the lesson-candidates list the context pack names | A lesson that might help any project; the next Reflect proposes it |
 
-- The default audience is `overseer-only` and uses the placement above. For notes and workflows, use `--audience every-agent` or MCP `audience: "every-agent"` for the `## For every agent` section. Lesson candidates accept only the default audience.
-- Use `--override` or MCP `override: true` for an explicit ruling the owner gave in their channel. It goes under `## Overrides` in `repo` or `global`, including when both options are supplied. Legion refuses overrides for `team` and `knowledge`.
+- Put task requirements for members in the brief.
+- Use `--override` or MCP `override: true` for an explicit ruling the owner gave in their channel. It goes under `## Overrides` in `repo` or `global`. Legion refuses overrides for `team` and `knowledge`.
 - Besides the owner's words, the overseer may save a machine fact it verified (a probe or a failed run) in `repo` scope, as a dated observation with its source, for example `Observed 2026-12-11 (probe): worker <x> has no GPU`. Keep it apart from owner rules; it never overrides one.
 - One line in the owner's words is saved as `- YYYY-MM-DD — <text>`. Repeating the same line in the same section returns `skipped` and keeps the first date.
 - The result says `saved` or `skipped`, the scope and the file. Report that to the owner in plain words.

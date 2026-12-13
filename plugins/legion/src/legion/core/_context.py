@@ -14,7 +14,12 @@ from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import guardian_profile, owner_path_safe, run_folder
 from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch, launch_path
-from legion.core._pack import ContextPack, build_pack
+from legion.core._pack import (
+    ContextPack,
+    PackSources,
+    build_pack,
+    read_pack_sources,
+)
 
 _OWNER_SOURCES = {"repository overrides", "repository notes", "global overrides", "global notes", "workflow.md", "profile.md"}
 
@@ -32,27 +37,30 @@ def guardian_text(home: Path, launch: GuardianLaunch, pairing: str = "", pairing
     return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
 
 
+def overseer_sources(home: Path, launch: GuardianLaunch) -> PackSources:
+    # Setup puts an inner Git repository here in Private mode. The hook does not run Git.
+    inner_git = launch.repo / ".legion/.git"
+    mode = "Private" if owner_path_safe(inner_git, launch.repo) and inner_git.exists() else "Shared"
+    return read_pack_sources(home, launch.repo, mode=mode, guardian=launch.guardian)
+
+
 def overseer_pack(
     home: Path,
     launch: GuardianLaunch,
     pairing: str = "",
     pairing_kind: str = "",
     *,
+    sources: PackSources | None = None,
     prior_owner: dict[str, str] | None = None,
     stale_skills: tuple[str, str] | None = None,
 ) -> ContextPack:
-    repo = launch.repo
-    # Setup puts an inner Git repository here in Private mode. The hook does not run Git.
-    inner_git = repo / ".legion/.git"
-    mode = "Private" if owner_path_safe(inner_git, repo) and inner_git.exists() else "Shared"
+    if sources is None:
+        sources = overseer_sources(home, launch)
     hub = knowledge_hub(str(home))
     session = f"Overseer lease: {launch.lease.tool}/{launch.lease.account}.\n{guardian_text(home, launch, pairing, pairing_kind)}"
     return build_pack(
-        home,
-        repo,
-        mode=mode,
+        sources,
         tool=launch.lease.tool,
-        guardian=launch.guardian,
         channel=launch.channel_kind or None,
         session=session,
         knowledge=hub_block(hub).text if hub is not None else "",

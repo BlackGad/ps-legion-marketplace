@@ -19,7 +19,7 @@ from legion.core import _home, _plugin
 from legion.core._plugin import DEFAULT_SOURCE
 
 if TYPE_CHECKING:
-    from legion.services.status._remember import MemoryAudience, MemoryScope
+    from legion.services.status._remember import MemoryScope
 
 
 def _show_version(context: click.Context, _parameter: click.Parameter, value: bool) -> None:
@@ -478,13 +478,21 @@ def inbox_send(home: Optional[Path], target: Path, sender: Optional[str], text: 
     _inbox.send(target, sender, text, home)
 
 
-@inbox.command("read", help="Read this repository's inbox")
+@inbox.command("read", help="Read the leased repository's inbox, or the one named by --repo")
 @click.option("--repo", type=click.Path(path_type=Path), default=None)
-@click.pass_obj
-def inbox_read(home: Optional[Path], repo: Optional[Path]) -> None:
+@click.pass_context
+def inbox_read(context: click.Context, repo: Optional[Path]) -> None:
     from legion.services.channels import _inbox
+    from legion.services.repository import _lease
 
-    _inbox.read(repo or Path.cwd(), home)
+    if repo is not None:
+        _inbox.read(repo, context.obj)
+        return
+    try:
+        _inbox.read_leased(context.meta["session_home"])
+    except _lease.LeaseError as error:
+        click.echo(f"inbox: {error}", err=True)
+        context.exit(1)
 
 
 @main.group(help="Manage the Telegram bot, send messages or bridge them into the inbox")
@@ -570,14 +578,13 @@ def _limit_check_progress(account: str) -> None:
 @click.argument("text")
 @click.option("--scope", type=click.Choice(["repo", "global", "team", "knowledge"]), default="repo", show_default=True)
 @click.option("--override", is_flag=True, help="Save an explicit owner override in a personal layer.")
-@click.option("--audience", type=click.Choice(["overseer-only", "every-agent"]), default="overseer-only", show_default=True)
 @click.option("--json", is_flag=True, required=True, expose_value=False, help="Print the shared memory receipt as JSON.")
 @_repo_option
 @click.pass_context
-def remember(context: click.Context, text: str, scope: "MemoryScope", repo: Path | None, override: bool, audience: "MemoryAudience") -> None:
+def remember(context: click.Context, text: str, scope: "MemoryScope", repo: Path | None, override: bool) -> None:
     from legion.services.status._remember import remember as save
 
-    _report_lease(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope, override=override, audience=audience).model_dump_json())
+    _report_lease(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope, override=override).model_dump_json())
 
 
 # Prints the lease message, or its refusal on stderr with exit code 1.

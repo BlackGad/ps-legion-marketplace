@@ -77,7 +77,6 @@ def test_setup_workflow_reserves_overrides_for_private_mode(repo: Path, mode: Li
     root, path = (repo / ".legion", "configuration/workflow.md") if mode == "private" else (repo, ".legion/configuration/workflow.md")
     lines = git(root, "show", f"HEAD:{path}").splitlines()
     assert ("## Overrides" in lines) == (mode == "private")
-    assert "## For every agent" in lines
 
 
 @pytest.mark.integration

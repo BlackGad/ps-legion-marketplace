@@ -18,7 +18,7 @@ from mcp.types import TextContent
 
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import launch_path
-from legion.core._pack import build_pack
+from legion.core._pack import build_pack, read_pack_sources
 from legion.mcp.server import build
 
 pytest_plugins = ["status_parity"]
@@ -132,27 +132,19 @@ def test_remember_repo_is_personal_and_reuses_resolved_repository_key(launched: 
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(
-    ("scope", "options", "heading"),
-    [
-        ("global", ["--override"], "Overrides"),
-        ("repo", ["--override", "--audience", "every-agent"], "Overrides"),
-        ("global", ["--audience", "every-agent"], "For every agent"),
-        ("team", ["--audience", "every-agent"], "For every agent"),
-    ],
-)
-def test_remember_uses_requested_heading(launched: tuple[Path, Path], scope: str, options: list[str], heading: str, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("scope", ["global", "repo"])
+def test_remember_files_personal_overrides(launched: tuple[Path, Path], scope: str, capsys: pytest.CaptureFixture[str]) -> None:
     _, home = launched
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
     settings_path(home).with_name("notes.md").write_text("## Working preferences and lessons\n", encoding="utf-8")
     command = ["remember", "Use the agreed rule", "--scope", scope, "--json"]
-    assert run([*command, *options]) == 0
+    assert run([*command, "--override"]) == 0
     receipt = json.loads(capsys.readouterr().out)
     path = Path(receipt["path"])
     saved = path.read_bytes()
-    assert re.search(rf"(?m)^## {heading}\n\n- \d{{4}}-\d{{2}}-\d{{2}} — Use the agreed rule$", path.read_text(encoding="utf-8"))
-    assert run([*command, *options]) == 0
+    assert re.search(r"(?m)^## Overrides\n\n- \d{4}-\d{2}-\d{2} — Use the agreed rule$", path.read_text(encoding="utf-8"))
+    assert run([*command, "--override"]) == 0
     assert json.loads(capsys.readouterr().out) == {**receipt, "status": "skipped"}
     assert path.read_bytes() == saved
     assert run(command) == 0
@@ -169,16 +161,6 @@ def test_remember_refuses_override_for_nonpersonal_scopes(launched: tuple[Path, 
     assert run(["remember", "Owner choice", "--scope", scope, "--override", "--json"]) == 1
     assert "personal" in capsys.readouterr().err
     assert (repo / ".legion/configuration/workflow.md").read_text(encoding="utf-8") == "fixture"
-    assert not (home / ".legion/knowledge-candidates.md").exists()
-
-
-@pytest.mark.integration
-def test_remember_refuses_every_agent_for_knowledge(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    _, home = launched
-    assert run(["lease", "take"]) == 0
-    capsys.readouterr()
-    assert run(["remember", "Lesson candidate", "--scope", "knowledge", "--audience", "every-agent", "--json"]) == 1
-    assert "every-agent" in capsys.readouterr().err
     assert not (home / ".legion/knowledge-candidates.md").exists()
 
 
@@ -276,7 +258,7 @@ def test_remember_mcp_requires_the_request_thread(launched: tuple[Path, Path], c
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(home)) as session:
-            arguments = {"text": "--flag у звіті", "repo": str(repo), "override": True, "audience": "every-agent"}
+            arguments = {"text": "--flag у звіті", "repo": str(repo), "override": True}
             for meta in (None, {"threadId": "other-thread"}):
                 result = await session.call_tool("remember", arguments, meta=meta)
                 assert result.isError
@@ -285,7 +267,7 @@ def test_remember_mcp_requires_the_request_thread(launched: tuple[Path, Path], c
             result = await session.call_tool("remember", arguments, meta={"threadId": "holder-thread"})
             assert not result.isError
             assert result.structuredContent == {"status": "saved", "scope": "repo", "path": str(workflow.resolve())}
-            result = await session.call_tool("remember", {"text": "Global audience", "scope": "global", "audience": "every-agent"}, meta={"threadId": "holder-thread"})
+            result = await session.call_tool("remember", {"text": "Global preference", "scope": "global"}, meta={"threadId": "holder-thread"})
             assert not result.isError
             result = await session.call_tool("remember", {"text": "Team choice", "scope": "team"}, meta={"threadId": "holder-thread"})
             assert result.isError
@@ -297,7 +279,7 @@ def test_remember_mcp_requires_the_request_thread(launched: tuple[Path, Path], c
     text = workflow.read_text(encoding="utf-8")
     assert "## Overrides\n" in text
     assert text.endswith(" — --flag у звіті\n")
-    assert notes.read_text(encoding="utf-8").startswith("## For every agent\n")
+    assert notes.read_text(encoding="utf-8").startswith("## Working preferences and lessons\n")
 
 
 @pytest.mark.integration
@@ -325,7 +307,7 @@ def test_remember_keeps_existing_markdown_and_first_date(launched: tuple[Path, P
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
     workflow = repo / ".legion/configuration/workflow.md"
-    initial = "\ufeff## Repository choices\r\n\r\n- 2001-01-01 — Old choice\r\n- Plain choice\r\n\r\n## Delivery\r\n- New choice\r\n"
+    initial = "\ufeff## Repository choices\r\n\r\n- 2001-01-01 — Old choice\r\n- Plain choice\r\n\r\n## Delivery\r\n- New choice\r\n\r\n## For every agent\r\n- Existing note\r\n"
     workflow.write_bytes(initial.encode())
     for choice in ("Old choice", "Plain choice"):
         assert run(["remember", choice, "--json"]) == 0
@@ -346,15 +328,15 @@ def test_remember_and_pack_recognize_real_headings_outside_code_blocks(launched:
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
     workflow = repo / ".legion/configuration/workflow.md"
-    example = "## Task\n\n```md\n## For every agent ###\n- Owner choice\n- Example choice\n```\n"
-    heading = "## For every agent ###\n\n"
+    example = "## Task\n\n```md\n## Overrides ###\n- Owner choice\n- Example choice\n```\n"
+    heading = "## Overrides ###\n\n"
     nested = "### Detail\n- Nested choice\n"
     workflow.write_bytes((example + heading + nested).encode())
-    assert run(["remember", "Owner choice", "--audience", "every-agent", "--json"]) == 0
+    assert run(["remember", "Owner choice", "--override", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "saved"
     assert re.fullmatch(re.escape(example + heading) + r"- \d{4}-\d{2}-\d{2} — Owner choice\n\n" + re.escape(nested), workflow.read_text(encoding="utf-8"))
 
-    pack = build_pack(home, repo, mode="Private", tool="codex")
+    pack = build_pack(read_pack_sources(home, repo, mode="Private"), tool="codex")
     assert "Owner choice" in pack.text
     assert "Nested choice" in pack.text
 
@@ -407,15 +389,17 @@ def test_remember_global_serializes_writers_from_two_repositories(launched: tupl
 
 
 @pytest.mark.integration
-def test_lease_pointer_pack_holds_owner_text_and_hub_continuation_and_brief_previews_candidates(
-    launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_lease_pointer_pack_holds_owner_text_hub_continuation_and_candidates_path(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     settings = settings_path(home)
     settings.write_text(json.dumps({**json.loads(settings.read_bytes()), "knowledgeEnabled": True}), encoding="utf-8")
     settings.with_name("notes.md").write_text("## Working preferences and lessons\n- Owner note: answer in short lines\n", encoding="utf-8")
     candidates = "- Candidate lesson: retry the flaky fixture once\n"
     (home / ".legion/knowledge-candidates.md").write_bytes(candidates.encode())
+    handoff = repo / ".legion/state/handoff.md"
+    preview = "é" * 8192
+    pending = "\n- Unreconciled launch: dispatch-example\n"
+    handoff.write_text(preview + pending, encoding="utf-8")
     hub = home / ".legion/knowledge"
     for number in range(41):
         topic = hub / "topics" / f"topic-{number:02d}"
@@ -429,11 +413,17 @@ def test_lease_pointer_pack_holds_owner_text_and_hub_continuation_and_brief_prev
     pack = Path(match.group(1)).read_text(encoding="utf-8")
     assert "Owner note: answer in short lines" in pack
     assert f"more in {hub / '_index.md'}" in pack
+    assert f"Lesson candidates: {home / '.legion/knowledge-candidates.md'}" in pack
+    assert candidates not in pack
+    assert f"Handoff: {handoff}" in pack
+    assert "Unreconciled launch" not in pack
 
     monkeypatch.chdir(repo)
     assert run(["takeover-brief", "--json"]) == 0
     brief = json.loads(capsys.readouterr().out)
-    assert brief["files"]["knowledge_candidates"]["text"] == candidates
+    assert "knowledge_candidates" not in brief["files"]
+    assert brief["files"]["handoff"] == {"path": str(handoff), "state": "ok", "text": preview, "truncated": True}
+    assert Path(brief["files"]["handoff"]["path"]).read_text(encoding="utf-8") == preview + pending
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(home)) as session:
@@ -464,8 +454,7 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     assert brief["launch"] == {"guardian": "keeper", "account": "codex-a", "tool": "codex", "channel": "main"}
     assert brief["settings"] == {"state": "ok", "path": str(settings_path(home).resolve())}
     assert brief["accounts"]["items"] == [{"id": "claude-a", "tool": "claude"}, {"id": "codex-a", "tool": "codex"}]
-    assert set(brief["files"]) == {"project", "scripts", "handoff", "knowledge_candidates"}
-    assert brief["files"]["knowledge_candidates"]["state"] in ("ok", "missing")
+    assert set(brief["files"]) == {"project", "scripts", "handoff"}
     assert brief["files"]["handoff"]["state"] == "missing"
     for name in ("project", "scripts"):
         assert brief["files"][name]["text"] == "fixture"

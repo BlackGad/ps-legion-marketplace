@@ -370,6 +370,43 @@ def age_pack(folder: Path) -> None:
     state.write_text(json.dumps(record), encoding="utf-8")
 
 
+def test_stop_reads_notes_once_and_reads_the_hub_only_for_a_refresh(pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo, folder = pack_session
+    settings = settings_path(home)
+    settings.write_text(json.dumps({**json.loads(settings.read_bytes()), "knowledgeEnabled": True}), encoding="utf-8")
+    hub = home / ".legion/knowledge"
+    config = home / ".config/llm-wiki/config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text(json.dumps({"hub_path": str(hub)}), encoding="utf-8")
+    index = hub / "topics/example/_index.md"
+    index.parent.mkdir(parents=True)
+    index.write_text("# Example topic\n", encoding="utf-8")
+    notes = settings.with_name("notes.md")
+    state = folder / "state.json"
+    initial = state.read_bytes()
+    read_text = Path.read_text
+    observed: list[Path] = []
+
+    def observe_read(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        if path in (notes, index):
+            observed.append(path)
+        return read_text(path, encoding=encoding, errors=errors)
+
+    monkeypatch.setattr(Path, "read_text", observe_read)
+    assert pack_stop(home, repo) == {}
+    assert observed == [notes]
+    assert state.read_bytes() == initial
+
+    observed.clear()
+    notes.write_text("# Updated notes\n", encoding="utf-8")
+    assert pack_stop(home, repo)["decision"] == "block"
+    assert observed.count(notes) == observed.count(index) == 1
+    pack = (folder / "pack.md").read_text(encoding="utf-8")
+    assert "Owner text changed since your last read: global notes." in pack
+    assert "Updated notes" in pack
+    assert "Example topic" in pack
+
+
 def test_due_pack_still_names_owner_changes(pack_session: tuple[Path, Path, Path]) -> None:
     home, repo, folder = pack_session
     age_pack(folder)
