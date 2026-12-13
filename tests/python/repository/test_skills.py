@@ -144,7 +144,7 @@ def test_knowledge_installation_needs_owner_approval() -> None:
 
 def test_overseer_routes_updates_to_the_owners_terminal() -> None:
     overseer = read("legion-overseer/SKILL.md")
-    assert "Save your work, close Legion, run `legion update` in a terminal, then run `legion` in your repository." in overseer
+    assert "Save your work, close Legion, run `legion update` in a terminal, check its result, then run `legion` in your repository." in overseer
 
 
 def test_overseer_default_routing_and_reviewer_independence() -> None:
