@@ -36,6 +36,7 @@ from legion.services.repository import _lease
 BUDGET_SECONDS = 3.0
 # Claude Code and Codex name their main-agent turn-end event; any other name, or none, allows.
 TURN_END_EVENT = {"claude": "Stop", "codex": "Stop"}
+# subagentStop also says end_turn; it is told apart by its own hook routing and stop_hook_active.
 # Copilot sends no event name: only its agentStop hook runs this command, and a finished turn carries this stop reason.
 COPILOT_TURN_END_REASON = "end_turn"
 
