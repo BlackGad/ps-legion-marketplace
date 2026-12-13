@@ -290,6 +290,15 @@ def _bundle(repo: Path, admitted: str, destination: Path) -> None:
         result = exchange.git(repo, "rev-parse", "--verify", exchange.RESULT_REF, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except subprocess.CalledProcessError:
         return
+    branches = exchange.git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads", stdout=subprocess.PIPE).stdout.decode("utf-8").split()
+    for branch in branches:
+        if f"refs/heads/{branch}" == exchange.RESULT_REF:
+            continue
+        side = exchange.git(repo, "rev-list", "--max-count=1", f"refs/heads/{branch}", f"^{exchange.RESULT_REF}", stdout=subprocess.PIPE).stdout.decode("ascii").strip()
+        if side:
+            note = f"commit {side[:12]} is on branch {branch}, not on {exchange.RESULT_BRANCH}; resume the member to commit on {exchange.RESULT_BRANCH}."
+            destination.with_name(exchange.RESULT_SIDE).write_text(note, encoding="utf-8")
+            return
     if result.stdout.decode("ascii").strip() == admitted:
         return
     exchange.git(repo, *exchange.result_bundle_args(admitted, str(destination)), stderr=subprocess.DEVNULL)

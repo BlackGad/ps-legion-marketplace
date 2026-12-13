@@ -39,6 +39,7 @@ from legion.core._exchange_archive import (
     RESULT_LIMITS,
     RESULT_MANIFEST,
     RESULT_REPORTS,
+    RESULT_SIDE,
     RESULT_STDERR,
     RESULT_STDOUT,
 )
@@ -507,6 +508,9 @@ def settle(
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
                 outcome = _read_outcome(result)
+                side_branch = result.folder / RESULT_SIDE
+                if side_branch.is_file():
+                    raise DispatchError(side_branch.read_text(encoding="utf-8").strip())
                 worktree = Path(request["worktree"])
                 result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
                 stopped = row["state"] == "stopped" or stop_requested()

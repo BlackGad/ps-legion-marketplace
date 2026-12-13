@@ -271,6 +271,8 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         "        break\n"
         "    time.sleep(0.02)\n"
         'if (temp / "commit").exists():\n'
+        '    if (temp / "side-branch").exists():\n'
+        '        subprocess.run(["git", "switch", "-qc", "side"], check=True)\n'
         '    Path("result.txt").write_text("member result", encoding="utf-8")\n'
         '    subprocess.run(["git", "add", "result.txt"], check=True)\n'
         '    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "member result"], check=True)\n'
@@ -1636,6 +1638,17 @@ def test_a_private_checkout_keeps_the_target_author_when_git_needs_a_configured_
     dispatch.start("first")
     assert dispatch.wait("first").returncode == 0
     assert git(dispatch.worktree, "log", "-1", "--format=%an <%ae>") == "Project Author <project@example.invalid>"
+
+
+def test_a_commit_on_another_branch_is_refused_and_the_run_copy_kept(dispatch: DispatchBench) -> None:
+    member_triggers(dispatch, "commit", "side-branch")
+    admitted = head(dispatch)
+    dispatch.start("first")
+    dispatch.wait("first")
+    with pytest.raises(DispatchError, match=r"commit [0-9a-f]{12} is on branch side, not on legion-result"):
+        collect_run(dispatch.home, "first", codex_thread=SESSION)
+    assert head(dispatch) == admitted
+    assert dispatch.private.exists()
 
 
 @pytest.mark.parametrize("dispatch", ["sha1", "sha256"], indirect=True)

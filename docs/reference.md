@@ -622,7 +622,7 @@ The image includes skills, session-start hooks and their imports at `/opt/legion
 
 Root protects the admitted commit and tree, brief, launch plan and optional read-only inbox. The guest owns its one-commit checkout and output. `LEGION_INBOX` points to supplied copies beside the checkout. Transfers are stoppable and fail after 30 seconds without read progress. After the last byte the guest has 900 seconds to finish staging.
 
-A successful build can return checked commits from `legion-result`. Import refuses new ignored paths, changes under `.legion/`, added or changed symlinks, changed files with Git filters and paths with `~` followed by a digit in any component. [Private checkout inputs and outputs](../plugins/legion/skills/legion-member/references/task.md#private-checkout-members)
+A successful build can return checked commits from `legion-result`. Collect refuses, names the branch and commit, and keeps the run copy when the checkout holds commits on another local branch. Import refuses new ignored paths, changes under `.legion/`, added or changed symlinks, changed files with Git filters and paths with `~` followed by a digit in any component. [Private checkout inputs and outputs](../plugins/legion/skills/legion-member/references/task.md#private-checkout-members)
 
 #### Recover a container result
 
