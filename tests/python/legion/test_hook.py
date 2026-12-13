@@ -110,7 +110,9 @@ def test_only_the_matching_launch_and_codex_thread_get_the_pack(repo: Path, tmp_
     assert _hook.main(["--format", "context-json"]) == 0
     text = json.loads(capsys.readouterr().out)["additionalContext"]
     assert text == f"legion: read {pack} now, in full. It replaces any earlier Legion context. If you were about to end your turn, end it again after reading."
-    assert MILESTONE in pack.read_text(encoding="utf-8")
+    pack_text = pack.read_text(encoding="utf-8")
+    assert f"Handoff: {repo / '.legion/state/handoff.md'}" in pack_text
+    assert MILESTONE not in pack_text
     state = pack.with_name("state.json")
     saved = state.read_bytes()
     assert json.loads(saved)["read_at"] > 0

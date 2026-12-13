@@ -9,7 +9,12 @@ from pathlib import Path
 
 import psutil
 
-from legion.core._context import ContextFiles, ContextState, overseer_pack
+from legion.core._context import (
+    ContextFiles,
+    ContextState,
+    overseer_pack,
+    overseer_sources,
+)
 from legion.core._home import (
     find_repo_root,
     owner_path_safe,
@@ -117,16 +122,20 @@ def _pack_answer(home: Path, launch: GuardianLaunch, environment: Mapping[str, s
     prior = files.read_state()
     hours = _reread_hours(home)
     due = prior is None or (hours > 0 and (time.time() - prior.read_at) / 3600 >= hours)
+    sources = overseer_sources(home, launch)
+    if not due and prior is not None and prior.owner == sources.fingerprints:
+        return {}
+    if time.monotonic() >= deadline:
+        return {}
     pack = overseer_pack(
         home,
         launch,
         environment.get(PAIRING, ""),
         environment.get(PAIRING_KIND, ""),
+        sources=sources,
         prior_owner=prior.owner if prior else None,
         stale_skills=stale_skills(launch.lease.tool, environment),
     )
-    if prior is not None and not due and prior.owner == pack.fingerprints:
-        return {}
 
     def within_budget() -> bool:
         return time.monotonic() < deadline

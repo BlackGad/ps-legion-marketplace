@@ -40,7 +40,6 @@ FILE_BYTES = 16 * 1024
 MAX_ITEMS = 50
 FULL_STATUS = "legion status --json"
 WORKFLOW = Path(".legion/configuration/workflow.md")
-KNOWLEDGE_CANDIDATES = Path(".legion/knowledge-candidates.md")
 
 
 class BriefRepository(BaseModel):
@@ -163,8 +162,7 @@ def takeover_brief(folder: Path, home: Path | None, *, codex_thread: str | None 
         "scripts": Path(".legion/scripts/index.md"),
         "handoff": Path(".legion/state/handoff.md"),
     }
-    files = {"knowledge_candidates": _read_file(home / KNOWLEDGE_CANDIDATES, home)}
-    files.update({key: _read_file(repo / path, repo) for key, path in repo_files.items()})
+    files = {key: _read_file(repo / path, repo) for key, path in repo_files.items()}
     dispatch_warnings: list[str] = []
     dispatches = dispatch_status(repo, home, dispatch_warnings)
     brief = TakeoverBrief(

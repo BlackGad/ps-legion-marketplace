@@ -6,7 +6,6 @@ from pathlib import Path
 
 
 OVERRIDES_HEADING = "Overrides"
-EVERY_AGENT_HEADING = "For every agent"
 RULES_FILE_CHOICE = "- Rules file: "
 
 _MARKS = (

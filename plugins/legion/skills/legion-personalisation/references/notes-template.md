@@ -2,8 +2,6 @@
 
 ## Overrides
 
-## For every agent
-
 ## Accounts and models
 
 ## Notifications and channel preferences
