@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from functools import partialmethod
 from pathlib import Path
 from unittest.mock import Mock
-from typing import Any
+from typing import Any, Literal
 
 import psutil
 import pytest
@@ -1881,6 +1881,45 @@ def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) ->
     assert read_json(env.uv)["version"] == UPDATED
     assert [args[:2] for args in calls(env.uv.with_suffix(".log"))[count:]].count(["tool", "install"]) == 1
     assert {agent["id"] for agent in read_json(env.settings)["agents"]} == {"claude1", "codex1"}
+
+
+MEMBERS_WARNING = "Running members keep their current plugin until they exit. Let them finish before updating."
+
+
+@pytest.mark.parametrize(
+    ("account", "flags", "answer", "warned"),
+    [
+        (("claude-a", "claude", "member"), (), "n\n", True),
+        (("claude-a", "claude", "member"), ("--yes",), None, True),
+        (("claude-a", "claude", "member"), ("--dry-run",), None, True),
+        (None, (), "n\n", False),
+    ],
+    ids=["declined", "yes", "preview", "nonmember"],
+)
+def test_update_warns_once_about_running_members(lifecycle: Lifecycle, account: tuple[str, str, Literal["member"]] | None, flags: tuple[str, ...], answer: str | None, warned: bool) -> None:
+    lifecycle.install()
+    lifecycle.publish_update()
+    with _stop_event.registered(lifecycle.home, account=account):
+        result = lifecycle.invoke("update", "--source", str(lifecycle.source), *flags, answer=answer)
+    assert result.output.count(MEMBERS_WARNING) == int(warned)
+    if warned and not flags:
+        assert result.output.index(MEMBERS_WARNING) < result.output.index(QUESTION)
+
+
+def test_update_ignores_stale_member_registrations(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    lifecycle.publish_update()
+    run = lifecycle.home / ".legion/run"
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "999999999.pid").write_text("999999999\nclaude-a\nclaude\nmember", encoding="utf-8")
+    assert MEMBERS_WARNING not in lifecycle.invoke("update", "--source", str(lifecycle.source), answer="n\n").output
+
+
+def test_update_with_no_changes_does_not_warn_about_members(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    with _stop_event.registered(lifecycle.home, account=("claude-a", "claude", "member")):
+        result = lifecycle.invoke("update", "--source", str(lifecycle.source))
+    assert MEMBERS_WARNING not in result.output
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
