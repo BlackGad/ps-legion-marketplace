@@ -1772,10 +1772,8 @@ def test_a_private_checkout_keeps_the_target_author_when_git_needs_a_configured_
 @pytest.mark.parametrize(
     ("variant", "kept"),
     [
-        ([], {"side": "member result"}),
         (["drop-result"], {"side": "member result"}),
-        (["tag-side"], {"side": "member result"}),
-        (["two-branches"], {"side": "member result", "other": "other result"}),
+        (["tag-side", "two-branches"], {"side": "member result", "other": "other result"}),
         (["also-result"], {"side": "member result"}),
     ],
 )

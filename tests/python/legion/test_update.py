@@ -292,7 +292,7 @@ def test_stalled_download_deadline_through_process_exit(plugin: Path, tmp_path: 
 import sys, time, urllib.request
 from pathlib import Path
 from legion import cli as _cli
-from legion.core import _plugin, _stop_event
+from legion.core import _plugin
 class Response:
     def __enter__(self): return self
     def __exit__(self, *args): pass

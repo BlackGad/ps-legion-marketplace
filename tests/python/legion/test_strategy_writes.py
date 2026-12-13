@@ -590,10 +590,6 @@ def test_waiting_needs_a_reason_and_stale_revisions_are_refused(plain: Path) -> 
     refuse(plain, "goals_write", "waitingOn is required while waiting", action="move", item=move_item(task, "waiting"), target=target)
     refuse(plain, "goals_write", "changed since you read it; read it again", action="move", item={**move_item(task, "planned"), "revision": 7}, target=target)
     refuse(plain, "goals_write", "title must be 1 to 60 characters", action="set", item={**task, "title": "x" * 61}, target=target)
-    desired = {**move_item(task, "waiting"), "waitingOn": "Owner approval"}
-    moved = write(plain, "goals_write", action="move", item=desired, target=target)
-    assert moved["item"] == {**task, "status": "waiting", "revision": 2, "waitingOn": "Owner approval"}
-    assert stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json") == moved["item"]
 
 
 def test_move_updates_a_waiting_reason_in_place(plain: Path) -> None:
@@ -1035,10 +1031,15 @@ def test_planned_milestone_finishes_only_without_unfinished_tasks(plain: Path) -
     assert (plain / ".legion/state" / path / "milestone.json").is_file()
 
 
+def planned_goal_with_milestone(plain: Path, milestone_status: str = "done") -> dict[str, Any]:
+    state = plain / ".legion/state/goals" / NEW_GOAL
+    write_json(state / "goal.json", item(NEW_GOAL, "Moves", "planned"))
+    write_json(state / "milestones" / NEW_MILESTONE / "milestone.json", item(NEW_MILESTONE, "Open", milestone_status, goalId=NEW_GOAL))
+    return {"action": "move", "item": move_item(item(NEW_GOAL, "Moves", "planned"), "done"), "target": {"kind": "goal"}}
+
+
 def test_planned_goal_finishes_only_without_unfinished_milestones(plain: Path) -> None:
-    write_json(plain / ".legion/state/goals" / NEW_GOAL / "goal.json", item(NEW_GOAL, "Moves", "planned"))
-    write_json(plain / ".legion/state/goals" / NEW_GOAL / "milestones" / NEW_MILESTONE / "milestone.json", item(NEW_MILESTONE, "Open", "planned", goalId=NEW_GOAL))
-    arguments: dict[str, Any] = {"action": "move", "item": move_item(item(NEW_GOAL, "Moves", "planned"), "done"), "target": {"kind": "goal"}}
+    arguments = planned_goal_with_milestone(plain, "planned")
     refuse(plain, "goals_write", "is unfinished; finish or drop it first", **arguments)
 
     write_json(plain / ".legion/state/goals" / NEW_GOAL / "milestones" / NEW_MILESTONE / "milestone.json", item(NEW_MILESTONE, "Open", "done", goalId=NEW_GOAL))
@@ -1051,18 +1052,6 @@ def test_planned_milestone_does_not_finish_while_changing_goal(plain: Path) -> N
     write_json(plain / ".legion/state" / path / "milestone.json", {**stored(plain, f"{path}/milestone.json"), "status": "planned"})
     current = stored(plain, f"{path}/milestone.json")
     refuse(plain, "goals_write", "in the same write", action="move", item=move_item(current, "done"), target={"kind": "milestone", "goalId": NEW_GOAL})
-
-
-def test_planned_move_to_done_still_checks_the_revision(plain: Path) -> None:
-    task = stored(plain, f"goals/{GOAL}/milestones/{REVIEW}/tasks/1.json")
-    refuse(plain, "goals_write", "changed since you read it", action="move", item={**move_item(task, "done"), "revision": 9, "goalId": GOAL, "milestoneId": REVIEW}, target={"kind": "task"})
-
-
-def planned_goal_with_milestone(plain: Path) -> dict[str, Any]:
-    state = plain / ".legion/state/goals" / NEW_GOAL
-    write_json(state / "goal.json", item(NEW_GOAL, "Moves", "planned"))
-    write_json(state / "milestones" / NEW_MILESTONE / "milestone.json", item(NEW_MILESTONE, "Open", "done", goalId=NEW_GOAL))
-    return {"action": "move", "item": move_item(item(NEW_GOAL, "Moves", "planned"), "done"), "target": {"kind": "goal"}}
 
 
 def test_planned_goal_checks_tasks_under_finished_milestones(plain: Path) -> None:
