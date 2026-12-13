@@ -6,6 +6,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,8 +49,10 @@ def git_command(folder: Path, *args: str, isolated: bool = False) -> tuple[list[
     return [command, "-C", str(folder), "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.longpaths=true", *args], env
 
 
-def _git(folder: Path, *args: str, isolated: bool = False, input: str | None = None) -> subprocess.CompletedProcess[str]:
+def _git(folder: Path, *args: str, isolated: bool = False, input: str | None = None, index: Path | None = None) -> subprocess.CompletedProcess[str]:
     command, env = git_command(folder, *args, isolated=isolated)
+    if index is not None:
+        env["GIT_INDEX_FILE"] = str(index)
     try:
         result = subprocess.run(
             command,
@@ -66,27 +69,27 @@ def _git(folder: Path, *args: str, isolated: bool = False, input: str | None = N
         raise DispatchError(f"Git {args[0]} did not finish during the exchange") from None
 
 
-def _checked(folder: Path, *args: str, failure: str, isolated: bool = False, input: str | None = None) -> str:
-    result = _git(folder, *args, isolated=isolated, input=input)
+def _checked(folder: Path, *args: str, failure: str, isolated: bool = False, input: str | None = None, index: Path | None = None) -> str:
+    result = _git(folder, *args, isolated=isolated, input=input, index=index)
     if result.returncode:
         raise DispatchError(failure)
     return result.stdout
 
 
-def _check_files(worktree: Path, *, isolated: bool = False) -> None:
+def _check_files(worktree: Path, *, isolated: bool = False, index: Path | None = None) -> None:
     failure = "dispatch could not check the Git index"
-    entries = _checked(worktree, "ls-files", "-v", "--stage", "-z", failure=failure, isolated=isolated).split("\0")
+    entries = _checked(worktree, "ls-files", "-v", "--stage", "-z", failure=failure, isolated=isolated, index=index).split("\0")
     paths = []
     for entry in filter(None, entries):
         flags, mode, *_ = entry.split(" ", 3)
         if flags != "H" or mode == "160000":
             raise DispatchError("dispatch needs a complete index without submodules, skipped or hidden files")
         paths.append(entry.split("\t", 1)[1])
-    _check_filters(worktree, "\0".join([*paths, ""]), isolated=isolated)
+    _check_filters(worktree, "\0".join([*paths, ""]), isolated=isolated, index=index)
 
 
-def _check_filters(worktree: Path, paths: str, *, isolated: bool = False) -> None:
-    attrs = _checked(worktree, "check-attr", "--cached", "-z", "--stdin", "filter", failure="could not check Git filters", isolated=isolated, input=paths).split("\0")
+def _check_filters(worktree: Path, paths: str, *, isolated: bool = False, index: Path | None = None) -> None:
+    attrs = _checked(worktree, "check-attr", "--cached", "-z", "--stdin", "filter", failure="could not check Git filters", isolated=isolated, input=paths, index=index).split("\0")
     if any(value not in ("unspecified", "unset") for value in attrs[2::3]):
         raise DispatchError("dispatch needs a checkout without Git filters such as LFS")
 
@@ -94,6 +97,22 @@ def _check_filters(worktree: Path, paths: str, *, isolated: bool = False) -> Non
 def commit_paths(target: Target) -> set[Path]:
     entries = _checked(target.worktree, "ls-tree", "-rz", "--name-only", target.commit, failure="dispatch could not list the admitted commit")
     return {Path(name) for name in entries.split("\0") if name}
+
+
+def check_review_index(repo: Path, commit: str, scratch: Path) -> None:
+    # Check the pinned tree without touching the repository index or registering a worktree.
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="review-index-") as directory:
+        index = Path(directory) / "index"
+        _checked(repo, "read-tree", "--reset", commit, failure="Git could not read the review commit's index", index=index)
+        _check_files(repo, index=index)
+
+
+def populate_review_checkout(worktree: Path, commit: str) -> None:
+    # Check the pinned index before materializing files so checkout cannot run an external filter.
+    failure = "Git could not populate the detached review checkout"
+    _checked(worktree, "read-tree", "--reset", commit, failure=failure)
+    _check_files(worktree)
+    _checked(worktree, "checkout-index", "--all", failure=failure)
 
 
 def capture(worktree: Path, *, review_commit: str | None = None, check_inputs: Callable[[Target], None] | None = None) -> Target:
