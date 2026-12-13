@@ -119,6 +119,26 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 
 Then say "Add a remote Codex agent on build-box" and the overseer takes it from there. See the worker guide for [Windows](docs/remote-windows.md), [Linux](docs/remote-linux.md) or [macOS](docs/remote-macos.md).
 
+## Working with Legion: hints from real use
+
+Legion delivers working features. Whether they are built in a way you can live with is where your experience comes in. Here is how one project went for me.
+
+1. **The specification was ignored.** On a new project with a large architecture specification, Legion's first run studied the surrounding code, which worked, and not the specification. It changed things that were meant to stay as they were and broke the specification. I told it to read and follow the specification, and to tell me first if something contradicts it during implementation, because theory and practice can differ and something simple in words can be too complex to build. It kept that rule in its notes, memory and knowledge and followed it from then on.
+2. **The feature came with extras.** It built what I asked, and also things I had not: JSON serialization on entities meant to be serialized only as binary. It also replaced a library that was not cross-platform with a new one of ours. I had approved that. But it then switched the old code over to the new library too, though that code was meant to stay untouched while we built the alternative path beside it. I told it that old code must work as before and only new code uses the new library. It fixed that.
+3. **The pull request was unreviewable.** I then received a pull request with 11k changed lines. That is slop nobody can realistically review. I changed the process for that project: stacked pull requests, each a finished, independent feature of reasonable size. It worked that way from then on, and every change could be reviewed.
+4. **The series lost its coherence.** Once the feature was complete, the separation had left a lot of duplicated documentation and tests checking almost the same things. So after a milestone I now add one more that shrinks the code and cuts the tests so they stop repeating each other, without losing any feature. Legion plans with that in mind too.
+
+The result was fine from the business point of view, but built in a way that promised a lot of technical debt in the long run. Nobody but you can see that early.
+
+What I would do from the first day:
+
+- **Point Legion at your specification** and ask it to raise any contradiction with you before it changes course.
+- **Say what must stay as it is:** old code keeps working, new code takes the new path.
+- **Ask for nothing beyond the request.** Extras are cheap to add and costly to maintain.
+- **Ask for stacked pull requests of reviewable size,** each a finished feature.
+- **Plan a consolidation milestone after a series** to remove duplicated docs and tests without losing features.
+- **Say it once.** Legion keeps what you tell it in its notes and knowledge, so the next task starts from it.
+
 ## What is coming
 
 Legion grows with the way I work. Next on the road:
