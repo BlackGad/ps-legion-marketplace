@@ -25,6 +25,7 @@ from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.repository import _lease
 from legion.core import _settings_io
 from legion.core._home import inbox_root, legion_home, repo_key
+from legion.core._launch_record import read_guardian_launch
 from legion.core._run import run_command
 
 NUDGE_TIMEOUT_SECONDS = 15
@@ -92,6 +93,18 @@ def read(repo: Path, home: Optional[Path] = None) -> None:
             body = "\n".join(f"    {line}" for line in message.text.splitlines() or [""])
             print(f"from: {' '.join(message.sender.split())}\nat: {message.at}\ntext:\n{body}\n", flush=True)
         item.rename(done / item.name)
+
+
+# Reads the inbox of the repository this session's launch leased, and no other.
+def read_leased(home: Optional[Path] = None) -> None:
+    refusal = "inbox read needs this session's leased repository. Run it from the overseer session, or name the repository with `--repo <root>`."
+    launch = read_guardian_launch(legion_home(home), _lease.requesting_launch_id())
+    if launch is None:
+        raise _lease.LeaseError(refusal)
+    with _lease.guard(launch.repo):
+        if _lease.state(launch.repo).state != "yours":
+            raise _lease.LeaseError(refusal)
+        read(launch.repo, home)
 
 
 def _nudge(repo: Path, sender: str, home: Path) -> None:
