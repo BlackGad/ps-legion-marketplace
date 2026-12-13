@@ -272,6 +272,8 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         "    time.sleep(0.02)\n"
         'if (temp / "commit").exists():\n'
         '    if (temp / "side-branch").exists():\n'
+        '        if (temp / "also-result").exists():\n'
+        '            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "result first"], check=True)\n'
         '        if (temp / "tag-side").exists():\n'
         '            subprocess.run(["git", "tag", "side"], check=True)\n'
         '        subprocess.run(["git", "switch", "-qc", "side"], check=True)\n'
@@ -283,6 +285,8 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    if (temp / "two-branches").exists():\n'
         '        subprocess.run(["git", "switch", "-qc", "other"], check=True)\n'
         '        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "other result"], check=True)\n'
+        '    if (temp / "break-config").exists():\n'
+        '        subprocess.run(["git", "config", "core.abbrev", "2"], check=True)\n'
         'if (temp / "hold-after-commit").exists():\n'
         '    (temp / "committed").touch()\n'
         "    for _ in range(1500):\n"
@@ -1654,6 +1658,7 @@ def test_a_private_checkout_keeps_the_target_author_when_git_needs_a_configured_
         (["drop-result"], {"side": "member result"}),
         (["tag-side"], {"side": "member result"}),
         (["two-branches"], {"side": "member result", "other": "other result"}),
+        (["also-result"], {"side": "member result"}),
     ],
 )
 def test_commits_on_other_branches_come_back_as_kept_refs(dispatch: DispatchBench, variant: list[str], kept: dict[str, str]) -> None:
@@ -1662,8 +1667,11 @@ def test_commits_on_other_branches_come_back_as_kept_refs(dispatch: DispatchBenc
     dispatch.start("first")
     waited = dispatch.wait("first")
     assert waited.returncode == 0, waited.stdout
-    # The result branch did not move, so the target is unchanged; the run settled and its copy is gone.
-    assert head(dispatch) == admitted
+    # The result branch is applied as usual; the run settled and its copy is gone.
+    if "also-result" in variant:
+        assert git(dispatch.worktree, "log", "-1", "--format=%s %P") == f"result first {admitted}"
+    else:
+        assert head(dispatch) == admitted
     assert not dispatch.private.exists()
     log = Path(next(line for line in waited.stdout.splitlines() if line.startswith("log: ")).removeprefix("log: ")).read_text(encoding="utf-8")
     for name, subject in kept.items():
@@ -1673,6 +1681,21 @@ def test_commits_on_other_branches_come_back_as_kept_refs(dispatch: DispatchBenc
         assert f"kept: {ref} {tip}" in log
     assert git(dispatch.worktree, "for-each-ref", "--format=%(refname)", "refs/legion/kept/") == "\n".join(sorted(f"refs/legion/kept/first/{name}" for name in kept))
     assert not git(dispatch.worktree, "tag", "--list", "side")
+
+
+def test_a_result_that_could_not_be_packaged_keeps_the_run_copy(dispatch: DispatchBench) -> None:
+    # The member commits on a side branch, then breaks its own Git config so packaging fails.
+    member_triggers(dispatch, "commit", "side-branch", "break-config")
+    admitted = head(dispatch)
+    dispatch.start("first")
+    waited = dispatch.wait("first")
+    assert waited.returncode == 4, waited.stdout
+    assert "could not package its result commits; its run copy is kept" in waited.stdout
+    assert head(dispatch) == admitted
+    assert (dispatch.private / "repo" / ".git" / "refs" / "heads" / "side").is_file()
+    with pytest.raises(DispatchError, match="could not package its result commits"):
+        collect_run(dispatch.home, "first", codex_thread=SESSION)
+    assert dispatch.private.exists()
 
 
 @pytest.mark.parametrize("dispatch", ["sha1", "sha256"], indirect=True)

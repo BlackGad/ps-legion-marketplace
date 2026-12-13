@@ -33,6 +33,7 @@ from legion.core._exchange_archive import (
     ARTIFACT_KEYS,
     INPUT_BRIEF,
     INPUT_PACK,
+    PACKAGING_FAILED,
     PROGRESS_BYTES,
     RESULT_BUNDLE,
     RESULT_KEYS,
@@ -402,7 +403,7 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
     raise DispatchError(f"{destination} already exists with other content; move it aside{retry}.")
 
 
-def import_checked(target: _target_git.Target, bundle: Path, *, stop_requested: Callable[[], bool] | None = None) -> str | None:
+def import_checked(target: _target_git.Target, bundle: Path, *, stop_requested: Callable[[], bool] | None = None, keep_as: str | None = None) -> str | None:
     # The bundle is a regular file in the private directory from read_result.
     if target.ref is None:
         raise DispatchError("reviews do not accept Git results")
@@ -414,7 +415,7 @@ def import_checked(target: _target_git.Target, bundle: Path, *, stop_requested: 
             shutil.copyfile(bundle, staged)
         except OSError:
             raise DispatchError("result needs a bounded regular Git bundle") from None
-        return _target_git.import_result(target, exchange, stop_requested=stop_requested)
+        return _target_git.import_result(target, exchange, stop_requested=stop_requested, keep_as=keep_as)
 
 
 @dataclass(frozen=True)
@@ -496,28 +497,29 @@ def settle(
     # The caller holds the dispatch settlement lock and repository takeover guard.
     launch = json.loads(row["launch"])
     phase = launch.get("remote")
-    kept: list[str] = []
     remove_scratch(directory, directory.parent)
     if phase is None:
         return settlement_status(id, row)
+    request = json.loads(row["request"])
+    worktree = Path(request["worktree"])
     if phase == "pending":
-        request = json.loads(row["request"])
         streams = request["streams"]
         with tempfile.TemporaryFile(dir=directory.parent) as archive:
             receive(archive)
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
                 outcome = _read_outcome(result)
-                worktree = Path(request["worktree"])
+                tail = result.folder / RESULT_STDERR
+                if row["mode"] == "build" and tail.is_file() and tail.read_bytes().endswith(PACKAGING_FAILED):
+                    # Settling would discard the only copy of commits the seal could not package.
+                    raise DispatchError(f"dispatch {id} could not package its result commits; its run copy is kept for recovery by hand")
                 result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
                 stopped = row["state"] == "stopped" or stop_requested()
                 bundle = result.folder / RESULT_BUNDLE
                 if row["mode"] == "build" and bundle.is_file():
                     if outcome.succeeded and not stopped:
-                        tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested)
+                        tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested, keep_as=id)
                         stopped = tip is None
-                        if not stopped:
-                            kept = _target_git.keep_branches(worktree, bundle, id)
                     if stopped or not outcome.succeeded:
                         publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=worktree, id=id)
                 if not record(outcome, stopped):
@@ -527,8 +529,12 @@ def settle(
             raise DispatchError(f"dispatch {id} has no recorded outcome for cleanup")
     elif phase != "cleanup":
         raise DispatchError(f"dispatch {id} has an invalid remote phase")
+    # Kept branches are reported before discard; a cleanup retry reports them again from their refs.
+    if row["mode"] == "build":
+        for line in _target_git.kept_lines(worktree, id):
+            print(line, file=sys.stderr, flush=True)
     # The outcome is durable before discard. Only clear cleanup after the transport confirms it.
     discard()
     if not _journal.clear_cleanup(home, id):
         raise DispatchError(f"dispatch {id} changed during cleanup")
-    return settlement_status(id, row) if phase == "cleanup" else "\n".join([f"collected: dispatch {id}", *kept])
+    return settlement_status(id, row) if phase == "cleanup" else f"collected: dispatch {id}"

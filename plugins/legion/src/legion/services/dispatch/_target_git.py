@@ -307,18 +307,21 @@ def _bundle_heads(folder: Path, bundle: Path) -> dict[str, str]:
     return heads
 
 
-def keep_branches(worktree: Path, bundle: Path, id: str) -> list[str]:
+def _keep(worktree: Path, bundle: Path, heads: dict[str, str], id: str) -> None:
     # Every branch other than the result branch is stored by full name under refs/legion/kept/<id>/, never checked out.
-    heads = _bundle_heads(worktree, bundle)
-    kept = {f"refs/legion/kept/{id}/{ref.removeprefix('refs/heads/')}": (ref, commit) for ref, commit in heads.items() if ref != RESULT_REF}
-    if kept:
-        specs = [f"+{ref}:{destination}" for destination, (ref, _) in kept.items()]
+    specs = [f"+{ref}:refs/legion/kept/{id}/{ref.removeprefix('refs/heads/')}" for ref in heads if ref != RESULT_REF]
+    if specs:
         failure = "could not keep the member's other branches"
         _checked(worktree, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", str(bundle), *specs, failure=failure, isolated=True)
-    return [f"kept: {destination} {commit}" for destination, (_, commit) in kept.items()]
 
 
-def import_result(target: Target, exchange: Exchange, *, stop_requested: Callable[[], bool] | None = None) -> str | None:
+def kept_lines(worktree: Path, id: str) -> list[str]:
+    # Reporting only: a worktree that is gone or unreadable must not block cleanup.
+    listing = _git(worktree, "for-each-ref", "--format=%(objectname) %(refname)", f"refs/legion/kept/{id}/").stdout
+    return [f"kept: {ref} {commit}" for commit, _, ref in (line.partition(" ") for line in listing.split("\n") if line)]
+
+
+def import_result(target: Target, exchange: Exchange, *, stop_requested: Callable[[], bool] | None = None, keep_as: str | None = None) -> str | None:
     # The runner calls this after guest writers have stopped, under the repository guard.
     ref = target.ref
     if ref is None:
@@ -335,7 +338,11 @@ def import_result(target: Target, exchange: Exchange, *, stop_requested: Callabl
     heads = _bundle_heads(staging, bundle)
     _checked(staging, "bundle", "verify", str(bundle), failure=failure, isolated=True)
     if RESULT_REF not in heads:
-        # Only other branches came back; keep_branches stores them.
+        # Only other branches came back: the target must still be the clean admitted one.
+        if capture(target.worktree) != target:
+            raise DispatchError("target moved since admission")
+        if keep_as is not None:
+            _keep(target.worktree, bundle, heads, keep_as)
         return target.commit
     _checked(staging, "fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", str(bundle), f"{RESULT_REF}:{RESULT_REF}", failure=failure, isolated=True)
     tip = _checked(staging, "rev-parse", "--verify", f"{RESULT_REF}^{{commit}}", failure=failure, isolated=True).strip()
@@ -349,4 +356,6 @@ def import_result(target: Target, exchange: Exchange, *, stop_requested: Callabl
         raise DispatchError("target moved since admission")
     if current.commit != tip and not _advance(target, ref, staging, bundle, tip, stop_requested):
         return None
+    if keep_as is not None:
+        _keep(target.worktree, bundle, heads, keep_as)
     return tip

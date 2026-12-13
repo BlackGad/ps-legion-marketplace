@@ -54,6 +54,8 @@ RESULT_LIMITS = {
 # Ended is an ISO-8601 UTC string. Artifacts map member names to a byte count and SHA-256 hex.
 RESULT_KEYS = frozenset({"exit", "stopped", "session", "hit", "ended", "artifacts"})
 ARTIFACT_KEYS = frozenset({"size", "sha256"})
+# The seal ends the stderr tail with this line when it could not package a build's commits.
+PACKAGING_FAILED = b"could not package the result commits\n"
 RESULT_BRANCH = "legion-result"
 RESULT_REF = f"refs/heads/{RESULT_BRANCH}"
 
