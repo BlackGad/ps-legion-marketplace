@@ -27,6 +27,7 @@ from strategy_fixtures import (
 )
 
 from legion.core._run import run_command
+from legion.core._strategy_models import TITLE_LIMIT
 from legion.mcp.server import build
 from legion.services.strategy import (
     StrategyError,
@@ -575,6 +576,12 @@ def test_move_reparents_a_waiting_milestone_by_id_and_updates_its_reason(plain: 
     assert result["item"] == expected
     assert stored(plain, f"goals/{SIDE}/milestones/{DOCS}/milestone.json") == expected
     assert not (state / relative).exists()
+
+
+def test_a_title_at_the_limit_is_accepted(plain: Path) -> None:
+    task = stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json")
+    item = {**task, "title": "x" * TITLE_LIMIT}
+    assert write(plain, "goals_write", action="set", item=item, target={"kind": "task"})["item"]["title"] == "x" * TITLE_LIMIT
 
 
 def test_waiting_needs_a_reason_and_stale_revisions_are_refused(plain: Path) -> None:

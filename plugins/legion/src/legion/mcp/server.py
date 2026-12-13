@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 import anyio
 import psutil
@@ -20,12 +20,13 @@ from anyio.abc import (
 )
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 
 from legion.cli import _resolve_home
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
 from legion.core._run import hidden_creation_flags, is_member
+from legion.core._strategy_models import TITLE_LIMIT
 from legion.services.dispatch import (
     Receipt,
     Request,
@@ -289,7 +290,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     async def goals_write(
         action: GoalAction,
         ctx: Context,
-        item: Optional[dict[str, object]] = None,
+        item: Annotated[Optional[dict[str, object]], Field(json_schema_extra={"properties": {"title": {"maxLength": TITLE_LIMIT}}})] = None,
         repo: Optional[str] = None,
         why: Optional[str] = None,
         target: Optional[Target] = None,

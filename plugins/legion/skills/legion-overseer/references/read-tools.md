@@ -37,7 +37,7 @@ If no current usage is available, say so in the takeover report.
 
 Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` with `list` or `show`. Supply `id` for `show`. The JSON matches `legion goals list|show` and `legion backlog list|show` with `--json` and optional `--all`. Use a goal ID or a unique title fragment for `goals show`, and the item ID for `backlog show`. `list` gives IDs and order; `show` supplies the item detail. Child lists may be `null` when not loaded or `[]` when empty. Read `problems` before acting. `all=true` includes the history index, which holds archived summaries.
 
-For changes, use `goals_write(action, item, repo?, why?, target?, intent?)` and `backlog_write(action, item, repo?, why?, target?, intent?)`. `repo` selects the checkout. `target` carries `kind` and its parent IDs for add or pick-up where needed. A milestone needs `goalId`. A task needs `goalId`, `milestoneId` and its plan number in `target.number`. Use the [strategy schemas](../../../schemas/) for item fields.
+For changes, use `goals_write(action, item, repo?, why?, target?, intent?)` and `backlog_write(action, item, repo?, why?, target?, intent?)`. `repo` selects the checkout. `target` carries `kind` and its parent IDs for add or pick-up where needed. A milestone needs `goalId`. A task needs `goalId`, `milestoneId` and its plan number in `target.number`. Use the [strategy schemas](../../../schemas/) for item fields. A title is at most 60 characters; the `goals_write` schema shows it as `item.properties.title.maxLength`.
 
 | Action | What to send and check |
 | --- | --- |

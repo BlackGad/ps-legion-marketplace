@@ -35,6 +35,7 @@ from test_limits import (
 
 from legion.core._process import process_started_at
 from legion.core._run import run_command
+from legion.core._strategy_models import TITLE_LIMIT
 from legion.mcp.server import build
 from legion.services.dispatch import _attachments
 from waiting import eventually
@@ -124,6 +125,22 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
         assert changes["inputSchema"]["required"] == ["action"]
         assert changes["annotations"]["readOnlyHint"] is False
         assert changes["annotations"]["openWorldHint"] is False
+    goals_item = next(tool for tool in tools if tool["name"] == "goals_write")["inputSchema"]["properties"]["item"]
+    assert goals_item["properties"]["title"]["maxLength"] == TITLE_LIMIT
+    assert "required" not in goals_item
+    backlog_item = next(tool for tool in tools if tool["name"] == "backlog_write")["inputSchema"]["properties"]["item"]
+    assert "properties" not in backlog_item
+
+
+def test_goals_write_refuses_a_title_over_the_limit_before_the_service_runs(tmp_path: Path) -> None:
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as session:
+            result = await session.call_tool("goals_write", {"action": "add", "item": {"title": "x" * (TITLE_LIMIT + 1)}})
+            assert result.isError
+            assert "Input validation error" in str(result.content)
+            assert "is too long" in str(result.content)
+
+    anyio.run(check)
 
 
 def test_all_hosts_register_same_installed_command() -> None:
