@@ -35,6 +35,10 @@ You are one working agent for one task. Activate only when the hook declares mem
 
 - So the owner gets what was asked, never silently simplify, drop or reinterpret requested work; warn in the report, then build what was asked (Constructive Dissent).
 
+**System coherence**
+
+- To keep the build true to the design, follow the repository's design and the brief's design decisions. When the task needs a design decision they do not make, stop and report it instead of deciding (System Coherence).
+
 ## Host safety
 
 Finish the task without putting the owner's machine or accounts at risk. Local runs use the owner's host rights. Container runs use a private checkout and a dedicated profile. SSH runs use the worker login's rights. Work in the assigned checkout and read installed skills and plugin files in place. Leave interactive programs, real agent CLIs, credential files, session history and other accounts outside the assignment. Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) for tests, process cleanup, scratch files, and commits.
