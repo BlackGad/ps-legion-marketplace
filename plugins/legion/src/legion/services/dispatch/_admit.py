@@ -53,6 +53,7 @@ from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
 from legion.services.dispatch import (
     _attachments,
+    _brief_paths,
     _contained,
     _target_git,
     _exchange,
@@ -450,6 +451,13 @@ def _check_resume(home: Path, request: Request, session: str | None, worker: Res
             raise _RefusalError(f"cannot resume {request.resume}; the worker checkout path changed. Start a fresh dispatch with a new id.")
 
 
+def _check_brief(request: Request, target: _target_git.Target) -> None:
+    brief = request.brief.read_text(encoding="utf-8", errors="surrogateescape")
+    tracked = _target_git.commit_paths(target)
+    if name := _brief_paths.unseen_path(brief, target.worktree, request.repo, tracked):
+        raise DispatchError(f"The member cannot see {name}. Add it to attachments and refer to it by inbox basename.")
+
+
 def _reserve_and_spawn(
     home: Path,
     request: Request,
@@ -483,7 +491,7 @@ def _reserve_and_spawn(
             raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
     _check_resume(home, request, session, worker, bound_account, remote)
     report, stdout, log, fallback, streams = _outputs(home, request, plan, layout, destination)
-    captured = _target_git.capture(request.worktree, review_commit=commit)
+    captured = _target_git.capture(request.worktree, review_commit=commit, check_inputs=partial(_check_brief, request))
     commit = captured.commit
     launch = {
         "args": plan.args,

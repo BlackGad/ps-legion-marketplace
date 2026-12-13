@@ -741,6 +741,39 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     assert not inbox.parent.exists()
 
 
+def test_admission_refuses_brief_paths_missing_from_the_member_checkout(dispatch: DispatchBench) -> None:
+    brief = Path(dispatch.arguments("first")["brief"])
+    ignored = dispatch.temp / "prior notes.md"
+    ignored.write_text("fixture notes", encoding="utf-8")
+    untracked = dispatch.repo / "loose.md"
+    untracked.touch()
+    lane_draft = dispatch.worktree / "lane.md"
+    lane_draft.touch()
+    for reference, expected, attachments in (
+        ('".legion/temp/prior notes.md"', ".legion/temp/prior notes.md", []),
+        (f"[notes](<{untracked}>)", "loose.md", []),
+        ("./lane.md", "lane.md", []),
+        ('".legion/temp/prior notes.md"', ".legion/temp/prior notes.md", [ignored]),
+    ):
+        brief.write_text(f"Read {reference}.", encoding="utf-8")
+        with pytest.raises(DispatchError) as refusal:
+            dispatch.admit("first", attachments=attachments)
+        assert str(refusal.value) == f"The member cannot see {expected}. Add it to attachments and refer to it by inbox basename."
+        assert not _home.dispatch_journal(dispatch.home).exists()
+    lane_draft.unlink()
+    assert dispatch.snapshots() == []
+
+    brief.write_text("Read [rules](.gitignore) and `prior notes.md` from LEGION_INBOX.", encoding="utf-8")
+    member_triggers(dispatch, "hold")
+    receipt = dispatch.admit("first", attachments=[ignored])
+    brief.write_text('Read ".legion/temp/prior notes.md".', encoding="utf-8")
+    repeated = dispatch.admit("first", attachments=[ignored])
+    assert repeated.skip
+    assert repeated.id == receipt.id
+    (dispatch.temp / "hold").unlink()
+    assert dispatch.wait("first").returncode == 0
+
+
 def test_concurrent_attachment_replay_survives_source_removal_and_close(dispatch: DispatchBench, tmp_path: Path) -> None:
     first, second = (tmp_path / name for name in ("first.txt", "second.txt"))
     first.touch()
