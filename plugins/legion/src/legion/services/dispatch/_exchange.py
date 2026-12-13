@@ -39,7 +39,6 @@ from legion.core._exchange_archive import (
     RESULT_LIMITS,
     RESULT_MANIFEST,
     RESULT_REPORTS,
-    RESULT_SIDE,
     RESULT_STDERR,
     RESULT_STDOUT,
 )
@@ -54,10 +53,6 @@ class CollectError(DispatchError):
     def __init__(self, message: str, exit_code: int = 1) -> None:
         super().__init__(message)
         self.exit_code = exit_code
-
-
-class ResultRefusedError(DispatchError):
-    pass
 
 
 # One header and at most one padding block per named member, then the end marker and record padding.
@@ -501,6 +496,7 @@ def settle(
     # The caller holds the dispatch settlement lock and repository takeover guard.
     launch = json.loads(row["launch"])
     phase = launch.get("remote")
+    kept: list[str] = []
     remove_scratch(directory, directory.parent)
     if phase is None:
         return settlement_status(id, row)
@@ -512,9 +508,6 @@ def settle(
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
                 outcome = _read_outcome(result)
-                side_branch = result.folder / RESULT_SIDE
-                if side_branch.is_file():
-                    raise ResultRefusedError(side_branch.read_text(encoding="utf-8").strip())
                 worktree = Path(request["worktree"])
                 result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
                 stopped = row["state"] == "stopped" or stop_requested()
@@ -523,6 +516,8 @@ def settle(
                     if outcome.succeeded and not stopped:
                         tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested)
                         stopped = tip is None
+                        if not stopped:
+                            kept = _target_git.keep_branches(worktree, bundle, id)
                     if stopped or not outcome.succeeded:
                         publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=worktree, id=id)
                 if not record(outcome, stopped):
@@ -536,4 +531,4 @@ def settle(
     discard()
     if not _journal.clear_cleanup(home, id):
         raise DispatchError(f"dispatch {id} changed during cleanup")
-    return settlement_status(id, row) if phase == "cleanup" else f"collected: dispatch {id}"
+    return settlement_status(id, row) if phase == "cleanup" else "\n".join([f"collected: dispatch {id}", *kept])

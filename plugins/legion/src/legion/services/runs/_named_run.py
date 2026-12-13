@@ -283,29 +283,15 @@ class _Stream:
         self.truncated = False
 
 
-def _unreturned(repo: Path, base: str) -> list[tuple[str, str]]:
-    # Full ref names, so a tag or a name with unusual characters cannot change what is listed. Records are separated by LF.
-    listing = exchange.git(repo, "for-each-ref", f"--no-merged={base}", "--format=%(objectname)%09%(refname)", "refs/heads/", stdout=subprocess.PIPE).stdout
-    records = (line.partition("\t") for line in listing.decode("utf-8", errors="replace").split("\n"))
-    return [(commit, ref) for commit, _, ref in records if ref]
-
-
 def _bundle(repo: Path, admitted: str, destination: Path) -> None:
     if not _home.owner_path_safe(repo, repo.parent):
         raise ValueError("repository path contains a link")
-    try:
-        tip = exchange.git(repo, "rev-parse", "--verify", exchange.RESULT_REF, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode("ascii").strip()
-    except subprocess.CalledProcessError:
-        tip = None
-    # A missing result branch is compared against the admitted commit.
-    if any(ref != exchange.RESULT_REF for _, ref in _unreturned(repo, exchange.RESULT_REF if tip else admitted)):
-        names = ", ".join(f"{ref.removeprefix('refs/heads/')} ({commit[:12]})" for commit, ref in _unreturned(repo, admitted))
-        note = f"commits not returned: {names}. Nothing was cleaned up; the run copy is kept at {repo.parent}. Recover them by hand: fetch every branch named here from it, then remove it."
-        destination.with_name(exchange.RESULT_SIDE).write_text(note, encoding="utf-8")
+    # Every local branch with commits beyond the admitted commit, by full ref name, one per line.
+    listing = exchange.git(repo, "for-each-ref", f"--no-merged={admitted}", "--format=%(refname)", "refs/heads/", stdout=subprocess.PIPE).stdout
+    refs = [ref for ref in listing.decode("utf-8").split("\n") if ref]
+    if not refs:
         return
-    if tip is None or tip == admitted:
-        return
-    exchange.git(repo, *exchange.result_bundle_args(admitted, str(destination)), stderr=subprocess.DEVNULL)
+    exchange.git(repo, *exchange.result_bundle_args(admitted, str(destination), refs), stderr=subprocess.DEVNULL)
     if destination.stat().st_size > exchange.RESULT_LIMITS[exchange.RESULT_BUNDLE]:
         raise ValueError("result bundle exceeds the exchange limit")
 

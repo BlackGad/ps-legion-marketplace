@@ -312,20 +312,6 @@ def test_a_review_returns_evidence_and_never_its_commits(placement: Placement) -
     placement.assert_released("review")
 
 
-def test_a_refused_contained_result_keeps_its_container_after_wait(dispatch: DispatchBench, containers: Containers) -> None:
-    placement = Contained(dispatch, containers)
-    (containers.state / "side-branch").touch()
-    placement.admit("build")
-    waited = placement.wait()
-    assert (waited.code, placement.row()["state"]) == (4, "lost")
-    assert "commits not returned: side (" in waited.text
-    assert placement.wait().code == 4
-    assert placement.run_folder().is_dir()
-    assert list(containers.state.glob("*.container"))
-    placement.assert_held()
-    assert not placement.imported()
-
-
 def test_a_lost_runner_keeps_the_target_until_the_result_is_collected(placement: Placement) -> None:
     held_build(placement)
     placement.kill_runner()

@@ -299,6 +299,25 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str, st
     return True
 
 
+def _bundle_heads(folder: Path, bundle: Path) -> dict[str, str]:
+    listing = _checked(folder, "bundle", "list-heads", str(bundle), failure="result bundle is invalid or incomplete", isolated=True)
+    heads = {ref: commit for commit, _, ref in (line.partition(" ") for line in listing.split("\n") if line)}
+    if not heads or not all(ref.startswith("refs/heads/") for ref in heads):
+        raise DispatchError("result bundle must advertise only branches")
+    return heads
+
+
+def keep_branches(worktree: Path, bundle: Path, id: str) -> list[str]:
+    # Every branch other than the result branch is stored by full name under refs/legion/kept/<id>/, never checked out.
+    heads = _bundle_heads(worktree, bundle)
+    kept = {f"refs/legion/kept/{id}/{ref.removeprefix('refs/heads/')}": (ref, commit) for ref, commit in heads.items() if ref != RESULT_REF}
+    if kept:
+        specs = [f"+{ref}:{destination}" for destination, (ref, _) in kept.items()]
+        failure = "could not keep the member's other branches"
+        _checked(worktree, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", str(bundle), *specs, failure=failure, isolated=True)
+    return [f"kept: {destination} {commit}" for destination, (_, commit) in kept.items()]
+
+
 def import_result(target: Target, exchange: Exchange, *, stop_requested: Callable[[], bool] | None = None) -> str | None:
     # The runner calls this after guest writers have stopped, under the repository guard.
     ref = target.ref
@@ -313,13 +332,14 @@ def import_result(target: Target, exchange: Exchange, *, stop_requested: Callabl
     except OSError as error:
         raise DispatchError("could not create private import staging") from error
     failure = "result bundle is invalid or incomplete"
-    heads = _checked(staging, "bundle", "list-heads", str(bundle), failure=failure, isolated=True).split()
-    if len(heads) != 2 or heads[1] != RESULT_REF:
-        raise DispatchError(f"result bundle must advertise only {RESULT_REF}")
+    heads = _bundle_heads(staging, bundle)
     _checked(staging, "bundle", "verify", str(bundle), failure=failure, isolated=True)
+    if RESULT_REF not in heads:
+        # Only other branches came back; keep_branches stores them.
+        return target.commit
     _checked(staging, "fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", str(bundle), f"{RESULT_REF}:{RESULT_REF}", failure=failure, isolated=True)
     tip = _checked(staging, "rev-parse", "--verify", f"{RESULT_REF}^{{commit}}", failure=failure, isolated=True).strip()
-    if tip != heads[0] or _git(staging, "merge-base", "--is-ancestor", target.commit, tip, isolated=True).returncode:
+    if tip != heads[RESULT_REF] or _git(staging, "merge-base", "--is-ancestor", target.commit, tip, isolated=True).returncode:
         raise DispatchError("result must descend from the admitted commit")
     _checked(staging, "fsck", "--strict", "--no-dangling", tip, failure=failure, isolated=True)
     _checked(staging, "read-tree", tip, failure=failure, isolated=True)
