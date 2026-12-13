@@ -397,7 +397,7 @@ Legion remembers a fingerprint and any reported plan when it learns a subscripti
 
 ##### Read resets and quota hits
 
-After closing a dispatch, Legion reports the limits for that dispatch's account. The takeover brief's `limits` field lists one line for each configured local account in settings order. Both reuse readings younger than five minutes and attempt a refresh at five minutes. Takeover refreshes accounts in parallel. Signing in again clears the cached reading for that account. A line shows quota left and UTC reset times where available. A window gets `low` below 30% left or `expiring unused` above 50% left when it resets within 24 hours. When a check is unavailable, the line gives a short reason. Close can check SSH accounts through their worker. A Contained check can read an unlimited local Codex profile and otherwise reports that the check is unavailable.
+After closing a dispatch, Legion reports the limits for that dispatch's account. Use `legion limits` to check other accounts for routing. The takeover brief's `limits` field lists one line for each configured local account in settings order. Both reuse readings younger than five minutes and attempt a refresh at five minutes. Takeover refreshes accounts in parallel. Signing in again clears the cached reading for that account. A line shows quota left and UTC reset times where available. A window gets `low` below 30% left or `expiring unused` above 50% left when it resets within 24 hours. When a check is unavailable, the line gives a short reason. Close can check SSH accounts through their worker. A Contained check can read an unlimited local Codex profile and otherwise reports that the check is unavailable.
 
 The detailed limits table rounds reset times to the nearest minute in UTC, for example `2026-12-07 10:00 UTC`. An active account-wide block shows `out until` with the same format. A `-` in Status means the window has no status message. JSON retains the exact ISO timestamp. When the provider gives a retry deadline for a throttled check, Legion keeps that deadline and answers `check throttled` for that account until it passes. [JSON and MCP fields](../AI.md#cli)
 
@@ -409,7 +409,7 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 | --- | --- |
 | `legion goals list` / `legion goals show <id-or-title-part>` | Show the current goal and milestone, or one goal with milestones and queue. |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests or show one item. |
-| `legion remember TEXT [--scope repo\|global\|team\|knowledge] [--override] [--audience overseer-only\|every-agent] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. The MCP equivalent is `remember`. |
+| `legion remember TEXT [--scope repo\|global\|team\|knowledge] [--override] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. The MCP equivalent is `remember`. |
 
 ##### Read the queue or find a receipt
 
@@ -507,7 +507,7 @@ A session you start yourself is never a legion member.
 2. A new take needs a launch receipt for this repository. A different repository gives `this session was started for <repo>`. A missing Guardian receipt (including direct `legion run` sessions) gives `open this repository with legion`.
 3. Taking the lease replaces the previous holder. Codex identifies both launch and conversation. An explicit take transfers the lease between conversations on one launch. Only the holder can release or dismiss while the lease is held. [Lease checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)
 
-Take the lease at every takeover, including conversation resume and after context compaction. Read the pack in full, then the brief once, and recheck the lease immediately before dispatch. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md)
+Take the lease at every takeover, including conversation resume and after context compaction. Read the pack in full, then recover current work from the takeover brief. Read the full handoff if its preview is truncated and reconcile it with the full set of open dispatches. Recheck the lease immediately before dispatch. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md)
 
 - **Context.** Repository mode, launch and routing, project file, scripts index and handoff. Owner notes, Guardian profile and workflow come from the context pack, which the overseer reads in full (stopping if it is not built).
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
@@ -517,7 +517,7 @@ Take the lease at every takeover, including conversation resume and after contex
 
 The lease holder can use `remember` to save one line in the owner's words. The default scope, `repo`, saves a personal repository choice in the Legion home in Shared mode and in the inner workflow file in Private mode. Use `global` for a personal choice across repositories, `team` for the tracked workflow in Shared mode, or `knowledge` to queue a lesson candidate for Reflect. Filing a candidate in the knowledge hub requires the owner's approval.
 
-The default audience uses the usual placement for each scope. For notes and workflows, use `--audience every-agent` to file the line under `## For every agent`. Lesson candidates accept only the default audience. Use `--override` for an explicit owner override in either personal layer. It files the line under `## Overrides` even when both flags are supplied. A repeated line in the same section keeps its original date. The receipt gives the scope, file path and whether Legion saved or skipped the line. [Shared memory contract](../AI.md#shared-memory)
+Use `--override` for an explicit owner override in either personal layer. It files the line under `## Overrides`. Put task requirements for members in the brief. A repeated line in the same section keeps its original date. The receipt gives the scope, file path and whether Legion saved or skipped the line. [Shared memory contract](../AI.md#shared-memory)
 
 Without a stated preference, the overseer picks among your eligible accounts by task, capacity and cost, never reviews code with the agent that wrote it, and says which account it chose. Your saved preferences take priority. Runs pass no model flag by default; a flag is passed only when owner notes name a model or allow a tier ([model tiers](../plugins/legion/skills/legion-overseer/references/task-loop.md#model-tiers)). Without owner preferences the overseer follows [default routing](../plugins/legion/skills/legion-overseer/references/task-loop.md#default-routing).
 

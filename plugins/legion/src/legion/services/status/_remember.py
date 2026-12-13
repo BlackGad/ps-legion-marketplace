@@ -29,9 +29,8 @@ from legion.core._launch_record import (
     GuardianLaunch,
     read_guardian_launch,
 )
-from legion.core._pack import memory_fingerprints
+from legion.core._pack import KNOWLEDGE_CANDIDATES, memory_fingerprints
 from legion.core._text import (
-    EVERY_AGENT_HEADING,
     OVERRIDES_HEADING,
     markdown_headings,
     outside_fences,
@@ -40,14 +39,12 @@ from legion.services.repository import _lease
 from legion.services.installation._update import stale_skills
 from legion.services.repository._repository import repository_mode
 from legion.services.status._takeover import (
-    KNOWLEDGE_CANDIDATES,
     WORKFLOW,
     overseer_authority,
     overseer_repository,
 )
 
 MemoryScope = Literal["repo", "global", "team", "knowledge"]
-MemoryAudience = Literal["overseer-only", "every-agent"]
 OPERATION = "Remember"
 LOCK_SECONDS = 5
 
@@ -162,7 +159,7 @@ def _refresh_context(home: Path, receipt: GuardianLaunch, scope: MemoryScope, or
         files.write_state(ContextState(prior.read_at, owner))
 
 
-def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, override: bool = False, audience: MemoryAudience = "overseer-only") -> MemoryReceipt:
+def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, override: bool = False) -> MemoryReceipt:
     repo = overseer_repository(folder, "save shared memory")
     home = resolve_directory(legion_home(home))
     current, receipt = overseer_authority(repo, home, OPERATION)
@@ -170,16 +167,10 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
         raise _lease.LeaseError("Remember requires one non-empty line of text.")
     if override and scope in ("team", "knowledge"):
         raise _lease.LeaseError("Overrides can only be saved to personal notes (repo or global).")
-    if scope == "knowledge" and audience == "every-agent":
-        raise _lease.LeaseError("The knowledge scope only accepts the default audience (overseer-only). Remove every-agent and retry.")
 
     destination = _destination(repo, home, scope)
     path, root, lock = destination.path, destination.root, destination.lock
-    heading = destination.heading
-    if override:
-        heading = OVERRIDES_HEADING
-    elif audience == "every-agent":
-        heading = EVERY_AGENT_HEADING
+    heading = OVERRIDES_HEADING if override else destination.heading
 
     def authorized() -> bool:
         return _lease.state(repo) == current and read_guardian_launch(home, receipt.lease.launch_id) == receipt

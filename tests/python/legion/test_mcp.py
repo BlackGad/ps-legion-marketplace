@@ -91,14 +91,12 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert takeover["annotations"] == {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}
     remember = next(tool["inputSchema"] for tool in tools if tool["name"] == "remember")
     properties = remember["properties"]
-    assert set(properties) == {"text", "scope", "repo", "override", "audience"}
+    assert set(properties) == {"text", "scope", "repo", "override"}
     assert remember["required"] == ["text"]
     assert properties["scope"]["default"] == "repo"
     assert set(properties["scope"]["enum"]) == {"repo", "global", "team", "knowledge"}
     assert properties["override"]["type"] == "boolean"
     assert properties["override"]["default"] is False
-    assert set(properties["audience"]["enum"]) == {"overseer-only", "every-agent"}
-    assert properties["audience"]["default"] == "overseer-only"
     dispatch = next(tool for tool in tools if tool["name"] == "dispatch")
     schema = dispatch["inputSchema"]
     assert schema["required"] == ["request"]
