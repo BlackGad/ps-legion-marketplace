@@ -132,6 +132,17 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert "properties" not in backlog_item
 
 
+def test_goals_write_refuses_a_title_over_the_limit_before_the_service_runs(tmp_path: Path) -> None:
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as session:
+            result = await session.call_tool("goals_write", {"action": "add", "item": {"title": "x" * (TITLE_LIMIT + 1)}})
+            assert result.isError
+            assert "Input validation error" in str(result.content)
+            assert "is too long" in str(result.content)
+
+    anyio.run(check)
+
+
 def test_all_hosts_register_same_installed_command() -> None:
     root = Path(__file__).resolve().parents[3] / "plugins/legion"
     config = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))
