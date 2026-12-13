@@ -126,6 +126,8 @@ def member(id: str, token: str, tool: str, *words: str) -> None:
         metadata = {"type": "session_meta", "payload": {"id": session}}
         reading = {"timestamp": datetime.now(UTC).isoformat(), "payload": {"rate_limits": {"primary": {"used_percent": 12, "window_minutes": 300}}}}
         (sessions / f"rollout-0-{session}.jsonl").write_text(json.dumps(metadata) + "\n" + json.dumps(reading) + "\n", encoding="utf-8")
+    if (state / "side-branch").exists():
+        git(repo, "switch", "--quiet", "--create", "side")
     if not (state / "no-commit").exists():
         if (state / "review-writes").exists():
             (repo / "review-commit.txt").touch()

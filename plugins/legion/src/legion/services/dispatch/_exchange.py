@@ -514,11 +514,7 @@ def settle(
                 outcome = _read_outcome(result)
                 side_branch = result.folder / RESULT_SIDE
                 if side_branch.is_file():
-                    note = side_branch.read_text(encoding="utf-8").strip()
-                    # Keep the run copy, but free the worktree and record the session so the member can be resumed.
-                    if not _journal.refuse_result(home, id, outcome.session, note):
-                        raise DispatchError(f"dispatch {id} changed during collection")
-                    raise ResultRefusedError(note)
+                    raise ResultRefusedError(side_branch.read_text(encoding="utf-8").strip())
                 worktree = Path(request["worktree"])
                 result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
                 stopped = row["state"] == "stopped" or stop_requested()

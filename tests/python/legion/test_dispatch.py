@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import shlex
 import shutil
 import sqlite3
@@ -8,7 +7,6 @@ import stat
 import subprocess
 import sys
 from collections.abc import Iterator
-from functools import partial
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -282,6 +280,8 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    Path("result.txt").write_text("member result", encoding="utf-8")\n'
         '    subprocess.run(["git", "add", "result.txt"], check=True)\n'
         '    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "member result"], check=True)\n'
+        '    if (temp / "two-branches").exists():\n'
+        '        subprocess.run(["git", "branch", "other"], check=True)\n'
         'if (temp / "hold-after-commit").exists():\n'
         '    (temp / "committed").touch()\n'
         "    for _ in range(1500):\n"
@@ -1646,25 +1646,22 @@ def test_a_private_checkout_keeps_the_target_author_when_git_needs_a_configured_
     assert git(dispatch.worktree, "log", "-1", "--format=%an <%ae>") == "Project Author <project@example.invalid>"
 
 
-@pytest.mark.parametrize("variant", [[], ["drop-result"], ["tag-side"]])
-def test_a_commit_on_another_branch_is_refused_the_run_copy_kept_and_the_member_resumable(dispatch: DispatchBench, variant: list[str]) -> None:
+@pytest.mark.parametrize(("variant", "named"), [([], ["side"]), (["drop-result"], ["side"]), (["tag-side"], ["side"]), (["two-branches"], ["side", "other"])])
+def test_a_commit_on_another_branch_is_refused_and_everything_is_kept(dispatch: DispatchBench, variant: list[str], named: list[str]) -> None:
     member_triggers(dispatch, "commit", "side-branch", *variant)
     admitted = head(dispatch)
     dispatch.start("first")
-    dispatch.wait("first")
+    waited = dispatch.wait("first")
+    assert waited.returncode == 4
+    assert all(f"{name} (" in waited.stdout for name in named)
+    assert "commits not returned" in waited.stdout
     assert head(dispatch) == admitted
     assert dispatch.private.exists()
-    row = _journal.get(dispatch.home, "first")
-    assert row is not None
-    assert (row["state"], row["session_id"]) == ("failed", SESSION)
-    assert re.fullmatch(r"commit [0-9a-f]{12} is on branch side, not on legion-result.*", row["reason"] or "")
-    # The owner takes the commit from the kept run copy, clears it, and resumes the member.
-    git(dispatch.worktree, "fetch", "--quiet", str(dispatch.private / "repo"), "refs/heads/side")
-    shutil.rmtree(dispatch.private, onexc=partial(_home.unlink_readonly, dispatch.private))
-    (dispatch.temp / "commit").unlink()
-    dispatch.start("again", resume="first")
-    assert dispatch.wait("again").returncode == 0
-    assert json.loads((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()[-1])["args"][-2:] == ["--resume", SESSION]
+    with pytest.raises(DispatchError, match="commits not returned"):
+        collect_run(dispatch.home, "first", codex_thread=SESSION)
+    with pytest.raises(DispatchError, match="legion collect first"):
+        close_run(dispatch.home, "first", codex_thread=SESSION)
+    assert dispatch.private.exists()
 
 
 @pytest.mark.parametrize("dispatch", ["sha1", "sha256"], indirect=True)
