@@ -53,7 +53,7 @@ ASSIGNED = {"id", "status", "revision", "goalId", "milestoneId", "fromBacklog", 
 # Never changed by `set`.
 FIXED = {"id", "status", "waitingOn", "fromBacklog", "goalId", "milestoneId", "origin"}
 WORK_MOVES = {
-    "planned": ("active", "dropped"),
+    "planned": ("active", "done", "dropped"),
     "active": ("waiting", "paused", "done", "dropped"),
     "waiting": ("active", "dropped"),
     "paused": ("active", "dropped"),
@@ -61,7 +61,7 @@ WORK_MOVES = {
 MOVES = {
     "goal": WORK_MOVES,
     "milestone": WORK_MOVES,
-    "task": {"planned": ("active", "dropped"), "active": ("waiting", "done", "dropped"), "waiting": ("active", "dropped")},
+    "task": {"planned": ("active", "done", "dropped"), "active": ("waiting", "done", "dropped"), "waiting": ("active", "dropped")},
     "backlog": {"open": ("planned",), "planned": ("open",)},
 }
 PARENTS = {"goal": set(), "milestone": {"goal_id"}, "task": {"goal_id", "milestone_id"}}
@@ -404,6 +404,49 @@ def _check_children(place: Place, old: Any) -> None:
         raise StrategyError(f"goal {old.title} has unclosed milestones; close or drop them first")
 
 
+def _finished_milestone(state: Path, goal: str, name: str) -> None:
+    place = _place(state, "milestone", name, goal)
+    milestone = _stored(place, missing=f"milestone {name} has no milestone.json")
+    if milestone.id != name or milestone.goal_id != goal:
+        raise StrategyError(f"milestone {name} does not belong in goal {goal}")
+    if milestone.status not in ("done", "dropped"):
+        raise StrategyError(f"milestone {milestone.title} is unfinished; finish or drop it first")
+    _finished_tasks(place)
+
+
+def _finished_tasks(milestone: Place) -> None:
+    tasks = Place(milestone.state, "task", milestone.goal, milestone.id)
+    _no_links(milestone.state, tasks.collection)
+    if not tasks.collection.exists():
+        return
+    if not tasks.collection.is_dir():
+        raise StrategyError(f"milestone {milestone.id}: tasks is not a folder")
+    for path in sorted(tasks.collection.glob("*.json")):
+        if path.name == "order.json":
+            continue
+        place = _place(milestone.state, "task", path.stem, milestone.goal, milestone.id)
+        task = _stored(place)
+        if task.id != path.stem or task.goal_id != milestone.goal or task.milestone_id != milestone.id:
+            raise StrategyError(f"task {path.stem} does not belong in milestone {milestone.id}")
+        if task.status not in ("done", "dropped"):
+            raise StrategyError(f"task {task.title} is unfinished; finish or drop it first")
+
+
+def _check_finished_children(place: Place) -> None:
+    # Planned work goes straight to done only when nothing under it, at any depth, is unfinished.
+    if place.kind == "milestone":
+        _finished_tasks(place)
+    elif place.kind == "goal":
+        milestones = Place(place.state, "milestone", place.id)
+        _no_links(place.state, milestones.collection)
+        if milestones.collection.exists() and not milestones.collection.is_dir():
+            raise StrategyError(f"goal {place.id}: milestones is not a folder")
+        if milestones.collection.is_dir():
+            for child in sorted(milestones.collection.iterdir()):
+                if child.is_dir():
+                    _finished_milestone(place.state, place.id, child.name)
+
+
 def _move_milestone(place: Place, goal_id: str, change: Change) -> Place:
     state = place.state
     _parent(state, "milestone", goal_id, None)
@@ -497,6 +540,10 @@ def _move(state: Path, group: str, kind: str, raw: dict[str, object], why: Optio
             _check_move_status(kind, old.status, desired)
     if desired == "dropped" and not (why and why.strip()):
         raise StrategyError("a reason is required")
+    if kind != "backlog" and old.status == "planned" and desired == "done":
+        if goal_id not in (None, place.goal):
+            raise StrategyError("a milestone cannot move to another goal and finish in the same write")
+        _check_finished_children(place)
     change = Change()
     if goal_id in (None, place.goal) and desired == old.status and (not update_waiting or raw["waitingOn"] == old.waiting_on):
         return Outcome({"skip": "already done", "item": _dict(old)})
