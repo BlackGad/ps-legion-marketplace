@@ -285,8 +285,6 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    if (temp / "two-branches").exists():\n'
         '        subprocess.run(["git", "switch", "-qc", "other"], check=True)\n'
         '        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "other result"], check=True)\n'
-        '    if (temp / "break-config").exists():\n'
-        '        subprocess.run(["git", "config", "core.abbrev", "2"], check=True)\n'
         'if (temp / "hold-after-commit").exists():\n'
         '    (temp / "committed").touch()\n'
         "    for _ in range(1500):\n"
@@ -1681,21 +1679,6 @@ def test_commits_on_other_branches_come_back_as_kept_refs(dispatch: DispatchBenc
         assert f"kept: {ref} {tip}" in log
     assert git(dispatch.worktree, "for-each-ref", "--format=%(refname)", "refs/legion/kept/") == "\n".join(sorted(f"refs/legion/kept/first/{name}" for name in kept))
     assert not git(dispatch.worktree, "tag", "--list", "side")
-
-
-def test_a_result_that_could_not_be_packaged_keeps_the_run_copy(dispatch: DispatchBench) -> None:
-    # The member commits on a side branch, then breaks its own Git config so packaging fails.
-    member_triggers(dispatch, "commit", "side-branch", "break-config")
-    admitted = head(dispatch)
-    dispatch.start("first")
-    waited = dispatch.wait("first")
-    assert waited.returncode == 4, waited.stdout
-    assert "could not package its result commits; its run copy is kept" in waited.stdout
-    assert head(dispatch) == admitted
-    assert (dispatch.private / "repo" / ".git" / "refs" / "heads" / "side").is_file()
-    with pytest.raises(DispatchError, match="could not package its result commits"):
-        collect_run(dispatch.home, "first", codex_thread=SESSION)
-    assert dispatch.private.exists()
 
 
 @pytest.mark.parametrize("dispatch", ["sha1", "sha256"], indirect=True)

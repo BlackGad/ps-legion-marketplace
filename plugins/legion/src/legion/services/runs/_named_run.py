@@ -286,9 +286,9 @@ class _Stream:
 def _bundle(repo: Path, admitted: str, destination: Path) -> None:
     if not _home.owner_path_safe(repo, repo.parent):
         raise ValueError("repository path contains a link")
-    # Every local branch with commits beyond the admitted commit: full object and ref names, one per line.
-    listing = exchange.git(repo, "for-each-ref", f"--no-merged={admitted}", "--format=%(objectname) %(refname)", "refs/heads/", stdout=subprocess.PIPE).stdout
-    refs = [line.partition(" ")[2] for line in listing.decode("utf-8").split("\n") if line]
+    # Every local branch with commits beyond the admitted commit, by full ref name, one per line.
+    listing = exchange.git(repo, "for-each-ref", f"--no-merged={admitted}", "--format=%(refname)", "refs/heads/", stdout=subprocess.PIPE).stdout
+    refs = [ref for ref in listing.decode("utf-8").split("\n") if ref]
     if not refs:
         return
     exchange.git(repo, *exchange.result_bundle_args(admitted, str(destination), refs), stderr=subprocess.DEVNULL)
@@ -317,7 +317,7 @@ def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str |
             (partial / exchange.RESULT_BUNDLE).unlink(missing_ok=True)
             stderr = partial / exchange.RESULT_STDERR
             with stderr.open("ab") as errors:
-                errors.write(exchange.PACKAGING_FAILED)
+                errors.write(b"could not package the result commits\n")
             error_tail = _tail(stderr, exchange.RESULT_LIMITS[exchange.RESULT_STDERR])[1]
             stderr.write_bytes(error_tail)
             if code == 0 and not stopped and hit is None:

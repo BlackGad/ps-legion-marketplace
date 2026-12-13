@@ -33,7 +33,6 @@ from legion.core._exchange_archive import (
     ARTIFACT_KEYS,
     INPUT_BRIEF,
     INPUT_PACK,
-    PACKAGING_FAILED,
     PROGRESS_BYTES,
     RESULT_BUNDLE,
     RESULT_KEYS,
@@ -500,19 +499,15 @@ def settle(
     remove_scratch(directory, directory.parent)
     if phase is None:
         return settlement_status(id, row)
-    request = json.loads(row["request"])
-    worktree = Path(request["worktree"])
     if phase == "pending":
+        request = json.loads(row["request"])
         streams = request["streams"]
         with tempfile.TemporaryFile(dir=directory.parent) as archive:
             receive(archive)
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
                 outcome = _read_outcome(result)
-                tail = result.folder / RESULT_STDERR
-                if row["mode"] == "build" and tail.is_file() and tail.read_bytes().endswith(PACKAGING_FAILED):
-                    # Settling would discard the only copy of commits the seal could not package.
-                    raise DispatchError(f"dispatch {id} could not package its result commits; its run copy is kept for recovery by hand")
+                worktree = Path(request["worktree"])
                 result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
                 stopped = row["state"] == "stopped" or stop_requested()
                 bundle = result.folder / RESULT_BUNDLE
@@ -529,10 +524,6 @@ def settle(
             raise DispatchError(f"dispatch {id} has no recorded outcome for cleanup")
     elif phase != "cleanup":
         raise DispatchError(f"dispatch {id} has an invalid remote phase")
-    # Kept branches are reported before discard; a cleanup retry reports them again from their refs.
-    if row["mode"] == "build":
-        for line in _target_git.kept_lines(worktree, id):
-            print(line, file=sys.stderr, flush=True)
     # The outcome is durable before discard. Only clear cleanup after the transport confirms it.
     discard()
     if not _journal.clear_cleanup(home, id):

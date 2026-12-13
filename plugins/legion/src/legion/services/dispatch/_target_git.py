@@ -309,16 +309,14 @@ def _bundle_heads(folder: Path, bundle: Path) -> dict[str, str]:
 
 def _keep(worktree: Path, bundle: Path, heads: dict[str, str], id: str) -> None:
     # Every branch other than the result branch is stored by full name under refs/legion/kept/<id>/, never checked out.
-    specs = [f"+{ref}:refs/legion/kept/{id}/{ref.removeprefix('refs/heads/')}" for ref in heads if ref != RESULT_REF]
-    if specs:
+    kept = {f"refs/legion/kept/{id}/{ref.removeprefix('refs/heads/')}": (ref, commit) for ref, commit in heads.items() if ref != RESULT_REF}
+    if kept:
+        specs = [f"+{ref}:{destination}" for destination, (ref, _) in kept.items()]
         failure = "could not keep the member's other branches"
         _checked(worktree, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", str(bundle), *specs, failure=failure, isolated=True)
-
-
-def kept_lines(worktree: Path, id: str) -> list[str]:
-    # Reporting only: a worktree that is gone or unreadable must not block cleanup.
-    listing = _git(worktree, "for-each-ref", "--format=%(objectname) %(refname)", f"refs/legion/kept/{id}/").stdout
-    return [f"kept: {ref} {commit}" for commit, _, ref in (line.partition(" ") for line in listing.split("\n") if line)]
+    # One line per kept branch once its ref is stored: the runner log, or the terminal for a manual collect.
+    for destination, (_, commit) in kept.items():
+        print(f"kept: {destination} {commit}", file=sys.stderr, flush=True)
 
 
 def import_result(target: Target, exchange: Exchange, *, stop_requested: Callable[[], bool] | None = None, keep_as: str | None = None) -> str | None:

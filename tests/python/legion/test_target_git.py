@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -81,11 +80,12 @@ def host_state(worktree: Path) -> tuple[str, str, str, bytes, bytes]:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("with_result", [False, True])
-def test_other_branches_are_kept_only_on_the_admitted_target(worktree: Path, with_result: bool) -> None:
+def test_other_branches_need_the_admitted_target(worktree: Path, with_result: bool) -> None:
     target, exchange, guest = stage(worktree)
-    tip = commit_result(guest) if with_result else target.commit
+    if with_result:
+        commit_result(guest)
     git(guest, "switch", "-qc", "side")
-    side = commit_result(guest, "side.txt")
+    commit_result(guest, "side.txt")
     refs = ["refs/heads/legion-result", "refs/heads/side"] if with_result else ["refs/heads/side"]
     git(guest, *_exchange_archive.result_bundle_args(target.commit, str(exchange.out / "result.bundle"), refs))
     git(worktree, "commit", "--allow-empty", "-qm", "owner moved the target")
@@ -93,13 +93,6 @@ def test_other_branches_are_kept_only_on_the_admitted_target(worktree: Path, wit
     with pytest.raises(DispatchError, match="target moved"):
         _target_git.import_result(target, exchange, keep_as="first")
     assert host_state(worktree) == before
-    git(worktree, "reset", "-q", "--hard", target.commit)
-    # A fresh collection imports the same bundle through its own exchange.
-    retry = make_exchange(exchange.root.with_name("dispatch-retry"))
-    shutil.copyfile(exchange.out / "result.bundle", retry.out / "result.bundle")
-    assert _target_git.import_result(target, retry, keep_as="first") == tip
-    assert git(worktree, "rev-parse", "HEAD") == tip
-    assert _target_git.kept_lines(worktree, "first") == [f"kept: refs/legion/kept/first/side {side}"]
 
 
 @pytest.mark.integration

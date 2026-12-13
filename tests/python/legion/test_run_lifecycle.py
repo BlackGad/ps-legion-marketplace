@@ -163,8 +163,8 @@ class Standard(Placement):
     def __init__(self, bench: DispatchBench) -> None:
         self.bench, self.home, self.worktree = bench, bench.home, bench.worktree
 
-    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False, id: str = ID, side_branch: bool = False) -> None:
-        for flag, wanted in (("commit", True), ("report", True), ("hold", hold), ("fail", fail), ("side-branch", side_branch)):
+    def admit(self, mode: Mode, *, hold: bool = False, fail: bool = False, id: str = ID) -> None:
+        for flag, wanted in (("commit", True), ("report", True), ("hold", hold), ("fail", fail)):
             if wanted:
                 (self.temp / flag).touch()
         options = {"commit": self.detach()} if mode == "review" else {}
@@ -327,33 +327,6 @@ def test_a_lost_runner_keeps_the_target_until_the_result_is_collected(placement:
         placement.release()
     placement.collect_when_sealed()
     placement.assert_released()
-
-
-def test_a_cleanup_retry_reports_kept_branches_again(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    placement = Standard(dispatch)
-    placement.admit("build", hold=True, side_branch=True)
-    placement.member_running()
-    placement.kill_runner()
-    assert placement.wait().code == 4
-    placement.release()
-    run_folder = placement.run_folder()
-    remove = shutil.rmtree
-
-    def refuse_discard(path: Path, *args: Any, **kwargs: Any) -> None:
-        if path == run_folder:
-            raise OSError("fixture could not discard the run")
-        remove(path, *args, **kwargs)
-
-    capsys.readouterr()
-    with monkeypatch.context() as patch:
-        patch.setattr(shutil, "rmtree", refuse_discard)
-        with pytest.raises(CollectError, match="fixture could not discard the run"):
-            placement.collect_when_sealed()
-    tip = git(placement.worktree, "rev-parse", "refs/legion/kept/task-1/side")
-    line = f"kept: refs/legion/kept/task-1/side {tip}"
-    assert line in capsys.readouterr().err
-    assert placement.collect() == f"skip: dispatch {ID} (already collected)"
-    assert line in capsys.readouterr().err
 
 
 def test_a_late_collect_settles_the_run_like_the_runner_would(placement: Placement, monkeypatch: pytest.MonkeyPatch) -> None:
