@@ -421,8 +421,13 @@ def _finished_tasks(milestone: Place) -> None:
         return
     if not tasks.collection.is_dir():
         raise StrategyError(f"milestone {milestone.id}: tasks is not a folder")
-    for path in sorted(tasks.collection.glob("*.json")):
-        if path.name == "order.json":
+    try:
+        with os.scandir(tasks.collection) as entries:
+            paths = sorted(Path(entry.path) for entry in entries)
+    except OSError:
+        raise StrategyError(f"milestone {milestone.id}: could not list tasks") from None
+    for path in paths:
+        if not path.match("*.json") or path.name == "order.json":
             continue
         place = _place(milestone.state, "task", path.stem, milestone.goal, milestone.id)
         task = _stored(place)
