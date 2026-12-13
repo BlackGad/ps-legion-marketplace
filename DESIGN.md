@@ -82,7 +82,7 @@ The `preCompact` hook awaits verification of a real Copilot compaction payload.
 
 ### MCP server and strategy store
 
-Goals, milestones, tasks and the backlog live under `.legion/state/`. Code writes the structured JSON. When adding a goal, milestone or backlog item, the strategy service commits the owner's intent in an editable Markdown companion alongside the JSON. The MCP server and the `legion goals` and `legion backlog` commands share this service. The `goals_write` schema publishes the title limit from `TITLE_LIMIT`; validation stays in the service.
+Goals, milestones, tasks and the backlog live under `.legion/state/`. Code writes the structured JSON. When adding a goal, milestone or backlog item, the strategy service commits the owner's intent in an editable Markdown companion alongside the JSON. The MCP server and the `legion goals` and `legion backlog` commands share this service. The service validates titles against `TITLE_LIMIT`; the `goals_write` schema publishes the same limit, so an MCP caller is refused by the schema before the service runs.
 
 The milestone JSON owns its optional stage. Entering a stage uses the ordinary revision-checked set action. Waiting and paused milestones retain the stage, and closing clears it. The handoff owns the current activity, including report review. In Shared mode, everyone reading these committed files must update Legion together before recording a stage because the strategy models reject unknown fields.
 
