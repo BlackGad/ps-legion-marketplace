@@ -12,6 +12,8 @@ Immediately after taking the lease, call the plugin's `takeover_brief` MCP tool 
 
 The pack already holds the owner notes, Guardian profile, repository workflow, lesson candidates path and a knowledge block that names the hub folder and, when cut short, where the rest of the index is; do not read them again from disk. If the pack marks the owner notes or the Guardian profile missing or unreadable, stop and tell the owner; repository notes and the knowledge hub may be absent. Save new durable owner choices as the [personalisation guide](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says. The brief supplies settings state, routing accounts, local account limits, project, scripts index, handoff, strategy summary, dispatches, the lesson candidates file (`files.knowledge_candidates`, for Reflect) and the pending inbox flag. For a needed file marked `truncated`, read its full path. For a collection marked `partial`, use its full read command from the brief's repository. Get all dispatch IDs and any omitted handoff rows before reconciling.
 
+At the first takeover of a repository, ask the owner once whether any code must stay unchanged, and save the answer as a repository choice (`remember` with the `repo` scope; the `team` scope when the team shares it). Every brief carries that list.
+
 Read only the follow-ups the takeover needs:
 
 - When `inbox_pending` is true, use the [inbox read](inbox.md) to collect the messages.
