@@ -29,7 +29,7 @@ GENERATED_FILES = (
     "state/handoff.md",
     "state/history/.gitkeep",
 )
-SCAFFOLD_FOLDERS = ("docs/specs", "docs/plans", "temp")
+SCAFFOLD_FOLDERS = ("docs/plans", "temp")
 DEFAULT_RULES_FILES = ("AGENTS.md", "CLAUDE.md")
 RULES_HEADING = "## legion orchestration"
 SHARED_IGNORE_LINES = (".legion/temp/", ".legion/docs/")
@@ -244,7 +244,7 @@ def _gate_text(command: str) -> str:
 def _workflow(rules: Optional[str], has_gate: bool, private: bool) -> str:
     choices = [
         RULES_FILE_CHOICE + (f"`{rules}`" if rules else "none"),
-        "- Specs: `.legion/docs/specs`; plans: `.legion/docs/plans`",
+        "- Plans: `.legion/docs/plans`",
         "- Delivery: `merge-request`",
     ]
     if has_gate:

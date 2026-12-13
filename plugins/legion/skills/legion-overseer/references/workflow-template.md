@@ -20,6 +20,4 @@ Name indexed scripts here and describe when each runs. Fixed steps are scripts, 
 
 ## Repository choices
 
-Record the rules file, plan path, indexed task/milestone gates, repository preferences (account routing, models, workflow choices), and neutral knowledge label here. Keep scripts/index and handoff conventions. Record only agreed choices.
-
-- Design: Where the repository keeps its design and product specs, for example `DESIGN.md` or `docs/design/` (System Coherence).
+Record the rules file, Design choice, plan path, indexed task/milestone gates, repository preferences (account routing, models, workflow choices), and neutral knowledge label here. Keep scripts/index and handoff conventions. Record only agreed choices.

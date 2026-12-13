@@ -4,12 +4,12 @@ Use the terms in [the overseer skill](../SKILL.md#terms-and-work-size) and the [
 
 When the owner starts a milestone, check the [current item and order rules](roadmap.md#resume-order-and-switch) and move the ordered goal and milestone to `active` as needed before setting the first stage. During planning, bring [backlog candidates](roadmap.md#intake-and-planning-alignment) to the owner and record the chosen and left items in the milestone record. Estimate the stages before the written plan at milestone start and save those estimates in the handoff then; record each stage's start with its transition, and apply the [pace check](../SKILL.md#pace-check) when it exits.
 
+Prepend these rules to each closing prompt (Rethink, Simplify and Judge). A stage may conclude no change is needed. Never change things just to show a stage ran. Match depth to size, complexity and risk. Stop when the acceptance criteria are met. The [legion knowledge baseline](../../legion-knowledge/references/consult.md) carries the full method.
+
 **System coherence**
 
 - To avoid reinventing the wheel, check standard methods, libraries, the repository's own parts and the owner's tools before proposing any design. Name real parts, mark new ones, and record the gap behind each new part (System Coherence).
 - To catch gaps before building, get a large design change checked by a strong reviewer on another provider, then get the owner's approval. Commit the spec with the product, and keep plans and briefs as Legion's temporary files (System Coherence).
-
-Prepend these rules to each closing prompt (Rethink, Simplify and Judge). A stage may conclude no change is needed. Never change things just to show a stage ran. Match depth to size, complexity and risk. Stop when the acceptance criteria are met. The [legion knowledge baseline](../../legion-knowledge/references/consult.md) carries the full method.
 
 | Stage | Enter when | Action and exit condition |
 | --- | --- | --- |

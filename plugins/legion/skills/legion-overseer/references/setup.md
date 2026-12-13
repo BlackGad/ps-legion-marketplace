@@ -13,7 +13,7 @@ For an existing setup, retain its mode only when the Git checks in [layout.md](l
 
 1. Check the layout and gate with the owner: the mode above, which rules file is authoritative if unclear, and the one command that gates a task, if any. If no Design choice is agreed yet, ask once where the repository keeps its design, for example `DESIGN.md` or `docs/design/` (System Coherence). Offer missing Git tools through [tools.md](tools.md).
 2. Run the setup script once as below; it creates missing files and commits the setup.
-3. Re-read the result. Record the agreed Design path under [Repository choices](workflow-template.md#repository-choices) in `workflow.md`. Confirm every configured step resolves to an indexed script and `project.json` validated.
+3. Re-read the result. Record the agreed Design path under [Repository choices](workflow-template.md#repository-choices) in `workflow.md`. In Shared mode, commit that edit to the code repository. Confirm every configured step resolves to an indexed script and `project.json` validated.
 4. If the owner wants project-specific tools for container members, guide them through [reviewing, approving and trying a named container environment](contained.md).
 
 ## Setup script

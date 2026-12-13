@@ -210,13 +210,16 @@ def test_fresh_and_repeat(repo: Path, mode: Literal["private", "shared"]) -> Non
     for name in FILES:
         assert f"created .legion/{name}" in lines
         assert (legion / name).is_file()
-    for name in ("docs/specs", "docs/plans", "temp"):
+    for name in ("docs/plans", "temp"):
         assert (legion / name).is_dir()
+    assert not (legion / "docs/specs").exists()
     workflow = (legion / "configuration/workflow.md").read_text(encoding="utf-8")
     assert "Rules file: `AGENTS.md`" in workflow
     assert "Delivery: `merge-request`" in workflow
-    assert ".legion/docs/specs" in workflow
-    assert ".legion/docs/plans" in workflow
+    assert ".legion/docs/specs" not in workflow
+    assert "- Specs:" not in workflow
+    assert "- Design:" not in workflow
+    assert "- Plans: `.legion/docs/plans`" in workflow.splitlines()
     assert "Gate:" not in workflow
     assert ("## legion orchestration" in workflow) == (mode == "private")
     assert git(owner, "log", "-1", "--format=%s") == "Set up legion orchestration"
@@ -241,7 +244,7 @@ def test_fresh_and_repeat(repo: Path, mode: Literal["private", "shared"]) -> Non
     assert snapshot(repo) == tree
     assert git(owner, "rev-parse", "HEAD") == head
     (legion / "temp/report").write_text("scratch", encoding="utf-8")
-    (legion / "docs/specs/local").write_text("spec", encoding="utf-8")
+    (legion / "docs/plans/local").write_text("plan", encoding="utf-8")
     assert git(owner, "status", "--porcelain") == ""
 
 
