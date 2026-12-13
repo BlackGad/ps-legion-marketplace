@@ -322,6 +322,7 @@ def test_each_action_publishes_one_commit(repo: Path, mode: Mode) -> None:
 # One state for each source status: the item is written straight to disk, then moved.
 LEGAL = [
     ("goal", "planned", "active"),
+    ("goal", "planned", "done"),
     ("goal", "planned", "dropped"),
     ("goal", "active", "waiting"),
     ("goal", "active", "paused"),
@@ -332,6 +333,7 @@ LEGAL = [
     ("goal", "paused", "active"),
     ("goal", "paused", "dropped"),
     ("milestone", "planned", "active"),
+    ("milestone", "planned", "done"),
     ("milestone", "planned", "dropped"),
     ("milestone", "active", "waiting"),
     ("milestone", "active", "paused"),
@@ -342,6 +344,7 @@ LEGAL = [
     ("milestone", "paused", "active"),
     ("milestone", "paused", "dropped"),
     ("task", "planned", "active"),
+    ("task", "planned", "done"),
     ("task", "planned", "dropped"),
     ("task", "active", "waiting"),
     ("task", "active", "done"),
@@ -353,7 +356,6 @@ LEGAL = [
 ]
 ILLEGAL = [
     ("task", "done", "active"),
-    ("milestone", "planned", "done"),
     ("goal", "done", "active"),
     ("task", "dropped", "active"),
     ("backlog", "open", "open"),
@@ -1007,3 +1009,42 @@ def test_each_write_leaves_history_unrewritten(plain: Path) -> None:
     outcome = act(plain, "backlog_write", action="close", item=entry, why="done")
     assert (path / "backlog-2026.md").read_text(encoding="utf-8").startswith(existing)
     assert outcome.subject == 'backlog: close "Dark mode"'
+
+
+def test_planned_milestone_finishes_only_without_unfinished_tasks(plain: Path) -> None:
+    path = f"goals/{GOAL}/milestones/{REVIEW}"
+    milestone = stored(plain, f"{path}/milestone.json")
+    assert milestone["status"] == "planned"
+    arguments: dict[str, Any] = {"action": "move", "item": move_item(milestone, "done"), "target": {"kind": "milestone"}}
+    refuse(plain, "goals_write", "has unfinished children", **arguments)
+
+    task_path = plain / ".legion/state" / path / "tasks/1.json"
+    write_json(task_path, {**stored(plain, f"{path}/tasks/1.json"), "status": "dropped"})
+    outcome = act(plain, "goals_write", **arguments)
+
+    assert data(outcome)["item"]["status"] == "done"
+    assert data(outcome)["item"]["revision"] == milestone["revision"] + 1
+    assert (plain / ".legion/state" / path / "milestone.json").is_file()
+
+
+def test_planned_goal_finishes_only_without_unfinished_milestones(plain: Path) -> None:
+    write_json(plain / ".legion/state/goals" / NEW_GOAL / "goal.json", item(NEW_GOAL, "Moves", "planned"))
+    write_json(plain / ".legion/state/goals" / NEW_GOAL / "milestones" / NEW_MILESTONE / "milestone.json", item(NEW_MILESTONE, "Open", "planned", goalId=NEW_GOAL))
+    arguments: dict[str, Any] = {"action": "move", "item": move_item(item(NEW_GOAL, "Moves", "planned"), "done"), "target": {"kind": "goal"}}
+    refuse(plain, "goals_write", "has unfinished children", **arguments)
+
+    write_json(plain / ".legion/state/goals" / NEW_GOAL / "milestones" / NEW_MILESTONE / "milestone.json", item(NEW_MILESTONE, "Open", "done", goalId=NEW_GOAL))
+    assert data(act(plain, "goals_write", **arguments))["item"]["status"] == "done"
+
+
+def test_planned_milestone_does_not_finish_while_changing_goal(plain: Path) -> None:
+    write_json(plain / ".legion/state/goals" / NEW_GOAL / "goal.json", item(NEW_GOAL, "Moves", "active"))
+    path = f"goals/{GOAL}/milestones/{DOCS}"
+    write_json(plain / ".legion/state" / path / "milestone.json", {**stored(plain, f"{path}/milestone.json"), "status": "planned"})
+    current = stored(plain, f"{path}/milestone.json")
+    refuse(plain, "goals_write", "in the same write", action="move", item=move_item(current, "done"), target={"kind": "milestone", "goalId": NEW_GOAL})
+
+
+def test_planned_move_to_done_still_checks_the_revision(plain: Path) -> None:
+    task = stored(plain, f"goals/{GOAL}/milestones/{REVIEW}/tasks/1.json")
+    refuse(plain, "goals_write", "changed since you read it", action="move", item={**move_item(task, "done"), "revision": 9, "goalId": GOAL, "milestoneId": REVIEW}, target={"kind": "task"})

@@ -53,7 +53,7 @@ ASSIGNED = {"id", "status", "revision", "goalId", "milestoneId", "fromBacklog", 
 # Never changed by `set`.
 FIXED = {"id", "status", "waitingOn", "fromBacklog", "goalId", "milestoneId", "origin"}
 WORK_MOVES = {
-    "planned": ("active", "dropped"),
+    "planned": ("active", "done", "dropped"),
     "active": ("waiting", "paused", "done", "dropped"),
     "waiting": ("active", "dropped"),
     "paused": ("active", "dropped"),
@@ -61,7 +61,7 @@ WORK_MOVES = {
 MOVES = {
     "goal": WORK_MOVES,
     "milestone": WORK_MOVES,
-    "task": {"planned": ("active", "dropped"), "active": ("waiting", "done", "dropped"), "waiting": ("active", "dropped")},
+    "task": {"planned": ("active", "done", "dropped"), "active": ("waiting", "done", "dropped"), "waiting": ("active", "dropped")},
     "backlog": {"open": ("planned",), "planned": ("open",)},
 }
 PARENTS = {"goal": set(), "milestone": {"goal_id"}, "task": {"goal_id", "milestone_id"}}
@@ -404,6 +404,20 @@ def _check_children(place: Place, old: Any) -> None:
         raise StrategyError(f"goal {old.title} has unclosed milestones; close or drop them first")
 
 
+def _check_finished_children(place: Place, old: Any) -> None:
+    # Planned work goes straight to done only when nothing under it is open.
+    if place.kind == "task":
+        return
+    if place.kind == "goal":
+        collection = Place(place.state, "milestone", place.id)
+        _no_links(place.state, collection.collection)
+        children = [_stored(_place(place.state, "milestone", ident, place.id)) for ident in _open_ids(collection)]
+    else:
+        children = [task for _, task in _tasks(place)]
+    if any(child.status not in ("done", "dropped") for child in children):
+        raise StrategyError(f"{place.kind} {old.title} has unfinished children; finish or drop them first")
+
+
 def _move_milestone(place: Place, goal_id: str, change: Change) -> Place:
     state = place.state
     _parent(state, "milestone", goal_id, None)
@@ -497,6 +511,10 @@ def _move(state: Path, group: str, kind: str, raw: dict[str, object], why: Optio
             _check_move_status(kind, old.status, desired)
     if desired == "dropped" and not (why and why.strip()):
         raise StrategyError("a reason is required")
+    if kind != "backlog" and old.status == "planned" and desired == "done":
+        if goal_id is not None:
+            raise StrategyError("a milestone cannot move to another goal and finish in the same write")
+        _check_finished_children(place, old)
     change = Change()
     if goal_id in (None, place.goal) and desired == old.status and (not update_waiting or raw["waitingOn"] == old.waiting_on):
         return Outcome({"skip": "already done", "item": _dict(old)})

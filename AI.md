@@ -104,7 +104,7 @@ With knowledge enabled, update reports a planning failure for each host account 
 | `progress` | `id` of a dispatch | Reads the last 64 KiB of available member output, with a skipped-byte count. The named run must still be available. |
 | `dispatch_close` | `id` of a finished dispatch | Reconciles the journal and records `closed_at`. Returns `closed: dispatch <id>` or `skip: dispatch <id> (already closed)` on the first line and the dispatch account's limits on the second. Closing removes the run from the open `dispatches` list. Its evidence and result remain available through `wait`. |
 
-For status, takeover, memory and strategy tools, `repo` defaults to the server's working directory. Use `target.kind` (`goal`, `milestone`, `task`) for goal writes and backlog pick-up. Strategy item shapes are published in the [schema directory](plugins/legion/schemas).
+For status, takeover, memory and strategy tools, `repo` defaults to the server's working directory. Use `target.kind` (`goal`, `milestone`, `task`) for goal writes and backlog pick-up. Strategy item shapes are published in the [schema directory](plugins/legion/schemas). A goals `move` can take a `planned` task, milestone or goal straight to `done` when it has no unfinished children, in one revision and without moving it to another goal in the same write.
 
 Goal reads include the optional `stage` on each milestone. Use `goals_write` with action `set`, `target.kind: milestone` and the full item at its read revision to record a stage. Waiting and paused milestones retain it. Planned, done and dropped milestones have no stage. [Stage names](plugins/legion/skills/legion-overseer/references/milestone-flow.md)
 
