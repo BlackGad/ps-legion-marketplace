@@ -42,7 +42,12 @@ from legion.cli import main
 from legion.core import _process, _stop_event
 from legion.core import _lifetime
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._apply import apply
+from legion.core._apply import (
+    Plan,
+    Step,
+    StepResult,
+    apply,
+)
 from legion.core._home import create_guardian
 from legion.core._run import RunResult
 from settings_fakes import settings_for
@@ -536,7 +541,8 @@ def test_update_reports_one_result_when_planning_raises_unexpectedly(lifecycle: 
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_update_repairs_interrupted_hub_initialization(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, interrupted: str | None) -> None:
     monkeypatch.setattr(_user_path, "persistent_folders", list)
-    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.install()
+    lifecycle.settings.parent.mkdir(parents=True, exist_ok=True)
     lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[],"knowledgeEnabled":true}', encoding="utf-8")
     _knowledge_hub.initialize(lifecycle.home, [])
     hub = lifecycle.home / ".legion/knowledge"
@@ -578,8 +584,9 @@ def test_update_repairs_interrupted_hub_initialization(lifecycle: Lifecycle, mon
     if interrupted == "initial-commit":
         assert not head.exists()
 
-    lifecycle.invoke(*arguments, "--yes")
+    result = lifecycle.invoke(*arguments, "--yes")
 
+    assert "Relaunch" not in result.output
     assert read_json(pointer)["hub_path"] == ("~/.legion/knowledge" if interrupted == "pointer" else "~/other-hub")
     if interrupted == "initial-commit":
         assert head.exists()
@@ -1872,6 +1879,7 @@ def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) ->
         QUESTION + "\n",
         WAITING,
         f"Installing Legion {UPDATED}...",
+        RELAUNCH,
         "Legion updated.",
     )
     assert "Results:" not in result.output
@@ -1881,6 +1889,51 @@ def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) ->
     assert read_json(env.uv)["version"] == UPDATED
     assert [args[:2] for args in calls(env.uv.with_suffix(".log"))[count:]].count(["tool", "install"]) == 1
     assert {agent["id"] for agent in read_json(env.settings)["agents"]} == {"claude1", "codex1"}
+
+
+RELAUNCH = "Relaunch open Legion sessions to load the new skills."
+RELAUNCH_SCHEDULED = "After the command replacement succeeds, relaunch open Legion sessions to load the new skills."
+RELAUNCH_UPDATED = "Relaunch open Legion sessions for the updated targets to load the new skills."
+
+
+def update_step(target: str, outcome: str | StepResult | Exception) -> Step:
+    def run(_say: Callable[[str], None]) -> str | StepResult:
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    return Step(f"Update {target}", target, Path(target), run)
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "last", "reminder"),
+    [
+        (["updated"], "Legion updated.", RELAUNCH),
+        (["updated", OSError("boom")], "Update incomplete. Earlier steps may have succeeded. Run legion update again.", RELAUNCH_UPDATED),
+        ([OSError("boom")], "Update incomplete. Earlier steps may have succeeded. Run legion update again.", None),
+        (["already done", "off", "skipped (no successful plugin copy)"], "Legion is already up to date.", None),
+        ([StepResult("scheduled", "Legion command replacement scheduled.")], "Legion command replacement scheduled.", RELAUNCH_SCHEDULED),
+    ],
+    ids=["changed", "partial", "failed", "no-change", "scheduled"],
+)
+def test_update_reminds_to_relaunch_sessions(outcomes: list[str | StepResult | Exception], last: str, reminder: str | None) -> None:
+    lines: list[str] = []
+    steps = [update_step(f"target{number}", outcome) for number, outcome in enumerate(outcomes)]
+    apply(Plan("update", steps), yes=True, say=lines.append)
+    assert lines[-1] == last
+    assert (reminder in lines) is bool(reminder)
+    if reminder:
+        assert lines.index(reminder) == len(lines) - 2
+    assert not any(line.startswith("Relaunch") for line in lines if line != reminder)
+
+
+@pytest.mark.parametrize(("dry_run", "answer", "last"), [(True, "", "Preview complete. Nothing changed."), (False, "n\n", "Update declined. Nothing changed.")], ids=["preview", "declined"])
+def test_update_that_changes_nothing_does_not_remind(dry_run: bool, answer: str, last: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(answer))
+    lines: list[str] = []
+    apply(Plan("update", [update_step("target", "updated")], dry_run=dry_run), say=lines.append)
+    assert lines[-1] == last
+    assert not any(line.startswith("Relaunch") for line in lines)
 
 
 MEMBERS_WARNING = "Running members keep their current plugin until they exit. Let them finish before updating."

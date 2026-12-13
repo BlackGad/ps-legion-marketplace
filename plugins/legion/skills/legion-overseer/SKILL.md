@@ -67,7 +67,7 @@ Follow [pending results](references/pending-results.md) for every promised futur
 4. Consult `legion-knowledge` at research, when planning, when a backlog item is added or a milestone is named or started, after two failed attempts or a familiar failure. Reflect uses only its own row in [milestone-flow.md](references/milestone-flow.md), never this consultation. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
 5. Before ending, confirm the milestone records its current stage, the handoff reflects the current activity, no completed row remains “running,” fixed steps used indexed scripts, and the lease is released only when the owner ends overseer work or hands over, not while waiting for the owner.
 
-For update requests, tell the owner “Save your work, close Legion, run `legion update` in a terminal, then run `legion` in your repository.” Let running members finish first; they keep their current plugin until they exit.
+For update requests, tell the owner “Save your work, close Legion, run `legion update` in a terminal, check its result, then run `legion` in your repository.” Let running members finish first; they keep their current plugin until they exit.
 
 ## Stop and verification
 
