@@ -19,6 +19,7 @@ A plugin marketplace with one plugin, `legion`: orchestration as skills for Clau
 | [AI.md](AI.md) | CLI, MCP and configuration contracts for AI agents using Legion |
 | `docs/reference.md` | Installer options and CLI guides for power users |
 | `docs/setups.md` | Working setups people share; cards fed by issue #251 |
+| `docs/design/` | Design specs for larger parts: one living file per system, committed with the change it describes |
 | `tests/python/` | Python tests, including repository checks and the `install.ps1` / `install.sh` bootstrap tests under `tests/python/repository/` |
 | `pyproject.toml` | Repository settings for Ruff, Pyright, pytest and Coverage.py, outside the client plugin |
 | `tools/` | Python maintenance scripts, including `generate.py` for the tools index and editor schemas |
