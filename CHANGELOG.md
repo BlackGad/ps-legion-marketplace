@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.46.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.45.0...v0.46.0) (2026-12-13)
+
+
+### Features
+
+* **dispatch:** review creates its own checkout ([#305](https://github.com/BlackGad/ps-legion-marketplace/issues/305)) ([627208d](https://github.com/BlackGad/ps-legion-marketplace/commit/627208d6ce0988f95eac22144b54422c398dc74e))
+* **goals:** move items by id and revision ([#299](https://github.com/BlackGad/ps-legion-marketplace/issues/299)) ([f7f0e01](https://github.com/BlackGad/ps-legion-marketplace/commit/f7f0e0100484d8d6d043292afc69719374f7dcd8))
+* **goals:** move planned work straight to done ([#307](https://github.com/BlackGad/ps-legion-marketplace/issues/307)) ([c8a7bef](https://github.com/BlackGad/ps-legion-marketplace/commit/c8a7bef443547a1022eb9d4902e7009b1291bb2b))
+* **mcp:** show the title limit in the goals schema ([#303](https://github.com/BlackGad/ps-legion-marketplace/issues/303)) ([8b4af83](https://github.com/BlackGad/ps-legion-marketplace/commit/8b4af83194baf6bfe270dc8009a81465ac883fe3))
+* **skills:** plan and build from the repository's design ([#312](https://github.com/BlackGad/ps-legion-marketplace/issues/312)) ([9af9aa4](https://github.com/BlackGad/ps-legion-marketplace/commit/9af9aa4dde0bcd8576d3b8074af35340ddc546fb))
+
+
+### Fixes
+
+* **dispatch:** keep member commits made on another branch ([#306](https://github.com/BlackGad/ps-legion-marketplace/issues/306)) ([15780fa](https://github.com/BlackGad/ps-legion-marketplace/commit/15780fae2d8596659ad24c1fd2a05dfb237fadc0))
+* **dispatch:** refuse brief paths the member cannot see ([#298](https://github.com/BlackGad/ps-legion-marketplace/issues/298)) ([197c3b7](https://github.com/BlackGad/ps-legion-marketplace/commit/197c3b771f461aaa083154c1207ff46dbf10bd5a))
+* **inbox:** read only the leased repository's inbox ([#302](https://github.com/BlackGad/ps-legion-marketplace/issues/302)) ([a09ae6c](https://github.com/BlackGad/ps-legion-marketplace/commit/a09ae6cbf092fff5510963e1940f2c2f809f79ea))
+* **turn-end:** recognise Copilot's real agentStop payload ([#292](https://github.com/BlackGad/ps-legion-marketplace/issues/292)) ([5fe710e](https://github.com/BlackGad/ps-legion-marketplace/commit/5fe710e21ae63dbf181944c6e0e7f8f57094b0ad))
+* **update:** remind to relaunch open sessions ([#304](https://github.com/BlackGad/ps-legion-marketplace/issues/304)) ([f16ce35](https://github.com/BlackGad/ps-legion-marketplace/commit/f16ce35e2fd1ff5e09b2b13c2f2f5e3cdf2ca785))
+* **update:** warn when members are still running ([#301](https://github.com/BlackGad/ps-legion-marketplace/issues/301)) ([b0b31cb](https://github.com/BlackGad/ps-legion-marketplace/commit/b0b31cbf6879ac459fbd0629dbaf1a06f8e3bf0e))
+
+
+### Documentation
+
+* **knowledge:** add the System Coherence method ([#311](https://github.com/BlackGad/ps-legion-marketplace/issues/311)) ([0d281a2](https://github.com/BlackGad/ps-legion-marketplace/commit/0d281a2ac00c9813337d122591c6d2a04eb0363d))
+* **readme:** add hints from real use ([#293](https://github.com/BlackGad/ps-legion-marketplace/issues/293)) ([1fa357b](https://github.com/BlackGad/ps-legion-marketplace/commit/1fa357b8d1909a058785e63eb2d1fa841b6b7a08))
+* **skills:** named APIs, size check, check command, handoff appends ([#300](https://github.com/BlackGad/ps-legion-marketplace/issues/300)) ([faee54c](https://github.com/BlackGad/ps-legion-marketplace/commit/faee54c187bc29627ba475aa77a40dfa60b6e824))
+* **skills:** reviewable pull requests, ruling scope and diagrams ([#295](https://github.com/BlackGad/ps-legion-marketplace/issues/295)) ([2b556bf](https://github.com/BlackGad/ps-legion-marketplace/commit/2b556bf1012df86c7efb52154bf271edc20ff66b))
+
+
+### Refactoring
+
+* **context:** simplify pack and takeover ([#296](https://github.com/BlackGad/ps-legion-marketplace/issues/296)) ([27afd53](https://github.com/BlackGad/ps-legion-marketplace/commit/27afd53acf101f7530429fa696299dd07527952c))
+
+
+### Tests
+
+* wait for Windows dispatch processes to exit ([#308](https://github.com/BlackGad/ps-legion-marketplace/issues/308)) ([20aa60c](https://github.com/BlackGad/ps-legion-marketplace/commit/20aa60c567f8fa619cc1dd8edaf8c39059e1cc70))
+
 ## [0.45.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.44.2...v0.45.0) (2026-12-12)
 
 
