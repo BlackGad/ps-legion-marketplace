@@ -158,7 +158,7 @@ All three placements follow one lifecycle; the per-placement differences are in 
 
 For all dispatch placements, Legion copies the regular files in `attachments` by basename into a private snapshot before reservation. Use absolute host paths without links and distinct portable basenames. Omitting the field or passing `[]` leaves `LEGION_INBOX` unset. A repeat with the same ID and inputs compares the attachment paths in any order and reuses the recorded run even if a source was edited or removed. A resume receives only the files listed in its new request. Clients that supply an MCP progress token receive copy progress notifications. The receipt carries a `warning` when the total exceeds 1 GiB. File count and size are uncapped. Attachment source paths, names and contents stay out of the journal, receipts, status, progress and Legion's attachment refusals. Malformed requests receive the MCP SDK's schema errors.
 
-For example, add `"attachments": ["/home/owner/inputs/sample.csv"]` inside the `request` object and write “Read `sample.csv` from `LEGION_INBOX`” in the brief.
+Fresh dispatches check literal file references under the lane or repository against the admitted commit before reservation. For an input outside that commit, add its absolute source path to `attachments` and replace the checkout reference with its inbox basename. For example, add `"attachments": ["/home/owner/inputs/sample.csv"]` inside the `request` object and write “Read `sample.csv` from `LEGION_INBOX`” in the brief.
 
 For a write-ahead retry, save the exact arguments in ignored local scratch and record the scratch reference in the handoff.
 

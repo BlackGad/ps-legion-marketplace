@@ -257,7 +257,7 @@ Run `legion help` for the full list.
 | Command | What it does |
 | --- | --- |
 | `legion install [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Install legion in the available CLI targets and set up the legion command with uv |
-| `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update listed targets along the registered marketplace track (release or `main`). Run from a terminal after closing the Legion session. It warns when members are still running; they keep their current plugin until they exit. |
+| `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update listed targets along the registered marketplace track (release or `main`). Run from a terminal after closing the Legion session. When the update plan has changes and detects running members, it warns that they keep their current plugin until they exit. |
 | `legion update --check [--force]` | Check for a newer release; `--force` refreshes the cached result |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove Legion once all dispatches have finished. Purge also removes settings, notes and Legion-made logins. |
 | `legion setup [--yes]` | Finish Legion setup |
@@ -357,7 +357,7 @@ The [launcher guide](../plugins/legion/skills/legion-personalisation/references/
 
 ##### Supply private inputs
 
-Pass absolute host file paths in the optional `attachments` field, for example `"attachments": ["/home/owner/inputs/sample.csv"]`. Tell the member to read `sample.csv` from `LEGION_INBOX`. Omit the field or pass `[]` for no attachments.
+Dispatch refuses brief references to existing lane or repository files missing from the member's commit. To supply one, pass its absolute host path in the optional `attachments` field, for example `"attachments": ["/home/owner/inputs/sample.csv"]`. Replace the path in the brief with an instruction to read `sample.csv` from `LEGION_INBOX`. Omit the field or pass `[]` for no attachments.
 
 Retries with the same ID and inputs reuse the original snapshot even if sources change or disappear. Each resume takes its own list. MCP clients requesting progress can see the copy. There is no size or count cap. The receipt warns above 1 GiB.
 

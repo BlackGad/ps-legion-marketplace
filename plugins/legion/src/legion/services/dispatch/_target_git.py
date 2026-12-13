@@ -91,7 +91,12 @@ def _check_filters(worktree: Path, paths: str, *, isolated: bool = False) -> Non
         raise DispatchError("dispatch needs a checkout without Git filters such as LFS")
 
 
-def capture(worktree: Path, *, review_commit: str | None = None) -> Target:
+def commit_paths(target: Target) -> set[Path]:
+    entries = _checked(target.worktree, "ls-tree", "-rz", "--name-only", target.commit, failure="dispatch could not list the admitted commit")
+    return {Path(name) for name in entries.split("\0") if name}
+
+
+def capture(worktree: Path, *, review_commit: str | None = None, check_inputs: Callable[[Target], None] | None = None) -> Target:
     # Admission calls this while holding its repository guard, after the linked-worktree check.
     worktree = _home.resolve_directory(worktree)
     failure = _CLEAN_CHECKOUT
@@ -114,9 +119,12 @@ def capture(worktree: Path, *, review_commit: str | None = None) -> Target:
     elif head.returncode != 1 or commit != review_commit:
         raise DispatchError("reviews need a detached Git worktree at the requested commit")
     _check_files(worktree)
+    target = Target(worktree, commit, ref)
+    if check_inputs is not None:
+        check_inputs(target)
     if dirty := _dirty_paths(worktree):
         raise DispatchError(f"{failure}. Inspect and restore the dirty paths before retrying: {', '.join(map(repr, dirty))}")
-    return Target(worktree, commit, ref)
+    return target
 
 
 def _dirty_paths(worktree: Path) -> list[str]:
