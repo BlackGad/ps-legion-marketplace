@@ -578,13 +578,18 @@ def test_move_reparents_a_waiting_milestone_by_id_and_updates_its_reason(plain: 
     assert not (state / relative).exists()
 
 
+def test_a_title_at_the_limit_is_accepted(plain: Path) -> None:
+    task = stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json")
+    item = {**task, "title": "x" * TITLE_LIMIT}
+    assert write(plain, "goals_write", action="set", item=item, target={"kind": "task"})["item"]["title"] == "x" * TITLE_LIMIT
+
+
 def test_waiting_needs_a_reason_and_stale_revisions_are_refused(plain: Path) -> None:
     task = stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json")
     target = {"kind": "task"}
     refuse(plain, "goals_write", "waitingOn is required while waiting", action="move", item=move_item(task, "waiting"), target=target)
     refuse(plain, "goals_write", "changed since you read it; read it again", action="move", item={**move_item(task, "planned"), "revision": 7}, target=target)
     refuse(plain, "goals_write", "title must be 1 to 60 characters", action="set", item={**task, "title": "x" * 61}, target=target)
-    assert write(plain, "goals_write", action="set", item={**task, "title": "x" * TITLE_LIMIT}, target=target)["item"]["title"] == "x" * TITLE_LIMIT
     desired = {**move_item(task, "waiting"), "waitingOn": "Owner approval"}
     moved = write(plain, "goals_write", action="move", item=desired, target=target)
     assert moved["item"] == {**task, "status": "waiting", "revision": 2, "waitingOn": "Owner approval"}
