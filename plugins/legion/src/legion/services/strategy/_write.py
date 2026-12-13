@@ -31,6 +31,7 @@ from legion.core._strategy_models import (
     BacklogItem,
     Goal,
     Milestone,
+    Revision,
     TaskNumber,
     TimestampId,
     Task,
@@ -418,17 +419,74 @@ def _move_milestone(place: Place, goal_id: str, change: Change) -> Place:
     return destination
 
 
-def _move(state: Path, group: str, kind: str, raw: dict[str, object], why: Optional[str], target: Target) -> Outcome:
-    place = _place(state, kind, _text(raw.get("id")), _text(raw.get("goalId")), _text(raw.get("milestoneId")))
-    old = _stored(place)
-    desired = raw.get("status")
-    parsed = _parse(kind, raw, status=old.status, waitingOn=getattr(old, "waiting_on", None))
-    if parsed.revision != old.revision:
+def _move_candidates(state: Path, kind: str, ident: str) -> Iterator[Place]:
+    goals = Place(state, "goal")
+    _no_links(state, goals.collection)
+    for goal in _open_ids(goals):
+        _no_links(state, Place(state, "goal", id=goal).file)
+        if kind == "milestone":
+            yield Place(state, kind, goal, id=ident)
+            continue
+        milestones = Place(state, "milestone", goal)
+        _no_links(state, milestones.collection)
+        for milestone in _open_ids(milestones):
+            _no_links(state, Place(state, "milestone", goal, id=milestone).file)
+            yield Place(state, kind, goal, milestone, ident)
+
+
+def _move_place(state: Path, kind: str, raw: dict[str, object]) -> Place:
+    ident = _text(raw.get("id"))
+    if kind == "goal" or "goalId" in raw or "milestoneId" in raw:
+        return _place(state, kind, ident, _text(raw.get("goalId")), _text(raw.get("milestoneId")))
+    identifier = _check_id(TaskNumber if kind == "task" else TimestampId, ident, "id")
+    match = None
+    for candidate in _move_candidates(state, kind, identifier):
+        _no_links(state, candidate.file)
+        if candidate.file.is_file():
+            if match is not None:
+                raise StrategyError(f"item {identifier} is ambiguous; supply its source parent IDs")
+            match = candidate
+    if match is None:
+        raise StrategyError(f"item {identifier} not found")
+    return _place(state, kind, identifier, match.goal, match.milestone)
+
+
+def _goals_move_source(state: Path, kind: str, raw: dict[str, object]) -> tuple[Place, Any]:
+    allowed = {"id", "revision", "status"} | {to_camel(parent) for parent in PARENTS[kind]}
+    if raw.get("status") == "waiting":
+        allowed.add("waitingOn")
+    if extra := raw.keys() - allowed:
+        raise StrategyError(f"item.{min(extra)} is not used by move")
+    place = _move_place(state, kind, raw)
+    old = _stored(place, missing=f"item {place.id} not found")
+    if old.id != place.id or (place.goal and old.goal_id != place.goal) or (place.milestone and old.milestone_id != place.milestone):
+        raise StrategyError("stored item identity does not match its path")
+    try:
+        revision = TypeAdapter(Revision).validate_python(raw.get("revision"), strict=True)
+    except ValidationError:
+        raise StrategyError("item.revision must be a positive integer") from None
+    if revision != old.revision:
         raise StrategyError(STALE)
+    if _text(raw.get("status")) is None:
+        raise StrategyError("item.status must be a string")
+    return place, old
+
+
+def _move(state: Path, group: str, kind: str, raw: dict[str, object], why: Optional[str], target: Target) -> Outcome:
+    desired = raw.get("status")
+    parsed = None
+    if kind == "backlog":
+        place = _place(state, kind, _text(raw.get("id")), _text(raw.get("goalId")), _text(raw.get("milestoneId")))
+        old = _stored(place)
+        parsed = _parse(kind, raw, status=old.status, waitingOn=getattr(old, "waiting_on", None))
+        if parsed.revision != old.revision:
+            raise StrategyError(STALE)
+    else:
+        place, old = _goals_move_source(state, kind, raw)
     goal_id = _check_id(TimestampId, target.goal_id, "target.goalId") if "goal_id" in target.model_fields_set else None
     if (goal_id is None or desired != old.status) and desired not in MOVES[kind].get(old.status, ()):
         raise StrategyError(f"cannot move {kind} from {old.status} to {desired}")
-    if {**_dict(parsed), "revision": 0} != {**_dict(old), "revision": 0}:
+    if parsed is not None and {**_dict(parsed), "revision": 0} != {**_dict(old), "revision": 0}:
         raise StrategyError("only the status can change with move; use set for other fields")
     if desired == "dropped" and not (why and why.strip()):
         raise StrategyError("a reason is required")

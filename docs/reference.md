@@ -435,7 +435,7 @@ Strategy writes create, edit, move, reorder or close work. Picking up a parked r
 
 **Milestone stage.** Read the stage with `legion goals list --json` or `legion goals show <id-or-title-part> --json`. On entering a stage, use `goals_write` with action `set` and `target.kind` set to `milestone`. Send the full milestone at its read revision with `stage` set to a name from the [milestone flow](../plugins/legion/skills/legion-overseer/references/milestone-flow.md). Waiting and paused milestones retain their stage. Planned, done and dropped milestones have none.
 
-**Move.** For `goals_write move`, keep the current parent in `item.goalId` and set the destination in `target.goalId`. Add a new goal first if extracting a milestone. The milestone leaves its old order and enters the destination unordered. It keeps its task order. Parent IDs and revisions update, while milestone and task IDs stay fixed.
+**Move.** Identify a goal, milestone or task by ID and revision. If the ID appears under multiple parents, include the source parent IDs. To move a milestone to another goal, set the destination in `target.goalId`. Add a new goal first if extracting a milestone. The milestone leaves its old order and enters the destination unordered. It keeps its task order. Parent IDs and revisions update, while milestone and task IDs stay fixed. [Move payload](../AI.md#dispatch-and-strategy)
 
 **Close.** `goals_write close` archives a `done` or `dropped` item with its outcome and `why`, then removes its files and order entry in the same commit. For a goal or milestone supply the existing `target.historyFile`.
 

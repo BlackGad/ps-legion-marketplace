@@ -88,6 +88,8 @@ The milestone JSON owns its optional stage. Entering a stage uses the ordinary r
 
 Why: agents are good at prose and bad at keeping structured files consistent. Each write holds a short file lock, rereads the item, refuses a stale revision and commits only its own paths, so two writers cannot silently overwrite each other and Git always holds the last good state. Closing an item leaves a receipt in yearly history files.
 
+Under that lock, goals moves resolve one source by kind, ID and any supplied source parents before checking the revision. The writer builds the change from the stored item. [Move payload](AI.md#dispatch-and-strategy)
+
 What must stay true: members can read goals and backlog. The strategy service refuses member writes, and the MCP server refuses member requests for account status and limits. The strategy service holds the repository's takeover guard through the write and commit. A free lease permits the write. An unreadable lease blocks the write because ownership cannot be established.
 
 ### Takeover brief
