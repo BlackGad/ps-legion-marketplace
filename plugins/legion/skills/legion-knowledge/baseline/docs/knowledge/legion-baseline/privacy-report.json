@@ -1,16 +1,16 @@
 {
   "audience": "public",
-  "checkpoint_id": "sha256:4f34394c15273aa67da69e5037e32dcb7b030d6e6beccd7e66cebe0d11335af0",
+  "checkpoint_id": "sha256:4ba9f53388f9c1fb725791780ecea2f2b28f0b5bc7792a769b06fa8f4208dd4a",
   "coverage": {
-    "knowledge_word_count": 8715,
+    "knowledge_word_count": 10736,
     "minimum_retention_ratio": 0.2,
-    "retention_ratio": 0.8601,
-    "source_word_count": 10133
+    "retention_ratio": 0.8873,
+    "source_word_count": 12099
   },
   "files": [
     {
       "path": "checkpoint.json",
-      "sha256": "25b8062f29669bf1cfea411ace2bf0e980c184c0f5c7b0f3ffa038f9ce06ca16"
+      "sha256": "334cfb211e1b26c684f5982992d664b0b1f5a11fd506fea6586172357580ddfa"
     },
     {
       "path": "index.md",
@@ -18,17 +18,17 @@
     },
     {
       "path": "project-knowledge.md",
-      "sha256": "46cd17089df295d7e4a3fb6be3a3070577ba7946236dc6db7c206aae3b3627a2"
+      "sha256": "97b0cec20d131df1bf81bfac735582dfd010ecc5288f22bf62eb9f747c9b82c2"
     },
     {
       "path": "sources.md",
-      "sha256": "02ff042dfd24f979a8d724627762f6240b362a7871a85b513b5c5973365e6917"
+      "sha256": "cff875390b478f284e42be3c71243f32244533451ebe462814bf407c9a506751"
     }
   ],
   "findings": [],
   "overrides": [],
-  "report_id": "sha256:f80d8a95bf4f430e5435f1bb9b951f7ba7b446c26376607fc2158ef9e6db9797",
-  "scanned_at": "2026-12-12T08:35:48Z",
+  "report_id": "sha256:67f5a35447c5ebf074b50768d282640187271b30bf5dadddff1bdfbce599bd0e",
+  "scanned_at": "2026-12-13T17:54:50Z",
   "scanner_version": 1,
   "schema": "llm-wiki/checkpoint-privacy-report/v1",
   "source_override_count": 0,

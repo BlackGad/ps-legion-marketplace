@@ -65,7 +65,7 @@ def test_checkpoint_covers_the_reviewed_sources() -> None:
 
 def test_checkpoint_carries_the_method_index_and_full_methods_verbatim() -> None:
     sections = re.split(rb"\n(?=# )", (BUNDLE / "project-knowledge.md").read_bytes())
-    for name in ("index", "milestone-finalisation", "repository-topology", "documentation-stratification", "constructive-dissent"):
+    for name in ("index", "milestone-finalisation", "repository-topology", "documentation-stratification", "constructive-dissent", "system-coherence"):
         assert (METHODS / f"{name}.md").read_bytes() in sections, name
 
 
