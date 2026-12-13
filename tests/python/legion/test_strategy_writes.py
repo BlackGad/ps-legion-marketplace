@@ -493,6 +493,19 @@ def test_move_resolves_duplicate_milestone_ids_by_source_goal(plain: Path) -> No
     assert stored(plain, f"goals/{GOAL}/milestones/{REVIEW}/milestone.json")["status"] == "planned"
 
 
+def test_move_refuses_a_nested_lookup_through_a_linked_milestone(plain: Path, tmp_path: Path) -> None:
+    folder = plain / ".legion/state/goals" / GOAL / "milestones" / REVIEW
+    outside = folder.rename(tmp_path / "linked-milestone")
+    try:
+        folder.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account cannot create symbolic links")
+    path = outside / "tasks/1.json"
+    before = path.read_bytes()
+    refuse(plain, "goals_write", "links are not followed", action="move", item={"id": "1", "revision": 1, "status": "active"}, target={"kind": "task"})
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("revision", [None, True, "1", 1.0, 0])
 def test_move_requires_a_strict_revision(plain: Path, revision: object) -> None:
     refuse(plain, "goals_write", "revision", action="move", item={"id": "2", "revision": revision, "status": "done"}, target={"kind": "task"})
@@ -548,12 +561,41 @@ def test_move_milestone_refuses_a_goal_that_is_no_longer_open(plain: Path, desti
     refuse(plain, "goals_write", f"item {destination} not found", action="move", item=desired, target={"kind": "milestone", "goalId": destination})
 
 
+def test_move_reparents_a_waiting_milestone_by_id_and_updates_its_reason(plain: Path) -> None:
+    relative = f"goals/{GOAL}/milestones/{DOCS}/milestone.json"
+    state = plain / ".legion/state"
+    current = {**stored(plain, relative), "status": "waiting", "waitingOn": "CI", "stage": "Spec"}
+    write_json(state / relative, current)
+    desired = {**move_item(current, "waiting"), "waitingOn": "Owner approval"}
+    result = write(plain, "goals_write", action="move", item=desired, target={"kind": "milestone", "goalId": SIDE})
+    expected = {**current, "goalId": SIDE, "revision": 2, "waitingOn": "Owner approval"}
+    assert result["item"] == expected
+    assert stored(plain, f"goals/{SIDE}/milestones/{DOCS}/milestone.json") == expected
+    assert not (state / relative).exists()
+
+
 def test_waiting_needs_a_reason_and_stale_revisions_are_refused(plain: Path) -> None:
     task = stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json")
     target = {"kind": "task"}
     refuse(plain, "goals_write", "waitingOn is required while waiting", action="move", item=move_item(task, "waiting"), target=target)
     refuse(plain, "goals_write", "changed since you read it; read it again", action="move", item={**move_item(task, "planned"), "revision": 7}, target=target)
     refuse(plain, "goals_write", "title must be 1 to 60 characters", action="set", item={**task, "title": "x" * 61}, target=target)
+    desired = {**move_item(task, "waiting"), "waitingOn": "Owner approval"}
+    moved = write(plain, "goals_write", action="move", item=desired, target=target)
+    assert moved["item"] == {**task, "status": "waiting", "revision": 2, "waitingOn": "Owner approval"}
+    assert stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json") == moved["item"]
+
+
+def test_move_updates_a_waiting_reason_in_place(plain: Path) -> None:
+    relative = f"goals/{GOAL}/milestones/{DOCS}/tasks/3.json"
+    current = stored(plain, relative)
+    target = {"kind": "task"}
+    desired = {**move_item(current, "waiting"), "waitingOn": "Owner approval"}
+    moved = write(plain, "goals_write", action="move", item=desired, target=target)
+    assert moved["item"] == {**current, "revision": 2, "waitingOn": "Owner approval"}
+    assert stored(plain, relative) == moved["item"]
+    repeated = {**desired, "revision": 2}
+    assert write(plain, "goals_write", action="move", item=repeated, target=target) == {"skip": "already done", "item": moved["item"]}
 
 
 @pytest.mark.parametrize("action", ["add", "set"])

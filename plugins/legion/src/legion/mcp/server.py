@@ -281,11 +281,8 @@ def build(home: Optional[Path] = None) -> FastMCP:
         description=(
             "Change goals, milestones and tasks and commit it: add, set, move, reorder or close. "
             "Adding a goal or milestone requires intent (the owner's shaped words) and accepts why for the reason. "
-            "Supply target.kind. For move send item.id, its current integer revision and the requested status. "
-            "For ambiguous milestone IDs include the source item.goalId. For ambiguous task numbers include source item.goalId and item.milestoneId. "
-            "To reparent a milestone use target.goalId for the destination. Use item.waitingOn when entering waiting and why for a drop. "
-            "For set and close send the item as read. Use target.historyFile for closing a goal or milestone. "
-            "For add and reorder include any parent IDs, plus target.number for a new task or target.order for reorder."
+            "For existing work send the item as read; target holds kind, parent ids, number, order and historyFile. "
+            "For move send only item.id, its current integer revision, the requested status and any needed source parent IDs or waitingOn."
         ),
         annotations=writes,
     )
