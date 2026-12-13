@@ -46,7 +46,7 @@ Use [Documentation Stratification](#documentation-stratification) when writing, 
 
 Use [Constructive Dissent](#constructive-dissent) when a conversation, planning, a backlog item or a new milestone reveals an overlooked cost or opportunity significant enough to change the owner's choice. Give one brief warning headed LEGION WARNING GATE - Constructive Dissent, then continue the authorized work. [lb-constructive-dissent]
 
-Use [System Coherence](#system-coherence) when planning goals, milestones or tasks, when an ad hoc request may leave the repository's design wrong or silent, when a repository has no written design yet, and when checking delivered work against the design. The design lives in the product repository and the owner approves every change to it. [lb-method-system-coherence]
+Use [System Coherence](#system-coherence) to keep each change fitting the repository's design. The design lives in the product repository and the owner approves every change to it. [lb-method-system-coherence]
 
 ## Risks and recovery
 
@@ -1328,7 +1328,7 @@ System Coherence makes each change fit the whole system, not just the feature in
 ## Governing Principles
 
 - **Repository Ownership:** The design lives in the product repository, in the place that repository chooses, and is written for the product's own readers.
-- **Neutrality:** Design documents never mention Legion, its goals, milestones, tasks, briefs or process.
+- **Neutrality:** Design documents never mention the Legion work that produced them: its goals, milestones, tasks, briefs or process. When the product is Legion itself, its design describes Legion as the product.
 - **Design First:** Plans come from the design. Work that the design does not cover changes the design first.
 - **Reuse Before Design:** Before designing anything new, look for standard methods, libraries and the owner's existing tools, code and systems. Do not reinvent the wheel.
 - **Evidence of Fit:** Every claim about the system names real parts. Anything new is marked new.
@@ -1430,7 +1430,7 @@ The owner approves every design change, small or large, before work relies on it
 
 ## 9. Staying Coherent During Delivery
 
-- Build to the approved design. When a task would need a decision the design does not make, stop and ask. Do not decide inside the task.
+- Build to the approved design. When a task would need a design decision the design does not make (one that passes the design-change test), stop and ask. Do not decide it inside the task. Routine choices inside the design stay with the builder.
 - When a fix or a new finding would change an approved decision, pause the affected work. Return to the design, get the owner's approval for the change, then update the plan.
 - Before a third fix round on one task, stop. Show the owner why the earlier fixes did not hold and get a ruling: redesign or continue.
 - When the work grows beyond its split, go back to the split. Remove duplication or split off real scope. Never cut by a percentage, and never cut guarantees, tests or explanations to hit a number.

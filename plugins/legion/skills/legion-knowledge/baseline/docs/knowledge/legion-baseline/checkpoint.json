@@ -1,12 +1,12 @@
 {
   "audience": "public",
-  "checkpoint_id": "sha256:116b580359c247e2fd6de4a2aa35a973b64278a087a78c20346a97408ec59098",
+  "checkpoint_id": "sha256:f87eced8e7244bf8f57891f4b870ca64cb07a18ab2e0d27ee63d11d3a4446315",
   "coverage": {
-    "knowledge_word_count": 10736,
+    "knowledge_word_count": 10744,
     "minimum_retention_ratio": 0.2,
     "mode": "comprehensive",
     "omissions": [],
-    "retention_ratio": 0.8873,
+    "retention_ratio": 0.8854,
     "section_map": [
       {
         "section": "How the work fits together",
@@ -98,7 +98,7 @@
         ]
       }
     ],
-    "source_word_count": 12099
+    "source_word_count": 12134
   },
   "created_at": "2026-11-29T18:07:00Z",
   "exclusions": [
@@ -112,7 +112,7 @@
     },
     {
       "path": "project-knowledge.md",
-      "sha256": "97b0cec20d131df1bf81bfac735582dfd010ecc5288f22bf62eb9f747c9b82c2"
+      "sha256": "aa4e619a27f700e05cf63eeb9cd287817f935284588b5b5a3aba741881a594e2"
     },
     {
       "path": "sources.md",
@@ -284,9 +284,9 @@
       "path": "docs/knowledge-sources/legion-baseline/methods/system-coherence.md",
       "reason": "Carries System Coherence in full.",
       "reuse": "Public method reproduced verbatim.",
-      "sha256": "97d3db89366062738fa08ac27751f5b1e4596e10f73f9bf11ea6d2243ba0718e",
+      "sha256": "9bd2953630865da3a2ed9a65977772835b056d30b142a710c2bf34e5f9dd0ab1",
       "wiki": "legion-baseline",
-      "words": 1925
+      "words": 1960
     },
     {
       "access": "public",
