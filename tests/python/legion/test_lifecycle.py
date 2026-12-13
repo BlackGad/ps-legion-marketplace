@@ -541,7 +541,8 @@ def test_update_reports_one_result_when_planning_raises_unexpectedly(lifecycle: 
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_update_repairs_interrupted_hub_initialization(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, interrupted: str | None) -> None:
     monkeypatch.setattr(_user_path, "persistent_folders", list)
-    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.install()
+    lifecycle.settings.parent.mkdir(parents=True, exist_ok=True)
     lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[],"knowledgeEnabled":true}', encoding="utf-8")
     _knowledge_hub.initialize(lifecycle.home, [])
     hub = lifecycle.home / ".legion/knowledge"
@@ -583,8 +584,9 @@ def test_update_repairs_interrupted_hub_initialization(lifecycle: Lifecycle, mon
     if interrupted == "initial-commit":
         assert not head.exists()
 
-    lifecycle.invoke(*arguments, "--yes")
+    result = lifecycle.invoke(*arguments, "--yes")
 
+    assert "Relaunch" not in result.output
     assert read_json(pointer)["hub_path"] == ("~/.legion/knowledge" if interrupted == "pointer" else "~/other-hub")
     if interrupted == "initial-commit":
         assert head.exists()
@@ -1890,16 +1892,17 @@ def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) ->
 
 
 RELAUNCH = "Relaunch open Legion sessions to load the new skills."
+RELAUNCH_SCHEDULED = "After the command replacement succeeds, relaunch open Legion sessions to load the new skills."
 RELAUNCH_UPDATED = "Relaunch open Legion sessions for the updated targets to load the new skills."
 
 
-def update_step(target: str, outcome: str | StepResult | Exception, *, loads_skills: bool = True) -> Step:
+def update_step(target: str, outcome: str | StepResult | Exception) -> Step:
     def run(_say: Callable[[str], None]) -> str | StepResult:
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
 
-    return Step(f"Update {target}", target, Path(target), run, loads_skills=loads_skills)
+    return Step(f"Update {target}", target, Path(target), run)
 
 
 @pytest.mark.parametrize(
@@ -1909,7 +1912,7 @@ def update_step(target: str, outcome: str | StepResult | Exception, *, loads_ski
         (["updated", OSError("boom")], "Update incomplete. Earlier steps may have succeeded. Run legion update again.", RELAUNCH_UPDATED),
         ([OSError("boom")], "Update incomplete. Earlier steps may have succeeded. Run legion update again.", None),
         (["already done", "off", "skipped (no successful plugin copy)"], "Legion is already up to date.", None),
-        ([StepResult("scheduled", "Legion command replacement scheduled.")], "Legion command replacement scheduled.", RELAUNCH),
+        ([StepResult("scheduled", "Legion command replacement scheduled.")], "Legion command replacement scheduled.", RELAUNCH_SCHEDULED),
     ],
     ids=["changed", "partial", "failed", "no-change", "scheduled"],
 )
@@ -1921,18 +1924,7 @@ def test_update_reminds_to_relaunch_sessions(outcomes: list[str | StepResult | E
     assert (reminder in lines) is bool(reminder)
     if reminder:
         assert lines.index(reminder) == len(lines) - 2
-    if outcomes[0].__class__ is StepResult:
-        assert lines[-3] == "Confirm the replacement succeeded in the log first."
     assert not any(line.startswith("Relaunch") for line in lines if line != reminder)
-
-
-def test_update_that_only_repairs_the_knowledge_hub_does_not_remind() -> None:
-    lines: list[str] = []
-    steps = [update_step("claude", OSError("boom")), update_step("knowledge hub", "ready", loads_skills=False)]
-    results = apply(Plan("update", steps), yes=True, say=lines.append)
-    assert results.exit_code == 1
-    assert lines[-1] == "Update incomplete. Earlier steps may have succeeded. Run legion update again."
-    assert not any(line.startswith("Relaunch") for line in lines)
 
 
 @pytest.mark.parametrize(("dry_run", "answer", "last"), [(True, "", "Preview complete. Nothing changed."), (False, "n\n", "Update declined. Nothing changed.")], ids=["preview", "declined"])
