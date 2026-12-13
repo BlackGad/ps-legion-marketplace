@@ -14,6 +14,8 @@ Use the pack for owner notes, Guardian profile, repository workflow and the know
 
 The brief supplies settings state, routing accounts, local account limits, project, scripts index, handoff, strategy summary, dispatches and the pending inbox flag. Read the full handoff at its path if its preview is marked `truncated`. Do the same for any other needed file. For a collection marked `partial`, run its full read command from the brief's repository.
 
+At the first takeover of a repository, ask the owner once whether any code must stay unchanged, and save the answer as a repository choice (`remember` with the `repo` scope; the `team` scope when the team shares it). Every brief carries that list.
+
 Read only the follow-ups the takeover needs:
 
 - When `inbox_pending` is true, use the [inbox read](inbox.md) to collect the messages.

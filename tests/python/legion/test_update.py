@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from cli_runner import run
 
-from legion.core import _plugin
+from legion.core import _plugin, _stop_event
 from legion.services.installation import _update
 
 SOURCE = "BlackGad/ps-legion-marketplace"
@@ -161,6 +161,13 @@ def test_check_output(remote: dict[str, Any], tmp_path: Path, capsys: pytest.Cap
     assert capsys.readouterr().out == CHECKING + "Legion 0.3.0 is installed. Stable release 0.3.0 is available.\n"
 
 
+@pytest.mark.usefixtures("plugin", "remote")
+def test_check_with_a_running_member_reports_only_availability(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with _stop_event.registered(tmp_path, account=("claude-a", "claude", "member")):
+        assert run(["--home", str(tmp_path), "update", "--check"]) == 0
+    assert capsys.readouterr().out == CHECKING + AVAILABLE
+
+
 @pytest.mark.parametrize("blocker", ["file as the parent", "folder at the destination", "cleanup refused"])
 @pytest.mark.usefixtures("plugin")
 def test_unsavable_cache_keeps_the_check_result(remote: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str], blocker: str) -> None:
@@ -285,7 +292,7 @@ def test_stalled_download_deadline_through_process_exit(plugin: Path, tmp_path: 
 import sys, time, urllib.request
 from pathlib import Path
 from legion import cli as _cli
-from legion.core import _plugin
+from legion.core import _plugin, _stop_event
 class Response:
     def __enter__(self): return self
     def __exit__(self, *args): pass

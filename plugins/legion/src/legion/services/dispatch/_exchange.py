@@ -101,6 +101,7 @@ class Launch(TypedDict):
     ref: str | None
     fingerprint: list[str | None]
     attachment_directory: NotRequired[str]
+    review_git_dir: NotRequired[str]
 
 
 def local_run_base(home: Path) -> Path:
@@ -165,7 +166,8 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Ite
         raise DispatchError(_home.link_refusal(root))
     target = _target_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
     brief = Path(request["brief"])
-    if not _home.owner_path_safe(brief, target.worktree):
+    file_root = Path(request["repo"]) if "review_git_dir" in launch else target.worktree
+    if not _home.owner_path_safe(brief, file_root):
         raise DispatchError(_home.link_refusal(brief))
     with tempfile.TemporaryDirectory(dir=root, prefix="input-") as scratch:
         directory = Path(scratch)
@@ -508,7 +510,8 @@ def settle(
             with read_result(directory, archive, require_manifest=True) as result:
                 outcome = _read_outcome(result)
                 worktree = Path(request["worktree"])
-                result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
+                file_root = Path(request["repo"]) if "review_git_dir" in launch else worktree
+                result.publish_outputs(file_root, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
                 stopped = row["state"] == "stopped" or stop_requested()
                 bundle = result.folder / RESULT_BUNDLE
                 if row["mode"] == "build" and bundle.is_file():

@@ -10,6 +10,8 @@ Include repository rules, preserved behavior, scope boundary, named base and ind
 
 ## User rulings
 
+For each ruling, say where it applies and where it does not.
+
 ## Overseer rulings
 
 ## Scope and review focus
@@ -22,7 +24,7 @@ Give each new type one job; identify reused owners.
 
 ## Tasks
 
-For each task, give its fixed number in plan order, dependencies and lane, owned files, test names and failure first, exact check scripts, report, local commit message, and expected wall minutes through acceptance.
+For each task, give its fixed number in plan order, dependencies and lane, owned files, test names and failure first, exact check scripts, report, local commit message, and expected wall minutes through acceptance. Size each task as one reviewable pull request: one finished feature of reasonable size. Merge order and stacking follow the client repository's own rules.
 
 ## Stages
 

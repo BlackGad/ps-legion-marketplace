@@ -82,6 +82,7 @@ Copy = tuple[str, Path]
 NOTES_TEMPLATE = PLUGIN_ROOT / "skills/legion-personalisation/references/notes-template.md"
 NEEDS_SETUP = "Some steps need approval. Run legion setup."
 COMMAND_SECONDS = 180.0
+MEMBERS_KEEP_PLUGIN = "Running members keep their current plugin until they exit. Let them finish before updating."
 
 
 class LifecycleError(ValueError):
@@ -294,6 +295,8 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
         if not updating:
             changes.notices.clear()
             changes.summary = "Nothing to do. Legion is already installed for the available targets."
+    elif updating and _stop_event.running_members(home):
+        changes.notices.append(MEMBERS_KEEP_PLUGIN)
 
 
 def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
