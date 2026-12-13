@@ -1896,6 +1896,7 @@ MEMBERS_WARNING = "Running members keep their current plugin until they exit. Le
     ],
     ids=["declined", "yes", "preview", "nonmember"],
 )
+@pytest.mark.usefixtures("recorded_tool_commands")
 def test_update_warns_once_about_running_members(lifecycle: Lifecycle, account: tuple[str, str, Literal["member"]] | None, flags: tuple[str, ...], answer: str | None, warned: bool) -> None:
     lifecycle.install()
     lifecycle.publish_update()
@@ -1906,6 +1907,7 @@ def test_update_warns_once_about_running_members(lifecycle: Lifecycle, account: 
         assert result.output.index(MEMBERS_WARNING) < result.output.index(QUESTION)
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
 def test_update_ignores_stale_member_registrations(lifecycle: Lifecycle) -> None:
     lifecycle.install()
     lifecycle.publish_update()
@@ -1915,6 +1917,19 @@ def test_update_ignores_stale_member_registrations(lifecycle: Lifecycle) -> None
     assert MEMBERS_WARNING not in lifecycle.invoke("update", "--source", str(lifecycle.source), answer="n\n").output
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_warns_about_members_without_a_new_version(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_user_path, "persistent_folders", list)
+    lifecycle.install()
+    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[],"knowledgeEnabled":true}', encoding="utf-8")
+    _knowledge_hub.initialize(lifecycle.home, [])
+    (lifecycle.home / ".config/llm-wiki/config.json").unlink()
+    with _stop_event.registered(lifecycle.home, account=("claude-a", "claude", "member")):
+        output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run").output
+    ordered(output, MEMBERS_WARNING, "Prepare the knowledge hub")
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
 def test_update_with_no_changes_does_not_warn_about_members(lifecycle: Lifecycle) -> None:
     lifecycle.install()
     with _stop_event.registered(lifecycle.home, account=("claude-a", "claude", "member")):
