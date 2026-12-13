@@ -2,6 +2,7 @@
 # The placement-specific boundaries stay in test_dispatch, test_contained, test_remote_dispatch and test_exchange.
 
 import json
+import os
 import shutil
 import sqlite3
 from contextlib import suppress
@@ -102,8 +103,12 @@ class Placement:
     def kill_supervisor(self) -> None:
         pid, _ = json.loads((self.run_folder() / "supervisor").read_text(encoding="ascii"))
         supervisor = psutil.Process(pid)
+        # On Windows the supervisor's job can still be terminating the member after the supervisor exits.
+        members = supervisor.children(recursive=True) if os.name == "nt" and self.name == "standard" else []
         supervisor.kill()
-        supervisor.wait(20)
+        supervisor.wait(timeout=20)
+        _, alive = psutil.wait_procs(members, timeout=20)
+        assert not alive, f"Held member processes did not exit: {alive}"
 
     def wait(self, id: str = ID) -> Waited:
         result = CliRunner().invoke(main, ["--home", str(self.home), "wait", id, "--timeout", CONTAINED_WAIT])
@@ -419,9 +424,9 @@ def test_a_stop_racing_a_successful_seal_wins(placement: Placement) -> None:
 
 def test_abandoning_an_unreachable_run_is_final_and_releases_the_target(placement: Placement) -> None:
     held_build(placement)
-    placement.kill_runner()
-    placement.kill_supervisor()
     try:
+        placement.kill_runner()
+        placement.kill_supervisor()
         assert placement.wait().code == 4
         assert placement.collect(abandon=True).startswith(f"abandoned: dispatch {ID}")
     finally:

@@ -1036,8 +1036,12 @@ def test_attachment_snapshot_accepts_an_aliased_legion_home(dispatch: DispatchBe
 def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dispatch: DispatchBench, tmp_path: Path, component: str) -> None:
     source = tmp_path / "input.txt"
     source.write_bytes(b"original")
-    dispatch.admit("first", attachments=[source])
+    receipt = dispatch.admit("first", attachments=[source])
+    assert receipt.runner_pid is not None
     assert dispatch.wait("first").returncode == 0
+    # The journal can show completion while the runner still holds the lease guard.
+    with suppress(psutil.NoSuchProcess):
+        psutil.Process(receipt.runner_pid).wait(timeout=20)
     (snapshot,) = dispatch.snapshots()
     inbox = snapshot / "inbox"
     saved = snapshot.with_name("saved-inbox")
