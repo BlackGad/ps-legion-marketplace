@@ -257,7 +257,7 @@ Run `legion help` for the full list.
 | Command | What it does |
 | --- | --- |
 | `legion install [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Install legion in the available CLI targets and set up the legion command with uv |
-| `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update listed targets along the registered marketplace track (release or `main`). Run from a terminal after closing the Legion session. It warns when members are still running; they keep their current plugin until they exit. |
+| `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update listed targets along the registered marketplace track (release or `main`). Run from a terminal after closing the Legion session. It warns when members are still running; they keep their current plugin until they exit. After a change it reminds you to relaunch open Legion sessions to load the new skills. |
 | `legion update --check [--force]` | Check for a newer release; `--force` refreshes the cached result |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove Legion once all dispatches have finished. Purge also removes settings, notes and Legion-made logins. |
 | `legion setup [--yes]` | Finish Legion setup |

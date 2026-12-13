@@ -159,6 +159,11 @@ def _apply_update(changes: Plan, yes: bool, say: Say, errors: tuple[type[Excepti
 
 
 def _finish_update(say: Say, results: Results, updated: bool, scheduled: str | None) -> None:
+    if updated:
+        if scheduled:
+            say("Confirm the replacement succeeded in the log first.")
+        targets = "for the updated targets " if results.failures else ""
+        say(f"Relaunch open Legion sessions {targets}to load the new skills.")
     if scheduled:
         if results.failures:
             say("Some targets failed. Run legion update again after the command replacement.")
