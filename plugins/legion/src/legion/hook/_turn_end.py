@@ -34,8 +34,11 @@ from legion.services.installation._update import stale_skills
 from legion.services.repository import _lease
 
 BUDGET_SECONDS = 3.0
-# Each tool's main-agent turn-end event; any other name, or none, allows.
-TURN_END_EVENT = {"claude": "Stop", "codex": "Stop", "copilot": "agentStop"}
+# Claude Code and Codex name their main-agent turn-end event; any other name, or none, allows.
+TURN_END_EVENT = {"claude": "Stop", "codex": "Stop"}
+# subagentStop also says end_turn; it is told apart by its own hook routing and stop_hook_active.
+# Copilot sends no event name: only its agentStop hook runs this command, and a finished turn carries this stop reason.
+COPILOT_TURN_END_REASON = "end_turn"
 
 
 def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
@@ -73,7 +76,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     holder = _lease.state(repo, codex_thread=session if isinstance(session, str) else "")
     if holder.state != "yours" or holder.lease is None:
         return {}
-    if event.get("hook_event_name") != TURN_END_EVENT.get(holder.lease.tool):
+    if not _is_turn_end(event, holder.lease.tool):
         return {}
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -82,7 +85,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     if found.error:
         return {}
     reason = attention_reason(found)
-    if holder.lease.tool in ("claude", "codex") and replace(holder.lease, session=None) == launch.lease and time.monotonic() < deadline:
+    if replace(holder.lease, session=None) == launch.lease and time.monotonic() < deadline:
         try:
             with _lease.guard(repo):
                 if _lease.state(repo, codex_thread=session if isinstance(session, str) else "") == holder:
@@ -92,6 +95,12 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
         except (OSError, RuntimeError, ValueError, _lease.LeaseError):
             pass  # A pack failure still permits an attention reminder within the budget.
     return {"decision": "block", "reason": reason} if reason and time.monotonic() < deadline else {}
+
+
+def _is_turn_end(event: dict[str, object], tool: str) -> bool:
+    if tool == "copilot":
+        return event.get("stopReason") == COPILOT_TURN_END_REASON
+    return event.get("hook_event_name") == TURN_END_EVENT.get(tool)
 
 
 def _reread_hours(home: Path) -> int:

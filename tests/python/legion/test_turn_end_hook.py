@@ -40,7 +40,8 @@ SHARED = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"
 COPILOT = json.loads((PLUGIN / "hooks" / "copilot-hooks.json").read_text(encoding="utf-8"))["hooks"]["agentStop"][0]
 COMMANDS = {"command": SHARED["command"], "commandWindows": SHARED["commandWindows"], "bash": COPILOT["bash"], "powershell": COPILOT["powershell"]}
 STOP = {"hook_event_name": "Stop", "stop_hook_active": False}
-AGENT_STOP = {"hook_event_name": "agentStop", "stop_hook_active": False}
+# The shape Copilot 0.45.0 sends to agentStop: camelCase session id, no event name.
+AGENT_STOP = {"sessionId": "3bfd5829-9b10-466f-bc3d-70f44674f987", "timestamp": 1797150511950, "transcriptPath": "/session/events.jsonl", "stopReason": "end_turn", "stop_hook_active": False}
 # Each manifest command, the tool whose lease it serves and that tool's turn-end event.
 TOOLS = {"command": ("claude", STOP), "commandWindows": ("claude", STOP), "bash": ("copilot", AGENT_STOP), "powershell": ("copilot", AGENT_STOP)}
 
@@ -331,9 +332,8 @@ def test_manifests_stop_a_stalled_turn_end_command() -> None:
     assert SHARED["timeout"] == COPILOT["timeoutSec"] == 5
 
 
-@pytest.fixture
-def pack_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
-    home, repo = make_repo(tmp_path)
+def start_pack_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lease: Lease) -> tuple[Path, Path, Path]:
+    home, repo = make_repo(tmp_path, lease)
     monkeypatch.setenv(LAUNCH_ID, LAUNCH)
     monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
     create_time = psutil.Process.create_time
@@ -343,6 +343,20 @@ def pack_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path,
     settings_path(home).with_name("notes.md").write_text("# Owner notes\n", encoding="utf-8")
     deliver_initial_pack(home)
     return home, repo, launch_path(home, LAUNCH).with_suffix(".context")
+
+
+@pytest.fixture
+def pack_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
+    return start_pack_session(tmp_path, monkeypatch, Lease("claude", "claude-a", LAUNCH))
+
+
+@pytest.fixture
+def copilot_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
+    return start_pack_session(tmp_path, monkeypatch, Lease("copilot", "copilot-a", LAUNCH))
+
+
+def copilot_stop(home: Path, repo: Path, **event: object) -> dict[str, str]:
+    return json.loads(turn_end(json.dumps({"cwd": str(repo), **AGENT_STOP, **event}), home, os.environ))
 
 
 def pack_stop(home: Path, repo: Path, **event: object) -> dict[str, str]:
@@ -368,6 +382,33 @@ def test_due_pack_still_names_owner_changes(pack_session: tuple[Path, Path, Path
     assert "## Owner changes" in pack
     assert "global notes, profile.md" in pack
     assert pack_stop(home, repo) == {}
+
+
+def test_copilot_agent_stop_gets_the_pack_pointer_with_runs(copilot_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo, folder = copilot_session
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter(()))
+    age_pack(folder)
+    open_runs(home, repo)
+    answer = copilot_stop(home, repo)
+    assert answer["decision"] == "block"
+    assert answer["reason"].startswith(f"Wait on run build-a and collect run build-b.\nlegion: read {folder / 'pack.md'}")
+
+
+def test_copilot_agent_stop_gets_the_pack_pointer_without_runs(copilot_session: tuple[Path, Path, Path]) -> None:
+    home, repo, folder = copilot_session
+    settings_path(home).with_name("notes.md").write_text("# Updated notes\n", encoding="utf-8")
+    answer = copilot_stop(home, repo)
+    assert answer["decision"] == "block"
+    assert answer["reason"].startswith(f"legion: read {folder / 'pack.md'}")
+    assert copilot_stop(home, repo) == {}
+
+
+def test_copilot_agent_stop_needs_the_end_turn_reason(copilot_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo, _folder = copilot_session
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter(()))
+    open_runs(home, repo)
+    assert copilot_stop(home, repo)["decision"] == "block"
+    assert copilot_stop(home, repo, stopReason="tool_use") == {}
 
 
 def test_attention_and_due_share_one_stop_reason(pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
