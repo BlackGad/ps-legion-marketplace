@@ -42,7 +42,7 @@ For Codex, Legion lists installed plugins only from the marketplace it is checki
 1. Save your work, close Legion, and run `legion update` from a separate terminal. Windows refuses updates from a registered session. Uninstall and purge first reconcile dispatches and refuse while any are active.
 2. Review the plan for each active dispatch, account and start time. Update shows progress before planning, slow checks and changes. A dry run shows checks and the plan. Tool commands default to three minutes. If a step times out, the result names what could not finish. Earlier steps may have succeeded. Retry `legion update`.
 3. On Windows, check the reported replacement or removal log at `<home>/.legion/temp/uv-tool.log` before restarting. `legion status` also reports failed command operations. Close any remaining sessions holding files and retry.
-4. Run `legion` in the repository to load updated skills. Resume or rerun stopped work from the handoff. Bootstrap commands for update and removal are under [installer parameters](#installer-parameters).
+4. When the update ends with a relaunch reminder, relaunch open Legion sessions; run `legion` in the repository to load updated skills. A knowledge hub repair alone needs no relaunch. Resume or rerun stopped work from the handoff. Bootstrap commands for update and removal are under [installer parameters](#installer-parameters).
 
 #### What the stop event waits for
 
@@ -257,7 +257,7 @@ Run `legion help` for the full list.
 | Command | What it does |
 | --- | --- |
 | `legion install [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Install legion in the available CLI targets and set up the legion command with uv |
-| `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update listed targets along the registered marketplace track (release or `main`). Run from a terminal after closing the Legion session. |
+| `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update listed targets along the registered marketplace track (release or `main`). Run from a terminal after closing the Legion session. When the update plan has changes and detects running members, it warns that they keep their current plugin until they exit. |
 | `legion update --check [--force]` | Check for a newer release; `--force` refreshes the cached result |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove Legion once all dispatches have finished. Purge also removes settings, notes and Legion-made logins. |
 | `legion setup [--yes]` | Finish Legion setup |
@@ -357,7 +357,7 @@ The [launcher guide](../plugins/legion/skills/legion-personalisation/references/
 
 ##### Supply private inputs
 
-Pass absolute host file paths in the optional `attachments` field, for example `"attachments": ["/home/owner/inputs/sample.csv"]`. Tell the member to read `sample.csv` from `LEGION_INBOX`. Omit the field or pass `[]` for no attachments.
+Dispatch refuses brief references to existing lane or repository files missing from the member's commit. To supply one, pass its absolute host path in the optional `attachments` field, for example `"attachments": ["/home/owner/inputs/sample.csv"]`. Replace the path in the brief with an instruction to read `sample.csv` from `LEGION_INBOX`. Omit the field or pass `[]` for no attachments.
 
 Retries with the same ID and inputs reuse the original snapshot even if sources change or disappear. Each resume takes its own list. MCP clients requesting progress can see the copy. There is no size or count cap. The receipt warns above 1 GiB.
 
@@ -435,7 +435,7 @@ Strategy writes create, edit, move, reorder or close work. A title is 1 to 60 ch
 
 **Milestone stage.** Read the stage with `legion goals list --json` or `legion goals show <id-or-title-part> --json`. On entering a stage, use `goals_write` with action `set` and `target.kind` set to `milestone`. Send the full milestone at its read revision with `stage` set to a name from the [milestone flow](../plugins/legion/skills/legion-overseer/references/milestone-flow.md). Waiting and paused milestones retain their stage. Planned, done and dropped milestones have none.
 
-**Move.** For `goals_write move`, keep the current parent in `item.goalId` and set the destination in `target.goalId`. Add a new goal first if extracting a milestone. The milestone leaves its old order and enters the destination unordered. It keeps its task order. Parent IDs and revisions update, while milestone and task IDs stay fixed.
+**Move.** Send the item's ID, revision and requested status, plus any move-specific fields. The tool refuses other fields from the read item. Planned work can move straight to `done` when nothing under it, at any depth, is unfinished; the write cannot also change its goal. Add a new goal first if extracting a milestone. The milestone leaves its old order and enters the destination unordered. It keeps its task order. Parent IDs and revisions update, while milestone and task IDs stay fixed. [Move payload](../AI.md#dispatch-and-strategy)
 
 **Close.** `goals_write close` archives a `done` or `dropped` item with its outcome and `why`, then removes its files and order entry in the same commit. For a goal or milestone supply the existing `target.historyFile`.
 
@@ -511,7 +511,7 @@ Take the lease at every takeover, including conversation resume and after contex
 
 - **Context.** Repository mode, launch and routing, project file, scripts index and handoff. Owner notes, Guardian profile and workflow come from the context pack, which the overseer reads in full (stopping if it is not built).
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
-- **Messages.** If the brief reports pending messages, run `legion inbox read --repo <root>` with the repository root from the brief.
+- **Messages.** If the brief reports pending messages, run `legion inbox read`. It reads only the inbox of the repository your session leased and refuses unless your session holds the lease; `--repo <root>` names a repository explicitly.
 
 ### Save a decision or route work
 
@@ -564,7 +564,7 @@ sequenceDiagram
 
 #### Admission and execution
 
-1. Supply a clean, attached linked worktree for a build or a clean, detached one for a review. Legion captures the target and reserves the worktree and outputs. Local admission refuses a leftover run folder or a link in its path below the Legion home.
+1. Supply a clean, attached linked worktree for a build. For a fresh review, give the commit and omit the worktree to let Legion prepare a clean, detached checkout. Put its brief and report in the repository's `.legion/temp/`. You can supply a clean, detached worktree if you need to manage it yourself. Legion captures the target and reserves the worktree and outputs. Local admission refuses a leftover run folder or a link in its path below the Legion home.
 2. Legion starts a detached runner and returns a receipt. The live account check runs after the runner claims the reservation. For Contained, the runner starts and inspects the fresh container before using it to probe the account or stage inputs. A failed inspection prevents member execution.
 3. After the capacity check, the runner stages the admitted commit, brief and inbox in a fresh checkout. The brief starts with a fixed member pack, the same for every placement, with no owner notes or host paths. Builds use the admitted target's Git author name and email. The checkout path derives from the host worktree so folder-based sessions can reopen there. The runner attempts member start once and monitors the heartbeat.
 
@@ -572,9 +572,10 @@ sequenceDiagram
 
 Local results come from files on the host. For Contained, Legion confirms the container stopped, then copies the sealed result to a private spool. SSH downloads the size-limited archive sealed by the worker after confirmed shutdown.
 
-- **Evidence.** The runner validates the sealed result and publishes available reports and stream tails. Reviews return evidence, including whether the reviewed checkout changed.
+- **Evidence.** The runner validates the sealed result and publishes available reports and stream tails. Reviews return evidence, including whether the reviewed checkout changed. Closing a review removes a checkout Legion created if it is still clean and unchanged. Reports remain available, and close prints the checkout path if it needs inspection.
 - **Builds.** Only a successful build with a result bundle can advance the clean admitted worktree on its original branch and commit. Legion verifies that the proposed tip descends from the admitted commit and checks changed paths. A retry can reuse a clean target already at the verified tip. A stop observed before the checkout write or a terminal limit hit prevents import. Dirty targets are refused with the dirty paths listed.
-- **Failed or stopped builds.** When the build sealed commits, collection saves them beside the report as `<report>.<id>.unimported.bundle` (`<id>` is the dispatch ID) and leaves the target branch at its existing commit. `legion wait` prints the saved path on a separate `bundle:` line. The bundle comes from a failed member, so treat it as unchecked data. Open it in a throwaway clone that has the admitted commit, check it there with `git bundle verify "<bundle-path>"`, fetch `refs/heads/legion-result` and read `git log <admitted-commit>..FETCH_HEAD` and the diff, and bring changes over only after that review, never into your working repository directly.
+- **Failed or stopped builds.** When the build sealed commits, collection saves them beside the report as `<report>.<id>.unimported.bundle` (`<id>` is the dispatch ID) and leaves the target branch at its existing commit. `legion wait` prints the saved path on a separate `bundle:` line. The bundle comes from a failed member, so treat it as unchecked data. Open it in a throwaway clone that has the admitted commit, check it there with `git bundle verify "<bundle-path>"`, list its full refs with `git bundle list-heads "<bundle-path>"`, fetch each listed ref into a ref of its own and read `git log <admitted-commit>..<that-ref>` and the diff, and bring changes over only after that review, never into your working repository directly.
+- **Other branches.** After a successful import, every other local branch the member committed on is stored as `refs/legion/kept/<dispatch-id>/<branch>`, never checked out. Collection prints one `kept: <ref> <commit>` line for each as it stores the ref: in the run log when the runner collects, on the terminal for a manual `legion collect`.
 - **Settlement.** Worktree and output reservations last until settlement or owner-approved abandonment. Normal collection retains a valid tool session ID when available. Late collection leaves the session unavailable for resume. On Windows, collection can remove read-only directories left in the private run folder. Retry pending cleanup with `collect`.
 
 Use `progress`, `wait`, `collect` and `dispatch-close` across all placements. The MCP name for close is `dispatch_close`. The exit codes for `wait` are 0 done, 1 failed, 2 unknown ID or usage error, 3 stopped, 4 lost and 5 pending or overdue.

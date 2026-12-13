@@ -282,7 +282,8 @@ def build(home: Optional[Path] = None) -> FastMCP:
         description=(
             "Change goals, milestones and tasks and commit it: add, set, move, reorder or close. "
             "Adding a goal or milestone requires intent (the owner's shaped words) and accepts why for the reason. "
-            "For existing work send the item as read; target holds kind, parent ids, number, order and historyFile."
+            "For existing work send the item as read; target holds kind, parent ids, number, order and historyFile. "
+            "For move send only item.id, its current integer revision, the requested status and any needed source parent IDs or waitingOn."
         ),
         annotations=writes,
     )

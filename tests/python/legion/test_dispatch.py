@@ -271,9 +271,20 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         "        break\n"
         "    time.sleep(0.02)\n"
         'if (temp / "commit").exists():\n'
+        '    if (temp / "side-branch").exists():\n'
+        '        if (temp / "also-result").exists():\n'
+        '            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "result first"], check=True)\n'
+        '        if (temp / "tag-side").exists():\n'
+        '            subprocess.run(["git", "tag", "side"], check=True)\n'
+        '        subprocess.run(["git", "switch", "-qc", "side"], check=True)\n'
+        '        if (temp / "drop-result").exists():\n'
+        '            subprocess.run(["git", "branch", "-qD", "legion-result"], check=True)\n'
         '    Path("result.txt").write_text("member result", encoding="utf-8")\n'
         '    subprocess.run(["git", "add", "result.txt"], check=True)\n'
         '    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "member result"], check=True)\n'
+        '    if (temp / "two-branches").exists():\n'
+        '        subprocess.run(["git", "switch", "-qc", "other"], check=True)\n'
+        '        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "other result"], check=True)\n'
         'if (temp / "hold-after-commit").exists():\n'
         '    (temp / "committed").touch()\n'
         "    for _ in range(1500):\n"
@@ -739,6 +750,39 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
         assert "private attachment sentinel" not in output
     assert close_run(dispatch.home, "first", codex_thread=SESSION).splitlines()[0] == "closed: dispatch first"
     assert not inbox.parent.exists()
+
+
+def test_admission_refuses_brief_paths_missing_from_the_member_checkout(dispatch: DispatchBench) -> None:
+    brief = Path(dispatch.arguments("first")["brief"])
+    ignored = dispatch.temp / "prior notes.md"
+    ignored.write_text("fixture notes", encoding="utf-8")
+    untracked = dispatch.repo / "loose.md"
+    untracked.touch()
+    lane_draft = dispatch.worktree / "lane.md"
+    lane_draft.touch()
+    for reference, expected, attachments in (
+        ('".legion/temp/prior notes.md"', ".legion/temp/prior notes.md", []),
+        (f"[notes](<{untracked}>)", "loose.md", []),
+        ("./lane.md", "lane.md", []),
+        ('".legion/temp/prior notes.md"', ".legion/temp/prior notes.md", [ignored]),
+    ):
+        brief.write_text(f"Read {reference}.", encoding="utf-8")
+        with pytest.raises(DispatchError) as refusal:
+            dispatch.admit("first", attachments=attachments)
+        assert str(refusal.value) == f"The member cannot see {expected}. Add it to attachments and refer to it by inbox basename."
+        assert not _home.dispatch_journal(dispatch.home).exists()
+    lane_draft.unlink()
+    assert dispatch.snapshots() == []
+
+    brief.write_text("Read [rules](.gitignore) and `prior notes.md` from LEGION_INBOX.", encoding="utf-8")
+    member_triggers(dispatch, "hold")
+    receipt = dispatch.admit("first", attachments=[ignored])
+    brief.write_text('Read ".legion/temp/prior notes.md".', encoding="utf-8")
+    repeated = dispatch.admit("first", attachments=[ignored])
+    assert repeated.skip
+    assert repeated.id == receipt.id
+    (dispatch.temp / "hold").unlink()
+    assert dispatch.wait("first").returncode == 0
 
 
 def test_concurrent_attachment_replay_survives_source_removal_and_close(dispatch: DispatchBench, tmp_path: Path) -> None:
@@ -1272,6 +1316,89 @@ def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: Disp
     result = dispatch.wait("second")
     assert result.returncode == 0
     assert "checkout: unchanged" in result.stdout
+    assert not dispatch.close_dispatch("second")["isError"]
+    assert dispatch.worktree.is_dir()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_fresh_review_owns_its_checkout(dispatch: DispatchBench, changed: bool) -> None:
+    repo = dispatch.repo
+    old_commit = git(repo, "rev-parse", "HEAD")
+    git(repo, "commit", "--allow-empty", "-qm", "newer")
+    temp = repo / ".legion/temp"
+    temp.mkdir(parents=True, exist_ok=True)
+    brief = temp / "review.md"
+    brief.write_text(BRIEF_TEXT, encoding="utf-8")
+    report = temp / "result.md"
+    (dispatch.temp / "report").touch()
+    inputs = dispatch.arguments("automatic", mode="review", commit=old_commit[:12], brief=str(brief), report=str(report))
+    del inputs["worktree"]
+    request = Request.model_validate(inputs)
+    before = git(repo, "worktree", "list", "--porcelain")
+    with pytest.raises(DispatchError, match="must be inside"):
+        start(dispatch.home, request.model_copy(update={"report": dispatch.temp / "outside.md"}), codex_thread=SESSION)
+    assert git(repo, "worktree", "list", "--porcelain") == before
+    report.touch()
+    with pytest.raises(DispatchError, match="output exists"):
+        start(dispatch.home, request, codex_thread=SESSION)
+    assert git(repo, "worktree", "list", "--porcelain") == before
+    report.unlink()
+    (temp / "extra.md").touch()
+    brief.write_text("Read `.legion/temp/extra.md`.", encoding="utf-8")
+    with pytest.raises(DispatchError, match=r"The member cannot see \.legion/temp/extra\.md"):
+        start(dispatch.home, request, codex_thread=SESSION)
+    assert git(repo, "worktree", "list", "--porcelain") == before
+    brief.write_text(BRIEF_TEXT, encoding="utf-8")
+    receipt = start(dispatch.home, request, codex_thread=SESSION)
+    worktrees = git(repo, "worktree", "list", "--porcelain")
+    (checkout,) = temp.glob("review-*")
+    assert f"HEAD {old_commit}\ndetached" in worktrees
+    assert git(checkout, "rev-parse", "HEAD") == old_commit
+    assert start(dispatch.home, request, codex_thread=SESSION).skip
+    assert git(repo, "worktree", "list", "--porcelain") == worktrees
+    assert dispatch.wait(receipt.id).returncode == 0
+    scratch = checkout / ".legion/temp/keep.txt"
+    if changed:
+        scratch.parent.mkdir(parents=True)
+        scratch.write_text("keep", encoding="utf-8")
+    closed = close_run(dispatch.home, receipt.id, codex_thread=SESSION)
+    assert closed.startswith("closed: dispatch automatic")
+    if changed:
+        assert str(checkout) in closed
+        assert scratch.read_text(encoding="utf-8") == "keep"
+    else:
+        assert not checkout.exists()
+        assert git(repo, "worktree", "list", "--porcelain") == before
+        git(repo, "worktree", "add", "--quiet", "--detach", str(checkout), old_commit)
+        assert close_run(dispatch.home, receipt.id, codex_thread=SESSION).startswith("skip: dispatch automatic")
+        assert checkout.is_dir()
+    assert report.read_text(encoding="utf-8") == "member report"
+    assert brief.read_text(encoding="utf-8") == BRIEF_TEXT
+
+
+@pytest.mark.parametrize(("commit", "reason"), [("filtered", "without Git filters"), ("missing-review", "commit .* not found")])
+def test_fresh_review_refuses_invalid_snapshot_without_leaving_a_checkout(dispatch: DispatchBench, commit: str, reason: str) -> None:
+    repo = dispatch.repo
+    (repo / ".gitattributes").write_text("*.txt filter=lfs\n", encoding="utf-8")
+    (repo / "fixture.txt").touch()
+    git(repo, "add", ".gitattributes", "fixture.txt")
+    git(repo, "commit", "-qm", "filtered snapshot")
+    # Only the pinned tree has filters. The repository's current files and index are clean.
+    filtered = git(repo, "rev-parse", "HEAD")
+    git(repo, "rm", "--quiet", ".gitattributes")
+    git(repo, "commit", "-qm", "unfiltered snapshot")
+    temp = repo / ".legion/temp"
+    temp.mkdir(parents=True, exist_ok=True)
+    brief = temp / "review.md"
+    brief.write_text(BRIEF_TEXT, encoding="utf-8")
+    inputs = dispatch.arguments("automatic", mode="review", commit=filtered if commit == "filtered" else commit, brief=str(brief), report=str(temp / "result.md"))
+    del inputs["worktree"]
+    before = git(repo, "worktree", "list", "--porcelain")
+    with pytest.raises(DispatchError, match=reason):
+        start(dispatch.home, Request.model_validate(inputs), codex_thread=SESSION)
+    assert git(repo, "worktree", "list", "--porcelain") == before
+    assert not list(temp.glob("review-*"))
+    assert not git(repo, "status", "--porcelain")
 
 
 def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench) -> None:
@@ -1636,6 +1763,38 @@ def test_a_private_checkout_keeps_the_target_author_when_git_needs_a_configured_
     dispatch.start("first")
     assert dispatch.wait("first").returncode == 0
     assert git(dispatch.worktree, "log", "-1", "--format=%an <%ae>") == "Project Author <project@example.invalid>"
+
+
+@pytest.mark.parametrize(
+    ("variant", "kept"),
+    [
+        ([], {"side": "member result"}),
+        (["drop-result"], {"side": "member result"}),
+        (["tag-side"], {"side": "member result"}),
+        (["two-branches"], {"side": "member result", "other": "other result"}),
+        (["also-result"], {"side": "member result"}),
+    ],
+)
+def test_commits_on_other_branches_come_back_as_kept_refs(dispatch: DispatchBench, variant: list[str], kept: dict[str, str]) -> None:
+    member_triggers(dispatch, "commit", "side-branch", *variant)
+    admitted = head(dispatch)
+    dispatch.start("first")
+    waited = dispatch.wait("first")
+    assert waited.returncode == 0, waited.stdout
+    # The result branch is applied as usual; the run settled and its copy is gone.
+    if "also-result" in variant:
+        assert git(dispatch.worktree, "log", "-1", "--format=%s %P") == f"result first {admitted}"
+    else:
+        assert head(dispatch) == admitted
+    assert not dispatch.private.exists()
+    log = Path(next(line for line in waited.stdout.splitlines() if line.startswith("log: ")).removeprefix("log: ")).read_text(encoding="utf-8")
+    for name, subject in kept.items():
+        ref = f"refs/legion/kept/first/{name}"
+        tip = git(dispatch.worktree, "rev-parse", "--verify", ref)
+        assert git(dispatch.worktree, "log", "-1", "--format=%s", tip) == subject
+        assert f"kept: {ref} {tip}" in log
+    assert git(dispatch.worktree, "for-each-ref", "--format=%(refname)", "refs/legion/kept/") == "\n".join(sorted(f"refs/legion/kept/first/{name}" for name in kept))
+    assert not git(dispatch.worktree, "tag", "--list", "side")
 
 
 @pytest.mark.parametrize("dispatch", ["sha1", "sha256"], indirect=True)

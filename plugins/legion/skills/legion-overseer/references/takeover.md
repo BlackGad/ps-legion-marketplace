@@ -14,6 +14,8 @@ Use the pack for owner notes, Guardian profile, repository workflow and the know
 
 The brief supplies settings state, routing accounts, local account limits, project, scripts index, handoff, strategy summary, dispatches and the pending inbox flag. Read the full handoff at its path if its preview is marked `truncated`. Do the same for any other needed file. For a collection marked `partial`, run its full read command from the brief's repository.
 
+At the first takeover of a repository, ask the owner once whether any code must stay unchanged, and save the answer as a repository choice (`remember` with the `repo` scope; the `team` scope when the team shares it). Every brief carries that list.
+
 Read only the follow-ups the takeover needs:
 
 - When `inbox_pending` is true, use the [inbox read](inbox.md) to collect the messages.
@@ -21,7 +23,7 @@ Read only the follow-ups the takeover needs:
 - Open the relevant history, spec and plan when present. Use the [strategy reads](read-tools.md) for IDs, order and detail when the brief's summary is insufficient. Follow [roadmap.md](roadmap.md#report-status) for the work position and [communication.md](communication.md) to verify a channel before sending.
 - Read `limits` for one line per local account. Watch `low` windows and prefer accounts with `expiring unused` quota when the owner's routing allows it. [Account warning guidance](read-tools.md#overseer-account-warnings)
 
-Only the lease holder edits the handoff. Use the [handoff template](./handoff-template.md), keeping branch and base together. Keep the handoff short and archive finished milestone details in `state/history/`. Ad hoc work records only what must survive the session, such as a running legion task, its review, or a blocked next action.
+Only the lease holder edits the handoff. Append to it by section; keep earlier sections and evidence, and never rewrite it with a regex replacement. Use the [handoff template](./handoff-template.md), keeping branch and base together. Keep the handoff short and archive finished milestone details in `state/history/`. Ad hoc work records only what must survive the session, such as a running legion task, its review, or a blocked next action.
 
 Commit handoff, history detail and item notes in the Git repository that owns `.legion/state`. Private uses `git -C <repo>/.legion` with paths such as `state/handoff.md`. Shared uses `git -C <repo>` with `.legion/state/...` paths. Keep code commits in the outer repo. Stage only the intended files. The strategy tools commit structured changes themselves.
 

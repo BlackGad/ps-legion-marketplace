@@ -478,13 +478,21 @@ def inbox_send(home: Optional[Path], target: Path, sender: Optional[str], text: 
     _inbox.send(target, sender, text, home)
 
 
-@inbox.command("read", help="Read this repository's inbox")
+@inbox.command("read", help="Read the leased repository's inbox, or the one named by --repo")
 @click.option("--repo", type=click.Path(path_type=Path), default=None)
-@click.pass_obj
-def inbox_read(home: Optional[Path], repo: Optional[Path]) -> None:
+@click.pass_context
+def inbox_read(context: click.Context, repo: Optional[Path]) -> None:
     from legion.services.channels import _inbox
+    from legion.services.repository import _lease
 
-    _inbox.read(repo or Path.cwd(), home)
+    if repo is not None:
+        _inbox.read(repo, context.obj)
+        return
+    try:
+        _inbox.read_leased(context.meta["session_home"])
+    except _lease.LeaseError as error:
+        click.echo(f"inbox: {error}", err=True)
+        context.exit(1)
 
 
 @main.group(help="Manage the Telegram bot, send messages or bridge them into the inbox")

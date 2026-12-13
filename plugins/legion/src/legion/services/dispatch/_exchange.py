@@ -101,6 +101,7 @@ class Launch(TypedDict):
     ref: str | None
     fingerprint: list[str | None]
     attachment_directory: NotRequired[str]
+    review_git_dir: NotRequired[str]
 
 
 def local_run_base(home: Path) -> Path:
@@ -165,7 +166,8 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Ite
         raise DispatchError(_home.link_refusal(root))
     target = _target_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
     brief = Path(request["brief"])
-    if not _home.owner_path_safe(brief, target.worktree):
+    file_root = Path(request["repo"]) if "review_git_dir" in launch else target.worktree
+    if not _home.owner_path_safe(brief, file_root):
         raise DispatchError(_home.link_refusal(brief))
     with tempfile.TemporaryDirectory(dir=root, prefix="input-") as scratch:
         directory = Path(scratch)
@@ -402,7 +404,7 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
     raise DispatchError(f"{destination} already exists with other content; move it aside{retry}.")
 
 
-def import_checked(target: _target_git.Target, bundle: Path, *, stop_requested: Callable[[], bool] | None = None) -> str | None:
+def import_checked(target: _target_git.Target, bundle: Path, *, stop_requested: Callable[[], bool] | None = None, keep_as: str | None = None) -> str | None:
     # The bundle is a regular file in the private directory from read_result.
     if target.ref is None:
         raise DispatchError("reviews do not accept Git results")
@@ -414,7 +416,7 @@ def import_checked(target: _target_git.Target, bundle: Path, *, stop_requested: 
             shutil.copyfile(bundle, staged)
         except OSError:
             raise DispatchError("result needs a bounded regular Git bundle") from None
-        return _target_git.import_result(target, exchange, stop_requested=stop_requested)
+        return _target_git.import_result(target, exchange, stop_requested=stop_requested, keep_as=keep_as)
 
 
 @dataclass(frozen=True)
@@ -508,12 +510,13 @@ def settle(
             with read_result(directory, archive, require_manifest=True) as result:
                 outcome = _read_outcome(result)
                 worktree = Path(request["worktree"])
-                result.publish_outputs(worktree, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
+                file_root = Path(request["repo"]) if "review_git_dir" in launch else worktree
+                result.publish_outputs(file_root, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
                 stopped = row["state"] == "stopped" or stop_requested()
                 bundle = result.folder / RESULT_BUNDLE
                 if row["mode"] == "build" and bundle.is_file():
                     if outcome.succeeded and not stopped:
-                        tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested)
+                        tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested, keep_as=id)
                         stopped = tip is None
                     if stopped or not outcome.succeeded:
                         publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=worktree, id=id)
