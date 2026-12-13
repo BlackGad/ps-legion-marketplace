@@ -96,6 +96,14 @@ def commit_paths(target: Target) -> set[Path]:
     return {Path(name) for name in entries.split("\0") if name}
 
 
+def populate_review_checkout(worktree: Path, commit: str) -> None:
+    # Check the pinned index before materializing files so checkout cannot run an external filter.
+    failure = "Git could not populate the detached review checkout"
+    _checked(worktree, "read-tree", "--reset", commit, failure=failure)
+    _check_files(worktree)
+    _checked(worktree, "checkout-index", "--all", failure=failure)
+
+
 def capture(worktree: Path, *, review_commit: str | None = None, check_inputs: Callable[[Target], None] | None = None) -> Target:
     # Admission calls this while holding its repository guard, after the linked-worktree check.
     worktree = _home.resolve_directory(worktree)

@@ -21,12 +21,13 @@ from typing import (
     Annotated,
     Literal,
     NotRequired,
+    Self,
     TypedDict,
 )
 from uuid import uuid4
 
 from filelock import FileLock, Timeout
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from legion.core import (
     _exchange_archive,
@@ -93,7 +94,7 @@ class Request(BaseModel):
     brief: Path
     report: Path
     repo: Path
-    worktree: Path
+    worktree: Path | None = None
     intent: Intent
     model: str | None = None
     commit: str | None = None
@@ -101,6 +102,22 @@ class Request(BaseModel):
     expected_minutes: ExpectedMinutes | None = None
     task: TaskTitle | None = None
     attachments: list[Path] = Field(default=[], description="Absolute host paths of files to supply in the member's inbox.")
+
+    @model_validator(mode="after")
+    def check_worktree_requirement(self) -> Self:
+        if self.worktree is None:
+            if self.mode == "build":
+                raise ValueError("build dispatches require worktree")
+            if self.resume is not None:
+                raise ValueError("resuming a review requires worktree")
+            if not self.commit:
+                raise ValueError("review dispatches require commit")
+        return self
+
+    @property
+    def _checkout(self) -> Path:
+        # Automatic reviews prepare the plan against the repository before creating the checkout.
+        return self.worktree or self.repo
 
 
 class _AttentionPayload(TypedDict):
@@ -193,13 +210,13 @@ def member_environment(brief: Path, inbox: Path | None = None) -> dict[str, str]
 
 
 def _normalize(request: Request) -> Request:
-    lexical_root = _home.full_path(request.worktree)
-    worktree = _home.resolve_directory(lexical_root)
-    paths = {"repo": _home.resolve_directory(request.repo), "worktree": worktree}
+    lexical_root = _home.full_path(request._checkout)
+    root = _home.resolve_directory(lexical_root)
+    paths = {"repo": _home.resolve_directory(request.repo), "worktree": root if request.worktree is not None else None}
     for name, path in (("brief", request.brief), ("report", request.report)):
         absolute = _home.full_path(path)
-        # Resolve the worktree alias while keeping every component beneath it for the link check.
-        paths[name] = worktree / absolute.relative_to(lexical_root) if _home.is_under(absolute, lexical_root) else absolute
+        # Resolve the root alias while keeping every component beneath it for the link check.
+        paths[name] = root / absolute.relative_to(lexical_root) if _home.is_under(absolute, lexical_root) else absolute
     return request.model_copy(update=paths)
 
 
@@ -219,7 +236,7 @@ def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout
             [sys.executable, "-I", "-X", "utf8", str(script)],
             input=json.dumps(payload).encode("ascii"),
             capture_output=True,
-            cwd=request.worktree,
+            cwd=request._checkout,
             env=environment,
             timeout=10,
             creationflags=hidden_creation_flags(),
@@ -271,26 +288,27 @@ def _git_dirs(worktree: Path) -> tuple[Path, Path, Path]:
     return top, common, git_dir
 
 
-def review_unchanged(worktree: Path, commit: str) -> bool:
+def review_unchanged(worktree: Path, commit: str, *, include_ignored: bool = False) -> bool:
     if _git(worktree, "symbolic-ref", "-q", "HEAD").returncode != 1:
         return False
     head = _git(worktree, "rev-parse", "HEAD")
-    status = _git(worktree, "status", "--porcelain", "--untracked-files=all")
+    status = _git(worktree, "status", "--porcelain", "--untracked-files=all", *(("--ignored",) if include_ignored else ()))
     return head.returncode == 0 and head.stdout.strip() == commit and status.returncode == 0 and not status.stdout
 
 
 def _check_worktree_identity(request: Request) -> None:
-    top, common, git_dir = _git_dirs(request.worktree)
-    if not _home.same_path(top, request.worktree):
-        raise _RefusalError(f"{request.worktree} is not the Git worktree root")
+    worktree = request._checkout
+    top, common, git_dir = _git_dirs(worktree)
+    if not _home.same_path(top, worktree):
+        raise _RefusalError(f"{worktree} is not the Git worktree root")
     _, repo_common, _ = _git_dirs(request.repo)
     if not _home.same_path(common, repo_common):
-        raise _RefusalError(f"{request.worktree} is not a worktree of {request.repo}")
+        raise _RefusalError(f"{worktree} is not a worktree of {request.repo}")
     if request.mode == "build" and _home.same_path(git_dir, common):
         raise _RefusalError("builds run in a linked worktree; create one with git worktree add")
 
 
-def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) -> str | None:
+def _check_worktree(home: Path, request: Request, key: str, *, contained: bool, pinned_commit: str | None) -> str | None:
     _check_worktree_identity(request)
     _journal.reconcile(home, recover_contained=contained)
     if conflict := _journal.worktree_conflict(home, key):
@@ -302,15 +320,69 @@ def _check_worktree(home: Path, request: Request, key: str, *, contained: bool) 
         return None
     if not request.commit:
         raise _RefusalError("review dispatches require commit")
-    resolved = _git(request.worktree, "rev-parse", "--verify", "--end-of-options", f"{request.commit}^{{commit}}")
-    commit = resolved.stdout.strip()
-    if resolved.returncode or not review_unchanged(request.worktree, commit):
+    commit = pinned_commit or _resolve_review_commit(request._checkout, request.commit)
+    if not review_unchanged(request._checkout, commit):
         raise _RefusalError("reviews need a clean, detached worktree at the requested commit")
     return commit
 
 
-def _outputs(home: Path, request: Request, plan: _Plan, layout: RunLayout, destination: Placement) -> tuple[Path, Path, Path, Path, dict[str, str]]:
-    temp = request.worktree / ".legion" / "temp"
+def _resolve_review_commit(root: Path, revision: str) -> str:
+    resolved = _git(root, "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}")
+    if resolved.returncode:
+        raise _RefusalError("reviews need a clean, detached worktree at the requested commit")
+    return resolved.stdout.strip()
+
+
+def _remove_review_checkout(repo: Path, worktree: Path, commit: str, git_dir: str) -> str:
+    with suppress(DispatchError, OSError, ValueError):
+        temp = repo / ".legion" / "temp"
+        if _home.same_path(worktree.parent, temp) and _home.owner_path_safe(worktree / ".git", repo):
+            if not worktree.exists():
+                return ""
+            top, common, actual = _git_dirs(worktree)
+            _, repo_common, _ = _git_dirs(repo)
+            if (
+                _home.same_path(top, worktree)
+                and _home.same_path(common, repo_common)
+                and _home.same_path(actual.parent, common / "worktrees")
+                and _home.same_path(actual, Path(git_dir))
+                and review_unchanged(worktree, commit, include_ignored=True)
+                and _git(repo, "worktree", "remove", "--", str(worktree)).returncode == 0
+            ):
+                return ""
+    return f"Review checkout kept for inspection: {worktree}"
+
+
+@contextmanager
+def _prepare_review(request: Request, worktree: Path | None) -> Iterator[tuple[Request, str | None, str | None]]:
+    if worktree is None:
+        yield request, None, None
+        return
+    repo = request.repo
+    if not _home.owner_path_safe(worktree, repo):
+        raise _RefusalError(_home.link_refusal(worktree))
+    if worktree.exists():
+        raise _RefusalError(f"review checkout path already exists: {worktree}")
+    assert request.commit
+    commit = _resolve_review_commit(repo, request.commit)
+    worktree.parent.mkdir(parents=True, exist_ok=True)
+    git_dir = None
+    try:
+        if _git(repo, "worktree", "add", "--detach", "--no-checkout", "--", str(worktree), commit).returncode:
+            raise _RefusalError("Git could not create the detached review checkout")
+        _, _, directory = _git_dirs(worktree)
+        git_dir = str(directory)
+        _target_git.populate_review_checkout(worktree, commit)
+        yield request.model_copy(update={"worktree": worktree}), commit, git_dir
+    except Exception as error:
+        warning = f"Inspect the review checkout path: {worktree}" if git_dir is None else _remove_review_checkout(repo, worktree, commit, git_dir)
+        if warning:
+            raise _RefusalError(f"{error}. {warning}") from None
+        raise
+
+
+def _outputs(home: Path, request: Request, plan: _Plan, layout: RunLayout, destination: Placement, root: Path) -> tuple[Path, Path, Path, Path, dict[str, str]]:
+    temp = root / ".legion" / "temp"
     report = request.report
     stdout, log, last = (report.with_name(report.name + suffix) for suffix in (".stdout.md", ".log", ".last.md"))
     member_report = str(layout.report)
@@ -326,7 +398,7 @@ def _outputs(home: Path, request: Request, plan: _Plan, layout: RunLayout, desti
     for path in dict.fromkeys((request.brief, *outputs)):
         if not _home.is_under(path, temp):
             raise _RefusalError(f"{path} must be inside {temp}")
-        if not _home.owner_path_safe(path, request.worktree):
+        if not _home.owner_path_safe(path, root):
             raise _RefusalError(_home.link_refusal(path))
     if not request.brief.is_file():
         raise _RefusalError(f"brief is not a file: {request.brief}")
@@ -361,6 +433,8 @@ def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
         raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     previous["commit"] = launch.get("requested_commit", launch.get("commit"))
     previous["resume"] = launch.get("resume")
+    if "review_git_dir" in launch:
+        previous["worktree"] = None
     for key, value in request.model_dump(exclude={"id", "attachments"}).items():
         stored = previous.get(key)
         if isinstance(value, Path) and isinstance(stored, str) and _home.same_path(value, Path(stored)):
@@ -381,7 +455,7 @@ def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
     )
 
 
-def _spawn(home: Path, request: Request, *, stdout: Path | None, log: Path) -> int | None:
+def _spawn(home: Path, request: Request, *, stdout: Path | None, log: Path, cwd: Path) -> int | None:
     created: list[tuple[Path, os.stat_result]] = []
     opening: Path | None = None
     try:
@@ -393,7 +467,7 @@ def _spawn(home: Path, request: Request, *, stdout: Path | None, log: Path) -> i
         opening = None
         runner = spawn_detached(
             [sys.executable, "-I", "-m", "legion.cli", "--home", str(home), "_dispatch-run", request.id],
-            cwd=request.worktree,
+            cwd=cwd,
             stdin=None,
             stdout=stdout,
             stderr=log,
@@ -437,6 +511,7 @@ def _check_resume(home: Path, request: Request, session: str | None, worker: Res
         prior is None
         or not session
         or not valid_session_id(session)
+        or "review_git_dir" in previous
         or prior["session_id"] != session
         or prior["worktree_key"] != os.path.normcase(str(request.worktree))
         or not matches_launch_account(previous, worker, bound_account)
@@ -471,13 +546,17 @@ def _reserve_and_spawn(
     remote: _RemoteRun | None,
     bound_account: list[str | None],
     snapshot: _attachments.Snapshot,
+    pinned_commit: str | None,
+    review_git_dir: str | None,
 ) -> Receipt:
-    key = os.path.normcase(str(request.worktree))
-    commit = _check_worktree(home, request, key, contained=container is not None)
+    worktree = request._checkout
+    root = request.repo if review_git_dir is not None else worktree
+    key = os.path.normcase(str(worktree))
+    commit = _check_worktree(home, request, key, contained=container is not None, pinned_commit=pinned_commit)
     destination = worker.kind
     folder = None
     if container is not None:
-        folder = guest_account(home, agent, request.repo, request.worktree)
+        folder = guest_account(home, agent, request.repo, worktree)
     elif remote is None:
         folder = _account_folder(home, agent)
         if busy := _journal.account_dispatch(home, agent.id, folder, contained_only=True):
@@ -489,8 +568,8 @@ def _reserve_and_spawn(
         if directory.exists():
             raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
     _check_resume(home, request, session, worker, bound_account, remote)
-    report, stdout, log, fallback, streams = _outputs(home, request, plan, layout, destination)
-    captured = _target_git.capture(request.worktree, review_commit=commit, check_inputs=partial(_check_brief, request))
+    report, stdout, log, fallback, streams = _outputs(home, request, plan, layout, destination, root)
+    captured = _target_git.capture(worktree, review_commit=commit, check_inputs=partial(_check_brief, request))
     commit = captured.commit
     launch = {
         "args": plan.args,
@@ -526,18 +605,20 @@ def _reserve_and_spawn(
         launch.update(identity=remote.identity, root=remote.root, os=remote.system)
     if request.commit != commit:
         launch["requested_commit"] = request.commit
+    if review_git_dir is not None:
+        launch["review_git_dir"] = review_git_dir
     launch.update(snapshot.metadata)
     # Bind the final decision and reservation against concurrent settings writes.
     with _settings_io.writer(home):
         if account_and_worker(home, request.account) != (agent, worker) or fingerprint(home, agent, worker) != bound_account:
             raise _RefusalError("the account changed during admission; dispatch again")
-        if container is not None and (folder is None or not _home.same_path(guest_account(home, agent, request.repo, request.worktree), folder)):
+        if container is not None and (folder is None or not _home.same_path(guest_account(home, agent, request.repo, worktree), folder)):
             raise _RefusalError("the account folder changed during admission; dispatch again")
         _journal.reserve(
             home,
             request.id,
             repo=str(request.repo),
-            worktree=str(request.worktree),
+            worktree=str(worktree),
             worktree_key=key,
             brief=str(request.brief),
             task=request.task,
@@ -547,7 +628,7 @@ def _reserve_and_spawn(
             log=str(log),
             fallback=str(fallback),
             streams=streams,
-            temp=str(request.worktree / ".legion" / "temp"),
+            temp=str(root / ".legion" / "temp"),
             account=request.account,
             tool=agent.tool,
             model=request.model,
@@ -558,7 +639,7 @@ def _reserve_and_spawn(
             launch=launch,
         )
         snapshot.reserved = True
-    pid = _spawn(home, request, stdout=None if str(stdout) in streams else stdout, log=log)
+    pid = _spawn(home, request, stdout=None if str(stdout) in streams else stdout, log=log, cwd=root)
     return Receipt(
         id=request.id,
         state="starting",
@@ -602,13 +683,18 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None, progress: C
     if row is None:
         raise DispatchError(f"unknown dispatch {id}")
     request = json.loads(row["request"])
+    launch = json.loads(row["launch"])
     repo = _home.resolve_directory(Path(request["repo"]))
     with _lease.guard(repo):
         _require_lease(repo, codex_thread, "dispatch_close")
         result = _journal.close_dispatch(home, id)
+        if (git_dir := launch.get("review_git_dir")) and result.startswith("closed:"):
+            # Settle ownership once. A repeated close must not remove a later checkout at this path.
+            warning = _remove_review_checkout(repo, Path(request["worktree"]), launch["commit"], git_dir)
+            if warning:
+                result += f"\n{warning}"
 
     account = request["account"]
-    launch = json.loads(row["launch"])
     # Closing is final even if the account was removed or its quota is unavailable.
     with suppress(OSError, ValueError, RuntimeError, _settings_io.SettingsError):
         home = _home.resolve_directory(home)
@@ -623,7 +709,7 @@ def close_dispatch(home: Path, id: str, *, codex_thread: str | None, progress: C
 
 
 def _preflight_contained(home: Path, request: Request, agent: Agent, selector: str, previous: Mapping[str, object] | None) -> _contained.Container:
-    guest_account(home, agent, request.repo, request.worktree)
+    guest_account(home, agent, request.repo, request._checkout)
     name = container_name(selector)
 
     def open_engine(record: container_environments.LockRecord | None) -> BaseEngine:
@@ -640,7 +726,7 @@ def _preflight_contained(home: Path, request: Request, agent: Agent, selector: s
             raise _RefusalError(f"cannot resume {request.resume}; the Contained placement changed")
         return engine
 
-    return _contained.preflight(home=home, tool=agent.tool, name=name, repo=request.repo, worktree=request.worktree, open_engine=open_engine)
+    return _contained.preflight(home=home, tool=agent.tool, name=name, repo=request.repo, worktree=request._checkout, open_engine=open_engine)
 
 
 def _worker_changed(worker: str) -> _RefusalError:
@@ -715,7 +801,8 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
         _security.project_settings(request.repo)
         if row := _journal.get(home, request.id):
             return request, _repeat(home, request, row)
-        token = _exchange.run_token(os.path.normcase(str(request.worktree)))
+        review_tree = request.repo / ".legion" / "temp" / f"review-{uuid4().hex}" if request.worktree is None else None
+        token = _exchange.run_token(os.path.normcase(str(review_tree or request._checkout)))
         layout: RunLayout | None = None
         remote = None
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
@@ -753,7 +840,7 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                     _require_active_dispatch(home, request.repo, codex_thread)
                     selector = previous["worker"] if previous is not None else worker.selector
                     container = _preflight_contained(home, request, agent, selector, previous)
-                snapshot = staged.enter_context(_attachments.stage(home, request.repo, request.worktree, request.attachments, progress=copy_progress))
+                snapshot = staged.enter_context(_attachments.stage(home, request.repo, request._checkout, request.attachments, progress=copy_progress))
             except (
                 DispatchError,
                 _attachments.AttachmentError,
@@ -781,14 +868,15 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                 assert snapshot is not None
                 assert layout is not None
                 _require_repository(request.repo)
-                with _lease.guard(request.repo):
+                with _lease.guard(request.repo), ExitStack() as preparing:
                     _require_active_dispatch(home, request.repo, codex_thread)
                     if worker.kind == "local":
                         target(agent, get_tool(agent.tool), home, worker=worker)
                     launch = read_guardian_launch(home, launch_id)
+                    prepared, commit, git_dir = preparing.enter_context(_prepare_review(request, review_tree))
                     return request, _reserve_and_spawn(
                         home,
-                        request,
+                        prepared,
                         agent,
                         worker,
                         plan,
@@ -800,6 +888,8 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                         remote,
                         bound_account,
                         snapshot,
+                        commit,
+                        git_dir,
                     )
     except (
         _RefusalError,

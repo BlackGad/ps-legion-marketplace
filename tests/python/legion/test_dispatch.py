@@ -1305,6 +1305,58 @@ def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: Disp
     result = dispatch.wait("second")
     assert result.returncode == 0
     assert "checkout: unchanged" in result.stdout
+    assert not dispatch.close_dispatch("second")["isError"]
+    assert dispatch.worktree.is_dir()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_fresh_review_owns_its_checkout(dispatch: DispatchBench, changed: bool) -> None:
+    repo = dispatch.repo
+    old_commit = git(repo, "rev-parse", "HEAD")
+    git(repo, "commit", "--allow-empty", "-qm", "newer")
+    temp = repo / ".legion/temp"
+    temp.mkdir(parents=True, exist_ok=True)
+    brief = temp / "review.md"
+    brief.write_text(BRIEF_TEXT, encoding="utf-8")
+    report = temp / "result.md"
+    (dispatch.temp / "report").touch()
+    inputs = dispatch.arguments("automatic", mode="review", commit=old_commit[:12], brief=str(brief), report=str(report))
+    del inputs["worktree"]
+    request = Request.model_validate(inputs)
+    before = git(repo, "worktree", "list", "--porcelain")
+    with pytest.raises(DispatchError, match="must be inside"):
+        start(dispatch.home, request.model_copy(update={"report": dispatch.temp / "outside.md"}), codex_thread=SESSION)
+    assert git(repo, "worktree", "list", "--porcelain") == before
+    report.touch()
+    with pytest.raises(DispatchError, match="output exists"):
+        start(dispatch.home, request, codex_thread=SESSION)
+    assert git(repo, "worktree", "list", "--porcelain") == before
+    report.unlink()
+    receipt = start(dispatch.home, request, codex_thread=SESSION)
+    worktrees = git(repo, "worktree", "list", "--porcelain")
+    (checkout,) = temp.glob("review-*")
+    assert f"HEAD {old_commit}\ndetached" in worktrees
+    assert git(checkout, "rev-parse", "HEAD") == old_commit
+    assert start(dispatch.home, request, codex_thread=SESSION).skip
+    assert git(repo, "worktree", "list", "--porcelain") == worktrees
+    assert dispatch.wait(receipt.id).returncode == 0
+    scratch = checkout / ".legion/temp/keep.txt"
+    if changed:
+        scratch.parent.mkdir(parents=True)
+        scratch.write_text("keep", encoding="utf-8")
+    closed = close_run(dispatch.home, receipt.id, codex_thread=SESSION)
+    assert closed.startswith("closed: dispatch automatic")
+    if changed:
+        assert str(checkout) in closed
+        assert scratch.read_text(encoding="utf-8") == "keep"
+    else:
+        assert not checkout.exists()
+        assert git(repo, "worktree", "list", "--porcelain") == before
+        git(repo, "worktree", "add", "--quiet", "--detach", str(checkout), old_commit)
+        assert close_run(dispatch.home, receipt.id, codex_thread=SESSION).startswith("skip: dispatch automatic")
+        assert checkout.is_dir()
+    assert report.read_text(encoding="utf-8") == "member report"
+    assert brief.read_text(encoding="utf-8") == BRIEF_TEXT
 
 
 def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench) -> None:
