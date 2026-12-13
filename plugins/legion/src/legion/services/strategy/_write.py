@@ -417,8 +417,10 @@ def _finished_milestone(state: Path, goal: str, name: str) -> None:
 def _finished_tasks(milestone: Place) -> None:
     tasks = Place(milestone.state, "task", milestone.goal, milestone.id)
     _no_links(milestone.state, tasks.collection)
-    if not tasks.collection.is_dir():
+    if not tasks.collection.exists():
         return
+    if not tasks.collection.is_dir():
+        raise StrategyError(f"milestone {milestone.id}: tasks is not a folder")
     for path in sorted(tasks.collection.glob("*.json")):
         if path.name == "order.json":
             continue
@@ -437,6 +439,8 @@ def _check_finished_children(place: Place) -> None:
     elif place.kind == "goal":
         milestones = Place(place.state, "milestone", place.id)
         _no_links(place.state, milestones.collection)
+        if milestones.collection.exists() and not milestones.collection.is_dir():
+            raise StrategyError(f"goal {place.id}: milestones is not a folder")
         if milestones.collection.is_dir():
             for child in sorted(milestones.collection.iterdir()):
                 if child.is_dir():

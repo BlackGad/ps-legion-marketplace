@@ -1,5 +1,6 @@
 import json
 import re
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -1050,22 +1051,22 @@ def test_planned_move_to_done_still_checks_the_revision(plain: Path) -> None:
     refuse(plain, "goals_write", "changed since you read it", action="move", item={**move_item(task, "done"), "revision": 9, "goalId": GOAL, "milestoneId": REVIEW}, target={"kind": "task"})
 
 
-def planned_goal_with_milestone(plain: Path, status: str) -> dict[str, Any]:
+def planned_goal_with_milestone(plain: Path) -> dict[str, Any]:
     state = plain / ".legion/state/goals" / NEW_GOAL
     write_json(state / "goal.json", item(NEW_GOAL, "Moves", "planned"))
-    write_json(state / "milestones" / NEW_MILESTONE / "milestone.json", item(NEW_MILESTONE, "Open", status, goalId=NEW_GOAL))
+    write_json(state / "milestones" / NEW_MILESTONE / "milestone.json", item(NEW_MILESTONE, "Open", "done", goalId=NEW_GOAL))
     return {"action": "move", "item": move_item(item(NEW_GOAL, "Moves", "planned"), "done"), "target": {"kind": "goal"}}
 
 
 def test_planned_goal_checks_tasks_under_finished_milestones(plain: Path) -> None:
-    arguments = planned_goal_with_milestone(plain, "done")
+    arguments = planned_goal_with_milestone(plain)
     tasks = plain / ".legion/state/goals" / NEW_GOAL / "milestones" / NEW_MILESTONE / "tasks"
     write_json(tasks / "1.json", item("1", "Open", "planned", goalId=NEW_GOAL, milestoneId=NEW_MILESTONE))
     refuse(plain, "goals_write", "is unfinished; finish or drop it first", **arguments)
 
 
 def test_planned_goal_refuses_a_milestone_folder_without_its_record(plain: Path) -> None:
-    arguments = planned_goal_with_milestone(plain, "done")
+    arguments = planned_goal_with_milestone(plain)
     (plain / ".legion/state/goals" / NEW_GOAL / "milestones" / NEW_MILESTONE / "milestone.json").unlink()
     write_json(plain / ".legion/state/goals" / NEW_GOAL / "milestones" / NEW_MILESTONE / "tasks/1.json", item("1", "Open", "planned", goalId=NEW_GOAL, milestoneId=NEW_MILESTONE))
     refuse(plain, "goals_write", "has no milestone.json", **arguments)
@@ -1092,3 +1093,18 @@ def test_planned_milestone_finishes_with_its_own_goal_as_target(plain: Path) -> 
     write_json(milestone_path, item(NEW_MILESTONE, "Empty", "planned", goalId=NEW_GOAL))
     outcome = act(plain, "goals_write", action="move", item=move_item(item(NEW_MILESTONE, "Empty", "planned"), "done"), target={"kind": "milestone", "goalId": NEW_GOAL})
     assert data(outcome)["item"]["status"] == "done"
+
+
+def test_planned_milestone_refuses_a_file_where_tasks_belong(plain: Path) -> None:
+    path = f"goals/{GOAL}/milestones/{DOCS}"
+    write_json(plain / ".legion/state" / path / "milestone.json", {**stored(plain, f"{path}/milestone.json"), "status": "planned"})
+    shutil.rmtree(plain / ".legion/state" / path / "tasks")
+    (plain / ".legion/state" / path / "tasks").write_text("not a folder", encoding="utf-8")
+    milestone = stored(plain, f"{path}/milestone.json")
+    refuse(plain, "goals_write", "tasks is not a folder", action="move", item=move_item(milestone, "done"), target={"kind": "milestone"})
+
+
+def test_planned_goal_refuses_a_file_where_milestones_belong(plain: Path) -> None:
+    write_json(plain / ".legion/state/goals" / NEW_GOAL / "goal.json", item(NEW_GOAL, "Moves", "planned"))
+    (plain / ".legion/state/goals" / NEW_GOAL / "milestones").write_text("not a folder", encoding="utf-8")
+    refuse(plain, "goals_write", "milestones is not a folder", action="move", item=move_item(item(NEW_GOAL, "Moves", "planned"), "done"), target={"kind": "goal"})
