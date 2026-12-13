@@ -1893,13 +1893,13 @@ RELAUNCH = "Relaunch open Legion sessions to load the new skills."
 RELAUNCH_UPDATED = "Relaunch open Legion sessions for the updated targets to load the new skills."
 
 
-def update_step(target: str, outcome: str | StepResult | Exception) -> Step:
+def update_step(target: str, outcome: str | StepResult | Exception, *, loads_skills: bool = True) -> Step:
     def run(_say: Callable[[str], None]) -> str | StepResult:
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
 
-    return Step(f"Update {target}", target, Path(target), run)
+    return Step(f"Update {target}", target, Path(target), run, loads_skills=loads_skills)
 
 
 @pytest.mark.parametrize(
@@ -1924,6 +1924,15 @@ def test_update_reminds_to_relaunch_sessions(outcomes: list[str | StepResult | E
     if outcomes[0].__class__ is StepResult:
         assert lines[-3] == "Confirm the replacement succeeded in the log first."
     assert not any(line.startswith("Relaunch") for line in lines if line != reminder)
+
+
+def test_update_that_only_repairs_the_knowledge_hub_does_not_remind() -> None:
+    lines: list[str] = []
+    steps = [update_step("claude", OSError("boom")), update_step("knowledge hub", "ready", loads_skills=False)]
+    results = apply(Plan("update", steps), yes=True, say=lines.append)
+    assert results.exit_code == 1
+    assert lines[-1] == "Update incomplete. Earlier steps may have succeeded. Run legion update again."
+    assert not any(line.startswith("Relaunch") for line in lines)
 
 
 @pytest.mark.parametrize(("dry_run", "answer", "last"), [(True, "", "Preview complete. Nothing changed."), (False, "n\n", "Update declined. Nothing changed.")], ids=["preview", "declined"])

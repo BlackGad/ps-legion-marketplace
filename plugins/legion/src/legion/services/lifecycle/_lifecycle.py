@@ -961,7 +961,7 @@ def _knowledge_steps(
             prepare_hub = not changes.dry_run and (not only_changes or _knowledge_hub.hub_status(home) != "ready")
         if prepare_hub:
             action = partial(_initialize_hub, home, updating)
-            changes.steps.append(Step(f"Prepare the knowledge hub in {folder}", "knowledge hub", folder, action, needs_yes=updating, progress="Preparing the knowledge hub..."))
+            changes.steps.append(Step(f"Prepare the knowledge hub in {folder}", "knowledge hub", folder, action, needs_yes=updating, progress="Preparing the knowledge hub...", loads_skills=False))
 
     by_tool = {entry.id: entry for entry in entries}
     seen: set[tuple[str, str]] = set()

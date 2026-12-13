@@ -26,6 +26,7 @@ class Step:
     needs_yes: bool = True
     stop_on_failure: bool = False
     progress: str | None = None
+    loads_skills: bool = True
 
 
 @dataclass
@@ -138,6 +139,7 @@ def _apply_update(changes: Plan, yes: bool, say: Say, errors: tuple[type[Excepti
         say("Update declined. Nothing changed.")
         return results
     updated = False
+    relaunch = False
     scheduled = None
     for step in changes.steps:
         if step.progress:
@@ -153,13 +155,15 @@ def _apply_update(changes: Plan, yes: bool, say: Say, errors: tuple[type[Excepti
         else:
             if isinstance(outcome, StepResult) and outcome.result == "scheduled":
                 scheduled = outcome.summary
-            updated = updated or outcome not in ("already done", "off", "skipped (no successful plugin copy)")
-    _finish_update(say, results, updated, scheduled)
+            changed = outcome not in ("already done", "off", "skipped (no successful plugin copy)")
+            updated = updated or changed
+            relaunch = relaunch or (changed and step.loads_skills)
+    _finish_update(say, results, updated, relaunch, scheduled)
     return results
 
 
-def _finish_update(say: Say, results: Results, updated: bool, scheduled: str | None) -> None:
-    if updated:
+def _finish_update(say: Say, results: Results, updated: bool, relaunch: bool, scheduled: str | None) -> None:
+    if relaunch:
         if scheduled:
             say("Confirm the replacement succeeded in the log first.")
         targets = "for the updated targets " if results.failures else ""
