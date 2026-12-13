@@ -329,7 +329,7 @@ def _check_worktree(home: Path, request: Request, key: str, *, contained: bool, 
 def _resolve_review_commit(root: Path, revision: str) -> str:
     resolved = _git(root, "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}")
     if resolved.returncode:
-        raise _RefusalError("reviews need a clean, detached worktree at the requested commit")
+        raise _RefusalError(f"review commit {revision!r} not found")
     return resolved.stdout.strip()
 
 
@@ -366,6 +366,7 @@ def _prepare_review(request: Request, worktree: Path | None) -> Iterator[tuple[R
     assert request.commit
     commit = _resolve_review_commit(repo, request.commit)
     worktree.parent.mkdir(parents=True, exist_ok=True)
+    _target_git.check_review_index(repo, commit, worktree.parent)
     git_dir = None
     try:
         if _git(repo, "worktree", "add", "--detach", "--no-checkout", "--", str(worktree), commit).returncode:
@@ -526,9 +527,9 @@ def _check_resume(home: Path, request: Request, session: str | None, worker: Res
             raise _RefusalError(f"cannot resume {request.resume}; the worker checkout path changed. Start a fresh dispatch with a new id.")
 
 
-def _check_brief(request: Request, target: _target_git.Target) -> None:
+def _check_brief(request: Request, target: _target_git.Target, *, root: Path) -> None:
     brief = request.brief.read_text(encoding="utf-8", errors="surrogateescape")
-    if name := _brief_paths.unseen_path(brief, target.worktree, request.repo, partial(_target_git.commit_paths, target)):
+    if name := _brief_paths.unseen_path(brief, root, request.repo, partial(_target_git.commit_paths, target)):
         raise DispatchError(f"The member cannot see {name}. Add it to attachments and refer to it by inbox basename.")
 
 
@@ -569,7 +570,7 @@ def _reserve_and_spawn(
             raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
     _check_resume(home, request, session, worker, bound_account, remote)
     report, stdout, log, fallback, streams = _outputs(home, request, plan, layout, destination, root)
-    captured = _target_git.capture(worktree, review_commit=commit, check_inputs=partial(_check_brief, request))
+    captured = _target_git.capture(worktree, review_commit=commit, check_inputs=partial(_check_brief, request, root=root))
     commit = captured.commit
     launch = {
         "args": plan.args,

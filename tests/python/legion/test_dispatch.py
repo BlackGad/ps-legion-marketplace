@@ -1332,6 +1332,12 @@ def test_fresh_review_owns_its_checkout(dispatch: DispatchBench, changed: bool) 
         start(dispatch.home, request, codex_thread=SESSION)
     assert git(repo, "worktree", "list", "--porcelain") == before
     report.unlink()
+    (temp / "extra.md").touch()
+    brief.write_text("Read `.legion/temp/extra.md`.", encoding="utf-8")
+    with pytest.raises(DispatchError, match=r"The member cannot see \.legion/temp/extra\.md"):
+        start(dispatch.home, request, codex_thread=SESSION)
+    assert git(repo, "worktree", "list", "--porcelain") == before
+    brief.write_text(BRIEF_TEXT, encoding="utf-8")
     receipt = start(dispatch.home, request, codex_thread=SESSION)
     worktrees = git(repo, "worktree", "list", "--porcelain")
     (checkout,) = temp.glob("review-*")
@@ -1357,6 +1363,31 @@ def test_fresh_review_owns_its_checkout(dispatch: DispatchBench, changed: bool) 
         assert checkout.is_dir()
     assert report.read_text(encoding="utf-8") == "member report"
     assert brief.read_text(encoding="utf-8") == BRIEF_TEXT
+
+
+@pytest.mark.parametrize(("commit", "reason"), [("filtered", "without Git filters"), ("missing-review", "commit .* not found")])
+def test_fresh_review_refuses_invalid_snapshot_without_leaving_a_checkout(dispatch: DispatchBench, commit: str, reason: str) -> None:
+    repo = dispatch.repo
+    (repo / ".gitattributes").write_text("*.txt filter=lfs\n", encoding="utf-8")
+    (repo / "fixture.txt").touch()
+    git(repo, "add", ".gitattributes", "fixture.txt")
+    git(repo, "commit", "-qm", "filtered snapshot")
+    # Only the pinned tree has filters. The repository's current files and index are clean.
+    filtered = git(repo, "rev-parse", "HEAD")
+    git(repo, "rm", "--quiet", ".gitattributes")
+    git(repo, "commit", "-qm", "unfiltered snapshot")
+    temp = repo / ".legion/temp"
+    temp.mkdir(parents=True, exist_ok=True)
+    brief = temp / "review.md"
+    brief.write_text(BRIEF_TEXT, encoding="utf-8")
+    inputs = dispatch.arguments("automatic", mode="review", commit=filtered if commit == "filtered" else commit, brief=str(brief), report=str(temp / "result.md"))
+    del inputs["worktree"]
+    before = git(repo, "worktree", "list", "--porcelain")
+    with pytest.raises(DispatchError, match=reason):
+        start(dispatch.home, Request.model_validate(inputs), codex_thread=SESSION)
+    assert git(repo, "worktree", "list", "--porcelain") == before
+    assert not list(temp.glob("review-*"))
+    assert not git(repo, "status", "--porcelain")
 
 
 def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench) -> None:
