@@ -1329,11 +1329,16 @@ def test_copilot_pool_matches_login_and_distinguishes_host(bench: Bench) -> None
         assert limits(bench.home, ["copilot-mate"])[0].pool == expected
 
 
-def test_copilot_login_compares_only_the_enrolled_identity(bench: Bench) -> None:
+@pytest.fixture
+def copilot_pin_account(bench: Bench) -> tuple[Agent, ResolvedWorker]:
     write_settings(bench.home, [ACCOUNTS[2]])
     settings = load(bench.home)
     [agent] = settings.agents
-    worker = resolve_worker(settings, agent.worker)
+    return agent, resolve_worker(settings, agent.worker)
+
+
+def test_copilot_login_compares_only_the_enrolled_identity(bench: Bench, copilot_pin_account: tuple[Agent, ResolvedWorker]) -> None:
+    agent, worker = copilot_pin_account
     identity = ("github.com", "sample-user")
     save_retry_deadline(bench.home, agent, time.time() + 60)
     retry_at = retry_deadline(bench.home, agent)
@@ -1376,11 +1381,8 @@ def test_copilot_login_compares_only_the_enrolled_identity(bench: Bench) -> None
     assert check_copilot_login(bench.home, agent, worker, login) == "no pin"
 
 
-def test_enrolling_copilot_identity_reports_a_malformed_pool_key(bench: Bench) -> None:
-    write_settings(bench.home, [ACCOUNTS[2]])
-    settings = load(bench.home)
-    [agent] = settings.agents
-    worker = resolve_worker(settings, agent.worker)
+def test_enrolling_copilot_identity_reports_a_malformed_pool_key(bench: Bench, copilot_pin_account: tuple[Agent, ResolvedWorker]) -> None:
+    agent, worker = copilot_pin_account
     storage = bench.home / ".legion/temp/limits"
     storage.mkdir(parents=True)
     key_path = storage / "pool-key"
@@ -1393,11 +1395,8 @@ def test_enrolling_copilot_identity_reports_a_malformed_pool_key(bench: Bench) -
     assert not (storage / "identity").exists()
 
 
-def test_enrolling_copilot_identity_refuses_a_linked_pool_key(bench: Bench) -> None:
-    write_settings(bench.home, [ACCOUNTS[2]])
-    settings = load(bench.home)
-    [agent] = settings.agents
-    worker = resolve_worker(settings, agent.worker)
+def test_enrolling_copilot_identity_refuses_a_linked_pool_key(bench: Bench, copilot_pin_account: tuple[Agent, ResolvedWorker]) -> None:
+    agent, worker = copilot_pin_account
     storage = bench.home / ".legion/temp/limits"
     target = bench.home / "outside-limits"
     target.mkdir()

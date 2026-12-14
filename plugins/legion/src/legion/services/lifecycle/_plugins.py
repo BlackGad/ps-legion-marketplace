@@ -19,7 +19,6 @@ from legion.core._home import resolve_directory, same_path
 from legion.core._apply import Say
 from legion.core._run import (
     CommandTimeoutError,
-    copilot_environment,
     display_command,
     run_command,
 )
@@ -28,6 +27,8 @@ from legion.core._settings_models import (
     Plugin,
     PluginPin,
 )
+from legion.core._validate import load_tool_descriptor
+from legion.services.accounts._account_command import AccountCommand
 
 
 Copy = tuple[str, Path]
@@ -76,10 +77,12 @@ def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bo
         env.update(entry.plugin.listing_env or {})
     command = entry.command if Path(entry.command).is_absolute() else shutil.which(entry.command) or entry.command
     program, prefix = command_prefix(Path(command))
+    tool = load_tool_descriptor(entry.id)
     with ExitStack() as scope:
-        if entry.id == "copilot":
-            scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix="legion-copilot-")))
-            env = copilot_environment(env, scratch) | {entry.config_env: str(folder)}
+        if tool is not None and (policy := tool.identity_environment) is not None:
+            scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix=f"legion-{tool.id}-")))
+            account = AccountCommand(program, prefix, {entry.config_env: str(folder)}, identity_environment=policy)
+            env = account.environment(env, empty_config_dir=scratch)
         result = run_command(str(program), [*prefix, *arguments], env=env, cwd=Path(tempfile.gettempdir()), progress=progress)
     if result.exit_code:
         detail = result.error.strip() or result.output.strip()

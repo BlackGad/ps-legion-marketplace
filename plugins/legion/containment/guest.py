@@ -13,7 +13,7 @@ from legion.core._attachment_inbox import INBOX
 from legion.core._exchange_archive import INPUT_BRIEF
 from legion.core._home import owner_path_safe
 from legion.core._plugin import PLUGIN_ROOT
-from legion.core._run import GUEST_GH_CONFIG_DIR, copilot_environment
+from legion.core._run import GUEST_CONFIG_ROOT, isolate_identity_environment
 from legion.core._runtime_grants import (
     RUNTIME_GRANT_LIMIT,
     START_GRANTS_REFUSED,
@@ -24,7 +24,7 @@ from legion.core._runtime_grants import (
 from legion.core._settings_models import ToolDescriptor
 from legion.core._skill_limits import PROBE_SECONDS, load_limits
 from legion.services.runs._entry import RunContext, RunRefusalError, run_entry, run_layout, supervise
-from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, require_copilot_launch
+from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, require_member_reopen
 
 _TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex", "copilot": "/usr/local/bin/copilot"}
 _MEMBER_UID = 1000
@@ -34,8 +34,7 @@ _ACCOUNT = "/member/account"
 def member(root: Path, tool: str, launch: Launch, *, grants: dict[str, str]) -> MemberCommand:
     descriptor_path = PLUGIN_ROOT / "skills" / f"legion-{tool}" / "tool.json"
     descriptor = ToolDescriptor.model_validate_json(descriptor_path.read_bytes())
-    if tool == "copilot":
-        require_copilot_launch(Path(_ACCOUNT), "container-profile", launch, descriptor.login_files.get("link"))
+    require_member_reopen(Path(_ACCOUNT), "container-profile", descriptor, launch)
     home = root / "home"
     temporary = root / "tmp"
     home.mkdir(mode=0o700)
@@ -58,8 +57,8 @@ def member(root: Path, tool: str, launch: Launch, *, grants: dict[str, str]) -> 
     if (root / INBOX).is_dir():
         env["LEGION_INBOX"] = str(root / INBOX)
     env |= grants
-    if tool == "copilot":
-        env = copilot_environment(env, GUEST_GH_CONFIG_DIR)
+    if (policy := descriptor.identity_environment) is not None:
+        env = isolate_identity_environment(env, policy, GUEST_CONFIG_ROOT / policy.directory)
     env[descriptor.config_env] = _ACCOUNT
     return MemberCommand(tool, [_TOOLS[tool], *launch.args], env)
 

@@ -24,6 +24,8 @@ from legion.core import _home, _lifetime
 from legion.core._attachment_inbox import INBOX
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
 from legion.core._session_id import reported_session_id, valid_session_id
+from legion.core._settings_models import ToolDescriptor
+from legion.core._validate import load_tool_descriptor
 from legion.core._limit_hit import ClaudeStream, Hit, stderr_hit
 
 STAGED = "staged"
@@ -62,18 +64,24 @@ class RunRefusalError(Exception):
     pass
 
 
-def require_copilot_session(folder: Path, account: str, session: str) -> None:
-    path = folder / "session-state" / session
-    if not valid_session_id(session) or not _home.owner_path_safe(path, folder) or not path.is_dir():
-        raise RunRefusalError(f"Copilot session {session} is missing from account {account}; start a fresh dispatch")
+def require_session(folder: Path, account: str, tool: ToolDescriptor, session: str) -> None:
+    resume = tool.member_resume
+    if resume is not None and valid_session_id(session):
+        path = folder / resume.directory / session
+        if _home.owner_path_safe(path, folder) and path.is_dir():
+            return
+    raise RunRefusalError(f"{tool.id.capitalize()} session {session} is missing from account {account}; start a fresh dispatch")
 
 
-def require_copilot_launch(folder: Path, account: str, launch: Launch, link_file: str | None) -> None:
+def require_member_reopen(folder: Path, account: str, tool: ToolDescriptor, launch: Launch) -> None:
+    resume = tool.member_resume
+    if resume is None:
+        return
+    link_file = tool.login_files.get("link")
     if link_file is not None and _home.is_reparse(folder / link_file):
         raise RunRefusalError("The login file is linked; move the link out of the account folder")
-    # Fresh plans also carry a session ID, but only reopen plans pass --resume.
-    if launch.session and f"--resume={launch.session}" in launch.args:
-        require_copilot_session(folder, account, launch.session)
+    if launch.session and resume.argument_prefix + launch.session in launch.args:
+        require_session(folder, account, tool, launch.session)
 
 
 def _checked_path(boundary: Path, path: Path) -> Path:
@@ -388,13 +396,15 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         launch = _read_launch(root)
         admitted = _read(root, STAGED, 65).decode("ascii").strip()
         member = prepare(launch)
+        descriptor = load_tool_descriptor(member.tool)
     except RunRefusalError as error:
         _seal(root, code=1, failure=str(error))
         return
     except (OSError, ValueError):
         _seal(root, code=1, failure="could not prepare the member")
         return
-    session = launch.session if member.tool == "copilot" else None
+    uses_admitted_session = descriptor is not None and descriptor.member_resume is not None
+    session = launch.session if uses_admitted_session else None
     hit: Hit | None = None
 
     def on_hit(value: Hit) -> None:
@@ -407,7 +417,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
     def read_line(line: bytes, *, stderr: bool = False) -> None:
         nonlocal hit, session
         text = line.decode("utf-8", errors="replace")
-        if member.tool != "copilot":
+        if not uses_admitted_session:
             session = session or reported_session_id(text)
         if claude is not None and not stderr:
             claude.read((line,))
@@ -431,7 +441,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
             return
         out.copy(progress, final=True)
         err.copy(progress, final=True)
-    if claude is not None and claude.session_id and valid_session_id(claude.session_id):
+    if not uses_admitted_session and claude is not None and claude.session_id and valid_session_id(claude.session_id):
         session = claude.session_id
     reset = (hit.reset_at.isoformat() if hit.reset_at else "unknown") if hit else None
     _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" else None)

@@ -230,6 +230,27 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_constraints, "run_command", invoke)
 
 
+def test_copilot_plugin_commands_use_an_isolated_account_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = _catalog.catalog_tool(_catalog.load_catalog(REPO, "main"), "copilot")
+    folder = tmp_path / "account"
+    folder.mkdir()
+    tokens = ("GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN")
+    for name in (*tokens, "GH_CONFIG_DIR", "COPILOT_HOME"):
+        monkeypatch.setenv(name, "fixture-ambient")
+
+    def run(_command: str, arguments: list[str], *, env: dict[str, str], **_kwargs: object) -> RunResult:
+        assert arguments[-3:] == ["plugin", "list", "--json"]
+        assert not {key.upper() for key in env}.intersection(tokens)
+        assert env["COPILOT_HOME"] == str(folder)
+        config = Path(env["GH_CONFIG_DIR"])
+        assert config.is_dir()
+        assert list(config.iterdir()) == []
+        return RunResult(exit_code=0, output="[]", error="", timed_out=False)
+
+    monkeypatch.setattr(_plugins, "run_command", run)
+    assert _plugins.registered_copy(entry, folder) is None
+
+
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_worker_apply_installs_then_skips_without_asking(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)

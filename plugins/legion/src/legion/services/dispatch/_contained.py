@@ -16,15 +16,16 @@ from filelock import FileLock, Timeout
 
 from legion.core import _home
 from legion.core._plugin import PLUGIN_ROOT
-from legion.core._run import GUEST_GH_CONFIG_DIR, RunResult, run_command
+from legion.core._run import GUEST_CONFIG_ROOT, RunResult, run_command
+from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch import _container_base, container_environments
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._tool_version import (
-    _OUTPUT,
     _VERSION,
     host_tool_version,
-    require_copilot_version,
+    require_member_version,
+    version_pattern,
 )
 
 
@@ -464,9 +465,10 @@ def _prepare(
         f"/usr/local/bin/{tool}",
         "--version",
     )
-    match = _OUTPUT[tool].fullmatch(check.output) if not check.exit_code and len(check.output) <= 512 else None
-    if match is None and tool == "copilot":
-        require_copilot_version(None, "container")
+    descriptor = get_tool(tool)
+    match = version_pattern(descriptor).fullmatch(check.output) if not check.exit_code and len(check.output) <= 512 else None
+    if match is None:
+        require_member_version(descriptor, None, "container")
     if match is None or (version is not None and match[1] != version):
         raise SecurityError(f"The image did not verify {tool} {version or 'latest'}.")
     actual = match[1]
@@ -474,7 +476,9 @@ def _prepare(
     fixed_failure = "Could not verify the Legion member image; check the base requirements."
     tool_tag, created = _bind(engine, owner, tool_id, fixed_failure)
     try:
-        options = ["--build-arg", f"BASE_IMAGE={tool_tag}", "--build-arg", f"LEGION_GUEST_GH_CONFIG_DIR={GUEST_GH_CONFIG_DIR}", *_label_options(labels)]
+        policy = descriptor.identity_environment
+        config_dir = GUEST_CONFIG_ROOT / policy.directory if policy is not None else GUEST_CONFIG_ROOT
+        options = ["--build-arg", f"BASE_IMAGE={tool_tag}", "--build-arg", f"LEGION_GUEST_CONFIG_DIR={config_dir}", *_label_options(labels)]
         image_id = _build(engine, fixed, options, fixed_failure)
     finally:
         if created:
@@ -488,8 +492,7 @@ def _prepare(
 
 
 def _require_supported(tool: str, image: dict[str, object]) -> None:
-    if tool == "copilot":
-        require_copilot_version(_labels(image).get("version"), "container")
+    require_member_version(get_tool(tool), _labels(image).get("version"), "container")
 
 
 def _progress(message: str) -> None:

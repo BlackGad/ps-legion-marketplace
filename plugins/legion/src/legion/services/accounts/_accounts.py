@@ -24,7 +24,7 @@ from legion.core._settings_models import (
     resolve_worker,
     ssh_selector,
 )
-from legion.core._validate import load_descriptors, settings_issues
+from legion.core._validate import load_tool_descriptor, settings_issues
 from legion.services.foundry import RECIPES, _discovery, recipe
 from legion.services.workers import UNENROLLED, WorkerError, _setup
 
@@ -46,10 +46,10 @@ class OccupiedContainerFolderError(Exception):
 
 
 def get_tool(tool_id: str) -> ToolDescriptor:
-    matches = [descriptor for descriptor in load_descriptors(ToolDescriptor, "tool.json") if descriptor.id == tool_id]
-    if not matches:
+    tool = load_tool_descriptor(tool_id)
+    if tool is None:
         raise AccountError(f"unknown tool '{tool_id}'")
-    return matches[0]
+    return tool
 
 
 def _check_id(account: str) -> None:

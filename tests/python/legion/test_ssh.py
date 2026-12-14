@@ -10,7 +10,6 @@ from types import SimpleNamespace
 
 import pytest
 from ssh_fake import (
-    COPILOT,
     ECHO_LEGION,
     NATIVE_PROGRAM,
     PROGRAMS,
@@ -18,6 +17,7 @@ from ssh_fake import (
     Workers,
     seed_worker_identity,
     windows_executable,
+    write_copilot_shim,
 )
 
 from fake_cli import plugin_root, write_shim
@@ -95,9 +95,7 @@ def test_copilot_signin_enrolls_only_a_saved_login(ssh_fake: Workers, tmp_path: 
     shutil.copyfile(_plugin.PLUGIN_ROOT / "plugin.json", cache / "plugin.json")
     if declined:
         (folder / "decline").touch()
-    script = worker.parent / "copilot.py"
-    script.write_text(COPILOT, encoding="utf-8")
-    write_shim(worker.parent / "bin", "copilot", script)
+    write_copilot_shim(worker.parent)
     for root, placement in [(host, {"worker": "build-box"}), (worker, {"configDir": f"~/.legion/agents/{account}"})]:
         settings = _home.settings_path(root)
         settings.parent.mkdir(parents=True, exist_ok=True)

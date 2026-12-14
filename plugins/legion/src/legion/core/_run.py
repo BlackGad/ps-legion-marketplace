@@ -21,11 +21,11 @@ from typing import IO, Iterator, Optional
 from pydantic import BaseModel, ConfigDict
 
 from legion.core._home import resolve_directory, same_path
+from legion.core._settings_models import IdentityEnvironment
 
 # After a timeout kill, how long to wait for the pipes to close; a process that left the tree can hold them.
 DRAIN_SECONDS = 5
-COPILOT_LOGIN_PREFIXES = ("COPILOT_", "GH_", "GITHUB_")
-GUEST_GH_CONFIG_DIR = PurePosixPath("/opt/legion/gh-none")
+GUEST_CONFIG_ROOT = PurePosixPath("/opt/legion")
 
 
 class CommandTimeoutError(Exception):
@@ -64,9 +64,13 @@ def launch_environment() -> dict[str, str]:
     return environment
 
 
-def copilot_environment(inherited: Mapping[str, str], gh_config_dir: PurePath) -> dict[str, str]:
-    environment = {name: value for name, value in inherited.items() if not name.upper().startswith(COPILOT_LOGIN_PREFIXES)}
-    environment["GH_CONFIG_DIR"] = str(gh_config_dir)
+def isolate_identity_environment(inherited: Mapping[str, str], policy: IdentityEnvironment, config_dir: PurePath, *, keep: Callable[[str], bool] | None = None) -> dict[str, str]:
+    if keep is None:
+        prefixes = tuple(policy.prefixes)
+        environment = {name: value for name, value in inherited.items() if not name.upper().startswith(prefixes)}
+    else:
+        environment = {name: value for name, value in inherited.items() if keep(name)}
+    environment[policy.config_variable] = str(config_dir)
     return environment
 
 
