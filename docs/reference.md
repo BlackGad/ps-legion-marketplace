@@ -337,6 +337,8 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 
 Bare launch connects the Guardian's current channels supported by the selected tool. `--channel` confirms an owned, supported channel. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
 
+Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
+
 The launcher prints a size warning when the overseer's context pack exceeds 48 KiB. It shows the sizes of your contributions and keeps the full text. At startup it removes context folders whose launch receipts are gone.
 
 The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers saved launches, account selection and how the Guardian’s channel connects.

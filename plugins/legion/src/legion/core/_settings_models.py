@@ -564,6 +564,11 @@ class Install(InstallRecipe):
     hint: str
 
 
+class OverseerNameArgs(ToolModel):
+    arguments: Annotated[list[str], Field(min_length=1, description="Overseer session naming arguments. Replace {name} in each argument with the display name.")]
+    on_resume: bool = False
+
+
 class ToolDescriptor(ToolModel):
     schema_version: SchemaVersion
     id: Name
@@ -571,6 +576,7 @@ class ToolDescriptor(ToolModel):
     config_env: EnvironmentName
     foundry: Optional[Foundry]
     overseer_args: list[str]
+    overseer_name_args: Optional[OverseerNameArgs] = None
     allow_rules: Optional[UniqueItems[list[Text]]] = None
     account_settings: Optional[dict[str, dict[str, str]]] = None
     plugin: Plugin
