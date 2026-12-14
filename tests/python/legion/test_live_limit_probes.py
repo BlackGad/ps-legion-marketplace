@@ -55,21 +55,17 @@ def test_in_time_reading_survives_process_cleanup(tmp_path: Path, cleanup: str) 
 
 
 @pytest.fixture
-def copilot_login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AccountCommand:
-    for name in os.environ:
-        if name.startswith("LEGION_FAKE_"):
-            monkeypatch.delenv(name)
-    monkeypatch.setenv("GH_TOKEN", "fixture-ambient")
-    return AccountCommand(
-        Path(sys.executable),
-        ["-E", str(LIMITS_FAKE_CLI)],
-        {
-            "COPILOT_HOME": str(tmp_path / "profile"),
-            "LEGION_FAKE_NAME": "copilot",
-            "LEGION_FAKE_LOG": str(tmp_path),
-            "LEGION_FAKE_METADATA": str(tmp_path / "reply.json"),
-        },
+def copilot_stdio(tmp_path: Path) -> tuple[list[str], dict[str, str]]:
+    reader = load_limits("copilot")
+    words = [sys.executable, "-E", str(LIMITS_FAKE_CLI), *reader.ARGUMENTS]
+    environment = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
+    environment.update(
+        COPILOT_HOME=str(tmp_path / "profile"),
+        LEGION_FAKE_NAME="copilot",
+        LEGION_FAKE_LOG=str(tmp_path),
+        LEGION_FAKE_METADATA=str(tmp_path / "reply.json"),
     )
+    return words, environment
 
 
 @pytest.mark.integration
@@ -83,29 +79,25 @@ def copilot_login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AccountCom
         ({"error": {"code": -32603, "message": "private diagnostics"}}, None, "check failed"),
     ],
 )
-def test_copilot_login_checks_only_auth_status(tmp_path: Path, copilot_login: AccountCommand, reply: object, identity: tuple[str, str] | None, error: str | None) -> None:
+def test_copilot_login_checks_only_auth_status(
+    tmp_path: Path, copilot_stdio: tuple[list[str], dict[str, str]], reply: object, identity: tuple[str, str] | None, error: str | None
+) -> None:
     (tmp_path / "reply.json").write_text(json.dumps({"auth.getStatus": reply}), encoding="utf-8")
-    folder = tmp_path / "empty"
-    folder.mkdir()
-    check = load_limits("copilot").check_login
+    words, environment = copilot_stdio
+    check = load_limits("copilot").check_login_stdio
     deadline = time.monotonic() + 5
     if error is None:
-        assert check(copilot_login, folder, deadline) == identity
+        assert check(words, environment, tmp_path, deadline) == identity
     else:
         with pytest.raises(ProbeError, match=f"^{error}$"):
-            check(copilot_login, folder, deadline)
+            check(words, environment, tmp_path, deadline)
     [request] = (tmp_path / "copilot.requests.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(request)["method"] == "auth.getStatus"
-    [line] = (tmp_path / "copilot.jsonl").read_text(encoding="utf-8").splitlines()
-    call = json.loads(line)
-    assert call["config"]["COPILOT_HOME"] == copilot_login.set_env["COPILOT_HOME"]
-    assert call["gh_config"] == str(folder)
-    assert call["ambient_auth"] == []
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("end", ["timeout", "stop", "cancel"])
-def test_copilot_login_ends_its_process_tree(tmp_path: Path, copilot_login: AccountCommand, end: str) -> None:
+def test_copilot_login_ends_its_process_tree(tmp_path: Path, copilot_stdio: tuple[list[str], dict[str, str]], end: str) -> None:
     (tmp_path / "reply.json").write_text('{"auth.getStatus":"hang"}', encoding="utf-8")
     pid_file = tmp_path / "grandchild.pid"
 
@@ -115,15 +107,16 @@ def test_copilot_login_ends_its_process_tree(tmp_path: Path, copilot_login: Acco
             raise KeyboardInterrupt
         return ready and end == "stop"
 
-    check = load_limits("copilot").check_login
+    words, environment = copilot_stdio
+    check = load_limits("copilot").check_login_stdio
     deadline = time.monotonic() + (3 if end == "timeout" else 15)
     if end == "cancel":
         with pytest.raises(KeyboardInterrupt):
-            check(copilot_login, tmp_path, deadline, stop_requested=stopped)
+            check(words, environment, tmp_path, deadline, stop_requested=stopped)
     else:
         reason = "check timed out" if end == "timeout" else "check failed"
         with pytest.raises(ProbeError, match=f"^{reason}$"):
-            check(copilot_login, tmp_path, deadline, stop_requested=stopped)
+            check(words, environment, tmp_path, deadline, stop_requested=stopped)
     [line] = (tmp_path / "copilot.jsonl").read_text(encoding="utf-8").splitlines()
     assert pid_file.with_suffix(".ready").is_file()
     for pid in (json.loads(line)["pid"], int(pid_file.read_text(encoding="utf-8"))):

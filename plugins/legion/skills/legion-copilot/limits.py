@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 if TYPE_CHECKING:
-    from legion.services.accounts._account_command import AccountCommand
     from legion.services.limits._models import LimitRow
     from legion.services.limits.limit_probes._shared import Measurement
     from legion.services.limits.limit_probes._stdio import Stdio
@@ -41,13 +40,6 @@ def _read_login(pipe: Stdio) -> tuple[str, str] | None:
         raise ProbeError("account identity unavailable")
     hostname = host.strip().lower().removeprefix("https://").rstrip("/") if identified(host) else ""
     return hostname, login.strip().lower()
-
-
-def check_login(command: AccountCommand, cwd: Path, deadline: float, *, stop_requested: Callable[[], bool] | None = None) -> tuple[str, str] | None:
-    from legion.services.limits.limit_probes._shared import probe_account_environment  # noqa: PLC0415
-
-    environment = probe_account_environment(command, CONFIG_ENV, cwd)
-    return check_login_stdio(command.words(ARGUMENTS), environment, cwd, deadline, stop_requested=stop_requested)
 
 
 def check_login_stdio(
