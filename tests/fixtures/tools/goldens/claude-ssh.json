@@ -1,17 +1,32 @@
 {
-  "args": [
-    "-p",
-    "--model",
-    "sample-model",
-    "--permission-mode",
-    "bypassPermissions",
-    "--strict-mcp-config",
-    "--output-format",
-    "stream-json",
-    "--verbose"
-  ],
-  "stdin": true,
-  "fallback": "<tmp>/ssh/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.stdout.md",
+  "fallback": "<tmp>/home/.legion/run/remote/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.stdout.md",
+  "launch": {
+    "argv": [
+      "<tmp>/bin/claude",
+      "-p",
+      "--model",
+      "sample-model",
+      "--permission-mode",
+      "bypassPermissions",
+      "--strict-mcp-config",
+      "--output-format",
+      "stream-json",
+      "--verbose"
+    ],
+    "env": {
+      "CLAUDE_CONFIG_DIR": "<tmp>/home/.legion/agents/claude-sample",
+      "HOME": "<tmp>/home",
+      "LEGION_INBOX": "<tmp>/home/.legion/run/remote/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/inbox",
+      "LEGION_PRIVATE_CHECKOUT": "1",
+      "LEGION_ROLE": "member",
+      "LEGION_TASK": "<tmp>/home/.legion/run/remote/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/brief.md",
+      "PATH": "<tmp>/bin|<git-bin>",
+      "TEMP": "<tmp>",
+      "TMP": "<tmp>",
+      "TZ": "UTC",
+      "USERPROFILE": "<tmp>/home"
+    }
+  },
   "probe": {
     "argv": [
       "sample-worker",
@@ -24,6 +39,35 @@
     ],
     "env": {
       "PATH": "<tmp>/ssh-bin"
+    }
+  },
+  "stdin": true,
+  "worker_probe": {
+    "argv": [
+      "<tmp>/bin/probe-reader",
+      "-I",
+      "<plugin>/skills/legion-claude/limits.py",
+      "<deadline>",
+      "[\"<tmp>/bin/claude\", \"-p\", \"/usage\", \"--output-format\", \"json\", \"--no-session-persistence\", \"--strict-mcp-config\"]",
+      "[\"<tmp>/bin/claude\", \"auth\", \"status\"]"
+    ],
+    "env": {
+      "CI": "1",
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+      "CLAUDE_CONFIG_DIR": "<tmp>/home/.legion/agents/claude-sample",
+      "DISABLE_AUTOUPDATER": "1",
+      "GH_CONFIG_DIR": "<probe-scratch>",
+      "GH_PROMPT_DISABLED": "1",
+      "GIT_CEILING_DIRECTORIES": "<tmp>",
+      "GIT_CONFIG_GLOBAL": "<tmp>/empty-git-config",
+      "GIT_CONFIG_NOSYSTEM": "1",
+      "GIT_TERMINAL_PROMPT": "0",
+      "HOME": "<tmp>/home",
+      "KEEP": "yes",
+      "PATH": "<tmp>/bin|<git-bin>",
+      "TEMP": "<tmp>",
+      "TMP": "<tmp>",
+      "TMPDIR": "<tmp>"
     }
   }
 }

@@ -7,7 +7,7 @@ import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from types import ModuleType
 from uuid import UUID
@@ -15,8 +15,16 @@ from uuid import UUID
 import pytest
 from click.testing import CliRunner
 import test_tools_index
-from fake_cli import sample_listing
-from ssh_fake import Workers, expected_options, main as fake_ssh
+from fake_cli import sample_listing, write_shim
+from ssh_fake import (
+    Workers,
+    expected_options,
+    main as fake_ssh,
+    seed_worker_identity,
+    windows_executable,
+)
+from test_remote_side import PROTOCOL, archive
+from waiting import eventually
 
 from conftest import REPO
 from legion.core import _validate
@@ -34,6 +42,7 @@ from legion.services.dispatch import (
     _tool_version,
 )
 from legion.services.dispatch._contained_run import guest_probe_words
+from legion.services.dispatch._exchange import local_run_base
 from legion.services.foundry import recipe
 from legion.services.lifecycle import _catalog, _plugins
 from legion.services.limits import AccountLimits, check_account
@@ -41,7 +50,7 @@ from legion.services.limits._bars import bars_lines
 from legion.services.limits.limit_probes import LimitRow, Measurement, probe
 from legion.services.repository import _repository
 from legion.services.runs._entry import RunLayout, run_layout
-from legion.services.runs._named_run import Launch, MemberCommand, RunRefusalError
+from legion.services.runs._named_run import Launch, RunRefusalError
 from legion.services.workers import _container, _remote
 
 generator = test_tools_index.generator
@@ -54,6 +63,7 @@ TOKEN = "a" * 32
 FOURTH = "fixture"
 EXECUTABLE = "sample-cli"
 FORMATS = json.loads((FIXTURES / "legion-fixture/formats.json").read_bytes())
+SYSTEM_ENV = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT")
 
 
 def write_settings(home: Path, agent: Agent) -> None:
@@ -76,8 +86,178 @@ def client_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda name, **options: str(bin_dir / name) if name in (*CLIENTS, EXECUTABLE) else resolve(name, **options))
 
 
+def recording_cli(bin_dir: Path, tool: str, target: Path, probe_report: Path | None = None) -> Path:
+    script = bin_dir / f"{tool}-record.py"
+    executable = bin_dir / (f"{tool}.exe" if sys.platform == "win32" else tool)
+    # The POSIX shim supplies the invoked name as its first argument.
+    first = 1 if sys.platform == "win32" else 2
+    script.write_text(
+        f"import sys\nfrom pathlib import Path\nsys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        f"from fake_cli import record_call\nargs = sys.argv[{first}:]\n"
+        f"report = {str(probe_report) if probe_report else ''!r} if args[:1] == ['app-server'] else {str(target)!r}\n"
+        f"record_call(Path(report), [{str(executable)!r}, *args])\n",
+        encoding="utf-8",
+    )
+    if sys.platform == "win32":
+        windows_executable(executable, [sys.executable, str(script)])
+    else:
+        write_shim(bin_dir, tool, script)
+    return executable
+
+
+def staged_input(repo: Path, git: Path, launch: Launch) -> tuple[str, bytes]:
+    command = [str(git), "-C", str(repo)]
+    subprocess.run([*command, "init", "--quiet", "--template="], env=os.environ, check=True, timeout=20)
+    subprocess.run([*command, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture"], env=os.environ, check=True, timeout=20)
+    commit = subprocess.check_output([*command, "rev-parse", "HEAD"], env=os.environ, timeout=20).decode("ascii").strip()
+    objects = subprocess.check_output([*command, "rev-list", "--objects", "-n", "1", commit], env=os.environ, timeout=20)
+    pack = subprocess.check_output([*command, "pack-objects", "--stdout"], input=objects, env=os.environ, timeout=20)
+    return commit, archive(("brief.md", b"sample"), ("input.pack", pack), ("launch.json", launch.model_dump_json().encode()), ("inbox/sample.txt", b"sample"))
+
+
+def worker_call(home: Path, verb: str, *operands: str, payload: bytes = b"", interpreter: Path | None = None) -> bytes:
+    source = (
+        "import sys\nfrom pathlib import Path\nfrom legion.services.workers._remote import main\n"
+        "if sys.argv[2]: sys.executable = sys.argv[2]\n"
+        "raise SystemExit(main(sys.argv[3:], home=Path(sys.argv[1])))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", source, str(home), str(interpreter or ""), verb, PROTOCOL, *operands],
+        input=payload,
+        capture_output=True,
+        env=os.environ,
+        timeout=40,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout.decode(errors="replace") + result.stderr.decode(errors="replace")
+    return result.stdout
+
+
+def host_snapshot(tool: str, placement: str, agent: Agent, home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    git_path = shutil.which("git")
+    assert git_path is not None
+    git = Path(git_path)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    system = {key: os.environ[key] for key in SYSTEM_ENV if key in os.environ}
+    environment = {
+        "PATH": os.pathsep.join((str(bin_dir), str(git.parent))),
+        "HOME": str(home),
+        "KEEP": "yes",
+        "GH_CONFIG_DIR": str(tmp_path / "unselected"),
+        "CODEX_THREAD_ID": "old-thread",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": str(tmp_path / "empty-git-config"),
+        "TMPDIR": str(tmp_path),
+        "TEMP": str(tmp_path),
+        "TMP": str(tmp_path),
+    }
+    monkeypatch.setattr(os, "environ", environment | system)
+    layout = run_layout(local_run_base(home) if placement == "local" else home / ".legion/run/remote", TOKEN)
+    launch, fallback = member_plan(PLUGIN / "skills" / f"legion-{tool}", layout)
+    repo = tmp_path / "source"
+    repo.mkdir()
+    probe_report = tmp_path / "worker-probe.json"
+    executable = recording_cli(bin_dir, tool, Path(layout.report), probe_report)
+    write_settings(home, agent)
+    commit, payload = staged_input(repo, git, launch)
+    identity = seed_worker_identity(home) if placement == "ssh" else ""
+    if placement == "local":
+        run = _local_run.LocalRun(home, TOKEN)
+        run.stage(home, commit, BytesIO(payload))
+        run.start(agent)
+        eventually(lambda: run.state() == "finished", "local fake member to settle")
+    else:
+        assert worker_call(home, "stage", identity, TOKEN, commit, payload=payload).strip() == b"staged"
+        assert worker_call(home, "start", identity, TOKEN, agent.id).strip() == b"started"
+        eventually(lambda: worker_call(home, "state", identity, TOKEN).strip() == b"finished", "SSH fake member to settle")
+
+    def recording(path: Path) -> dict[str, object]:
+        data = json.loads(path.read_bytes())
+        env = data["env"]
+        for name in SYSTEM_ENV:
+            if name in env:
+                assert env.pop(name) == system[name]
+        if "LC_CTYPE" in env:
+            assert env.pop("LC_CTYPE") == "C.UTF-8"
+        if sys.platform != "win32":
+            for name in ("PWD", "SHLVL", "_"):
+                env.pop(name, None)
+        env["PATH"] = "|".join("<git-bin>" if entry == str(git.parent) else entry for entry in env["PATH"].split(os.pathsep))
+        return data
+
+    recorded = recording(Path(layout.report))
+    if launch.session is not None:
+        argv = recorded["argv"]
+        assert isinstance(argv, list)
+        recorded["argv"] = [arg.replace(launch.session, "<session-uuid>") for arg in argv]
+    snapshot = {"launch": recorded, "stdin": launch.stdin, "fallback": fallback}
+    if placement == "ssh":
+        observer = recording_cli(bin_dir, "probe-reader", probe_report) if tool == "claude" else None
+        worker_call(home, "probe", identity, agent.id, interpreter=observer)
+        worker_probe = recording(probe_report)
+        args = worker_probe["argv"]
+        env = worker_probe["env"]
+        assert isinstance(args, list)
+        assert isinstance(env, dict)
+        scratch = Path(env["GH_CONFIG_DIR"])
+        assert scratch.parent == tmp_path
+        assert scratch.name.startswith("legion-limits-")
+        env["GH_CONFIG_DIR"] = "<probe-scratch>"
+        if tool == "claude":
+            assert float(args[3]) > 0
+            args[3] = "<deadline>"
+        snapshot["worker_probe"] = worker_probe
+
+    capture_host_probe(tool, placement, agent, home, tmp_path, monkeypatch, executable, snapshot)
+    return snapshot
+
+
+def capture_host_probe(tool: str, placement: str, agent: Agent, home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, executable: Path, snapshot: dict[str, object]) -> None:
+    captured: list[dict[str, object]] = []
+
+    def process(words: list[str], *, env: dict[str, str], **_options: object) -> None:
+        if placement == "ssh":
+            assert Path(words[0]).stem == "ssh"
+            separator = words.index("--")
+            assert words[1:separator] == expected_options(False)
+            words = words[separator + 1 :]
+        captured.append({"argv": words, "env": env})
+        raise ReachedProbeError
+
+    # Keep the host transport inputs separate from the actual member process environment.
+    bin_dir = executable.parent
+    monkeypatch.setattr(os, "environ", {"PATH": str(bin_dir), "KEEP": "yes"})
+    monkeypatch.setattr(shutil, "which", lambda name, **_options: str(executable) if name == tool else str(bin_dir / name) if name in ("ssh", "ssh.exe") else None)
+    monkeypatch.setattr(subprocess, "Popen", process)
+    monkeypatch.setattr(time, "monotonic", lambda: 0.0)
+    scratch = tmp_path / "probe"
+    if placement == "local":
+        with pytest.raises(ReachedProbeError):
+            probe(tool, account_command(agent, home), scratch, 20.0)
+    else:
+        workers = Workers(tmp_path)
+        workers.on_path(monkeypatch)
+
+        def ssh_config(words: list[str], **_options: object) -> subprocess.CompletedProcess[bytes]:
+            assert words[1] == "-G"
+            output = StringIO()
+            with redirect_stdout(output):
+                code = fake_ssh(workers.state, words[1:])
+            return subprocess.CompletedProcess(words, code, output.getvalue().encode(), b"")
+
+        monkeypatch.setattr(subprocess, "run", ssh_config)
+        remote = Agent.model_validate({"id": agent.id, "tool": tool, "worker": "ssh:sample-worker"})
+        with pytest.raises(ReachedProbeError):
+            _remote_run.probe_account("sample-worker", "linux", TOKEN, remote, scratch, 20.0)
+    (snapshot["probe"],) = captured
+
+
 def normalized(value: str, root: Path) -> str:
-    return value.replace("\\\\", "/").replace("\\", "/").replace(root.as_posix(), "<tmp>").replace(Path(sys.executable).as_posix(), "<python>").replace(PLUGIN.as_posix(), "<plugin>")
+    value = value.replace("\\\\", "/").replace("\\", "/").replace(root.as_posix(), "<tmp>").replace(Path(sys.executable).as_posix(), "<python>").replace(PLUGIN.as_posix(), "<plugin>")
+    for name in (*CLIENTS, "probe-reader"):
+        value = value.replace(f"<tmp>/bin/{name}.exe", f"<tmp>/bin/{name}")
+    return value
 
 
 def normalize_snapshot(value: object, root: Path) -> object:
@@ -115,18 +295,15 @@ def member_plan(skill: Path, layout: RunLayout) -> tuple[Launch, str]:
         patch.setattr(sys, "stdin", StringIO(json.dumps(request)))
         runpy.run_path(str(skill / "plan.py"), run_name="__main__")
     plan = json.loads(output.getvalue())
-    args = plan["args"]
-    if session := plan.get("session"):
+    session = plan.get("session")
+    if session is not None:
         assert UUID(session).version == 4
-        args = [word.replace(session, "<session-uuid>") for word in args]
-    return Launch(args=args, stdin=plan["stdin"] == "brief", mode="build", author=("Sample", "sample@example.test")), plan["fallback"]
+    return Launch(args=plan["args"], stdin=plan["stdin"] == "brief", mode="build", author=("Sample", "sample@example.test"), session=session), plan["fallback"]
 
 
 @pytest.mark.parametrize("tool", CLIENTS)
 @pytest.mark.parametrize("placement", ["local", "container", "ssh"])
-@pytest.mark.usefixtures("client_environment")
 def test_placement_goldens(tool: str, placement: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    os.environ.pop("PYTEST_CURRENT_TEST", None)
     home = tmp_path / "home"
     account = f"{tool}-sample"
     config = home / ".legion/agents" / account
@@ -134,7 +311,6 @@ def test_placement_goldens(tool: str, placement: str, tmp_path: Path, monkeypatc
     agent = Agent.model_validate({"id": account, "tool": tool, "configDir": str(config)})
     layout = run_layout(tmp_path / placement, TOKEN)
     directory = Path(layout.directory)
-    Path(layout.inbox).mkdir(parents=True)
 
     if placement == "ssh" and tool == "copilot":
         write_settings(home, agent)
@@ -144,10 +320,10 @@ def test_placement_goldens(tool: str, placement: str, tmp_path: Path, monkeypatc
         assert str(refusal.value) in refusals.values()
         snapshot = {"refusals": refusals, "launch": None, "probe": None}
     else:
-        launch, fallback = member_plan(PLUGIN / "skills" / f"legion-{tool}", layout)
-        snapshot = {"args": launch.args, "stdin": launch.stdin, "fallback": fallback}
         captured: list[dict[str, object]] = []
         if placement == "container":
+            Path(layout.inbox).mkdir(parents=True)
+            launch, fallback = member_plan(PLUGIN / "skills" / f"legion-{tool}", layout)
             monkeypatch.setattr(sys, "path", sys.path.copy())
             guest = runpy.run_path(str(PLUGIN / "containment/guest.py"))
             child = guest["member"](directory, tool, launch, grants={})
@@ -158,48 +334,20 @@ def test_placement_goldens(tool: str, placement: str, tmp_path: Path, monkeypatc
             guest["probe"](transport[-2], transport[-1])
             (guest_probe,) = captured
             snapshot = {
-                "launch": {"argv": child.command, "env": child.env},
+                "launch": {"argv": [word.replace(launch.session, "<session-uuid>") for word in child.command] if launch.session else child.command, "env": child.env},
                 "stdin": launch.stdin,
                 "fallback": fallback,
                 "probe": {"transport": transport, "child": guest_probe["argv"]},
             }
         else:
-
-            def process(words: list[str], *, env: dict[str, str], **_options: object) -> None:
-                if placement == "ssh":
-                    assert Path(words[0]).stem == "ssh"
-                    separator = words.index("--")
-                    assert words[1:separator] == expected_options(False)
-                    words = words[separator + 1 :]
-                captured.append({"argv": words, "env": env})
-                raise ReachedProbeError
-
-            monkeypatch.setattr(subprocess, "Popen", process)
-            monkeypatch.setattr(time, "monotonic", lambda: 0.0)
-            scratch = tmp_path / "probe"
-            if placement == "local":
-                with pytest.raises(ReachedProbeError):
-                    probe(tool, account_command(agent, home), scratch, 20.0)
-            else:
-                workers = Workers(tmp_path)
-                workers.on_path(monkeypatch)
-
-                def ssh_config(words: list[str], **_options: object) -> subprocess.CompletedProcess[bytes]:
-                    assert Path(words[0]).stem == "ssh"
-                    assert words[1] == "-G"
-                    output = StringIO()
-                    with redirect_stdout(output):
-                        code = fake_ssh(workers.state, words[1:])
-                    return subprocess.CompletedProcess(words, code, output.getvalue().encode(), b"")
-
-                monkeypatch.setattr(subprocess, "run", ssh_config)
-                remote = Agent.model_validate({"id": account, "tool": tool, "worker": "ssh:sample-worker"})
-                with pytest.raises(ReachedProbeError):
-                    _remote_run.probe_account("sample-worker", "linux", TOKEN, remote, scratch, 20.0)
-            (snapshot["probe"],) = captured
+            snapshot = host_snapshot(tool, placement, agent, home, tmp_path, monkeypatch)
 
     path = GOLDENS / f"{tool}-{placement}.json"
-    assert normalize_snapshot(snapshot, tmp_path) == json.loads(path.read_bytes())
+    expected = json.loads(path.read_bytes())
+    if sys.platform != "win32" and placement == "ssh" and tool != "copilot":
+        for name in ("TEMP", "TMP", "USERPROFILE"):
+            expected["launch"]["env"].pop(name)
+    assert normalize_snapshot(snapshot, tmp_path) == expected
 
 
 @pytest.fixture
@@ -211,7 +359,6 @@ def packaged_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator:
         shutil.copyfile(REPO / name, root / name)
     (root / "tools").mkdir()
     monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
-    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     skill = plugin / "skills/legion-fixture"
     shutil.copytree(FIXTURES / skill.name, skill)
     result = CliRunner().invoke(generator.main)
@@ -219,12 +366,14 @@ def packaged_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator:
     return root
 
 
+def tree(root: Path) -> dict[str, bytes]:
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file() and not {"__pycache__", ".venv", "dist"}.intersection(path.relative_to(root).parts)}
+
+
 def test_fixture_generation_round_trip(packaged_fixture: Path, generator: ModuleType) -> None:
     plugin = packaged_fixture / "plugins/legion"
-    generated = {path.relative_to(plugin).as_posix(): path.read_bytes() for path in plugin.rglob("*") if path.is_file()}
-    baseline = {
-        path.relative_to(PLUGIN).as_posix(): path.read_bytes() for path in PLUGIN.rglob("*") if path.is_file() and not {"__pycache__", ".venv", "dist"}.intersection(path.relative_to(PLUGIN).parts)
-    }
+    generated = tree(plugin)
+    baseline = tree(PLUGIN)
     changed = {name for name in generated.keys() | baseline.keys() if generated.get(name) != baseline.get(name)}
     assert "tools.json" in changed
     assert all(
@@ -235,18 +384,29 @@ def test_fixture_generation_round_trip(packaged_fixture: Path, generator: Module
     runner = CliRunner()
     result = runner.invoke(generator.main)
     assert result.exit_code == 0, result.output
-    assert {path.relative_to(plugin).as_posix(): path.read_bytes() for path in plugin.rglob("*") if path.is_file()} == generated
+    assert tree(plugin) == generated
     skill = (plugin / "skills/legion-fixture").resolve()
     assert skill.is_relative_to(packaged_fixture.resolve())
     shutil.rmtree(skill)
     result = runner.invoke(generator.main)
     assert result.exit_code == 0, result.output
-    assert {path.relative_to(plugin).as_posix(): path.read_bytes() for path in plugin.rglob("*") if path.is_file()} == baseline
+    assert tree(plugin) == baseline
 
 
 @pytest.fixture
 def sample(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Agent:
-    assert (packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json").is_file()
+    skills = packaged_fixture / "plugins/legion/skills"
+    installed = PLUGIN / "skills"
+    assert (skills / "legion-fixture/tool.json").is_file()
+
+    def fixture_path(path: Path) -> Path:
+        return skills / path.relative_to(installed) if path.is_relative_to(installed) else path
+
+    # Give the runtime's filesystem reads the real generated checkout without changing its package globals.
+    is_file, glob, open_file = Path.is_file, Path.glob, Path.open
+    monkeypatch.setattr(Path, "is_file", lambda path, *args, **kwargs: is_file(fixture_path(path), *args, **kwargs))
+    monkeypatch.setattr(Path, "glob", lambda path, *args, **kwargs: glob(fixture_path(path), *args, **kwargs))
+    monkeypatch.setattr(Path, "open", lambda path, *args, **kwargs: open_file(fixture_path(path), *args, **kwargs))
     profile = tmp_path / ".legion/agents/sample"
     profile.mkdir(parents=True)
     monkeypatch.setenv("SAMPLE_HOME", str(profile))
@@ -281,27 +441,6 @@ def gap(error_type: type[Exception], *messages: str) -> Iterator[None]:
         if str(error) not in messages:
             raise
         raise CapabilityGapError(str(error)) from error
-
-
-@pytest.mark.parametrize(
-    "placement",
-    [
-        pytest.param("local", marks=pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 9: expose local member launch at the launch boundary")),
-        pytest.param("ssh", marks=pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 3: expose SSH worker member commands at the placement boundary")),
-    ],
-)
-def test_member_command_boundary(placement: str, tmp_path: Path) -> None:
-    # These services hand off to a supervisor. Their public preparation does not return the child command.
-    command: object
-    if placement == "local":
-        agent = Agent.model_validate({"id": "codex-sample", "tool": "codex", "configDir": str(tmp_path)})
-        command = _local_run.LocalRun(tmp_path, TOKEN).prepare(agent, tmp_path, tmp_path)
-    else:
-        agent = Agent.model_validate({"id": "codex-sample", "tool": "codex", "worker": "ssh:sample-worker"})
-        command = _remote_run.RemoteRun("sample-worker", TOKEN, TOKEN, "linux").prepare(agent, tmp_path, tmp_path)
-    if command is None:
-        raise CapabilityGapError(f"{placement} preparation exposes no member argv or environment")
-    assert isinstance(command, MemberCommand)
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 2: use the packaged catalog for both context packs")
@@ -424,7 +563,9 @@ def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     write_settings(home, sample)
     session = FORMATS["event"]["room"]
     _overseer.save_last(repo, home, _overseer.LastLaunch(account=sample.id, guardian="sample", session=session))
-    monkeypatch.setattr(_repository, "code_root", lambda folder: folder)
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "-C", str(repo), "init", "--quiet", "--template="], check=True, timeout=20)
     captured: list[_overseer.Launch] = []
 
     def start(_repo: Path, launch: _overseer.Launch, **_options: object) -> int:

@@ -1,17 +1,37 @@
 {
-  "args": [
-    "-p",
-    "--model",
-    "sample-model",
-    "--permission-mode",
-    "bypassPermissions",
-    "--strict-mcp-config",
-    "--output-format",
-    "stream-json",
-    "--verbose"
-  ],
-  "stdin": true,
-  "fallback": "<tmp>/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.stdout.md",
+  "fallback": "<tmp>/home/.legion/run/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.stdout.md",
+  "launch": {
+    "argv": [
+      "<tmp>/bin/claude",
+      "-p",
+      "--model",
+      "sample-model",
+      "--permission-mode",
+      "bypassPermissions",
+      "--strict-mcp-config",
+      "--output-format",
+      "stream-json",
+      "--verbose"
+    ],
+    "env": {
+      "CLAUDE_CONFIG_DIR": "<tmp>/home/.legion/agents/claude-sample",
+      "GH_CONFIG_DIR": "<tmp>/unselected",
+      "GIT_CONFIG_GLOBAL": "<tmp>/empty-git-config",
+      "GIT_CONFIG_NOSYSTEM": "1",
+      "HOME": "<tmp>/home",
+      "KEEP": "yes",
+      "LEGION_HOME": "<tmp>/home",
+      "LEGION_INBOX": "<tmp>/home/.legion/run/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/inbox",
+      "LEGION_PRIVATE_CHECKOUT": "1",
+      "LEGION_ROLE": "member",
+      "LEGION_TASK": "<tmp>/home/.legion/run/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/brief.md",
+      "PATH": "<tmp>/bin|<git-bin>",
+      "TELEGRAM_STATE_DIR": "<tmp>/home/.legion/channels/telegram/.none",
+      "TEMP": "<tmp>",
+      "TMP": "<tmp>",
+      "TMPDIR": "<tmp>"
+    }
+  },
   "probe": {
     "argv": [
       "<python>",
@@ -22,13 +42,20 @@
       "[\"<tmp>/bin/claude\", \"auth\", \"status\"]"
     ],
     "env": {
-      "CI": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-      "CLAUDE_CONFIG_DIR": "<tmp>/home/.legion/agents/claude-sample", "DISABLE_AUTOUPDATER": "1",
-      "GH_CONFIG_DIR": "<tmp>/probe", "GH_PROMPT_DISABLED": "1",
-      "GIT_CEILING_DIRECTORIES": "<tmp>", "GIT_CONFIG_NOSYSTEM": "1",
-      "GIT_TERMINAL_PROMPT": "0", "KEEP": "yes",
-      "LEGION_HOME": "<tmp>/home", "PATH": "<tmp>/bin",
+      "CI": "1",
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+      "CLAUDE_CONFIG_DIR": "<tmp>/home/.legion/agents/claude-sample",
+      "DISABLE_AUTOUPDATER": "1",
+      "GH_CONFIG_DIR": "<tmp>/probe",
+      "GH_PROMPT_DISABLED": "1",
+      "GIT_CEILING_DIRECTORIES": "<tmp>",
+      "GIT_CONFIG_NOSYSTEM": "1",
+      "GIT_TERMINAL_PROMPT": "0",
+      "KEEP": "yes",
+      "LEGION_HOME": "<tmp>/home",
+      "PATH": "<tmp>/bin",
       "TELEGRAM_STATE_DIR": "<tmp>/home/.legion/channels/telegram/.none"
     }
-  }
+  },
+  "stdin": true
 }

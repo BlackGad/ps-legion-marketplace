@@ -1,17 +1,32 @@
 {
-  "args": [
-    "exec",
-    "-m",
-    "sample-model",
-    "--dangerously-bypass-approvals-and-sandbox",
-    "-C",
-    "<tmp>/ssh/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/repo",
-    "-o",
-    "<tmp>/ssh/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.last.md",
-    "-"
-  ],
-  "stdin": true,
-  "fallback": "<tmp>/ssh/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.last.md",
+  "fallback": "<tmp>/home/.legion/run/remote/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.last.md",
+  "launch": {
+    "argv": [
+      "<tmp>/bin/codex",
+      "exec",
+      "-m",
+      "sample-model",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "-C",
+      "<tmp>/home/.legion/run/remote/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/repo",
+      "-o",
+      "<tmp>/home/.legion/run/remote/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.last.md",
+      "-"
+    ],
+    "env": {
+      "CODEX_HOME": "<tmp>/home/.legion/agents/codex-sample",
+      "HOME": "<tmp>/home",
+      "LEGION_INBOX": "<tmp>/home/.legion/run/remote/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/inbox",
+      "LEGION_PRIVATE_CHECKOUT": "1",
+      "LEGION_ROLE": "member",
+      "LEGION_TASK": "<tmp>/home/.legion/run/remote/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/brief.md",
+      "PATH": "<tmp>/bin|<git-bin>",
+      "TEMP": "<tmp>",
+      "TMP": "<tmp>",
+      "TZ": "UTC",
+      "USERPROFILE": "<tmp>/home"
+    }
+  },
   "probe": {
     "argv": [
       "sample-worker",
@@ -24,6 +39,33 @@
     ],
     "env": {
       "PATH": "<tmp>/ssh-bin"
+    }
+  },
+  "stdin": true,
+  "worker_probe": {
+    "argv": [
+      "<tmp>/bin/codex",
+      "app-server",
+      "--listen",
+      "stdio://"
+    ],
+    "env": {
+      "CI": "1",
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+      "CODEX_HOME": "<tmp>/home/.legion/agents/codex-sample",
+      "DISABLE_AUTOUPDATER": "1",
+      "GH_CONFIG_DIR": "<probe-scratch>",
+      "GH_PROMPT_DISABLED": "1",
+      "GIT_CEILING_DIRECTORIES": "<tmp>",
+      "GIT_CONFIG_GLOBAL": "<tmp>/empty-git-config",
+      "GIT_CONFIG_NOSYSTEM": "1",
+      "GIT_TERMINAL_PROMPT": "0",
+      "HOME": "<tmp>/home",
+      "KEEP": "yes",
+      "PATH": "<tmp>/bin|<git-bin>",
+      "TEMP": "<tmp>",
+      "TMP": "<tmp>",
+      "TMPDIR": "<tmp>"
     }
   }
 }
