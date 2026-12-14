@@ -48,7 +48,6 @@ NOT_UNDERSTOOD = "worker {w}: the worker gave an answer this Legion does not und
 # The refusals the worker's entry prints, in the words it uses. Anything else is never shown, because it is the worker's text.
 _REFUSALS = {
     ADMIN_REFUSAL: ADMIN,
-    "Copilot accounts are unavailable on SSH workers.": "worker {w}: Copilot accounts are unavailable on SSH workers.",
     "this worker operating system is not supported": "worker {w}: Legion workers on this operating system are not supported yet.",
     "account is not a stock worker account in its own folder": "worker {w}: the account is not a stock worker account in its own folder.",
 }

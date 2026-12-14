@@ -104,20 +104,13 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
 
 
 def require_local_copilot_version(program: Path | None = None) -> None:
+    unreadable = "cannot read the Copilot CLI version on local; check the installation and dispatch again"
     try:
         version = host_tool_version("copilot", program)
-    except SecurityError:
-        version = None
-    require_copilot_version(version, "local")
-
-
-def require_copilot_version(version: object, placement: str) -> None:
-    unreadable = f"cannot read the Copilot CLI version on {placement}; check the installation and dispatch again"
-    if not isinstance(version, str) or not re.fullmatch(_VERSION, version):
-        raise SecurityError(unreadable)
-    try:
+        if version is None:
+            raise SecurityError(unreadable)
         comparison = compare_versions(version, COPILOT_MIN_VERSION)
-    except ValueError:
+    except (SecurityError, ValueError):
         raise SecurityError(unreadable) from None
     if comparison < 0:
         raise SecurityError(f"Copilot CLI {version} is older than {COPILOT_MIN_VERSION}; update it and dispatch again")

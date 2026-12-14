@@ -68,10 +68,7 @@ from legion.services.dispatch._contained_engine import guest_layout, placement_d
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.dispatch._security import SecurityError
-from legion.services.dispatch._tool_version import (
-    require_copilot_version,
-    require_local_copilot_version,
-)
+from legion.services.dispatch._tool_version import require_local_copilot_version
 from legion.services.limits._summary import limit_summary
 from legion.services.repository import _lease
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
@@ -779,9 +776,6 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, system: WorkerSy
     account = _remote_reply(worker, system, "account", identity, agent.id, deadline=deadline)
     if account.get("state") != "ok" or account.get("tool") != agent.tool:
         raise _RefusalError(f"account {agent.id} on {worker} is not ready; run legion account add {agent.tool} {agent.id} --remote {worker}.")
-    if agent.tool == "copilot":
-        versions = _remote_reply(worker, system, "versions", identity, deadline=deadline)
-        require_copilot_version(versions.get("copilot"), f"worker {worker}")
     return _RemoteRun(run_layout(path, token), identity, root, system)
 
 

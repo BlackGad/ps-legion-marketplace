@@ -279,7 +279,7 @@ Behaviour not observed is named as such, and the placement that depends on it re
 
 - **Local placement.** The host version reader checks the executable selected for the account with automatic updates disabled (`services/dispatch/_tool_version.py`).
 - **Container placement.** **New:** the verified `version` label of the image selected for the run. The host version can be missing, and then a cached or freshly built image supplies the actual version (`services/dispatch/_contained.py:287-308,427-464`).
-- **SSH placement.** The version check reads the worker's `versions` reply. Copilot placement is still local-only.
+- **SSH placement.** **New:** the admission version check will read the worker's `versions` reply when SSH placement is enabled for Copilot.
 
 A missing stock Copilot executable on the host is refused with `copilot is not installed; run legion tool install --tool copilot`. An unreadable version is refused with `cannot read the Copilot CLI version on <placement>; check the installation and dispatch again`. An older version is refused with `Copilot CLI <version> is older than 1.0.125; update it and dispatch again`.
 

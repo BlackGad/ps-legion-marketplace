@@ -141,6 +141,9 @@ def test_copilot_versions_and_account_inventory_are_read_only(worker_home: Path,
 
     added = remote(worker_home, "account-add", identity, ACCOUNT, "copilot")
     assert (added.exit_code, added.stdout.strip()) == (2, "Copilot accounts are unavailable on SSH workers.")
+    for verb in ("account", "account-remove", "signin", "probe"):
+        refused = remote(worker_home, verb, identity, ACCOUNT)
+        assert (refused.exit_code, refused.stdout.strip()) == (2, "Copilot accounts are unavailable on SSH workers.")
     assert settings.read_text(encoding="utf-8") == configured
     assert not (worker_home / ".legion/agents" / ACCOUNT).exists()
 
@@ -469,14 +472,22 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
 
 
 @pytest.mark.parametrize("stopped", [False, True])
-def test_start_and_supervisor_recheck_the_stock_account(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch, stopped: bool) -> None:
+@pytest.mark.parametrize("copilot", [False, True])
+def test_start_and_supervisor_recheck_the_stock_account(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch, stopped: bool, copilot: bool) -> None:
+    reason = "account is not a stock worker account in its own folder"
+    if copilot:
+        settings = _home.settings_path(worker_home)
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        agent = {"id": ACCOUNT, "tool": "copilot", "configDir": f"~/.legion/agents/{ACCOUNT}"}
+        settings.write_text(json.dumps({"schemaVersion": 1, "agents": [agent], "channels": []}), encoding="utf-8")
+        reason = "Copilot accounts are unavailable on SSH workers."
     root = worker_home / ".legion/run/remote" / TOKEN
     (root / "repo").mkdir(parents=True)
     (root / "brief.md").write_bytes(b"task")
     (root / "launch.json").write_text('{"args":[],"stdin":false,"mode":"review","author":["Member","member@example.invalid"]}', encoding="utf-8")
     (root / "staged").write_text("b" * 40, encoding="ascii")
     refused = remote(worker_home, "start", identity, TOKEN, ACCOUNT)
-    assert (refused.exit_code, refused.stdout.strip()) == (2, "account is not a stock worker account in its own folder")
+    assert (refused.exit_code, refused.stdout.strip()) == (2, reason)
     assert not (root / "started").exists()
 
     if stopped:
@@ -488,4 +499,4 @@ def test_start_and_supervisor_recheck_the_stock_account(worker_home: Path, ident
     if stopped:
         assert not (root / "result/stderr.tail").exists()
     else:
-        assert (root / "result/stderr.tail").read_bytes() == b"account is not a stock worker account in its own folder\n"
+        assert (root / "result/stderr.tail").read_bytes() == (reason + "\n").encode()

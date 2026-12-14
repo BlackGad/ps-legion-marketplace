@@ -67,6 +67,7 @@ _PATTERNS = {
     "commit": r"[0-9a-f]{40}|[0-9a-f]{64}",
 }
 _ACCOUNT_VERBS = {"account", "account-remove", "signin", "probe"}
+_COPILOT_UNAVAILABLE = "Copilot accounts are unavailable on SSH workers."
 _OPERANDS = dict(_exchange_archive.VERBS)
 
 
@@ -115,18 +116,18 @@ def _worker_account_state(home: Path, agent: Agent) -> Literal["incomplete", "ok
     return "mismatch" if os.path.lexists(wanted) else "incomplete"
 
 
-def worker_account(home: Path, account: str, *, inventory: bool = False) -> tuple[Literal["absent", "incomplete", "ok", "mismatch"], Agent | None]:
+def worker_account(home: Path, account: str) -> tuple[Literal["absent", "incomplete", "ok", "mismatch"], Agent | None]:
     agent = next((entry for entry in _worker_agents(home) if entry.id == account), None)
     if agent is None:
         return "absent", None
-    if not inventory and agent.tool not in REMOTE_TOOLS:
-        return "mismatch", agent
+    if agent.tool == "copilot":
+        raise RunRefusalError(_COPILOT_UNAVAILABLE)
     return _worker_account_state(home, agent), agent
 
 
 def _add_account(home: Path, account: str, tool: str) -> int:
     if tool not in REMOTE_TOOLS:
-        raise RemoteRefusalError("Copilot accounts are unavailable on SSH workers.")
+        raise RemoteRefusalError(_COPILOT_UNAVAILABLE)
     source = _plugins.Source(DEFAULT_SOURCE, installed_track(home))
     state, agent = worker_account(home, account)
     if state == "absent":
@@ -152,7 +153,7 @@ def _account_ready(folder: Path, tool: str) -> bool:
 
 
 def _account(home: Path, verb: str, account: str) -> int:
-    state, agent = worker_account(home, account, inventory=True) if verb == "account" else worker_account(home, account)
+    state, agent = worker_account(home, account)
     wanted = home / ".legion" / "agents" / account
     if verb == "account":
         if state == "absent":
