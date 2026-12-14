@@ -103,12 +103,12 @@ def _member_scope(home: Path, directory: Path, account: str) -> Iterator[Callabl
     with ExitStack() as scope:
 
         def prepare(launch: Launch) -> MemberCommand:
+            inbox = directory / INBOX
             try:
                 command = account_command(agent, home, token_check=foundry_token)
+                environment = command.environment(member_environment(directory / _exchange_archive.INPUT_BRIEF, inbox if inbox.is_dir() and _home.owner_path_safe(inbox, directory) else None))
             except (LauncherError, FoundrySignInError) as error:
                 raise ValueError("could not prepare the member") from error
-            inbox = directory / INBOX
-            environment = command.environment(member_environment(directory / _exchange_archive.INPUT_BRIEF, inbox if inbox.is_dir() and _home.owner_path_safe(inbox, directory) else None))
             environment["LEGION_PRIVATE_CHECKOUT"] = "1"
             if command.provider_file:
                 path, content = command.provider_file

@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import zipfile
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Union
@@ -26,7 +28,7 @@ from legion.core._http import (
 )
 from legion.core._home import full_path, is_under, owner_path_safe
 from legion.core._plugin import PLUGIN_ROOT
-from legion.core._run import display_command, run_command
+from legion.core._run import copilot_environment, display_command, run_command
 from legion.core._settings_models import (
     BinaryDownload,
     HelpersCatalog,
@@ -85,7 +87,12 @@ def installed_version(recipe: InstallRecipe) -> Optional[str]:
         if found is None:
             return None
     try:
-        result = run_command(found, arguments, timeout=60)
+        with ExitStack() as scope:
+            environment = None
+            if name == "copilot":
+                scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix="legion-copilot-")))
+                environment = copilot_environment(os.environ, scratch) | {"COPILOT_HOME": str(scratch)}
+            result = run_command(found, arguments, timeout=60, env=environment)
     except OSError:
         return None
     if result.exit_code != 0:

@@ -68,6 +68,7 @@ from legion.services.dispatch._contained_engine import guest_layout, placement_d
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.dispatch._security import SecurityError
+from legion.services.dispatch._tool_version import require_local_copilot_version
 from legion.services.limits._summary import limit_summary
 from legion.services.repository import _lease
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
@@ -834,7 +835,11 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                         _check_resume(home, request, session, worker, bound_account, remote)
                         layout = remote.layout
                     else:
-                        target(agent, get_tool(agent.tool), home, worker=worker)
+                        if agent.tool == "copilot":
+                            program = target(agent, get_tool(agent.tool), home, worker=worker) if agent.command is not None else None
+                            require_local_copilot_version(program)
+                        else:
+                            target(agent, get_tool(agent.tool), home, worker=worker)
                         layout = run_layout(_exchange.local_run_base(home), token)
                 plan = _plan(agent, request, session, layout)
                 if destination == "container":

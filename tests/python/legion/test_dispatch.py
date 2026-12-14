@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shlex
 import shutil
 import sqlite3
@@ -228,6 +229,10 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         "import hashlib, json, os, stat, subprocess, sys, time\n"
         "from pathlib import Path\n"
         "tool, *args = sys.argv[1:]\n"
+        'if tool == "copilot" and "--version" in args:\n'
+        f"    version_file = Path({str(tmp_path / 'version')!r})\n"
+        '    print(version_file.read_text(encoding="utf-8") if version_file.is_file() else "GitHub Copilot CLI 1.0.125.")\n'
+        "    raise SystemExit(0)\n"
         'if "app-server" in args or "--stdio" in args:\n'
         '    probe = Path(__file__).parent / "probe"\n'
         '    with (probe / "calls").open("a", encoding="utf-8") as log:\n'
@@ -339,6 +344,21 @@ def send_dispatch(connection: Connection, arguments: dict[str, Any], request: in
     if thread is not None:
         params["_meta"] = {"threadId": thread}
     connection.send("tools/call", params, request)
+
+
+@pytest.mark.parametrize(
+    ("banner", "reason"),
+    [
+        ("unexpected output", "cannot read the Copilot CLI version on local; check the installation and dispatch again"),
+        ("GitHub Copilot CLI 1.0.124.", "Copilot CLI 1.0.124 is older than 1.0.125; update it and dispatch again"),
+    ],
+)
+def test_local_copilot_refuses_before_reservation(dispatch: DispatchBench, tmp_path: Path, banner: str, reason: str) -> None:
+    (tmp_path / "version").write_text(banner, encoding="utf-8")
+    with pytest.raises(DispatchError, match=re.escape(reason)):
+        dispatch.admit("copilot-version", tool="copilot")
+    assert _journal.get(dispatch.home, "copilot-version") is None
+    assert not dispatch.private.exists()
 
 
 def close_dispatch(connection: Connection, id: str, request: int, *, thread: str | None = SESSION) -> dict[str, Any]:

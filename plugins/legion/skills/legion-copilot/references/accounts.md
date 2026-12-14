@@ -1,6 +1,6 @@
 # Copilot CLI accounts
 
-Create an account with `legion account add copilot` using the [add guide](../../legion-personalisation/references/create.md). For local accounts, `legion account signin <id>` starts `copilot` with `COPILOT_HOME` set to the account folder. Copilot accounts run locally. The owner runs the command to log in and handles credential files.
+Create a local account with `legion account add copilot` using the [add guide](../../legion-personalisation/references/create.md). The owner runs `legion account signin <id>` for each account and handles credential files. Legion removes inherited `COPILOT_`, `GH_` and `GITHUB_` variables, sets `COPILOT_HOME` to the account folder and gives GitHub CLI an empty configuration folder.
 
 ## Foundry agent
 

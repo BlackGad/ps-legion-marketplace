@@ -275,15 +275,15 @@ Copilot members run in local, container and SSH placement and reopen their sessi
 
 Behaviour not observed is named as such, and the placement that depends on it refuses Copilot until a proof step shows it.
 
-**Supported CLI.** **New:** a Copilot member needs Copilot CLI 1.0.125 or later, the release whose behaviour this section describes. Admission reads the version where the member will run, before reservation:
+**Supported CLI.** A Copilot member needs Copilot CLI 1.0.125 or later. Admission checks the version before reservation.
 
-- **Local placement.** The existing host version reader (`services/dispatch/_tool_version.py`).
-- **Container placement.** The verified `version` label of the image selected for the run. The host version can be missing, and then a cached or freshly built image supplies the actual version (`services/dispatch/_contained.py:287-308,427-464`).
-- **SSH placement.** The worker's `versions` reply.
+- **Local placement.** The host version reader checks the executable selected for the account with automatic updates disabled (`services/dispatch/_tool_version.py`).
+- **Container placement.** **New:** the verified `version` label of the image selected for the run. The host version can be missing, and then a cached or freshly built image supplies the actual version (`services/dispatch/_contained.py:287-308,427-464`).
+- **SSH placement.** **New:** the worker's `versions` reply.
 
 An unreadable version is refused with `cannot read the Copilot CLI version on <placement>; check the installation and dispatch again`. An older version is refused with `Copilot CLI <version> is older than 1.0.125; update it and dispatch again`.
 
-**Identity.** One account folder holds one Copilot login, and nothing around the member may replace it. The CLI also accepts a token from `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, and its sign-in hint offers the GitHub CLI login. The quota probe already removes these: `probe_account_environment` drops every inherited `COPILOT_`, `GH_` and `GITHUB_` variable except the account's own `COPILOT_HOME`, and points `GH_CONFIG_DIR` at an empty folder (`services/limits/limit_probes/_shared.py:27,209-221`). Local launch and SSH sign-in inherit the caller's environment (`services/accounts/_account_command.py:39-42`, `services/workers/_remote.py:175-183`). **New:** every Copilot command in every placement uses the probe's filter, keeping the account's `COPILOT_HOME`: sign-in, the login check, the quota probe and the member launch. Containers already start from an empty environment (`services/workers/_container.py:196-225`, `containment/guest.py:35-54`), and SSH member launch from a short list (`services/workers/_remote.py:208-242`).
+**Identity.** One account folder holds one Copilot login. The shared filter drops inherited `COPILOT_`, `GH_` and `GITHUB_` variables and points `GH_CONFIG_DIR` at an empty folder (`core/_run.py`). Legion supplies the selected `COPILOT_HOME` and any Foundry settings it generates for that launch. The filter covers local launches, sign-in, plugin commands, version checks and quota probes. SSH sign-in and member launch use the same filter when enabled. **New:** the remote login check and the container entry points will apply the same account isolation. Containers start from an empty environment (`services/workers/_container.py`, `containment/guest.py`).
 
 Observed on the Windows host, with no token variables set: the login is kept per `COPILOT_HOME`. An empty folder reported "not signed in" while a neighbouring account folder on the same host was signed in and the GitHub CLI was signed in. The login did not cross homes, and the GitHub CLI login was not used. Local Copilot accounts therefore keep their current sign-in (`legion account signin` runs the tool in the owner's terminal, `cli/__init__.py:801-812`) and storage, and get no pin and no extra login check. Legion never reads, copies or prints a login, and never answers the CLI's prompts about one.
 
