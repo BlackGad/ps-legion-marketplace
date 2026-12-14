@@ -6,6 +6,7 @@ Standard library only. It never starts the tool and never sees credentials.
 
 import json
 import sys
+from pathlib import PurePosixPath, PureWindowsPath
 
 TEXT_FIELDS = ("brief", "report", "worktree")
 
@@ -32,8 +33,11 @@ def read_request() -> dict:
 def plan(request: dict) -> dict:
     resume = [f"--resume={request['resume']}"] if request["resume"] else []
     model = ["--model", request["model"]] if request["model"] else []
-    words = f"Read and follow the task in {request['brief']}."
-    args = [*resume, *model, "-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)"]
+    brief = request["brief"]
+    windows_brief = PureWindowsPath(brief)
+    run_folder = windows_brief.parent if windows_brief.is_absolute() else PurePosixPath(brief).parent
+    words = f"Read and follow the task in {brief}."
+    args = [*resume, *model, "-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", f"--add-dir={run_folder}"]
     return {"args": args, "stdin": "none", "fallback": request["report"] + ".stdout.md"}
 
 

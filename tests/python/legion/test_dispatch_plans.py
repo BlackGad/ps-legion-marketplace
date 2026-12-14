@@ -108,7 +108,7 @@ def test_codex_model_and_resume():
 
 def test_copilot_new_run_and_resume():
     words = "Read and follow the task in /w/.legion/temp/brief.md."
-    tail = ["-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)"]
+    tail = ["-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", "--add-dir=/w/.legion/temp"]
     assert plan("copilot") == {
         "args": tail,
         "stdin": "none",
@@ -144,6 +144,7 @@ def test_awkward_values_stay_one_argument(tool):
     assert SENTINEL not in json.dumps(result)
     if tool == "copilot":
         assert f"Read and follow the task in {folder}/brief file.md." in result["args"]
+        assert f"--add-dir={folder}" in result["args"]
     if tool == "codex":
         assert "s &1" in result["args"]
 
@@ -185,4 +186,5 @@ def test_plan_uses_destination_path_flavor_for_arguments_and_fallback(base: Pure
     assert codex["fallback"] == str(root / "out" / "report.md.last.md")
     copilot = plan("copilot", **paths)
     assert f"Read and follow the task in {root / 'brief.md'}." in copilot["args"]
+    assert f"--add-dir={root}" in copilot["args"]
     assert copilot["fallback"] == str(root / "out" / "report.md.stdout.md")
