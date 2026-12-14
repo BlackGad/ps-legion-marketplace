@@ -50,6 +50,9 @@ def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
                 if worker.kind == "container" and (unsettled := _journal.unsettled(home, account=account)):
                     raise AccountError(f"account {account} has container runs to settle: {', '.join(unsettled)}.")
                 line = f"Config folder kept at {agent.config_dir}."
+        if agent.tool == "copilot" and worker is not None:
+            # A reused profile cannot inherit the pin of a removed account.
+            _pool.forget_identity(home, agent, worker)
         settings.agents = [other for other in settings.agents if other.id != account]
         _settings_io.save_locked(home, settings)
         if worker is not None:
