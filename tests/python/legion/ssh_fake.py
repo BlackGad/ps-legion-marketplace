@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pytest
+from fake_cli import write_shim
 from fake_log import append_json_line
 
 if sys.platform == "win32":
@@ -46,7 +47,7 @@ FORWARDINGS = ("localforward", "remoteforward", "dynamicforward")
 BOOLEAN_NAMES = ("controlmaster", "updatehostkeys", "requesttty")
 OMITTED_WHEN_NONE = ("controlpath", "remotecommand")
 ECHO_LEGION = "import json, sys\nprint(json.dumps(sys.argv[1:]))\n"
-COPILOT = """
+_COPILOT = """
 import json, os, sys
 from pathlib import Path
 
@@ -88,6 +89,12 @@ else:
 """
 REJECTED = 2
 FAILURE_LOG = "failure.txt"
+
+
+def write_copilot_shim(folder: Path) -> None:
+    script = folder / "copilot.py"
+    script.write_text(_COPILOT, encoding="utf-8")
+    write_shim(folder / "bin", "copilot", script)
 
 
 def seed_worker_identity(home: Path) -> str:

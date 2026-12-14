@@ -21,15 +21,14 @@ from fake_cli import (
     MARKETPLACE,
     PLUGIN,
     plugin_root,
-    write_shim,
 )
 from lease_fakes import write_lease
 from mcp_protocol_fake import Connection
 from ssh_fake import (
-    COPILOT,
     SYSTEM,
     Workers,
     windows_executable,
+    write_copilot_shim,
 )
 
 from legion.cli import main
@@ -676,9 +675,7 @@ def copilot_worker(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> Path:
     for home in (bench.home, bench.worker_home):
         settings = _home.settings_path(home)
         settings.write_text(settings.read_text(encoding="utf-8").replace('"tool": "claude"', '"tool": "copilot"'), encoding="utf-8")
-    script = bench.worker_home.parent / "copilot.py"
-    script.write_text(COPILOT, encoding="utf-8")
-    write_shim(bench.worker_home.parent / "bin", "copilot", script)
+    write_copilot_shim(bench.worker_home.parent)
     (bench.worker_home / "prove-copilot").touch()
     return bench.worker_home / ".legion/agents" / ACCOUNT
 
