@@ -272,7 +272,7 @@ Run `legion help` for the full list.
 | `legion account add <tool> <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
 | `legion account rename <id> <new-id>` | Rename an account and keep its folder. |
-| `legion account remove <id> [--forget]` | Remove an account and keep its folder. `--forget` drops the record of an account on a worker that cannot be reached. |
+| `legion account remove <id> [--forget]` | Remove an account and keep its folder. Removal clears remembered quota pool membership and any saved Copilot identity pin when the binding is known. `--forget` drops the record of an account on a worker that cannot be reached. |
 
 #### Run an account's tool directly
 
@@ -722,7 +722,7 @@ A first plugin install on the worker can take several minutes, so adding an acco
 
 #### Remove an account or replace enrollment
 
-When you remove a remote account, settle its runs first, then run `legion account remove <id>`. Its folder stays on the worker. If the worker refuses removal, Legion keeps the host record. If the connection fails or the host key is not trusted, Legion keeps the host record so a repeat can finish the removal once the worker answers. If the worker was never fully prepared (for example after an interrupted deploy), removal asks you to run `legion remote deploy <alias>` first. For a worker that is lost for good, reinstalled, or otherwise refusing, `legion account remove <id> --forget` drops the host record and leaves the account set up on the worker; it still refuses while the account has unsettled runs. To rename a remote account, remove it and add it with the desired ID.
+When you remove a remote account, settle its runs first, then run `legion account remove <id>`. Its folder stays on the worker. Legion clears a saved Copilot identity pin before contacting the worker and stops if the pin cannot be removed. If the worker refuses removal, Legion keeps the host record. If the connection fails or the host key is not trusted, Legion keeps the host record so a repeat can finish the removal once the worker answers. If removal fails during the worker step and Legion keeps the account, its Copilot login check reports `no pin` until you sign in again. If the worker was never fully prepared (for example after an interrupted deploy), removal asks you to run `legion remote deploy <alias>` first. For a worker that is lost for good, reinstalled, or otherwise refusing, `legion account remove <id> --forget` drops the host record and leaves the account set up on the worker; it still refuses while the account has unsettled runs. If the enrollment record is missing, Legion leaves any pin whose binding it cannot determine. To rename a remote account, remove it and add it with the desired ID.
 
 After removing the accounts, run `legion remote remove build-box` to forget the enrollment on this machine. This leaves the worker files and identity in place. Before adding that login again, even from this machine with the same alias, delete `~/.legion/run/remote/identity` on the worker once no Legion host or alias is using it. If an alias reaches a different machine or login, settle its runs and replace the enrollment. Host setup and update skip remote accounts.
 
