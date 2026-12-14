@@ -296,6 +296,27 @@
       ],
       "type": "object"
     },
+    "OverseerNameArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "arguments": {
+          "description": "Overseer session naming arguments. Replace {name} in each argument with the display name.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "onResume": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "arguments"
+      ],
+      "type": "object"
+    },
     "Platform": {
       "additionalProperties": false,
       "properties": {
@@ -539,6 +560,9 @@
         "type": "string"
       },
       "type": "array"
+    },
+    "overseerNameArgs": {
+      "$ref": "#/$defs/OverseerNameArgs"
     },
     "allowRules": {
       "items": {

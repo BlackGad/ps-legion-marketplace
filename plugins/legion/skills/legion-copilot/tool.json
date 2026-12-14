@@ -3,6 +3,7 @@
   "id": "copilot", "command": "copilot", "configEnv": "COPILOT_HOME",
   "foundry": {"deploymentPrefix": "claude", "aliases": []},
   "overseerArgs": ["-i"],
+  "overseerNameArgs": {"arguments": ["--name={name}"]},
   "plugin": {
     "defaultConfigDir": "~/.copilot",
     "installedRoot": "installed-plugins/ps-legion-marketplace/legion",

@@ -1391,6 +1391,35 @@ def test_copilot_overseer_session_arguments(home: Path, repo: Path, recording_ac
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("tool", "prefix", "suffix"),
+    [
+        ("claude", ["--resume", THREAD], []),
+        ("codex", ["resume", THREAD], []),
+        ("copilot", [f"--resume={THREAD}"], ["-i"]),
+    ],
+)
+def test_overseer_name_arguments_follow_the_tool_descriptor(
+    home: Path, repo: Path, launched: list, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, prefix: list[str], suffix: list[str]
+) -> None:
+    plugin = tmp_path / "plugin"
+    shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills")
+    path = plugin / "skills" / f"legion-{tool}" / "tool.json"
+    descriptor = json.loads(path.read_bytes())
+    descriptor["overseerNameArgs"] = {"arguments": ["--fixture-title={name}"], "onResume": True}
+    path.write_text(json.dumps(descriptor), encoding="utf-8")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    if tool == "claude":
+        transcript = home / "claude" / "projects" / "project" / f"{THREAD}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.touch()
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account=f"{tool}-a", guardian="fixture", session=THREAD))
+
+    assert _overseer.run(repo, home, no_channel=True) == 0
+    assert launched[0][1].arguments == [*prefix, "--fixture-title=fixture · my project", *suffix, "continue as the overseer"]
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(("saved_guardian", "saved_account"), [("fixture", "claude-a"), ("fixture", "codex-a"), ("another", "claude-a"), ("", "claude-a")])
 def test_explicit_account_discards_saved_sessions(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, saved_guardian: str, saved_account: str) -> None:
     calls = fake_account(monkeypatch, 0)

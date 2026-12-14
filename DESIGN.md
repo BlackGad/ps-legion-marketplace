@@ -140,7 +140,7 @@ The repository assignment is one ID line in the local `.legion/guardian` file. W
 
 An overseer launch allows one awake Guardian per repository and one repository per awake Guardian in the Legion home. The console checks admission before choosing an account or opening a Terminal tab. The process that runs the session checks again under `~/.legion/run/guardians.lock`, writes any new assignment before creating its profile, and registers the launch. The lock is released before writing launch history or starting a receiver or client. The registration stays live through receiver shutdown. Its lines are PID, tool, account, launch ID, Guardian ID, and resolved repository key. The update reader accepts the first four lines of either format. Member registrations keep their `member` marker on line four, and limits count those members across the home.
 
-The launcher builds the display name from the Guardian ID and repository root folder, with the folder alone as the fallback when no Guardian ID is supplied. Claude receives `--name <name>` on start and resume. Copilot receives `--name=<name>` on start and resumes by saved session ID, keeping the existing name. Codex has no launch option to set a session name.
+Each CLI skill's `tool.json` can declare `overseerNameArgs.arguments` with a `{name}` placeholder and enable `overseerNameArgs.onResume` for resumes. The launcher replaces the placeholder within each argument with the Guardian ID and repository root folder, or the folder alone when no Guardian ID is supplied. Claude declares `--name <name>` for start and resume. Copilot declares `--name=<name>` for start and resumes by saved session ID. Codex omits the field because its CLI has no launch option to set a session name.
 
 ### Lease and handoff
 
