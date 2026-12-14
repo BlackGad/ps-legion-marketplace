@@ -54,7 +54,7 @@ from legion.services.runs._entry import (
     run_entry,
     supervise,
 )
-from legion.services.runs._named_run import Launch, MemberCommand, require_copilot_session
+from legion.services.runs._named_run import Launch, MemberCommand, require_copilot_launch
 from legion.services.workers import ADMIN_REFUSAL, UNENROLLED
 from legion.services.workers._worker_apply import installed_track
 
@@ -184,17 +184,14 @@ def _account(home: Path, verb: str, account: str) -> int:
         program, prefix = _launchers.command_prefix(target)
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
         account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home)
-        if tool.id == "copilot" and _home.is_reparse(folder / "config.json"):
+        if (filename := tool.login_files.get("link")) and _home.is_reparse(folder / filename):
             raise SecurityError("The login file is linked; move the link out of the account folder")
         if verb == "signin":
             if tool.id == "codex":
-                if _home.is_reparse(folder / "auth.json"):
+                if (filename := tool.login_files.get("ready")) and _home.is_reparse(folder / filename):
                     raise SecurityError("The login file is linked; move the link out of the account folder")
                 ensure_file_store(folder)
-                prefix = [*prefix, "login", "--device-auth"]
-            elif tool.id == "copilot":
-                prefix = [*prefix, "login", "--device-code"]
-            code = subprocess.run(_native_command(str(program), prefix), env=account_command.environment(), check=False).returncode
+            code = subprocess.run(_native_command(str(program), [*prefix, *tool.signin_args]), env=account_command.environment(), check=False).returncode
             return 0 if code == 0 else 1
         return _probe_account(tool.id, tool.config_env, folder, account_command)
     return 0
@@ -246,11 +243,7 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberComma
         raise ValueError("could not prepare the worker member") from error
     folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
     if tool.id == "copilot":
-        if _home.is_reparse(folder / "config.json"):
-            raise RunRefusalError("The login file is linked; move the link out of the account folder")
-        # Launch.session is also set for fresh runs. The Copilot plan emits --resume=<uuid> only on reopen.
-        if launch.session and f"--resume={launch.session}" in launch.args:
-            require_copilot_session(folder, agent.id, launch.session)
+        require_copilot_launch(folder, agent.id, launch, tool.login_files.get("link"))
     account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home)
     try:
         env = account_command.environment(_environment(home))

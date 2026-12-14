@@ -142,8 +142,8 @@ class Worker(SettingsModel):
 _HOST_WORKERS = ["local", "container"]
 _REMOTE_REFUSED = ["config_dir", "provider", "command"]
 _CONTAINER_REFUSED = ["provider", "command"]
-CONTAINER_TOOLS = ["claude", "codex"]
-REMOTE_TOOLS = [*CONTAINER_TOOLS, "copilot"]
+CONTAINER_TOOLS = ["claude", "codex", "copilot"]
+REMOTE_TOOLS = list(CONTAINER_TOOLS)
 COPILOT_PROVEN_SSH_SYSTEMS: tuple[WorkerSystem, ...] = ()
 
 
@@ -574,6 +574,8 @@ class ToolDescriptor(ToolModel):
     id: Name
     command: Text
     config_env: EnvironmentName
+    signin_args: list[str]
+    login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     foundry: Optional[Foundry]
     overseer_args: list[str]
     overseer_name_args: Optional[OverseerNameArgs] = None

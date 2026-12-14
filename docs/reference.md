@@ -591,7 +591,7 @@ Use `progress`, `wait`, `collect` and `dispatch-close` across all placements. Th
 
 ### Member placement
 
-Choose placement per account. A repository can use all three. Only local accounts can lead overseers or own channels. Use local placement for Copilot, Foundry and custom programs.
+Choose placement per account. A repository can use all three. Only local accounts can lead overseers or own channels. Foundry and custom programs use local placement. Copilot members use local or container placement.
 
 ```mermaid
 flowchart TD
@@ -615,16 +615,16 @@ Owner placement rules (for example "all Windows testing goes to this worker") ar
 
 1. Put `docker` and `devcontainer` on PATH. Select a local engine via `DOCKER_HOST` or the Docker context, using a Unix socket or named pipe on this machine. Legion uses that endpoint for every call. It supplies its own Dev Container definition and ignores the repository's configuration.
 2. If the Dev Container CLI is missing, the account-add plan can install it with npm after approval. If npm is also missing, install Node.js and put npm on PATH, then retry. Complete any Docker steps shown in the plan. Native Linux requires a UID 1000 login owning its writable dedicated folder and an engine without user namespace remapping.
-3. Use a dedicated Claude Code or Codex subscription. For the packaged image run `legion account add <tool> --container default`. Run the printed `legion account signin <id>` yourself from any directory. Sign-in always uses the default image and saves the file-backed login (`.credentials.json` or `auth.json`) in the dedicated folder mounted at `/member/account`. Retry sign-in directly if it fails.
+3. Use a dedicated Claude Code, Codex or Copilot subscription. For the packaged image run `legion account add <tool> --container default`. Run the printed `legion account signin <id>` yourself from any directory. Sign-in uses the default image and the dedicated folder mounted at `/member/account`. For Copilot, run sign-in in your own terminal and answer the device-code login's storage prompt. Sign-in succeeds when a fresh container can verify the saved login.
 4. For Codex, sign-in writes `cli_auth_credentials_store = "file"` in a missing or empty `config.toml`. If Legion reports that an existing profile lacks that exact top-level value, set it above the first table header in the file Legion names, then retry. Approve any named environment in each dispatch repository. [Named container base](#named-container-base)
 
-Legion checks the login file exists without opening it. It refuses links along the profile path and overlaps with the host checkout, worktree, Git directories, protected home data or other accounts. The account folder is the sole host mount. Sign-in, the dispatch quota check and the member use the tool's account folder variable to find that mount. Concurrent runs on separate targets use separate containers but share that folder and can reach the public network.
+Legion checks for Claude and Codex login files without opening them. It verifies Copilot's signed-in account before checking quota or staging a dispatch. Status displays `login checked at run` for a Copilot container account. It refuses links along the profile path and overlaps with the host checkout, worktree, Git directories, protected home data or other accounts. The account folder is the sole host mount. Sign-in, the dispatch quota check and the member use the tool's account folder variable to find that mount. Concurrent runs on separate targets use separate containers but share that folder and can reach the public network.
 
 #### Prepare the image and inspect the container
 
 At first sign-in or dispatch, Legion builds the selected tool's Dockerfile over the default or approved base, then its fixed Dockerfile. The tool layer installs the detected host tool's Linux release, or latest if absent on the host. Codex uses the official bundle with command helpers. HTTP 404 falls back to the standalone CLI. Other archive or download errors stop the build.
 
-Containers accept Claude Code and Codex CLI. Use local placement for Copilot. See the [Copilot member design](../DESIGN.md#copilot-members).
+Copilot container members need CLI 1.0.125 or later. To resume a member, the session folder must still exist in the account mount. See the [Copilot member design](../DESIGN.md#copilot-members).
 
 Legion reuses default bases and verified final images with matching labels and a Legion tag for their exact image ID. After a successful build, it asks Docker to remove older verified final images for the same tool and base family if they have only their Legion tag and no repository digests. Docker can retain images that a running or stopped container still uses.
 
@@ -660,7 +660,7 @@ If your Dockerfile needs a host variable during the build, grant it by name with
 
 - **Runtime grants.** Repeat `--runtime-secret NAME` at lock time. Only names are needed then. Every lock replaces both grant lists. Include every grant you intend to keep. Omitting a flag clears its list.
 - **Reserved names.** Legion refuses granted names already in image `ENV`. Both lists reserve `PROGRAMFILES` in any letter case because Docker receives the host variable on Windows for Buildx discovery.
-- **Dispatch values.** Set each approved runtime variable in the dispatcher's environment. MCP must inherit them. Explicitly empty values are valid. The encoded map must fit in 64 KiB. Legion checks values before reservation and delivers them in memory at member start. Collection after startup needs no values.
+- **Dispatch values.** Set each approved runtime variable in the dispatcher's environment. MCP must inherit them. Explicitly empty values are valid. The encoded map must fit in 64 KiB. Legion checks values before reservation and delivers them in memory at member start. Copilot's member environment drops names beginning with `COPILOT_`, `GH_` or `GITHUB_`. Collection after startup needs no values.
 - **Exposure.** Build code can copy grants into files or logs. Members can read, copy or transmit runtime values. The base supplies binaries and environment variables. Legion checks keys against granted names and warns about potentially sensitive names.
 
 ##### Inspect approval and diagnose a refusal

@@ -125,7 +125,7 @@ def _review_checkout(worktree: Path, commit: str) -> str:
 def _probe_member(home: Path, request: Mapping[str, str], placement: Placement, agent: Agent, stop_requested: Callable[[], bool]) -> datetime | None:
     worktree = Path(request["worktree"])
     placement.prepare(agent, Path(request["repo"]), worktree)
-    if agent.tool == "copilot" and isinstance(placement, _remote_run.RemoteRun):
+    if agent.tool == "copilot" and isinstance(placement, (_remote_run.RemoteRun, _contained_run.ContainedRun)):
         print(f"Checking Copilot sign-in for {agent.id} on {placement.location}...", file=sys.stderr, flush=True)
         placement.require_copilot_login(home, agent, stop_requested)
     if agent.provider is not None:

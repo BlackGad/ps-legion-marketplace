@@ -270,6 +270,9 @@ elif args[:1] == ["run"] and "--tty" in args:
     assert "--pull=never" in args
     assert find_image(next(arg for arg in args if arg.startswith("sha256:"))) is not None
     source = mount(value("--mount"))["Source"]
+    if "COPILOT_HOME=/member/account" in args:
+        assert args[-3:] == ["/usr/local/bin/copilot", "login", "--device-code"]
+        raise SystemExit(0)
     login = "auth.json" if "CODEX_HOME=/member/account" in args else ".credentials.json"
     (Path(source) / login).write_text("{}", encoding="utf-8")
 elif args[:1] == ["inspect"]:
@@ -316,7 +319,7 @@ elif args[:1] == ["rm"]:
 elif args[:1] == ["exec"] and "/bin/sh" in args:
     missing = state / "missing-guest-tool"
     raise SystemExit(1 if missing.is_file() and missing.read_text(encoding="utf-8") in args else 0)
-elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args and "probe" in args:
+elif args[:1] in (["run"], ["exec"]) and "/opt/legion/guest.py" in args and "probe" in args:
     from docker_guest_fake import probe
 
     raise SystemExit(probe())

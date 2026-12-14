@@ -68,6 +68,14 @@ def require_copilot_session(folder: Path, account: str, session: str) -> None:
         raise RunRefusalError(f"Copilot session {session} is missing from account {account}; start a fresh dispatch")
 
 
+def require_copilot_launch(folder: Path, account: str, launch: Launch, link_file: str | None) -> None:
+    if link_file is not None and _home.is_reparse(folder / link_file):
+        raise RunRefusalError("The login file is linked; move the link out of the account folder")
+    # Fresh plans also carry a session ID, but only reopen plans pass --resume.
+    if launch.session and f"--resume={launch.session}" in launch.args:
+        require_copilot_session(folder, account, launch.session)
+
+
 def _checked_path(boundary: Path, path: Path) -> Path:
     if not _home.owner_path_safe(path, boundary):
         raise RunRefusalError("run path contains a link")

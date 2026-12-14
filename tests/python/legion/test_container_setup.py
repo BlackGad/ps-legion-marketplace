@@ -13,9 +13,10 @@ from test_lifecycle import lifecycle as lifecycle_fixture
 
 from legion.core import _settings_io
 from legion.core._run import RunResult
-from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.services.dispatch import _contained
 from legion.services.dispatch._security import SecurityError
+from legion.services.limits._pool import enroll_identity, pinned_identity_matches
 from legion.services.workers import _container
 
 if sys.platform == "win32":
@@ -80,6 +81,39 @@ def test_signin_with_a_missing_named_profile_keeps_the_environment_in_the_retry(
     error = capsys.readouterr().err
     assert f"legion account add codex {agent.id} --container analysis" in error
     assert f"account signin {agent.id}" in error
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("accepted", [True, False])
+def test_copilot_signin_enrolls_only_when_a_fresh_container_recalls_the_login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], accepted: bool) -> None:
+    docker = Containers(tmp_path / "docker")
+    docker.on_path(monkeypatch)
+    agent = account(tmp_path, "copilot")
+    bind(tmp_path, agent)
+    Path(agent.config_dir).mkdir(parents=True)
+    binding = resolve_worker(_settings_io.load(tmp_path), agent.worker)
+    if not accepted:
+        assert enroll_identity(tmp_path, agent, binding, ("github.com", "sample-user"))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN"):
+        monkeypatch.setenv(name, "fixture")
+    login = {"isAuthenticated": True, "authType": "oauth", "login": "sample-user"} if accepted else {"isAuthenticated": False}
+    (docker.state / "probe.json").write_text(json.dumps({"auth.getStatus": {"result": login}}), encoding="utf-8")
+
+    assert _container.container_signin(tmp_path, agent.id) == (0 if accepted else 1)
+    output = capsys.readouterr()
+    signin, probe = [call for call in docker.calls() if "--tty" in call or "probe" in call]
+    assert signin[-3:] == ["/usr/local/bin/copilot", "login", "--device-code"]
+    assert "--tty" not in probe
+    assert probe[3] == "run"
+    for command in (signin, probe):
+        assert command.count("--mount") == 1
+        assert "COPILOT_HOME=/member/account" in command
+        assert "GH_CONFIG_DIR=/opt/legion/gh-none" in command
+        assert not any(word.startswith(("GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN")) for word in command)
+    assert pinned_identity_matches(tmp_path, agent, binding, ("github.com", "sample-user")) is (True if accepted else None)
+    if not accepted:
+        assert "signed out of Copilot" in output.err
 
 
 @pytest.mark.parametrize("contents", ['cli_auth_credentials_store = "keyring"\n', "credential_setting_must_not_be_printed = \n"])

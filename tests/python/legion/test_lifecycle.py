@@ -1474,10 +1474,16 @@ def test_copilot_add_refuses_an_unproven_worker(lifecycle: Lifecycle, system: st
     assert read_json(lifecycle.settings)["agents"] == []
 
 
-def test_copilot_add_refuses_container_placement(lifecycle: Lifecycle) -> None:
-    outcome = lifecycle.invoke("account", "add", "copilot", "copilot-a", "--container", "default", "--yes", code=1)
-    assert "Copilot runs on this machine only for now." in outcome.stderr
-    assert not lifecycle.settings.exists()
+def test_copilot_add_prepares_a_dedicated_container_profile(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(lifecycle.home.anchor)
+    monkeypatch.setattr(_container, "container_prerequisites", list)
+    monkeypatch.setattr(_container, "apply_prerequisites", lambda _steps: None)
+    monkeypatch.setattr(_container, "check_profile_access", lambda _folder: None)
+    outcome = lifecycle.invoke("account", "add", "copilot", "copilot-a", "--container", "default", "--yes")
+    [agent] = read_json(lifecycle.settings)["agents"]
+    assert (agent["tool"], agent["worker"]) == ("copilot", "container")
+    assert Path(agent["configDir"]).is_dir()
+    assert outcome.output.splitlines()[-1].endswith("account signin copilot-a")
 
 
 def test_container_add_works_from_a_home_that_holds_legion_state(monkeypatch: pytest.MonkeyPatch) -> None:
