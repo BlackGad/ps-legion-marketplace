@@ -94,9 +94,7 @@ class LoginPipe:
         ({"error": {"code": -32603, "message": "private diagnostics"}}, None, "check failed"),
     ],
 )
-def test_copilot_login_interprets_auth_status(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: dict[str, object], identity: tuple[str, str] | None, error: str | None
-) -> None:
+def test_copilot_login_interprets_auth_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: dict[str, object], identity: tuple[str, str] | None, error: str | None) -> None:
     pipe = LoginPipe(reply)
     monkeypatch.setattr(_stdio, "open_stdio", lambda *_args, **_kwargs: nullcontext(pipe))
     check = load_limits("copilot").check_login_stdio
