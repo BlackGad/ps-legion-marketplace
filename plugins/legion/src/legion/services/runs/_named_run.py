@@ -45,6 +45,7 @@ class Launch(BaseModel):
     stdin: bool
     mode: Literal["build", "review"]
     author: tuple[str, str]
+    session: str | None = None
 
 
 @dataclass(frozen=True)
@@ -188,6 +189,8 @@ def _read_launch(root: Path) -> Launch:
     launch = Launch.model_validate_json(data)
     if any("\0" in argument for argument in launch.args):
         raise ValueError("invalid launch argument")
+    if launch.session is not None and not valid_session_id(launch.session):
+        raise ValueError("invalid launch session")
     return launch
 
 
@@ -377,7 +380,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
     except (OSError, ValueError):
         _seal(root, code=1, failure="could not prepare the member")
         return
-    session: str | None = None
+    session = launch.session if member.tool == "copilot" else None
     hit: Hit | None = None
 
     def on_hit(value: Hit) -> None:
@@ -390,7 +393,8 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
     def read_line(line: bytes, *, stderr: bool = False) -> None:
         nonlocal hit, session
         text = line.decode("utf-8", errors="replace")
-        session = session or reported_session_id(text)
+        if member.tool != "copilot":
+            session = session or reported_session_id(text)
         if claude is not None and not stderr:
             claude.read((line,))
         if member.eligible and stderr:

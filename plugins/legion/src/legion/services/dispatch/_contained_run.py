@@ -185,7 +185,7 @@ class ContainedRun:
                 print(" ".join(detail.decode("utf-8", "replace").split())[-300:], file=sys.stderr, flush=True)
             raise CollectError("the Contained exchange failed")
 
-    def start(self, account: str) -> None:
+    def start(self, _agent: Agent) -> None:
         row = _journal.get(self.home, self.dispatch_id)
         assert row is not None
         launch: RecordedLaunch = json.loads(row["launch"])

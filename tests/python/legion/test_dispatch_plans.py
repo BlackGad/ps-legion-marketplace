@@ -11,6 +11,7 @@ from pathlib import (
     PureWindowsPath,
 )
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -114,12 +115,19 @@ def test_codex_model_and_resume():
 def test_copilot_new_run_and_resume():
     words = "Read and follow the task in /w/.legion/temp/brief.md." + refused_read("/w/.legion/temp/report.md")
     tail = ["-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", "--add-dir=/w/.legion/temp"]
-    assert plan("copilot") == {
-        "args": tail,
+    fresh = plan("copilot")
+    session = fresh["session"]
+    assert UUID(session).version == 4
+    assert plan("copilot")["session"] != session
+    assert fresh == {
+        "args": [f"--session-id={session}", *tail],
         "stdin": "none",
         "fallback": "/w/.legion/temp/report.md.stdout.md",
+        "session": session,
     }
-    assert plan("copilot", model="m", resume="s-1")["args"] == ["--resume=s-1", "--model", "m", *tail]
+    reopened = plan("copilot", model="m", resume=session)
+    assert reopened["args"] == [f"--resume={session}", "--model", "m", *tail]
+    assert reopened["session"] == session
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])

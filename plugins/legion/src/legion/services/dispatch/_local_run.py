@@ -34,6 +34,7 @@ from legion.services.runs._named_run import Launch, MemberCommand
 class LocalRun:
     home: Path
     token: str
+    resume_session: str | None = None
 
     owes_cleanup_from_probe = False
     cleanup_label = "local cleanup"
@@ -52,7 +53,15 @@ class LocalRun:
         return reply.getvalue()
 
     def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None:
-        pass
+        self._require_resume_session(agent)
+
+    def _require_resume_session(self, agent: Agent) -> None:
+        if self.resume_session is None:
+            return
+        account_home = _home.resolve_directory(_home.home_path(agent.config_dir, self.home))
+        session = account_home / "session-state" / self.resume_session
+        if not _home.owner_path_safe(session, account_home) or not session.is_dir():
+            raise RunRefusalError(f"Copilot session {self.resume_session} is missing from account {agent.id}; start a fresh dispatch")
 
     def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement:
         with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
@@ -61,8 +70,9 @@ class LocalRun:
     def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
         self._send("stage", commit, source=archive)
 
-    def start(self, account: str) -> None:
-        self._send("start", account)
+    def start(self, agent: Agent) -> None:
+        self._require_resume_session(agent)
+        self._send("start", agent.id)
 
     def state(self, *, deadline: float | None = None) -> str:
         return self._send("state").decode("ascii").removesuffix("\n")

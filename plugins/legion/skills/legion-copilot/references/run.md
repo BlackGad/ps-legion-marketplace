@@ -10,6 +10,8 @@ SSH worker inventory can report Copilot and its installed version with exchange 
 
 Legion reports Copilot's monthly-quota exhaustion diagnostic from stderr. The diagnostic supplies no reset, so wait reports `resets unknown`. Use the [named limits check](limits.md) for a live reading and follow the [limit hit guidance](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) when collecting the run.
 
+Use `request.resume` only when `legion wait` reports a session ID. Legion retains the ID after successful settlement, including a completed build import. A failure, quota hit, stop or late collection calls for a fresh dispatch. If the session folder is missing, Legion refuses the resume before starting the member and asks for a fresh dispatch.
+
 For the Judge, read-only reviews and reviewer follow-ups, dispatch with `request.mode` set to `review` and follow the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route). The reviewer may run repository gates there and writes its report under ignored scratch. The brief governs reviewer conduct.
 
 For interactive overseer launches with explicit account/model/argument choices and selected channels, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [takeover](../../legion-overseer/references/takeover.md) to take the lease. Install and account login steps stay in [accounts.md](accounts.md).
@@ -20,4 +22,4 @@ When this tool gives no completion notice, follow the [Codex wait cycle](../../l
 
 ## Dispatch plan
 
-`plan.py` in this skill folder holds the words of a Copilot member run. Legion runs it with `python -I`, the request JSON `{brief, report, worktree, run, model, resume}` on stdin (absolute paths; `run` is the run folder, which the plan grants with `--add-dir`) and the supplied worktree or repository as working folder, and reads `{args, stdin, fallback}` from stdout. It uses the standard library only, never starts the tool and never sees credentials; bad input exits nonzero with one stderr line. Change the run's arguments there and in `tests/python/legion/test_dispatch_plans.py`.
+`plan.py` in this skill folder holds the words of a Copilot member run. Legion runs it with `python -I`, the request JSON `{brief, report, worktree, run, model, resume}` on stdin, and the supplied worktree or repository as working folder. The paths are absolute and the plan grants the `run` folder with `--add-dir`. Legion reads `{args, stdin, fallback, session}` from stdout. A fresh run uses `--session-id=<uuid>` with a new UUID. A resume uses `--resume=<uuid>` with the recorded UUID after Legion checks `<COPILOT_HOME>/session-state/<uuid>/`. The plan uses only the standard library. Bad input exits nonzero with one stderr line. Change the run's arguments there and in `tests/python/legion/test_dispatch_plans.py`.
