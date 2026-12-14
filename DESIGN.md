@@ -370,7 +370,7 @@ Claude and Codex keep their current session rules.
 **Session field on the wire.** The plan output has an optional `session` field holding a UUID string. Copilot plans must return it. Claude and Codex plans omit it.
 
 - Admission validates the field and stores it in the journal launch (`services/dispatch/_admit.py`). A resume plan must return the recorded ID.
-- The staged `launch.json` carries `session` only when the plan returned one (`services/dispatch/_exchange.py`). The named-run launch model accepts the optional key (`services/runs/_named_run.py`).
+- Protocol 5 includes the optional `session` key in the staged `launch.json` when the plan returned one (`services/dispatch/_exchange.py`). The named-run launch model accepts the key (`services/runs/_named_run.py`).
 - The host accepts the sealed ID only when it equals the admitted one (`services/dispatch/_exchange.py`).
 
 **Containers.** `skills/legion-copilot/Dockerfile` downloads the official versioned Linux tarball (`copilot-linux-x64.tar.gz` or `copilot-linux-arm64.tar.gz`). It checks the tarball against the release's `SHA256SUMS.txt` before extracting into `/usr/local/bin`, and it needs no Node layer. It follows the per-tool stage pattern on the shared base and uses the host version selection, labels and cache (`services/dispatch/_contained.py`, `services/dispatch/_tool_version.py`). It checks the installed version as the member (`containment/check.sh`), so the image's verified label carries the actual version for the admission check. The guest registers `/usr/local/bin/copilot` (`services/dispatch/_contained_engine.py`, `containment/guest.py`).
@@ -409,7 +409,7 @@ Otherwise the worker's profile environment, probe pipe and launch stay as they a
 | Private `.legion` Git repository by default | Notes and history stay out of the code repository | A second history; dismissing removes it |
 | Local members use the owner's installed tools | Their checks run on the host setup | They use the owner's host access in a private checkout. Contained can isolate member work in a separate Linux checkout |
 | One-commit exchange for every placement | The same checked import works with a fresh checkout on each run | Tasks that need older history get it from the overseer in their brief |
-| Integer exchange protocol | Host and worker verify the protocol on every exchange command | Wire changes require an explicit protocol update |
+| Integer exchange protocol | Host and worker verify the protocol on every exchange command | Wire changes to a released protocol require a new protocol number |
 | One config folder per account | Many logins of one CLI side by side | Each folder is logged in and updated separately |
 
 ## Working on legion
