@@ -45,6 +45,7 @@ from legion.core._exchange_archive import (
 from legion.core._pack import build_member_pack
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.core._session_id import valid_session_id
+from legion.services.accounts._accounts import get_tool
 from legion.services.dispatch import _attachments, _target_git, _journal
 from legion.services.dispatch._journal import DispatchError
 
@@ -559,7 +560,7 @@ def settle(
                         stopped = tip is None
                     if stopped or not outcome.succeeded:
                         publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=worktree, id=id)
-                if request["tool"] == "copilot" and outcome.session != launch.get("session"):
+                if get_tool(request["tool"]).member_resume is not None and outcome.session != launch.get("session"):
                     outcome = replace(outcome, session=None)
                 if outcome.exit_code and not (stopped or outcome.stopped):
                     reason = _failure_reason(result, tool=request["tool"], model=request.get("model"), account=request["account"], log=request["log"], streams=streams)

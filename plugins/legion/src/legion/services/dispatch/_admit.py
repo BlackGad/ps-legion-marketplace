@@ -255,7 +255,7 @@ def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout
         raise _RefusalError(f"{failure}: {detail}")
     try:
         plan = _Plan.model_validate_json(result.stdout)
-        if agent.tool == "copilot":
+        if get_tool(agent.tool).member_resume is not None:
             if plan.session is None or not valid_session_id(plan.session) or (session is not None and plan.session != session):
                 raise ValueError
         elif "session" in plan.model_fields_set:

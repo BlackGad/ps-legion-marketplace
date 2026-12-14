@@ -25,6 +25,7 @@ from legion.core._attachment_inbox import INBOX
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
 from legion.core._session_id import reported_session_id, valid_session_id
 from legion.core._settings_models import ToolDescriptor
+from legion.core._validate import load_tool_descriptor
 from legion.core._limit_hit import ClaudeStream, Hit, stderr_hit
 
 STAGED = "staged"
@@ -395,13 +396,15 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         launch = _read_launch(root)
         admitted = _read(root, STAGED, 65).decode("ascii").strip()
         member = prepare(launch)
+        descriptor = load_tool_descriptor(member.tool)
     except RunRefusalError as error:
         _seal(root, code=1, failure=str(error))
         return
     except (OSError, ValueError):
         _seal(root, code=1, failure="could not prepare the member")
         return
-    session = launch.session if member.tool == "copilot" else None
+    uses_admitted_session = descriptor is not None and descriptor.member_resume is not None
+    session = launch.session if uses_admitted_session else None
     hit: Hit | None = None
 
     def on_hit(value: Hit) -> None:
@@ -414,7 +417,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
     def read_line(line: bytes, *, stderr: bool = False) -> None:
         nonlocal hit, session
         text = line.decode("utf-8", errors="replace")
-        if member.tool != "copilot":
+        if not uses_admitted_session:
             session = session or reported_session_id(text)
         if claude is not None and not stderr:
             claude.read((line,))
@@ -438,7 +441,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
             return
         out.copy(progress, final=True)
         err.copy(progress, final=True)
-    if claude is not None and claude.session_id and valid_session_id(claude.session_id):
+    if not uses_admitted_session and claude is not None and claude.session_id and valid_session_id(claude.session_id):
         session = claude.session_id
     reset = (hit.reset_at.isoformat() if hit.reset_at else "unknown") if hit else None
     _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" else None)

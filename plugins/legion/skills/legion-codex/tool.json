@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "codex", "command": "codex", "configEnv": "CODEX_HOME",
   "signinArgs": ["login", "--device-auth"], "loginFiles": {"ready": "auth.json"},
+  "versionBanner": "codex-cli {version}(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "gpt", "aliases": []},
   "overseerArgs": [],
   "plugin": {

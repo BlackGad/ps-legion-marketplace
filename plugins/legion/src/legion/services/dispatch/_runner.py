@@ -18,6 +18,7 @@ from legion.core import _home, _settings_io, _stop_event
 from legion.core._detach import DetachError
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent, parse_worker
+from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launch import UPDATE_STOP
 from legion.services.dispatch import (
     _attachments,
@@ -326,7 +327,7 @@ def _settle(
         cause = UPDATE_STOP if stopped else ("stop requested" if state == "stopped" else None)
         reason = ". ".join(part for part in (cause, details) if part) or None
         session = outcome.session
-        if request["tool"] == "copilot" and (state != "done" or stop_requested()):
+        if get_tool(request["tool"]).member_resume is not None and (state != "done" or stop_requested()):
             session = None
         return _journal.finish(
             home,

@@ -20,16 +20,15 @@ from legion.core._apply import Say
 from legion.core._run import (
     CommandTimeoutError,
     display_command,
-    isolate_identity_environment,
     run_command,
 )
 from legion.core._settings_models import (
     CatalogTool,
     Plugin,
     PluginPin,
-    ToolDescriptor,
 )
-from legion.core._validate import load_descriptors
+from legion.core._validate import load_tool_descriptor
+from legion.services.accounts._account_command import AccountCommand
 
 
 Copy = tuple[str, Path]
@@ -78,11 +77,12 @@ def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bo
         env.update(entry.plugin.listing_env or {})
     command = entry.command if Path(entry.command).is_absolute() else shutil.which(entry.command) or entry.command
     program, prefix = command_prefix(Path(command))
-    tool = next((tool for tool in load_descriptors(ToolDescriptor, "tool.json") if tool.id == entry.id), None)
+    tool = load_tool_descriptor(entry.id)
     with ExitStack() as scope:
         if tool is not None and (policy := tool.identity_environment) is not None:
             scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix=f"legion-{tool.id}-")))
-            env = isolate_identity_environment(env, policy, scratch) | {entry.config_env: str(folder)}
+            account = AccountCommand(program, prefix, {entry.config_env: str(folder)}, identity_environment=policy)
+            env = account.environment(env, empty_config_dir=scratch)
         result = run_command(str(program), [*prefix, *arguments], env=env, cwd=Path(tempfile.gettempdir()), progress=progress)
     if result.exit_code:
         detail = result.error.strip() or result.output.strip()

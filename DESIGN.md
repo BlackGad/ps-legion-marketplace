@@ -277,7 +277,7 @@ Copilot members run locally and in containers and reopen their exact session on 
 
 Behaviour not observed is named as such, and the placement that depends on it refuses Copilot until a proof step shows it.
 
-**Supported CLI.** A Copilot member needs Copilot CLI 1.0.125 or later. The skill's `tool.json` supplies the minimum version, version banner and local version check arguments. Admission checks the version before reservation.
+**Supported CLI.** A Copilot member needs Copilot CLI 1.0.125 or later. Each skill's `tool.json` supplies its version banner. The Copilot skill also declares the minimum version and local version check arguments. Admission checks the version before reservation.
 
 - **Local placement.** The host version reader checks the executable selected for the account with automatic updates disabled (`services/dispatch/_tool_version.py`).
 - **Container placement.** The verified `version` label of the image selected for the run, checked at preflight before reservation. An image without a valid label is rebuilt, and one older than 1.0.125 is refused with the container message. The host version can be missing, and then a cached or freshly built image supplies the actual version (`_selection`, `_current_image`, `_prepare` and `preflight` in `services/dispatch/_contained.py`).

@@ -38,9 +38,12 @@ class AccountCommand:
         return [str(self.program), *self.prefix, *arguments]
 
     # The caller's environment (by default this process's, without legion's own virtual environment), changed for the account.
-    def environment(self, base: Optional[Mapping[str, str]] = None, *, empty_config_dir: Path | None = None) -> dict[str, str]:
+    def environment(self, base: Optional[Mapping[str, str]] = None, *, empty_config_dir: Path | None = None, keep: Callable[[str], bool] | None = None) -> dict[str, str]:
         clear = {name.casefold() for name in self.clear_env}
         environment = {name: value for name, value in (launch_environment() if base is None else base).items() if name.casefold() not in clear}
+        # Probes supply a complete filter for inherited and account-provided variables.
+        if keep is not None:
+            environment |= self.set_env
         if (policy := self.identity_environment) is not None:
             if empty_config_dir is None:
                 assert self.home is not None
@@ -53,8 +56,10 @@ class AccountCommand:
                     raise LauncherError(f"{empty_config_dir} must be empty; move its files out by hand") from None
                 if next(empty_config_dir.iterdir(), None) is not None:
                     raise LauncherError(f"{empty_config_dir} must be empty; move its files out by hand")
-            environment = isolate_identity_environment(environment, policy, empty_config_dir)
-        return environment | self.set_env
+            environment = isolate_identity_environment(environment, policy, empty_config_dir, keep=keep)
+        elif keep is not None:
+            environment = {name: value for name, value in environment.items() if keep(name)}
+        return environment | self.set_env if keep is None else environment
 
 
 # The account's own program, or the tool's stock one; the config folder variable comes from the tool, Foundry from its recipe.

@@ -6,21 +6,17 @@ from pathlib import Path
 from legion.core._home import resolve_directory, same_path
 from legion.core._run import (
     CommandTimeoutError,
-    isolate_identity_environment,
     run_command,
 )
 from legion.services.accounts._launchers import command_prefix, find_command
 from legion.core._settings_models import ToolDescriptor
 from legion.services.accounts._accounts import get_tool
+from legion.services.accounts._account_command import AccountCommand
 from legion.services.dispatch._security import SecurityError
 from legion.services.installation._update import compare_versions
 
 _NUMBER = r"(?:0|[1-9][0-9]*)"
 _VERSION = rf"({_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)"
-_OUTPUT = {
-    "claude": re.compile(rf"{_VERSION} \(Claude Code\)(?:\r?\n)?"),
-    "codex": re.compile(rf"codex-cli {_VERSION}(?:\r?\n)?"),
-}
 _LIMIT = 512
 _NATIVE_HEADERS = (b"MZ", b"\x7fELF", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
 _CACHE: dict[tuple[str, Path], tuple[os.stat_result, str]] = {}
@@ -62,16 +58,16 @@ def _present_on_path(tool: str) -> bool:
 
 
 def version_pattern(descriptor: ToolDescriptor) -> re.Pattern[str]:
-    if descriptor.version_banner is not None:
-        return re.compile(descriptor.version_banner.replace("{version}", _VERSION))
-    return _OUTPUT[descriptor.id]
+    if descriptor.version_banner is None:
+        raise ValueError(f"missing version banner for {descriptor.id}")
+    return re.compile(descriptor.version_banner.replace("{version}", _VERSION))
 
 
 def host_tool_version(tool: str, program: Path | None = None) -> str | None:
     descriptor = get_tool(tool)
-    pattern = version_pattern(descriptor)
     refusal = f"Could not read the installed {tool} version; check its local installation."
     try:
+        pattern = version_pattern(descriptor)
         if program is None:
             program = find_command(tool)
         if program is None:
@@ -91,8 +87,9 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
         environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
         with tempfile.TemporaryDirectory(prefix="legion-version-") as scratch:
             environment.update(dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"), scratch))
-            if (policy := descriptor.identity_environment) is not None:
-                environment = isolate_identity_environment(environment, policy, Path(scratch)) | {descriptor.config_env: scratch}
+            if descriptor.identity_environment is not None:
+                command = AccountCommand(executable, prefix, {descriptor.config_env: scratch}, identity_environment=descriptor.identity_environment)
+                environment = command.environment(environment, empty_config_dir=Path(scratch))
             result = run_command(str(executable), [*prefix, *descriptor.version_check_args, "--version"], 5, environment, Path(scratch), stdout_limit=_LIMIT)
         match = pattern.fullmatch(result.output) if len(result.output) <= _LIMIT else None
         if result.exit_code or result.timed_out or match is None:

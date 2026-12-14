@@ -211,13 +211,14 @@ def probe_words(tool: str, command: AccountCommand, deadline: float) -> list[str
 def probe_account_environment(command: AccountCommand, config_variable: str, cwd: Path) -> dict[str, str]:
     tools = load_descriptors(ToolDescriptor, "tool.json")
     prefixes = AUTH_PREFIXES + tuple(prefix for tool in tools if tool.identity_environment is not None for prefix in tool.identity_environment.prefixes)
-    environment = {
-        key: value for key, value in command.environment(empty_config_dir=cwd).items() if key == config_variable or (not key.upper().startswith(prefixes) and key.upper() not in AMBIENT_HOOKS)
-    }
-    environment |= probe_environment(cwd)
-    if (policy := command.identity_environment) is not None:
-        environment[policy.config_variable] = str(cwd)
-    return environment
+
+    def keep(name: str) -> bool:
+        upper = name.upper()
+        if name == config_variable:
+            return command.identity_environment is None or name in command.set_env
+        return not upper.startswith(prefixes) and upper not in AMBIENT_HOOKS
+
+    return command.environment(empty_config_dir=cwd, keep=keep) | probe_environment(cwd)
 
 
 def probe_environment(cwd: PurePath) -> dict[str, str]:

@@ -64,9 +64,12 @@ def launch_environment() -> dict[str, str]:
     return environment
 
 
-def isolate_identity_environment(inherited: Mapping[str, str], policy: IdentityEnvironment, config_dir: PurePath) -> dict[str, str]:
-    prefixes = tuple(policy.prefixes)
-    environment = {name: value for name, value in inherited.items() if not name.upper().startswith(prefixes)}
+def isolate_identity_environment(inherited: Mapping[str, str], policy: IdentityEnvironment, config_dir: PurePath, *, keep: Callable[[str], bool] | None = None) -> dict[str, str]:
+    if keep is None:
+        prefixes = tuple(policy.prefixes)
+        environment = {name: value for name, value in inherited.items() if not name.upper().startswith(prefixes)}
+    else:
+        environment = {name: value for name, value in inherited.items() if keep(name)}
     environment[policy.config_variable] = str(config_dir)
     return environment
 
