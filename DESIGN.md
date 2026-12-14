@@ -380,13 +380,11 @@ Claude and Codex keep their current session rules.
 
 **SSH workers.** The exchange uses protocol 5 (`core/_exchange_archive.py`). The host requires the exact `hello` program keys `claude`, `codex`, `copilot` and `git` (`services/workers/_setup.py`). Copilot is part of the worker request vocabulary, account inventory checks and version report (`services/workers/_remote.py`).
 
-**New:** Copilot also joins these lists:
-- the public deploy option, which becomes `legion remote deploy <alias> [--tool claude|codex|copilot]... [--ref main] [--yes]` (`cli/__init__.py:759`, and the worker apply choices at `:1127`);
-- every bootstrap tool selection: the root `install.sh:156` and `install.ps1:67`, their copies in `bootstrap/`, the SSH plan (`services/workers/_ssh.py:81,285`) and the step parser (`services/workers/_deploy.py:29`).
+`legion remote deploy <alias> [--tool claude|codex|copilot]... [--ref main] [--yes]` accepts any mix of the three installers. Pass `--tool` once per tool in any order. The SSH sender sorts the choices, sends them as flags to `install.sh` and sends a comma-separated list to the Windows loader for `install.ps1`. Both bootstraps pass the same tool IDs to the worker apply command. Git is required. The Copilot option prepares the CLI. Copilot account add and dispatch are refused on SSH workers.
 
-On the command line `--tool` repeats once per tool, in any order. The host turns the selection into the bootstrap's sorted, comma-separated list, such as `claude,codex,copilot`, and any mix of the three is valid. Git stays required, and the existing tools stay as they are.
+The deploy preview names the Copilot installer and its prerequisites. On Linux and macOS the bootstrap checks for Node.js 22 or later and npm on PATH, with a writable global npm install folder and its `bin` folder on PATH. If the check fails, deploy prints the setup hint and stops before worker enrollment or downloads. Deploy runs the installer after the owner approves the plan.
 
-On a Linux worker Copilot installs with npm, so the bootstrap requires Node 22 or later and npm on PATH with a writable user install folder. Without them it shows a precise hint and installs nothing else. Windows workers use the WinGet or MSI method from `tool.json`.
+Windows deploy verifies the Copilot MSI digest and passes `ALLUSERS=""` to select per-user scope. The x64 MSI for 1.0.125 omits `ALLUSERS` and `MSIINSTALLPERUSER`, targets `LocalAppDataFolder`, and sets the Word Count Summary bit for installation without elevation. [Copilot CLI 1.0.125](https://github.com/github/copilot-cli/releases/tag/v1.0.125) · [Windows Installer scope](https://learn.microsoft.com/en-us/windows/win32/msi/allusers) · [Word Count Summary](https://learn.microsoft.com/en-us/windows/win32/msi/word-count-summary)
 
 A host and a worker on different protocols refuse each other (`services/workers/_remote.py:282-284`). Deploy refuses while the worker's accounts have unsettled runs (`services/workers/_deploy.py:189`). So the upgrade order is:
 
