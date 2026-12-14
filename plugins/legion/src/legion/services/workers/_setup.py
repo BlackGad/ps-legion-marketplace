@@ -48,12 +48,13 @@ NOT_UNDERSTOOD = "worker {w}: the worker gave an answer this Legion does not und
 # The refusals the worker's entry prints, in the words it uses. Anything else is never shown, because it is the worker's text.
 _REFUSALS = {
     ADMIN_REFUSAL: ADMIN,
+    "Copilot accounts are unavailable on SSH workers.": "worker {w}: Copilot accounts are unavailable on SSH workers.",
     "this worker operating system is not supported": "worker {w}: Legion workers on this operating system are not supported yet.",
     "account is not a stock worker account in its own folder": "worker {w}: the account is not a stock worker account in its own folder.",
 }
 _PROTOCOL_REFUSAL = re.compile(r"exchange protocol [0-9]{1,9} expected, worker speaks ([0-9]{1,9}); update Legion on the side that is older\.")
 VERSION = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:-[a-zA-Z0-9.-]{1,40})?")
-_PROGRAM_MISSING = re.compile(r"the (claude|codex) program is not installed on this worker")
+_PROGRAM_MISSING = re.compile(r"the (" + "|".join(_exchange_archive.EXCHANGE_TOOLS) + r") program is not installed on this worker")
 
 
 class WorkerConnectionError(WorkerError):
@@ -100,7 +101,12 @@ def read_hello(output: bytes) -> dict[str, object] | None:
         if not isinstance(answer, dict) or not {"protocol", "os", "root", "identity"} <= answer.keys():
             continue
         programs = answer.get("programs")
-        if isinstance(answer.get("version"), str) and isinstance(programs, dict) and programs.keys() == {"claude", "codex", "git"} and all(type(value) is bool for value in programs.values()):
+        if (
+            isinstance(answer.get("version"), str)
+            and isinstance(programs, dict)
+            and programs.keys() == {*_exchange_archive.EXCHANGE_TOOLS, "git"}
+            and all(type(value) is bool for value in programs.values())
+        ):
             return answer
     return None
 
@@ -160,7 +166,7 @@ def with_versions(worker: str, system: WorkerSystem, hello: Hello) -> Hello:
     if hello.protocol != int(PROTOCOL):
         return hello
     versions = ask_json(worker, system, "versions", hello.identity or UNENROLLED, step="checking tool versions on the worker")
-    return replace(hello, versions={name: value for name, value in versions.items() if name in ("claude", "codex") and isinstance(value, str) and VERSION.fullmatch(value)})
+    return replace(hello, versions={name: value for name, value in versions.items() if name in _exchange_archive.EXCHANGE_TOOLS and isinstance(value, str) and VERSION.fullmatch(value)})
 
 
 def _hello_identity(worker: str, system: WorkerSystem, hello: dict[str, object], invalid_identity: str) -> str | None:

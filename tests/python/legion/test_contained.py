@@ -839,7 +839,7 @@ def test_one_repository_admits_local_container_and_qualified_ssh_accounts(dispat
         "root": "/worker/run",
         "identity": identity,
         "version": plugin_version(PLUGIN_ROOT),
-        "programs": {"claude": False, "codex": True, "git": True},
+        "programs": {"claude": False, "codex": True, "copilot": False, "git": True},
     }
     account = {"state": "ok", "tool": "codex"}
     # Admission succeeds. Refuse the later stage so this case needs no second worker-process fixture.

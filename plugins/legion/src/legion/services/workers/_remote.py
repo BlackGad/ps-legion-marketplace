@@ -31,6 +31,7 @@ from legion.core._run import (
 )
 from legion.core._settings_models import (
     NAME_PATTERN,
+    REMOTE_TOOLS,
     Agent,
     PluginManifest,
     placement,
@@ -62,7 +63,7 @@ _PATTERNS = {
     "identity": _HEX_ID,
     "token": _HEX_ID,
     "account": NAME_PATTERN,
-    "tool": r"claude|codex",
+    "tool": "|".join(_exchange_archive.EXCHANGE_TOOLS),
     "commit": r"[0-9a-f]{40}|[0-9a-f]{64}",
 }
 _ACCOUNT_VERBS = {"account", "account-remove", "signin", "probe"}
@@ -103,7 +104,7 @@ def _worker_agents(home: Path) -> list[Agent]:
 
 
 def _worker_account_state(home: Path, agent: Agent) -> Literal["incomplete", "ok", "mismatch"]:
-    if agent.tool not in ("claude", "codex") or placement(agent) != "local" or agent.provider or agent.command:
+    if agent.tool not in _exchange_archive.EXCHANGE_TOOLS or placement(agent) != "local" or agent.provider or agent.command:
         return "mismatch"
     wanted = home / ".legion" / "agents" / agent.id
     configured = _home.home_path(agent.config_dir, home)
@@ -114,12 +115,18 @@ def _worker_account_state(home: Path, agent: Agent) -> Literal["incomplete", "ok
     return "mismatch" if os.path.lexists(wanted) else "incomplete"
 
 
-def worker_account(home: Path, account: str) -> tuple[Literal["absent", "incomplete", "ok", "mismatch"], Agent | None]:
+def worker_account(home: Path, account: str, *, inventory: bool = False) -> tuple[Literal["absent", "incomplete", "ok", "mismatch"], Agent | None]:
     agent = next((entry for entry in _worker_agents(home) if entry.id == account), None)
-    return (_worker_account_state(home, agent), agent) if agent is not None else ("absent", None)
+    if agent is None:
+        return "absent", None
+    if not inventory and agent.tool not in REMOTE_TOOLS:
+        return "mismatch", agent
+    return _worker_account_state(home, agent), agent
 
 
 def _add_account(home: Path, account: str, tool: str) -> int:
+    if tool not in REMOTE_TOOLS:
+        raise RemoteRefusalError("Copilot accounts are unavailable on SSH workers.")
     source = _plugins.Source(DEFAULT_SOURCE, installed_track(home))
     state, agent = worker_account(home, account)
     if state == "absent":
@@ -145,7 +152,7 @@ def _account_ready(folder: Path, tool: str) -> bool:
 
 
 def _account(home: Path, verb: str, account: str) -> int:
-    state, agent = worker_account(home, account)
+    state, agent = worker_account(home, account, inventory=True) if verb == "account" else worker_account(home, account)
     wanted = home / ".legion" / "agents" / account
     if verb == "account":
         if state == "absent":
@@ -260,7 +267,7 @@ def _context(home: Path) -> RunContext:
 
 def _tool_versions() -> dict[str, str]:
     versions = {}
-    for tool in ("claude", "codex"):
+    for tool in _exchange_archive.EXCHANGE_TOOLS:
         with suppress(SecurityError):
             if installed := host_tool_version(tool):
                 versions[tool] = installed
@@ -297,7 +304,7 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
         if verb == "hello":
             identity = _read_identity(identity_file)
             version = PluginManifest.model_validate_json((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8")).version
-            programs = {name: _launchers.find_command(name) is not None for name in ("claude", "codex", "git")}
+            programs = {name: _launchers.find_command(name) is not None for name in (*_exchange_archive.EXCHANGE_TOOLS, "git")}
             print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": identity, "version": version, "programs": programs}))
         else:
             identity = _read_identity(identity_file)
