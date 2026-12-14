@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from app_fakes import make_link
 from cli_runner import run
 from conftest import REPO
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
@@ -1390,6 +1391,21 @@ def test_enrolling_copilot_identity_reports_a_malformed_pool_key(bench: Bench) -
 
     assert key_path.stat().st_size == 0
     assert not (storage / "identity").exists()
+
+
+def test_enrolling_copilot_identity_refuses_a_linked_pool_key(bench: Bench) -> None:
+    write_settings(bench.home, [ACCOUNTS[2]])
+    settings = load(bench.home)
+    [agent] = settings.agents
+    worker = resolve_worker(settings, agent.worker)
+    storage = bench.home / ".legion/temp/limits"
+    target = bench.home / "outside-limits"
+    target.mkdir()
+    make_link(storage / "pool-key", target)
+
+    assert not enroll_identity(bench.home, agent, worker, ("github.com", "sample-user"))
+    assert not (storage / "identity").exists()
+    assert list(target.iterdir()) == []
 
 
 @pytest.mark.parametrize(

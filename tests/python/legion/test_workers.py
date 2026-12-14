@@ -1502,11 +1502,11 @@ def test_remote_copilot_removal_stops_before_ssh_if_pin_deletion_fails(home: Pat
     assert stored(home).agents == []
 
 
-@pytest.mark.parametrize("keep_identity", [True, False])
-def test_forgetting_remote_copilot_removes_only_a_pin_with_a_known_binding(home: Path, transport: Transport, remote_copilot_pin: Path, keep_identity: bool) -> None:
+@pytest.mark.parametrize("remove_only_worker_os", [True, False])
+def test_forgetting_remote_copilot_removes_only_a_pin_with_a_known_binding(home: Path, transport: Transport, remote_copilot_pin: Path, remove_only_worker_os: bool) -> None:
     path = _home.settings_path(home)
     settings = json.loads(path.read_text(encoding="utf-8"))
-    if keep_identity:
+    if remove_only_worker_os:
         del settings["workers"][0]["os"]
     else:
         del settings["workers"]
@@ -1515,7 +1515,7 @@ def test_forgetting_remote_copilot_removes_only_a_pin_with_a_known_binding(home:
     assert _remove.remove(home, "copilot-remote", forget=True) == ["account copilot-remote is still set up on build-box; remove it there yourself if you no longer need it."]
     assert stored(home).agents == []
     assert transport.verbs() == []
-    assert remote_copilot_pin.exists() == (not keep_identity)
+    assert remote_copilot_pin.exists() == (not remove_only_worker_os)
 
 
 @pytest.mark.parametrize(

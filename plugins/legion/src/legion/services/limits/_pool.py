@@ -55,7 +55,7 @@ def forget_identity(home: Path, agent: Agent, worker: ResolvedWorker) -> None:
 def _fingerprint(home: Path, tool: str, identity: Sequence[str], *, create_key: bool = False) -> bytes:
     key_path = _storage(home) / "pool-key"
     if not owner_path_safe(key_path, home):
-        raise ValueError("unsafe identity key path")
+        raise PermissionError("unsafe identity key path")
     try:
         key = key_path.read_bytes()
     except FileNotFoundError:

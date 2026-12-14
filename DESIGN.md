@@ -317,7 +317,7 @@ The change that lifts it records the proven system here.
 
 - **New:** sign-in checks the login in a fresh container or over a new SSH connection, then enrolls it. A signed-out result fails sign-in and leaves no pin.
 - **New:** each container or SSH run compares the login with the pin before quota and staging. A signed-in account with no pin is refused with `account <id> has no verified Copilot sign-in; run legion account signin <id>`. Signing in again restores the pin.
-- Account removal deletes the pin for a known binding before asking the worker to remove the account. A deletion failure stops removal. If the worker enrollment is missing, the alias alone cannot identify the pin. Clearing the quota pool during sign-in preserves the pin.
+- Account removal deletes the pin for a known binding before asking the worker to remove the account. A deletion failure stops removal. If the worker step fails and Legion keeps the account record, the login check reports `no pin` until the owner signs in again. If the worker enrollment is missing, the alias alone cannot identify the pin. Clearing the quota pool during sign-in preserves the pin.
 
 **Sign-in and the login file.** In a container and on an SSH worker, Copilot keeps its login as a file in its dedicated account folder. Claude (`.credentials.json`) and Codex (`auth.json`) do the same (`services/dispatch/_security.py:15-17`). **New:** `legion account signin <id>` runs `copilot login --device-code` in the owner's own terminal, with `COPILOT_HOME` set to the account folder.
 
