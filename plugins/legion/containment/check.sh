@@ -78,9 +78,10 @@ elif [ "$mode" = verify-tool ]; then
         *) exit 1 ;;
     esac
     output="$(timeout 10 "/usr/local/bin/$tool" --version)" || exit 1
-    # Copilot adds an update hint on a second line.
-    actual="$(printf '%s\n' "$output" | sed -n 1p)"
-    [ "$actual" = "$expected" ]
+    # Copilot may follow its banner with one fixed update hint; nothing else is accepted.
+    hinted="$expected
+Run 'copilot update' to check for updates."
+    [ "$output" = "$expected" ] || { [ "$tool" = copilot ] && [ "$output" = "$hinted" ]; }
 else
     exit 1
 fi

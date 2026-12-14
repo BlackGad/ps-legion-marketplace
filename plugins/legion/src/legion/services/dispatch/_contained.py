@@ -547,10 +547,10 @@ def preflight(
                     image = _prepare(engine, selected, base_files, base, installer, fixed, name or "default", signin, progress)
                     container_environments.check_final_env(image, record, progress)
                     engine.require_same_engine()
-                    # Refuse before collecting, so a refused build never removes a usable cached image.
-                    _require_supported(tool, image)
                     image_id = str(image["Id"])
                     _bind(engine, owner, image_id, "Could not bind the verified Legion member image on this engine.")
+                    # Refuse after binding, so a repeat reuses this image, and before collecting, so a refusal never removes a usable cached image.
+                    _require_supported(tool, image)
                     _collect(engine, selected, image_id, progress)
                     progress(f"Prepared {tool} {_labels(image)['version']} ({image['Id']}).")
                     return Container(engine.docker, devcontainer, image_id, engine.endpoint, engine.id, runtime_secrets)

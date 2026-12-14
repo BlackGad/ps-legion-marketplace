@@ -417,9 +417,10 @@ def test_copilot_image_older_than_the_supported_version_is_refused(tmp_path: Pat
     refusal = r"Copilot CLI 1\.0\.124 is older than 1\.0\.125; update it and dispatch again"
     with pytest.raises(SecurityError, match=refusal):
         _contained.preflight(home=home, tool="copilot")
-    # The image is now cached; the check does not depend on a fresh build.
+    builds = len(containers.builds())
     with pytest.raises(SecurityError, match=refusal):
         _contained.preflight(home=home, tool="copilot")
+    assert len(containers.builds()) == builds
 
 
 def test_refused_copilot_build_keeps_the_usable_cached_image(tmp_path: Path, containers: Containers) -> None:
@@ -1342,7 +1343,7 @@ def test_packaged_guest_stages_checks_out_and_starts_once(packaged_guest: Path, 
     assert (root / "repo/tracked.txt").read_text() == "code\n"
     assert (root / "out").is_dir()
     for action in ("start", "supervise"):
-        result = run_stock_helper(packaged_guest, action, root, "copilot")
+        result = run_stock_helper(packaged_guest, action, root, "gemini")
         assert result.returncode != 0
         assert b"unsupported Contained tool" in result.stderr
         assert not (root / "started").exists()
