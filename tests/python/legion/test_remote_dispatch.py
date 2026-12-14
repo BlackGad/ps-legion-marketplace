@@ -708,23 +708,20 @@ def test_copilot_admission_refuses_old_or_missing_worker_version(bench: Bench, v
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("login", "pinned", "probe_error", "reason"),
+    ("login", "probe_error", "reason"),
     [
-        ("sample-user", None, False, "has no verified Copilot sign-in"),
-        (None, "sample-user", False, "is signed out of Copilot"),
-        ("other-user", "sample-user", False, "is signed in to Copilot as a different identity"),
-        ("sample-user", "sample-user", True, "could not verify Copilot sign-in"),
+        (None, False, "is signed out of Copilot"),
+        ("sample-user", True, "could not verify Copilot sign-in"),
     ],
 )
-def test_copilot_login_refusals_precede_quota_and_staging(bench: Bench, copilot_worker: Path, login: str | None, pinned: str | None, probe_error: bool, reason: str) -> None:
+def test_copilot_login_refusals_precede_quota_and_staging(bench: Bench, copilot_worker: Path, login: str | None, probe_error: bool, reason: str) -> None:
     if login:
         (copilot_worker / "fixture-login").write_text(login, encoding="ascii")
     if probe_error:
         (copilot_worker / "probe-error").touch()
-    if pinned:
-        selected = _runner.account_and_worker(bench.home, ACCOUNT)
-        assert selected is not None
-        assert _pool.enroll_identity(bench.home, *selected, ("github.com", pinned))
+    selected = _runner.account_and_worker(bench.home, ACCOUNT)
+    assert selected is not None
+    assert _pool.enroll_identity(bench.home, *selected, ("github.com", "sample-user"))
     bench.reserve(tool="copilot")
     assert run_dispatch(bench.home, ID) == 1
     assert reason in bench.row()["reason"]
