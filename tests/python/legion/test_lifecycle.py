@@ -1462,6 +1462,24 @@ def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: L
         assert not folder.exists()
 
 
+@pytest.mark.parametrize("system", ["linux", "windows", "macos"])
+def test_copilot_add_refuses_an_unproven_worker(lifecycle: Lifecycle, system: str) -> None:
+    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.settings.write_text(
+        json.dumps({"schemaVersion": 1, "channels": [], "agents": [], "workers": [{"id": "build-box", "os": system, "identity": "a" * 32}]}),
+        encoding="utf-8",
+    )
+    outcome = lifecycle.invoke("account", "add", "copilot", "copilot-a", "--remote", "build-box", "--yes", code=1)
+    assert f"Copilot sign-in storage has not been verified on SSH workers running {system}." in outcome.stderr
+    assert read_json(lifecycle.settings)["agents"] == []
+
+
+def test_copilot_add_refuses_container_placement(lifecycle: Lifecycle) -> None:
+    outcome = lifecycle.invoke("account", "add", "copilot", "copilot-a", "--container", "default", "--yes", code=1)
+    assert "Copilot runs on this machine only for now." in outcome.stderr
+    assert not lifecycle.settings.exists()
+
+
 def test_container_add_works_from_a_home_that_holds_legion_state(monkeypatch: pytest.MonkeyPatch) -> None:
     # Outside the checkout: the test folders live inside a Git repository.
     with tempfile.TemporaryDirectory() as name:

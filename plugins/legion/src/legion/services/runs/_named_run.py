@@ -62,6 +62,12 @@ class RunRefusalError(Exception):
     pass
 
 
+def require_copilot_session(folder: Path, account: str, session: str) -> None:
+    path = folder / "session-state" / session
+    if not valid_session_id(session) or not _home.owner_path_safe(path, folder) or not path.is_dir():
+        raise RunRefusalError(f"Copilot session {session} is missing from account {account}; start a fresh dispatch")
+
+
 def _checked_path(boundary: Path, path: Path) -> Path:
     if not _home.owner_path_safe(path, boundary):
         raise RunRefusalError("run path contains a link")

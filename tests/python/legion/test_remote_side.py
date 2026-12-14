@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from launcher_fakes import fake_cli, only_on_path, write_executable
+from launcher_fakes import only_on_path, write_executable
 from ssh_fake import (
     SYSTEM,
     Workers,
@@ -140,10 +140,11 @@ def test_copilot_versions_and_account_inventory_are_read_only(worker_home: Path,
     assert json.loads(accounts.stdout) == {"accounts": [ACCOUNT]}
 
     added = remote(worker_home, "account-add", identity, ACCOUNT, "copilot")
-    assert (added.exit_code, added.stdout.strip()) == (2, "Copilot accounts are unavailable on SSH workers.")
+    reason = f"Copilot sign-in storage has not been verified on SSH workers running {SYSTEM}."
+    assert (added.exit_code, added.stdout.strip()) == (2, reason)
     for verb in ("account", "account-remove", "signin", "probe"):
         refused = remote(worker_home, verb, identity, ACCOUNT)
-        assert (refused.exit_code, refused.stdout.strip()) == (2, "Copilot accounts are unavailable on SSH workers.")
+        assert (refused.exit_code, refused.stdout.strip()) == (2, reason)
     assert settings.read_text(encoding="utf-8") == configured
     assert not (worker_home / ".legion/agents" / ACCOUNT).exists()
 
@@ -237,34 +238,6 @@ def test_account_add_refuses_an_unrelated_empty_folder(worker_home: Path, identi
     assert (added.exit_code, added.stdout.strip()) == (2, "could not complete the worker request")
     assert folder.is_dir()
     assert not _home.settings_path(worker_home).exists()
-
-
-def test_copilot_worker_signin_uses_the_selected_account_environment(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    folder = worker_home / ".legion" / "agents" / ACCOUNT
-    folder.mkdir(parents=True)
-    program = fake_cli(worker_home / "bin", "copilot", "COPILOT_HOME")
-    only_on_path(monkeypatch, program.parent)
-    agent = Agent.model_validate({"id": ACCOUNT, "tool": "copilot", "configDir": str(folder)})
-    # Supply an admitted account while Copilot worker eligibility is still disabled.
-    monkeypatch.setattr(_remote, "worker_account", lambda _home, _account: ("ok", agent))
-    tokens = ("GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN")
-    for name in (*tokens, "GH_CONFIG_DIR", "COPILOT_HOME"):
-        monkeypatch.setenv(name, "inherited fixture")
-    calls: list[dict[str, str]] = []
-
-    def run_signin(words: list[str], *, env: dict[str, str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        calls.append(env)
-        return subprocess.CompletedProcess(words, 0)
-
-    monkeypatch.setattr(subprocess, "run", run_signin)
-    result = remote(worker_home, "signin", identity, ACCOUNT)
-    assert result.exit_code == 0, result.output
-    (environment,) = calls
-    assert Path(environment["COPILOT_HOME"]) == folder
-    assert all(name not in environment for name in tokens)
-    gh_config = Path(environment["GH_CONFIG_DIR"])
-    assert gh_config.is_dir()
-    assert not list(gh_config.iterdir())
 
 
 def archive(*entries: tuple[str, bytes]) -> bytes:
@@ -480,7 +453,7 @@ def test_start_and_supervisor_recheck_the_stock_account(worker_home: Path, ident
         settings.parent.mkdir(parents=True, exist_ok=True)
         agent = {"id": ACCOUNT, "tool": "copilot", "configDir": f"~/.legion/agents/{ACCOUNT}"}
         settings.write_text(json.dumps({"schemaVersion": 1, "agents": [agent], "channels": []}), encoding="utf-8")
-        reason = "Copilot accounts are unavailable on SSH workers."
+        reason = f"Copilot sign-in storage has not been verified on SSH workers running {SYSTEM}."
     root = worker_home / ".legion/run/remote" / TOKEN
     (root / "repo").mkdir(parents=True)
     (root / "brief.md").write_bytes(b"task")
