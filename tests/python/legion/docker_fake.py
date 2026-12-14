@@ -317,14 +317,9 @@ elif args[:1] == ["exec"] and "/bin/sh" in args:
     missing = state / "missing-guest-tool"
     raise SystemExit(1 if missing.is_file() and missing.read_text(encoding="utf-8") in args else 0)
 elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args and "probe" in args:
-    from limits_fake_cli import metadata
+    from docker_guest_fake import probe
 
-    fixture = state / "probe.json"
-    if not fixture.is_file():
-        raise SystemExit(1)
-    tool = "codex" if "/usr/local/bin/codex" in args else "claude"
-    os.environ["LEGION_FAKE_LOG"] = str(state)
-    raise SystemExit(metadata(tool, str(fixture)))
+    raise SystemExit(probe())
 elif args[:1] == ["exec"] and "/opt/legion/guest.py" in args:
     from docker_guest_fake import helper
 
