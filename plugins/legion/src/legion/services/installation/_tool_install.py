@@ -343,7 +343,7 @@ class ToolInstaller:
             self.say(f"skip: {tool} already installed (portable) (already done)")
             return 0
         npm = windows.npm_when_available
-        if npm is not None and command_available(npm.check):
+        if not self.unattended and npm is not None and command_available(npm.check):
             self.say(f"{tool}: {display_command(npm.command)}")
             if self.yes:
                 self.run_checked(tool, npm.command)
@@ -380,6 +380,8 @@ class ToolInstaller:
         self.say(f"{tool}: missing")
         for need in platform.needs:
             if installed_version(find_recipe(need)) is None:
+                if self.unattended:
+                    raise ToolInstallError(f"{tool} needs {need}; install it for this login, then run this again")
                 self.install(need)
                 if self.yes and installed_version(find_recipe(need)) is None:
                     raise ToolInstallError(f"{tool} needs {need}; install {need} using the instructions above, then run this again")

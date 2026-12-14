@@ -405,6 +405,49 @@ def test_worker_apply_reruns_official_vendor_recipes_and_compares_versions(lifec
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("platform", ["windows", "linux"])
+def test_worker_apply_uses_the_copilot_recipe_for_its_platform(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
+    monkeypatch.setattr(_lifetime, "administrator", lambda: False)
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: platform)
+    monkeypatch.chdir(lifecycle.home)
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(lifecycle.home / ".local/bin"))
+    suffix = ".exe" if sys.platform == "win32" else ""
+    for tool in ("git", "node", "npm"):
+        (lifecycle.bin_dir / f"{tool}{suffix}").touch(mode=0o700)
+    asset = b"fixture MSI"
+    url = "https://fixture.invalid/copilot-x64.msi"
+    metadata = {"assets": [{"name": "copilot-x64.msi", "digest": "sha256:" + hashlib.sha256(asset).hexdigest(), "browser_download_url": url}]}
+    installs: list[str] = []
+
+    def download(address: str, target: Path, _timeout: int) -> None:
+        assert address == url
+        target.write_bytes(asset)
+
+    def command(executable: str, arguments: Sequence[str], **_kwargs: object) -> RunResult:
+        tool = Path(executable).stem
+        if list(arguments) == ["--version"]:
+            version = {"git": "2.43.0", "node": "v22.0.0", "copilot": "1.0.125"}[tool]
+            return RunResult(exit_code=0, output=version, error="", timed_out=False)
+        if tool == "msiexec":
+            assert Path(arguments[1]).read_bytes() == asset
+            assert list(arguments[2:]) == ["/qn", "/norestart"]
+        else:
+            assert tool == "npm"
+            assert list(arguments) == ["install", "-g", "@github/copilot"]
+        installs.append(tool)
+        (lifecycle.bin_dir / f"copilot{suffix}").touch(mode=0o700)
+        return RunResult(exit_code=0, output="", error="", timed_out=False)
+
+    monkeypatch.setattr(_tool_install, "get_bytes", lambda *_args: json.dumps(metadata).encode())
+    monkeypatch.setattr(_tool_install, "download", download)
+    monkeypatch.setattr(_tool_install, "run_command", command)
+    output = lifecycle.invoke("_worker-apply", "copilot").stdout
+    assert "legion-step copilot installed 1.0.125" in output
+    assert installs == ["msiexec" if platform == "windows" else "npm"]
+    assert not lifecycle.settings.exists()
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
 @pytest.mark.parametrize("tool", ["claude", "codex"])
 def test_worker_account_add_retries_plugin_install(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)

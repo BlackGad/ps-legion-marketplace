@@ -16,6 +16,10 @@ Legion reads installed plugin state with `copilot plugin list --json` and matche
 
 On Windows, when Node is already available, the recipe uses `npm install -g @github/copilot` before any explicit method, including `winget`, `msi` or `zip`. This route delegates package integrity to npm. Without Node, native Windows methods do not require it: winget uses `GitHub.Copilot`, `msi` downloads `copilot-x64.msi`, and `zip` downloads `copilot-win32-x64.zip`.
 
-The native downloads use the [github/copilot-cli releases](https://github.com/github/copilot-cli/releases) latest API at `https://api.github.com/repos/github/copilot-cli/releases/latest`. Asset `browser_download_url` supplies the URL and `digest` supplies `sha256:<hex>`. A missing hash stops installation; a mismatch deletes the download before execution or extraction. The MSI needs an administrator and uses `/qn /norestart`. The ZIP has `copilot.exe` at its root extracted to `~/.legion/tools/copilot/`; its folder is added once to user PATH. Open a new terminal afterwards.
+The native downloads use the [github/copilot-cli releases](https://github.com/github/copilot-cli/releases) latest API at `https://api.github.com/repos/github/copilot-cli/releases/latest`. Asset `browser_download_url` supplies the URL and `digest` supplies `sha256:<hex>`. A missing hash stops installation; a mismatch deletes the download before execution or extraction. The per-user MSI uses `/qn /norestart`. The ZIP has `copilot.exe` at its root and is extracted to `~/.legion/tools/copilot/`. Legion adds that folder once to the user PATH. Open a new terminal afterwards.
 
 On macOS and Linux the recipe needs Node.js and runs `npm install -g @github/copilot`. Ask before installing that prerequisite; failure stops the approved install.
+
+## SSH worker CLI
+
+Preview `legion remote deploy <alias> --tool copilot` and ask the owner to approve the plan before applying it. Other tools can be included with their own `--tool` flags. Windows workers use the per-user MSI. Linux and macOS workers use npm and require Node.js 22 or later and npm on the SSH PATH, with a writable global install folder and its `bin` folder on PATH. If the check fails, ask the owner to set up the prerequisites for the worker login, then preview again. Copilot accounts and member runs use local placement.

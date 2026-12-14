@@ -326,6 +326,8 @@ def test_posix_bootstrap_uses_fixed_command_and_plain_text(monkeypatch: pytest.M
             "claude",
             "--tool",
             "codex",
+            "--tool",
+            "copilot",
             "--main",
         ]
         assert kwargs["stdin"] == b"printf 'fixture\\n'\n"
@@ -335,12 +337,47 @@ def test_posix_bootstrap_uses_fixed_command_and_plain_text(monkeypatch: pytest.M
     monkeypatch.setattr(_ssh.shutil, "which", lambda *_args, **_kwargs: "fake-ssh")
     monkeypatch.setattr(_ssh, "check_config", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(_ssh, "receive_bytes", ssh)
-    result = _ssh.send_bootstrap("build-box", "linux", "printf 'fixture\\n'\n", IDENTITY, "verify", ["codex", "claude"], "main")
+    result = _ssh.send_bootstrap("build-box", "linux", "printf 'fixture\\n'\n", IDENTITY, "verify", ["copilot", "codex", "claude"], "main")
     assert result.out == b"legion-deploy done\n"
 
 
 def deploy(home: Path, *flags: str) -> Result:
     return CliRunner().invoke(main, ["--home", str(home), "remote", "deploy", "build-box", *flags])
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_approved_deploy_reports_copilot_progress_or_prerequisite(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, ready: bool) -> None:
+    transport.reply(hello=Reply(127, b"", "legion not found"))
+
+    def ssh(command: list[str], _environment: dict[str, str], output: IO[bytes], *, progress: Callable[[bytes], None], **_kwargs: object) -> tuple[int, bytes]:
+        [pending] = stored(home).workers or []
+        assert command[command.index("--intent") :] == ["--intent", "enroll", "--tool", "copilot"]
+        if ready:
+            transport.reply(hello=hello(pending.identity, copilot=True), versions=Reply(0, b'{"copilot":"1.0.125"}', None))
+            out = b"legion-step guard ready\nlegion-step copilot installed 1.0.125\nlegion-deploy done\n"
+        else:
+            out = b"legion-step copilot-prerequisites missing\n"
+        for line in out.splitlines(keepends=True):
+            progress(line)
+        output.write(out)
+        return int(not ready), b""
+
+    monkeypatch.setattr(_ssh, "receive_bytes", ssh)
+    preview = deploy(home, "--tool", "copilot")
+    assert preview.exit_code == 0, preview.output
+    assert not (home / ".legion").exists()
+    result = CliRunner().invoke(main, applied(preview))
+    assert result.exit_code == int(not ready), result.output
+    settings = stored(home)
+    assert settings.agents == []
+    if ready:
+        assert "build-box: Copilot CLI 1.0.125 installed" in result.stdout
+        assert "Copilot CLI unavailable → 1.0.125" in result.stdout
+        assert [worker.os for worker in settings.workers or []] == ["linux"]
+    else:
+        assert "Node.js 22 or later and npm on PATH" in result.stderr
+        assert "writable npm global install folder" in result.stderr
+        assert not settings.workers
 
 
 def applied(preview: Result) -> list[str]:
@@ -713,9 +750,9 @@ def test_windows_deploy_loader_checks_the_whole_frame(shell: str, home: Path, mo
     monkeypatch.setattr(_ssh, "check_config", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(_ssh, "receive_bytes", ssh)
     script = 'param($Identity, $Intent, [string[]]$Tool, $Ref)\nWrite-Output "$Identity $Intent $($Tool -join ",") $Ref"\n'
-    full = _ssh.send_bootstrap("build-box", "windows", script, IDENTITY, "verify", ["codex", "claude"], "main")
+    full = _ssh.send_bootstrap("build-box", "windows", script, IDENTITY, "verify", ["copilot", "codex", "claude"], "main")
     assert full.code == 0
-    assert full.out.strip() == f"{IDENTITY} verify claude,codex main".encode()
+    assert full.out.strip() == f"{IDENTITY} verify claude,codex,copilot main".encode()
     for _ in range(2):
         cut = _ssh.send_bootstrap("build-box", "windows", script, IDENTITY, "verify", ["codex"], "release")
         assert cut.code != 0
