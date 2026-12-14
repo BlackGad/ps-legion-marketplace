@@ -574,6 +574,12 @@ class MemberResume(ToolModel):
     argument_prefix: Text
 
 
+class IdentityEnvironment(ToolModel):
+    prefixes: list[EnvironmentName]
+    config_variable: EnvironmentName
+    directory: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+
+
 class ToolDescriptor(ToolModel):
     schema_version: SchemaVersion
     id: Name
@@ -585,6 +591,10 @@ class ToolDescriptor(ToolModel):
     overseer_args: list[str]
     overseer_name_args: Optional[OverseerNameArgs] = None
     member_resume: Optional[MemberResume] = None
+    minimum_member_version: Optional[Text] = None
+    version_banner: Optional[Text] = None
+    version_check_args: list[str] = Field(default_factory=list)
+    identity_environment: Optional[IdentityEnvironment] = None
     allow_rules: Optional[UniqueItems[list[Text]]] = None
     account_settings: Optional[dict[str, dict[str, str]]] = None
     plugin: Plugin

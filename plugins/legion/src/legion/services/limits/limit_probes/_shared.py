@@ -11,7 +11,9 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePath
 from typing import TypeGuard
 
-from legion.core._run import COPILOT_LOGIN_PREFIXES, _native_command
+from legion.core._run import _native_command
+from legion.core._settings_models import ToolDescriptor
+from legion.core._validate import load_descriptors
 from legion.core._skill_limits import CLEANUP_SECONDS, load_limits
 from legion.services.accounts._account_command import AccountCommand
 from legion.core._limit_hit import epoch_reset
@@ -24,7 +26,7 @@ from legion.services.limits.limit_probes._stdio import (
 )
 
 
-AUTH_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_", "CODEX_", "OPENAI_", "AZURE_OPENAI_", *COPILOT_LOGIN_PREFIXES)
+AUTH_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_", "CODEX_", "OPENAI_", "AZURE_OPENAI_")
 AMBIENT_HOOKS = {"BASH_ENV", "ENV", "NODE_OPTIONS", "GIT_DIR", "GIT_WORK_TREE", "GIT_ASKPASS", "SSH_ASKPASS", "CLAUDE_ENV_FILE"}
 
 
@@ -207,10 +209,15 @@ def probe_words(tool: str, command: AccountCommand, deadline: float) -> list[str
 
 
 def probe_account_environment(command: AccountCommand, config_variable: str, cwd: Path) -> dict[str, str]:
+    tools = load_descriptors(ToolDescriptor, "tool.json")
+    prefixes = AUTH_PREFIXES + tuple(prefix for tool in tools if tool.identity_environment is not None for prefix in tool.identity_environment.prefixes)
     environment = {
-        key: value for key, value in command.environment(gh_config_dir=cwd).items() if key == config_variable or (not key.upper().startswith(AUTH_PREFIXES) and key.upper() not in AMBIENT_HOOKS)
+        key: value for key, value in command.environment(empty_config_dir=cwd).items() if key == config_variable or (not key.upper().startswith(prefixes) and key.upper() not in AMBIENT_HOOKS)
     }
-    return environment | probe_environment(cwd)
+    environment |= probe_environment(cwd)
+    if (policy := command.identity_environment) is not None:
+        environment[policy.config_variable] = str(cwd)
+    return environment
 
 
 def probe_environment(cwd: PurePath) -> dict[str, str]:

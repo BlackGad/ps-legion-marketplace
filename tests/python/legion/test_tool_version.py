@@ -10,11 +10,13 @@ from pathlib import Path
 import pytest
 from test_hook_commands import posix_shells
 
+from legion.core import _validate
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import (
     RunResult,
     run_command,
 )
+from legion.services.accounts._accounts import get_tool
 from legion.services.dispatch import _tool_version
 from legion.services.dispatch._security import SecurityError
 
@@ -276,10 +278,27 @@ def test_local_copilot_version_requirement(tmp_path: Path, monkeypatch: pytest.M
     program.touch()
     monkeypatch.setattr(_tool_version, "run_command", lambda *_args, **_kwargs: RunResult(exit_code=0, output=banner, error="", timed_out=False))
     if refusal is None:
-        _tool_version.require_local_copilot_version(program)
+        _tool_version.require_local_member_version(get_tool("copilot"), program)
     else:
         with pytest.raises(SecurityError, match=f"^{re.escape(refusal)}$"):
-            _tool_version.require_local_copilot_version(program)
+            _tool_version.require_local_member_version(get_tool("copilot"), program)
+
+
+def test_local_copilot_version_uses_the_skill_banner_and_floor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    relative = Path("skills/legion-copilot/tool.json")
+    data = json.loads((PLUGIN_ROOT / relative).read_bytes())
+    data.update(versionBanner=r"fixture copilot {version}\n", minimumMemberVersion="2.0.0")
+    descriptor = tmp_path / relative
+    descriptor.parent.mkdir(parents=True)
+    descriptor.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", tmp_path)
+    program = tmp_path / "copilot"
+    program.touch()
+    monkeypatch.setattr(_tool_version, "run_command", lambda *_args, **_kwargs: RunResult(exit_code=0, output="fixture copilot 1.9.0\n", error="", timed_out=False))
+
+    assert _tool_version.host_tool_version("copilot", program) == "1.9.0"
+    with pytest.raises(SecurityError, match=r"Copilot CLI 1\.9\.0 is older than 2\.0\.0"):
+        _tool_version.require_local_member_version(get_tool("copilot"), program)
 
 
 @pytest.mark.parametrize(
@@ -293,7 +312,7 @@ def test_local_copilot_version_requirement(tmp_path: Path, monkeypatch: pytest.M
 )
 def test_copilot_version_requirement_names_the_placement(version: str | None, refusal: str | None) -> None:
     if refusal is None:
-        _tool_version.require_copilot_version(version, "container")
+        _tool_version.require_member_version(get_tool("copilot"), version, "container")
     else:
         with pytest.raises(SecurityError, match=f"^{re.escape(refusal)}$"):
-            _tool_version.require_copilot_version(version, "container")
+            _tool_version.require_member_version(get_tool("copilot"), version, "container")

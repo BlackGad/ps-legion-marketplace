@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from legion.core import _home, _settings_io
 from legion.core._run import (
-    GUEST_GH_CONFIG_DIR,
+    GUEST_CONFIG_ROOT,
     _native_command,
     display_command,
     run_command,
@@ -234,6 +234,8 @@ def _account_run(container: _contained.Container, folder: Path, *, tty: bool) ->
 
 def _run_signin(container: _contained.Container, agent: Agent, folder: Path) -> None:
     tool = get_tool(agent.tool)
+    policy = tool.identity_environment
+    identity_config = [f"{policy.config_variable}={GUEST_CONFIG_ROOT / policy.directory}"] if policy is not None else []
     command = [
         *_account_run(container, folder, tty=True),
         "/usr/bin/env",
@@ -243,7 +245,7 @@ def _run_signin(container: _contained.Container, agent: Agent, folder: Path) -> 
         "TERM=xterm",
         "DISABLE_AUTOUPDATER=1",
         "DISABLE_TELEMETRY=1",
-        f"GH_CONFIG_DIR={GUEST_GH_CONFIG_DIR}",
+        *identity_config,
         f"{tool.config_env}={GUEST_ACCOUNT}",
         GUEST_TOOLS[agent.tool],
         *tool.signin_args,

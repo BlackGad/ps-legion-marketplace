@@ -45,7 +45,13 @@ OwnerLock = tuple[Path, Path, Containers, Callable[..., tuple[int, str, str]]]
 
 @pytest.mark.parametrize(
     ("tool", "variable", "override"),
-    [("claude", "CLAUDE_CONFIG_DIR", False), ("codex", "CODEX_HOME", False), ("copilot", "COPILOT_HOME", False), ("codex", "FIXTURE_CODEX_HOME", True)],
+    [
+        ("claude", "CLAUDE_CONFIG_DIR", False),
+        ("codex", "CODEX_HOME", False),
+        ("codex", "FIXTURE_CODEX_HOME", True),
+        ("copilot", "COPILOT_HOME", False),
+        ("copilot", "FIXTURE_COPILOT_HOME", True),
+    ],
 )
 def test_guest_member_uses_tool_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, variable: str, override: bool) -> None:
     plugin = _plugin.PLUGIN_ROOT
@@ -53,6 +59,8 @@ def test_guest_member_uses_tool_descriptor(tmp_path: Path, monkeypatch: pytest.M
     data = json.loads((plugin / descriptor).read_bytes())
     if override:
         data["configEnv"] = variable
+    if tool == "copilot" and override:
+        data["identityEnvironment"] = {"prefixes": ["FIXTURE_AUTH_"], "configVariable": "FIXTURE_CONFIG_DIR", "directory": "fixture-empty"}
     target = tmp_path / descriptor
     target.parent.mkdir(parents=True)
     target.write_text(json.dumps(data), encoding="utf-8")
@@ -60,14 +68,17 @@ def test_guest_member_uses_tool_descriptor(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(sys, "path", sys.path.copy())
     member = runpy.run_path(str(plugin / "containment" / "guest.py"))["member"]
     launch = Launch(args=[], stdin=False, mode="review", author=("Member", "member@example.invalid"))
-    grants = {"GH_TOKEN": "synthetic", "COPILOT_PROVIDERS_CONFIG": "synthetic", "FIXTURE_GRANT": "kept"} if tool == "copilot" else {}
+    grants = {"GH_TOKEN": "synthetic", "COPILOT_PROVIDERS_CONFIG": "synthetic", "fixture_auth_env": "synthetic", "FIXTURE_GRANT": "kept"}
     command = member(tmp_path, tool, launch, grants=grants)
     assert {key: value for key, value in command.env.items() if value == "/member/account"} == {variable: "/member/account"}
-    if tool == "copilot":
+    if tool == "copilot" and override:
+        assert "fixture_auth_env" not in command.env
+        assert command.env["FIXTURE_CONFIG_DIR"] == "/opt/legion/fixture-empty"
+    elif tool == "copilot":
         assert "GH_TOKEN" not in command.env
         assert "COPILOT_PROVIDERS_CONFIG" not in command.env
-        assert command.env["FIXTURE_GRANT"] == "kept"
         assert command.env["GH_CONFIG_DIR"] == "/opt/legion/gh-none"
+    assert command.env["FIXTURE_GRANT"] == "kept"
 
 
 def test_guest_reopen_uses_the_tool_session_directory_and_argument(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -87,7 +98,7 @@ def test_guest_reopen_uses_the_tool_session_directory_and_argument(tmp_path: Pat
     (account / "session-state" / session).mkdir(parents=True)
     launch = Launch(args=[f"--fixture-reopen={session}"], stdin=False, mode="review", author=("Member", "member@example.invalid"), session=session)
 
-    with pytest.raises(RunRefusalError, match="Copilot session .* is missing from account container-profile"):
+    with pytest.raises(RunRefusalError, match=r"Copilot session .* is missing from account container-profile"):
         member(tmp_path, "copilot", launch, grants={})
     (account / "fixture-sessions" / session).mkdir(parents=True)
     assert member(tmp_path, "copilot", launch, grants={}).command == ["/usr/local/bin/copilot", f"--fixture-reopen={session}"]

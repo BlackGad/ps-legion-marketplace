@@ -28,7 +28,7 @@ from legion.core._http import (
 )
 from legion.core._home import full_path, is_under, owner_path_safe
 from legion.core._plugin import PLUGIN_ROOT
-from legion.core._run import copilot_environment, display_command, run_command
+from legion.core._run import display_command, isolate_identity_environment, run_command
 from legion.core._settings_models import (
     BinaryDownload,
     HelpersCatalog,
@@ -89,9 +89,10 @@ def installed_version(recipe: InstallRecipe) -> Optional[str]:
     try:
         with ExitStack() as scope:
             environment = None
-            if name == "copilot":
-                scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix="legion-copilot-")))
-                environment = copilot_environment(os.environ, scratch) | {"COPILOT_HOME": str(scratch)}
+            tool = next((tool for tool in load_tools() if tool.command == name), None)
+            if tool is not None and (policy := tool.identity_environment) is not None:
+                scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix=f"legion-{tool.id}-")))
+                environment = isolate_identity_environment(os.environ, policy, scratch) | {tool.config_env: str(scratch)}
             result = run_command(found, arguments, timeout=60, env=environment)
     except OSError:
         return None

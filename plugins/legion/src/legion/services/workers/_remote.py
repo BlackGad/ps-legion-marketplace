@@ -183,7 +183,7 @@ def _account(home: Path, verb: str, account: str) -> int:
         target = _launchers.target(agent, tool, home)
         program, prefix = _launchers.command_prefix(target)
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
-        account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home)
+        account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, identity_environment=tool.identity_environment)
         if (filename := tool.login_files.get("link")) and _home.is_reparse(folder / filename):
             raise SecurityError("The login file is linked; move the link out of the account folder")
         if verb == "signin":
@@ -243,7 +243,7 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberComma
         raise ValueError("could not prepare the worker member") from error
     folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
     require_member_reopen(folder, agent.id, tool, launch)
-    account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home)
+    account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, identity_environment=tool.identity_environment)
     try:
         env = account_command.environment(_environment(home))
     except _launchers.LauncherError as error:
