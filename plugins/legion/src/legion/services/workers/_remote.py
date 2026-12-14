@@ -172,7 +172,7 @@ def _account(home: Path, verb: str, account: str) -> int:
         target = _launchers.target(agent, tool, home)
         program, prefix = _launchers.command_prefix(target)
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
-        account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)})
+        account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home)
         if verb == "signin":
             if tool.id == "codex":
                 if _home.is_reparse(folder / "auth.json"):

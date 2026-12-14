@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -106,6 +107,29 @@ def test_local_signin_opens_the_existing_profile_and_prints_a_retry(world: World
     assert f"var={world.folder('codex-a')}" in output.out
     assert f"Retry: legion --home '{world.home}' account signin codex-a" in output.err
     assert world.settings_bytes() == before
+
+
+@pytest.mark.integration
+def test_copilot_signin_uses_the_account_environment(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert add(world, "copilot-a", "copilot") == 0
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "GH_CONFIG_DIR", "COPILOT_HOME"):
+        monkeypatch.setenv(name, "inherited fixture")
+    real_popen = subprocess.Popen
+    seen = []
+
+    def popen(*args: Any, **kwargs: Any) -> Any:
+        env = kwargs.get("env")
+        if env and env.get("COPILOT_HOME") == str(world.folder("copilot-a")):
+            seen.append(True)
+            assert all(name not in env for name in ("GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN"))
+            gh_config = Path(env["GH_CONFIG_DIR"])
+            assert gh_config.is_dir()
+            assert not list(gh_config.iterdir())
+        return real_popen(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    assert account(world, "signin", "copilot-a") == 3
+    assert seen == [True]
 
 
 def test_new_account_without_the_stock_cli_is_refused(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
