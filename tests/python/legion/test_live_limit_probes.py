@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
@@ -25,6 +26,7 @@ from legion.services.limits.limit_probes import (
     probe,
     probe_stdio,
 )
+from legion.services.limits.limit_probes import _stdio
 from waiting import eventually
 
 
@@ -68,7 +70,20 @@ def copilot_stdio(tmp_path: Path) -> tuple[list[str], dict[str, str]]:
     return words, environment
 
 
-@pytest.mark.integration
+class LoginPipe:
+    framed = True
+
+    def __init__(self, reply: dict[str, object]) -> None:
+        self.requests: list[dict[str, object]] = []
+        self.replies = iter([{"jsonrpc": "2.0", "id": 1, **reply}])
+
+    def send(self, request: dict[str, object]) -> None:
+        self.requests.append(request)
+
+    def receive(self) -> dict[str, object]:
+        return next(self.replies)
+
+
 @pytest.mark.parametrize(
     ("reply", "identity", "error"),
     [
@@ -79,18 +94,27 @@ def copilot_stdio(tmp_path: Path) -> tuple[list[str], dict[str, str]]:
         ({"error": {"code": -32603, "message": "private diagnostics"}}, None, "check failed"),
     ],
 )
-def test_copilot_login_checks_only_auth_status(
-    tmp_path: Path, copilot_stdio: tuple[list[str], dict[str, str]], reply: object, identity: tuple[str, str] | None, error: str | None
+def test_copilot_login_interprets_auth_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: dict[str, object], identity: tuple[str, str] | None, error: str | None
 ) -> None:
-    (tmp_path / "reply.json").write_text(json.dumps({"auth.getStatus": reply}), encoding="utf-8")
-    words, environment = copilot_stdio
+    pipe = LoginPipe(reply)
+    monkeypatch.setattr(_stdio, "open_stdio", lambda *_args, **_kwargs: nullcontext(pipe))
     check = load_limits("copilot").check_login_stdio
     deadline = time.monotonic() + 5
     if error is None:
-        assert check(words, environment, tmp_path, deadline) == identity
+        assert check([], {}, tmp_path, deadline) == identity
     else:
         with pytest.raises(ProbeError, match=f"^{error}$"):
-            check(words, environment, tmp_path, deadline)
+            check([], {}, tmp_path, deadline)
+    assert pipe.requests == [{"jsonrpc": "2.0", "id": 1, "method": "auth.getStatus", "params": {}}]
+
+
+@pytest.mark.integration
+def test_copilot_login_checks_only_auth_status(tmp_path: Path, copilot_stdio: tuple[list[str], dict[str, str]]) -> None:
+    reply = {"result": {"isAuthenticated": True, "authType": "oauth", "login": "sample-user"}}
+    (tmp_path / "reply.json").write_text(json.dumps({"auth.getStatus": reply}), encoding="utf-8")
+    words, environment = copilot_stdio
+    assert load_limits("copilot").check_login_stdio(words, environment, tmp_path, time.monotonic() + 5) == ("github.com", "sample-user")
     [request] = (tmp_path / "copilot.requests.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(request)["method"] == "auth.getStatus"
 
