@@ -77,6 +77,7 @@ def test_copilot_signin_enrolls_only_a_saved_login(ssh_fake: Workers, tmp_path: 
         legion=(
             "import os, sys\n"
             "from pathlib import Path\n"
+            "sys.path.pop(0)  # The fake legion.py must not shadow the installed package.\n"
             "from legion.core import _settings_models\n"
             "from legion.services.workers._remote import main\n"
             f"_settings_models.COPILOT_PROVEN_SSH_SYSTEMS = ({SYSTEM!r},)\n"
