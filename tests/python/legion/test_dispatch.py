@@ -1656,7 +1656,14 @@ def remote_dispatch(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest
 @pytest.mark.parametrize(("os_name", "root", "sep"), [("windows", r"C:\worker folder\remote", "\\"), ("linux", "/worker folder/remote", "/"), ("macos", "/worker folder/remote", "/")])
 def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: DispatchBench, remote_dispatch: Workers, os_name: str, root: str, sep: str) -> None:
     write_workers(dispatch.home, "a" * 32, os_name)
-    hello = {"protocol": EXCHANGE_PROTOCOL, "os": os_name, "root": root, "identity": "a" * 32, "version": plugin_version(PLUGIN_ROOT), "programs": {"claude": False, "codex": True, "git": True}}
+    hello = {
+        "protocol": EXCHANGE_PROTOCOL,
+        "os": os_name,
+        "root": root,
+        "identity": "a" * 32,
+        "version": plugin_version(PLUGIN_ROOT),
+        "programs": {"claude": False, "codex": True, "copilot": False, "git": True},
+    }
     account = {"state": "ok", "tool": "codex"}
     remote_dispatch.add("build-box", legion=f"import json, sys\nprint(json.dumps({hello!r} if sys.argv[2] == 'hello' else {account!r}))\n")
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
@@ -1738,7 +1745,7 @@ def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench,
         "root": "/worker/remote",
         "identity": "a" * 32,
         "version": plugin_version(PLUGIN_ROOT),
-        "programs": {"claude": False, "codex": True, "git": True},
+        "programs": {"claude": False, "codex": True, "copilot": False, "git": True},
     }
     account = {"state": "ok", "tool": "codex"}
     refusal = {

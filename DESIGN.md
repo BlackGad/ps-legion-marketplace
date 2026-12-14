@@ -279,7 +279,7 @@ Behaviour not observed is named as such, and the placement that depends on it re
 
 - **Local placement.** The host version reader checks the executable selected for the account with automatic updates disabled (`services/dispatch/_tool_version.py`).
 - **Container placement.** The verified `version` label of the image selected for the run, checked at preflight before reservation. An image without a valid label is rebuilt, and one older than 1.0.125 is refused with the container message. The host version can be missing, and then a cached or freshly built image supplies the actual version (`_selection`, `_current_image`, `_prepare` and `preflight` in `services/dispatch/_contained.py`).
-- **SSH placement.** **New:** the worker's `versions` reply.
+- **SSH placement.** **New:** the admission version check will read the worker's `versions` reply when SSH placement is enabled for Copilot.
 
 A missing stock Copilot executable on the host is refused with `copilot is not installed; run legion tool install --tool copilot`. An unreadable version is refused with `cannot read the Copilot CLI version on <placement>; check the installation and dispatch again`. An older version is refused with `Copilot CLI <version> is older than 1.0.125; update it and dispatch again`.
 
@@ -378,9 +378,9 @@ Claude and Codex keep their current session rules.
 
 **New:** Guest launch, sign-in and dispatch read the account variable from the tool's `configEnv` and no longer choose between two names in code (`containment/guest.py:35`, `services/workers/_container.py:196`, `services/dispatch/_contained_run.py:130-159`). Copilot gets `COPILOT_HOME=/member/account`. The guest probe entry calls the tool's `probe_guest` (`containment/guest.py:57-65`), and Copilot's carries the login check and the quota reading, bounded like Codex's (`skills/legion-codex/limits.py`).
 
-**SSH workers.** **New:** the exchange protocol moves from 4 to 5 (`core/_exchange_archive.py:20`), because the `hello` inventory gains `copilot` and the host requires its exact keys (`services/workers/_setup.py:103`). Copilot joins these lists:
+**SSH workers.** The exchange uses protocol 5 (`core/_exchange_archive.py`). The host requires the exact `hello` program keys `claude`, `codex`, `copilot` and `git` (`services/workers/_setup.py`). Copilot is part of the worker request vocabulary, account inventory checks and version report (`services/workers/_remote.py`).
 
-- the worker request and account checks, version report and inventory (`services/workers/_remote.py:65,106,263,300`);
+**New:** Copilot also joins these lists:
 - the public deploy option, which becomes `legion remote deploy <alias> [--tool claude|codex|copilot]... [--ref main] [--yes]` (`cli/__init__.py:759`, and the worker apply choices at `:1127`);
 - every bootstrap tool selection: the root `install.sh:156` and `install.ps1:67`, their copies in `bootstrap/`, the SSH plan (`services/workers/_ssh.py:81,285`) and the step parser (`services/workers/_deploy.py:29`).
 
