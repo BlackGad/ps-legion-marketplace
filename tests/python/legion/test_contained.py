@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -387,11 +388,74 @@ def test_packaged_base_digest_is_not_a_placeholder() -> None:
     assert "sha256:" + "0" * 64 not in (_contained.DEFINITION / "Dockerfile.base").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("tool", ["claude", "codex"])
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
 def test_tool_recipe_overrides_the_base_label_before_creating_intermediate_images(tool: str) -> None:
     recipe = _contained.tool_dockerfile(tool).read_text(encoding="utf-8")
     first_instruction = recipe.split("\nFROM base\n", 1)[1].splitlines()[0]
     assert first_instruction == "LABEL io.legion.container.kind=tool"
+
+
+def test_copilot_recipe_checks_the_tarball_against_the_release_checksums_without_node() -> None:
+    recipe = _contained.tool_dockerfile("copilot").read_text(encoding="utf-8")
+    assert "SHA256SUMS.txt" in recipe
+    assert "sha256sum -c" in recipe
+    assert not {"node", "npm"} & set(re.findall(r"[a-z]+", recipe.lower()))
+
+
+def test_copilot_image_carries_the_built_version(tmp_path: Path, containers: Containers) -> None:
+    image = _contained.preflight(home=tmp_path / "home", tool="copilot")
+    labels = json.loads(fake_image_path(containers, image.image).read_bytes())["Config"]["Labels"]
+    assert labels["io.legion.container.version"] == "1.2.3"
+    assert labels["io.legion.container.tool"] == "copilot"
+
+
+def test_copilot_image_older_than_the_supported_version_is_refused(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    probe = tmp_path / "version.py"
+    probe.write_text('print("GitHub Copilot CLI 1.0.124.")\n', encoding="utf-8")
+    _script(containers.bin, "copilot", probe, containers.state)
+    refusal = r"Copilot CLI 1\.0\.124 is older than 1\.0\.125; update it and dispatch again"
+    with pytest.raises(SecurityError, match=refusal):
+        _contained.preflight(home=home, tool="copilot")
+    builds = len(containers.builds())
+    with pytest.raises(SecurityError, match=refusal):
+        _contained.preflight(home=home, tool="copilot")
+    assert len(containers.builds()) == builds
+
+
+def test_refused_copilot_build_keeps_the_usable_cached_image(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    probe = tmp_path / "version.py"
+    probe.write_text('from pathlib import Path\nimport os\nprint("GitHub Copilot CLI " + (Path(os.environ["FAKE_STATE"]) / "host-version").read_text() + ".")\n', encoding="utf-8")
+    _script(containers.bin, "copilot", probe, containers.state)
+    version_file = containers.state / "host-version"
+    version_file.write_text("1.0.130", encoding="utf-8")
+    cached = _contained.preflight(home=home, tool="copilot")
+    version_file.write_text("1.0.124", encoding="utf-8")
+    with pytest.raises(SecurityError, match=r"older than 1\.0\.125"):
+        _contained.preflight(home=home, tool="copilot")
+    assert fake_image_path(containers, cached.image).is_file()
+    version_file.write_text("1.0.130", encoding="utf-8")
+    assert _contained.preflight(home=home, tool="copilot").image == cached.image
+
+
+def test_unreadable_copilot_banner_in_the_image_is_the_unreadable_version_refusal(tmp_path: Path, containers: Containers) -> None:
+    (containers.state / "version-mismatch").write_text("garbage", encoding="utf-8")
+    with pytest.raises(SecurityError, match=r"^cannot read the Copilot CLI version on container; check the installation and dispatch again$"):
+        _contained.preflight(home=tmp_path / "home", tool="copilot")
+
+
+def test_cached_copilot_image_without_its_version_label_is_rebuilt(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    first = _contained.preflight(home=home, tool="copilot")
+    path = fake_image_path(containers, first.image)
+    metadata = json.loads(path.read_bytes())
+    del metadata["Config"]["Labels"]["io.legion.container.version"]
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+    builds = len(containers.builds())
+    second = _contained.preflight(home=home, tool="copilot")
+    assert second.image != first.image
+    assert len(containers.builds()) > builds
 
 
 def test_image_carries_the_hooks_and_the_code_they_import() -> None:
@@ -1279,7 +1343,7 @@ def test_packaged_guest_stages_checks_out_and_starts_once(packaged_guest: Path, 
     assert (root / "repo/tracked.txt").read_text() == "code\n"
     assert (root / "out").is_dir()
     for action in ("start", "supervise"):
-        result = run_stock_helper(packaged_guest, action, root, "copilot")
+        result = run_stock_helper(packaged_guest, action, root, "gemini")
         assert result.returncode != 0
         assert b"unsupported Contained tool" in result.stderr
         assert not (root / "started").exists()
