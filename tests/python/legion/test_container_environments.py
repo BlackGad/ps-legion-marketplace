@@ -60,7 +60,7 @@ def test_guest_member_uses_tool_descriptor(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(sys, "path", sys.path.copy())
     member = runpy.run_path(str(plugin / "containment" / "guest.py"))["member"]
     launch = Launch(args=[], stdin=False, mode="review", author=("Member", "member@example.invalid"))
-    command = member(tmp_path, tool, launch, grants={})
+    command = member(tmp_path, tool, launch, account=f"{tool}-box", grants={})
     assert {key: value for key, value in command.env.items() if value == "/member/account"} == {variable: "/member/account"}
 
 

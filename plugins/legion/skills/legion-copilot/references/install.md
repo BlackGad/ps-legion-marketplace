@@ -14,7 +14,7 @@ Legion reads installed plugin state with `copilot plugin list --json` and matche
 
 ## Container image
 
-The packaged tool Dockerfile installs the official `copilot-linux-x64.tar.gz` or `copilot-linux-arm64.tar.gz` release tarball, given the detected host version in `TOOL_VERSION` (latest when the host command is absent). It checks the tarball against the release's `SHA256SUMS.txt` before extracting, needs no Node.js, and checks the first `GitHub Copilot CLI <version>.` output line. An image older than 1.0.125 is refused before the run is reserved. The container uses `configEnv` from `tool.json` to set `COPILOT_HOME=/member/account`. Copilot accounts stay refused in containers for now.
+The packaged tool Dockerfile installs the official `copilot-linux-x64.tar.gz` or `copilot-linux-arm64.tar.gz` release tarball, given the detected host version in `TOOL_VERSION` (latest when the host command is absent). It checks the tarball against the release's `SHA256SUMS.txt` before extracting, needs no Node.js, and checks the first `GitHub Copilot CLI <version>.` output line. An image older than 1.0.125 is refused before the run is reserved. The container uses `configEnv` from `tool.json` to set `COPILOT_HOME=/member/account`.
 
 ## Platform methods and integrity
 
@@ -26,4 +26,4 @@ On macOS and Linux the recipe needs Node.js and runs `npm install -g @github/cop
 
 ## SSH worker CLI
 
-Preview `legion remote deploy <alias> --tool copilot` and ask the owner to approve the plan before applying it. Other tools can be included with their own `--tool` flags. Windows workers use the MSI with the same per-user settings. Linux and macOS workers use npm and require Node.js 22 or later and npm on the SSH PATH, with a writable global install folder and its `bin` folder on PATH. If the check fails, ask the owner to set up the prerequisites for the worker login, then preview again. Copilot accounts and member runs use local placement.
+Preview `legion remote deploy <alias> --tool copilot` and ask the owner to approve the plan before applying it. Other tools can be included with their own `--tool` flags. Windows workers use the MSI with the same per-user settings. Linux and macOS workers use npm and require Node.js 22 or later and npm on the SSH PATH, with a writable global install folder and its `bin` folder on PATH. If the check fails, ask the owner to set up the prerequisites for the worker login, then preview again. Copilot accounts and member runs use local or container placement.

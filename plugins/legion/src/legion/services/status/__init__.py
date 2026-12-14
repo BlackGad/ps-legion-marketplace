@@ -255,6 +255,15 @@ def _account_placement(settings: PersonalisationSettings, agent: Agent) -> tuple
     return worker.kind, worker.alias
 
 
+def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSettings) -> bool | None:
+    if agent.tool == "copilot":
+        return None
+    try:
+        return login_file_present(container_folder(home, agent, settings), agent)
+    except (SecurityError, OSError):
+        return False
+
+
 def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     home = legion_home(home)
     settings_state, settings = read_settings_state(home)
@@ -273,11 +282,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
                 accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, worker=alias))
                 continue
             if destination == "container":
-                try:
-                    folder = container_folder(home, agent, settings)
-                    ready = login_file_present(folder, agent)
-                except (SecurityError, OSError):
-                    ready = False
+                ready = _container_login_file(home, agent, settings)
                 accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, config_dir=agent.config_dir, login_file_present=ready))
                 continue
             matches = [tool for tool in tools if tool.id == agent.tool]

@@ -36,7 +36,7 @@ from test_lifecycle import lifecycle as lifecycle_fixture
 from test_limits import copilot_quota, copilot_replies
 
 from legion.cli import main
-from legion.core import _home, _stop_event
+from legion.core import _home, _settings_io, _stop_event
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL, INPUT_LAUNCH, INPUT_PACK
 from legion.core._pack import build_member_pack
 from legion.core._run import hidden_creation_flags
@@ -44,7 +44,7 @@ from legion.core._plugin import PLUGIN_ROOT
 from legion.services.accounts._launch import run_account_result
 from legion.services.accounts._launchers import LauncherError
 from legion.services.installation._uv_tool import plugin_version
-from legion.core._settings_models import Agent
+from legion.core._settings_models import Agent, resolve_worker
 from settings_fakes import settings_for
 from legion.services.dispatch import (
     DispatchError,
@@ -66,6 +66,7 @@ from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch import container_environments
 from legion.services.installation import _uv_tool
 from legion.services.limits import limit_reached_line
+from legion.services.limits._pool import enroll_identity
 from legion.services.workers import _container
 from waiting import eventually
 
@@ -977,6 +978,26 @@ def test_contained_checks_the_verified_guest_before_its_member_command(dispatch:
     assert sum("probe" in call for call in containers.calls()) == probes + 1
 
 
+@pytest.mark.parametrize(("pinned", "reason"), [(None, "has no verified Copilot sign-in"), ("other-user", "as a different identity")])
+def test_contained_copilot_refuses_an_unverified_identity_before_quota_or_staging(dispatch: DispatchBench, containers: Containers, pinned: str | None, reason: str) -> None:
+    agent = configure_guest(dispatch, tool="copilot")
+    if pinned:
+        binding = resolve_worker(_settings_io.load(dispatch.home), agent.worker)
+        assert enroll_identity(dispatch.home, agent, binding, ("github.com", pinned))
+    (containers.state / "probe.json").write_text(json.dumps(copilot_replies([])), encoding="utf-8")
+
+    dispatch.start("boxed", account=agent.id)
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
+
+    assert result.returncode == 1
+    assert reason in result.stdout
+    assert f"legion account signin {agent.id}" in result.stdout
+    requests = (containers.state / "copilot.requests.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["method"] for line in requests] == ["auth.getStatus"]
+    assert not any("stage-inputs" in call for call in containers.calls())
+    assert not list(containers.state.glob("*.container"))
+
+
 def test_explicit_guest_limits_are_unavailable_with_or_without_a_container_run(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch) -> None:
     agent = configure_guest(dispatch, tool="codex", worker="container:analysis")
     lock_analysis(dispatch, monkeypatch)
@@ -1174,9 +1195,10 @@ def test_contained_attachment_transfer_failure_is_sanitized_and_discards_the_arc
     assert not snapshot.exists()
 
 
-def guest_input(*members: tuple[tarfile.TarInfo, bytes], objects: bytes = b"pack") -> bytes:
+def guest_input(*members: tuple[tarfile.TarInfo, bytes], objects: bytes = b"pack", launch: bytes | None = None) -> bytes:
     output = io.BytesIO()
-    launch = b'{"args":[],"stdin":false,"mode":"review","author":["Member","member@example.invalid"]}'
+    if launch is None:
+        launch = b'{"args":[],"stdin":false,"mode":"review","author":["Member","member@example.invalid"]}'
     with tarfile.open(fileobj=output, mode="w") as archive:
         for entry, data in ((tarfile.TarInfo("brief.md"), b"brief"), (tarfile.TarInfo(INPUT_PACK), objects), (tarfile.TarInfo(INPUT_LAUNCH), launch), *members):
             entry.size = len(data)
@@ -1194,7 +1216,7 @@ def run_stock_helper(
     uid: int = 1000,
 ) -> subprocess.CompletedProcess[bytes]:
     # Substitute the image's run base and the UID reported by Docker on this test host.
-    driver = """import os, runpy, subprocess, sys
+    driver = """import json, os, runpy, subprocess, sys
 from pathlib import Path
 
 helper, base, uid, action, *args = sys.argv[1:]
@@ -1209,10 +1231,17 @@ if action == "start":
     subprocess.Popen = capture_supervisor
 elif action == "supervise":
     popen = subprocess.Popen
+    if args[1] == "copilot":
+        main.__globals__["_ACCOUNT"] = str(base / "account")
     def run_fixture(words, **kwargs):
-        assert words == ["/usr/local/bin/codex"]
-        assert kwargs["env"]["CODEX_HOME"] == "/member/account"
-        kwargs["env"] = os.environ.copy() | {"CODEX_HOME": str(base / "account")}
+        if args[1] == "copilot":
+            launch = json.loads((base / args[0] / "launch.json").read_text())
+            assert words == ["/usr/local/bin/copilot", f"--resume={launch['session']}"]
+            assert kwargs["env"]["COPILOT_HOME"] == str(base / "account")
+        else:
+            assert words == ["/usr/local/bin/codex"]
+            assert kwargs["env"]["CODEX_HOME"] == "/member/account"
+        kwargs["env"] = os.environ.copy()
         script = "from pathlib import Path; Path('../out/report.md').write_text('fixture report', encoding='utf-8')"
         return popen([sys.executable, "-I", "-B", "-c", script], **kwargs)
     subprocess.Popen = run_fixture
@@ -1361,6 +1390,30 @@ def test_packaged_guest_stages_checks_out_and_starts_once(packaged_guest: Path, 
     assert supervised.returncode == 0, supervised.stderr
     assert (root / "result/report.md").read_bytes() == b"fixture report"
     assert (root / "result/result.json").is_file()
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_packaged_copilot_guest_requires_the_exact_session_folder(packaged_guest: Path, tmp_path: Path, present: bool) -> None:
+    commit, objects = pack_guest_commit(tmp_path)
+    root = tmp_path / GUEST_TOKEN
+    account = tmp_path / "account"
+    account.mkdir()
+    if present:
+        (account / "session-state" / SESSION).mkdir(parents=True)
+    launch = json.dumps({"args": [f"--resume={SESSION}"], "stdin": False, "mode": "review", "author": ["Member", "member@example.invalid"], "session": SESSION})
+    assert run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input(objects=objects, launch=launch.encode()), uid=0).returncode == 0
+    assert run_stock_helper(packaged_guest, "checkout", root, commit).returncode == 0
+
+    result = run_stock_helper(packaged_guest, "supervise", root, "copilot", "copilot-g")
+
+    assert result.returncode == 0, result.stderr
+    sealed = json.loads((root / "result/result.json").read_text(encoding="utf-8"))
+    if present:
+        assert (root / "result/report.md").read_bytes() == b"fixture report"
+        assert sealed["session"] == SESSION
+    else:
+        assert sealed["exit"] == 1
+        assert (root / "result" / _exchange.RESULT_STDERR).read_text(encoding="utf-8").strip() == (f"Copilot session {SESSION} is missing from account copilot-g; start a fresh dispatch")
 
 
 @pytest.mark.parametrize(

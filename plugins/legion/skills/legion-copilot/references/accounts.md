@@ -1,6 +1,6 @@
 # Copilot CLI accounts
 
-Create a local account with `legion account add copilot` using the [add guide](../../legion-personalisation/references/create.md). The owner runs `legion account signin <id>` and handles the login. Legion removes inherited `COPILOT_`, `GH_` and `GITHUB_` variables, sets `COPILOT_HOME` to the account folder and gives GitHub CLI an empty configuration folder. SSH workers refuse Copilot account add and dispatch until the owner-authorized storage and reopen check passes for their system. Deploy can prepare the worker CLI. [Remote workers](../../../../../docs/reference.md#remote-workers)
+Create an account with `legion account add copilot`. Add `--container <name>` for a container account, with `default` for the packaged environment. The owner runs `legion account signin <id>` in their own terminal and answers any storage prompt. Legion verifies a container login in a fresh container and checks the same identity before each run. Legion discards inherited `COPILOT_`, `GH_` and `GITHUB_` variables, sets `COPILOT_HOME` to the account folder and isolates the GitHub CLI configuration. SSH workers refuse Copilot account add and dispatch until the owner-authorized storage and reopen check passes for their system. [Add guide](../../legion-personalisation/references/create.md) · [Container setup](../../../../../docs/reference.md#prepare-a-container-account) · [Remote workers](../../../../../docs/reference.md#remote-workers)
 
 ## Foundry agent
 

@@ -99,8 +99,16 @@ def login_file_present(folder: Path, agent: Agent) -> bool:
     return not _home.is_reparse(login) and login.is_file()
 
 
+def require_unlinked_login_config(folder: Path, agent: Agent) -> None:
+    name = "config.json" if agent.tool == "copilot" else LOGIN_FILES[agent.tool]
+    if _home.is_reparse(folder / name):
+        raise SecurityError("The login file is linked; move the link out of the account folder")
+
+
 def guest_folder(home: Path, agent: Agent, settings: PersonalisationSettings, protected: Sequence[Path] = ()) -> Path:
     folder = container_folder(home, agent, settings, protected)
-    if not login_file_present(folder, agent):
+    if agent.tool == "copilot":
+        require_unlinked_login_config(folder, agent)
+    elif not login_file_present(folder, agent):
         raise SecurityError(f"account '{agent.id}' has no file-backed login in {folder}; sign in once with the login stored in that folder")
     return folder

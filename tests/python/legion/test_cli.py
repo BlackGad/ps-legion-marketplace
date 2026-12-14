@@ -230,7 +230,6 @@ def test_add_refuses_both_placements_before_creating_settings(tmp_path: Path, ca
         (["codex", "review-a", "--container", "con"], "Use a lowercase container name starting with a letter."),
         (["codex", "--remote", "ssh:build-box"], "Use a lowercase SSH alias starting with a letter."),
         (["codex", "--remote", "Bad_Name"], "Use a lowercase SSH alias starting with a letter."),
-        (["copilot", "--container", "default"], "Copilot runs on this machine only for now."),
     ],
 )
 def test_add_rejects_invalid_placement_before_reading_settings(words: list[str], message: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

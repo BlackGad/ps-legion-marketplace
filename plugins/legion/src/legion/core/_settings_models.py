@@ -142,8 +142,8 @@ class Worker(SettingsModel):
 _HOST_WORKERS = ["local", "container"]
 _REMOTE_REFUSED = ["config_dir", "provider", "command"]
 _CONTAINER_REFUSED = ["provider", "command"]
-CONTAINER_TOOLS = ["claude", "codex"]
-REMOTE_TOOLS = [*CONTAINER_TOOLS, "copilot"]
+CONTAINER_TOOLS = ["claude", "codex", "copilot"]
+REMOTE_TOOLS = list(CONTAINER_TOOLS)
 COPILOT_PROVEN_SSH_SYSTEMS: tuple[WorkerSystem, ...] = ()
 
 
