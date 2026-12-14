@@ -1,5 +1,6 @@
 import json
 import sys
+import tempfile
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import SimpleNamespace
@@ -104,11 +105,15 @@ def test_refuses_checking_out_an_account_in_the_current_repository(tmp_path: Pat
     assert not Path(agent.config_dir).exists()
 
 
-def test_allows_an_account_folder_under_a_home_that_only_holds_legion_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / ".legion" / "state").mkdir(parents=True)
-    monkeypatch.chdir(tmp_path)
-    agent = account(tmp_path)
-    assert _container.container_profile_folder(tmp_path, agent) == Path(agent.config_dir).resolve()
+def test_allows_an_account_folder_under_a_home_that_only_holds_legion_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Outside the checkout: the test folders live inside a Git repository.
+    with tempfile.TemporaryDirectory() as name:
+        home = Path(name)
+        (home / ".legion" / "state").mkdir(parents=True)
+        monkeypatch.chdir(home)
+        agent = account(home)
+        assert _container.container_profile_folder(home, agent) == Path(agent.config_dir).resolve()
+        monkeypatch.chdir(home.anchor)
 
 
 @pytest.mark.parametrize("tool", ["codex", "claude"])
@@ -375,3 +380,13 @@ def test_update_with_a_container_account_makes_no_docker_calls(lifecycle: Lifecy
     result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes")
     assert result.output.splitlines()[-1] == "Legion updated."
     assert not docker.calls()
+
+
+def test_refuses_an_account_folder_in_a_checkout_below_legion_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".legion" / "state").mkdir(parents=True)
+    repo = tmp_path / "work" / "repo"
+    (repo / ".git").mkdir(parents=True)
+    monkeypatch.chdir(repo)
+    agent = account(tmp_path, folder=repo / "profile")
+    with pytest.raises(SecurityError, match="overlaps the repository"):
+        _container.prepare_container_profile(tmp_path, agent)

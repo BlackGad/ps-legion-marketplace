@@ -120,16 +120,17 @@ def apply_prerequisites(steps: list[Prerequisite]) -> None:
 
 def _profile_folder(home: Path, agent: Agent, settings: PersonalisationSettings) -> Path:
     protected: list[Path] = []
-    root = _home.find_repo_root(Path.cwd())
-    marker = root / ".git"
-    # Legion's own state marks no repository: a home folder holds .legion/state and the account folders.
-    if marker.exists():
+    # Only a Git checkout is protected: Legion's own .legion/state (a home folder holds it) marks no repository.
+    cwd = Path.cwd()
+    root = next((folder for folder in (cwd, *cwd.parents) if (folder / ".git").exists()), None)
+    if root is not None:
         protected.append(root)
-    if marker.is_file() or (marker / "commondir").exists():
-        try:
-            protected.extend(_git_dirs(root))
-        except _journal.DispatchError:
-            raise SecurityError("Could not verify the current Git worktree; run from outside it and use a dedicated account folder") from None
+        marker = root / ".git"
+        if marker.is_file() or (marker / "commondir").exists():
+            try:
+                protected.extend(_git_dirs(root))
+            except _journal.DispatchError:
+                raise SecurityError("Could not verify the current Git worktree; run from outside it and use a dedicated account folder") from None
     protected.extend(Path(value) for key in ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"] if (value := os.environ.get(key)))
     folder = _security.container_folder(home, agent, settings, protected)
     AccountMount(folder).argument()
