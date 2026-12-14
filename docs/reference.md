@@ -347,6 +347,8 @@ The [launcher guide](../plugins/legion/skills/legion-personalisation/references/
 | `legion wait <id> [--timeout <seconds>]` | Wait for a journaled dispatch outcome or poll with `--timeout 0`. |
 | `legion progress <id>` | Read the latest output available from a dispatched member. |
 | `legion collect <id> [--abandon]` | Settle a dispatch result or retry its cleanup. Giving up a result requires the owner's approval. |
+
+`legion wait` and both first and repeat `legion collect` show recorded failure reasons. For a recognized unavailable-model error, Legion identifies the requested model and account and suggests picking another model. For other nonzero exits without a report, Legion gives the path to the saved member error output (`<log>.member-stderr`) when available.
 | `legion forget-container <id> --engine-gone` | Clear one dispatch's pending cleanup after confirming permanent loss of its Docker engine and containers. |
 
 ##### Submit or recover a request
