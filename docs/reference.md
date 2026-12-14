@@ -272,7 +272,7 @@ Run `legion help` for the full list.
 | `legion account add <tool> <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
 | `legion account rename <id> <new-id>` | Rename an account and keep its folder. |
-| `legion account remove <id> [--forget]` | Remove an account and keep its folder. `--forget` drops the record of an account on a worker that cannot be reached. |
+| `legion account remove <id> [--forget]` | Remove an account and keep its folder. Removal clears remembered quota pool membership and any saved Copilot identity pin when the binding is known. `--forget` drops the record of an account on a worker that cannot be reached. |
 
 #### Run an account's tool directly
 
@@ -281,6 +281,7 @@ Run `legion help` for the full list.
 - Without arguments after `--`, it starts the tool interactively in the current folder. Resume the session of a Foundry-backed Copilot account this way.
 - Only accounts on this machine run. An SSH or container account is refused with a message naming where it runs, and nothing starts.
 - A missing CLI stops with the `legion tool install` hint; an unknown id exits 1.
+- Copilot launches and sign-in use the selected account's folder. Legion removes inherited `COPILOT_`, `GH_` and `GITHUB_` variables and gives GitHub CLI an empty configuration folder.
 
 ```text
 legion run --account claude-a --
@@ -341,6 +342,8 @@ The launcher prints a size warning when the overseer's context pack exceeds 48 K
 The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers saved launches, account selection and how the Guardian’s channel connects.
 
 #### Member dispatches
+
+Local Copilot members require Copilot CLI 1.0.125 or later. Legion checks the selected executable before reserving the run. If the stock CLI is missing, Legion shows how to install it. If Legion reports an unreadable version, check the installation. If it reports an older version, update the CLI before dispatching again.
 
 | Command | What it does |
 | --- | --- |
@@ -615,7 +618,7 @@ Legion checks the login file exists without opening it. It refuses links along t
 
 #### Prepare the image and inspect the container
 
-At first sign-in or dispatch, Legion builds the selected tool's Dockerfile over the default or approved base, then its fixed Dockerfile. The tool layer installs the detected host tool's Linux release, or latest if absent on the host. Codex uses the official bundle with command helpers. HTTP 404 falls back to the standalone CLI. Other archive or download errors stop the build.
+At first sign-in or dispatch, Legion builds the selected tool's Dockerfile over the default or approved base, then its fixed Dockerfile. The tool layer installs the detected host tool's Linux release, or latest if absent on the host. Codex uses the official bundle with command helpers. HTTP 404 falls back to the standalone CLI. Other archive or download errors stop the build. Copilot uses the official Linux tarball, checked against the release `SHA256SUMS.txt`, and needs no Node.js. A Copilot image older than 1.0.125 is refused before the run is reserved. Copilot accounts are still refused in containers.
 
 Legion reuses default bases and verified final images with matching labels and a Legion tag for their exact image ID. After a successful build, it asks Docker to remove older verified final images for the same tool and base family if they have only their Legion tag and no repository digests. Docker can retain images that a running or stopped container still uses.
 
@@ -704,7 +707,7 @@ Codex uses device authorization and stores its login in the worker profile. Legi
 
 Settle open and uncollected runs first. For an abandoned run, delete its folder under `~/.legion/run/remote` on the worker once nothing runs there. Run `legion remote deploy build-box` and approve its plan once. It refreshes Legion and the account plugins and reruns the installers for the tools used by this machine's accounts on the worker. Before it previews, deploy compares this machine's accounts with the worker's own list and stops, naming the account IDs that differ, so add or remove those first. The comparison runs only on a worker already prepared with this Legion protocol and covers only the accounts the worker lists as ready, so a first upgrade from an older protocol and accounts in a mismatched state are not compared. The result shows version changes, a plugin refresh even when the version number is unchanged, and each installer that ran with the version it returned, or reports that the worker is current; when an installer ran, the result names what was refreshed instead. Legion on the main track is compared by version only. Use the same command to prepare a worker ahead of time. The default track is release. Pass `--ref main` for the main track or add `--tool claude` or `--tool codex` to include a tool explicitly. Deploy pauses new dispatches on this machine while it applies.
 
-For a worker that reports an older Legion protocol, the approved preparation checks the worker identity before writing to the worker. If the worker reports a newer protocol, update Legion on this machine first.
+Normal SSH operations require Legion exchange protocol 5 on both machines. Copilot accounts require local placement. For a worker that reports an older Legion protocol, the approved preparation checks the worker identity before writing to the worker. If the worker reports a newer protocol, update Legion on this machine first.
 
 If SSH reports a connection timeout, check network reachability, the firewall and the SSH service on the worker. For other connection failures, check the `Host` entry in your SSH config and make sure `ssh <alias>` connects without a prompt. If a worker step does not answer in time, run the same command again. If preparation timed out or was interrupted, the worker may still be finishing. Wait a few minutes, then run the same command to get a fresh plan and approve it again. A repeat of an add with no account ID looks for the account already registered on the worker. If its ID is available on this machine, the plan offers to finish the account or record it locally if it is ready. If only sign-in was interrupted, repeat `legion account signin <id>`. If the first task is still awaiting collection, use `legion collect <id>` with the run ID.
 
@@ -719,7 +722,7 @@ A first plugin install on the worker can take several minutes, so adding an acco
 
 #### Remove an account or replace enrollment
 
-When you remove a remote account, settle its runs first, then run `legion account remove <id>`. Its folder stays on the worker. If the worker refuses removal, Legion keeps the host record. If the connection fails or the host key is not trusted, Legion keeps the host record so a repeat can finish the removal once the worker answers. If the worker was never fully prepared (for example after an interrupted deploy), removal asks you to run `legion remote deploy <alias>` first. For a worker that is lost for good, reinstalled, or otherwise refusing, `legion account remove <id> --forget` drops the host record and leaves the account set up on the worker; it still refuses while the account has unsettled runs. To rename a remote account, remove it and add it with the desired ID.
+When you remove a remote account, settle its runs first, then run `legion account remove <id>`. Its folder stays on the worker. Legion clears a saved Copilot identity pin before contacting the worker and stops if the pin cannot be removed. If the worker refuses removal, Legion keeps the host record. If the connection fails or the host key is not trusted, Legion keeps the host record so a repeat can finish the removal once the worker answers. If removal fails during the worker step and Legion keeps the account, its Copilot login check reports `no pin` until you sign in again. If the worker was never fully prepared (for example after an interrupted deploy), removal asks you to run `legion remote deploy <alias>` first. For a worker that is lost for good, reinstalled, or otherwise refusing, `legion account remove <id> --forget` drops the host record and leaves the account set up on the worker; it still refuses while the account has unsettled runs. If the enrollment record is missing, Legion leaves any pin whose binding it cannot determine. To rename a remote account, remove it and add it with the desired ID.
 
 After removing the accounts, run `legion remote remove build-box` to forget the enrollment on this machine. This leaves the worker files and identity in place. Before adding that login again, even from this machine with the same alias, delete `~/.legion/run/remote/identity` on the worker once no Legion host or alias is using it. If an alias reaches a different machine or login, settle its runs and replace the enrollment. Host setup and update skip remote accounts.
 

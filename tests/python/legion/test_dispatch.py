@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shlex
 import shutil
 import sqlite3
@@ -228,6 +229,10 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         "import hashlib, json, os, stat, subprocess, sys, time\n"
         "from pathlib import Path\n"
         "tool, *args = sys.argv[1:]\n"
+        'if tool == "copilot" and "--version" in args:\n'
+        f"    version_file = Path({str(tmp_path / 'version')!r})\n"
+        '    print(version_file.read_text(encoding="utf-8") if version_file.is_file() else "GitHub Copilot CLI 1.0.125.")\n'
+        "    raise SystemExit(0)\n"
         'if "app-server" in args or "--stdio" in args:\n'
         '    probe = Path(__file__).parent / "probe"\n'
         '    with (probe / "calls").open("a", encoding="utf-8") as log:\n'
@@ -339,6 +344,36 @@ def send_dispatch(connection: Connection, arguments: dict[str, Any], request: in
     if thread is not None:
         params["_meta"] = {"threadId": thread}
     connection.send("tools/call", params, request)
+
+
+@pytest.mark.parametrize(
+    ("banner", "reason"),
+    [
+        ("unexpected output", "cannot read the Copilot CLI version on local; check the installation and dispatch again"),
+        ("GitHub Copilot CLI 1.0.124.", "Copilot CLI 1.0.124 is older than 1.0.125; update it and dispatch again"),
+    ],
+)
+def test_local_copilot_refuses_before_reservation(dispatch: DispatchBench, tmp_path: Path, banner: str, reason: str) -> None:
+    (tmp_path / "version").write_text(banner, encoding="utf-8")
+    with pytest.raises(DispatchError, match=re.escape(reason)):
+        dispatch.admit("copilot-version", tool="copilot")
+    assert _journal.get(dispatch.home, "copilot-version") is None
+    assert not dispatch.private.exists()
+
+
+def test_local_copilot_missing_stock_cli_keeps_install_hint(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings_path = _home.settings_path(dispatch.home)
+    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    copilot = next(agent for agent in settings["agents"] if agent["tool"] == "copilot")
+    Path(copilot.pop("command")).unlink()
+    settings_path.write_text(json.dumps(settings), encoding="utf-8")
+    which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda command, *args, **kwargs: None if command == "copilot" else which(command, *args, **kwargs))
+
+    with pytest.raises(DispatchError, match=r"^copilot is not installed; run legion tool install --tool copilot$"):
+        dispatch.admit("copilot-missing", tool="copilot")
+    assert _journal.get(dispatch.home, "copilot-missing") is None
+    assert not dispatch.private.exists()
 
 
 def close_dispatch(connection: Connection, id: str, request: int, *, thread: str | None = SESSION) -> dict[str, Any]:
@@ -1631,7 +1666,14 @@ def remote_dispatch(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest
 @pytest.mark.parametrize(("os_name", "root", "sep"), [("windows", r"C:\worker folder\remote", "\\"), ("linux", "/worker folder/remote", "/"), ("macos", "/worker folder/remote", "/")])
 def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: DispatchBench, remote_dispatch: Workers, os_name: str, root: str, sep: str) -> None:
     write_workers(dispatch.home, "a" * 32, os_name)
-    hello = {"protocol": EXCHANGE_PROTOCOL, "os": os_name, "root": root, "identity": "a" * 32, "version": plugin_version(PLUGIN_ROOT), "programs": {"claude": False, "codex": True, "git": True}}
+    hello = {
+        "protocol": EXCHANGE_PROTOCOL,
+        "os": os_name,
+        "root": root,
+        "identity": "a" * 32,
+        "version": plugin_version(PLUGIN_ROOT),
+        "programs": {"claude": False, "codex": True, "copilot": False, "git": True},
+    }
     account = {"state": "ok", "tool": "codex"}
     remote_dispatch.add("build-box", legion=f"import json, sys\nprint(json.dumps({hello!r} if sys.argv[2] == 'hello' else {account!r}))\n")
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
@@ -1713,7 +1755,7 @@ def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench,
         "root": "/worker/remote",
         "identity": "a" * 32,
         "version": plugin_version(PLUGIN_ROOT),
-        "programs": {"claude": False, "codex": True, "git": True},
+        "programs": {"claude": False, "codex": True, "copilot": False, "git": True},
     }
     account = {"state": "ok", "tool": "codex"}
     refusal = {
