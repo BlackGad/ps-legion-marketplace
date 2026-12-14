@@ -22,6 +22,7 @@ from legion.core._detach import DetachError, spawn_detached
 from legion.core._runtime_grants import RUNTIME_GRANT_REFUSAL, START_GRANTS_REFUSED
 from legion.core._settings_models import container_name
 from legion.core._settings_models import Agent
+from legion.services.accounts._accounts import get_tool
 from legion.services.dispatch import (
     _contained,
     _exchange,
@@ -129,7 +130,7 @@ class ContainedRun:
 
     def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement:
         launch, owner, container = self._destination()
-        account_variable = "CLAUDE_CONFIG_DIR" if agent.tool == "claude" else "CODEX_HOME"
+        account_variable = get_tool(agent.tool).config_env
         environment = probe_environment(PurePosixPath("/")) | {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
             "HOME": "/home/member",
