@@ -32,7 +32,7 @@ def read_request() -> dict:
 def plan(request: dict) -> dict:
     resume = [f"--resume={request['resume']}"] if request["resume"] else []
     model = ["--model", request["model"]] if request["model"] else []
-    words = f"Read and follow the task in {request['brief']}. If a read is refused, stop and say so in your report."
+    words = f"Read and follow the task in {request['brief']}. If a read is refused, name the refused path in the report at {request['report']}."
     args = [*resume, *model, "-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", f"--add-dir={request['run']}"]
     return {"args": args, "stdin": "none", "fallback": request["report"] + ".stdout.md"}
 
