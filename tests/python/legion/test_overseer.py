@@ -357,7 +357,7 @@ def test_bare_launch_resumes_on_the_guardians_new_channel(repo: Path, home: Path
 
     assert run(args) == 0
     record = json.loads(recording_account.read_text(encoding="utf-8"))
-    assert record["argv"][:3] == ["--resume", session, "--verbose"]
+    assert record["argv"][:5] == ["--resume", session, "--name", "fixture · my project", "--verbose"]
     assert record["receipt"]["channel"] == "main"
     assert record["environment"]["TELEGRAM_STATE_DIR"] == str(folder)
     assert "no longer available" not in capsys.readouterr().err
@@ -1027,7 +1027,7 @@ def test_saved_launch_replays_its_channel(home: Path, repo: Path, monkeypatch: p
     calls = fake_account(monkeypatch, 0)
     monkeypatch.chdir(repo)
     assert run(["--home", str(home)]) == 0
-    assert calls[0][1][:4] == ["--resume", THREAD, "--channels", "plugin:telegram@claude-plugins-official"]
+    assert calls[0][1] == ["--resume", THREAD, "--name", "fixture · my project", "--channels", "plugin:telegram@claude-plugins-official", "--", "continue as the overseer"]
     assert calls[0][5] == {"telegram": folder}
 
 
@@ -1520,6 +1520,12 @@ def test_bot_readiness_never_reads_token(home: Path, repo: Path, recording_accou
     assert recording_account.exists()
 
 
+def test_claude_name_without_guardian_uses_repository_folder(home: Path) -> None:
+    settings = _settings_io.load(home)
+    launch = _overseer._launch(settings, settings.agents[0], (), (), THREAD, False, home, repo=home.parent / "my project", guardian="")
+    assert launch.arguments == ["--session-id", THREAD, "--name", "my project", "continue as the overseer"]
+
+
 @pytest.mark.integration
 def test_repeated_explicit_channel_does_not_repeat_arguments(home: Path, repo: Path, launched: list) -> None:
     assert _overseer.run(repo, home, account="claude-a", channels=("main", "main")) == 0
@@ -1548,7 +1554,7 @@ def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home:
     assert launched[-1][1].arguments == ["--account", "account value", "", "2026-11-19", "--interactive", "space value", "continue as the overseer"]
     assert _overseer.run(repo, home, account="claude-a", channels=("main", "extra", "extra")) == 0
     args = launched[-1][1].arguments
-    assert args[2:] == ["--channels", "plugin:telegram@claude-plugins-official", *literals, "--", "continue as the overseer"]
+    assert args[2:] == ["--name", "fixture · my project", "--channels", "plugin:telegram@claude-plugins-official", *literals, "--", "continue as the overseer"]
     _overseer.save_last(repo, home, _overseer.LastLaunch(account="claude-a", guardian="previous"))
     lease = _lease.lease_path(repo)
     lease.parent.mkdir(parents=True)
@@ -1679,7 +1685,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     before = dict(os.environ)
     settings = _settings_io.load(home)
     agent = next(agent for agent in settings.agents if agent.tool == tool)
-    launch = _overseer._launch(settings, agent, (), ("--model", "two words"), "", False, home, guardian="fixture")
+    launch = _overseer._launch(settings, agent, (), ("--model", "two words"), "", False, home, repo=repo, guardian="fixture")
     bin_folder = home.parent / "limit-bin"
     bin_folder.mkdir()
     log_folder = home.parent / "limit-logs"
@@ -1989,7 +1995,7 @@ def test_bridge_start_uses_direct_python_logs_and_repo(home: Path, repo: Path, m
 @pytest.mark.integration
 def test_overseer_launch_has_no_wrapper_path(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = _settings_io.load(home)
-    launch = _overseer._launch(settings, settings.agents[1], (), (), "", False, home, guardian="fixture")
+    launch = _overseer._launch(settings, settings.agents[1], (), (), "", False, home, repo=repo, guardian="fixture")
     calls = fake_account(monkeypatch, code=0)
     assert _overseer.start_launch(repo, launch, in_place=True) == 0
     assert calls[0][:4] == ("codex-a", ["continue as the overseer"], home, repo)
