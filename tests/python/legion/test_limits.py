@@ -1375,6 +1375,23 @@ def test_copilot_login_compares_only_the_enrolled_identity(bench: Bench) -> None
     assert check_copilot_login(bench.home, agent, worker, login) == "no pin"
 
 
+def test_enrolling_copilot_identity_reports_a_malformed_pool_key(bench: Bench) -> None:
+    write_settings(bench.home, [ACCOUNTS[2]])
+    settings = load(bench.home)
+    [agent] = settings.agents
+    worker = resolve_worker(settings, agent.worker)
+    storage = bench.home / ".legion/temp/limits"
+    storage.mkdir(parents=True)
+    key_path = storage / "pool-key"
+    key_path.touch()
+
+    with pytest.raises(ValueError, match=r"the quota pool key is malformed \(limits/pool-key must contain 32 bytes\)"):
+        enroll_identity(bench.home, agent, worker, ("github.com", "sample-user"))
+
+    assert key_path.stat().st_size == 0
+    assert not (storage / "identity").exists()
+
+
 @pytest.mark.parametrize(
     ("result", "description"),
     [

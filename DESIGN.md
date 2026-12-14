@@ -313,11 +313,11 @@ The change that lifts it records the proven system here.
 - `check_copilot_login` gives the check its own `PROBE_SECONDS` deadline independently of any saved quota retry deadline. The login reader owns its process and ends it on timeout, stop or cancellation.
 - `check_copilot_login` returns `pinned`, `no pin`, `signed out`, `other identity` or `failed`. `copilot_login_refusal` gives each result except `pinned` a fixed reason naming the account and `legion account signin <id>`.
 
-**Identity pin.** Enrollment and comparison are separate operations in `services/limits/_pool.py`. The pin holds only a fingerprint at `<home>/.legion/temp/limits/identity/<binding>`. It uses the same tool-scoped HMAC and private key as the quota pool. `enroll_identity` replaces the pin with the fingerprint of the supplied login and host and removes any pin on an explicit signed-out result. A comparison uses exact fingerprint equality.
+**Identity pin.** Enrollment and comparison are separate operations in `services/limits/_pool.py`. The pin holds only a fingerprint at `<home>/.legion/temp/limits/identity/<binding>`. It uses the same tool-scoped HMAC and private key as the quota pool. `enroll_identity` replaces the pin with the fingerprint of the supplied login and host and removes any pin on an explicit signed-out result. A malformed quota pool key raises an enrollment error. A comparison uses exact fingerprint equality.
 
 - **New:** sign-in checks the login in a fresh container or over a new SSH connection, then enrolls it. A signed-out result fails sign-in and leaves no pin.
 - **New:** each container or SSH run compares the login with the pin before quota and staging. A signed-in account with no pin is refused with `account <id> has no verified Copilot sign-in; run legion account signin <id>`. Signing in again restores the pin.
-- Account removal deletes the pin. Clearing the quota pool during sign-in preserves the pin.
+- Account removal deletes the pin for a known binding before asking the worker to remove the account. A deletion failure stops removal. If the worker enrollment is missing, the alias alone cannot identify the pin. Clearing the quota pool during sign-in preserves the pin.
 
 **Sign-in and the login file.** In a container and on an SSH worker, Copilot keeps its login as a file in its dedicated account folder. Claude (`.credentials.json`) and Codex (`auth.json`) do the same (`services/dispatch/_security.py:15-17`). **New:** `legion account signin <id>` runs `copilot login --device-code` in the owner's own terminal, with `COPILOT_HOME` set to the account folder.
 

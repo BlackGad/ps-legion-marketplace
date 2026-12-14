@@ -24,10 +24,16 @@ from legion.core import _home, _settings_io
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import TransferLimitError, receive_bytes
 from legion.core._settings_models import WorkerSystem
-from legion.core._settings_models import Agent, PersonalisationSettings, ssh_selector
+from legion.core._settings_models import (
+    Agent,
+    PersonalisationSettings,
+    resolve_worker,
+    ssh_selector,
+)
 from legion.services.accounts import _accounts, _remove
 from legion.services.dispatch import _admit
 from legion.services.installation._uv_tool import plugin_version
+from legion.services.limits import _pool
 from legion.services.workers import (
     Failure,
     Reply,
@@ -1446,6 +1452,70 @@ def test_removing_a_remote_account_asks_the_worker_then_forgets_it(home: Path, t
     assert transport.verbs() == ["account-remove"]
     assert _remove.remove(home, "claude-remote") == ["skip: account remove claude-remote (already done)"]
     assert transport.verbs() == ["account-remove"]
+
+
+@pytest.fixture
+def remote_copilot_pin(home: Path) -> Path:
+    # Exercise removal of a recorded binding while Copilot placement is still gated.
+    settings_path = _home.settings_path(home)
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "agents": [{"id": "copilot-remote", "tool": "copilot", "worker": "build-box"}],
+                "workers": [{"id": "build-box", "identity": IDENTITY, "os": "linux"}],
+                "channels": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = _settings_io.load_unchecked(home)
+    [agent] = settings.agents
+    assert _pool.enroll_identity(home, agent, resolve_worker(settings, agent.worker), ("github.com", "sample-user"))
+    [pin] = (home / ".legion/temp/limits/identity").iterdir()
+    return pin
+
+
+def test_remote_copilot_removal_stops_before_ssh_if_pin_deletion_fails(home: Path, transport: Transport, remote_copilot_pin: Path) -> None:
+    transport.reply(account_remove=Reply(0, b"removed", None))
+    pin = remote_copilot_pin
+    record = pin.read_bytes()
+    pin.unlink()
+    pin.mkdir()
+    args = ["--home", str(home), "account", "remove", "copilot-remote"]
+
+    result = CliRunner().invoke(main, args)
+
+    assert result.exit_code == 1
+    assert transport.verbs() == []
+    assert "cannot remove the Copilot identity pin for account copilot-remote" in result.output
+    assert "run legion account remove copilot-remote again" in result.output
+    assert [agent.id for agent in _settings_io.load_unchecked(home).agents] == ["copilot-remote"]
+
+    pin.rmdir()
+    pin.write_bytes(record)
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert transport.verbs() == ["account-remove"]
+    assert not pin.exists()
+    assert stored(home).agents == []
+
+
+@pytest.mark.parametrize("keep_identity", [True, False])
+def test_forgetting_remote_copilot_removes_only_a_pin_with_a_known_binding(home: Path, transport: Transport, remote_copilot_pin: Path, keep_identity: bool) -> None:
+    path = _home.settings_path(home)
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    if keep_identity:
+        del settings["workers"][0]["os"]
+    else:
+        del settings["workers"]
+    path.write_text(json.dumps(settings), encoding="utf-8")
+
+    assert _remove.remove(home, "copilot-remote", forget=True) == ["account copilot-remote is still set up on build-box; remove it there yourself if you no longer need it."]
+    assert stored(home).agents == []
+    assert transport.verbs() == []
+    assert remote_copilot_pin.exists() == (not keep_identity)
 
 
 @pytest.mark.parametrize(

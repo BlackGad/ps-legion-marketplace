@@ -14,6 +14,7 @@ from legion.core._settings_models import (
     Agent,
     PersonalisationSettings,
     ResolvedWorker,
+    UnknownWorkerError,
     resolve_worker,
 )
 from legion.services.limits._binding import account_binding, matches_account_binding
@@ -63,13 +64,13 @@ def _fingerprint(home: Path, tool: str, identity: Sequence[str], *, create_key: 
         key = secrets.token_bytes(32)
         atomic_write_bytes(key_path, key, keep_mode=False)
     if len(key) != 32:
-        raise ValueError("invalid identity key")
+        raise ValueError("the quota pool key is malformed (limits/pool-key must contain 32 bytes)")
     message = json.dumps([tool, *identity]).encode("ascii")
     return hmac.digest(key, message, "sha256").hex()[:16].encode("ascii")
 
 
 def enroll_identity(home: Path, agent: Agent, worker: ResolvedWorker, identity: tuple[str, str] | None) -> bool:
-    with suppress(OSError, ValueError, _settings_io.SettingsError), _settings_io.writer(home):
+    with suppress(OSError, UnknownWorkerError, _settings_io.SettingsError), _settings_io.writer(home):
         if not matches_account_binding(home, agent, worker.identity):
             return False
         path = _identity_path(home, agent, worker)
