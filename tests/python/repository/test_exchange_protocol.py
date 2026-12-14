@@ -2,8 +2,8 @@ from legion.core import _exchange_archive as exchange
 from legion.services.runs._named_run import Launch
 
 
-def test_exchange_shape_is_pinned_to_protocol_four() -> None:
-    assert exchange.EXCHANGE_PROTOCOL == 4
+def test_exchange_shape_is_pinned_to_protocol_five() -> None:
+    assert exchange.EXCHANGE_PROTOCOL == 5
     assert set(Launch.model_fields) == {"args", "stdin", "mode", "author"}
     assert exchange.VERBS == (
         ("hello", ("protocol",)),
