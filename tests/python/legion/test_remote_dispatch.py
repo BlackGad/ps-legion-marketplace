@@ -684,6 +684,29 @@ def copilot_worker(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("copilot_worker")
+@pytest.mark.parametrize(
+    ("version", "reason"),
+    [
+        ("1.0.124", "Copilot CLI 1.0.124 is older than 1.0.125; update it and dispatch again"),
+        (None, f"cannot read the Copilot CLI version on worker {WORKER}; check the installation and dispatch again"),
+    ],
+)
+def test_copilot_admission_refuses_old_or_missing_worker_version(bench: Bench, version: str | None, reason: str) -> None:
+    if version is not None:
+        (bench.worker_home.parent / "copilot-version").write_text(version, encoding="ascii")
+    worktree = bench.home / "wt"
+    output = worktree / ".legion/temp"
+    request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
+    with pytest.raises(DispatchError) as refused:
+        start(bench.home, request, codex_thread=SESSION)
+    assert str(refused.value) == reason
+    assert _journal.get(bench.home, ID) is None
+    assert bench.verbs() == ["hello", "versions"]
+    assert not bench.run.exists()
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("login", "pinned", "probe_error", "reason"),
     [

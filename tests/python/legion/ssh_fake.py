@@ -56,7 +56,11 @@ assert folder.is_dir()
 assert not list(Path(os.environ["GH_CONFIG_DIR"]).iterdir())
 args = sys.argv[2:]
 login = folder / "fixture-login"
-if args == ["login", "--device-code"]:
+if args == ["--no-auto-update", "--version"]:
+    version = Path(__file__).with_name("copilot-version")
+    if version.is_file():
+        print(f"GitHub Copilot CLI {version.read_text(encoding='ascii')}.")
+elif args == ["login", "--device-code"]:
     if not (folder / "decline").exists():
         login.write_text("sample-user", encoding="ascii")
 elif args == ["--headless", "--no-auto-update", "--stdio"]:

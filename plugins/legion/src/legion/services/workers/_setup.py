@@ -8,7 +8,6 @@ import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from importlib import import_module
 from pathlib import Path
 from typing import cast
 
@@ -210,8 +209,8 @@ def signin_command(home: Path, account: str) -> str:
 
 
 def probe_copilot_login(worker: ResolvedWorker, account: str, deadline: float, *, stop_requested: Callable[[], bool] | None = None) -> tuple[str, str] | None:
-    assert worker.alias is not None
-    assert worker.identity is not None
+    if worker.alias is None or worker.identity is None:
+        raise OSError("worker unreachable")
     try:
         call = connect(worker.alias, worker.system, "probe", PROTOCOL, worker.identity, account, deadline=deadline)
     except WorkerError:
@@ -241,16 +240,17 @@ def signin(home: Path, account: str) -> int:
     code = subprocess.run(call.command, env=call.environment, check=False).returncode
     if code == 0 and agent.tool == "copilot":
         # Limits depends on account commands, which themselves import worker setup.
-        limits = import_module("legion.services.limits")
-        pool = import_module("legion.services.limits._pool")
-        probes = import_module("legion.services.limits.limit_probes")
+        from legion.services.limits import copilot_login_refusal  # noqa: PLC0415
+        from legion.services.limits._pool import enroll_identity  # noqa: PLC0415
+        from legion.services.limits.limit_probes import ProbeError  # noqa: PLC0415
+
         try:
             deadline = time.monotonic() + PROBE_SECONDS
             login = probe_copilot_login(binding, account, deadline)
-        except (probes.ProbeError, OSError, subprocess.TimeoutExpired):
-            raise WorkerError(limits.copilot_login_refusal(account, "failed")) from None
-        if not pool.enroll_identity(home, agent, binding, login):
-            reason = limits.copilot_login_refusal(account, "signed out" if login is None else "failed")
+        except (ProbeError, OSError, subprocess.TimeoutExpired):
+            raise WorkerError(copilot_login_refusal(account, "failed")) from None
+        if not enroll_identity(home, agent, binding, login):
+            reason = copilot_login_refusal(account, "signed out" if login is None else "failed")
             raise WorkerError(reason)
     if code:
         print(f"Retry: {signin_command(home, account)}")

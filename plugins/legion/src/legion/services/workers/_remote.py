@@ -248,6 +248,7 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberComma
     if tool.id == "copilot":
         if _home.is_reparse(folder / "config.json"):
             raise RunRefusalError("The login file is linked; move the link out of the account folder")
+        # Launch.session is also set for fresh runs. The Copilot plan emits --resume=<uuid> only on reopen.
         if launch.session and f"--resume={launch.session}" in launch.args:
             require_copilot_session(folder, agent.id, launch.session)
     account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home)
