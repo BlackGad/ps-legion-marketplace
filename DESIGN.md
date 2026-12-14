@@ -307,20 +307,17 @@ No SSH worker was probed. Containers are proven; SSH workers are not.
 
 The change that lifts it records the proven system here.
 
-**Login check.** Before staging, the runner checks only a quota reset (`services/dispatch/_runner.py:123-131,171-180`). The limits service turns a throttled or failed probe into an unknown reading, and the run continues (`services/limits/__init__.py:202-224`). Claude and Codex container accounts pass the login file check at admission (`services/dispatch/_security.py:97-106`). **New:** for a Copilot container or SSH account, the runner makes a mandatory login check before the optional quota reading.
+**Login check.** Before staging, the runner checks only a quota reset (`services/dispatch/_runner.py:123-131,171-180`). The limits service turns a throttled or failed quota probe into an unknown reading, and the run continues. Claude and Codex container accounts pass the login file check at admission (`services/dispatch/_security.py:97-106`). **New:** for a Copilot container or SSH account, the runner makes the shared login check mandatory before the optional quota reading. Placement uses the guest probe or the SSH `probe` verb (`services/dispatch/_remote_run.py:34-42`).
 
-- It uses the probe's transport: the guest probe or the SSH `probe` verb (`services/dispatch/_remote_run.py:34-42`).
-- It sends only `auth.getStatus`, the first call of the existing reader (`skills/legion-copilot/limits.py:34-38`), and creates no quota session.
-- It has its own `PROBE_SECONDS` deadline and ignores a saved retry deadline. It owns its process and ends it on timeout, stop or cancellation, as the probe does.
-- The result is one of: signed in as the pinned identity, no pin, not signed in, another identity, or check failed. Only the first lets the runner go on to the quota reading and staging.
-- Each other result refuses the run before staging, with a fixed reason that names the account and `legion account signin <id>`.
+- The shared check sends only `auth.getStatus` (`skills/legion-copilot/limits.py`) and creates no quota session. It uses the quota probe's environment filter.
+- `check_copilot_login` gives the check its own `PROBE_SECONDS` deadline independently of any saved quota retry deadline. The login reader owns its process and ends it on timeout, stop or cancellation.
+- `check_copilot_login` returns `pinned`, `no pin`, `signed out`, `other identity` or `failed`. `copilot_login_refusal` gives each result except `pinned` a fixed reason naming the account and `legion account signin <id>`.
 
-**Identity pin.** **New:** enrollment and comparison are separate steps.
+**Identity pin.** Enrollment and comparison are separate operations in `services/limits/_pool.py`. The pin holds only a fingerprint at `<home>/.legion/temp/limits/identity/<binding>`. It uses the same tool-scoped HMAC and private key as the quota pool. `enroll_identity` replaces the pin with the fingerprint of the supplied login and host and removes any pin on an explicit signed-out result. A malformed quota pool key raises an enrollment error. A comparison uses exact fingerprint equality.
 
-- **Sign-in enrolls.** A successful sign-in ends with the login check in a fresh process: a new container or a new SSH connection. When it reports a signed-in login, Legion records the login and host as the account's pin under `<home>/.legion/temp/limits/identity/<binding>`. The pin uses the same tool-scoped HMAC fingerprint and private key as the quota pool. Sign-in never compares against an earlier pin; it replaces it. A "not signed in" result fails the sign-in and leaves no pin.
-- **A run compares.** Each container or SSH run compares its login check with the pin, and only an exact match proceeds.
-- **Missing pin.** A container or SSH account with no pin, such as one signed in before pins existed or one whose pin file was removed, is refused before staging with `account <id> has no verified Copilot sign-in; run legion account signin <id>`. Signing in again restores the pin.
-- **Removal.** Account removal deletes the pin. The pool file is cleared on sign-in, so the pin is kept apart from it.
+- **New:** sign-in checks the login in a fresh container or over a new SSH connection, then enrolls it. A signed-out result fails sign-in and leaves no pin.
+- **New:** each container or SSH run compares the login with the pin before quota and staging. A signed-in account with no pin is refused with `account <id> has no verified Copilot sign-in; run legion account signin <id>`. Signing in again restores the pin.
+- Account removal deletes the pin for a known binding before asking the worker to remove the account. A deletion failure stops removal. If the worker step fails and Legion keeps the account record, the login check reports `no pin` until the owner signs in again. If the worker enrollment is missing, the alias alone cannot identify the pin. Clearing the quota pool during sign-in preserves the pin.
 
 **Sign-in and the login file.** In a container and on an SSH worker, Copilot keeps its login as a file in its dedicated account folder. Claude (`.credentials.json`) and Codex (`auth.json`) do the same (`services/dispatch/_security.py:15-17`). **New:** `legion account signin <id>` runs `copilot login --device-code` in the owner's own terminal, with `COPILOT_HOME` set to the account folder.
 
