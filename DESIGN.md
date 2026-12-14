@@ -296,9 +296,16 @@ Observed on the Windows host, with no token variables set: the login is kept per
 
 **New** consent rule: Copilot sign-in runs only in the owner's own terminal, which answers the storage prompt. Legion never answers it and never supplies a token. Container sign-in already opens an interactive terminal (`--interactive --tty`, `services/workers/_container.py:194-245`), and SSH sign-in already uses an interactive connection (`services/workers/_setup.py:215-217`). A sign-in where the token was not saved leaves the folder signed out, and the post-sign-in login check below then fails it.
 
-A Linux SSH worker is the same case as the container: the same Linux CLI, with no vault reachable. **New:** every Copilot command on the worker runs in the worker's short environment list (`services/workers/_remote.py:208-215`), which carries no desktop session bus. The CLI therefore sees no vault and stores the login in the account folder, as in the container. The probe did not run on an SSH worker, so this rests on the container facts.
+No SSH worker was probed. Containers are proven; SSH workers are not.
 
-**Proof step for Windows and macOS SSH workers.** These systems have a system vault (Credential Manager or Keychain), so the CLI may keep the login there instead of in the account folder. That is not observed. **New:** a Copilot account on a worker whose recorded system (`workers[].os`) is `windows` or `macos` is refused, with a plain reason, both at `legion account add` and at dispatch admission. The refusal lifts only after an owner-authorized check on that system shows two things on fresh SSH connections. First, the login persists inside the account folder, with an empty folder staying signed out. Second, any storage prompt is answered in the owner's terminal. The change that lifts it records the proven system here.
+**Proof step for SSH workers.** On an SSH worker the CLI runs outside the container, so where it keeps the login is not observed on any system. Windows and macOS have a system vault (Credential Manager or Keychain), so the CLI may keep the login there instead of in the account folder. A Linux worker runs Copilot in the worker's short environment list (`services/workers/_remote.py:208-215`), which filters the environment only; whether a vault is reachable there depends on the worker. **New:** a Copilot account on any SSH worker, whatever its recorded system (`workers[].os` is `linux`, `windows` or `macos`), is refused, with a plain reason, both at `legion account add` and at dispatch admission. The refusal lifts for one system only after an owner-authorized check on that system shows, on fresh SSH connections:
+
+- **Folder persistence.** After sign-in, the login is in the account folder, and a fresh connection using that folder is signed in.
+- **Isolation.** A fresh connection with an empty account folder stays signed out, so no vault or other login is used.
+- **Owner consent.** Any storage prompt is answered in the owner's terminal, never by Legion.
+- **Fresh-connection recall.** A session created on one connection is reopened exactly by the reopen rule under Session rule on a new connection.
+
+The change that lifts it records the proven system here.
 
 **Login check.** Before staging, the runner checks only a quota reset (`services/dispatch/_runner.py:123-131,171-180`). The limits service turns a throttled or failed probe into an unknown reading, and the run continues (`services/limits/__init__.py:202-224`). Claude and Codex container accounts pass the login file check at admission (`services/dispatch/_security.py:97-106`). **New:** for a Copilot container or SSH account, the runner makes a mandatory login check before the optional quota reading.
 
@@ -340,22 +347,24 @@ Observed:
 
 - `--session-id=<uuid>` creates a session under that ID when none exists, and reopens it when it does.
 - `--resume=<uuid>` reopens exactly the named session. On the Windows host, an older session was resumed while a newer one existed, and each answered with its own earlier detail.
-- `--resume` with an unknown UUID fails with exit 1 ("No session, task, or name matched") and creates nothing.
+- `--resume` with an unknown UUID, when no session is named with it either, fails with exit 1 ("No session, task, or name matched") and creates nothing.
+- Missing ID with a rival name (Windows host): a session was created with `--name=<Z>`, a fresh UUID used as a name, and no session had ID Z. `--resume=<Z>` reopened the named session with exit 0: when no session has the ID, `--resume` falls back to a session whose name matches. `--session-id=<Z>` started a new empty session with exit 0. Neither flag alone refuses a missing ID.
+- Each session is stored as a folder named by its ID: `<COPILOT_HOME>/session-state/<uuid>/`.
 - In Linux containers, each run in a fresh container that shared only the account folder:
   - Two sessions, A and B, were created at the same time with `--session-id`.
   - A rival session was named with A's UUID (`--name=<A>`). `--resume=<A>` twice returned A's own detail both times and never the rival's.
   - `--resume=<B>` returned B's detail.
   - A and B resumed at the same time each returned their own detail.
-- Exact reopen therefore holds across fresh containers, concurrent creation, concurrent resume and a session name that collides with the UUID.
-- An SSH worker was not probed. A Linux worker runs the same CLI against the same account folder layout.
+- Exact reopen therefore holds across fresh containers, concurrent creation and concurrent resume, and against a colliding name while the session with that ID exists. When the ID is missing, a colliding name wins, so Legion checks the session folder before reopening.
+- An SSH worker was not probed; its recall is part of the SSH proof step.
 
 **New** rules for Copilot:
 
 - **Create.** A fresh dispatch's plan generates a random UUID and passes `--session-id=<uuid>`.
-- **Reopen.** A resume passes only `--resume=<full uuid>` with the recorded ID, never `--session-id`, which would create a missing session. A missing session fails the run with exit 1. Legion never names Copilot sessions.
+- **Reopen.** Before a resume starts the CLI, Legion checks that `<COPILOT_HOME>/session-state/<uuid>/` exists as a folder in the account folder, on the placement where the run happens: the host for local, the run's container for containers, the worker for SSH. When it does not, the run is refused before the CLI starts, with `Copilot session <uuid> is missing from account <id>; start a fresh dispatch`, so no other session is reopened and none is created. Only then does it pass `--resume=<full uuid>` with the recorded ID, never `--session-id`, which would start a new session. Legion never names Copilot sessions.
 - **Seal.** The supervisor seals the admitted ID and ignores IDs in the streams. The observed exact selection makes the admitted ID the session the CLI used, so no reply parsing is needed.
 - **Record at settlement.** The host keeps the sealed ID only for a final successful result. That means the outcome succeeded (exit 0, not stopped, no quota hit, `services/dispatch/_exchange.py:430-432`), no stop arrived during collection (`services/dispatch/_exchange.py:515`), and, for a build, the import completed. Today `services/dispatch/_runner.py:318-330` saves the session in every case. For Copilot every other result records no session and cannot be resumed: a failure, a startup error, a quota hit with exit 0, or a stop before or after sealing. The owner starts a fresh dispatch whose brief carries what the member needs. Late collection clears the session as for every tool (`services/dispatch/_journal.py:475`).
-- **Resume checks.** The existing guard requires the same account, worker binding, worktree and worker checkout path. It also keeps owned reviews out and checks the container placement (`services/dispatch/_admit.py:504-527,588-594`).
+- **Resume checks.** The existing guard requires the same account, worker binding, worktree and worker checkout path. It also keeps owned reviews out and checks the container placement (`services/dispatch/_admit.py:504-527,588-594`). The session folder check under Reopen runs after these, where the member runs.
 - **Concurrent runs.** Each fresh dispatch gets its own UUID, and exact reopen keeps the sessions apart. A resume needs the prior run's worktree, which an unsettled run keeps reserved.
 - **Where sessions live.** Session state lives in the account folder (`COPILOT_HOME`, `skills/legion-copilot/tool.json`), the same folder for every run of the account.
 
@@ -388,7 +397,7 @@ A host and a worker on different protocols refuse each other (`services/workers/
 
 Otherwise the worker's profile environment, probe pipe and launch stay as they are (`services/workers/_remote.py:170-242`).
 
-**Placement eligibility.** `REMOTE_TOOLS` (`core/_settings_models.py:145`) admits Claude and Codex to containers and SSH (`core/_settings_models.py:196,269`, `services/lifecycle/_lifecycle.py:476`, `core/_validate.py:76`). **New:** it admits all three tools to both placements. Copilot is admitted in containers and on Linux SSH workers. Windows and macOS SSH workers refuse it at add and at admission until their proof step passes. Foundry and custom commands stay local-only.
+**Placement eligibility.** `REMOTE_TOOLS` (`core/_settings_models.py:145`) admits Claude and Codex to containers and SSH (`core/_settings_models.py:196,269`, `services/lifecycle/_lifecycle.py:476`, `core/_validate.py:76`). **New:** it admits all three tools to both placements. Copilot is admitted in containers. SSH workers on every system refuse it at add and at admission until the proof step passes for that system. Foundry and custom commands stay local-only.
 
 ## Key decisions and trade-offs
 
