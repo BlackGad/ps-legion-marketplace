@@ -654,7 +654,16 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
                 str(dispatch.private / "out" / "report.md.last.md"),
                 "-",
             ],
-            "copilot": ["--model", "fixture-model", "-p", f"Read and follow the task in {dispatch.private / 'brief.md'}.", "-s", "--allow-all-tools", "--deny-tool=shell(git push)"],
+            "copilot": [
+                "--model",
+                "fixture-model",
+                "-p",
+                f"Read and follow the task in {dispatch.private / 'brief.md'}. If a read is refused, name the refused path in the report at {dispatch.private / 'out' / 'report.md'}.",
+                "-s",
+                "--allow-all-tools",
+                "--deny-tool=shell(git push)",
+                f"--add-dir={dispatch.private}",
+            ],
         }[tool]
     )
     printed = json.loads(Path(receipt["log"] + ".member-stdout").read_text(encoding="utf-8").splitlines()[0])
@@ -701,6 +710,7 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'
         'if not Path(".legion/temp/brief-é.md").is_file(): raise SystemExit("planner ran outside the host worktree")\n'
         'if Path(request["worktree"]).name != "repo" or Path(request["brief"]).name != "brief.md": raise SystemExit("planner did not receive the member paths")\n'
+        'if Path(request["run"]) != Path(request["brief"]).parent: raise SystemExit("planner did not receive the run folder")\n'
         'sys.stdout.buffer.write(json.dumps(dict(args=["modèle"], stdin="none", fallback=request["report"]), ensure_ascii=False).encode("utf-8"))\n',
         encoding="utf-8",
     )

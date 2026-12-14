@@ -229,7 +229,7 @@ def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     payload = request.model_dump(mode="json", include={"brief", "report", "worktree", "model"})
-    payload.update(brief=str(layout.brief), report=str(layout.report), worktree=str(layout.repo))
+    payload.update(brief=str(layout.brief), report=str(layout.report), worktree=str(layout.repo), run=str(layout.directory))
     payload["resume"] = session
     failure = f"{agent.tool} plan failed"
     try:

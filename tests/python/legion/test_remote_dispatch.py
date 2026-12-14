@@ -489,7 +489,16 @@ def test_limits_of_a_replaced_worker_is_unknown(bench: Bench, blocked: bool) -> 
 
 
 @pytest.mark.integration
-def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
+def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    plan_requests: list[dict[str, str]] = []
+    real_run = subprocess.run
+
+    def record_plan_request(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        if str(command[-1]).endswith("plan.py"):
+            plan_requests.append(json.loads(kwargs["input"]))
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", record_plan_request)
     worktree = bench.home / "wt"
     output = worktree / ".legion/temp"
     attachment = bench.home / "attachment.txt"
@@ -507,6 +516,9 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench) -> None:
         attachments=[attachment],
     )
     receipt = start(bench.home, request, codex_thread=SESSION)
+    (plan_request,) = plan_requests
+    assert Path(plan_request["run"]).parent == bench.run.parent
+    assert Path(plan_request["run"]) == Path(plan_request["brief"]).parent
     assert receipt.guest_check_pending
     waited = bench.cli("wait", ID, "--timeout", "45")
     assert waited.exit_code == 0, waited.output
