@@ -430,7 +430,7 @@ def test_worker_apply_uses_the_copilot_recipe_for_its_platform(lifecycle: Lifecy
             return RunResult(exit_code=0, output=version, error="", timed_out=False)
         if tool == "msiexec":
             assert Path(arguments[1]).read_bytes() == asset
-            assert list(arguments[2:]) == ["/qn", "/norestart"]
+            assert list(arguments[2:]) == ["/qn", "/norestart", 'ALLUSERS=""']
         else:
             assert tool == "npm"
             assert list(arguments) == ["install", "-g", "@github/copilot"]

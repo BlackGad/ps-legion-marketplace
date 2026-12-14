@@ -28,7 +28,7 @@ copilot_prerequisites() {
     [ "$node_major" -ge 22 ] || return 1
     prefix=$(npm prefix -g 2>/dev/null) || return 1
     case "$prefix" in /*) ;; *) return 1 ;; esac
-    # Worker calls include ~/.local/bin even if it is absent from the login's PATH.
+    # The bootstrap pins uv to ~/.local/bin and prepends that folder before worker apply.
     case ":$HOME/.local/bin:$PATH:" in *":$prefix/bin:"*) ;; *) return 1 ;; esac
     for folder in "$prefix/bin" "$prefix/lib/node_modules"; do
         # npm may create either folder on its first install.

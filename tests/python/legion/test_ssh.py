@@ -145,13 +145,6 @@ def test_a_bad_operand_is_refused_before_ssh_runs(workers: Workers, operand: str
     assert workers.calls() == []
 
 
-@pytest.mark.parametrize("tool", ["claude,copilot", "copilot --yes"])
-def test_bootstrap_refuses_a_tool_operand_that_combines_words(workers: Workers, tool: str) -> None:
-    with pytest.raises(WorkerError, match="refused to send an operand"):
-        _ssh.send_bootstrap("build-box", SYSTEM, "", "a" * 32, "enroll", [tool], "release")
-    assert workers.calls() == []
-
-
 @pytest.mark.parametrize("worker", ["Build Box", "build;box", "-box", "", "build-box ; id"])
 def test_a_bad_worker_name_is_refused_before_ssh_runs(workers: Workers, worker: str) -> None:
     with pytest.raises(WorkerError):

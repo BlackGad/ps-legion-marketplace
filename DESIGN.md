@@ -383,7 +383,9 @@ Claude and Codex keep their current session rules.
 
 `legion remote deploy <alias> [--tool claude|codex|copilot]... [--ref main] [--yes]` accepts any mix of the three installers. Pass `--tool` once per tool in any order. The SSH sender sorts the choices, sends them as flags to `install.sh` and sends a comma-separated list to the Windows loader for `install.ps1`. Both bootstraps pass the same tool IDs to the worker apply command. Git is required. The Copilot option prepares the CLI. Copilot account add and dispatch are refused on SSH workers.
 
-The deploy preview names the Copilot installer and its prerequisites. On Linux and macOS the bootstrap checks for Node.js 22 or later and npm on PATH, with a writable global npm install folder and its `bin` folder on PATH. If the check fails, deploy prints the setup hint and stops before worker enrollment or downloads. On Windows the worker uses the per-user MSI recipe and verifies its digest. Deploy runs the installer after the owner approves the plan.
+The deploy preview names the Copilot installer and its prerequisites. On Linux and macOS the bootstrap checks for Node.js 22 or later and npm on PATH, with a writable global npm install folder and its `bin` folder on PATH. If the check fails, deploy prints the setup hint and stops before worker enrollment or downloads. Deploy runs the installer after the owner approves the plan.
+
+Windows deploy verifies the Copilot MSI digest and passes `ALLUSERS=""` to select per-user scope. The x64 MSI for 1.0.125 omits `ALLUSERS` and `MSIINSTALLPERUSER`, targets `LocalAppDataFolder`, and sets the Word Count Summary bit for installation without elevation. [Copilot CLI 1.0.125](https://github.com/github/copilot-cli/releases/tag/v1.0.125) · [Windows Installer scope](https://learn.microsoft.com/en-us/windows/win32/msi/allusers) · [Word Count Summary](https://learn.microsoft.com/en-us/windows/win32/msi/word-count-summary)
 
 A host and a worker on different protocols refuse each other (`services/workers/_remote.py:282-284`). Deploy refuses while the worker's accounts have unsettled runs (`services/workers/_deploy.py:189`). So the upgrade order is:
 
