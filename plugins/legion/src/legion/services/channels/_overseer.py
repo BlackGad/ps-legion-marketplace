@@ -232,9 +232,11 @@ def _launch(
         launch.arguments.extend(_resume_arguments(agent.tool, session))
     elif agent.tool == "claude" and session:
         launch.arguments.extend(["--session-id", session])
+    name = f"{guardian} · {repo.name}" if guardian else repo.name
     if agent.tool == "claude":
-        name = f"{guardian} · {repo.name}" if guardian else repo.name
         launch.arguments.extend(["--name", name])
+    elif agent.tool == "copilot" and not resume:
+        launch.arguments.append(f"--name={name}")
     launch.arguments.extend([*arguments, *channel_args, *tool.overseer_args])
     if agent.tool == "claude" and "--channels" in launch.arguments:
         launch.arguments.append("--")

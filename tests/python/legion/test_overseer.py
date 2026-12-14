@@ -439,14 +439,14 @@ def test_receipt_names_the_admitted_channel_before_the_bridge_starts(repo: Path,
 def test_fast_start_assigns_or_creates_then_launches_without_questions(
     unassigned_repo: Path,
     home: Path,
+    recording_account: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str],
     create: bool,
 ) -> None:
     repo = unassigned_repo
-    use_python_account(home)
     monkeypatch.chdir(repo)
-    words = ["--home", str(home), "--no-channel", "--argument=-c", "--argument=print('tool started')"]
+    words = ["--home", str(home), "--no-channel", "--tool", "copilot"]
     if create:
         shutil.rmtree(repo / ".legion")
         git = shutil.which("git")
@@ -456,10 +456,10 @@ def test_fast_start_assigns_or_creates_then_launches_without_questions(
     scripted_input(monkeypatch, "2\nSentinel\nKeep it short.\ny\n" if create else "1\n")
 
     assert run(words) == 0
-    first = capfd.readouterr().out
+    first = capsys.readouterr().out
     assert "Type the number of a Guardian to assign, or 2 to create a new one" in first
     assert first.index("1) fixture") < first.index("2) Create a new Guardian")
-    assert "tool started" in first
+    assert recording_account.is_file()
     guardian = "sentinel" if create else "fixture"
     assert (repo / ".legion/guardian").read_bytes() == f"{guardian}\n".encode()
     if create:
@@ -470,26 +470,24 @@ def test_fast_start_assigns_or_creates_then_launches_without_questions(
         assert profile.read_text(encoding="utf-8") == "# Sentinel\n\n## Persona and tone\nKeep it short.\n"
 
     scripted_input(monkeypatch, "")
+    recording_account.unlink()
     assert run(words) == 0
-    repeat = capfd.readouterr().out
-    assert "tool started" in repeat
+    repeat = capsys.readouterr().out
+    assert recording_account.is_file()
     assert "Type the number of a Guardian" not in repeat
 
 
 @pytest.mark.integration
-def test_guardian_menu_retries_invalid_choices(unassigned_repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
-    use_python_account(home)
-    which = shutil.which
-    monkeypatch.setattr(shutil, "which", lambda name, *args, **kwargs: None if name == "wt" else which(name, *args, **kwargs))
+def test_guardian_menu_retries_invalid_choices(unassigned_repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.chdir(unassigned_repo)
     scripted_input(monkeypatch, "new\n3\n1\n")
 
-    assert run(["--home", str(home), "--no-channel", "--argument=-c", "--argument=print('tool started')"]) == 0
-    output = capfd.readouterr().out
+    assert run(["--home", str(home), "--no-channel", "--tool", "copilot"]) == 0
+    output = capsys.readouterr().out
     assert "'new' is not a valid integer" in output
     assert "3 is not in the range 1<=x<=2" in output
     assert output.count("Type the number of a Guardian to assign, or 2 to create a new one") == 3
-    assert "tool started" in output
+    assert recording_account.is_file()
     assert (unassigned_repo / ".legion/guardian").read_text(encoding="utf-8") == "fixture\n"
 
 
@@ -618,18 +616,17 @@ def test_launcher_first_run_keeps_the_home_stamp_but_never_assigns_on_refusal(
 
 
 @pytest.mark.integration
-def test_explicit_guardian_assigns_and_refuses_a_different_guardian(unassigned_repo: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+def test_explicit_guardian_assigns_and_refuses_a_different_guardian(unassigned_repo: Path, home: Path, recording_account: Path, capsys: pytest.CaptureFixture[str]) -> None:
     repo = unassigned_repo
-    home = tmp_path / "home"
-    use_python_account(home)
     for guardian in ("first", "second"):
         _home.create_guardian(home, guardian, f"# {guardian}\n")
-    words = ["--home", str(home), "--repo", str(repo), "--no-channel", "--argument=-c", "--argument=print('tool started')", "--guardian"]
+    words = ["--home", str(home), "--repo", str(repo), "--no-channel", "--tool", "copilot", "--guardian"]
     assert run([*words, "first"]) == 0
+    assert recording_account.is_file()
     before = history(home).read_bytes()
-    capfd.readouterr()
+    capsys.readouterr()
     assert run([*words, "second"]) == 1
-    assert capfd.readouterr().err.splitlines() == ["this repository belongs to first; delete .legion/guardian to choose again"]
+    assert capsys.readouterr().err.splitlines() == ["this repository belongs to first; delete .legion/guardian to choose again"]
     assert (repo / ".legion/guardian").read_bytes() == b"first\n"
     assert history(home).read_bytes() == before
 
@@ -825,7 +822,7 @@ def test_public_explicit_options_and_literal_arguments(home: Path, repo: Path, l
     literals = ["--model", "two words", "", "semi;literal", "quote'value", "< > | & ^ %"]
     words = ["--account", "copilot-a", "--tool", "copilot", "--repo", str(repo), "--no-channel", *[f"--argument={value}" for value in literals]]
     assert run(["--home", str(home), *words]) == 0
-    assert launched[0][1].arguments == [*literals, "-i", "continue as the overseer"]
+    assert launched[0][1].arguments == ["--name=fixture · my project", *literals, "-i", "continue as the overseer"]
     assert not launched[0][2]
 
 
@@ -1361,7 +1358,7 @@ def test_explicit_filters_bypass_history_and_subfolder_uses_root(home: Path, rep
         ("claude", "session-a", False, ["--session-id"]),
         ("codex", "last", False, ["continue as the overseer"]),
         ("codex", "", False, ["continue as the overseer"]),
-        ("copilot", "last", False, ["-i"]),
+        ("copilot", "last", False, ["--name=fixture · my project", "-i"]),
     ],
 )
 def test_resume_rules(home: Path, repo: Path, launched: list, tool: str, session: str, exists: bool, prefix: list[str]) -> None:
@@ -1378,6 +1375,19 @@ def test_resume_rules(home: Path, repo: Path, launched: list, tool: str, session
         assert bool(saved.session)
     if tool in ("codex", "copilot"):
         assert saved.session == ""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("session", "option"),
+    [("", "--name=fixture · my project"), (THREAD, f"--resume={THREAD}")],
+)
+def test_copilot_overseer_session_arguments(home: Path, repo: Path, recording_account: Path, session: str, option: str) -> None:
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account="copilot-a", guardian="fixture", session=session))
+
+    assert _overseer.run(repo, home, no_channel=True) == 0
+    record = json.loads(recording_account.read_text(encoding="utf-8"))
+    assert record["argv"] == [option, "-i", "continue as the overseer"]
 
 
 @pytest.mark.integration
