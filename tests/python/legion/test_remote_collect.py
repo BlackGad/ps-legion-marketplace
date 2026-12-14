@@ -188,7 +188,7 @@ def test_late_collection_settles_a_sealed_result(bench: Bench, previous: str, co
     collected = bench.collect()
     row = bench.row()
     assert (row["state"], row["exit_code"], row["session_id"]) == (expected, code, None)
-    assert ("collected later" in row["reason"]) == (previous == "lost")
+    assert row["reason"] == ("collected later" if previous == "lost" else "the member may still run")
     assert _journal.unsettled(bench.home) == []
     assert _journal.worktree_conflict(bench.home, "wt") is None
     assert (bench.output / "report.md").read_bytes() == b"sealed report"
@@ -353,10 +353,11 @@ def test_a_late_quota_hit_is_a_run_event_and_saves_no_limits(bench: Bench) -> No
     bench.claim("lost")
     reset = datetime.now(UTC) + timedelta(hours=1)
     bench.seal(hit=reset.isoformat())
-    reason = f"limit reached on claude-a, resets {reset.isoformat(sep=' ')}"
-    assert reason in bench.collect()
+    reason = f"collected later. limit reached on claude-a, resets {reset.isoformat(sep=' ')}"
+    assert bench.collect() == f"collected: dispatch {ID}: {reason}"
     assert bench.row()["state"] == "failed"
-    assert reason in bench.row()["reason"]
+    assert bench.row()["reason"] == reason
+    assert bench.collect() == f"skip: dispatch {ID} (already collected): {reason}"
     assert not (bench.home / ".legion/temp/limits").exists()
 
 

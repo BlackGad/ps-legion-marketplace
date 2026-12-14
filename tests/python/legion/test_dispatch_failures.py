@@ -17,6 +17,7 @@ from legion.services.dispatch._runner import collect_result
 TOKEN = "a" * 32
 SESSION = "13131313-1313-1313-1313-131313131313"
 COPILOT_ERROR = b'Execution failed: Model "stderr-only-model" is not available\n'
+CODEX_ERROR = b"""ERROR: {"detail":"The 'stderr-only-model' model is not supported when using Codex with a ChatGPT account."}\n"""
 MODEL_REASON = "model requested-model is not available for member-a; pick another model"
 
 
@@ -24,15 +25,15 @@ MODEL_REASON = "model requested-model is not available for member-a; pick anothe
     ("tool", "stderr", "code", "has_report", "reason"),
     [
         ("copilot", COPILOT_ERROR, 1, False, MODEL_REASON),
-        ("claude", b'[claude-code:unrecognized_model] {"model":"stderr-only-model","query_source":"sdk"}\n', 1, False, MODEL_REASON),
-        ("claude", b"There's an issue with the selected model (stderr-only-model). It may not exist or you may not have access to it.\n", 1, False, MODEL_REASON),
-        ("codex", b"""ERROR: {"detail":"The 'stderr-only-model' model is not supported when using Codex with a ChatGPT account."}\n""", 1, True, MODEL_REASON),
+        ("claude", b'[claude-code:unrecognized_model] {"model":"stderr-only-model","query_source":"sdk"}\n', 1, False, "member error output: {stderr_path}"),
+        ("codex", CODEX_ERROR + b" \t\r\n\n", 1, True, MODEL_REASON),
+        ("codex", CODEX_ERROR + b"ERROR: unrelated failure\n", 1, False, "member error output: {stderr_path}"),
         ("codex", b"warning: Model metadata for `stderr-only-model` not found.\n", 1, False, "member error output: {stderr_path}"),
         ("copilot", b"unrelated diagnostic\n", 7, True, ""),
         ("copilot", COPILOT_ERROR, 0, False, ""),
         ("copilot", COPILOT_ERROR + b"x" * (64 * 1024), 1, False, "member error output: {stderr_path}"),
     ],
-    ids=["copilot", "claude-stderr", "claude-message", "codex-with-report", "warning", "failure-with-report", "success", "bounded-tail"],
+    ids=["copilot", "claude-stderr", "codex-final-error", "codex-quoted-error", "warning", "failure-with-report", "success", "bounded-tail"],
 )
 def test_runner_keeps_safe_failure_reasons(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, stderr: bytes, code: int, has_report: bool, reason: str) -> None:
     output = _reserve(tmp_path, monkeypatch, tool)

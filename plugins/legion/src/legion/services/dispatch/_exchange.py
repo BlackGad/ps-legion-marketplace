@@ -63,8 +63,7 @@ _DIAGNOSTIC_BYTES = 4096
 PROGRESS_WIRE_LIMIT = _PROGRESS_TEXT_LIMIT + len(b"skipped 18446744073709551615 bytes\n")
 _MEMBER_ERROR_BYTES = 64 * 1024
 _UNAVAILABLE_MODEL = {
-    "claude": re.compile(rb"^\[claude-code:unrecognized_model\] |^(?:Error: )?There's an issue with the selected model \(", re.MULTILINE),
-    "codex": re.compile(rb"^ERROR: .*The '[^'\r\n]+' model is not supported when using Codex with a ChatGPT account\.", re.MULTILINE),
+    "codex": re.compile(rb"^ERROR: .*The '[^'\r\n]+' model is not supported when using Codex with a ChatGPT account\."),
     "copilot": re.compile(rb'^Execution failed: Model "[^"\r\n]+" is not available\b', re.MULTILINE),
 }
 
@@ -477,10 +476,13 @@ def _failure_reason(result: Result, *, tool: str, model: str | None, account: st
             tail = stream.read(_MEMBER_ERROR_BYTES)
         if size > _MEMBER_ERROR_BYTES:
             tail = tail.partition(b"\n")[2]
+        if tool == "codex":
+            # Codex can quote earlier diagnostics in its transcript.
+            tail = tail.rstrip().rsplit(b"\n", 1)[-1]
         if pattern.search(tail):
             label = f"model {model}" if model and model.isprintable() else "the selected model"
             return f"{label} is not available for {account}; pick another model"
-    if (result.folder / "report.md").is_file():
+    if (result.folder / RESULT_REPORTS[0]).is_file():
         return None
     if has_stderr:
         for path, artifact in streams.items():
@@ -536,7 +538,7 @@ def settle(
         return settlement_status(id, row)
     if phase == "pending":
         request = json.loads(row["request"])
-        streams = request.get("streams", {})
+        streams = request["streams"]
         with tempfile.TemporaryFile(dir=directory.parent) as archive:
             receive(archive)
             archive.seek(0)

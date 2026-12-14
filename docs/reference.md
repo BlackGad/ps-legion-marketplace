@@ -347,9 +347,9 @@ The [launcher guide](../plugins/legion/skills/legion-personalisation/references/
 | `legion wait <id> [--timeout <seconds>]` | Wait for a journaled dispatch outcome or poll with `--timeout 0`. |
 | `legion progress <id>` | Read the latest output available from a dispatched member. |
 | `legion collect <id> [--abandon]` | Settle a dispatch result or retry its cleanup. Giving up a result requires the owner's approval. |
-
-`legion wait` and both first and repeat `legion collect` show recorded failure reasons. For a recognized unavailable-model error, Legion identifies the requested model and account and suggests picking another model. For other nonzero exits without a report, Legion gives the path to the saved member error output (`<log>.member-stderr`) when available.
 | `legion forget-container <id> --engine-gone` | Clear one dispatch's pending cleanup after confirming permanent loss of its Docker engine and containers. |
+
+`legion wait` and both first and repeat `legion collect` show recorded failure reasons. Legion names the requested model and account and suggests picking another model for Copilot's unavailable-model error. For Codex, the hint applies only to the ChatGPT-account wording on the final nonempty stderr line. Claude uses the general failure output, and its fallback can contain the CLI result. For other nonzero exits without a report, Legion gives the path to the saved member error output (`<log>.member-stderr`) when available.
 
 ##### Submit or recover a request
 
@@ -752,7 +752,7 @@ The runner normally collects automatically. For an unsettled run, the repository
 
 #### Settle the result and resume
 
-- A lost run recovered later can become `done` or `failed` with `collected later`. A stopped run keeps its state and reason. Late collection of either outcome leaves the session unavailable for resume.
+- A lost run recovered later can become `done` or `failed`. `collected later` and any details from the result, including quota errors, replace the lost-run message. A stopped run keeps its state and reason. Late collection of either outcome leaves the session unavailable for resume.
 - A stop observed before checkout write publishes available sealed diagnostics and preserves the branch, even for a successful sealed build. A normally collected session can resume on the same account, tool, worker identity and worker checkout path.
 - SSH admission checks and reserves all output paths, including `<log>.member-stdout` and `<log>.member-stderr`. The reservations last through settlement. For Claude, collection also publishes the member stdout tail to the fallback path shown by `legion wait`.
 
