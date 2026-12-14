@@ -361,6 +361,21 @@ def test_local_copilot_refuses_before_reservation(dispatch: DispatchBench, tmp_p
     assert not dispatch.private.exists()
 
 
+def test_local_copilot_missing_stock_cli_keeps_install_hint(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings_path = _home.settings_path(dispatch.home)
+    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    copilot = next(agent for agent in settings["agents"] if agent["tool"] == "copilot")
+    Path(copilot.pop("command")).unlink()
+    settings_path.write_text(json.dumps(settings), encoding="utf-8")
+    which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda command, *args, **kwargs: None if command == "copilot" else which(command, *args, **kwargs))
+
+    with pytest.raises(DispatchError, match=r"^copilot is not installed; run legion tool install --tool copilot$"):
+        dispatch.admit("copilot-missing", tool="copilot")
+    assert _journal.get(dispatch.home, "copilot-missing") is None
+    assert not dispatch.private.exists()
+
+
 def close_dispatch(connection: Connection, id: str, request: int, *, thread: str | None = SESSION) -> dict[str, Any]:
     params = {"name": "dispatch_close", "arguments": {"id": id}}
     if thread is not None:

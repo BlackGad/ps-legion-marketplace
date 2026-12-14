@@ -27,7 +27,6 @@ from legion.core._run import (
     CommandTimeoutError,
     _native_command,
     bound_commands,
-    copilot_environment,
     launch_environment,
 )
 from legion.core._settings_models import (
@@ -237,10 +236,6 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberComma
         "LEGION_PRIVATE_CHECKOUT": "1",
         tool.config_env: str(_home.resolve_directory(_home.home_path(agent.config_dir, home))),
     }
-    if tool.id == "copilot":
-        gh_config_dir = run / "gh"
-        gh_config_dir.mkdir(mode=0o700)
-        env = copilot_environment(env, gh_config_dir) | {tool.config_env: env[tool.config_env]}
     inbox = run / INBOX
     if inbox.is_dir() and _home.owner_path_safe(inbox, run):
         env["LEGION_INBOX"] = str(inbox)

@@ -835,11 +835,9 @@ def _admit(home: Path, request: Request, *, codex_thread: str | None, copy_progr
                         _check_resume(home, request, session, worker, bound_account, remote)
                         layout = remote.layout
                     else:
+                        program = target(agent, get_tool(agent.tool), home, worker=worker)
                         if agent.tool == "copilot":
-                            program = target(agent, get_tool(agent.tool), home, worker=worker) if agent.command is not None else None
                             require_local_copilot_version(program)
-                        else:
-                            target(agent, get_tool(agent.tool), home, worker=worker)
                         layout = run_layout(_exchange.local_run_base(home), token)
                 plan = _plan(agent, request, session, layout)
                 if destination == "container":

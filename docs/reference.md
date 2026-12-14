@@ -343,7 +343,7 @@ The [launcher guide](../plugins/legion/skills/legion-personalisation/references/
 
 #### Member dispatches
 
-Local Copilot members require Copilot CLI 1.0.125 or later. Legion checks the selected executable before reserving the run. If it reports an unreadable version, check the installation. If it reports an older version, update the CLI before dispatching again.
+Local Copilot members require Copilot CLI 1.0.125 or later. Legion checks the selected executable before reserving the run. If the stock CLI is missing, Legion shows how to install it. If Legion reports an unreadable version, check the installation. If it reports an older version, update the CLI before dispatching again.
 
 | Command | What it does |
 | --- | --- |

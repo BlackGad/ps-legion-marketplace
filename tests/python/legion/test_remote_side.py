@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from launcher_fakes import only_on_path
+from launcher_fakes import fake_cli, only_on_path
 from ssh_fake import (
     SYSTEM,
     Workers,
@@ -210,6 +210,34 @@ def test_account_add_refuses_an_unrelated_empty_folder(worker_home: Path, identi
     assert (added.exit_code, added.stdout.strip()) == (2, "could not complete the worker request")
     assert folder.is_dir()
     assert not _home.settings_path(worker_home).exists()
+
+
+def test_copilot_worker_signin_uses_the_selected_account_environment(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = worker_home / ".legion" / "agents" / ACCOUNT
+    folder.mkdir(parents=True)
+    program = fake_cli(worker_home / "bin", "copilot", "COPILOT_HOME")
+    only_on_path(monkeypatch, program.parent)
+    agent = Agent.model_validate({"id": ACCOUNT, "tool": "copilot", "configDir": str(folder)})
+    # Supply an admitted account while Copilot worker eligibility is still disabled.
+    monkeypatch.setattr(_remote, "worker_account", lambda _home, _account: ("ok", agent))
+    tokens = ("GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN")
+    for name in (*tokens, "GH_CONFIG_DIR", "COPILOT_HOME"):
+        monkeypatch.setenv(name, "inherited fixture")
+    calls: list[dict[str, str]] = []
+
+    def run_signin(words: list[str], *, env: dict[str, str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(env)
+        return subprocess.CompletedProcess(words, 0)
+
+    monkeypatch.setattr(subprocess, "run", run_signin)
+    result = remote(worker_home, "signin", identity, ACCOUNT)
+    assert result.exit_code == 0, result.output
+    (environment,) = calls
+    assert Path(environment["COPILOT_HOME"]) == folder
+    assert all(name not in environment for name in tokens)
+    gh_config = Path(environment["GH_CONFIG_DIR"])
+    assert gh_config.is_dir()
+    assert not list(gh_config.iterdir())
 
 
 def archive(*entries: tuple[str, bytes]) -> bytes:
