@@ -422,6 +422,41 @@ def test_copilot_image_older_than_the_supported_version_is_refused(tmp_path: Pat
         _contained.preflight(home=home, tool="copilot")
 
 
+def test_refused_copilot_build_keeps_the_usable_cached_image(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    probe = tmp_path / "version.py"
+    probe.write_text('from pathlib import Path\nimport os\nprint("GitHub Copilot CLI " + (Path(os.environ["FAKE_STATE"]) / "host-version").read_text() + ".")\n', encoding="utf-8")
+    _script(containers.bin, "copilot", probe, containers.state)
+    version_file = containers.state / "host-version"
+    version_file.write_text("1.0.130", encoding="utf-8")
+    cached = _contained.preflight(home=home, tool="copilot")
+    version_file.write_text("1.0.124", encoding="utf-8")
+    with pytest.raises(SecurityError, match=r"older than 1\.0\.125"):
+        _contained.preflight(home=home, tool="copilot")
+    assert fake_image_path(containers, cached.image).is_file()
+    version_file.write_text("1.0.130", encoding="utf-8")
+    assert _contained.preflight(home=home, tool="copilot").image == cached.image
+
+
+def test_unreadable_copilot_banner_in_the_image_is_the_unreadable_version_refusal(tmp_path: Path, containers: Containers) -> None:
+    (containers.state / "version-mismatch").write_text("garbage", encoding="utf-8")
+    with pytest.raises(SecurityError, match=r"^cannot read the Copilot CLI version on container; check the installation and dispatch again$"):
+        _contained.preflight(home=tmp_path / "home", tool="copilot")
+
+
+def test_cached_copilot_image_without_its_version_label_is_rebuilt(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    first = _contained.preflight(home=home, tool="copilot")
+    path = fake_image_path(containers, first.image)
+    metadata = json.loads(path.read_bytes())
+    del metadata["Config"]["Labels"]["io.legion.container.version"]
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+    builds = len(containers.builds())
+    second = _contained.preflight(home=home, tool="copilot")
+    assert second.image != first.image
+    assert len(containers.builds()) > builds
+
+
 def test_image_carries_the_hooks_and_the_code_they_import() -> None:
     dockerfile = (_contained.DEFINITION / "Dockerfile").read_text(encoding="utf-8")
     for destination in ("/opt/legion/plugin/hooks", "/opt/legion/plugin/plugin.json", "/opt/legion/plugin/src/legion"):

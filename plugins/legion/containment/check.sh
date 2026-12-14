@@ -77,8 +77,10 @@ elif [ "$mode" = verify-tool ]; then
         copilot) expected="GitHub Copilot CLI $version." ;;
         *) exit 1 ;;
     esac
+    output="$(timeout 10 "/usr/local/bin/$tool" --version)" || exit 1
     # Copilot adds an update hint on a second line.
-    actual="$(timeout 10 "/usr/local/bin/$tool" --version | sed -n 1p)" && [ "$actual" = "$expected" ]
+    actual="$(printf '%s\n' "$output" | sed -n 1p)"
+    [ "$actual" = "$expected" ]
 else
     exit 1
 fi

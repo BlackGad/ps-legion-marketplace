@@ -278,7 +278,7 @@ Behaviour not observed is named as such, and the placement that depends on it re
 **Supported CLI.** A Copilot member needs Copilot CLI 1.0.125 or later. Admission checks the version before reservation.
 
 - **Local placement.** The host version reader checks the executable selected for the account with automatic updates disabled (`services/dispatch/_tool_version.py`).
-- **Container placement.** The verified `version` label of the image selected for the run, checked at preflight before reservation. An image without a valid label is rebuilt, and one older than 1.0.125 is refused with the container message. The host version can be missing, and then a cached or freshly built image supplies the actual version (`services/dispatch/_contained.py:287-308,427-464`).
+- **Container placement.** The verified `version` label of the image selected for the run, checked at preflight before reservation. An image without a valid label is rebuilt, and one older than 1.0.125 is refused with the container message. The host version can be missing, and then a cached or freshly built image supplies the actual version (`_selection`, `_current_image`, `_prepare` and `preflight` in `services/dispatch/_contained.py`).
 - **SSH placement.** **New:** the worker's `versions` reply.
 
 A missing stock Copilot executable on the host is refused with `copilot is not installed; run legion tool install --tool copilot`. An unreadable version is refused with `cannot read the Copilot CLI version on <placement>; check the installation and dispatch again`. An older version is refused with `Copilot CLI <version> is older than 1.0.125; update it and dispatch again`.

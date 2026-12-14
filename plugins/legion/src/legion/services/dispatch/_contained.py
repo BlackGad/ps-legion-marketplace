@@ -465,6 +465,8 @@ def _prepare(
         "--version",
     )
     match = _OUTPUT[tool].fullmatch(check.output) if not check.exit_code and len(check.output) <= 512 else None
+    if match is None and tool == "copilot":
+        require_copilot_version(None, "container")
     if match is None or (version is not None and match[1] != version):
         raise SecurityError(f"The image did not verify {tool} {version or 'latest'}.")
     actual = match[1]
@@ -545,11 +547,12 @@ def preflight(
                     image = _prepare(engine, selected, base_files, base, installer, fixed, name or "default", signin, progress)
                     container_environments.check_final_env(image, record, progress)
                     engine.require_same_engine()
+                    # Refuse before collecting, so a refused build never removes a usable cached image.
+                    _require_supported(tool, image)
                     image_id = str(image["Id"])
                     _bind(engine, owner, image_id, "Could not bind the verified Legion member image on this engine.")
                     _collect(engine, selected, image_id, progress)
                     progress(f"Prepared {tool} {_labels(image)['version']} ({image['Id']}).")
-                    _require_supported(tool, image)
                     return Container(engine.docker, devcontainer, image_id, engine.endpoint, engine.id, runtime_secrets)
         except Timeout:
             raise SecurityError("Container image preparation is busy; try again.") from None

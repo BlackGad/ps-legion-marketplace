@@ -22,7 +22,8 @@ RUN set -eu; \
     printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -; \
     tar --no-same-owner -xzf "$archive" -C /tool/bin copilot; \
     chmod 0755 /tool/bin/copilot; \
-    line="$(/tool/bin/copilot --version | sed -n 1p)"; \
+    output="$(/tool/bin/copilot --version)"; \
+    line="$(printf '%s\n' "$output" | sed -n 1p)"; \
     version="${line#GitHub Copilot CLI }"; \
     version="${version%.}"; \
     test "$line" = "GitHub Copilot CLI $version."; \
