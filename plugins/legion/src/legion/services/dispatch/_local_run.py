@@ -27,7 +27,7 @@ from legion.services.runs._entry import (
     run_entry,
     supervise,
 )
-from legion.services.runs._named_run import Launch, MemberCommand
+from legion.services.runs._named_run import Launch, MemberCommand, require_copilot_session
 
 
 @dataclass(frozen=True)
@@ -59,9 +59,7 @@ class LocalRun:
         if self.resume_session is None:
             return
         account_home = _home.resolve_directory(_home.home_path(agent.config_dir, self.home))
-        session = account_home / "session-state" / self.resume_session
-        if not _home.owner_path_safe(session, account_home) or not session.is_dir():
-            raise RunRefusalError(f"Copilot session {self.resume_session} is missing from account {agent.id}; start a fresh dispatch")
+        require_copilot_session(account_home, agent.id, self.resume_session)
 
     def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement:
         with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:

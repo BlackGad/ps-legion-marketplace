@@ -122,9 +122,12 @@ def _review_checkout(worktree: Path, commit: str) -> str:
         return "changed"
 
 
-def _probe_member(home: Path, request: Mapping[str, str], placement: Placement, agent: Agent) -> datetime | None:
+def _probe_member(home: Path, request: Mapping[str, str], placement: Placement, agent: Agent, stop_requested: Callable[[], bool]) -> datetime | None:
     worktree = Path(request["worktree"])
     placement.prepare(agent, Path(request["repo"]), worktree)
+    if agent.tool == "copilot" and isinstance(placement, _remote_run.RemoteRun):
+        print(f"Checking Copilot sign-in for {agent.id} on {placement.location}...", file=sys.stderr, flush=True)
+        placement.require_copilot_login(home, agent, stop_requested)
     if agent.provider is not None:
         # A detached supervisor cannot ask the owner to sign in.
         _local_run.foundry_token()
@@ -170,7 +173,7 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
         return non_start("stopped", UPDATE_STOP)
     with _stop_event.registered(home, account=(agent.tool, account, "member")), _stop_event.watching(home, stop.set, wait_for_stop=True):
         try:
-            reset = _probe_member(home, request, placement, agent)
+            reset = _probe_member(home, request, placement, agent, stop.is_set)
             agent = current_account()
         except (DetachError, SecurityError, DispatchError, SettingsError, StopIteration, OSError, ValueError, RunRefusalError, _local_run.FoundrySignInError) as error:
             return refused(error, changed)

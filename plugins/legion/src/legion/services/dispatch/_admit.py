@@ -46,6 +46,7 @@ from legion.core._settings_models import (
     ResolvedWorker,
     WorkerSystem,
     container_name,
+    copilot_ssh_refusal,
     resolve_worker,
 )
 from legion.services import workers
@@ -68,7 +69,7 @@ from legion.services.dispatch._contained_engine import guest_layout, placement_d
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.dispatch._security import SecurityError
-from legion.services.dispatch._tool_version import require_local_copilot_version
+from legion.services.dispatch._tool_version import require_copilot_version, require_local_copilot_version
 from legion.services.limits._summary import limit_summary
 from legion.services.repository import _lease
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
@@ -767,6 +768,8 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, system: WorkerSy
         system = require_system(worker, system)
     except workers.WorkerError as error:
         raise _RefusalError(str(error)) from None
+    if reason := copilot_ssh_refusal(agent.tool, system):
+        raise _RefusalError(reason)
     deadline = time.monotonic() + REMOTE_ADMISSION_SECONDS
     hello = _remote_reply(worker, system, "hello", deadline=deadline)
     if hello.get("identity") != identity:
@@ -781,6 +784,9 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, system: WorkerSy
     path = PureWindowsPath(root) if os_name == "windows" else PurePosixPath(root)
     if not path.is_absolute() or ".." in path.parts:
         raise _RefusalError(f"worker {worker}: invalid hello reply. Dispatch again when it is fixed.")
+    if agent.tool == "copilot":
+        version = _remote_reply(worker, system, "versions", identity, deadline=deadline).get("copilot")
+        require_copilot_version(version if isinstance(version, str) else None, f"worker {worker}")
     account = _remote_reply(worker, system, "account", identity, agent.id, deadline=deadline)
     if account.get("state") != "ok" or account.get("tool") != agent.tool:
         raise _RefusalError(f"account {agent.id} on {worker} is not ready; run legion account add {agent.tool} {agent.id} --remote {worker}.")

@@ -34,6 +34,8 @@ from legion.core._settings_models import (
     REMOTE_TOOLS,
     Agent,
     PluginManifest,
+    WorkerSystem,
+    copilot_ssh_refusal,
     placement,
 )
 from legion.core._skill_limits import load_limits
@@ -52,11 +54,11 @@ from legion.services.runs._entry import (
     run_entry,
     supervise,
 )
-from legion.services.runs._named_run import Launch, MemberCommand
+from legion.services.runs._named_run import Launch, MemberCommand, require_copilot_session
 from legion.services.workers import ADMIN_REFUSAL, UNENROLLED
 from legion.services.workers._worker_apply import installed_track
 
-_OS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
+_OS: dict[str, WorkerSystem] = {"win32": "windows", "linux": "linux", "darwin": "macos"}
 _HEX_ID = r"[0-9a-f]{32}"
 _PROTOCOL = r"[0-9]{1,9}"
 _PATTERNS = {
@@ -67,7 +69,6 @@ _PATTERNS = {
     "commit": r"[0-9a-f]{40}|[0-9a-f]{64}",
 }
 _ACCOUNT_VERBS = {"account", "account-remove", "signin", "probe"}
-_COPILOT_UNAVAILABLE = "Copilot accounts are unavailable on SSH workers."
 _OPERANDS = dict(_exchange_archive.VERBS)
 
 
@@ -120,14 +121,16 @@ def worker_account(home: Path, account: str) -> tuple[Literal["absent", "incompl
     agent = next((entry for entry in _worker_agents(home) if entry.id == account), None)
     if agent is None:
         return "absent", None
-    if agent.tool == "copilot":
-        raise RunRefusalError(_COPILOT_UNAVAILABLE)
+    if reason := copilot_ssh_refusal(agent.tool, _OS[sys.platform]):
+        raise RunRefusalError(reason)
     return _worker_account_state(home, agent), agent
 
 
 def _add_account(home: Path, account: str, tool: str) -> int:
     if tool not in REMOTE_TOOLS:
-        raise RemoteRefusalError(_COPILOT_UNAVAILABLE)
+        raise RemoteRefusalError("this tool cannot run on an SSH worker")
+    if reason := copilot_ssh_refusal(tool, _OS[sys.platform]):
+        raise RemoteRefusalError(reason)
     source = _plugins.Source(DEFAULT_SOURCE, installed_track(home))
     state, agent = worker_account(home, account)
     if state == "absent":
@@ -181,12 +184,16 @@ def _account(home: Path, verb: str, account: str) -> int:
         program, prefix = _launchers.command_prefix(target)
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
         account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home)
+        if tool.id == "copilot" and _home.is_reparse(folder / "config.json"):
+            raise SecurityError("The login file is linked; move the link out of the account folder")
         if verb == "signin":
             if tool.id == "codex":
                 if _home.is_reparse(folder / "auth.json"):
                     raise SecurityError("The login file is linked; move the link out of the account folder")
                 ensure_file_store(folder)
                 prefix = [*prefix, "login", "--device-auth"]
+            elif tool.id == "copilot":
+                prefix = [*prefix, "login", "--device-code"]
             code = subprocess.run(_native_command(str(program), prefix), env=account_command.environment(), check=False).returncode
             return 0 if code == 0 else 1
         return _probe_account(tool.id, tool.config_env, folder, account_command)
@@ -237,12 +244,22 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberComma
         command = _native_command(str(program), [*prefix, *launch.args])
     except (_accounts.AccountError, _launchers.LauncherError) as error:
         raise ValueError("could not prepare the worker member") from error
-    env = _environment(home) | {
+    folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
+    if tool.id == "copilot":
+        if _home.is_reparse(folder / "config.json"):
+            raise RunRefusalError("The login file is linked; move the link out of the account folder")
+        if launch.session and f"--resume={launch.session}" in launch.args:
+            require_copilot_session(folder, agent.id, launch.session)
+    account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home)
+    try:
+        env = account_command.environment(_environment(home))
+    except _launchers.LauncherError as error:
+        raise RunRefusalError(str(error)) from None
+    env |= {
         "TZ": "UTC",
         "LEGION_ROLE": "member",
         "LEGION_TASK": str(run / _exchange_archive.INPUT_BRIEF),
         "LEGION_PRIVATE_CHECKOUT": "1",
-        tool.config_env: str(_home.resolve_directory(_home.home_path(agent.config_dir, home))),
     }
     inbox = run / INBOX
     if inbox.is_dir() and _home.owner_path_safe(inbox, run):

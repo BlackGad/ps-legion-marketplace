@@ -4,7 +4,7 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,10 +45,22 @@ def _read_login(pipe: Stdio) -> tuple[str, str] | None:
 
 def check_login(command: AccountCommand, cwd: Path, deadline: float, *, stop_requested: Callable[[], bool] | None = None) -> tuple[str, str] | None:
     from legion.services.limits.limit_probes._shared import probe_account_environment  # noqa: PLC0415
-    from legion.services.limits.limit_probes._stdio import ProbeError, open_stdio  # noqa: PLC0415
 
     environment = probe_account_environment(command, CONFIG_ENV, cwd)
-    with open_stdio(command.words(ARGUMENTS), environment, cwd, deadline, framed=FRAMED, stop_requested=stop_requested) as pipe:
+    return check_login_stdio(command.words(ARGUMENTS), environment, cwd, deadline, stop_requested=stop_requested)
+
+
+def check_login_stdio(
+    words: Sequence[str],
+    environment: Mapping[str, str],
+    cwd: Path,
+    deadline: float,
+    *,
+    stop_requested: Callable[[], bool] | None = None,
+) -> tuple[str, str] | None:
+    from legion.services.limits.limit_probes._stdio import ProbeError, open_stdio  # noqa: PLC0415
+
+    with open_stdio(words, environment, cwd, deadline, framed=FRAMED, stop_requested=stop_requested) as pipe:
         identity = _read_login(pipe)
         if identity is not None and not identity[0]:
             raise ProbeError("account identity unavailable")

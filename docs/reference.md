@@ -589,7 +589,7 @@ Use `progress`, `wait`, `collect` and `dispatch-close` across all placements. Th
 
 ### Member placement
 
-Choose placement per account. A repository can use all three. Only local accounts can lead overseers or own channels. Copilot, Foundry and custom programs require local placement.
+Choose placement per account. A repository can use all three. Only local accounts can lead overseers or own channels. Use local placement for Copilot, Foundry and custom programs.
 
 ```mermaid
 flowchart TD
@@ -622,7 +622,7 @@ Legion checks the login file exists without opening it. It refuses links along t
 
 At first sign-in or dispatch, Legion builds the selected tool's Dockerfile over the default or approved base, then its fixed Dockerfile. The tool layer installs the detected host tool's Linux release, or latest if absent on the host. Codex uses the official bundle with command helpers. HTTP 404 falls back to the standalone CLI. Other archive or download errors stop the build.
 
-Copilot members run locally today. Container and SSH placements for Copilot are planned and remain disabled. See the [Copilot member design](../DESIGN.md#copilot-members).
+Containers accept Claude Code and Codex CLI. Use local placement for Copilot. See the [Copilot member design](../DESIGN.md#copilot-members).
 
 Legion reuses default bases and verified final images with matching labels and a Legion tag for their exact image ID. After a successful build, it asks Docker to remove older verified final images for the same tool and base family if they have only their Legion tag and no repository digests. Docker can retain images that a running or stopped container still uses.
 
@@ -711,7 +711,7 @@ Codex uses device authorization and stores its login in the worker profile. Legi
 
 Settle open and uncollected runs first. For an abandoned run, delete its folder under `~/.legion/run/remote` on the worker once nothing runs there. Run `legion remote deploy build-box` and approve its plan once. It refreshes Legion and the account plugins and reruns the installers for the tools used by this machine's accounts on the worker. Before it previews, deploy compares this machine's accounts with the worker's own list and stops, naming the account IDs that differ, so add or remove those first. The comparison runs only on a worker already prepared with this Legion protocol and covers only the accounts the worker lists as ready, so a first upgrade from an older protocol and accounts in a mismatched state are not compared. The result shows version changes, a plugin refresh even when the version number is unchanged, and each installer that ran with the version it returned, or reports that the worker is current; when an installer ran, the result names what was refreshed instead. Legion on the main track is compared by version only. Use the same command to prepare a worker ahead of time. The default track is release. Pass `--ref main` for the main track. Add `--tool claude`, `--tool codex` or `--tool copilot` to include an installer explicitly, in any combination and order. Deploy pauses new dispatches on this machine while it applies.
 
-For Copilot CLI on Linux or macOS, the worker login needs Node.js 22 or later and npm on its SSH PATH. The global npm install folder must be writable and its `bin` folder must be on PATH. To use Legion's standard `~/.local/bin` location, the owner can run `npm config set prefix "$HOME/.local"` on the worker. If prerequisites are missing, deploy shows the setup hint before enrolling the worker or downloading anything there. On Windows, Legion uses the official MSI to install Copilot CLI under the worker login's local app data without administrator rights. Approve the deploy plan to install the CLI. Copilot accounts require local placement.
+For Copilot CLI on Linux or macOS, the worker login needs Node.js 22 or later and npm on its SSH PATH. The global npm install folder must be writable and its `bin` folder must be on PATH. To use Legion's standard `~/.local/bin` location, the owner can run `npm config set prefix "$HOME/.local"` on the worker. If prerequisites are missing, deploy shows the setup hint before enrolling the worker or downloading anything there. On Windows, Legion uses the official MSI to install Copilot CLI under the worker login's local app data without administrator rights. Approve the deploy plan to install the CLI. Legion refuses Copilot account add and dispatch over SSH on Linux, macOS and Windows until it verifies that Copilot saves the login in the account folder and can reopen the exact session across fresh connections.
 
 Normal SSH operations require Legion exchange protocol 5 on both machines. For a worker that reports an older Legion protocol, the approved preparation checks the worker identity before writing to the worker. If the worker reports a newer protocol, update Legion on this machine first.
 

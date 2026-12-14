@@ -17,6 +17,7 @@ from legion.core._settings_models import (
     PersonalisationSettings,
     Worker,
     WorkerSystem,
+    copilot_ssh_refusal,
     resolve_worker,
 )
 from legion.services.dispatch import DispatchError, dispatch_lock, read_dispatches
@@ -183,6 +184,8 @@ def _refuse_unlisted_accounts(alias: str, system: WorkerSystem, identity: str, a
     # Apply refreshes the accounts the worker holds; this check compares the ready accounts it lists, for a worker already on this protocol.
     differing: set[str] = set()
     for tool in REMOTE_TOOLS:
+        if copilot_ssh_refusal(tool, system):
+            continue
         listed = _setup.ask_json(alias, system, "accounts", identity, tool, step="looking for worker accounts").get("accounts")
         if not isinstance(listed, list) or not all(isinstance(name, str) for name in listed):
             raise WorkerError(_setup.NOT_UNDERSTOOD.format(w=alias))
@@ -205,6 +208,8 @@ def _refuse_runs(home: Path, alias: str, accounts: dict[str, str], *, locked: bo
 def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: list[str], ref: str = "release", *, locked: bool = False, account_tool: str | None = None) -> Target:
     _ssh._checked_worker(alias)
     record = _setup.enrolled_worker(settings, alias)
+    if account_tool and (reason := copilot_ssh_refusal(account_tool, record.os if record else None)):
+        raise WorkerError(reason)
     if record is not None and any(worker.id != alias and worker.identity == record.identity for worker in settings.workers or ()):
         raise WorkerError(_setup.OTHER_HOST.format(w=alias))
     accounts = _accounts(settings, alias)
@@ -213,6 +218,8 @@ def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: li
     probe = _ssh.probe(alias)
     if record is not None and record.os is not None and record.os != probe.system:
         raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
+    if account_tool and (reason := copilot_ssh_refusal(account_tool, probe.system)):
+        raise WorkerError(reason)
     if probe.system != "windows" and probe.git_version is None:
         raise WorkerError(_setup.NO_GIT.format(w=alias))
     before = _setup.Hello()
