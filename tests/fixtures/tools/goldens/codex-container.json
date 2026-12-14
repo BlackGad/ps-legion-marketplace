@@ -1,6 +1,63 @@
 {
-  "launch": {"argv": ["/usr/local/bin/codex", "exec", "-m", "sample-model", "--dangerously-bypass-approvals-and-sandbox", "-C", "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/repo", "-o", "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.last.md", "-"], "env": {"CODEX_HOME": "/member/account", "DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1", "HOME": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/home", "LEGION_HOME": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/home", "LEGION_INBOX": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/inbox", "LEGION_PRIVATE_CHECKOUT": "1", "LEGION_ROLE": "member", "LEGION_TASK": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/brief.md", "PATH": "/usr/local/bin:/usr/bin:/bin", "TEMP": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/tmp", "TMP": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/tmp", "TMPDIR": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/tmp", "TZ": "UTC", "UV_PROJECT_ENVIRONMENT": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/home/.legion-venv"}},
+  "launch": {
+    "argv": [
+      "/usr/local/bin/codex",
+      "exec",
+      "-m",
+      "sample-model",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "-C",
+      "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/repo",
+      "-o",
+      "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.last.md",
+      "-"
+    ],
+    "env": {
+      "CODEX_HOME": "/member/account", "DISABLE_AUTOUPDATER": "1",
+      "DISABLE_TELEMETRY": "1", "HOME": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/home",
+      "LEGION_HOME": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/home", "LEGION_INBOX": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/inbox",
+      "LEGION_PRIVATE_CHECKOUT": "1", "LEGION_ROLE": "member",
+      "LEGION_TASK": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/brief.md", "PATH": "/usr/local/bin:/usr/bin:/bin",
+      "TEMP": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/tmp", "TMP": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/tmp",
+      "TMPDIR": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/tmp", "TZ": "UTC",
+      "UV_PROJECT_ENVIRONMENT": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/home/.legion-venv"
+    }
+  },
   "stdin": true,
   "fallback": "<tmp>/container/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.last.md",
-  "probe": {"child": ["/usr/bin/timeout", "timeout", "--signal=KILL", "9.800000s", "/usr/local/bin/codex", "app-server", "--listen", "stdio://"], "transport": ["/usr/bin/env", "-i", "CI=1", "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1", "GH_CONFIG_DIR=/", "GIT_CEILING_DIRECTORIES=/", "GIT_CONFIG_NOSYSTEM=1", "DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/member", "CODEX_HOME=/member/account", "/opt/legion/uv/bin/python", "-I", "-B", "/opt/legion/guest.py", "probe", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "1009.8", "/usr/local/bin/codex"]}
+  "probe": {
+    "child": [
+      "/usr/bin/timeout",
+      "timeout",
+      "--signal=KILL",
+      "0.200000s",
+      "/usr/local/bin/codex",
+      "app-server",
+      "--listen",
+      "stdio://"
+    ],
+    "transport": [
+      "/usr/bin/env",
+      "-i",
+      "CI=1",
+      "GIT_TERMINAL_PROMPT=0",
+      "GH_PROMPT_DISABLED=1",
+      "GH_CONFIG_DIR=/",
+      "GIT_CEILING_DIRECTORIES=/",
+      "GIT_CONFIG_NOSYSTEM=1",
+      "DISABLE_AUTOUPDATER=1",
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "HOME=/home/member",
+      "CODEX_HOME=/member/account",
+      "/opt/legion/uv/bin/python",
+      "-I",
+      "-B",
+      "/opt/legion/guest.py",
+      "probe",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "0.2",
+      "/usr/local/bin/codex"
+    ]
+  }
 }

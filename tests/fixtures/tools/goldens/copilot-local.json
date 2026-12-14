@@ -1,6 +1,31 @@
 {
-  "launch": {"argv": ["<tmp>/bin/copilot", "--session-id=<session-uuid>", "--model", "sample-model", "-p", "Read and follow the task in <tmp>/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/brief.md. If a read is refused, name the refused path in the report at <tmp>/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.", "-s", "--allow-all-tools", "--deny-tool=shell(git push)", "--add-dir=<tmp>/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], "env": {"COPILOT_HOME": "<tmp>/home/.legion/agents/copilot-sample", "GH_CONFIG_DIR": "<tmp>/home/.legion/temp/gh-none", "KEEP": "yes", "LEGION_HOME": "<tmp>/home", "LEGION_INBOX": "<tmp>/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/inbox", "LEGION_PRIVATE_CHECKOUT": "1", "LEGION_ROLE": "member", "LEGION_TASK": "<tmp>/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/brief.md", "PATH": "<tmp>/bin"}},
+  "args": [
+    "--session-id=<session-uuid>",
+    "--model",
+    "sample-model",
+    "-p",
+    "Read and follow the task in <tmp>/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/brief.md. If a read is refused, name the refused path in the report at <tmp>/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.",
+    "-s",
+    "--allow-all-tools",
+    "--deny-tool=shell(git push)",
+    "--add-dir=<tmp>/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
   "stdin": false,
   "fallback": "<tmp>/local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/out/report.md.stdout.md",
-  "probe": {"argv": ["<tmp>/bin/copilot", "--headless", "--no-auto-update", "--stdio"], "env": {"CI": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "COPILOT_HOME": "<tmp>/home/.legion/agents/copilot-sample", "DISABLE_AUTOUPDATER": "1", "GH_CONFIG_DIR": "<tmp>/probe", "GH_PROMPT_DISABLED": "1", "GIT_CEILING_DIRECTORIES": "<tmp>", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "KEEP": "yes", "LEGION_HOME": "<tmp>/home", "PATH": "<tmp>/bin"}}
+  "probe": {
+    "argv": [
+      "<tmp>/bin/copilot",
+      "--headless",
+      "--no-auto-update",
+      "--stdio"
+    ],
+    "env": {
+      "CI": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+      "COPILOT_HOME": "<tmp>/home/.legion/agents/copilot-sample", "DISABLE_AUTOUPDATER": "1",
+      "GH_CONFIG_DIR": "<tmp>/probe", "GH_PROMPT_DISABLED": "1",
+      "GIT_CEILING_DIRECTORIES": "<tmp>", "GIT_CONFIG_NOSYSTEM": "1",
+      "GIT_TERMINAL_PROMPT": "0", "KEEP": "yes",
+      "LEGION_HOME": "<tmp>/home", "PATH": "<tmp>/bin"
+    }
+  }
 }

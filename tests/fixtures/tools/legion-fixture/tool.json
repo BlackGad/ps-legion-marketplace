@@ -23,7 +23,7 @@
     "marketplaceList": ["source", "show", "--json"],
     "marketplaceUpdate": ["source", "refresh", "ps-legion-marketplace"]
   },
-  "hooks": {"hint": "Sample Studio workspaceOpened"},
+  "hooks": {"hint": "Set up the Sample Studio startup hook."},
   "install": {
     "check": ["sample-cli", "--version"],
     "hint": "Use the offline sample fixture",
