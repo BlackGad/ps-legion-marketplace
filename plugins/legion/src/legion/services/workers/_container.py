@@ -122,7 +122,8 @@ def _profile_folder(home: Path, agent: Agent, settings: PersonalisationSettings)
     protected: list[Path] = []
     root = _home.find_repo_root(Path.cwd())
     marker = root / ".git"
-    if marker.exists() or (root / ".legion/state").exists():
+    # Legion's own state marks no repository: a home folder holds .legion/state and the account folders.
+    if marker.exists():
         protected.append(root)
     if marker.is_file() or (marker / "commondir").exists():
         try:

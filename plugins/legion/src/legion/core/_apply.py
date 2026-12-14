@@ -92,7 +92,8 @@ def apply(
     rows = [("Target", "Folder", "Result")]
     summary = changes.summary
     for step in changes.steps:
-        say(step.line)
+        if step.progress:
+            say(step.progress)
         try:
             outcome = step.run(say)
         except errors as error:

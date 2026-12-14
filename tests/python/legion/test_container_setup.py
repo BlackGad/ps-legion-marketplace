@@ -104,6 +104,13 @@ def test_refuses_checking_out_an_account_in_the_current_repository(tmp_path: Pat
     assert not Path(agent.config_dir).exists()
 
 
+def test_allows_an_account_folder_under_a_home_that_only_holds_legion_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".legion" / "state").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    agent = account(tmp_path)
+    assert _container.container_profile_folder(tmp_path, agent) == Path(agent.config_dir).resolve()
+
+
 @pytest.mark.parametrize("tool", ["codex", "claude"])
 @pytest.mark.parametrize("login", ["present", "missing", "failed", "interrupted", "remapped"])
 @pytest.mark.integration
