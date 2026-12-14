@@ -24,7 +24,7 @@ from legion.core._runtime_grants import (
 from legion.core._settings_models import ToolDescriptor
 from legion.core._skill_limits import PROBE_SECONDS, load_limits
 from legion.services.runs._entry import RunContext, RunRefusalError, run_entry, run_layout, supervise
-from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, require_copilot_launch
+from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, require_member_reopen
 
 _TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex", "copilot": "/usr/local/bin/copilot"}
 _MEMBER_UID = 1000
@@ -34,8 +34,7 @@ _ACCOUNT = "/member/account"
 def member(root: Path, tool: str, launch: Launch, *, grants: dict[str, str]) -> MemberCommand:
     descriptor_path = PLUGIN_ROOT / "skills" / f"legion-{tool}" / "tool.json"
     descriptor = ToolDescriptor.model_validate_json(descriptor_path.read_bytes())
-    if tool == "copilot":
-        require_copilot_launch(Path(_ACCOUNT), "container-profile", launch, descriptor.login_files.get("link"))
+    require_member_reopen(Path(_ACCOUNT), "container-profile", descriptor, launch)
     home = root / "home"
     temporary = root / "tmp"
     home.mkdir(mode=0o700)

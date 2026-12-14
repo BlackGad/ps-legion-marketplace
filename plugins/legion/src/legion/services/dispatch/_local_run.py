@@ -15,6 +15,7 @@ from legion.core._attachment_inbox import INBOX
 from legion.core._run import _native_command, launch_environment
 from legion.core._settings_models import Agent
 from legion.services.accounts._account_command import account_command
+from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import LauncherError
 from legion.services.dispatch._admit import member_environment, selected_account
 from legion.services.dispatch._exchange import CollectError, local_run_base
@@ -27,7 +28,7 @@ from legion.services.runs._entry import (
     run_entry,
     supervise,
 )
-from legion.services.runs._named_run import Launch, MemberCommand, require_copilot_session
+from legion.services.runs._named_run import Launch, MemberCommand, require_session
 
 
 @dataclass(frozen=True)
@@ -59,7 +60,7 @@ class LocalRun:
         if self.resume_session is None:
             return
         account_home = _home.resolve_directory(_home.home_path(agent.config_dir, self.home))
-        require_copilot_session(account_home, agent.id, self.resume_session)
+        require_session(account_home, agent.id, get_tool(agent.tool), self.resume_session)
 
     def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement:
         with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:

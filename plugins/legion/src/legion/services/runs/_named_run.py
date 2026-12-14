@@ -24,6 +24,7 @@ from legion.core import _home, _lifetime
 from legion.core._attachment_inbox import INBOX
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
 from legion.core._session_id import reported_session_id, valid_session_id
+from legion.core._settings_models import ToolDescriptor
 from legion.core._limit_hit import ClaudeStream, Hit, stderr_hit
 
 STAGED = "staged"
@@ -62,18 +63,24 @@ class RunRefusalError(Exception):
     pass
 
 
-def require_copilot_session(folder: Path, account: str, session: str) -> None:
-    path = folder / "session-state" / session
-    if not valid_session_id(session) or not _home.owner_path_safe(path, folder) or not path.is_dir():
-        raise RunRefusalError(f"Copilot session {session} is missing from account {account}; start a fresh dispatch")
+def require_session(folder: Path, account: str, tool: ToolDescriptor, session: str) -> None:
+    resume = tool.member_resume
+    if resume is not None and valid_session_id(session):
+        path = folder / resume.directory / session
+        if _home.owner_path_safe(path, folder) and path.is_dir():
+            return
+    raise RunRefusalError(f"{tool.id.capitalize()} session {session} is missing from account {account}; start a fresh dispatch")
 
 
-def require_copilot_launch(folder: Path, account: str, launch: Launch, link_file: str | None) -> None:
+def require_member_reopen(folder: Path, account: str, tool: ToolDescriptor, launch: Launch) -> None:
+    resume = tool.member_resume
+    if resume is None:
+        return
+    link_file = tool.login_files.get("link")
     if link_file is not None and _home.is_reparse(folder / link_file):
         raise RunRefusalError("The login file is linked; move the link out of the account folder")
-    # Fresh plans also carry a session ID, but only reopen plans pass --resume.
-    if launch.session and f"--resume={launch.session}" in launch.args:
-        require_copilot_session(folder, account, launch.session)
+    if launch.session and resume.argument_prefix + launch.session in launch.args:
+        require_session(folder, account, tool, launch.session)
 
 
 def _checked_path(boundary: Path, path: Path) -> Path:

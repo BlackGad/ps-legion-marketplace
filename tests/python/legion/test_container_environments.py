@@ -30,7 +30,7 @@ from legion.services.dispatch.container_environments import (
     save_lock,
     verify_lock,
 )
-from legion.services.runs._named_run import Launch
+from legion.services.runs._named_run import Launch, RunRefusalError
 from test_contained import link
 
 NAME = "analysis"
@@ -68,6 +68,29 @@ def test_guest_member_uses_tool_descriptor(tmp_path: Path, monkeypatch: pytest.M
         assert "COPILOT_PROVIDERS_CONFIG" not in command.env
         assert command.env["FIXTURE_GRANT"] == "kept"
         assert command.env["GH_CONFIG_DIR"] == "/opt/legion/gh-none"
+
+
+def test_guest_reopen_uses_the_tool_session_directory_and_argument(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    plugin = _plugin.PLUGIN_ROOT
+    descriptor = Path("skills/legion-copilot/tool.json")
+    data = json.loads((plugin / descriptor).read_bytes())
+    data["memberResume"] = {"directory": "fixture-sessions", "argumentPrefix": "--fixture-reopen="}
+    target = tmp_path / descriptor
+    target.parent.mkdir(parents=True)
+    target.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", tmp_path)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    member = runpy.run_path(str(plugin / "containment/guest.py"))["member"]
+    account = tmp_path / "account"
+    monkeypatch.setitem(member.__globals__, "_ACCOUNT", str(account))
+    session = "2bcddc9c-e843-4a9d-af69-006a21baf4aa"
+    (account / "session-state" / session).mkdir(parents=True)
+    launch = Launch(args=[f"--fixture-reopen={session}"], stdin=False, mode="review", author=("Member", "member@example.invalid"), session=session)
+
+    with pytest.raises(RunRefusalError, match="Copilot session .* is missing from account container-profile"):
+        member(tmp_path, "copilot", launch, grants={})
+    (account / "fixture-sessions" / session).mkdir(parents=True)
+    assert member(tmp_path, "copilot", launch, grants={}).command == ["/usr/local/bin/copilot", f"--fixture-reopen={session}"]
 
 
 @pytest.mark.parametrize(("platform", "forwarded"), [("win32", True), ("linux", False), ("darwin", False)])

@@ -5,6 +5,7 @@
   "foundry": {"deploymentPrefix": "claude", "aliases": []},
   "overseerArgs": ["-i"],
   "overseerNameArgs": {"arguments": ["--name={name}"]},
+  "memberResume": {"directory": "session-state", "argumentPrefix": "--resume="},
   "plugin": {
     "defaultConfigDir": "~/.copilot",
     "installedRoot": "installed-plugins/ps-legion-marketplace/legion",

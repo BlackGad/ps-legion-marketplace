@@ -569,6 +569,11 @@ class OverseerNameArgs(ToolModel):
     on_resume: bool = False
 
 
+class MemberResume(ToolModel):
+    directory: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+    argument_prefix: Text
+
+
 class ToolDescriptor(ToolModel):
     schema_version: SchemaVersion
     id: Name
@@ -579,6 +584,7 @@ class ToolDescriptor(ToolModel):
     foundry: Optional[Foundry]
     overseer_args: list[str]
     overseer_name_args: Optional[OverseerNameArgs] = None
+    member_resume: Optional[MemberResume] = None
     allow_rules: Optional[UniqueItems[list[Text]]] = None
     account_settings: Optional[dict[str, dict[str, str]]] = None
     plugin: Plugin

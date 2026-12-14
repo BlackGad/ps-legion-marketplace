@@ -54,7 +54,7 @@ from legion.services.runs._entry import (
     run_entry,
     supervise,
 )
-from legion.services.runs._named_run import Launch, MemberCommand, require_copilot_launch
+from legion.services.runs._named_run import Launch, MemberCommand, require_member_reopen
 from legion.services.workers import ADMIN_REFUSAL, UNENROLLED
 from legion.services.workers._worker_apply import installed_track
 
@@ -242,8 +242,7 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberComma
     except (_accounts.AccountError, _launchers.LauncherError) as error:
         raise ValueError("could not prepare the worker member") from error
     folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
-    if tool.id == "copilot":
-        require_copilot_launch(folder, agent.id, launch, tool.login_files.get("link"))
+    require_member_reopen(folder, agent.id, tool, launch)
     account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home)
     try:
         env = account_command.environment(_environment(home))
