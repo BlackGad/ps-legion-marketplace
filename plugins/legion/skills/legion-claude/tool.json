@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "claude", "command": "claude", "configEnv": "CLAUDE_CONFIG_DIR",
+  "signinArgs": [], "loginFiles": {"ready": ".credentials.json"},
   "foundry": {"deploymentPrefix": "claude", "aliases": ["opus", "sonnet", "haiku", "fable"]},
   "overseerArgs": [],
   "overseerNameArgs": {"arguments": ["--name", "{name}"], "onResume": true},

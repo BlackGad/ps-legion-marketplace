@@ -327,7 +327,7 @@ The change that lifts it records the proven system here.
 - The plain-text storage prompt is answered by the owner in that terminal, never by Legion (see Storage and consent).
 - A cancelled or failed login fails sign-in. A declined prompt that leaves the folder signed out also fails sign-in.
 
-**Login-file paths.** `LOGIN_FILES` names Claude and Codex only. Copilot's `config.json` can exist when the user is signed out. The SSH worker checks `config.json` for links during sign-in, probing and member preparation.
+**Login-file paths.** Each tool's `tool.json` declares `signinArgs` and `loginFiles`. Claude and Codex declare a `ready` file whose presence is checked without reading it. Copilot declares a `link` file, `config.json`, which can exist when the user is signed out. The container guest and SSH worker share the Copilot link and resume checks before launching the member.
 
 - Admission and sign-in still apply the lexical link check to `config.json`, the folder overlap checks and the single account mount.
 - Proof of login comes only from the login check before staging.
@@ -359,7 +359,7 @@ Observed:
 ##### Copilot session rules
 
 - **Create.** A fresh dispatch's plan generates a random UUID and passes `--session-id=<uuid>`.
-- **Reopen.** Legion checks for `<COPILOT_HOME>/session-state/<uuid>/` in the local account folder before the quota probe and again before starting the member. If the folder is missing, Legion refuses the run with `Copilot session <uuid> is missing from account <id>; start a fresh dispatch`. With the folder present, it passes `--resume=<full uuid>`. The container guest and SSH worker use the same folder check before starting the member.
+- **Reopen.** Legion checks for `<COPILOT_HOME>/session-state/<uuid>/` in the local account folder before the quota probe and again before starting the member. If the folder is missing, Legion refuses the run with `Copilot session <uuid> is missing from account <id>; start a fresh dispatch`. With the folder present, it passes `--resume=<full uuid>`. The container guest and SSH worker use the same folder check before starting the member. The guest uses `container-profile` in this message and takes the same start and supervise operands for every tool.
 - **Seal.** The supervisor seals the admitted ID and ignores IDs in the streams. The observed exact selection makes the admitted ID the session the CLI used, so no reply parsing is needed.
 - **Record at settlement.** The host keeps the sealed ID when the member exits successfully without a quota hit or stop, collection sees no stop, and any build import completes. A failure, startup error, quota hit with exit 0, or stop before or after sealing requires a fresh dispatch. Late collection clears the session for every tool.
 - **Resume checks.** The existing guard requires the same account, worker binding, worktree and worker checkout path. It also keeps owned reviews out and checks the container placement (`services/dispatch/_admit.py:504-527,588-594`). The session folder check under Reopen runs after these, where the member runs.
@@ -377,6 +377,8 @@ Claude and Codex keep their current session rules.
 **Containers.** `skills/legion-copilot/Dockerfile` downloads the official versioned Linux tarball (`copilot-linux-x64.tar.gz` or `copilot-linux-arm64.tar.gz`). It checks the tarball against the release's `SHA256SUMS.txt` before extracting into `/usr/local/bin`, and it needs no Node layer. It follows the per-tool stage pattern on the shared base and uses the host version selection, labels and cache (`services/dispatch/_contained.py`, `services/dispatch/_tool_version.py`). It checks the installed version as the member (`containment/check.sh`), so the image's verified label carries the actual version for the admission check. The guest registers `/usr/local/bin/copilot` (`services/dispatch/_contained_engine.py`, `containment/guest.py`).
 
 Guest launch, sign-in and the dispatch probe read the account variable from the tool's `configEnv` in `tool.json` (`containment/guest.py`, `services/workers/_container.py`, `services/dispatch/_contained_run.py`). This sets `COPILOT_HOME=/member/account` for Copilot. The guest probe entry calls the tool's `probe_guest`. Copilot's entry carries native stdio for login and quota requests over that pipe and kills the guest process at the deadline, as Codex's does (`skills/legion-copilot/limits.py`). Container account admission accepts Claude, Codex and Copilot.
+
+Copilot sign-in, probes and member launches point `GH_CONFIG_DIR` at `/opt/legion/gh-none`, a dedicated empty directory owned by root in the member image. The member environment filter also discards granted runtime variables with the `COPILOT_`, `GH_` or `GITHUB_` prefix.
 
 **SSH workers.** The exchange uses protocol 5 (`core/_exchange_archive.py`). The host requires the exact `hello` program keys `claude`, `codex`, `copilot` and `git` (`services/workers/_setup.py`). Copilot is part of the worker request vocabulary, account inventory checks and version report (`services/workers/_remote.py`).
 

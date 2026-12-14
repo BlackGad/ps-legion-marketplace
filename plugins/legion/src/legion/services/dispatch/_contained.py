@@ -16,7 +16,7 @@ from filelock import FileLock, Timeout
 
 from legion.core import _home
 from legion.core._plugin import PLUGIN_ROOT
-from legion.core._run import RunResult, run_command
+from legion.core._run import GUEST_GH_CONFIG_DIR, RunResult, run_command
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch import _container_base, container_environments
 from legion.services.dispatch._security import SecurityError
@@ -474,7 +474,8 @@ def _prepare(
     fixed_failure = "Could not verify the Legion member image; check the base requirements."
     tool_tag, created = _bind(engine, owner, tool_id, fixed_failure)
     try:
-        image_id = _build(engine, fixed, ["--build-arg", f"BASE_IMAGE={tool_tag}", *_label_options(labels)], fixed_failure)
+        options = ["--build-arg", f"BASE_IMAGE={tool_tag}", "--build-arg", f"LEGION_GUEST_GH_CONFIG_DIR={GUEST_GH_CONFIG_DIR}", *_label_options(labels)]
+        image_id = _build(engine, fixed, options, fixed_failure)
     finally:
         if created:
             _remove_tool_handle(engine, tool_tag, tool_id, progress)

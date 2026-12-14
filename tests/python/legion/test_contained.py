@@ -1404,7 +1404,7 @@ def test_packaged_copilot_guest_requires_the_exact_session_folder(packaged_guest
     assert run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input(objects=objects, launch=launch.encode()), uid=0).returncode == 0
     assert run_stock_helper(packaged_guest, "checkout", root, commit).returncode == 0
 
-    result = run_stock_helper(packaged_guest, "supervise", root, "copilot", "copilot-g")
+    result = run_stock_helper(packaged_guest, "supervise", root, "copilot")
 
     assert result.returncode == 0, result.stderr
     sealed = json.loads((root / "result/result.json").read_text(encoding="utf-8"))
@@ -1413,7 +1413,7 @@ def test_packaged_copilot_guest_requires_the_exact_session_folder(packaged_guest
         assert sealed["session"] == SESSION
     else:
         assert sealed["exit"] == 1
-        assert (root / "result" / _exchange.RESULT_STDERR).read_text(encoding="utf-8").strip() == (f"Copilot session {SESSION} is missing from account copilot-g; start a fresh dispatch")
+        assert (root / "result" / _exchange.RESULT_STDERR).read_text(encoding="utf-8").strip() == (f"Copilot session {SESSION} is missing from account container-profile; start a fresh dispatch")
 
 
 @pytest.mark.parametrize(

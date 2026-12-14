@@ -545,6 +545,25 @@
       "pattern": "^[A-Z_][A-Z0-9_]*$",
       "type": "string"
     },
+    "signinArgs": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "loginFiles": {
+      "additionalProperties": {
+        "pattern": "^\\.?[A-Za-z0-9][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "propertyNames": {
+        "enum": [
+          "ready",
+          "link"
+        ]
+      },
+      "type": "object"
+    },
     "foundry": {
       "anyOf": [
         {
@@ -596,6 +615,8 @@
     "id",
     "command",
     "configEnv",
+    "signinArgs",
+    "loginFiles",
     "foundry",
     "overseerArgs",
     "plugin",

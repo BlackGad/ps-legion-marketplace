@@ -17,12 +17,12 @@ from typing import IO, Literal
 
 from filelock import Timeout
 
-from legion.core import _stop_event
+from legion.core import _settings_io, _stop_event
 from legion.core._atomic_write import atomic_write, atomic_write_bytes
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._runtime_grants import RUNTIME_GRANT_REFUSAL, START_GRANTS_REFUSED
-from legion.core._settings_models import ResolvedWorker, container_name
-from legion.core._settings_models import Agent
+from legion.core._run import GUEST_GH_CONFIG_DIR
+from legion.core._settings_models import Agent, container_name, resolve_worker
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._accounts import get_tool
 from legion.services.dispatch import (
@@ -65,12 +65,13 @@ UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
 
 def guest_probe_words(agent: Agent, token: str, deadline: float) -> list[str]:
     account_variable = get_tool(agent.tool).config_env
-    gh_config = guest_layout(token).directory / "gh-none" if agent.tool == "copilot" else PurePosixPath("/")
-    environment = probe_environment(gh_config) | {
+    environment = probe_environment(PurePosixPath("/")) | {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": "/home/member",
         account_variable: GUEST_ACCOUNT,
     }
+    if agent.tool == "copilot":
+        environment["GH_CONFIG_DIR"] = str(GUEST_GH_CONFIG_DIR)
     cutoff = time.time() + (deadline - time.monotonic()) - CLEANUP_SECONDS
     return [
         "/usr/bin/env",
@@ -173,15 +174,15 @@ class ContainedRun:
         command, environment = self._probe_call(agent, deadline)
         return probe_stdio(agent.tool, command, environment, cwd, deadline, wait_for_exit=True)
 
-    def require_copilot_login(self, agent: Agent, cwd: Path, stop_requested: Callable[[], bool]) -> None:
-        assert agent.worker is not None
-        binding = ResolvedWorker(agent.worker, "container", None, None)
+    def require_copilot_login(self, home: Path, agent: Agent, stop_requested: Callable[[], bool]) -> None:
+        binding = resolve_worker(_settings_io.load(home), agent.worker)
+        cwd = self._scratch
 
         def probe(deadline: float) -> tuple[str, str] | None:
             command, environment = self._probe_call(agent, deadline)
             return load_limits("copilot").check_login_stdio(command, environment, cwd, deadline, stop_requested=stop_requested)
 
-        result = check_copilot_login(self.home, agent, binding, probe)
+        result = check_copilot_login(home, agent, binding, probe)
         if reason := copilot_login_refusal(agent.id, result):
             raise RunRefusalError(reason)
 
@@ -222,8 +223,7 @@ class ContainedRun:
             payload = runtime_grant_payload(container_name(launch.get("worker")) or "the container", names, os.environ)
         except ContainerEnvironmentError:
             raise RuntimeGrantStartError() from None
-        operands = (agent.tool, agent.id) if agent.tool == "copilot" else (agent.tool,)
-        reply = self._call("start", *operands, stdin=payload)
+        reply = self._call("start", agent.tool, stdin=payload)
         if payload is not None:
             if reply == START_GRANTS_REFUSED:
                 raise RuntimeGrantStartError()

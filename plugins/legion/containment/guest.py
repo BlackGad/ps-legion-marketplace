@@ -13,7 +13,7 @@ from legion.core._attachment_inbox import INBOX
 from legion.core._exchange_archive import INPUT_BRIEF
 from legion.core._home import owner_path_safe
 from legion.core._plugin import PLUGIN_ROOT
-from legion.core._run import copilot_environment
+from legion.core._run import GUEST_GH_CONFIG_DIR, copilot_environment
 from legion.core._runtime_grants import (
     RUNTIME_GRANT_LIMIT,
     START_GRANTS_REFUSED,
@@ -24,26 +24,22 @@ from legion.core._runtime_grants import (
 from legion.core._settings_models import ToolDescriptor
 from legion.core._skill_limits import PROBE_SECONDS, load_limits
 from legion.services.runs._entry import RunContext, RunRefusalError, run_entry, run_layout, supervise
-from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, require_copilot_session
+from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, require_copilot_launch
 
 _TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex", "copilot": "/usr/local/bin/copilot"}
 _MEMBER_UID = 1000
 _ACCOUNT = "/member/account"
 
 
-def member(root: Path, tool: str, launch: Launch, *, account: str, grants: dict[str, str]) -> MemberCommand:
+def member(root: Path, tool: str, launch: Launch, *, grants: dict[str, str]) -> MemberCommand:
+    descriptor_path = PLUGIN_ROOT / "skills" / f"legion-{tool}" / "tool.json"
+    descriptor = ToolDescriptor.model_validate_json(descriptor_path.read_bytes())
     if tool == "copilot":
-        account_folder = Path(_ACCOUNT)
-        if not owner_path_safe(account_folder / "config.json", account_folder):
-            raise RunRefusalError("The login file is linked; move the link out of the account folder")
-        if launch.session and f"--resume={launch.session}" in launch.args:
-            require_copilot_session(account_folder, account, launch.session)
+        require_copilot_launch(Path(_ACCOUNT), "container-profile", launch, descriptor.login_files.get("link"))
     home = root / "home"
     temporary = root / "tmp"
     home.mkdir(mode=0o700)
     temporary.mkdir(mode=0o700)
-    descriptor = PLUGIN_ROOT / "skills" / f"legion-{tool}" / "tool.json"
-    account_variable = ToolDescriptor.model_validate_json(descriptor.read_bytes()).config_env
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": str(home),
@@ -63,8 +59,8 @@ def member(root: Path, tool: str, launch: Launch, *, account: str, grants: dict[
         env["LEGION_INBOX"] = str(root / INBOX)
     env |= grants
     if tool == "copilot":
-        env = copilot_environment(env, temporary)
-    env[account_variable] = _ACCOUNT
+        env = copilot_environment(env, GUEST_GH_CONFIG_DIR)
+    env[descriptor.config_env] = _ACCOUNT
     return MemberCommand(tool, [_TOOLS[tool], *launch.args], env)
 
 
@@ -77,15 +73,6 @@ def probe(deadline: str, program: str) -> None:
     if tool is None:
         raise RunRefusalError("unsupported Contained tool")
     load_limits(tool).probe_guest(program, seconds)
-
-
-def _tool_account(args: list[str]) -> tuple[str, list[str]]:
-    tool, *account = args
-    if tool not in _TOOLS:
-        raise RunRefusalError("unsupported Contained tool")
-    if len(account) != (1 if tool == "copilot" else 0):
-        raise RunRefusalError("invalid Contained run command or operands")
-    return tool, account
 
 
 def main(base: Path = Path("/work/runs")) -> None:
@@ -101,10 +88,10 @@ def main(base: Path = Path("/work/runs")) -> None:
     if action in {"stage-inputs", "probe"} and not owner_path_safe(root, within):
         raise RunRefusalError("run path contains a link")
 
-    account_args: list[str] = []
     if action in {"start", "supervise"}:
-        tool, account_args = _tool_account(args)
-        args = [tool]
+        (tool,) = args
+        if tool not in _TOOLS:
+            raise RunRefusalError("unsupported Contained tool")
     supervisor_env = os.environ.copy()
     grants = {}
     if action == "start":
@@ -121,8 +108,8 @@ def main(base: Path = Path("/work/runs")) -> None:
     context = RunContext(
         base,
         within,
-        lambda token, tool: ([sys.executable, "-I", "-B", __file__, "supervise", token, tool, *account_args], supervisor_env),
-        lambda directory, tool: nullcontext(partial(member, directory, tool, account=account_args[0] if account_args else "", grants=grants)),
+        lambda token, tool: ([sys.executable, "-I", "-B", __file__, "supervise", token, tool], supervisor_env),
+        lambda directory, tool: nullcontext(partial(member, directory, tool, grants=grants)),
     )
     match (action, args):
         case ("stage-inputs", []):

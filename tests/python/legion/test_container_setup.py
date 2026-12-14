@@ -109,6 +109,7 @@ def test_copilot_signin_enrolls_only_when_a_fresh_container_recalls_the_login(tm
     for command in (signin, probe):
         assert command.count("--mount") == 1
         assert "COPILOT_HOME=/member/account" in command
+        assert "GH_CONFIG_DIR=/opt/legion/gh-none" in command
         assert not any(word.startswith(("GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN")) for word in command)
     assert pinned_identity_matches(tmp_path, agent, binding, ("github.com", "sample-user")) is (True if accepted else None)
     if not accepted:

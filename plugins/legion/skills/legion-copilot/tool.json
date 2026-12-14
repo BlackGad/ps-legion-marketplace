@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "copilot", "command": "copilot", "configEnv": "COPILOT_HOME",
+  "signinArgs": ["login", "--device-code"], "loginFiles": {"link": "config.json"},
   "foundry": {"deploymentPrefix": "claude", "aliases": []},
   "overseerArgs": ["-i"],
   "overseerNameArgs": {"arguments": ["--name={name}"]},

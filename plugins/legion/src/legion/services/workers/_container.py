@@ -12,7 +12,12 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict
 
 from legion.core import _home, _settings_io
-from legion.core._run import _native_command, display_command, run_command
+from legion.core._run import (
+    GUEST_GH_CONFIG_DIR,
+    _native_command,
+    display_command,
+    run_command,
+)
 from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._skill_limits import PROBE_SECONDS, load_limits
 from legion.services.accounts._accounts import get_tool
@@ -196,7 +201,7 @@ def _login_folder(home: Path, agent: Agent) -> Path:
     if not folder.is_dir():
         name = container_name(agent.worker) or "default"
         raise SecurityError(f"The account folder is missing; run legion account add {agent.tool} {agent.id} --container {name}")
-    _security.require_unlinked_login_config(folder, agent)
+    _security.require_unlinked_login_config(folder, get_tool(agent.tool))
     if agent.tool == "codex":
         ensure_file_store(folder)
     return folder
@@ -228,8 +233,7 @@ def _account_run(container: _contained.Container, folder: Path, *, tty: bool) ->
 
 
 def _run_signin(container: _contained.Container, agent: Agent, folder: Path) -> None:
-    variable = get_tool(agent.tool).config_env
-    login = {"codex": ["login", "--device-auth"], "copilot": ["login", "--device-code"]}.get(agent.tool, [])
+    tool = get_tool(agent.tool)
     command = [
         *_account_run(container, folder, tty=True),
         "/usr/bin/env",
@@ -239,10 +243,10 @@ def _run_signin(container: _contained.Container, agent: Agent, folder: Path) -> 
         "TERM=xterm",
         "DISABLE_AUTOUPDATER=1",
         "DISABLE_TELEMETRY=1",
-        *(["GH_CONFIG_DIR=/home/member/.legion-gh-none"] if agent.tool == "copilot" else []),
-        f"{variable}={GUEST_ACCOUNT}",
+        f"GH_CONFIG_DIR={GUEST_GH_CONFIG_DIR}",
+        f"{tool.config_env}={GUEST_ACCOUNT}",
         GUEST_TOOLS[agent.tool],
-        *login,
+        *tool.signin_args,
     ]
     print(f"Opening {agent.tool} sign-in in the Legion member container...", flush=True)
     if subprocess.run(_native_command(command[0], command[1:]), env=_contained.docker_environment(container.endpoint), check=False).returncode:
@@ -282,7 +286,8 @@ def container_signin(home: Path, account_id: str) -> int:
             _enroll_copilot(home, agent, folder, container)
             print(f"Sign-in complete for account {account_id}.")
             return 0
-        if not _home.owner_path_safe(folder, Path(folder.anchor)) or not _security.login_file_present(folder, agent):
+        filename = get_tool(agent.tool).login_files.get("ready")
+        if filename is None or not _home.owner_path_safe(folder, Path(folder.anchor)) or not _security.login_file_present(folder, filename):
             raise SecurityError("The tool exited without leaving a regular, non-linked login file in the account folder")
     except KeyboardInterrupt:
         return _signin_failed(home, account_id, "Sign-in interrupted")

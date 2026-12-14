@@ -574,6 +574,8 @@ class ToolDescriptor(ToolModel):
     id: Name
     command: Text
     config_env: EnvironmentName
+    signin_args: list[str]
+    login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     foundry: Optional[Foundry]
     overseer_args: list[str]
     overseer_name_args: Optional[OverseerNameArgs] = None

@@ -14,7 +14,7 @@ Legion reads installed plugin state with `copilot plugin list --json` and matche
 
 ## Container image
 
-The packaged tool Dockerfile installs the official `copilot-linux-x64.tar.gz` or `copilot-linux-arm64.tar.gz` release tarball, given the detected host version in `TOOL_VERSION` (latest when the host command is absent). It checks the tarball against the release's `SHA256SUMS.txt` before extracting, needs no Node.js, and checks the first `GitHub Copilot CLI <version>.` output line. An image older than 1.0.125 is refused before the run is reserved. The container uses `configEnv` from `tool.json` to set `COPILOT_HOME=/member/account`.
+The packaged tool Dockerfile installs the official `copilot-linux-x64.tar.gz` or `copilot-linux-arm64.tar.gz` release tarball, given the detected host version in `TOOL_VERSION` (latest when the host command is absent). It checks the tarball against the release's `SHA256SUMS.txt` before extracting, needs no Node.js, and checks the first `GitHub Copilot CLI <version>.` output line. An image older than 1.0.125 is refused before the run is reserved. The container uses `configEnv` from `tool.json` to set `COPILOT_HOME=/member/account`. Sign-in, probes and member launches share the image's empty GitHub CLI config directory.
 
 ## Platform methods and integrity
 
