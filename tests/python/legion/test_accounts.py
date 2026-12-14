@@ -112,6 +112,7 @@ def test_local_signin_opens_the_existing_profile_and_prints_a_retry(world: World
 
 
 @pytest.mark.integration
+<<<<<<< ours
 def test_copilot_signin_uses_the_account_environment(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     assert add(world, "copilot-a", "copilot") == 0
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "GH_CONFIG_DIR", "COPILOT_HOME"):
@@ -132,9 +133,7 @@ def test_copilot_signin_uses_the_account_environment(world: World, monkeypatch: 
     monkeypatch.setattr(subprocess, "Popen", popen)
     assert account(world, "signin", "copilot-a") == 3
     assert seen == [True]
-
-
-@pytest.mark.integration
+=======
 def test_account_signin_clears_the_pool_and_removal_clears_the_identity_pin(world: World) -> None:
     assert add(world, "copilot-a", "copilot") == 0
     settings = _settings_io.load(world.home)
@@ -169,6 +168,7 @@ def test_copilot_account_removal_keeps_the_binding_if_the_pin_cannot_be_deleted(
 
     assert account(world, "remove", agent.id) == 1
     assert world.settings_bytes() == before
+>>>>>>> theirs
 
 
 def test_new_account_without_the_stock_cli_is_refused(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
