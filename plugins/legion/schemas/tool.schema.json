@@ -167,6 +167,32 @@
       ],
       "type": "object"
     },
+    "IdentityEnvironment": {
+      "additionalProperties": false,
+      "properties": {
+        "prefixes": {
+          "items": {
+            "pattern": "^[A-Z_][A-Z0-9_]*$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "configVariable": {
+          "pattern": "^[A-Z_][A-Z0-9_]*$",
+          "type": "string"
+        },
+        "directory": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "prefixes",
+        "configVariable",
+        "directory"
+      ],
+      "type": "object"
+    },
     "Install": {
       "additionalProperties": false,
       "properties": {
@@ -266,6 +292,24 @@
       "required": [
         "format",
         "nameField"
+      ],
+      "type": "object"
+    },
+    "MemberResume": {
+      "additionalProperties": false,
+      "properties": {
+        "directory": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "type": "string"
+        },
+        "argumentPrefix": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "directory",
+        "argumentPrefix"
       ],
       "type": "object"
     },
@@ -582,6 +626,26 @@
     },
     "overseerNameArgs": {
       "$ref": "#/$defs/OverseerNameArgs"
+    },
+    "memberResume": {
+      "$ref": "#/$defs/MemberResume"
+    },
+    "minimumMemberVersion": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "versionBanner": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "versionCheckArgs": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "identityEnvironment": {
+      "$ref": "#/$defs/IdentityEnvironment"
     },
     "allowRules": {
       "items": {
