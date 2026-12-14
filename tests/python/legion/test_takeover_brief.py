@@ -29,6 +29,8 @@ def launched(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) ->
     repo, home = parity_home
     config = settings_path(home)
     settings = json.loads(config.read_bytes())
+    # These tests use local accounts, which can override the agent command.
+    settings["agents"] = [agent for agent in settings["agents"] if agent.get("worker", "local") == "local"]
     for agent in settings["agents"]:
         agent["command"] = str(home / "missing-fixture-agent")
     config.write_text(json.dumps(settings), encoding="utf-8")
