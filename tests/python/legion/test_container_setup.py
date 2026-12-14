@@ -108,7 +108,7 @@ def test_refuses_checking_out_an_account_in_the_current_repository(tmp_path: Pat
 def test_allows_an_account_folder_under_a_home_that_only_holds_legion_state(monkeypatch: pytest.MonkeyPatch) -> None:
     # Outside the checkout: the test folders live inside a Git repository.
     with tempfile.TemporaryDirectory() as name:
-        home = Path(name)
+        home = Path(name).resolve()
         (home / ".legion" / "state").mkdir(parents=True)
         monkeypatch.chdir(home)
         agent = account(home)
@@ -383,10 +383,14 @@ def test_update_with_a_container_account_makes_no_docker_calls(lifecycle: Lifecy
 
 
 def test_refuses_an_account_folder_in_a_checkout_below_legion_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / ".legion" / "state").mkdir(parents=True)
-    repo = tmp_path / "work" / "repo"
+    # The nearest marker above the working folder is Legion state; the Git checkout is further up.
+    repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
-    monkeypatch.chdir(repo)
+    below = repo / "work"
+    (below / ".legion" / "state").mkdir(parents=True)
+    inner = below / "src"
+    inner.mkdir()
+    monkeypatch.chdir(inner)
     agent = account(tmp_path, folder=repo / "profile")
     with pytest.raises(SecurityError, match="overlaps the repository"):
         _container.prepare_container_profile(tmp_path, agent)

@@ -1422,11 +1422,12 @@ def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: L
 def test_container_add_works_from_a_home_that_holds_legion_state(monkeypatch: pytest.MonkeyPatch) -> None:
     # Outside the checkout: the test folders live inside a Git repository.
     with tempfile.TemporaryDirectory() as name:
-        home = Path(name)
+        home = Path(name).resolve()
         (home / ".legion/state").mkdir(parents=True)
         monkeypatch.chdir(home)
         monkeypatch.setattr(_container, "container_prerequisites", list)
         monkeypatch.setattr(_container, "apply_prerequisites", lambda _steps: None)
+        monkeypatch.setattr(_container, "check_profile_access", lambda _folder: None)
 
         result = CliRunner().invoke(main, ["--home", str(home), "account", "add", "codex", "codex-box", "--container", "default", "--yes"])
         monkeypatch.chdir(home.anchor)
